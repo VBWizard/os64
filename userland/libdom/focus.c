@@ -885,9 +885,9 @@ static bool taken(os64_dom_t *dom, const os64_html_node_t *node, const os64_html
 /* HTML's autofocus insertion steps for the subtree at `root`, shadow
  * trees included: each element with an `autofocus` attribute is appended
  * to the candidates, held, or moved to their end if it is one already,
- * while there is room (D_AUTOFOCUS). The list is the binding's: the
- * host's flush (os64_dom_autofocus_flush) is what makes it one per
- * top-level document. */
+ * while there is room (D_AUTOFOCUS). The list is the binding's share of
+ * its top-level document's: the host makes the shares one list and keeps
+ * the top-level document's processed flag (FOCUS.md § 4). */
 static void autofocus_take(os64_dom_t *dom, const os64_html_node_t *root)
 {
     for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at)) {
@@ -906,12 +906,13 @@ static void autofocus_take(os64_dom_t *dom, const os64_html_node_t *root)
 }
 
 /* An insertion, inside libhtml's listener: each run that comes into the
- * window's tree is taken until the flush is done. Setting the attribute
+ * window's tree is taken until the host closes the share (its tree's
+ * flush is done, os64_dom_autofocus_close). Setting the attribute
  * on an element already in the tree is no insertion, so it adds nothing,
  * as in other browsers. */
 static void autofocus_inserted(os64_dom_t *dom, const os64_html_change_t *change)
 {
-    if (dom->autofocus_done || !d_in_window_tree(dom, change->target)) return;
+    if (dom->autofocus_closed || !d_in_window_tree(dom, change->target)) return;
     const os64_html_node_t *n = change->added;
     for (size_t i = 0; i < change->nadded && n != NULL; i++, n = n->next) autofocus_take(dom, n);
 }
@@ -925,22 +926,28 @@ void d_focus_gather(os64_dom_t *dom)
     if (dom->document != NULL && dom->document->document != NULL) autofocus_take(dom, dom->document->document);
 }
 
-/* The candidates let go, and the flush done. */
+/* The candidates let go. */
 static void autofocus_empty(os64_dom_t *dom)
 {
     for (uint8_t k = 0; k < dom->nautofocus; k++) os64_html_release(dom->document, dom->autofocus[k]);
     dom->nautofocus = 0;
-    dom->autofocus_done = true;
 }
 
 bool os64_dom_autofocus_owed(const os64_dom_t *dom)
 {
-    return dom != NULL && !dom->closed && !dom->autofocus_done && dom->nautofocus > 0;
+    return dom != NULL && !dom->closed && !dom->autofocus_closed && dom->nautofocus > 0;
 }
 
-bool os64_dom_autofocus_done(const os64_dom_t *dom)
+void os64_dom_autofocus_drop(os64_dom_t *dom)
 {
-    return dom != NULL && dom->autofocus_done;
+    if (dom != NULL) autofocus_empty(dom);
+}
+
+void os64_dom_autofocus_close(os64_dom_t *dom)
+{
+    if (dom == NULL) return;
+    autofocus_empty(dom);
+    dom->autofocus_closed = true;
 }
 
 static int autofocus_task(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_outcome_t *outcome)
@@ -948,23 +955,21 @@ static int autofocus_task(os64_dom_t *dom, JSContext *ctx, const void *arg, os64
     return steps(dom, ctx, arg, !dom->focus_pointer, outcome);
 }
 
-/* HTML's flush autofocus candidates, for this binding's share of its
- * top-level document's list. A focus already in the document, or `may`
- * false (the host's word that the top-level document's focus is elsewhere,
- * or that the flush is done there), empties the list and is done. Else
- * the first candidate still in the window's tree with a focusable area
- * (its own, or its shadow root's delegate, as focus() finds it) is
- * focused as a script's focus() focuses, its ring shown unless a press
- * made the last focus, and the flush is done; a candidate gone or not
- * focusable is passed over. */
-os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool may, bool *ran, os64_js_outcome_t *outcome)
+/* HTML's flush autofocus candidates, from the host's walk over its
+ * top-level document's list, for this binding's share: the host has
+ * already asked the questions HTML asks of the top-level document and of
+ * the candidate's ancestor documents. The first candidate still in the
+ * window's tree with a focusable area (its own, or its shadow root's
+ * delegate, as focus() finds it) is found (`*took`), the share emptied,
+ * and the candidate focused as a script's focus() focuses, its ring shown
+ * unless a press made the last focus; a candidate gone or not focusable is
+ * passed over and let go. Whether this document already has a focused
+ * element is not asked: HTML asks only the top-level document's. */
+os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool *took, bool *ran, os64_js_outcome_t *outcome)
 {
+    if (took != NULL) *took = false;
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     if (!door_open(dom, ran, outcome, false) || !os64_dom_autofocus_owed(dom)) return outcome->status;
-    if (!may || d_focus_now(dom) != NULL) {
-        autofocus_empty(dom);
-        return outcome->status;
-    }
     const os64_html_node_t *target = NULL;
     while (dom->nautofocus > 0 && target == NULL) {
         const os64_html_node_t *at = dom->autofocus[0];
@@ -975,6 +980,7 @@ os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool may, bool *ran, 
         dom->nautofocus--;
     }
     if (target == NULL) return outcome->status;
+    if (took != NULL) *took = true;
     autofocus_empty(dom);
     os64_js_status_t status = in_task(dom, "focus", (FocusTask){autofocus_task, target}, ran, outcome);
     os64_html_release(dom->document, target);
@@ -1110,5 +1116,5 @@ void d_focus_drain(os64_dom_t *dom)
     dom->focus_chain_n = dom->focus_chain_cap = 0;
     dom->focused = dom->focus_gone = dom->focus_within = dom->focus_taken = NULL;
     dom->focus_removed = false;
-    autofocus_empty(dom);
+    os64_dom_autofocus_close(dom);
 }

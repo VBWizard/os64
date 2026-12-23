@@ -1369,13 +1369,15 @@ struct os64_dom {
     uint64_t focus_step_version, focus_step_style;
     bool focus_step_judged;
     DMutationConsumer focus_mutations;
-    /* The window document's autofocus candidates (focus.c § AUTOFOCUS):
-     * elements inserted with `autofocus`, in insertion order, each held;
-     * and whether the flush is done (a candidate focused, or the focus
-     * found elsewhere), after which none is taken. */
+    /* The window document's autofocus candidates (focus.c § AUTOFOCUS),
+     * its share of its top-level document's list: elements inserted with
+     * `autofocus`, in insertion order, each held; and whether the host has
+     * closed the share because its tree's flush is done (the top-level
+     * document's processed flag, which the host keeps), after which none
+     * is taken. A share the host drops is emptied and stays open. */
     const os64_html_node_t *autofocus[D_AUTOFOCUS];
     uint8_t nautofocus;
-    bool autofocus_done;
+    bool autofocus_closed;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */
     struct DWalks *walks;

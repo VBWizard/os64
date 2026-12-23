@@ -349,25 +349,59 @@ window's tree is appended, or moved to the end if listed already, up to
 adds nothing. A binding made after its document was parsed in part or
 whole (the runtime comes at the page's first need of script) takes the
 elements already there in tree order (`d_focus_gather`), and a document
-that ran no script is given its binding as its parse ends when it holds a
-candidate (yonder's `doc_has_autofocus`), the root at its arrival and a
-frame by joining (`frame_join`). The list is FLUSHED at the rendering
-update, before the focus fixup (`autofocus_steps`, in a display frame of
-a window not covered), never at an inline script, so a script after the
-element reads `activeElement` as the body (i04). The window makes the
-tree's lists one, the root's first, then its frames' in tree order, and
-the flush may focus only while the root is the focused document, its
-address named no element it scrolled to (`Page.targeted`) and nothing is
-focused in it. A frame's list may focus only when its origin is the
-root's, only one document focuses, and none does once any document of
-the tree has flushed. Each flush runs the steps on the
-first candidate still in the tree whose focusable area is found (a
-disabled one is passed over, m6), in a task with the script rule for
-`:focus-visible`, and then empties the list; a flush that may not focus,
-or finds the document already focused (a script's `focus()` came first),
-empties it too, and a list once flushed takes no more (the attribute on an
-element inserted later does nothing). Removing a candidate before the
-flush takes it out of the running: it is skipped as not in the tree.
+holding a candidate that has no binding when its parse ends is given one
+then (yonder's `doc_has_autofocus`), whether or not it has a script host:
+the root at its arrival (`autofocus_bind`) and a frame by joining
+(`frame_join`). The candidates are heard by libdom's mutation listener,
+which a binding has under the Modern Web or with frames on, so with both
+off the bind is not made and autofocus does nothing (§ 11).
+
+The list is FLUSHED at the rendering update, at its start, before the
+Web Animations update and the animation frame callbacks
+(`autofocus_steps`, in a display frame of a window not covered), as
+Chrome 159 does: in `af-raf.html` (the kit's `af-raf-chrome.json`) the
+candidate's `focus` comes before the first `scroll` event, the first
+animation frame callback and `animationstart`, each of which reads it as
+`activeElement`. yonder's view events (`resize`, `scroll`) are tasks at
+their own cadence (MODERN_WEB.md § Slice 1b), so one due before the first
+open frame runs before the flush, where Chrome's reads the candidate. It
+is never flushed at an inline script, so a script after the element reads
+`activeElement` as the body (i04).
+
+HTML keeps one list and one AUTOFOCUS PROCESSED flag for the top-level
+document. yonder keeps each document's share in its binding and the flag
+on the root's `Page` (`Page.autofocus_processed`), so it lives exactly as
+long as the root document: a frame removed or navigated leaves it as it
+was, and a new root document starts with it clear. The window makes the
+shares one list, the root's first, then its frames' in tree order. A
+binding is told one of two things, and they are different: DROP (its
+share may not join this tree's flush: the share is emptied and the
+binding goes on taking candidates) and CLOSE (the tree's flush is done:
+the share is emptied and the binding takes no more). Only the window sets
+the flag, and a binding closes only because the flag is set.
+
+| At a flush, or when | The share | Its binding | `autofocus_processed` |
+|---|---|---|---|
+| An element with `autofocus` inserted into the window's tree, the binding open | the element appended, or moved to the end, while there is room | — | — |
+| A binding made after its document's parse began (`d_focus_gather`) | the candidates in the tree, in tree order | — | — |
+| No share holds a candidate | — | — | read, not changed |
+| A share holds a candidate and the flag is set | every share closed | closed | stays set |
+| The root's focused area is not the root document (an element of the root focused, or the focus in a frame), or the root's address named an element (`Page.targeted`) | every share closed | closed | set |
+| A frame's share whose document has an ancestor document of another origin (HTML's insertion steps ask it of every ancestor, and Chrome 159 refuses a frame of the top's origin nested in one of another: the kit's `af-nest-chrome.json`) | dropped | open | not changed |
+| A frame's share whose document, or a frame document above it, is targeted (its address named an element: a frame's `Page.targeted`) | dropped | open | not changed |
+| A share whose candidates are all gone from the tree or have no focusable area | emptied, one by one | open | not changed |
+| A share's candidate with a focusable area found | the steps run on it, in a task | every share closed | set |
+| A frame removed or navigated | goes with its binding; the new document's binding starts open | — | not changed |
+| A new root document | new bindings, open | — | clear (a new `Page`) |
+
+The flush runs the steps on the first candidate still in the tree whose
+focusable area is found (a disabled one is passed over, m6), in a task
+with the script rule for `:focus-visible`. Whether the root's focused
+area is the root document is asked of the root alone: a frame's binding
+that still remembers a focused element while the root has the focus
+changes nothing, as HTML asks only the top-level document. Removing a
+candidate before the flush takes it out of the running: it is skipped as
+not in the tree.
 
 | What happens | After the load's rendering update | Chrome |
 |---|---|---|
@@ -386,7 +420,15 @@ flush takes it out of the running: it is skipped as not in the tree.
 | A same-origin frame's candidate, nothing focused in the parent | it, the frame the focused document, the parent's `activeElement` the iframe | m6 |
 | The same with the parent's field focused | nothing; the parent's field keeps it | m6 |
 | A frame of another origin's candidate | nothing | m6 |
+| The same, then a candidate the root's script inserts | the root's candidate (the refusal set nothing) | — |
+| A same-origin frame's candidate after its frame's own script focused one of its fields and the root took the focus back | the candidate (only the root's focus is asked) | — |
+| A frame's candidate focused, the frame removed, then a candidate the root's script inserts | nothing (the flag is the root's) | — |
+| A candidate in a frame of the root's origin nested in a frame of another origin | nothing | af-nest |
+| The same nested in a frame of the root's origin | it | af-nest |
+| A same-origin frame's address names an element of it | nothing | m6 (its frame row: the parent focused too) |
+| A page with a script host and no binding when its parse ends (`<script nomodule>` under the Modern Web) | the candidate | — |
 | Scripts off | nothing (§ 11) | — |
+| The Modern Web and frames both off | nothing (§ 11) | — |
 
 ## 5. When focus leaves on its own
 
@@ -818,8 +860,9 @@ flushed as Chrome times them), and both in frames.
 Host tests: `test_yonder_focus_load.inc` (i01 and i02 launched and
 navigated, with no window event after the load; § 4's autofocus table
 for the root, scripts off included) and `test_yonder_focus_frames.inc`
-(a frame's inline `focus()` and its autofocus rows, modern and classic
-input), both in `YONDER_FOCUS_ONLY`.
+(a frame's inline `focus()`, its autofocus rows and the processed flag's
+lifecycle across the tree, modern and classic input), both in
+`YONDER_FOCUS_ONLY`.
 
 **F3, frames.** § 7: the cluster's focused document, the windows' `focus`
 and `blur`, `contentWindow.focus()`, `hasFocus()`, the frame removed;
@@ -848,7 +891,9 @@ leaves it out.
 - **The dialog and popover focusing steps** (booked in F1; `autofocus`
   itself is F2b's).
 - **Autofocus with scripts off**: a page read without scripts has no
-  binding, so it keeps no candidates (F2b).
+  binding, so it keeps no candidates (F2b). Nor with the Modern Web and
+  frames both off: the candidates are heard by libdom's mutation
+  listener, which a binding then does not have (F2b).
 - **A focus scroll in a nested scroll container or a frame's parent**
   (DEBTS's scroll-into-view row).
 - **A caret in an editing host**: it takes focus and its key events, but

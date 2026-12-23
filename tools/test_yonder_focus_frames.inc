@@ -2,7 +2,8 @@
  * frame's own inline focus() takes the window's focus, its parent's
  * activeElement becoming the frame element; a same-origin frame's
  * autofocus candidate is focused when its parent has nothing focused, and
- * nothing is when the parent has, or when the frame is of another origin.
+ * nothing is when the parent has, or when the frame is of another origin;
+ * then the lifecycle of autofocus's processed flag across the tree.
  * Included after the frames input and forms paint helpers (fi_page,
  * fi_widget), whose parent and frame these are. */
 
@@ -33,15 +34,15 @@ static const char *ff_name(char *out, size_t cap, bool modern, const char *what)
 }
 
 /* The parent's `body`, its frame `a` answered `child` at `child_url`:
- * then, after the rendering update, the parent document's own focused
- * element is `parent_want` and the frame's `frame_want` ("" for none).
- * When the frame has it, the frame is the focused document, the parent's
- * activeElement is the frame element (as script reads it, with the Modern
- * Web's DOM), and the frame's field matches :focus and :focus-visible with
- * the keyboard in its widget; when the parent's own field has it, that
- * field does. */
-static void ff_case(bool modern, const char *how, const char *body, const char *child_url, const char *child,
-                    const char *parent_want, const char *frame_want)
+ * then, after `updates` rendering updates 500 ms apart, the parent
+ * document's own focused element is `parent_want` and the frame's
+ * `frame_want` ("" for none, or for a frame gone). When the frame has it,
+ * the frame is the focused document, the parent's activeElement is the
+ * frame element (as script reads it, with the Modern Web's DOM), and the
+ * frame's field matches :focus and :focus-visible with the keyboard in its
+ * widget; when the parent's own field has it, that field does. */
+static void ff_case_after(bool modern, const char *how, const char *body, const char *child_url, const char *child,
+                          int updates, const char *parent_want, const char *frame_want)
 {
     char name[200], what[200];
     Page *a = fi_page(body, child_url, child, modern);
@@ -54,7 +55,8 @@ static void ff_case(bool modern, const char *how, const char *body, const char *
     g.view.cls = &kViewClass;
     g.root.bounds = g.view.bounds;
     forms_place();
-    ff_rendering_update();
+    for (int i = 0; i < updates; i++)
+        ff_rendering_update();
     a = frames_of(&g.page, "a");
     const char *pgot = ff_focused_in(&g.page), *fgot = ff_focused_in(a);
     snprintf(what, sizeof(what), "%s: the parent's focus is '%s' and the frame's '%s'", how, parent_want, frame_want);
@@ -83,6 +85,111 @@ static void ff_case(bool modern, const char *how, const char *body, const char *
     frames_load_drop();
 }
 
+static void ff_case(bool modern, const char *how, const char *body, const char *child_url, const char *child,
+                    const char *parent_want, const char *frame_want)
+{
+    ff_case_after(modern, how, body, child_url, child, 1, parent_want, frame_want);
+}
+
+/* A same-origin frame `a` whose own frame `b`, of the root's origin, holds
+ * an autofocus candidate, `a` itself of `a_origin`: the candidate is
+ * focused only when every document above it is of its origin (HTML's
+ * insertion steps; FOCUS.md § 4). Says too whether `b` was given a member
+ * at all. */
+static void ff_nested(bool modern, const char *how, const char *a_url, bool want)
+{
+    char name[200], what[200], child[400];
+    fake_answer(NULL, "https://fixture.test/ff-gc", 200, FI_HTML_TYPE,
+                "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style><input id=g autofocus>");
+    snprintf(child, sizeof(child),
+             "<style>html,body{margin:0}iframe{display:block;width:200px;height:60px;border:0}</style>"
+             "<iframe id=b src=https://fixture.test/ff-gc></iframe>");
+    Page *a = fi_page("", a_url, child, modern);
+    fi_settle();
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    ff_rendering_update();
+    ff_rendering_update();
+    a = frames_of(&g.page, "a");
+    Page *b = a != NULL ? frames_of(a, "b") : NULL;
+    snprintf(what, sizeof(what), "%s: the inner frame is laid out", how);
+    check(b != NULL && b->tree != NULL, ff_name(name, sizeof(name), modern, what));
+    printf("  %s (%s): the inner frame %s a member\n", how, modern ? "modern" : "classic",
+           b != NULL && b->frame_host != NULL ? "has" : "has no");
+    const char *got = ff_focused_in(b);
+    snprintf(what, sizeof(what), "%s: the inner frame's candidate %s", how, want ? "is focused" : "is not");
+    check(os64_streq(got, want ? "g" : ""), ff_name(name, sizeof(name), modern, what));
+    if (!os64_streq(got, want ? "g" : ""))
+        printf("  inner frame '%s'\n", got);
+    frames_load_drop();
+}
+
+/* A same-origin frame whose own script focused its field, then a person's
+ * press in the parent, which takes the window's focus to the root while
+ * the frame's document keeps its focused element; then a candidate the
+ * frame's script inserts is focused, since HTML asks only whether the
+ * top-level document's focused area is that document itself. */
+static void ff_remembered(bool modern)
+{
+    char name[200], what[200], child[600];
+    static const char how[] = "the frame remembers its field, a press gives the root the focus, then the frame's candidate";
+    snprintf(child, sizeof(child),
+             "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style>"
+             "<input id=f><script>document.getElementById('f').focus();setTimeout(function(){"
+             "var i=document.createElement('input');i.id='g';i.autofocus=true;document.body.appendChild(i);},1600);"
+             "</script>");
+    Page *a = fi_page("", "https://fixture.test/ff-remember", child, modern);
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    ff_rendering_update();
+    fi_click(500, 400);
+    snprintf(what, sizeof(what), "%s: the press gives the root the window's focus", how);
+    check(a != NULL && focus_page() == &g.page, ff_name(name, sizeof(name), modern, what));
+    for (int i = 0; i < 4; i++)
+        ff_rendering_update();
+    a = frames_of(&g.page, "a");
+    const char *got = ff_focused_in(a);
+    snprintf(what, sizeof(what), "%s: the candidate is focused", how);
+    check(os64_streq(got, "g") && focus_page() == a, ff_name(name, sizeof(name), modern, what));
+    if (!os64_streq(got, "g"))
+        printf("  frame '%s', parent '%s'\n", got, ff_focused_in(&g.page));
+    frames_load_drop();
+}
+
+/* AUTOFOCUS'S FLAG AND ITS REFUSALS across the tree (FOCUS.md § 4's
+ * lifecycle table): a share refused for its origin sets nothing, the
+ * root's focus alone is asked, the flag outlives the frame whose candidate
+ * set it, an inner frame under one of another origin is refused, and a
+ * frame's own target refuses its candidates. */
+static void focus_frames_autofocus_round(bool modern)
+{
+    static const char frame_head[] = "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style>";
+    static const char late[] = "<script>setTimeout(function(){var i=document.createElement('input');i.id='late';"
+                               "i.autofocus=true;document.body.appendChild(i);},800);</script>";
+    char child[600], body[600];
+    snprintf(child, sizeof(child), "%s<input id=f autofocus>", frame_head);
+    ff_case_after(modern, "a frame of another origin refused, then the root's own candidate", late,
+                  "https://other.test/ff-auto", child, 4, "late", "");
+    ff_remembered(modern);
+    snprintf(child, sizeof(child), "%s<input id=f autofocus>", frame_head);
+    snprintf(body, sizeof(body),
+             "<script>setTimeout(function(){document.getElementById('a').remove();},600);"
+             "setTimeout(function(){var i=document.createElement('input');i.id='late';i.autofocus=true;"
+             "document.body.appendChild(i);},1200);</script>");
+    ff_case_after(modern, "a frame's candidate focused, the frame removed, then the root's candidate", body,
+                  "https://fixture.test/ff-gone", child, 5, "", "");
+    ff_nested(modern, "a frame of the root's origin inside one of another", "https://other.test/ff-mid", false);
+    ff_nested(modern, "a frame of the root's origin inside one of its origin", "https://fixture.test/ff-mid", true);
+    snprintf(child, sizeof(child), "%s<input id=f autofocus><p id=t style='margin-top:400px'>t</p>", frame_head);
+    fake_answer(NULL, "https://fixture.test/ff-frag", 200, FI_HTML_TYPE, child);
+    ff_case(modern, "a frame's address names an element of it", "", "https://fixture.test/ff-frag#t", child, "", "");
+    ff_case(modern, "a frame's address names none", "", "https://fixture.test/ff-frag#nowhere", child, "", "f");
+}
+
 static void focus_frames_round(bool modern)
 {
     static const char frame_head[] = "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style>";
@@ -108,6 +215,8 @@ static void focus_frames_cases(void)
     frames_budget(false);
     focus_frames_round(true);
     focus_frames_round(false);
+    focus_frames_autofocus_round(true);
+    focus_frames_autofocus_round(false);
     s_started_cycles = started_cycles;
     s_started_us = started_us;
     clock_step = step_was;

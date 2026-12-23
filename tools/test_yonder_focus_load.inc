@@ -113,10 +113,27 @@ static void focus_autofocus_cases(void)
                          "i.id='c';i.autofocus=true;document.body.appendChild(i);</script>", "c");
     focus_autofocus_case("the attribute set in the tree adds nothing",
                          "<input id=a><script>document.getElementById('a').autofocus=true;</script>", "");
+    // A host whose scripts never needed a binding: the Modern Web skips a
+    // `nomodule` script, and the parse's end binds for the candidate.
+    focus_autofocus_case("a script host with no binding at the parse's end",
+                         "<input id=a autofocus><script nomodule>document.title='ran';</script>", "a");
     // With scripts off a page keeps no candidates (FOCUS.md § 11's row).
     loop_scripts_off = true;
     focus_autofocus_case("scripts off", "<input id=a autofocus>", "");
     loop_scripts_off = false;
+    // The Modern Web off: a binding hears candidates only in a frames
+    // cluster, so with frames off no binding is made for them (§ 11's row).
+    loop_modern_off = true;
+    if (s_frames_switch) {
+        focus_autofocus_case("the Modern Web off, frames on", "<input id=a autofocus>", "a");
+    } else {
+        loop_page("<input id=a autofocus>");
+        bool arrived = loop_settle() && g.page.tree != NULL;
+        check(arrived && os64_streq(focus_load_focused(), "") && yonder_scripts_binding(g.page.scripts) == NULL,
+              "autofocus (the Modern Web and frames off): nothing is focused, and no binding is made for it");
+        loop_drop();
+    }
+    loop_modern_off = false;
 }
 
 static void focus_load_cases(void)

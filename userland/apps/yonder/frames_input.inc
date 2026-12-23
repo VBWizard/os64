@@ -298,8 +298,8 @@ static void focus_page_move(Page *to)
 
 // The document of the page the window is bringing in, NULL while it brings
 // in none: the newest that has one, the stream's (once its parse has a
-// document, and from the parse's finish until it lets the page go, while
-// the binding a scriptless page makes for its autofocus is born), then the
+// document, and from the parse's finish until stream_drop clears the
+// stream, the span in which the finish makes its bindings), then the
 // one whose DOMContentLoaded runs (g.finishing), then the one waiting for
 // its sheets (g.coming). HTML makes a navigation's document the window's
 // own as it commits, before its parse, so this is the window's top-level
