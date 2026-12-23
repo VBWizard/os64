@@ -106,6 +106,23 @@ static void focus_asked_case(const char *how, const char *page, int updates, con
 
 static void focus_asked_cases(void)
 {
+    // A covered window runs no step, so a page arriving covered asks for no
+    // frame for its candidate until it is shown.
+    loop_page("<input id=a><input id=b autofocus>");
+    g.covered = true;
+    bool covered_arrived = loop_settle() && g.page.tree != NULL;
+    now_ms += 500;
+    (void)script_turn();
+    (void)loop_settle();
+    bool covered_asked = host_frame_asked();
+    g.covered = false;
+    const char *uncovered = covered_arrived ? focus_load_focused_asked() : "";
+    check(covered_arrived && !covered_asked && os64_streq(uncovered, "b"),
+          "frame asked for (a page arriving covered, its candidate): none while covered, then the element is focused");
+    if (!covered_arrived || covered_asked || !os64_streq(uncovered, "b"))
+        printf("  arrived %d, asked while covered %d, then focused '%s'\n", (int)covered_arrived, (int)covered_asked,
+               uncovered);
+    loop_drop();
     focus_asked_case("a page with no script, its candidate", "<input id=a><input id=b autofocus>", 1, "b");
     focus_asked_case("a timer and no animation frame, its candidate",
                      "<input id=a autofocus><script>setTimeout(function(){},3000);</script>", 1, "a");
@@ -122,6 +139,19 @@ static void focus_asked_cases(void)
     focus_asked_case("an idle page, a timer hides the focused field",
                      "<input id=a><input id=b><script>document.getElementById('a').focus();"
                      "setTimeout(function(){document.getElementById('a').style.display='none';},600);</script>",
+                     3, "");
+    focus_asked_case("an idle page, a timer removes the focused field",
+                     "<input id=a><input id=b><script>document.getElementById('a').focus();"
+                     "setTimeout(function(){document.getElementById('a').remove();},600);</script>",
+                     3, "");
+    // A style sheet's rule moves the style and not the document.
+    focus_asked_case("an idle page, a timer's style rule hides the focused field",
+                     "<style></style><input id=a><input id=b><script>document.getElementById('a').focus();"
+                     "setTimeout(function(){document.styleSheets[0].insertRule('#a{display:none}',0);},600);</script>",
+                     3, "");
+    focus_asked_case("an idle page, a timer takes the focused element's tabindex",
+                     "<div id=a tabindex=0>a</div><input id=b><script>document.getElementById('a').focus();"
+                     "setTimeout(function(){document.getElementById('a').removeAttribute('tabindex');},600);</script>",
                      3, "");
 }
 
@@ -169,7 +199,8 @@ static void focus_autofocus_case_after(const char *how, const char *page, int up
 /* THE ROOT'S TARGET follows its fragment after the arrival (page_target):
  * a fragment navigation to an element refuses a candidate inserted after
  * it, one that leaves the element lets the next candidate in, a traversal
- * back to the entry before it does too, and pushState leaves the target
+ * back to the entry before it does too and one back to the element refuses
+ * again, and pushState leaves the target
  * as it was (the kit's af-target-chrome.json). */
 static void focus_autofocus_target_cases(void)
 {
@@ -188,6 +219,10 @@ static void focus_autofocus_target_cases(void)
     snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
              "setTimeout(function(){history.back();},600);" FA_LATE "</script>", 1200);
     focus_autofocus_case_after("arrived at an element, a traversal back to none, then a candidate", page, 8, "late");
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
+             "setTimeout(function(){location.hash='';},600);setTimeout(function(){history.back();},900);" FA_LATE
+             "</script>", 1600);
+    focus_autofocus_case_after("arrived at an element, left it, a traversal back to it, then a candidate", page, 8, "");
     snprintf(page, sizeof(page), "<p id=t>t</p><script>setTimeout(function(){history.pushState(null,'','#t');},600);"
              FA_LATE "</script>", 1200);
     focus_autofocus_case_after("pushState to an element's fragment, then a candidate", page, 8, "late");
@@ -226,6 +261,97 @@ static void focus_autofocus_cases(void)
                          "i.id='c';i.autofocus=true;document.body.appendChild(i);</script>", "c");
     focus_autofocus_case("the attribute set in the tree adds nothing",
                          "<input id=a><script>document.getElementById('a').autofocus=true;</script>", "");
+    // An insertion of several nodes at once takes each.
+    focus_autofocus_case("inserted after another node in one insertion",
+                         "<input id=a><script>var f=document.createDocumentFragment();"
+                         "f.appendChild(document.createElement('input'));var i=document.createElement('input');"
+                         "i.id='c';i.autofocus=true;f.appendChild(i);document.body.appendChild(f);</script>", "c");
+    // A candidate inserted again moves to the list's end (HTML's insertion
+    // steps remove it and append it), so the one after it is first.
+    focus_autofocus_case("the first inserted again after the second",
+                         "<input id=a autofocus><input id=b autofocus>"
+                         "<script>document.body.appendChild(document.getElementById('a'));</script>", "b");
+    // One moved into another document is no candidate of this one's.
+    focus_autofocus_case("the first moved into another document",
+                         "<input id=a autofocus><input id=b autofocus><script>"
+                         "var d=document.implementation.createHTMLDocument('');"
+                         "d.body.appendChild(document.getElementById('a'));</script>", "b");
+    // An element inserted away from the window's tree is no candidate, so a
+    // list full of them leaves room for the one inserted into it.
+    focus_autofocus_case("a full list's worth inserted outside the document, then one in it",
+                         "<input id=a><script>var d=document.createElement('div');"
+                         "for(var k=0;k<20;k++){var e=document.createElement('input');e.autofocus=true;d.appendChild(e);}"
+                         "var i=document.createElement('input');i.id='c';i.autofocus=true;"
+                         "document.body.appendChild(i);</script>", "c");
+    // Candidates past the list's room are not taken, and the first is
+    // focused all the same.
+    char many[1200];
+    size_t used = 0;
+    for (int k = 0; k < 24 && used < sizeof(many); k++)
+        used += (size_t)snprintf(many + used, sizeof(many) - used, "<input id=f%d autofocus>", k);
+    focus_autofocus_case("more candidates than the list holds", many, "f0");
+    // A press made the last focus: the candidate focused after it shows no
+    // ring, as a script's focus() after a press shows none.
+    loop_page("<button id=b onclick=\"this.blur();var i=document.createElement('button');i.id='c';"
+              "i.textContent='c';i.autofocus=true;document.body.appendChild(i);\">b</button>");
+    bool pressed_arrived = loop_settle() && g.page.tree != NULL && probe_field("b") != NULL;
+    if (pressed_arrived)
+        ui_click_on("b");
+    const char *after_press = pressed_arrived ? focus_load_focused() : "";
+    const os64_html_node_t *c = probe_id("c");
+    check(pressed_arrived && os64_streq(after_press, "c") && c != NULL && (c->state & OS64_HTML_STATE_FOCUS) != 0 &&
+              (c->state & OS64_HTML_STATE_FOCUS_VISIBLE) == 0,
+          "autofocus (after a press focused another and let it go): the candidate is focused, with no ring");
+    if (!os64_streq(after_press, "c"))
+        printf("  focused '%s', wanted 'c'\n", after_press);
+    loop_drop();
+    // A form's reset asked in a frame's turn is no focus ask: the focused
+    // field keeps the document's focus and the keyboard.
+    loop_page("<form id=f><input id=a></form><script>document.getElementById('a').focus();"
+              "setTimeout(function(){document.getElementById('f').reset();},600);</script>");
+    bool reset_arrived = loop_settle() && g.page.tree != NULL;
+    const char *after_reset = "";
+    for (int i = 0; i < 3 && reset_arrived; i++)
+        after_reset = focus_load_focused();
+    FormWidget *reset_field = probe_field("a");
+    check(reset_arrived && os64_streq(after_reset, "a") && reset_field != NULL && g.ui.focus == reset_field->w,
+          "autofocus's turn (a form reset in a frame's turn): the focused field keeps the focus and the keyboard");
+    loop_drop();
+    // A reset asked in a frame's turn is carried out at the turn's end, so
+    // the field's widget shows the default value again.
+    loop_page("<form id=f><input id=a value=first></form><script>document.getElementById('a').value='typed';"
+              "setTimeout(function(){document.getElementById('f').reset();},600);</script>");
+    reset_arrived = loop_settle() && g.page.tree != NULL;
+    for (int i = 0; i < 3 && reset_arrived; i++)
+        (void)focus_load_focused();
+    reset_field = probe_field("a");
+    check(reset_arrived && reset_field != NULL && os64_streq(reset_field->text, "first"),
+          "autofocus's turn (a form reset in a frame's turn): the field shows its default value");
+    if (reset_field != NULL && !os64_streq(reset_field->text, "first"))
+        printf("  the field shows [%s]\n", reset_field->text);
+    loop_drop();
+    // A constraint report and then a focus() in one task: the window's
+    // keyboard follows the asks in the order they were made, so the field
+    // focused last has it, as in Chrome 159 (the kit's
+    // `report-focus-chrome.json`: `b` focused, a key typed into it).
+    loop_page("<form><input id=a required><input id=b></form><script>setTimeout(function(){"
+              "document.getElementById('a').reportValidity();document.getElementById('b').focus();},600);</script>");
+    bool report_arrived = loop_settle() && g.page.tree != NULL;
+    const char *after_report = "";
+    for (int i = 0; i < 3 && report_arrived; i++)
+        after_report = focus_load_focused();
+    FormWidget *report_a = probe_field("a"), *report_b = probe_field("b");
+    check(report_arrived && os64_streq(after_report, "b") && report_b != NULL && g.ui.focus == report_b->w,
+          "autofocus's turn (a report, then a focus() in one task): the field focused last has the keyboard");
+    if (!os64_streq(after_report, "b") || report_b == NULL || g.ui.focus != report_b->w)
+        printf("  focused '%s'; the keyboard on a %d, on b %d\n", after_report,
+               (int)(report_a != NULL && g.ui.focus == report_a->w), (int)(report_b != NULL && g.ui.focus == report_b->w));
+    loop_drop();
+    // A page with no script and no candidate is given no binding.
+    loop_page("<input id=a><p>plain</p>");
+    check(loop_settle() && g.page.tree != NULL && yonder_scripts_binding(g.page.scripts) == NULL,
+          "autofocus (a page with no script and no candidate): no binding is made for it");
+    loop_drop();
     // A host whose scripts never needed a binding: the Modern Web skips a
     // `nomodule` script, and the parse's end binds for the candidate.
     focus_autofocus_case("a script host with no binding at the parse's end",

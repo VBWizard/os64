@@ -308,6 +308,14 @@ static void dom_focus_shape_cases(void)
         "assert(log.join('|')==='focus a false|focusin a false|blur a false|focusout a false|focus b false|focusin b false',"
         "'classic: '+log.join('|'));",
         "focus: the classic DOM");
+    /* autofocus reflects as a boolean attribute in the classic DOM too. */
+    dom_script(&f, STORAGE_ASSERT
+        "const e=document.createElement('input');"
+        "assert(e.autofocus===false,'unset: '+e.autofocus);"
+        "e.autofocus=true;assert(e.autofocus===true&&e.getAttribute('autofocus')==='','set: '+e.getAttribute('autofocus'));"
+        "e.setAttribute('autofocus','no');assert(e.autofocus===true,'any value is true');"
+        "e.autofocus=false;assert(!e.hasAttribute('autofocus')&&e.autofocus===false,'cleared');",
+        "focus: classic autofocus reflects");
     fixture_free(&f);
 }
 
