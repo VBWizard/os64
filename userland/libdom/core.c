@@ -1085,7 +1085,7 @@ static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_or
     if (origin->opaque)
         return origin->id && origin->id <= cluster->opaque_origin_serial &&
             !origin->scheme[0] && !origin->host[0] && !origin->port;
-    if (origin->id || !os64_memchr(origin->scheme, 0, sizeof(origin->scheme)) ||
+    if (origin->id || origin->file || !os64_memchr(origin->scheme, 0, sizeof(origin->scheme)) ||
         !os64_memchr(origin->host, 0, sizeof(origin->host))) return false;
     /* Round-trip a tuple through the shared parser before ownership changes.
      * Invalid/noncanonical input and parser allocation refusal grant no origin. */
@@ -1126,6 +1126,15 @@ os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
 bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
 {
     return d_cluster_opaque_origin(cluster, out);
+}
+
+bool os64_dom_cluster_opaque_origin_for(os64_dom_cluster_t *cluster, const way_origin_t *of, way_origin_t *out)
+{
+    way_origin_t token;
+    if (!of || !d_cluster_opaque_origin(cluster, &token)) return false;
+    token.file = of->opaque && of->file;
+    *out = token;
+    return true;
 }
 
 os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
@@ -1535,6 +1544,14 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     dom->document = document;
     dom->state = state;
     dom->options = selected;
+    /* Worked out here, once: d_document_origin is asked on every storage
+     * and cookie access, and must parse nothing there. With no memory for
+     * the parse the binding is refused as with none for its header. */
+    if (!d_address_origin(selected.url, &dom->address_origin)) {
+        os64_free(dom);
+        outcome->status = OS64_JS_HOST_FAILURE;
+        return NULL;
+    }
     dom->bytes = sizeof(*dom);
     dom->memory[OS64_DOM_MEM_OTHER] = (os64_dom_mem_t){sizeof(*dom), 1, 1};
     dom->anchor_class = os64_js_class_id(&anchor_slot);

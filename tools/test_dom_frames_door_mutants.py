@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the front door's security rules
 (userland/libdom: dom/frames.h over browsing_context.inc, frames.c and
-browsing.c), against tools/test_dom_host.sh --frames-door: a mutant is CAUGHT
+browsing.c, and what a document's origin decides), against tools/test_dom_host.sh --frames-door: a mutant is CAUGHT
 when the suite fails, MISSED when it passes, which means a test is missing
 and gets written. A build failure is neither.
 
@@ -21,6 +21,11 @@ first, each ending by its queued failure alone (fetch.c, xhr.c); and the
 fallback base a host hands (os64_dom_options_t.base_url): its copy at
 install and at the keep, and each resolver's use of it in place of the
 document's address, where a form's missing action still reads the address.
+And the document's origin (url.c d_document_origin): each check that asks
+it put back on the address's origin, the refusal of storage and cookies to
+an opaque origin and its exception for a file's, the file mark libway sets
+and a re-tokening keeps, the HTMLDocument and XMLDocument prototypes, and
+object's and embed's members.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -50,12 +55,21 @@ CORE = 'userland/libdom/core.c'
 KEEP = 'userland/libdom/window_keep.inc'
 FETCH = 'userland/libdom/fetch.c'
 XHR = 'userland/libdom/xhr.c'
+STORAGE = 'userland/libdom/storage.c'
+URL = 'userland/libdom/url.c'
+CLASSIC = 'userland/libdom/classic.c'
+DOCUMENT = 'userland/libdom/document.c'
+BLOB_URL = 'userland/libdom/blob_url.c'
+MSE = 'userland/libdom/mse.c'
+REPORT = 'userland/libdom/report.c'
+MESSAGE = 'userland/libdom/message.c'
+SHADOW = 'userland/libdom/shadow.c'
+IMPLEMENTATION = 'userland/libdom/implementation.c'
+ORIGIN = 'userland/libway/origin.c'
 WINDOW = 'userland/libdom/window.c'
 MIXIN = 'userland/libdom/mixin.c'
-URL = 'userland/libdom/url.c'
 CONTROLS = 'userland/libdom/controls.c'
 SHEETS = 'userland/libdom/sheets.c'
-CLASSIC = 'userland/libdom/classic.c'
 AUTHORITY = 'userland/libdom/navigation_authority.inc'
 OPEN = 'userland/libdom/window_open.inc'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
@@ -217,6 +231,64 @@ mutants = [
      '    if (request != NULL && request->cut) return JS_UNDEFINED;\n', '    (void)request;\n'),
     ('cut-xhr-says-error', XHR, '    return request->cut ? "abort" : "error";',
      '    (void)request;\n    return "error";'),
+    # F3.1: the document's origin is the one it was bound with, and every
+    # check below asks it (url.c d_document_origin); each mutant puts one
+    # check back on the address's origin, or drops a rule of the refusal.
+    ('origin-from-address', BROWSING,
+     '        return JS_NewString(ctx, d_document_origin_text(context, origin, sizeof(origin)) ? origin : "null");',
+     '        return JS_NewString(ctx, d_origin(context->url, origin, sizeof(origin)) ? origin : "null");'),
+    ('storage-key-from-address', STORAGE,
+     '    if (!d_document_origin_text(dom, area->origin, sizeof(area->origin)))',
+     '    if (!d_origin(dom->url, area->origin, sizeof(area->origin)))'),
+    ('storage-opaque-allowed', STORAGE,
+     '        if (d_document_storage_refused(dom))\n'
+     '            return d_error(ctx, "SecurityError", "Access is denied for this document");\n', ''),
+    ('storage-file-denied', URL, '    return origin.opaque && !origin.file;', '    return origin.opaque;'),
+    ('cookie-opaque-allowed', CLASSIC,
+     '        if (d_document_storage_refused(dom))\n'
+     '            return d_error(ctx, "SecurityError", "Access is denied for this document");\n', ''),
+    ('cookie-averse-after-throw', CLASSIC,
+     '        if (!d_window_document(dom, node)) return set ? JS_UNDEFINED : JS_NewString(ctx, "");\n',
+     '        if (d_document_storage_refused(dom))\n'
+     '            return d_error(ctx, "SecurityError", "Access is denied for this document");\n'
+     '        if (!d_window_document(dom, node)) return set ? JS_UNDEFINED : JS_NewString(ctx, "");\n'),
+    ('domain-get-from-address', DOCUMENT,
+     '        d_document_origin(dom, &origin);\n        return JS_NewString(ctx, origin.opaque ? "" : origin.host);',
+     '        way_origin_of(dom->url, 0, &origin);\n        return JS_NewString(ctx, origin.opaque ? "" : origin.host);'),
+    ('domain-set-from-address', DOCUMENT,
+     '    d_document_origin(dom, &origin);\n    bool allowed = false;',
+     '    way_origin_of(dom->url, 0, &origin);\n    bool allowed = false;'),
+    ('blob-origin-from-address', BLOB_URL,
+     '    if (!d_document_origin_text(dom, origin, sizeof(origin)))',
+     '    if (!d_origin(dom->url, origin, sizeof(origin)))'),
+    ('mse-origin-from-address', MSE,
+     '    if (!d_document_origin_text(dom, origin, sizeof(origin)))',
+     '    if (!d_origin(dom->url, origin, sizeof(origin)))'),
+    ('referrer-from-address', FETCH,
+     '                d_document_origin(dom, &mine);', '                way_origin_of(dom->url, 0, &mine);'),
+    ('muted-from-address', REPORT,
+     '    return !d_document_origin_text(dom, page, sizeof(page)) || !os64_streq(page, script);',
+     '    return !d_origin(dom->url, page, sizeof(page)) || !os64_streq(page, script);'),
+    ('message-origin-from-address', MESSAGE,
+     '    d_document_origin(dom, out);\n}', '    way_origin_of(dom->url, 0, out);\n}'),
+    ('file-mark-dropped', ORIGIN, '        out->file = true;\n', ''),
+    ('file-mark-not-kept', CORE, '    token.file = of->opaque && of->file;', '    token.file = false;'),
+    ('html-document-unrefined', SHADOW,
+     '    if (dom->html_document_proto != NULL && n->kind == OS64_HTML_DOCUMENT) return dom->html_document_proto->value;\n',
+     ''),
+    ('xml-document-as-html', IMPLEMENTATION,
+     ': dom->xml_document_proto->value);', ': dom->html_document_proto->value);'),
+    ('new-document-falls-back-to-html', IMPLEMENTATION,
+     '    if (!JS_IsObject(prototype)) {\n', '    if (false) {\n'),
+    ('object-members-gone', FRAMES,
+     '    if (magic >= E_CONTENT_WINDOW) return JS_NULL;', '    if (magic >= E_CONTENT_WINDOW) return JS_UNDEFINED;'),
+    ('embed-svg-gone', FRAMES,
+     ': magic == E_SVG_DOCUMENT ? D_KIND(D_PROTO_OBJECT) | D_KIND(D_PROTO_EMBED) : D_KIND(D_PROTO_OBJECT);',
+     ': D_KIND(D_PROTO_OBJECT);'),
+    ('embedded-unbranded', FRAMES,
+     '    if ((on & D_KIND(kind)) == 0) return JS_ThrowTypeError(ctx, "Illegal invocation");\n'
+     '    if (magic >= E_CONTENT_WINDOW)',
+     '    (void)on;\n    (void)kind;\n    if (magic >= E_CONTENT_WINDOW)'),
     # The fallback base (os64_dom_options_t.base_url): copied at install,
     # given by the keep, and what every resolver takes before the
     # document's <base href>, its address left to location and the URL.

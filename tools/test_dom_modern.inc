@@ -227,7 +227,7 @@ static void dom_modern_cases(void)
         "modern-on-transition-names");
     dom_script(&f, MODERN_ASSERT
         "function tag(o){return Object.prototype.toString.call(o)}"
-        "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object Document]');"
+        "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object HTMLDocument]');"
         "assert(tag(document.createElement('section'))==='[object HTMLElement]');"
         "assert(tag(document.createElement('input'))==='[object HTMLInputElement]');"
         "assert(tag(document.createTextNode('t'))==='[object Text]'&&tag(document.createComment('c'))==='[object Comment]');"

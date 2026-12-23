@@ -664,8 +664,8 @@ click a page dispatches is what WPT and pages ask the new constructor for.
 - **The SVG subclasses and SVG's types**, 95 interfaces: slice 6.
 - **The feature-announcing element interfaces** (§ Classification).
 - **`HTMLAllCollection`** (0e's P3c; built 2026-12-22 with `document.all`),
-  **`XMLDocument`** (documents of their
-  own share Document's prototype today) and **`MathMLElement`**.
+  **`XMLDocument`** (built 2026-12-23 with `HTMLDocument`, IFRAME.md F3.1)
+  and **`MathMLElement`**.
 - **(b)'s deferred members** (Appendix B, class d): `files` (a FileList needs
   the file picker), `list` and `HTMLDataListElement` (§ Rulings, 6),
   `showPicker`, `webkitdirectory` and `webkitEntries`, `alpha` and

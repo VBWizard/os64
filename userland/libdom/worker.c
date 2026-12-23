@@ -526,11 +526,8 @@ static bool worker_options_read(os64_dom_t *dom, JSContext *ctx, JSValueConst op
 static bool script_allowed(const os64_dom_t *dom, const char *address)
 {
     if (os64_memcmp(address, "data:", 5) == 0) return true;
-    way_origin_t mine;
-    if (dom->binding_origin != NULL) mine = *dom->binding_origin;
-    else way_origin_of(dom->url != NULL ? dom->url : "about:blank", 0, &mine);
     char text[WAY_ORIGIN_TEXT_MAX], theirs[WAY_ORIGIN_TEXT_MAX];
-    return way_origin_serialize(&mine, text, sizeof(text)) && d_origin(address, theirs, sizeof(theirs)) &&
+    return d_document_origin_text(dom, text, sizeof(text)) && d_origin(address, theirs, sizeof(theirs)) &&
            !os64_streq(text, "null") && os64_streq(text, theirs);
 }
 

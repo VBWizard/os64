@@ -266,7 +266,7 @@ static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     if (dom->options.blobs == NULL)
         return JS_ThrowTypeError(ctx, "This page cannot name a Blob");
     char origin[WAY_ORIGIN_TEXT_MAX], uuid[37];
-    if (!d_origin(dom->url != NULL ? dom->url : "about:blank", origin, sizeof(origin)))
+    if (!d_document_origin_text(dom, origin, sizeof(origin)))
         os64_strcopy(origin, sizeof(origin), "null");
     if (!d_uuid_text(dom, ctx, uuid))
         return JS_EXCEPTION;

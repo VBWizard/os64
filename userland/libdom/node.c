@@ -151,6 +151,7 @@ static const uint8_t kTagKinds[OS64_HTML_TAG_COUNT] = {
     [OS64_HTML_TAG_VIDEO] = D_PROTO_VIDEO,
     [OS64_HTML_TAG_SCRIPT] = D_PROTO_SCRIPT, [OS64_HTML_TAG_A] = D_PROTO_ANCHOR,
     [OS64_HTML_TAG_LINK] = D_PROTO_LINK, [OS64_HTML_TAG_IFRAME] = D_PROTO_IFRAME,
+    [OS64_HTML_TAG_OBJECT] = D_PROTO_OBJECT, [OS64_HTML_TAG_EMBED] = D_PROTO_EMBED,
     [OS64_HTML_TAG_OPTION] = D_PROTO_OPTION, [OS64_HTML_TAG_OPTGROUP] = D_PROTO_OPTGROUP,
     [OS64_HTML_TAG_TEMPLATE] = D_PROTO_TEMPLATE, [OS64_HTML_TAG_LABEL] = D_PROTO_LABEL,
     [OS64_HTML_TAG_FIELDSET] = D_PROTO_FIELDSET, [OS64_HTML_TAG_LEGEND] = D_PROTO_LEGEND,
@@ -952,7 +953,8 @@ int d_node_install(os64_dom_t *dom, JSContext *ctx)
                 d_method(dom, ctx, prototype, methods[i].name, method, methods[i].argc, methods[i].magic) < 0) return -1;
     }
     if (d_name_only_prototypes(dom, ctx) < 0 || d_svg_prototypes(dom, ctx) < 0) return -1;
-    if (d_shadow_prototypes(dom, ctx) < 0 || d_data_prototypes(dom, ctx) < 0) return -1;
+    if (d_shadow_prototypes(dom, ctx) < 0 || d_data_prototypes(dom, ctx) < 0 ||
+        d_document_prototypes(dom, ctx) < 0) return -1;
     return d_geometry_install(dom, ctx);
 }
 

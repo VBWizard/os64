@@ -749,8 +749,10 @@ void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaq
  * `cap` bytes with the NUL, answers the length written, and sets `*whole`
  * false when more did not fit — the read then asks again with more room;
  * `set` hears one string a script assigned, as a Set-Cookie value. With no
- * provider the document is cookie-averse: it reads "" and an assignment
- * does nothing. `enabled` answers whether the browser keeps cookies at all,
+ * provider a document reads "" and an assignment does nothing. Neither is
+ * asked for a document of an opaque origin, which throws a SecurityError
+ * both ways, a file document's excepted (it reads as the provider says, as
+ * other browsers answer it). `enabled` answers whether the browser keeps cookies at all,
  * which is navigator.cookieEnabled: a provider whose jar refuses every
  * cookie answers false. NULL means it does whenever there is a provider.
  * The callbacks must not enter JS.
@@ -764,17 +766,20 @@ typedef struct {
 void os64_dom_set_cookies(os64_dom_t *dom, const os64_dom_cookies_t *cookies);
 
 /* WEB STORAGE (HTML § 12.2): localStorage and sessionStorage, each a map
- * of strings per origin, the page's origin being its address's scheme,
- * host and port. libdom holds the map a page sees; where an area is KEPT
+ * of strings per origin, the page's origin being its document's (the
+ * origin it was bound with, which an about:blank frame inherits from its
+ * parent, else its address's scheme, host and port), serialized. libdom
+ * holds the map a page sees; where an area is KEPT
  * is the host's, through a provider per area, and the store is the shared
  * state, not any one page's copy of it: another window on the same origin
  * may change it at any time. So the binding reads the store when a task
  * first touches the area and the store has moved since it last read it,
  * and hands back only what this page changed, never its whole map; the
  * host merges that onto the store as it then stands
- * (os64_dom_storage_merge). A page whose origin is opaque (about:blank, a
- * file, a gopher menu), or an area with no provider, keeps its map for its
- * own life and nowhere else.
+ * (os64_dom_storage_merge). A page whose origin is opaque is refused both
+ * areas (SecurityError), except a file's (way_origin_t's `file`, which an
+ * about:blank frame of a file inherits), which, like an area with no
+ * provider, keeps its map for its own life and nowhere else.
  *
  * Strings keep every code unit a script gave them, a lone surrogate and
  * U+0000 included, as WTF-8; the store is bytes the host moves and does
