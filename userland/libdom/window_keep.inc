@@ -10,9 +10,10 @@
  * Three steps, as the replace's (browsing_context.inc) are, split where the
  * host's fallible arrival parser comes between them:
  *   - the PREPARE checks and makes every object and every block the commit
- *     will need: the arrival's address and referrer copied, a Selection
- *     and its range holder, a navigation timing entry, the census's room,
- *     and a queue node for each request the binding has out. Each object
+ *     will need: the arrival's address, referrer and fallback base copied,
+ *     a Selection and its range holder, a navigation timing entry, the
+ *     census's room, and a queue node for each request the binding has
+ *     out. Each object
  *     is made only for an interface the binding installed (a binding with
  *     Modern Web off has no Selection and no timing entry, and the engine
  *     may not know their classes), and the commit swaps only what was made;
@@ -30,7 +31,7 @@ struct os64_dom_keep {
     os64_dom_t *binding;
     uint64_t expected;
     /* The arrival's until the commit, the old document's after it. */
-    char *url, *referrer;
+    char *url, *referrer, *base_url;
     int64_t last_modified;
     DValue *selection, *holder, *entry;
     /* The census's room (d_census_room); taken by the settle's mark. */
@@ -94,6 +95,7 @@ static void keep_free(os64_dom_keep_t *keep)
     os64_dom_t *dom = keep->binding;
     d_free(dom, keep->url);
     d_free(dom, keep->referrer);
+    d_free(dom, keep->base_url);
     os64_js_outcome_t access;
     JSContext *ctx = dom->closed ? NULL : os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
     DValue *values[] = {keep->selection, keep->holder, keep->entry};
@@ -144,6 +146,7 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     size_t requests = os64_dom_fetches_pending(binding);
     bool made = (keep->url = keep_copy(binding, arrival->url)) != NULL &&
         (!arrival->referrer || !arrival->referrer[0] || (keep->referrer = keep_copy(binding, arrival->referrer))) &&
+        (!arrival->base_url || (keep->base_url = keep_copy(binding, arrival->base_url))) &&
         (!binding->selection || (keep->selection = d_selection_fresh(binding, ctx))) &&
         d_ranges_holder_fresh(binding, ctx, &keep->holder) == 0 &&
         (!binding->navigation_entry || (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url))) &&
@@ -167,11 +170,13 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
 static void keep_swap(os64_dom_keep_t *keep)
 {
     os64_dom_t *dom = keep->binding;
-    char *url = dom->url, *referrer = dom->referrer;
+    char *url = dom->url, *referrer = dom->referrer, *base_url = dom->base_url;
     dom->url = keep->url;
     dom->referrer = keep->referrer;
+    dom->base_url = keep->base_url;
     keep->url = url;
     keep->referrer = referrer;
+    keep->base_url = base_url;
     dom->options.last_modified = keep->last_modified;
     dom->readiness = OS64_DOM_LOADING;
     /* A navigation the old document asked for is void: one is under way. */
