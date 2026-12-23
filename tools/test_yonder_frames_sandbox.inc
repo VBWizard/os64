@@ -266,6 +266,14 @@ static void frames_sandbox_cases(void) {
         check(os64_streq(frames_text_in(a,"x"),"-"),"frames sandbox: its handler attribute does not run");
         check(sandbox_is(sandbox_read("frames[0].eval('1+1')"),"2","eval"),
               "frames sandbox: the page's script still runs in it from outside");
+        /* Its document reopened and written by the page: the written
+         * script does not run, and its noscript is still markup. */
+        (void)frames_js("var d=frames[0].document;d.open();d.write('<p id=x>w</p><script>document.getElementById(\"x\")"
+                        ".textContent+=\" ran\"<\\/script><noscript><p id=n>ns2</p></noscript>');d.close()");
+        frames_scripts_settle();
+        check(sandbox_is(sandbox_read("frames[0].document.getElementById('x').textContent+'|'+"
+                                      "frames[0].document.getElementById('n').textContent"),"w|ns2","written"),
+              "frames sandbox: a script written into it does not run");
         frames_load_drop();
     }
 

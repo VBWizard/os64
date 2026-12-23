@@ -571,25 +571,19 @@ static void fi_doors(bool modern) {
           fi_name(name,sizeof(name),"the record's line counts again, never twice"));
     frames_load_drop();
 
-    /* A stand-in in a frame (a frame element, a frameset's, here made by
-     * a script, which has no Page) is a link in a frame: nothing opens,
-     * and the record says so. */
-    a=fi_page("","https://fixture.test/f.html",
-              "<style>html,body{margin:0}frame{position:absolute;left:20px;top:10px;width:100px;height:50px}</style>"
-              "<div id=d></div><script>var f=document.createElement('frame');f.id='s';f.src='x.html';"
-              "document.getElementById('d').after(f)</script>",modern);
+    /* A stand-in in a frame (a frameset's frame, which has no Page) is a
+     * link in a frame: nothing opens, and the record says so. */
+    a=fi_page("","https://fixture.test/f.html","<frameset><frame id=s src=x.html></frameset>",modern);
     fi_click(134,74);
     check(a!=NULL && a->first_child==NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
           frames_record_count("stand-in clicked in a frame")==1,
           fi_name(name,sizeof(name),"a stand-in in a frame opens nothing, and says so once"));
     frames_load_drop();
 
-    /* A stand-in at the top, frames on: its click opens its source, as
-     * with frames off. */
+    /* A stand-in at the top, frames on (a frameset's frame): its click
+     * opens its source, as with frames off. */
     probe_modern_off=!modern;
-    frames_load_page(FI_PARENT "<style>frame{position:absolute;left:100px;top:50px;width:200px;height:100px;"
-                     "border:4px solid #000;padding:0}</style><script>var f=document.createElement('frame');"
-                     "f.id='s';f.src='x.html';document.body.appendChild(f)</script>","https://fixture.test/page",true);
+    frames_load_page("<frameset><frame id=s src=x.html></frameset>","https://fixture.test/page",true);
     probe_modern_off=false;
     fi_settle();
     fi_click(150,80);
