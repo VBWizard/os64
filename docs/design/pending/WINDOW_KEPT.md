@@ -15,13 +15,17 @@ hold**, and otherwise the document gets a window of its own, as every
 other navigation does:
 
 1. **Its iframe was inserted with an address**: when the element became
-   connected it had a `src` whose value, with ASCII whitespace stripped,
-   is neither empty nor `about:blank` (ASCII case-insensitive, optionally
-   followed by `?` or `#`). libhtml decides this at the insertion and
-   records it on the element (`H_IFRAME_ADDRESSED`, read with
-   `os64_html_iframe_addressed`); a `src` set later, even in the same
-   task, does not count. This is what Chrome does (variants b, c, i, j
-   below), not what HTML says (§ Divergences).
+   connected it had a `srcdoc` (any value, empty too), or a `src` whose
+   value, with ASCII whitespace stripped, is neither empty nor
+   `about:blank` (ASCII case-insensitive, optionally followed by `?` or
+   `#`). libhtml decides this at the insertion and records it on the
+   element (`H_IFRAME_ADDRESSED`, read with `os64_html_iframe_addressed`);
+   a `srcdoc` or `src` set later, even in the same task, does not count.
+   This is what Chrome does (variants b, c, i, j below, and a srcdoc
+   frame touched before its document arrives, frames-f3 kit
+   `chrome_f32.txt`'s `kept:` rows), not what HTML says (§ Divergences).
+   A srcdoc document kept is still one that inherits: its origin, base
+   and cookie address stay its parent's.
 2. **No document has committed through the frame since**, and the frame
    has not been sent to about:blank before its first document (yonder's
    `Page.frame_keepable`, which `frames_birth` sets when the birth queued
@@ -183,8 +187,8 @@ Each is a line in `DIVERGENCES.md` too.
 
 - **Eligibility is the insertion's, as in Chrome, not HTML's.** HTML
   reuses the initial about:blank's Window however the address arrived;
-  os64 keeps it only for an iframe inserted with an address (variants b,
-  c, d, i, j).
+  os64 keeps it only for an iframe inserted with a `srcdoc` or an address
+  (variants b, c, d, i, j).
 - **A navigation to about:blank before the first document keeps the born
   document** and fires nothing, where Chrome commits a new about:blank on
   the same window and fires its `DOMContentLoaded` and `load`. Both end

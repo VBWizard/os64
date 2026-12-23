@@ -551,18 +551,18 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->iframe_placed : 0;
 }
-uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc)
+uint64_t os64_html_iframe_navigate_stamp(const os64_html_document_t *doc)
 {
-    return doc ? ((const HDoc *)doc)->iframe_src : 0;
+    return doc ? ((const HDoc *)doc)->iframe_navigate : 0;
 }
-bool os64_html_iframe_src_marked(const os64_html_node_t *node)
+bool os64_html_iframe_navigate_marked(const os64_html_node_t *node)
 {
-    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_SRC);
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_NAVIGATE);
 }
-void os64_html_iframe_src_clear(const os64_html_node_t *node)
+void os64_html_iframe_navigate_clear(const os64_html_node_t *node)
 {
     if (node && d_iframe(node))
-        *h_word(node) &= ~H_IFRAME_SRC;
+        *h_word(node) &= ~H_IFRAME_NAVIGATE;
 }
 bool os64_html_iframe_addressed(const os64_html_node_t *node)
 {
@@ -913,8 +913,8 @@ static bool iframe_src_addresses(const char *value)
 /* THE INSERTION FACT: `n`, just linked, holds an iframe. If the link
  * connected it (its shadow-including root is a document), each HTML iframe
  * in its subtree, shadow trees included and a template's contents not, is
- * decided now from its `src` as it stands; a link into a disconnected tree
- * decides nothing, and nothing else changes the answer. */
+ * decided now from its `srcdoc` and `src` as they stand; a link into a
+ * disconnected tree decides nothing, and nothing else changes the answer. */
 static void iframe_addressed_decide(HNode *n)
 {
     if (os64_html_shadow_including_root(n)->kind != OS64_HTML_DOCUMENT)
@@ -922,7 +922,7 @@ static void iframe_addressed_decide(HNode *n)
     for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
         if (d_iframe(at)) {
             const HAttr *src = os64_html_attr_ns(at, NULL, "src");
-            if (src && src->value && iframe_src_addresses(src->value))
+            if (os64_html_attr_ns(at, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value)))
                 *h_word(at) |= H_IFRAME_ADDRESSED;
             else
                 *h_word(at) &= ~H_IFRAME_ADDRESSED;
@@ -1108,7 +1108,7 @@ os64_html_options_t os64_html_options_default(void)
      * parser work. Refusal tests use smaller explicit limits
      * (tools/test_html_driver.c); measured costs are recorded in LIBHTML.md. */
     return (os64_html_options_t){NULL, 8u * 1024u * 1024u, 64u * 1024u * 1024u, 512, 100000000,
-                                 false, NULL};
+                                 false, NULL, false};
 }
 /* Where HDoc.id comes from: a count of the documents the program has begun.
  * It does not come round. A mark given out twice could sit on two live
@@ -1322,8 +1322,8 @@ os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document
 /* AN ARRIVAL: a second parser with the page parser's behaviour, for a
  * document that comes to a window whose arena already holds one. It makes
  * its document node here, so no caller can hand it one already used, and
- * its encoding, scripting and declarative policy are `options`' as the
- * page parser's are; its
+ * its encoding, scripting, declarative policy and srcdoc flag are
+ * `options`' as the page parser's are; its
  * limits are the arena's. One at a time, and only once the arena's own
  * parse is over: the promote makes it the arena's parser. */
 os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
@@ -1356,6 +1356,7 @@ os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, cons
     p->opt.charset = asked.charset ? p->charset_label.s : NULL;
     p->opt.scripting = asked.scripting;
     p->opt.declarative = p->declarative = asked.declarative;
+    p->opt.srcdoc = asked.srcdoc;
     d->arrival = p;
     if (status)
         *status = OS64_HTML_OK;

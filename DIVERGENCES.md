@@ -452,12 +452,12 @@ page's script can see them.
   document's first script can run before them (libdom `window_keep.inc`,
   fetch.c `d_requests_cut`).
 - **A frame's first document keeps the frame's window only when the
-  iframe was inserted with an address.** HTML reuses the Window of a
-  frame's initial about:blank for its first same-origin document however
-  the address arrived. yonder does what Chrome 159 was measured doing
-  (docs/design/pending/WINDOW_KEPT.md § What was measured): an iframe
-  inserted with no `src`, an empty one or about:blank, and given an
-  address later, gets a new realm, as does any frame after a navigation
+  iframe was inserted with a `srcdoc` or an address.** HTML reuses the
+  Window of a frame's initial about:blank for its first same-origin
+  document however the address arrived. yonder does what Chrome 159 was
+  measured doing (docs/design/pending/WINDOW_KEPT.md § What was measured
+  and rule 1): an iframe inserted with no `srcdoc` and no `src`, an empty
+  one or about:blank, and given one later, gets a new realm, as does any frame after a navigation
   to about:blank. The pinned WPT
   `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html`
   expects the window reused in five of its seven cases, and by this rule
