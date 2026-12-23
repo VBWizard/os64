@@ -1537,6 +1537,13 @@ bool os64_dom_reactions_run(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * that name has no definition or its constructor has not failed. For the
  * host's census of FAILED elements. */
 bool os64_dom_custom_failure(const os64_dom_t *dom, const char *name, char *out, size_t cap);
+/* Whether the custom element definition `host`'s name has in `dom`'s
+ * registry disables shadow roots (its disabledFeatures lists "shadow"),
+ * as attachShadow refuses: what a document parse's declarative policy
+ * asks (os64_html_declarative_t), the template on such a host then an
+ * ordinary one. False for a NULL `dom`, for a host outside `dom`'s
+ * document, and for a host no definition names. */
+bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host);
 
 /* A constructed sheet a tree has adopted (SHADOW_DOM.md § 12, D4b), or a
  * sheet whose rules a script changed: its key, the same for the sheet's

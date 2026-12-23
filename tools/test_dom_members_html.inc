@@ -29,7 +29,6 @@ static const struct { const char *test, *reason; } kHtmlDiffer[] = {
     {"E6b slotassignment manual", HTML_MANUAL},
     {"J19 all attributes order", "getHTML writes no shadowrootslotassignment and no shadowrootcustomelementregistry (DEBTS.md)"},
     {"E7b registry", "shadowrootcustomelementregistry is ignored: a declarative root takes its document's registry (DEBTS.md)"},
-    {"Q1 reflections", "shadowRootMode is held back (MEMBERS.md difference 19)"},
     {"L3 detached context: upgrade?", HTML_UPGRADE},
     {"L5 innerHTML detached upgrade", HTML_UPGRADE},
 };
@@ -192,8 +191,8 @@ static void members_html_own_cases(void)
           "members: innerHTML costs what it did before the HTML family");
     fixture_free(&f);
 
-    /* With shadow trees off: no ShadowRoot members, and setHTMLUnsafe
-     * parses as innerHTML does, the template kept. */
+    /* With shadow trees off: no ShadowRoot members and no shadowRootMode,
+     * and setHTMLUnsafe parses as innerHTML does, the template kept. */
     options.shadow_trees = false;
     f = fixture_new(&options);
     check(f.binding != NULL, "members: a fixture with shadow trees off");
@@ -204,7 +203,8 @@ static void members_html_own_cases(void)
         "var t=h.firstChild.firstChild;"
         "assert(t.localName==='template'&&t.content.firstChild.localName==='b'&&!('shadowRoot' in h.firstChild),"
         "'the template kept');"
-        "assert(h.getHTML()===h.innerHTML&&typeof ShadowRoot==='undefined','getHTML is innerHTML');",
+        "assert(h.getHTML()===h.innerHTML&&typeof ShadowRoot==='undefined','getHTML is innerHTML');"
+        "assert(!('shadowRootMode' in t)&&'shadowRootClonable' in t,'no shadowRootMode');",
         "members: the HTML family with shadow trees off");
     fixture_free(&f);
 

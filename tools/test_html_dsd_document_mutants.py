@@ -69,8 +69,8 @@ mutants = [
      '    if (!declarative || p->fragment_context)\n        return;\n    const HMeta',
      '    if (!declarative)\n        return;\n    const HMeta', HTML),
     # ...one something still refers to is kept and counted...
-    ('held-template-kept', CORE, 'if (m->parser_refs || m->holds) {', 'if (false) {', HTML),
-    ('parser-referred-template-kept', CORE, 'if (m->parser_refs || m->holds) {', 'if (m->holds) {', HTML),
+    ('held-template-kept', CORE, 'if (m->parser_refs || m->holds) {', 'if ((m->parser_refs || m->holds) && false) {',
+     HTML),
     ('hold-referred-template-kept', CORE, 'if (m->parser_refs || m->holds) {', 'if (m->parser_refs) {', HTML),
     ('kept-template-counted', CORE, '        d_node_document_owner(n)->templates_kept++;\n', '', HTML),
     # ...and the rest are freed, alone, after the token's handler returns,

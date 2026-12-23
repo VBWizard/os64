@@ -53,6 +53,9 @@ typedef struct {
      * length. */
     uint8_t form, family, argc;
     uint16_t magic;
+    /* A member that exists only with shadow trees (os64_dom_options_t
+     * .shadow_trees), because pages read it as a sign of them. */
+    bool shadow_trees;
 } DMember;
 
 /* What a K_STEPS row's `number` names: the steps in its low byte, and for
@@ -73,9 +76,11 @@ static const char *const kPriorities[] = {"high", "low", "auto", NULL};
 static const char *const kLoadings[] = {"lazy", "eager", NULL};
 static const char *const kCors[] = {"anonymous", "use-credentials", NULL};
 static const char *const kSlotAssignments[] = {"named", "manual", NULL};
+static const char *const kShadowRootModes[] = {"open", "closed", NULL};
 
 #define ROW(where, svg, property, attribute, kind, keywords, missing, invalid, number, readonly) \
-    {{property, attribute, kind, 0, keywords, missing, invalid, number}, where, svg, readonly, false, M_REFLECT, 0, 0, 0}
+    {{property, attribute, kind, 0, keywords, missing, invalid, number}, where, svg, readonly, false, M_REFLECT, 0, 0, \
+     0, false}
 #define STRING(where, property, attribute) ROW(where, NULL, property, attribute, K_STRING, NULL, NULL, NULL, 0, false)
 #define NULLABLE(property, attribute) \
     ROW(D_PROTO_ELEMENT, NULL, property, attribute, K_STRING_NULLABLE, NULL, NULL, NULL, 0, false)
@@ -91,9 +96,10 @@ static const char *const kSlotAssignments[] = {"named", "manual", NULL};
     ROW(where, NULL, property, attribute, K_STEPS, NULL, NULL, NULL, number, false)
 /* A readonly attribute and an operation of `family`'s, `magic` its own. */
 #define STATE(where, property, family, magic) \
-    {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_STATE, family, 0, magic}
+    {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_STATE, family, 0, magic, false}
 #define METHOD(where, property, family, magic, argc) \
-    {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic}
+    {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic, \
+     false}
 
 /* The families, each an index into kFamilies. */
 enum { F_ACTION, F_MOUSE, F_VIEW, F_VISIBILITY, F_IMAGE, F_NODE, F_HTML };
@@ -190,14 +196,16 @@ static const DMember kMembers[] = {
     STRING(D_PROTO_SCRIPT, "charset", "charset"), STEPS(D_PROTO_SCRIPT, "async", "async", S_ASYNC),
     ENUM(D_PROTO_SCRIPT, "crossOrigin", "crossorigin", kCors, NULL, "anonymous"),
     {{"referrerPolicy", "referrerpolicy", K_ENUM, 0, d_referrer_policies, "", "", 0}, D_PROTO_SCRIPT, NULL, false,
-     true, M_REFLECT, 0, 0, 0},
+     true, M_REFLECT, 0, 0, 0, false},
     ENUM(D_PROTO_SCRIPT, "fetchPriority", "fetchpriority", kPriorities, "auto", "auto"),
     STRING(D_PROTO_SCRIPT, "event", "event"), STRING(D_PROTO_SCRIPT, "htmlFor", "for"),
     STRING(D_PROTO_SCRIPT, "integrity", "integrity"),
     UNSIGNED(D_PROTO_SOURCE, "width", "width"), UNSIGNED(D_PROTO_SOURCE, "height", "height"),
-    /* Not shadowRootMode: pages test for it to learn that the document
-     * parser makes declarative shadow roots, which yonder's does not
-     * (MEMBERS.md difference 19, DEBTS.md). */
+    /* Pages and declarative-shadow polyfills test for shadowRootMode to
+     * learn that the document parser makes declarative shadow roots, which
+     * yonder's does only with shadow trees on. */
+    {{"shadowRootMode", "shadowrootmode", K_ENUM, 0, kShadowRootModes, "", "", 0}, D_PROTO_TEMPLATE, NULL, false,
+     false, M_REFLECT, 0, 0, 0, true},
     BOOLEAN(D_PROTO_TEMPLATE, "shadowRootDelegatesFocus", "shadowrootdelegatesfocus"),
     BOOLEAN(D_PROTO_TEMPLATE, "shadowRootClonable", "shadowrootclonable"),
     BOOLEAN(D_PROTO_TEMPLATE, "shadowRootSerializable", "shadowrootserializable"),
@@ -1034,7 +1042,7 @@ int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         const DValue *place = row->where == D_PLACE_MOUSE_EVENT ? dom->ui_prototypes[D_UI_MOUSE]
                             : row->where == D_PLACE_SHADOW_ROOT ? dom->shadow_root_proto
                             : dom->prototypes[row->where];
-        if (row->svg == NULL && place == NULL) continue;
+        if ((row->svg == NULL && place == NULL) || (row->shadow_trees && !dom->options.shadow_trees)) continue;
         JSValueConst target = row->svg != NULL ? d_name_only_prototype(dom, row->svg) : place->value;
         if (!JS_IsObject(target)) return -1;
         int made = row->form == M_METHOD

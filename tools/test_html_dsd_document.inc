@@ -328,25 +328,31 @@ static void dsd_doc_log_checks(void)
  * whole or was abandoned. */
 static void dsd_doc_end_checks(void)
 {
-    static const char open[] = "<!doctype html><div id=h><template shadowrootmode=open><p>x";
+    /* Ended, the end of the input closes the template; not ended, the
+     * parser's release does, with the template still on the open stack.
+     * The parser reads its first 1024 bytes for an encoding before it
+     * parses any, so a comment carries the markup past them. */
+    char open[1400];
+    snprintf(open, sizeof(open), "<!doctype html><!-- %01100d --><div id=h><template shadowrootmode=open><p>x</p>", 0);
     os64_html_declarative_t policy = {NULL, NULL};
     os64_html_options_t opt = os64_html_options_default();
     opt.charset = "utf-8";
     opt.declarative = &policy;
-    for (int way = 0; way < 2; way++) {
+    for (int way = 0; way < 4; way++) {
         os64_html_parser_t *p = os64_html_parser_new(&opt);
-        check(p && os64_html_parser_feed(p, open, strlen(open)) == OS64_HTML_OK && os64_html_parser_end(p) == OS64_HTML_OK,
+        check(p && os64_html_parser_feed(p, open, strlen(open)) == OS64_HTML_OK &&
+                  (way >= 2 || os64_html_parser_end(p) == OS64_HTML_OK),
               "teardown fixture fed");
         if (!p)
             continue;
-        if (way) {
+        if (way & 1) {
             os64_html_parser_destroy(p);
         } else {
             os64_html_document_t *doc = os64_html_parser_abandon(p);
             HNode *host = doc->body ? doc->body->first_child : NULL;
             char *got = host ? dsd_describe(host) : NULL;
-            check(got && !strcmp(got, "div id=h #root(open)[p[\"x\"]][]"), "abandoned mid-template: the root kept [%s]",
-                  got ? got : "");
+            check(got && !strcmp(got, "div id=h #root(open)[p[\"x\"]][]"), "abandoned mid-template (way %d): the root kept [%s]",
+                  way, got ? got : "");
             free(got);
             dsd_doc_census(doc, 0, "abandoned");
             os64_html_document_free(doc);

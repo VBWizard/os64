@@ -1764,6 +1764,12 @@ bool os64_dom_custom_failure(const os64_dom_t *dom, const char *name, char *out,
     return true;
 }
 
+bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host)
+{
+    return dom != NULL && host != NULL && os64_html_node_document(host) == dom->document->document &&
+           d_custom_name_disables_shadow(dom, host);
+}
+
 uint64_t os64_dom_custom_visits(const os64_dom_t *dom)
 {
     return dom != NULL && dom->custom != NULL ? dom->custom->visits : 0;

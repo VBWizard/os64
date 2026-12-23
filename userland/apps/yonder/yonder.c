@@ -730,13 +730,20 @@ static void page_memory_set(yonder_page_memory_t ceilings)
     s_env.max_arena_bytes = ceilings.layout;
 }
 
+static bool page_declarative_refused(void *opaque, const os64_html_node_t *host);
+// A navigation's document allows declarative shadow roots, with shadow trees
+// on (`shadow_dom`, whether or not scripts run).
+static const os64_html_declarative_t kPageDeclarative = {page_declarative_refused, NULL};
+
 // The options a page's document is parsed with: libhtml's, its arena held
-// to the tree's share of page_memory_mb. What a script inserts later is
-// charged to the same arena (a fragment parses into what is left of it).
+// to the tree's share of page_memory_mb, and its declarative shadow roots.
+// What a script inserts later is charged to the same arena (a fragment
+// parses into what is left of it).
 static os64_html_options_t page_html_options(void)
 {
     os64_html_options_t opt = os64_html_options_default();
     if (s_page_memory.tree != 0) opt.max_arena_bytes = s_page_memory.tree;
+    opt.declarative = s_shadow_dom ? &kPageDeclarative : NULL;
     return opt;
 }
 
@@ -27047,6 +27054,21 @@ static yonder_scripts_t *page_scripts(const Page *p)
 static yonder_scripts_t *page_host(const Page *p)
 {
     return p->frame_host != NULL ? yonder_frame_member(p->frame_host) : page_scripts(p);
+}
+
+// A document parse's declarative policy (kPageDeclarative): whether the
+// custom element definition `host`'s name has disables shadow roots, asked
+// as the parse meets the template, of the binding whose document `host` is
+// in, the one a script of that document defined it in. A document with no
+// binding yet has run no script and so has no definition.
+static bool page_declarative_refused(void *opaque, const os64_html_node_t *host)
+{
+    (void)opaque;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (os64_dom_disables_shadow(yonder_scripts_binding(page_host(p)), host))
+            return true;
+    return false;
 }
 
 static Page *page_of_host(const yonder_scripts_t *host)

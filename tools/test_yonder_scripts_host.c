@@ -21611,6 +21611,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
 #include "test_yonder_frames_keep.inc"
+#include "test_yonder_dsd_document.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -22939,7 +22940,9 @@ int main(void)
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
          * frame's request answered after its realm retired, =keep a
-         * frame's first document in the window it was born with, =reveal
+         * frame's first document in the window it was born with, =dsd the
+         * declarative shadow roots of a page's and a frame's document and
+         * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, and =all
          * a frame's document.all read from its parent. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
@@ -22953,6 +22956,9 @@ int main(void)
             document_all_frame_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
+        } else if (os64_streq(only,"dsd")) {
+            declarative_shadow_page_cases();
+            dsd_document_cases();
         } else if (os64_streq(only,"modules")) {
             frames_module_cases();
         } else if (os64_streq(only,"nav")) {
@@ -23363,6 +23369,7 @@ int main(void)
     frames_reveal_cross_cases();
     scroll_into_view_page_cases();
     declarative_shadow_page_cases();
+    dsd_document_cases();
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
