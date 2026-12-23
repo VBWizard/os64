@@ -493,7 +493,7 @@ mutants = [
      '        focus_to_dom(ap, g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS);\n    }\n    g.nasks = kept;', CASES_F2B),
     ('asks-now-inputs-wait', YONDER,
      '    if (g.ninputs == 0)\n        return false;\n    inputs_run();\n    pass_after_task(clock);',
-     '    return false;', CASES_F2B),
+     '    (void)clock;\n    return false;', CASES_F2B),
     ('asks-now-page-taken-unasked', YONDER,
      '        ran = true;\n        if (page_doc(&g.page) != doc || g.page.scripts == NULL)\n            return true;\n    }\n'
      '    if (framing && yonder_scripts_web_animations_next',
