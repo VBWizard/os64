@@ -67,15 +67,24 @@ mutants = [
     # It takes text by append alone.
     ('feed-is-not-the-made-parsers', CORE,
      "    if (p->ended || p->made || p->reopen)", "    if (p->ended || p->reopen)"),
-    # The tell's owner: an append with an element it may link under in
-    # another arena is refused whole, and so is the end, however it is
-    # reached; an open template's contents count; `end` is not its verb.
+    # The tell's owner: with an element it may link under in another arena,
+    # nothing more is parsed: an append or a write is refused before it
+    # takes its text, a pump before it parses what waits (a resume's, a
+    # finish's), and the end however it is reached; an open template's
+    # contents count; `end` is not its verb.
     ('foreign-append-refused', CORE,
-     "    if (foreign(p)) {", "    if (false && foreign(p)) {"),
+     "    if (refuse_foreign(p))\n        return p->status->refusal;\n    p->moved = false;\n"
+     "    /* `max_bytes` bounds the text",
+     "    p->moved = false;\n    /* `max_bytes` bounds the text"),
+    ('foreign-write-refused', CORE,
+     "    if (refuse_foreign(p))\n        return p->status->refusal;\n    p->moved = false;\n"
+     "    /* The first write of a run",
+     "    p->moved = false;\n    /* The first write of a run"),
+    ('foreign-pump-refused', CORE,
+     "    if (!p->status->refusal && !stopped(p) && waiting && !refuse_foreign(p))",
+     "    if (!p->status->refusal && !stopped(p) && waiting)"),
     ('foreign-end-refused', CORE,
-     "    if ((p->cut || p->ended) && !p->status->refusal && (p->made || p->reopen) && foreign(p))\n"
-     "        h_refuse(p, OS64_HTML_NOT_SUPPORTED);",
-     ""),
+     "    if (p->cut || p->ended)\n        refuse_foreign(p);\n", ""),
     ('foreign-template-contents', CORE,
      "            (open->template_contents && !os64_html_owns_node(doc, open->template_contents)))",
      "            false)"),
@@ -234,9 +243,9 @@ mutants = [
      "    if (p->reopen && p->d->arrival == p)\n        return release(p);\n", ""),
     ('reopen-late-meta-inert', ENCODING,
      "    if (p->fragment_context || p->made || p->reopen)", "    if (p->fragment_context || p->made)"),
-    ('reopen-foreign-end-refused', CORE,
-     "!p->status->refusal && (p->made || p->reopen) && foreign(p))",
-     "!p->status->refusal && p->made && foreign(p))"),
+    ('reopen-foreign-refused', CORE,
+     "    if (!p->status->refusal && (p->made || p->reopen) && foreign(p))",
+     "    if (!p->status->refusal && p->made && foreign(p))"),
     # The release never detaches the live document, and one before the
     # promote seats its html in a document left with none.
     ('reopen-release-keeps-the-root', CORE,

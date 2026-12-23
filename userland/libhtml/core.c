@@ -1452,6 +1452,7 @@ static bool stopped(const os64_html_parser_t *p)
 {
     return p->script && p->script != p->running;
 }
+static bool refuse_foreign(os64_html_parser_t *p);
 void h_pump(os64_html_parser_t *p)
 {
     if (!p->started)
@@ -1462,7 +1463,9 @@ void h_pump(os64_html_parser_t *p)
     size_t written_end = p->running ? p->insertion : p->written_len;
     bool waiting = p->written_at < written_end ||
                    (!p->running && (p->parsed < p->prescan_len || p->hold_at < p->hold_len));
-    if (!p->status->refusal && !stopped(p) && waiting)
+    /* What waits may have waited behind a script that adopted an element
+     * the parse links under into another arena: it is not parsed there. */
+    if (!p->status->refusal && !stopped(p) && waiting && !refuse_foreign(p))
         h_moving(p);
     while (!p->status->refusal && !stopped(p)) {
         if (p->written_at < written_end) {
@@ -1564,16 +1567,30 @@ static bool foreign(const os64_html_parser_t *p)
             return true;
     return false;
 }
+/* A document of its own's parser, or a reopen's, refused when `foreign`
+ * says so, before it parses anything waiting or given; the answer is
+ * whether the parse is refused, for that or for anything earlier. A script it stopped at may adopt such an element while
+ * text waits behind the stop, and a verb may between two calls, so the
+ * question is asked wherever text is about to be parsed (the pump, the
+ * end) and by a verb before it takes any text, so a refused verb takes
+ * none. The refusal ends the parse: what was parsed stays where it is,
+ * and what waits is never parsed. */
+static bool refuse_foreign(os64_html_parser_t *p)
+{
+    if (!p->status->refusal && (p->made || p->reopen) && foreign(p))
+        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
+    return p->status->refusal != 0;
+}
 /* What a call answers. The end of the input, said by the host or met at
  * `max_bytes`, is acted on here, once nothing is waiting to be parsed: a
  * parse that is not stopped and not refused has parsed all it was given.
  * The end may still link (table text held back, open elements popped), so
- * for a document of its own or a reopened one it passes the check an
- * append passes, here, where every way of ending its input arrives. */
+ * for a document of its own or a reopened one it is refused as a pump is,
+ * here, where every way of ending its input arrives. */
 static int64_t settle(os64_html_parser_t *p)
 {
-    if ((p->cut || p->ended) && !p->status->refusal && (p->made || p->reopen) && foreign(p))
-        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
+    if (p->cut || p->ended)
+        refuse_foreign(p);
     if ((p->cut || p->ended) && !p->status->refusal) {
         /* A document shorter than the sniff window is parsed here, and may
          * stop like any other. */
@@ -1678,6 +1695,8 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
      * script stops and all, wherever this writer's cursor happens to be. */
     if (!len || p->cut)
         return settle(p);
+    if (refuse_foreign(p))
+        return p->status->refusal;
     p->moved = false;
     /* The first write of a run: its text goes just before the next input
      * character, which is where the cursor is. */
@@ -1725,10 +1744,8 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
     /* Past a cut, as for write: ignored whole. */
     if (p->cut || !len)
         return settle(p);
-    if (foreign(p)) {
-        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
+    if (refuse_foreign(p))
         return p->status->refusal;
-    }
     p->moved = false;
     /* `max_bytes` bounds the text as it bounds a page's written bytes: what
      * fits is parsed, cut on a character, and the end is met at the cut. All
