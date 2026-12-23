@@ -325,6 +325,45 @@ static void focus_frames_autofocus_round(bool modern)
     }
 }
 
+/* THE ROOT'S PROCESSED FLAG (FOCUS.md § 4): the root's candidate focused,
+ * then let go (`gone`, a script that blurs or removes it) so the root
+ * document itself has the focus, then a same-origin frame its script adds
+ * with a candidate: that frame's share did not exist at the flush, so only
+ * the flag refuses it, and nothing is focused. */
+static void ff_flagged_new_frame(bool modern, const char *how, const char *gone)
+{
+    char name[200], what[200], body[700];
+    fake_answer(NULL, "https://fixture.test/ff-new", 200, FI_HTML_TYPE,
+                "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style><input id=g autofocus>");
+    snprintf(body, sizeof(body),
+             "<input id=pa autofocus><script>setTimeout(function(){%s},600);"
+             "setTimeout(function(){var f=document.createElement('iframe');f.id='n';"
+             "f.src='https://fixture.test/ff-new';document.body.appendChild(f);},1200);</script>",
+             gone);
+    Page *a = fi_page(body, "https://fixture.test/ff-plain", "<p>plain</p>", modern);
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    ff_rendering_update();
+    const char *first = ff_focused_in(&g.page);
+    bool first_pa = os64_streq(first, "pa");
+    for (int i = 0; i < 7; i++)
+        ff_rendering_update();
+    Page *n = frames_of(&g.page, "n");
+    const char *root_now = ff_focused_in(&g.page), *frame_now = ff_focused_in(n);
+    snprintf(what, sizeof(what), "%s: the root's candidate focused, then the new frame's refused", how);
+    check(a != NULL && first_pa && n != NULL && n->tree != NULL && os64_streq(root_now, "") &&
+              os64_streq(frame_now, "") && focus_page() == &g.page,
+          ff_name(name, sizeof(name), modern, what));
+    if (!first_pa || n == NULL || n->tree == NULL || !os64_streq(root_now, "") || !os64_streq(frame_now, "") ||
+        focus_page() != &g.page)
+        printf("  first '%s'; frame n %s; root '%s', frame '%s'; the focus page is %s\n", first,
+               n == NULL ? "missing" : n->tree == NULL ? "not laid out" : "laid out", root_now, frame_now,
+               focus_page() == &g.page ? "the root" : focus_page() == n ? "the new frame" : "another");
+    frames_load_drop();
+}
+
 /* A frame's focus step asks for the window's frame (focus_frame_due): the
  * frame's field its script focused is let go when its timer disables it,
  * in every frame of the display and (`asked`) with frames opened only when
@@ -394,6 +433,10 @@ static void focus_frames_cases(void)
     focus_frames_autofocus_round(false);
     ff_step_asked(true, true);
     ff_step_asked(true, false);
+    for (int modern = 1; modern >= 0; modern--) {
+        ff_flagged_new_frame(modern, "blurred", "document.getElementById('pa').blur();");
+        ff_flagged_new_frame(modern, "removed", "document.getElementById('pa').remove();");
+    }
     s_started_cycles = started_cycles;
     s_started_us = started_us;
     clock_step = step_was;

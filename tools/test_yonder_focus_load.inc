@@ -300,6 +300,40 @@ static void focus_autofocus_cases(void)
     check(reset_arrived && os64_streq(after_reset, "a") && reset_field != NULL && g.ui.focus == reset_field->w,
           "autofocus's turn (a form reset in a frame's turn): the focused field keeps the focus and the keyboard");
     loop_drop();
+    // A reset asked in a frame's turn is carried out at the turn's end, so
+    // the field's widget shows the default value again.
+    loop_page("<form id=f><input id=a value=first></form><script>document.getElementById('a').value='typed';"
+              "setTimeout(function(){document.getElementById('f').reset();},600);</script>");
+    reset_arrived = loop_settle() && g.page.tree != NULL;
+    for (int i = 0; i < 3 && reset_arrived; i++)
+        (void)focus_load_focused();
+    reset_field = probe_field("a");
+    check(reset_arrived && reset_field != NULL && os64_streq(reset_field->text, "first"),
+          "autofocus's turn (a form reset in a frame's turn): the field shows its default value");
+    if (reset_field != NULL && !os64_streq(reset_field->text, "first"))
+        printf("  the field shows [%s]\n", reset_field->text);
+    loop_drop();
+    // A constraint report and then a focus() in one task: the window's
+    // keyboard follows the asks in the order they were made, so the field
+    // focused last has it, as in Chrome.
+    loop_page("<form><input id=a required><input id=b></form><script>setTimeout(function(){"
+              "document.getElementById('a').reportValidity();document.getElementById('b').focus();},600);</script>");
+    bool report_arrived = loop_settle() && g.page.tree != NULL;
+    const char *after_report = "";
+    for (int i = 0; i < 3 && report_arrived; i++)
+        after_report = focus_load_focused();
+    FormWidget *report_a = probe_field("a"), *report_b = probe_field("b");
+    check(report_arrived && os64_streq(after_report, "b") && report_b != NULL && g.ui.focus == report_b->w,
+          "autofocus's turn (a report, then a focus() in one task): the field focused last has the keyboard");
+    if (!os64_streq(after_report, "b") || report_b == NULL || g.ui.focus != report_b->w)
+        printf("  focused '%s'; the keyboard on a %d, on b %d\n", after_report,
+               (int)(report_a != NULL && g.ui.focus == report_a->w), (int)(report_b != NULL && g.ui.focus == report_b->w));
+    loop_drop();
+    // A page with no script and no candidate is given no binding.
+    loop_page("<input id=a><p>plain</p>");
+    check(loop_settle() && g.page.tree != NULL && yonder_scripts_binding(g.page.scripts) == NULL,
+          "autofocus (a page with no script and no candidate): no binding is made for it");
+    loop_drop();
     // A host whose scripts never needed a binding: the Modern Web skips a
     // `nomodule` script, and the parse's end binds for the candidate.
     focus_autofocus_case("a script host with no binding at the parse's end",
