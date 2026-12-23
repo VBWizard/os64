@@ -68,7 +68,6 @@ yonder	style	absent	animationRangeStart	undrawn, a Chrome agent's name alone (R2
 yonder	style	absent	animationTimeline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	animationTrigger	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	appRegion	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
-yonder	style	absent	appearance	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	ascentOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
 yonder	style	absent	backfaceVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
 yonder	style	absent	backgroundBlendMode	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
@@ -385,7 +384,6 @@ yonder	style	absent	viewTransitionGroup	undrawn, a Chrome agent's name alone (R2
 yonder	style	absent	viewTransitionName	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	viewTransitionScope	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	webkitAppRegion	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
-yonder	style	absent	webkitAppearance	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	webkitBackfaceVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
 yonder	style	absent	webkitBackgroundSize	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
 yonder	style	absent	webkitBorderHorizontalSpacing	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads

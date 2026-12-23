@@ -922,12 +922,20 @@ static JSValue element_method(JSContext *ctx, JSValueConst self, int argc, JSVal
             return d_error(ctx, "NotFoundError", "The submitter is not this form's");
         return submit(dom, ctx, node, submitter, true, false) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
-    /* focus(options) (HTML § 6.6.6): a FocusOptions dictionary, its members
-     * read in their order, focusVisible then preventScroll (no scroll is
-     * made for the focus here, but its getter runs and may throw). */
-    if (magic == A_FOCUS && argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+    if (magic == A_FOCUS) return d_element_focus(dom, ctx, node, argc, argv);
+    return d_element_action(dom, ctx, node, magic);
+}
+
+/* focus(options) (HTML § 6.6.6): a FocusOptions dictionary, its members
+ * read in their order, focusVisible then preventScroll (no scroll is made
+ * for the focus here, but its getter runs and may throw). Absent, null or
+ * undefined, it is the script's plain focus(). */
+JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
+                        JSValueConst *argv)
+{
+    int visible = D_FOCUS_SCRIPT;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");
-        int visible = D_FOCUS_SCRIPT;
         JSValue member = JS_GetPropertyStr(ctx, argv[0], "focusVisible");
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) visible = JS_ToBool(ctx, member) ? D_FOCUS_SHOWN : D_FOCUS_HIDDEN;
@@ -936,9 +944,8 @@ static JSValue element_method(JSContext *ctx, JSValueConst self, int argc, JSVal
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) (void)JS_ToBool(ctx, member);
         JS_FreeValue(ctx, member);
-        return d_focus_element(dom, ctx, node, visible) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
-    return d_element_action(dom, ctx, node, magic);
+    return d_focus_element(dom, ctx, node, visible) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
 typedef struct { const char *name; int magic, argc; bool accessor, writable; } Member;

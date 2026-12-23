@@ -2198,6 +2198,10 @@ const os64_html_node_t *d_form_owner(const os64_html_node_t *node);
  * form's submit, requestSubmit with no submitter, and reset. */
 enum { A_CLICK, A_FOCUS, A_BLUR, A_SUBMIT, A_REQUEST_SUBMIT, A_RESET };
 JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int action);
+/* focus(options) as a script calls it, its FocusOptions read (window.c),
+ * whichever prototype the method is installed on. */
+JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
+                        JSValueConst *argv);
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta);
 int d_collection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
