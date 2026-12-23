@@ -1,6 +1,8 @@
 /* THE HTML FAMILY (MEMBERS.md's HTML family slice): getHTML, setHTMLUnsafe
  * and the Unsafe partial updates on Element, CharacterData and ShadowRoot,
- * with the fragment parser's declarative shadow roots. The capture pages
+ * with the fragment parser's declarative shadow roots, and
+ * Document.parseHTMLUnsafe (MEMBERS.md § Declarative shadow roots in the
+ * document, as built). The capture pages
  * (tools/members/html_dsd.js) run page by page, each on a fixture of its
  * own with shadow trees on, and their lines are compared with Chrome 159's
  * (tools/members/chrome159_html_dsd.txt) line for line. A thrown exception
