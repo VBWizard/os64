@@ -174,6 +174,13 @@ typedef struct {
     /* The page's address, copied: location reads it and resolves against it.
      * NULL reads as about:blank and resolves only absolute references. */
     const char *url;
+    /* HTML's fallback base URL when it is not `url`, copied: a document
+     * that inherits its creator's base (an about:blank or about:srcdoc
+     * frame's) resolves its relative references against this, before its
+     * own `<base href>`, as the host computed it when the binding was
+     * made; location and the document's URL still read `url`. NULL: `url`
+     * is the fallback. */
+    const char *base_url;
     /* The host's millisecond clock, for timers and timeStamp. NULL is a clock
      * that reads zero. */
     uint64_t (*now_ms)(void *opaque);

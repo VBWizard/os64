@@ -11,6 +11,19 @@ static const char *page_url(const os64_dom_t *dom)
     return dom->url != NULL ? dom->url : "about:blank";
 }
 
+const char *d_fallback_base(const os64_dom_t *dom)
+{
+    return dom->base_url != NULL ? dom->base_url : dom->url;
+}
+
+/* The fallback base, about:blank for none: what a script's reference is
+ * resolved against before the document's `<base href>`. */
+static const char *page_base(const os64_dom_t *dom)
+{
+    const char *base = d_fallback_base(dom);
+    return base != NULL ? base : "about:blank";
+}
+
 /* WHO ASKS decides where a navigation goes. A document asking to navigate
  * itself, in a browsing context with no parent, uses its binding's own
  * queue (os64_dom_take_navigation), which carries what a request through
@@ -64,7 +77,8 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_htm
          * that changes the href before the host acts cannot pair the
          * entry with another address. */
         const os64_html_attr_t *href = os64_html_attr_ns(node, NULL, "href");
-        if (href != NULL && os64_dom_resolve(dom->document, dom->url, href->value, resolved, sizeof(resolved)))
+        if (href != NULL &&
+            os64_dom_resolve(dom->document, d_fallback_base(dom), href->value, resolved, sizeof(resolved)))
             blob = d_blob_url_take(dom, resolved);
         if (blob != NULL) url = resolved;
     }
@@ -120,11 +134,12 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
     return os64_page_resolve_in(document, document_url, reference, out, cap);
 }
 
-/* A reference resolved against the page, as a link's href is. An absolute
- * reference needs no base, so about:blank still reaches one. */
+/* A reference resolved against the page, as a link's href is: against its
+ * base, the fallback base (d_fallback_base) moved by a `<base href>`. An
+ * absolute reference needs no base, so about:blank still reaches one. */
 static bool resolve(os64_dom_t *dom, const char *reference, char *out, size_t cap)
 {
-    return os64_dom_resolve(dom->document, page_url(dom), reference, out, cap);
+    return os64_dom_resolve(dom->document, page_base(dom), reference, out, cap);
 }
 
 enum {
@@ -2289,6 +2304,8 @@ void d_window_free(os64_dom_t *dom)
     d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
     d_free(dom, dom->url);
     dom->url = NULL;
+    d_free(dom, dom->base_url);
+    dom->base_url = NULL;
     d_free(dom, dom->entry_state);
     dom->entry_state = NULL;
 }

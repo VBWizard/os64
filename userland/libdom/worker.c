@@ -561,7 +561,7 @@ static JSValue worker_constructor(JSContext *ctx, JSValueConst new_target, int a
     char address[OS64_DOM_URL_MAX];
     if (ok && module) ok = refuse(ctx, "NotSupportedError", "A module worker is not supported");
     if (ok && d_is_worker(dom)) ok = refuse(ctx, "NotSupportedError", "A worker cannot start a worker");
-    if (ok && !os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank",
+    if (ok && !os64_dom_resolve(dom->document, d_fallback_base(dom) != NULL ? d_fallback_base(dom) : "about:blank",
                                 url.data != NULL ? url.data : "", address, sizeof(address)))
         ok = refuse(ctx, "SyntaxError", "The worker's script URL is not valid");
     if (ok && !script_allowed(dom, address))
