@@ -15252,6 +15252,11 @@ static void frame_pacing_case(Page *p)
     unsigned number = 1, blank = 1000;
     for (int i = 0; i <= 75; ++i) {
         bool gap = i >= 31 && i <= 40;
+        /* The first smooth span gets one lookup, the slow one three.
+         * Later work must not change either span. */
+        if (i == 5 || i == 35 || i == 70)
+            check(frames_js(i == 35 ? "for(var j=0;j<3;j++)document.getElementById('out')" :
+                                      "document.getElementById('out')"), "frame pacing: host call ran");
         now_ms = blank + (gap && i <= 35 ? 10 : 9);
         s_frames.asked = true;
         s_frames.chained = i > 0;
@@ -15260,9 +15265,10 @@ static void frame_pacing_case(Page *p)
             unsigned steps = i == 40 ? 3 : gap ? 2 : 1;
             number += steps;
             blank += 10 * steps;
-            s_tr.call_ticks[YONDER_TR_FRAMES] += gap ? 8 : 4;
-            s_tr.call_ticks[YONDER_TR_PAINT] += 3;
-            s_tr.call_ticks[YONDER_TR_WAIT] += 2;
+            unsigned gaps = i < 31 ? 0 : i <= 40 ? i - 30 : 10;
+            s_tr.call_ticks[YONDER_TR_FRAMES] = 4 * (i + gaps);
+            s_tr.call_ticks[YONDER_TR_PAINT] = 3 * i;
+            s_tr.call_ticks[YONDER_TR_WAIT] = 2 * i;
         }
         os64_gui_event_t ev = {.type=OS64_GUI_EVENT_FRAME,
             .frame={.number_lo=number, .blank_lo=blank*1000, .period_ns=10000000}};
@@ -15278,6 +15284,23 @@ static void frame_pacing_case(Page *p)
     check(s_cadence.end.animations - s_cadence.start.animations == 160 &&
           s_cadence.end.paint - s_cadence.start.paint == 90 && s_cadence.end.wait - s_cadence.start.wait == 60,
           "frame pacing: the costs cover the same intervals as the skips");
+    const char *smooth = line ? strstr(line, " | first 30 intervals without skips from 0 to 300 ms") : NULL;
+    const char *calls = line ? strstr(line, "getElementById 3 calls") : NULL;
+    check(smooth && calls && calls < smooth && has(smooth,"getElementById 1 calls") &&
+          has(line,"mean blank to request 9166 us") && has(smooth,"mean blank to request 9000 us"),
+          "frame pacing: the slow and smooth spans each keep their own calls and request times");
+    DiagText report = {0};
+    s_cadence.end.overflow = true;
+    frame_calls_text(&report, &s_cadence.start, &s_cadence.end, 1000);
+    check(has(report.s,"call breakdown omitted") && !has(report.s,"getElementById"),
+          "frame pacing: a full table reports totals without misleading per-call deltas");
+    os64_free(report.s);
+    report = (DiagText){0};
+    s_cadence.end.ledger.resets++;
+    frame_calls_text(&report, &s_cadence.start, &s_cadence.end, 1000);
+    check(has(report.s,"no matching script ledger"),
+          "frame pacing: a ledger reset across a span suppresses subtraction");
+    os64_free(report.s);
     cost_reset();
     for (unsigned i = 0; i < 40; ++i) {
         s_frames.blank_us += 10000;

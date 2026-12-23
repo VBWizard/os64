@@ -9585,18 +9585,24 @@ static struct {
 } s_cost;
 
 // A dropped refresh can make a game stutter without a single slow turn.
-// Keep cumulative samples so sliding the window takes constant work, even
-// after a long pause. Times of the loop's calls are the thread reading's.
+// Sample cumulative counters at display answers. Keep one more endpoint
+// than intervals so a new sample can be filled in place before comparison.
+// Sorting and resolving the host calls' names wait until the reading.
 #define FRAME_SPAN 30
+#define FRAME_CALLEES 64
 typedef struct {
-    uint64_t blank_us, skipped, gaps, late, animations, paint, wait;
+    uint64_t blank_us, skipped, gaps, late, animations, paint, wait, request_us;
+    os64_js_ledger_totals_t ledger;
+    os64_js_ledger_callee_t calls[FRAME_CALLEES];
+    unsigned ncalls;
+    bool measured, overflow;
 } FramePoint;
 
 static struct {
-    FramePoint ring[FRAME_SPAN], start, end;
+    FramePoint ring[FRAME_SPAN + 1], start, end, smooth_start, smooth_end;
     unsigned next, count;
-    uint64_t intervals, gaps, late, most_skipped;
-    bool asked_late;
+    uint64_t intervals, gaps, late, most_skipped, request_us;
+    bool asked_late, smooth;
 } s_cadence;
 
 // A layout the profile timed, into the task's and the reading's forced
@@ -16540,18 +16546,104 @@ static void frame_interval(bool chained, uint64_t skipped)
                 s_cadence.most_skipped = skipped;
         }
     }
-    FramePoint now = {s_frames.blank_us, s_cost.frame_skipped, s_cadence.gaps, s_cadence.late,
-                      s_tr.call_ticks[YONDER_TR_FRAMES], s_tr.call_ticks[YONDER_TR_PAINT],
-                      s_tr.call_ticks[YONDER_TR_WAIT]};
-    FramePoint *old = &s_cadence.ring[s_cadence.next];
+    FramePoint *now = &s_cadence.ring[s_cadence.next];
+    now->blank_us = s_frames.blank_us;
+    now->skipped = s_cost.frame_skipped;
+    now->gaps = s_cadence.gaps;
+    now->late = s_cadence.late;
+    now->request_us = s_cadence.request_us;
+    now->animations = s_tr.call_ticks[YONDER_TR_FRAMES];
+    now->paint = s_tr.call_ticks[YONDER_TR_PAINT];
+    now->wait = s_tr.call_ticks[YONDER_TR_WAIT];
+    const os64_js_runtime_t *rt = yonder_scripts_ledger(page_scripts(&g.page));
+    now->measured = os64_js_ledger_totals(rt, &now->ledger);
+    now->ncalls = 0;
+    now->overflow = false;
+    if (now->measured) {
+        size_t cursor = 0;
+        os64_js_ledger_callee_t row;
+        while (os64_js_ledger_callee(rt, &cursor, &row)) {
+            if (now->ncalls == FRAME_CALLEES) {
+                now->overflow = true;
+                break;
+            }
+            now->calls[now->ncalls++] = row;
+        }
+    }
+    s_cadence.next = (s_cadence.next + 1) % (FRAME_SPAN + 1);
+    const FramePoint *old = &s_cadence.ring[s_cadence.next];
     if (s_cadence.count < FRAME_SPAN)
         s_cadence.count++;
-    else if (now.skipped - old->skipped > s_cadence.end.skipped - s_cadence.start.skipped) {
+    else if (now->skipped - old->skipped > s_cadence.end.skipped - s_cadence.start.skipped) {
         s_cadence.start = *old;
-        s_cadence.end = now;
+        s_cadence.end = *now;
+    } else if (!s_cadence.smooth && now->skipped == old->skipped) {
+        s_cadence.smooth_start = *old;
+        s_cadence.smooth_end = *now;
+        s_cadence.smooth = true;
     }
-    *old = now;
-    s_cadence.next = (s_cadence.next + 1) % FRAME_SPAN;
+}
+
+// The calls cover the shown page's runtime between the two answers,
+// including timer and input tasks in that span. New callees can appear
+// anywhere in table order. Match by the ledger's key before subtracting.
+static void frame_calls_text(DiagText *t, const FramePoint *a, const FramePoint *b, uint64_t rate)
+{
+    if (!a->measured || !b->measured || a->ledger.since != b->ledger.since || a->ledger.resets != b->ledger.resets ||
+        a->ledger.open || b->ledger.open) {
+        dt_put(t, ", no matching script ledger");
+        return;
+    }
+    os64_js_ledger_totals_t span = b->ledger;
+    for (unsigned k = 0; k < OS64_JS_LEDGER_KINDS; k++) {
+        span.self[k] -= a->ledger.self[k];
+        span.count[k] -= a->ledger.count[k];
+    }
+    span.frames_lost -= a->ledger.frames_lost;
+    span.callees_lost -= a->ledger.callees_lost;
+    span.samples_lost -= a->ledger.samples_lost;
+    dt_put(t, ", script: ");
+    ledger_kinds(t, &span, rate);
+    if (a->overflow || b->overflow) {
+        dt_put(t, ", call breakdown omitted (over %u callees)", FRAME_CALLEES);
+        return;
+    }
+    os64_js_ledger_callee_t rows[FRAME_CALLEES];
+    unsigned n = 0;
+    for (unsigned i = 0; i < b->ncalls; ++i) {
+        os64_js_ledger_callee_t c = b->calls[i];
+        for (unsigned j = 0; j < a->ncalls; ++j) {
+            const os64_js_ledger_callee_t *was = &a->calls[j];
+            if (was->function == c.function && was->magic == c.magic) {
+                c.calls -= was->calls;
+                c.self -= was->self;
+                break;
+            }
+        }
+        // Rank by own time. Forced layout is separate in ledger_kinds.
+        c.forced_ticks = 0;
+        if (c.calls)
+            rows[n++] = c;
+    }
+    ledger_callees_top(rows, n, LEDGER_CALLEES_SHOWN);
+    for (unsigned i = 0; i < n && i < LEDGER_CALLEES_SHOWN; ++i) {
+        const char *name = os64_dom_host_function_name(rows[i].function, rows[i].magic);
+        dt_put(t, ", %s %lu calls %lu.%lu ms", name ? name : "unnamed", (unsigned long)rows[i].calls,
+               LEDGER_MS(ledger_tenths(rows[i].self, rate)));
+    }
+}
+
+static void frame_span_text(DiagText *t, const FramePoint *a, const FramePoint *b, uint64_t rate)
+{
+    if (s_cost.from_us >= 0 && a->blank_us >= (uint64_t)s_cost.from_us && b->blank_us > a->blank_us)
+        dt_put(t, " from %lu to %lu ms", (unsigned long)((a->blank_us - s_cost.from_us) / 1000),
+               (unsigned long)((b->blank_us - s_cost.from_us) / 1000));
+    dt_put(t, ", animation step %lu.%lu ms, paint %lu.%lu ms, waiting %lu.%lu ms, mean blank to request %lu us",
+           LEDGER_MS(ledger_tenths(b->animations - a->animations, rate)),
+           LEDGER_MS(ledger_tenths(b->paint - a->paint, rate)),
+           LEDGER_MS(ledger_tenths(b->wait - a->wait, rate)),
+           (unsigned long)((b->request_us - a->request_us) / FRAME_SPAN));
+    frame_calls_text(t, a, b, rate);
 }
 
 static void diag_frame_reading(Page *p, uint32_t n)
@@ -16567,15 +16659,12 @@ static void diag_frame_reading(Page *p, uint32_t n)
         dt_put(&t, ", worst %u intervals skipped %lu refreshes in %lu gaps (%lu asked late)",
                FRAME_SPAN, (unsigned long)(b->skipped - a->skipped), (unsigned long)(b->gaps - a->gaps),
                (unsigned long)(b->late - a->late));
-        if (s_cost.from_us >= 0 && a->blank_us >= (uint64_t)s_cost.from_us && b->blank_us > a->blank_us)
-            dt_put(&t, " from %lu to %lu ms", (unsigned long)((a->blank_us - s_cost.from_us) / 1000),
-                   (unsigned long)((b->blank_us - s_cost.from_us) / 1000));
         uint64_t rate = ledger_sample_ticks();
-        if (rate)
-            dt_put(&t, ", animation step %lu.%lu ms, paint %lu.%lu ms, waiting %lu.%lu ms",
-                   LEDGER_MS(ledger_tenths(b->animations - a->animations, rate)),
-                   LEDGER_MS(ledger_tenths(b->paint - a->paint, rate)),
-                   LEDGER_MS(ledger_tenths(b->wait - a->wait, rate)));
+        frame_span_text(&t, a, b, rate);
+        if (s_cadence.smooth) {
+            dt_put(&t, " | first %u intervals without skips", FRAME_SPAN);
+            frame_span_text(&t, &s_cadence.smooth_start, &s_cadence.smooth_end, rate);
+        }
     }
     char key[48];
     os64_snprintf(key, sizeof(key), "frame pacing reading %u", (unsigned)n);
@@ -17818,8 +17907,9 @@ static void frame_ask(void)
     // refresh after a timely request, so this is a timing split only.
     if (s_ledger == YONDER_LEDGER_PROFILE && s_tr.on && s_frames.chained) {
         uint64_t now = yonder_now_us();
-        s_cadence.asked_late = s_frames.period_us && now >= s_frames.blank_us &&
-                              now - s_frames.blank_us >= s_frames.period_us;
+        uint64_t elapsed = now >= s_frames.blank_us ? now - s_frames.blank_us : 0;
+        s_cadence.request_us += elapsed;
+        s_cadence.asked_late = s_frames.period_us && elapsed >= s_frames.period_us;
     }
     if (os64_gui_frame_request(g.win, 0) != 0)
         frame_plan_refused(&s_frames);

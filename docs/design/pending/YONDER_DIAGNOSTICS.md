@@ -668,6 +668,20 @@ was shown, or since its record was last written on asking:
   its blank times in milliseconds from the reading's start when available,
   and the loop's total time in animation steps, painting and waiting
   between those answers. Other loop work can also occupy that span.
+  The mean time from blank to request includes the delay before Yonder
+  gets the frame event. The compositor can take its requests for a pass
+  before the blank, so a request within one period can still miss it.
+  When a worst span is reported, the first 30 consecutive intervals
+  without skips in the reading accompany it if available.
+
+  Each span also gives the shown page runtime's ledger breakdown between
+  the answers, including any input or timer tasks. The ten most expensive
+  host calls are ranked by their own time, with forced layout counted
+  separately. The snapshots keep up to 64 distinct callees per endpoint.
+  If the ledger exceeds that bound, the span gives totals and flags the
+  omitted breakdown. A missing, open or restarted ledger at a boundary
+  leaves the timing comparison available without the script breakdown.
+
   A pause in requests breaks the run. A new reading starts fresh, so an
   interval across a reset can contribute to the paint line's skipped
   refreshes without entering this line. With no complete chained interval
