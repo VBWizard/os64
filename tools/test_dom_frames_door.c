@@ -3558,7 +3558,7 @@ static void door_origin_keep_cases(door_settled_fn settled)
     door_run(blank.child.realm, "localStorage.setItem('born','1');",
         "frames door origin keep: the born about:blank touches storage");
     door_check(!strcmp(store.origin, "https://a.test"), "frames door origin keep: as its parent's origin");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
