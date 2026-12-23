@@ -121,7 +121,7 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
         }
         resolved = resolved && keep + 1 + os64_strlen(encoded) < sizeof(request.url);
         if (resolved) os64_snprintf(request.url, sizeof(request.url), "%.*s#%s", (int)keep, base, encoded);
-    } else resolved = os64_dom_resolve(entry->document, page_url(entry), text.data, request.url, sizeof(request.url));
+    } else resolved = os64_dom_resolve(entry->document, page_base(entry), text.data, request.url, sizeof(request.url));
     d_string_free(target, &text);
     if (!resolved) return d_error(ctx, "SyntaxError", "The address cannot be resolved against the entry document");
     authority->busy = true;
@@ -147,17 +147,20 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
         if (!context->navigation) return d_error(ctx, "QuotaExceededError", "Navigation request allocation refused");
         cluster->bytes += sizeof(request);
     }
+    /* The navigation begins at its ask (CLOCKS.md § 5), read on the host's
+     * clock through the asking document. */
+    request.asked_us = d_host_now_us(source);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
      * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
      * at its ask and the start aborts the one under way, so an ask replaces
      * the one before it at once: a root's own ask, waiting in its binding's
-     * queue, goes, and a frame's `src` set and not yet followed is
-     * unmarked. What replaced them is not given back if this request is
+     * queue, goes, and a frame's `srcdoc` or `src` set and not yet followed
+     * is unmarked. What replaced them is not given back if this request is
      * later refused or goes stale, as HTML does not restart an aborted
      * navigation. */
     if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
-    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);
+    else if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);
     return JS_UNDEFINED;
 }
 

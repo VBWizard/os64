@@ -414,10 +414,21 @@ typedef struct {
     // same-origin document (os64_dom_context_create_initial).
     bool initial;
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
+    // HTML's fallback base URL when the document inherits its creator's
+    // (an about:blank document of its parent's origin), copied: what its
+    // scripts and its binding resolve relative references against before
+    // its own `<base href>`, as the host read it now. NULL: its address.
+    const char *base;
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     bool loaded;            // its load has begun as well: its readiness starts "complete"
     int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
+    // Its navigation timing as far as it has gone, copied at admission and
+    // at a renew: its origin is when the navigation that made it began, so
+    // a window made late reads the clock one made at once reads; later
+    // milestones arrive by yonder_scripts_mark. NULL: begun now (a renew
+    // keeps the window's origin and clears the milestones).
+    const os64_dom_timing_t *timing;
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
@@ -448,7 +459,10 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
                                                os64_page_state_t *state, const char *url, const way_origin_t *origin,
                                                const yonder_frame_document_t *document);
-// THE KEEP (frames.h): the admitted frame's next document, of `origin`, in
+// THE KEEP (frames.h): the admitted frame's next document, of `origin`
+// (NULL in yonder_frame_keeps and in the arrival's record: a document
+// that inherits, a srcdoc one, of the origin the born about:blank was
+// bound with, its holder's), in
 // the window its born about:blank was shown in, which `document->initial`
 // at its admission allowed. yonder_frame_keeps says whether the frame
 // would (live, its member serving, and os64_dom_context_keeps). The
@@ -459,12 +473,13 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_fra
 // parser still the caller's, to abandon and destroy). Then, before any
 // script can run, yonder_frame_renew renews the member for the document
 // at `url`: `document`'s facts, its serial the document's from now on,
-// the window serial unchanged. Called with the engine idle, never with
-// script on the stack.
+// the window serial unchanged, its cookies its own address's unless it
+// `inherits` (a srcdoc document), when they stay its holder's. Called
+// with the engine idle, never with script on the stack.
 bool yonder_frame_keeps(const yonder_frame_t *frame, const way_origin_t *origin);
 os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *frame, const os64_dom_keep_arrival_t *arrival);
 bool yonder_frame_keep(yonder_frame_t *frame, os64_dom_keep_t *keep, os64_html_parser_t *arrival);
-void yonder_frame_renew(yonder_frame_t *frame, const char *url, const yonder_frame_document_t *document);
+void yonder_frame_renew(yonder_frame_t *frame, const char *url, bool inherits, const yonder_frame_document_t *document);
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
@@ -587,8 +602,10 @@ void yonder_frame_free(yonder_frame_t *frame);
 // the frames' turn takes it: what was asked and the address it resolved
 // to, whether libdom made it a replacement (the target not yet loaded and
 // no activation, or `replace()`), the source's transient activation when
-// it asked, and the asking document's address (`from`, the Referer) and
-// origin (the initiator) as they were at the ask. It names no window of
+// it asked, the asking document's address (`from`, the Referer) and
+// origin (the initiator) as they were at the ask, and when the ask was
+// made on yonder's clock (`asked_us`, where its navigation's time origin
+// is). It names no window of
 // the source's: a request outlives its source (frames.h § NAVIGATION),
 // which may have been removed, replaced or navigated since.
 typedef struct {
@@ -597,6 +614,7 @@ typedef struct {
     char url[OS64_DOM_URL_MAX];
     char from[OS64_DOM_URL_MAX];
     way_origin_t origin;
+    uint64_t asked_us;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field
@@ -768,6 +786,24 @@ bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
 // task is. yonder_frame_focus_step is the same in a frame's document.
 bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
+// Whether that step has work for the next frame (os64_dom_focus_step_owed);
+// false with no live runtime.
+bool yonder_scripts_focus_step_owed(yonder_scripts_t *scripts);
+// AUTOFOCUS (os64_dom_autofocus_flush, FOCUS.md § 4): whether a binding
+// this host makes hears autofocus candidates at all (libdom's mutation
+// listener, which a binding has under the Modern Web or with frames on);
+// whether the document's share holds candidates, is open and can run its
+// task now; the flush of
+// the share, `*took` set when it found a candidate to focus, true when it
+// focused one in a task, counted and judged as a task is; and the share
+// dropped (emptied, left open) or closed (emptied, taking no more).
+// yonder_frame_autofocus_flush is the flush in a frame's document.
+bool yonder_scripts_autofocus_kept(const yonder_scripts_t *scripts);
+bool yonder_scripts_autofocus_owed(const yonder_scripts_t *scripts);
+bool yonder_scripts_autofocus_flush(yonder_scripts_t *scripts, bool *took, os64_js_outcome_t *outcome);
+bool yonder_frame_autofocus_flush(yonder_frame_t *frame, bool *took, os64_js_outcome_t *outcome);
+void yonder_scripts_autofocus_drop(yonder_scripts_t *scripts);
+void yonder_scripts_autofocus_close(yonder_scripts_t *scripts);
 // A key the window took for the page (os64_dom_key_seen): this document's
 // press flag cleared. Each document keeps its own; the window tells each.
 void yonder_scripts_key_seen(yonder_scripts_t *scripts);
@@ -1000,11 +1036,11 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
 
 // Who a frame's document asks as, for a member host: its frame's origin as
-// bound (an about:blank document's the one it inherited) in `origin` when
-// that is not NULL, and in `address` the address its document.cookie is of
-// (its own, or an about:blank document's the address of the document it
-// inherits from). False, both untouched, for any other host, which asks as
-// its address says.
+// bound (an about:blank or srcdoc document's the one it inherited) in
+// `origin` when that is not NULL, and in `address` the address its
+// document.cookie is of (its own, or an about:blank or srcdoc document's
+// the address of the document it inherits from). False, both untouched,
+// for any other host, which asks as its address says.
 bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // With `frames`: the origin `scripts`' binding was made with, an opaque one
 // carrying its cluster's identity, so it is the same origin as the

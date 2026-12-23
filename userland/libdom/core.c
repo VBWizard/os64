@@ -1029,6 +1029,8 @@ static os64_dom_options_t worker_options(const os64_dom_options_t *page)
     selected.zoom = NULL;
     os64_memset(&selected.readiness, 0, sizeof(selected.readiness));
     selected.referrer = NULL;
+    /* A worker's base is its own URL (import_base). */
+    selected.base_url = NULL;
     selected.last_modified = 0;
     selected.focus = NULL;
     return selected;
@@ -1083,7 +1085,7 @@ static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_or
     if (origin->opaque)
         return origin->id && origin->id <= cluster->opaque_origin_serial &&
             !origin->scheme[0] && !origin->host[0] && !origin->port;
-    if (origin->id || !os64_memchr(origin->scheme, 0, sizeof(origin->scheme)) ||
+    if (origin->id || origin->file || !os64_memchr(origin->scheme, 0, sizeof(origin->scheme)) ||
         !os64_memchr(origin->host, 0, sizeof(origin->host))) return false;
     /* Round-trip a tuple through the shared parser before ownership changes.
      * Invalid/noncanonical input and parser allocation refusal grant no origin. */
@@ -1124,6 +1126,15 @@ os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
 bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
 {
     return d_cluster_opaque_origin(cluster, out);
+}
+
+bool os64_dom_cluster_opaque_origin_for(os64_dom_cluster_t *cluster, const way_origin_t *of, way_origin_t *out)
+{
+    way_origin_t token;
+    if (!of || !d_cluster_opaque_origin(cluster, &token)) return false;
+    token.file = of->opaque && of->file;
+    *out = token;
+    return true;
 }
 
 os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
@@ -1442,6 +1453,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (selected.modern || cluster) {
         d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
         d_mutation_start(dom);
+        d_focus_gather(dom);
     }
     if (selected.url != NULL) {
         size_t size = os64_strlen(selected.url) + 1;
@@ -1449,9 +1461,15 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
         if (dom->url == NULL) goto fail;
         os64_memcpy(dom->url, selected.url, size);
     }
-    /* The page's address is the binding's own copy from here on, and so is
-     * its referrer (document.c). */
-    dom->options.url = NULL;
+    if (selected.base_url != NULL) {
+        size_t size = os64_strlen(selected.base_url) + 1;
+        dom->base_url = d_alloc(dom, size);
+        if (dom->base_url == NULL) goto fail;
+        os64_memcpy(dom->base_url, selected.base_url, size);
+    }
+    /* The page's address and fallback base are the binding's own copies
+     * from here on, and so is its referrer (document.c). */
+    dom->options.url = dom->options.base_url = NULL;
     if (d_document_setup(dom) < 0) goto fail;
     JSValue global = JS_GetGlobalObject(ctx);
     if (JS_IsException(global)) goto fail;
@@ -1526,6 +1544,14 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     dom->document = document;
     dom->state = state;
     dom->options = selected;
+    /* Worked out here, once: d_document_origin is asked on every storage
+     * and cookie access, and must parse nothing there. With no memory for
+     * the parse the binding is refused as with none for its header. */
+    if (!d_address_origin(selected.url, &dom->address_origin)) {
+        os64_free(dom);
+        outcome->status = OS64_JS_HOST_FAILURE;
+        return NULL;
+    }
     dom->bytes = sizeof(*dom);
     dom->memory[OS64_DOM_MEM_OTHER] = (os64_dom_mem_t){sizeof(*dom), 1, 1};
     dom->anchor_class = os64_js_class_id(&anchor_slot);
@@ -1778,7 +1804,7 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
     d_windows_drain(dom);
     d_mutation_stop(dom);
     departure_detach(dom);
-    dom->options.url = dom->options.referrer = NULL;
+    dom->options.url = dom->options.base_url = dom->options.referrer = NULL;
     for (size_t b = 0; b < D_BUCKETS; ++b)
         for (DValue **at = &cluster->buckets[b]; *at;) {
             DValue *entry = *at;

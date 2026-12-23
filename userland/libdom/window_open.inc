@@ -330,7 +330,7 @@ static JSValue handle_navigate(DHandle *h, os64_dom_t *reader, JSContext *ctx, J
         return navigation_denied(ctx);
     }
     char address[OS64_DOM_URL_MAX];
-    bool resolved = os64_dom_resolve(entry->document, page_url(entry), text.data ? text.data : "", address,
+    bool resolved = os64_dom_resolve(entry->document, page_base(entry), text.data ? text.data : "", address,
                                      sizeof(address));
     d_string_free(reader, &text);
     if (!resolved) return d_error(ctx, "SyntaxError", "The address cannot be resolved against the entry document");
@@ -1127,7 +1127,7 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
         goto done;
     }
     if (url.data && url.length &&
-        !os64_dom_resolve(entry->document, page_url(entry), url.data, address, sizeof(address))) {
+        !os64_dom_resolve(entry->document, page_base(entry), url.data, address, sizeof(address))) {
         d_error(ctx, "SyntaxError", "open's address cannot be resolved against the entry document");
         goto done;
     }
@@ -1323,7 +1323,9 @@ JSValue d_arrival_event(os64_dom_t *dom, JSContext *ctx, DArrival *a, JSValueCon
         type = "messageerror";
         data = JS_NULL;
     }
-    JSValue event = d_message_event_new(dom, ctx, type, data, a->origin, source, ports);
+    /* A message from another window carries no post time over the pipe, so
+     * it is stamped at its arrival here (CLOCKS.md § 4). */
+    JSValue event = d_message_event_new(dom, ctx, type, data, a->origin, source, ports, 0);
     /* Only a message's ports land: a messageerror's record is freed, which
      * gives up the ports it carried, as its read reached them or not. */
     if (!JS_IsException(event) && !a->refused) d_clone_land(ctx, clone);

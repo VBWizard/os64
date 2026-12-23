@@ -65,8 +65,12 @@ static const DModernRow kModern[] = {
                            "HTMLHtmlElement", "HTMLMenuElement", "HTMLParagraphElement", "HTMLPreElement",
                            "HTMLSpanElement", "HTMLTableCaptionElement", "HTMLTitleElement", "HTMLSourceElement", NULL},
      d_interfaces_install, NULL},
+    /* After the interfaces row, whose Document their interfaces inherit. */
+    {(const char *const[]){"HTMLDocument", "XMLDocument", NULL}, d_document_kinds_install, NULL},
     /* After the interfaces row, whose HTMLElement its interface inherits. */
     {(const char *const[]){"HTMLIFrameElement", NULL}, d_frames_install, NULL},
+    /* HTML § 4.8's object and embed, after the interfaces row likewise. */
+    {(const char *const[]){"HTMLObjectElement", "HTMLEmbedElement", NULL}, d_embedded_install, NULL},
     /* AUDIO_YONDER.md: the media element, after the interfaces row, whose
      * HTMLElement its interface inherits; the media events' handlers on
      * window with it; HTMLVideoElement, which plays sound and no picture

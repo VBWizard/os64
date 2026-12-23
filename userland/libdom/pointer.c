@@ -221,6 +221,9 @@ static void cancel(Packet *q)
     p->canceling = true; p->cancel_owed = false; p->draining = true;
     q->event = p->last;
     q->event.buttons = 0;
+    /* A cancel is no input the person made: its events are stamped now,
+     * not at the last sample's instant. */
+    q->event.at_us = 0;
     const os64_html_node_t *target = p->capture ? p->capture : p->effective;
     emit(q, "pointercancel", target, NULL, true, true, false, false, NULL);
     if (!p->suppress) emit(q, "mouseup", NULL, NULL, false, true, true, false, NULL);

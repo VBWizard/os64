@@ -141,6 +141,20 @@ static void dom_child_install_cases(void)
                          "child install: copied creation timing and normal provider delivery after commit");
             check(f.providers>0,"child install: committed child can use its providers");
             child_install_publish(&f,child,"C");
+            /* A time read through another realm's function is on that
+             * realm's origin (CLOCKS.md § 3): the child's now() and an
+             * Event its constructor makes read the child's 1000 ms, while
+             * the parent's own clock reads its own. */
+            realm_script(f.parent,STORAGE_ASSERT "globalThis.mine=performance.now();",
+                         "child install: the parent's clock read");
+            p2b_us+=2000;
+            realm_script(f.parent,STORAGE_ASSERT
+                "assert(C.performance.now()===1000,'callee origin: '+C.performance.now());"
+                "assert(new C.Event('x').timeStamp===1000,'the child constructor stamps on the child timeline');"
+                "var n=C.performance.now.call(C.performance);assert(n===1000,'called through the parent: '+n);"
+                "assert(performance.now()===mine+2,'the parent keeps its own: '+performance.now()+' '+mine);"
+                "assert(new Event('y').timeStamp===mine+2,'the parent constructor stamps on its own');",
+                "child install: a time read through another realm is on the callee's origin");
             realm_script(f.parent,STORAGE_ASSERT "globalThis.order=[];globalThis.adopted=C.document.createElement('i');"
                 "document.body.appendChild(document.adoptNode(adopted));"
                 "new MutationObserver(()=>order.push('observer')).observe(adopted,{attributes:true});",
@@ -349,9 +363,11 @@ static void dom_child_install_engine_cases(void)
         ChildInstallFixture f;
         if(!child_install_open(&f,policy,true)) abort();
         f.pending=child_install_document();
-        /* Binding header is the first target allocation; the next allocation
-         * is the fresh engine context. This is actual host OOM, not a cap. */
-        cut_arm(&engine_cut, attempts+2);
+        /* Binding header is the first target allocation and the parse of
+         * its address's origin the second (core.c allocate_binding); the
+         * next is the fresh engine context. This is actual host OOM, not a
+         * cap. */
+        cut_arm(&engine_cut, attempts+3);
         child=child_install_attempt(&f,&out);
         cut_disarm(&engine_cut);
         check(child.state==OS64_DOM_CHILD_RUNTIME_FAILED && !child.consumed,

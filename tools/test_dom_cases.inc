@@ -201,10 +201,18 @@ static bool cookie_disabled(void *opaque)
 }
 static void dom_cookie_cases(void)
 {
+    /* A page with no address has an opaque origin, which is refused
+     * cookies both ways; a document with no window is cookie-averse first. */
     DomFixture f=fixture_new(NULL);if(!fixture_ready(&f))return;
+    dom_script(&f,DOM_ASSERT "throws('SecurityError',()=>document.cookie);throws('SecurityError',()=>{document.cookie='x=1'});"
+        "assert(document.implementation.createHTMLDocument('').cookie==='','no window');",
+        "cookie-opaque.js");
+    fixture_free(&f);
+    os64_dom_options_t at=os64_dom_default_options();at.url="https://example.test/page";
+    f=fixture_new(&at);if(!fixture_ready(&f))return;
     dom_script(&f,DOM_ASSERT "assert(document.cookie===''&&'cookie' in document);document.cookie='x=1';"
-        "assert(document.cookie==='','a cookie-averse document');"
-        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'cookie').get.call(document.body))",
+        "assert(document.cookie==='','no provider');"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Document.prototype,'cookie').get.call(document.body))",
         "cookie-averse.js");
     dom_script(&f,DOM_ASSERT "assert(navigator.cookieEnabled===false,'no provider, no cookies');",
         "cookie-averse-navigator.js");
@@ -442,7 +450,9 @@ static void dom_refusal_cases(void)
 
 static void dom_exception_ownership_cases(void)
 {
-    DomFixture f=fixture_new(NULL);if(!fixture_ready(&f))return;
+    /* An address, so the page's origin has storage. */
+    os64_dom_options_t at=os64_dom_default_options();at.url="https://example.test/page";
+    DomFixture f=fixture_new(&at);if(!fixture_ready(&f))return;
     dom_script(&f,DOM_ASSERT
         "let intercepted=0;const names=['name','message'];const saved=names.map(n=>Object.getOwnPropertyDescriptor(Error.prototype,n));"
         "try {for(const n of names)Object.defineProperty(Error.prototype,n,{configurable:true,set(){intercepted++;throw TypeError('intercepted')}});"
@@ -532,7 +542,7 @@ static void dom_review_property_cases(void)
         "assert(Object.getPrototypeOf(Object.getPrototypeOf(text))===Object.getPrototypeOf(Object.getPrototypeOf(comment)));"
         "assert(Object.getPrototypeOf(input.cloneNode())===Object.getPrototypeOf(input));"
         "const fragment=document.createDocumentFragment();assert('children' in fragment&&'getElementById' in fragment&&!('head' in fragment));"
-        "const getter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'head').get;"
+        "const getter=Object.getOwnPropertyDescriptor(Document.prototype,'head').get;"
         "throws('TypeError',()=>getter.call(body));throws('TypeError',()=>body.getAttribute.call(text,'id'));"
         "body.value='expando';assert(body.value==='expando'&&document.body===body);",
         "review-property-prototypes.js");

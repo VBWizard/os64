@@ -189,6 +189,28 @@ static void origins(void)
     expect("11 an opaque origin is itself", way_origin_same(&p, &p) && way_origin_same(&p, &q), NULL);
     way_origin_of("file:///y", 10, &q);
     expect("11 two opaque origins differ", !way_origin_same(&p, &q), NULL);
+    expect("11 a file's opaque origin is marked", p.opaque && p.file && q.file, NULL);
+    way_origin_of("data:,x", 9, &q);
+    expect("11 the mark decides no comparison", !q.file && way_origin_same(&p, &q), NULL);
+    char text[WAY_ORIGIN_TEXT_MAX];
+    expect("11 nor the serialization", way_origin_serialize(&p, text, sizeof(text)) && strcmp(text, "null") == 0, NULL);
+    way_origin_of("about:blank", 0, &q);
+    expect("11 no other opaque origin is marked", !q.file, NULL);
+    way_origin_of("blob:file:///x", 0, &q);
+    expect("11 nor a blob: of a file", q.opaque && !q.file, NULL);
+    way_origin_of("http://a.test/", 0, &q);
+    expect("11 nor a tuple", !q.opaque && !q.file, NULL);
+    expect("11b an address with no tuple origin is an answer",
+           way_origin_of("http://a b/", 0, &q) && way_origin_of("data:,x", 0, &q) &&
+           way_origin_of("file:///x", 0, &q) && way_origin_of(NULL, 0, &q), NULL);
+    fail_at = allocations + 1;
+    bool answered = way_origin_of("http://a.test/", 0, &q);
+    fail_at = 0;
+    expect("11b no memory is the one false answer, and reads as opaque", !answered && q.opaque && !q.file, NULL);
+    fail_at = allocations + 1;
+    answered = way_origin_of("blob:http://a.test/u", 0, &q);
+    fail_at = 0;
+    expect("11b and through a blob:'s inner address", !answered && q.opaque, NULL);
     expect_text("12 blob: has its inner origin", serialized("blob:http://a.test/uuid"), "http://a.test");
     expect_text("12 blob: of file is opaque", serialized("blob:file:///x"), "null");
     expect_text("13 ws and ftp are tuples", serialized("WS://h.test:80/"), "ws://h.test");

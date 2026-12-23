@@ -126,7 +126,7 @@ enum { U_VIEW, U_RELATED, U_TEXT, U_TEXT2 };
 typedef struct {
     JSValue target, current;
     char *type;
-    double time;
+    double time;               /* timeStamp: d_performance_at of its instant, set once at creation */
     uint8_t phase;
     bool bubbles, cancelable, canceled, stop, stop_now, dispatching, initialized, trusted;
     /* The path a dispatch walks, as composedPath reads it (DOM § 2.9): its
@@ -447,11 +447,6 @@ static void event_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     JS_MarkValue(rt, event->custom_detail, mark);
 }
 
-static uint64_t now_ms(const os64_dom_t *dom)
-{
-    return d_host_now_ms(dom);
-}
-
 JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubbles,
                     bool cancelable, bool trusted)
 {
@@ -461,6 +456,15 @@ JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubb
 JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
                           bool bubbles, bool cancelable, bool trusted)
 {
+    return d_event_new_at(dom, ctx, prototype, type, bubbles, cancelable, trusted, 0);
+}
+
+JSValue d_event_new_at(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
+                       bool bubbles, bool cancelable, bool trusted, uint64_t at_us)
+{
+    /* The stamp is read before the object is made, so an event carrying no
+     * instant is stamped once, where its making begins. */
+    double time = d_performance_at(dom, at_us != 0 ? at_us : d_host_now_us(dom));
     JSValue object = JS_IsObject(prototype) ? JS_NewObjectProtoClass(ctx, prototype, dom->event_class)
                                             : JS_NewObjectClass(ctx, dom->event_class);
     if (JS_IsException(object)) return object;
@@ -472,7 +476,7 @@ JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
         return JS_EXCEPTION;
     }
     *event = (DEvent){.target = JS_NULL, .current = JS_NULL, .type = copy,
-                      .time = (double)now_ms(dom), .bubbles = bubbles,
+                      .time = time, .bubbles = bubbles,
                       .cancelable = cancelable, .initialized = true, .trusted = trusted,
                       .detail = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED},
                       .custom_detail = JS_NULL};
@@ -2104,7 +2108,7 @@ static JSValue host_event(os64_dom_t *dom, JSContext *ctx, void *arg)
     JSValue object;
     if (kind != D_UI_NONE && dom->ui_prototypes[kind] != NULL) object = ui_host_event(dom, ctx, ev, kind);
     else {
-        object = d_event_new(dom, ctx, ev->type, ev->bubbles, ev->cancelable, true);
+        object = d_event_new_at(dom, ctx, JS_UNDEFINED, ev->type, ev->bubbles, ev->cancelable, true, ev->at_us);
         if (!JS_IsException(object) && !event_fields(dom, ctx, object, ev)) {
             JS_FreeValue(ctx, object);
             return JS_EXCEPTION;
@@ -2800,7 +2804,7 @@ static int define_constants(JSContext *ctx, JSValueConst target)
 
 /* isTrusted's getter, made by d_accessor on an object of its own so it is
  * named and called as every attribute's is, then taken off it: events hold
- * it themselves (d_event_new_proto), and Event.prototype does not. */
+ * it themselves (d_event_new_at), and Event.prototype does not. */
 static int trusted_getter(os64_dom_t *dom, JSContext *ctx)
 {
     JSValue holder = JS_NewObject(ctx);
@@ -3805,9 +3809,9 @@ static JSValue message_event_member(JSContext *ctx, JSValueConst self, int argc,
 }
 
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source, JSValue ports)
+                            JSValueConst source, JSValue ports, uint64_t posted_us)
 {
-    JSValue object = d_event_new_proto(dom, ctx, dom->message_prototype->value, type, false, false, true);
+    JSValue object = d_event_new_at(dom, ctx, dom->message_prototype->value, type, false, false, true, posted_us);
     JSValue text = JS_IsException(object) ? JS_EXCEPTION : JS_NewString(ctx, origin);
     JSValue empty = JS_IsException(text) ? JS_EXCEPTION : JS_NewString(ctx, "");
     if (JS_IsException(empty)) {
@@ -4516,8 +4520,8 @@ static int ui_kind_of(os64_dom_event_kind_t kind)
  * code is "" for the same reason. */
 static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_event_t *ev, int kind)
 {
-    JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[kind]->value, ev->type, ev->bubbles,
-                                       ev->cancelable, true);
+    JSValue object = d_event_new_at(dom, ctx, dom->ui_prototypes[kind]->value, ev->type, ev->bubbles,
+                                    ev->cancelable, true, ev->at_us);
     if (JS_IsException(object)) return object;
     DEvent *event = JS_GetOpaque(object, dom->event_class);
     JSValue related = JS_NULL, key = JS_UNDEFINED;

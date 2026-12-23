@@ -15,13 +15,17 @@ hold**, and otherwise the document gets a window of its own, as every
 other navigation does:
 
 1. **Its iframe was inserted with an address**: when the element became
-   connected it had a `src` whose value, with ASCII whitespace stripped,
-   is neither empty nor `about:blank` (ASCII case-insensitive, optionally
-   followed by `?` or `#`). libhtml decides this at the insertion and
-   records it on the element (`H_IFRAME_ADDRESSED`, read with
-   `os64_html_iframe_addressed`); a `src` set later, even in the same
-   task, does not count. This is what Chrome does (variants b, c, i, j
-   below), not what HTML says (§ Divergences).
+   connected it had a `srcdoc` (any value, empty too), or a `src` whose
+   value, with ASCII whitespace stripped, is neither empty nor
+   `about:blank` (ASCII case-insensitive, optionally followed by `?` or
+   `#`). libhtml decides this at the insertion and records it on the
+   element (`H_IFRAME_ADDRESSED`, read with `os64_html_iframe_addressed`);
+   a `srcdoc` or `src` set later, even in the same task, does not count.
+   This is what Chrome does (variants b, c, i, j below, and a srcdoc
+   frame touched before its document arrives, frames-f3 kit
+   `chrome_f32.txt`'s `kept:` rows), not what HTML says (§ Divergences).
+   A srcdoc document kept is still one that inherits: its origin, base
+   and cookie address stay its parent's.
 2. **No document has committed through the frame since**, and the frame
    has not been sent to about:blank before its first document (yonder's
    `Page.frame_keepable`, which `frames_birth` sets when the birth queued
@@ -50,7 +54,7 @@ reset at the commit to describe the new document.
 
 | kept (the window's) | begins again (the document's) |
 |---|---|
-| the global, the window proxy, every object script took from them (`location`, `history`, `navigator`, `performance`, `customElements` and its definitions, constructors) | `document` (the arrival's), its address, referrer, Last-Modified, `readyState` "loading" |
+| the global, the window proxy, every object script took from them (`location`, `history`, `navigator`, `performance`, `customElements` and its definitions, constructors) | `document` (the arrival's), its address, referrer, fallback base, Last-Modified, `readyState` "loading" |
 | expandos and top-level `var`s, `window.name` | a new Selection (the left document's `getSelection()` answers null) |
 | timers and intervals, window listeners (`load`, `DOMContentLoaded`, `message`) and `on*` properties: they fire for the new document | a new navigation timing entry, on the same `performance.timeOrigin` |
 | user activation, sticky and transient (the member's, and yonder's `touched`) | `history.state` null, the session entries of the about:blank |
@@ -105,7 +109,8 @@ and tells the mutation listener nothing (no node moved).
 `os64_dom_context_keeps` is the pure question. The keep is three calls,
 because the host's fallible step (the arrival parser) comes between
 libdom's checks and its commit: the PREPARE checks and makes everything
-the commit will use (the address and referrer copies, the Selection, the
+the commit will use (the address, referrer and fallback base copies, the
+Selection, the
 navigation entry, one message per request in flight), the COMMIT is
 allocation-free and promotes the parser, swaps the per-document fields,
 discards descendant contexts and settles (the left document's media, the
@@ -141,7 +146,8 @@ animation step saw.
   activation, storage and trees; it releases and drops the items (the new
   document's begin at 1), lets go of owed events, ends the module map and
   makes the new document's at once (the engine idle), and takes the new
-  document's address, referrer, encryption, Last-Modified and serial.
+  document's address, referrer, fallback base, encryption, Last-Modified
+  and serial.
 - **Input keyed on a frame** (`frame_input_still`, `PointerDefault`)
   compares the Page's commit count (`frame_commits`) as well as its
   identity and arena pointer: a kept commit leaves both of those
@@ -181,8 +187,8 @@ Each is a line in `DIVERGENCES.md` too.
 
 - **Eligibility is the insertion's, as in Chrome, not HTML's.** HTML
   reuses the initial about:blank's Window however the address arrived;
-  os64 keeps it only for an iframe inserted with an address (variants b,
-  c, d, i, j).
+  os64 keeps it only for an iframe inserted with a `srcdoc` or an address
+  (variants b, c, d, i, j).
 - **A navigation to about:blank before the first document keeps the born
   document** and fires nothing, where Chrome commits a new about:blank on
   the same window and fires its `DOMContentLoaded` and `load`. Both end
@@ -215,10 +221,6 @@ Rows in `DEBTS.md`:
   records are per realm;
 - an image in a document with no window still fires its `load` and
   `error` events;
-- a relative address used from script inside the born about:blank
-  (`fetch`, XMLHttpRequest, an anchor's `href`, an image's `src`)
-  resolves against about:blank, where other browsers resolve it against
-  the creator's base address;
 - a media element a script carries from the about:blank into the new
   document plays nothing until a `load()`;
 - an XMLHttpRequest the keep cut, opened again by a script before its

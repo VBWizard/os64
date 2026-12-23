@@ -235,7 +235,7 @@ var prepare_touched30 = function () { makeNamed30(); if (window.noSuchFeature ==
 // round of each, on a div: what the attribute verb's iframe `src` test
 // costs every other element (libhtml tests the tag before any name).
 // attrsrc: the same on an untouched iframe's `src`, each set marking it
-// (os64_html_iframe_src_marked): what a mark costs.
+// (os64_html_iframe_navigate_marked): what a mark costs.
 var ATTRS = 3000, ATTR_VALUES = ['v0', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'];
 var attrTarget = null;
 function attrRound() {

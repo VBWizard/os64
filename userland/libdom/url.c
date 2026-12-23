@@ -69,14 +69,49 @@ static bool special(const char *scheme, size_t length)
     return default_port(scheme, length) != 0 || (length == 4 && os64_memcmp(scheme, "file", 4) == 0);
 }
 
-/* libway's, the one serialization of an origin in the tree: storage files
- * are named by it, so location.origin, URL's origin and a fetch's Origin
- * header may never disagree with it. */
+/* An ADDRESS's origin in libway's serialization, the tree's one, which
+ * location.origin and URL's origin read. A document's origin is serialized
+ * the same way (d_document_origin_text), so the two read alike wherever a
+ * document's origin is its address's; where it is not (an about:blank frame
+ * inherits its creator's, a host may make one opaque), storage and cookies
+ * follow the document's (d_document_origin). */
 bool d_origin(const char *url, char *out, size_t cap)
 {
     way_origin_t origin;
     way_origin_of(url, 0, &origin);
     return way_origin_serialize(&origin, out, cap);
+}
+
+bool d_address_origin(const char *url, way_origin_t *out)
+{
+    const char *address = url != NULL ? url : "about:blank";
+    char head[OS64_DOM_URL_MAX];
+    size_t n = 0;
+    while (address[n] != '\0' && address[n] != '?' && address[n] != '#' && n + 1 < sizeof(head)) {
+        head[n] = address[n];
+        n++;
+    }
+    head[n] = '\0';
+    return way_origin_of(head, 0, out);
+}
+
+void d_document_origin(const os64_dom_t *dom, way_origin_t *out)
+{
+    *out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;
+}
+
+bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap)
+{
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    return way_origin_serialize(&origin, out, cap);
+}
+
+bool d_document_storage_refused(const os64_dom_t *dom)
+{
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    return origin.opaque && !origin.file;
 }
 
 /* An address taken apart: each component's span in the href. The
@@ -1478,10 +1513,12 @@ int d_url_parse(os64_dom_t *dom, JSContext *ctx, JSValueConst input, char **out)
         d_error(ctx, "QuotaExceededError", "URL quota exceeded");
         return -1;
     }
-    /* The document's base URL (its <base href> as the tree stands), then
-     * the API's parse against it: UTF-8, whatever the document's own
-     * encoding, which only its links' queries are written in. */
-    bool parsed = os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", "", *out,
+    /* The document's base URL (its <base href> as the tree stands, against
+     * its fallback base), then the API's parse against it: UTF-8, whatever
+     * the document's own encoding, which only its links' queries are
+     * written in. */
+    const char *fallback = d_fallback_base(dom);
+    bool parsed = os64_dom_resolve(dom->document, fallback != NULL ? fallback : "about:blank", "", *out,
                                    OS64_DOM_URL_MAX);
     char *base = parsed ? d_alloc_kind(dom, OS64_DOM_URL_MAX, OS64_DOM_MEM_URL) : NULL;
     if (parsed && base == NULL) {

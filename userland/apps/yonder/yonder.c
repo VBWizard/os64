@@ -1256,17 +1256,18 @@ typedef struct Page {
     int64_t fw_cut[4];
     int32_t fw_cut_sx, fw_cut_sy;
     // frames_turn's: this Page's document's placement stamp when its frames
-    // were last matched to it, its src stamp when its frames' marks were
-    // last looked at (frames_follow), and at a root its cluster's removal
+    // were last matched to it, its navigate stamp when its frames' marks
+    // were last looked at (frames_follow), and at a root its cluster's removal
     // count. At a root, `turn_last` is the realm that ran the last task of
     // its rotation (realms_task): a frame's Page `identity`, 0 for the root.
-    uint64_t frames_placed, frames_src, frames_removed, turn_last;
+    uint64_t frames_placed, frames_navigate, frames_removed, turn_last;
     // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
     // for none (FrameLoad); the origin of the document it shows, its
-    // parent's when `frame_inherits` (an about:blank document, and the
-    // empty one of a frame past the bounds, whose relative references
-    // resolve against the parent's base: page_base_address), its final address's for a
-    // load, opaque for the empty document of a refused or failed one;
+    // parent's when `frame_inherits` (an about:blank document, a srcdoc
+    // one, and the empty one of a frame past the bounds, whose relative
+    // references resolve against the parent's base: page_base_address),
+    // its final address's for any other load, opaque for the empty
+    // document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
     // nothing of a frame that never has); `frame_keepable`, whether the
     // window of its born about:blank may be kept for its first document:
@@ -1281,17 +1282,23 @@ typedef struct Page {
     // frame Pages in its tree (page_child_new, page_child_free), which
     // way_frame_bounds is given, and `frames_departed` says its page has
     // departed (page_departs): its frames' loads ended then, and none of
-    // them navigates again.
+    // them navigates again. `frame_srcdoc`: the document shown came from a
+    // srcdoc navigation (FrameLoad.srcdoc), which inherits as about:blank
+    // does, its address about:srcdoc; a reload of it reads the iframe's
+    // `srcdoc` again while it has one (frames_navigation_perform).
+    // Written at each commit (frame_commit_facts).
     struct FrameLoad *load;
     way_origin_t frame_origin;
-    bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed;
+    bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
     int32_t frames_count;
     uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
     // loaded the document a frame shows (page_navigate), as it was at the
-    // ask, which its document.referrer is judged from; NULL when its
-    // parent's `src` loaded it, and for an about:blank document. The
-    // Page's, freed with it and replaced at each commit.
+    // ask, which its document.referrer is judged from while it does not
+    // inherit (frame_document_of; a srcdoc document's referrer is its
+    // parent's origin whoever asked, a reload of one included); NULL when
+    // its parent's attributes loaded it, and for an about:blank document.
+    // The Page's, freed with it and replaced at each commit.
     char *frame_asker;
     // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
     // bits, so a frame owed nothing costs the rotation one compare. A
@@ -1333,6 +1340,16 @@ typedef struct Page {
     // A frame's document's Last-Modified, epoch seconds, as its load's
     // head said it (frame_commit); 0 for none, and for an empty document.
     int64_t frame_modified;
+    // A FRAME'S CLOCK (CLOCKS.md § 5), the Page's whether or not a member
+    // exists: `frame_timing`, the navigation timing of the document the
+    // frame shows, which its member copies when it is made or renewed
+    // (frame_document_of) and which frame_mark marks beside the member's,
+    // so a realm made late reads the origin and the milestones one made at
+    // once reads; `frame_next`, the timing of the navigation under way,
+    // from its start (frame_navigate_to, its origin the act that asked for
+    // it) to its commit (frame_commit_facts), which makes it the
+    // document's.
+    os64_dom_timing_t frame_timing, frame_next;
     // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
     // version its sheets were last looked for at, and the version its model
     // and pictures were last gathered at, 0 for never; `frame_owed`, a sheet
@@ -1709,6 +1726,17 @@ typedef struct Page {
     const os64_html_node_t *bare_node;
     uint64_t bare_version;
     bool bare_pressed, bare_window;
+    // Whether the fragment its address names now names an element of it
+    // (HTML's target element), decided by page_target at each change of
+    // that fragment; a new document starts with none. It keeps autofocus
+    // from taking the focus in this document and in the frames below it
+    // (autofocus_steps).
+    bool targeted;
+    // HTML's autofocus processed flag, kept on the root's Page, so it
+    // lives as long as the top-level document: set when the tree's flush
+    // found a candidate, or found the root's focus elsewhere or the root
+    // targeted; a frame's Page leaves it unused (FOCUS.md § 4).
+    bool autofocus_processed;
 } Page;
 
 static yonder_scripts_t *page_scripts(const Page *p);
@@ -3955,12 +3983,33 @@ typedef struct {
     bool pressed;                       // IN_FOCUS: a press moved it, not a key (OS64_DOM_FOCUS_POINTER)
     bool held;                          // the primary button was down as it was queued
     uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
+    uint64_t at_us;                     // the input's instant (input_us) for the mouse's own events, else 0
 } Input;
 
 // The window event being handled (window_event): its enqueue tick, which
 // the inputs it queues carry, so what they do can be timed from when the
 // person did it rather than from when the loop got to it; 0 between events.
 static uint64_t s_event_tick;
+// THE INPUT'S INSTANT (CLOCKS.md § 4): while a key or mouse event of the
+// window is handled (s_event_open), input_us reads yonder_now_us once, at
+// the first DOM event made for it, and every DOM event that IS that input
+// carries the same instant as its timeStamp, as other browsers give a
+// pointer's, a mouse's and a click's one stamp. s_event_us is 0 until it is
+// asked for; outside such an event input_us answers 0, and an event is
+// stamped as it is made. The kernel's enqueue tick is 10 ms and drifts from
+// micros(), so the time the event waited in yonder's queue is not in it
+// (DEBTS.md § Clocks).
+static uint64_t s_event_us;
+static bool s_event_open;
+
+static uint64_t input_us(void)
+{
+    if (!s_event_open)
+        return 0;
+    if (s_event_us == 0)
+        s_event_us = yonder_now_us();
+    return s_event_us;
+}
 // Whether the last Tab the window was given was Shift+Tab: a focus that
 // arrives by the keyboard after one came backwards (strips_turn).
 static bool s_tab_back;
@@ -4150,6 +4199,11 @@ static struct {
         bool coop_owed;
         way_coop_doc_t coop;
         os64_html_parser_t *parser; // NULL until the head (HTML), or until a text body's first bytes are in hand (stream_open)
+        // The parse's document from the parse's finish (stream_finish)
+        // until stream_drop clears the stream: the window's arriving
+        // document (arriving_doc) all that while, the bindings the finish
+        // makes there (a scripted page's host, autofocus's) born inside it.
+        const os64_html_document_t *finished;
         bool text_utf8;
         // A text body's first bytes, gathered whole before its encoding is
         // judged (way_text_sniffs): the wire may hand a byte order mark
@@ -4553,8 +4607,14 @@ static void frame_parse_over(Page *c);
 typedef enum { FRAME_LEAVES_LOADED, FRAME_LEAVES_DEPARTED, FRAME_LEAVES_WAIT_RAN_OUT } frame_leaves_t;
 static void frame_count_leave(Page *c, frame_leaves_t why);
 static void frame_count_join(Page *c);
-static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
-static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
+static uint64_t page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
+// The text a yonder_frame_document_t points into, the caller's: its
+// referrer and its fallback base.
+typedef struct {
+    char referrer[OS64_FETCH_URL_MAX];
+    char base[OS64_FETCH_URL_MAX];
+} frame_document_text_t;
+static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
 static uint64_t counter_us(uint64_t ticks);
@@ -4636,9 +4696,9 @@ static void page_children_free(Page *p)
 //
 // With `frames` on, every connected iframe of a Page's document has a child
 // Page by the end of the pass that connected it, whether or not anything is
-// laid out (all but a sandboxed or srcdoc one: frames_iframe): born (P)
-// with an about:blank document and state and no host, and navigating at
-// once to its `src` (§ A frame's load, below).
+// laid out (all but a sandboxed one: frames_iframe): born (P) with an
+// about:blank document and state and no host, and navigating at once to
+// its `srcdoc` or its `src` (§ A frame's load, below).
 // frames_turn, once a pass after the last step that can run script,
 // compares each Page's document's placement stamp (os64_html_iframe_placed)
 // with the one its frames were last matched at, and only when it moved
@@ -4656,10 +4716,10 @@ static void page_children_free(Page *p)
 // and settled at the end of the pass (frames_settle), its host and its
 // frames' hosts departed first (discard, then finish; a BUSY waits for a
 // later pass), then the Page freed. One whose element is still connected
-// (it moved) is born again, unless it has since gained a `sandbox` or a
-// `srcdoc`. A LIVE frame's timers, messages, animations' update step and
-// animation frames run in the window's turns (realms_task,
-// frames_rendering_part). With the switch off none of this runs.
+// (it moved) is born again, unless it has since gained a `sandbox`. A
+// LIVE frame's timers, messages, animations' update step and animation
+// frames run in the window's turns (realms_task, frames_rendering_part).
+// With the switch off none of this runs.
 
 // frames_match's walks, since the program started (the host's cases count
 // them: a page with no iframe makes none).
@@ -4762,14 +4822,14 @@ static yonder_diag_t *frames_diag(Page *p)
     return p == &g.stream.page ? g.stream.diag : p->diag;
 }
 
-// An HTML iframe that gets a Page: not one with a `sandbox` or a `srcdoc`
-// attribute, which F.7 leaves without a frame (srcdoc is F.12's, sandbox
-// F.13's), as the attributes read when the walk or the hook meets it: the
-// hook refuses one, which libdom remembers as it remembers any refusal.
+// An HTML iframe that gets a Page: not one with a `sandbox` attribute,
+// which is left without a frame until sandboxing is built (F.13), as the
+// attribute reads when the walk or the hook meets it: the hook refuses
+// one, which libdom remembers as it remembers any refusal.
 static bool frames_iframe(const os64_html_node_t *n)
 {
     return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&
-           os64_html_attr(n, "sandbox") == NULL && os64_html_attr(n, "srcdoc") == NULL;
+           os64_html_attr(n, "sandbox") == NULL;
 }
 
 // Whether `n` is connected (shadow-including) in `doc`.
@@ -4800,22 +4860,67 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // `replace_asked`, replace() itself, the one of the two a fragment
 // navigation obeys (page_go_url). A frame's navigations step no history
 // either way (DEBTS.md).
+// `at_us`, when the ask was made on yonder's clock (libdom's
+// os64_dom_frame_nav_request_t.asked_us), a frame's navigation's origin;
+// 0 for an ask that carries none, whose navigation begins when it starts.
 typedef struct {
     const char *from;
     const way_origin_t *origin;
     bool by_person, replace, replace_asked;
+    uint64_t at_us;
 } PageAsk;
 
-static void frame_navigate(Page *c);
+static void frame_navigate(Page *c, uint64_t at_us);
 static void page_origin(Page *p, way_origin_t *out);
+static void timing_start_at(os64_dom_timing_t *t, NavKind kind, uint64_t at_us);
+static void timing_mark_at(os64_dom_timing_t *t, os64_dom_milestone_t which, uint64_t at_us);
+static uint64_t timing_mark(os64_dom_timing_t *t, os64_dom_milestone_t which);
+static yonder_scripts_t *page_realm(const Page *p);
+
+// A milestone of the document frame `c` shows, reached at `at_us`: on the
+// Page's timing (Page.frame_timing) and on its member's when it has one.
+static void frame_mark_at(Page *c, os64_dom_milestone_t which, uint64_t at_us)
+{
+    timing_mark_at(&c->frame_timing, which, at_us);
+    yonder_scripts_mark(yonder_frame_member(c->frame_host), which, at_us);
+}
+
+// The same, now; the instant is answered, which the event the milestone
+// begins carries (page_mark's rule).
+static uint64_t frame_mark(Page *c, os64_dom_milestone_t which)
+{
+    uint64_t at = yonder_now_us();
+    frame_mark_at(c, which, at);
+    return at;
+}
+
+// An about:blank document's milestones, all at `at_us`: no fetch and no
+// response start (it asks for nothing), its response, its parse and its
+// DOMContentLoaded at once, its completion with them when `complete`.
+static void timing_blank(os64_dom_timing_t *t, uint64_t at_us, bool complete)
+{
+    t->at[OS64_DOM_TIMING_FETCH_START] = t->at[OS64_DOM_TIMING_RESPONSE_START] = OS64_DOM_TIMING_NOT_YET;
+    static const os64_dom_milestone_t kAtOnce[] = {
+        OS64_DOM_TIMING_RESPONSE_END, OS64_DOM_TIMING_DOM_LOADING, OS64_DOM_TIMING_DOM_INTERACTIVE,
+        OS64_DOM_TIMING_DOM_CONTENT_LOADED_START, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END,
+        OS64_DOM_TIMING_DOM_COMPLETE};
+    size_t n = sizeof(kAtOnce) / sizeof(kAtOnce[0]) - (complete ? 0 : 1);
+    for (size_t i = 0; i < n; i++)
+        timing_mark_at(t, kAtOnce[i], at_us);
+}
 
 // A P frame of `p`'s for `element`, a node of `doc`, its about:blank
-// document of `p`'s origin, which then navigates to the element's `src` as
-// it reads now (frame_navigate): the birth is what reads it, so the
-// element's src mark is cleared. Its window may be kept for that load's
-// document when the element was inserted with an address and the birth
-// queued a load (Page.frame_keepable). NULL with no memory: the next walk,
-// or the next touch, tries again.
+// document of `p`'s origin, which then navigates to the element's `srcdoc`
+// or `src` as it reads now (frame_navigate): the birth is what reads it,
+// so the element's navigate mark is cleared. Its window may be kept for
+// that load's document when the element was inserted with an address (a
+// `srcdoc` counts) and the birth queued a load (Page.frame_keepable). Its
+// clock begins at the script's act that inserted the element, as libdom
+// heard it (os64_dom_frame_act_take), else now; the about:blank document
+// is complete at once but for its load, and the navigation the birth
+// starts shares its origin, so a window kept for that navigation's
+// document keeps its clock (CLOCKS.md § 5). NULL with no memory: the next
+// walk, or the next touch, tries again.
 static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
 {
     os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
@@ -4834,8 +4939,11 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->frame_seen = true;
     page_origin(p, &child->frame_origin);
     child->frame_inherits = true;
-    os64_html_iframe_src_clear(element);
-    frame_navigate(child);
+    timing_start_at(&child->frame_timing, NAV_GO,
+                    os64_dom_frame_act_take(yonder_scripts_binding(page_realm(p)), element));
+    timing_blank(&child->frame_timing, yonder_now_us(), true);
+    os64_html_iframe_navigate_clear(element);
+    frame_navigate(child, child->frame_timing.origin_us);
     child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
 }
@@ -4932,11 +5040,11 @@ static bool frame_person_decide(Page *c)
 }
 
 // Each Page's frames matched to its document when its placement stamp
-// moved; then, when its src stamp moved, each frame whose element is
-// marked navigates (a `src` set, to any value, or removed), its mark
-// cleared; then, when its document's version moved, the axes a person may
-// scroll each frame on are decided again, a frame whose answer changed
-// marked so its bars follow.
+// moved; then, when its navigate stamp moved, each frame whose element is
+// marked navigates (a `srcdoc` set, to any value, or removed, or a `src`
+// so while it has no `srcdoc`), its mark cleared; then, when its
+// document's version moved, the axes a person may scroll each frame on are
+// decided again, a frame whose answer changed marked so its bars follow.
 static void frames_follow(Page *p)
 {
     os64_html_document_t *doc = p->frame_going ? NULL : frames_doc(p);
@@ -4948,15 +5056,17 @@ static void frames_follow(Page *p)
         }
         // A `src` set is the frame's last ask, so its request still waiting
         // goes (os64_dom_context_navigation_cancel): a request asked after
-        // the set would have cleared the mark.
-        uint64_t src = os64_html_iframe_src_stamp(doc);
-        if (src != p->frames_src) {
-            p->frames_src = src;
+        // the set would have cleared the mark. Its navigation begins at the
+        // set, when libdom heard the script make it (os64_dom_frame_act_take).
+        uint64_t src = os64_html_iframe_navigate_stamp(doc);
+        if (src != p->frames_navigate) {
+            p->frames_navigate = src;
+            os64_dom_t *holder = yonder_scripts_binding(page_realm(p));
             for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
-                if (!c->frame_going && os64_html_iframe_src_marked(c->frame)) {
-                    os64_html_iframe_src_clear(c->frame);
+                if (!c->frame_going && os64_html_iframe_navigate_marked(c->frame)) {
+                    os64_html_iframe_navigate_clear(c->frame);
                     os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));
-                    frame_navigate(c);
+                    frame_navigate(c, os64_dom_frame_act_take(holder, c->frame));
                 }
         }
         uint64_t version = os64_html_version(doc);
@@ -5126,8 +5236,8 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
     // The document the frame shows now, of its own origin: the one being
     // parsed joins mid-parse, and one still fetching is the document it had.
     yonder_frame_document_t document;
-    char referrer[OS64_FETCH_URL_MAX];
-    frame_document_of(c, &document, referrer, sizeof(referrer));
+    frame_document_text_t text;
+    frame_document_of(c, &document, &text);
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
                                                     c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
                                                     &document);
@@ -5140,25 +5250,33 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 
 // ── A frame's load (IFRAME.md § The Page tree; F.7 PR C) ────────────────
 //
-// A FRAME NAVIGATES when it is born and whenever its `src` is set or
-// removed (frames_follow's marks), judged before anything is fetched: the
-// bounds (way_frame_bounds, against the frames its tree holds), then its
-// address against the documents it sits in, each by the final address of
-// its own load (way_frame_address: about:blank, javascript:, recursion,
-// the schemes, a file under a web page). An address that asks for nothing
-// commits now: about:blank of its parent's origin for one that has ever
-// navigated, nothing for javascript:, and for a refusal an empty document
-// of an opaque origin (of the parent's for the bounds, which loaded
-// nothing) and a FAILED line on the root's record. One that asks for a
-// fetch, or a local file under a local page, is a FrameLoad, QUEUED; the
-// QUEUED start in the order the frames were born (frames_admit).
+// A FRAME NAVIGATES when it is born and whenever its `srcdoc`, or its
+// `src` while it has no `srcdoc`, is set or removed (frames_follow's
+// marks), judged before anything is fetched: the bounds (way_frame_bounds,
+// against the frames its tree holds), then, for an iframe with a `srcdoc`,
+// nothing more (its srcdoc document, HTML's "process the iframe
+// attributes"), else its address against the documents it sits in, each
+// by the final address of its own load (way_frame_address: about:blank,
+// about:srcdoc, javascript:, recursion, the schemes, a file under a web
+// page). An address that asks for nothing commits now: about:blank of its
+// parent's origin for one that has ever navigated, nothing for
+// javascript:, and for a refusal an empty document of an opaque origin (of
+// the parent's for the bounds, which loaded nothing) and a FAILED line on
+// the root's record. One that asks for a fetch, a local file under a local
+// page, or a srcdoc document (the attribute's bytes copied when it is
+// asked, none for an about:srcdoc address; read from memory, no request)
+// is a FrameLoad, QUEUED; the QUEUED start in the order the frames were
+// born (frames_admit).
 // FRAMES_AT_ONCE of them run: a trip each (a worker and a mailbox, rung on
 // BELL_FRAMES), whose libway judges every hop and the final head on the
 // worker, so a refused frame reads no byte of its body, and asks nobody
-// anything. At the head the frame COMMITS (frame_commit): a new parser's
-// document is the frame's from then on, of the final address's origin, a
+// anything (a srcdoc load has no trip: its head is written at its start).
+// At the head the frame COMMITS (frame_commit): a new parser's
+// document is the frame's from then on, of the final address's origin, or
+// for a srcdoc load inheriting its parent's, a
 // frame with a window keeping its window object (yonder_frame_navigate).
-// The body is parsed a slice at a time, one frame's slice a pass
+// The body is parsed a slice at a time, one fetched frame's slice a pass
+// and every running srcdoc load's beside it
 // (frames_load_turn); at its end the load is done and its slot goes to the
 // next QUEUED. The parse stops at a classic script the frame runs
 // (frame_stop), the frame joining its root's cluster at its first
@@ -5180,6 +5298,12 @@ typedef enum { FRAME_LOAD_QUEUED, FRAME_LOAD_FETCHING, FRAME_LOAD_PARSING } Fram
 typedef struct FrameLoad {
     FrameLoadState state;
     bool local;                         // a file read here (way_frame_address's LOCAL), no trip
+    // A srcdoc document (an iframe's `srcdoc`, or way_frame_address's
+    // SRCDOC): no trip, its bytes the attribute's, copied into `bytes` when
+    // the navigation was asked (none for an empty one or an about:srcdoc
+    // address); it inherits its parent's origin and base, and parses as an
+    // iframe srcdoc document (os64_html_options_t.srcdoc).
+    bool srcdoc;
     int32_t slot;                       // its place in s_frame_running from FETCHING on
     char url[OS64_FETCH_URL_MAX];       // asked
     // Who asked (page_navigate): the asking document's address, the
@@ -5192,7 +5316,7 @@ typedef struct FrameLoad {
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
     os64_html_parser_t *parser;         // from the commit to the parse's end
-    uint8_t *bytes;                     // a local file's, with how far it has been parsed
+    uint8_t *bytes;                     // a local file's or a srcdoc's, with how far it has been parsed
     size_t bytes_len, bytes_at;
     way_head_t head;
     bool has_head, has_verdict, text_utf8;
@@ -5207,6 +5331,17 @@ typedef struct FrameLoad {
     // rest of its document is parsed without running any (frame_stop).
     bool stopped, ending, scriptless;
 } FrameLoad;
+
+// A milestone of the load in hand, now: the navigation's own
+// (Page.frame_next) until the load commits its document (a load's parser
+// is made at its commit), the document's after.
+static void frame_load_mark(Page *c, os64_dom_milestone_t which)
+{
+    if (c->load != NULL && c->load->parser == NULL)
+        timing_mark(&c->frame_next, which);
+    else
+        frame_mark(c, which);
+}
 
 // The Pages with a load, those of them QUEUED, and the running ones by
 // slot, with the slot whose turn is next (frames_load_turn). `owed`: a
@@ -5302,35 +5437,64 @@ static bool page_encrypted(Page *p)
     return p->encrypted;
 }
 
+// THE REFERRER of a frame's document, in `out` (empty for none): the
+// Referer the request for the document at `to` carries from the document
+// at `from` by the default policy, strict-origin-when-cross-origin. A
+// fetched document's is way_referrer's; an about:blank one's (`inherits`)
+// is `from` whole, the document it inherits from being of its origin; a
+// srcdoc document's (`srcdoc`, which inherits too) is judged against
+// about:srcdoc, an opaque origin that is potentially trustworthy
+// (way_referrer_for): `from`'s origin alone. So none when `from` is no
+// http or https page. The kept commit's arrival and the member's document
+// both ask here, so the two cannot disagree.
+static void frame_referrer(const char *from, const char *to, bool inherits, bool srcdoc, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (srcdoc) {
+        way_request_t request = {0};
+        request.policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
+        if (!way_referrer_for(&request, from, "about:srcdoc", out, cap))
+            out[0] = '\0';
+        return;
+    }
+    os64_url_t *parsed = os64_malloc(sizeof(*parsed));
+    if (parsed == NULL || os64_url_parse(inherits ? from : to, parsed) != OS64_URL_OK ||
+        !way_referrer(from, parsed, out, cap))
+        out[0] = '\0';
+    os64_free(parsed);
+}
+
 // What frame `c`'s document is to its member host: the Page's serial, its
 // encryption, its Last-Modified, whether its parse is over (no load holds
 // a parser: a load's parser is made with the document it commits, so a
 // load still waiting for its head, or for a text body's first bytes, is
 // parsing nothing, and the document shown is the one before), whether its
-// load has begun (frame_load_task), and its
-// referrer in `referrer` (`cap` bytes), the Referer
-// the address of the document that asked for it gives a request for it by
-// the default policy (way_referrer): its parent's, or that of the document
-// whose script navigated it (Page.frame_asker); an inheriting document is its
-// parent's own address. So none when that is no http or https page.
-static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap)
+// load has begun (frame_load_task), which the about:blank a frame is born
+// with counts as from its birth, whatever load is queued behind it, as
+// other browsers' initial about:blank reads "complete"; its navigation
+// timing as far as it has gone (Page.frame_timing, borrowed); and in
+// `text` its referrer (frame_referrer: from its parent, or from the
+// document whose script navigated it, Page.frame_asker, when it does not
+// inherit), and
+// an inheriting document's fallback base, its creator's document base as
+// page_base_address reads it now (none when that cannot be read: its
+// scripts then resolve only absolute references, as about:blank does).
+static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text)
 {
     size_t have;
+    char *referrer = text->referrer;
     const char *parent = page_address(c->parent, &have);
     const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
-    os64_url_t *to = os64_malloc(sizeof(*to));
-    referrer[0] = '\0';
-    if (to == NULL || os64_url_parse(c->frame_inherits ? from : c->way.url, to) != OS64_URL_OK ||
-        !way_referrer(from, to, referrer, cap))
-        referrer[0] = '\0';
-    os64_free(to);
+    frame_referrer(from, c->way.url, c->frame_inherits, c->frame_srcdoc, referrer, sizeof(text->referrer));
     document->serial = c->serial;
     document->initial = !c->frame_navigated && c->frame_keepable;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
+    document->base = c->frame_inherits && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
-    document->loaded = c->load_begun;
+    document->loaded = c->load_begun || !c->frame_navigated;
     document->last_modified = c->frame_modified;
+    document->timing = &c->frame_timing;
 }
 
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
@@ -5501,19 +5665,24 @@ static void frame_owe(Page *c, uint8_t bits)
 // What every commit of a document into frame `c` says of it, whether the
 // document is in a new arena (frame_commit) or the arena the frame's window
 // keeps (frame_commit_kept): it is the document of `url`, of `origin`
-// (NULL: its parent's, an about:blank document's), which arrived as `head`
-// says (its encryption and its Last-Modified; NULL for an empty document,
-// neither), asked for by the load's asker (Page.frame_asker); the events
+// (NULL: its parent's, an about:blank or srcdoc document's), which arrived
+// as `head` says (its encryption and its Last-Modified; NULL for an empty
+// document, neither), from a srcdoc navigation or not (Page.frame_srcdoc:
+// a load's commit, `head` given, of a srcdoc load), asked for by the
+// load's asker (Page.frame_asker); the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, and its
 // hashchanges), as do its session entries, its load and its wait, and the
 // new document has loaded nothing yet. The frame has navigated, so its
 // window is kept for no later document (frame_keepable), and it has
-// committed one document more (frame_commits).
+// committed one document more (frame_commits). The navigation's timing
+// is the document's now (Page.frame_next, Page.frame_timing).
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head)
 {
     c->frame_commits++;
+    c->frame_timing = c->frame_next;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
     c->frame_inherits = origin == NULL;
+    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;
     if (origin != NULL)
         c->frame_origin = *origin;
     else
@@ -5540,7 +5709,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     if (head == NULL ||
         !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
         c->frame_modified = 0;
-    c->frames_placed = c->frames_src = 0;
+    c->frames_placed = c->frames_navigate = 0;
 }
 
 // `c` shows `doc` and `state` from now on (a parse's document, which may
@@ -5575,8 +5744,8 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     c->touched_us = -1;
     if (yonder_frame_binding(c->frame_host) != NULL) {
         yonder_frame_document_t document;
-        char referrer[OS64_FETCH_URL_MAX];
-        frame_document_of(c, &document, referrer, sizeof(referrer));
+        frame_document_text_t text;
+        frame_document_of(c, &document, &text);
         yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin,
                                                            &document);
         c->frame_doc_cluster = a.consumed;
@@ -5609,8 +5778,8 @@ typedef enum {
 // gives the window the new document, refusing only when something ran
 // since the prepare; then what the Page gathered of the document left
 // behind goes (frame_document_leave, which moves the Page's serial), and
-// the member is renewed for the new document with that serial
-// (yonder_frame_renew). The
+// the member is renewed for the new document with that serial, as one
+// that inherits when `origin` is NULL (yonder_frame_renew). The
 // arena stays the cluster's (frame_doc_cluster), which frees it, both
 // documents in it, and the person's touch stays, since the window does.
 static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_parser_t *arrival, const char *url,
@@ -5625,17 +5794,21 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
     c->way.model = NULL;
     frame_commit_facts(c, url, origin, head);
     yonder_frame_document_t document;
-    char referrer[OS64_FETCH_URL_MAX];
-    frame_document_of(c, &document, referrer, sizeof(referrer));
-    yonder_frame_renew(c->frame_host, url, &document);
+    frame_document_text_t text;
+    frame_document_of(c, &document, &text);
+    yonder_frame_renew(c->frame_host, url, origin == NULL, &document);
     return FRAME_KEPT;
 }
 
 // An empty document committed (frame_commit) at about:blank, of `origin`
-// (NULL: the parent's); with no memory, or while its frames cannot go, the
-// frame keeps the one it has, and the answer is false.
+// (NULL: the parent's), its milestones a blank document's at the commit
+// (timing_blank: whatever the navigation fetched, the document is none of
+// it) but for its completion and load, which its load marks
+// (frame_load_task); with no memory, or while its frames cannot go,
+// the frame keeps the one it has, and the answer is false.
 static bool frame_blank(Page *c, const way_origin_t *origin)
 {
+    timing_blank(&c->frame_next, yonder_now_us(), false);
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL)) {
@@ -5713,31 +5886,38 @@ static void frames_loads_end(Page *p)
     }
 }
 
-// `c` NAVIGATES to `address`, or with NULL to its element's `src` resolved
-// in its parent's document as it stands (that document's `<base href>`,
-// else its fallback base, page_base_address), asked as `ask` says (NULL:
-// by its parent's document, its page's own ask): judged, then committed now
-// or QUEUED (this section's head), a QUEUED load superseding the document
-// shown meanwhile, and keeping the asking document's address and origin
-// for its request. The load in hand ends (frame_load_end) after the
+// `c` NAVIGATES to `address`, or with NULL by its element's attributes as
+// they stand (HTML's "process the iframe attributes"): its `srcdoc` in no
+// namespace when it has one, a srcdoc document of the attribute's bytes,
+// copied now; else its `src` resolved in its parent's document (that
+// document's `<base href>`, else its fallback base, page_base_address). An
+// about:srcdoc address is a srcdoc document of no bytes. Asked as `ask`
+// says (NULL: by its parent's document, its page's own ask): judged, then
+// committed now or QUEUED (this section's head), a QUEUED load superseding
+// the document shown meanwhile, and keeping the asking document's address
+// and origin for its request. The load in hand ends (frame_load_end) after the
 // judgement, for a navigation that takes its place, so a `javascript:`
 // address, which loads nothing, ends nothing: the load and its parse go on
 // (at the frame's birth it is the no-src case instead, below). A navigation
 // that does take its place, made before its parent's `load` has begun,
-// holds that `load` until the frame's own (frame_count_join). Under a page
+// holds that `load` until the frame's own (frame_count_join), and its
+// timing begins (Page.frame_next) at `at_us`, the act that asked for it
+// (0: now). Under a page
 // that has departed (page_departs) it ends the load and does nothing more:
 // its scripts are retired, so nothing asks, but the pass's frames' turn can
 // still birth a frame of it before it goes, and that birth asks for
 // nothing.
-static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
+static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us)
 {
     if (page_root(c)->frames_departed) {
         frame_load_end(c, true);
         return;
     }
-    const os64_html_attr_t *src = address == NULL ? os64_html_attr(c->frame, "src") : NULL;
+    const os64_html_attr_t *srcdoc = address == NULL ? os64_html_attr_ns(c->frame, NULL, "srcdoc") : NULL;
+    const os64_html_attr_t *src = address == NULL && srcdoc == NULL ? os64_html_attr(c->frame, "src") : NULL;
     char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
-    bool resolved = address != NULL
+    bool resolved = srcdoc != NULL ? os64_strcopy(url, sizeof(url), "about:srcdoc") < sizeof(url)
+        : address != NULL
         ? address[0] != '\0' && os64_strcopy(url, sizeof(url), address) < sizeof(url)
         : src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
           os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
@@ -5746,7 +5926,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     size_t depth = frame_chain(c, urls, origins);
     way_frame_verdict_t verdict = way_frame_bounds(depth, (size_t)(page_root(c)->frames_count - 1));
     if (verdict == WAY_FRAME_ALLOWED)
-        verdict = way_frame_address(resolved ? url : NULL, urls, origins, depth);
+        verdict = srcdoc != NULL ? WAY_FRAME_SRCDOC : way_frame_address(resolved ? url : NULL, urls, origins, depth);
     const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
     char line[64 + OS64_FETCH_URL_MAX];
     // A `javascript:` address runs nothing here. Asked at the frame's
@@ -5766,19 +5946,22 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     }
     frame_load_end(c, true);
     frame_count_join(c);
+    timing_start_at(&c->frame_next, NAV_GO, at_us);
     switch (verdict) {
     case WAY_FRAME_BLANK:
         // A blank document committed loads at once (its window's load,
         // then its element's); the one a frame is born with, when no
-        // other is asked for, is loaded already and its element alone
-        // hears a `load`. A commit that fails leaves the document it has,
-        // owed nothing more, and its iframe hears its `load` as for a
-        // failure. A frame that keeps the document it was born with keeps
-        // its window for no later one (Page.frame_keepable; DIVERGENCES.md:
-        // other browsers commit a new about:blank on the same window).
+        // other is asked for, is loaded already, its load marked now, and
+        // its element alone hears a `load`. A commit that fails leaves the
+        // document it has, owed nothing more, and its iframe hears its
+        // `load` as for a failure. A frame that keeps the document it was
+        // born with keeps its window for no later one (Page.frame_keepable;
+        // DIVERGENCES.md: other browsers commit a new about:blank on the
+        // same window).
         if (!c->frame_navigated) {
             c->frame_keepable = false;
             c->loaded = c->load_begun = true;
+            frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, frame_mark(c, OS64_DOM_TIMING_LOAD_END));
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
         } else if (frame_blank(c, NULL)) {
             frame_owe(c, FRAME_OWES_LOAD);
@@ -5788,6 +5971,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
         return;
     case WAY_FRAME_ALLOWED:
     case WAY_FRAME_LOCAL:
+    case WAY_FRAME_SRCDOC:
         break;
     default:
         os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(verdict), asked);
@@ -5802,14 +5986,25 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     // commit).
     yonder_scripts_supersede(yonder_frame_member(c->frame_host));
     c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
+    // A srcdoc document's bytes are the attribute's as it stands now, a
+    // copy, so a change to it after the ask (a later navigation's) cannot
+    // reach this one.
+    size_t srcdoc_len = srcdoc != NULL ? os64_strlen(srcdoc->value) : 0;
     FrameLoad *l = os64_calloc(1, sizeof(*l));
-    if (l == NULL) {
+    uint8_t *bytes = l != NULL && srcdoc_len != 0 ? os64_malloc(srcdoc_len) : NULL;
+    if (l == NULL || (srcdoc_len != 0 && bytes == NULL)) {
+        os64_free(l);
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
         frame_fails(c, line, false);
         return;
     }
+    if (bytes != NULL)
+        os64_memcpy(bytes, srcdoc->value, srcdoc_len);
+    l->bytes = bytes;
+    l->bytes_len = srcdoc_len;
     l->state = FRAME_LOAD_QUEUED;
     l->local = verdict == WAY_FRAME_LOCAL;
+    l->srcdoc = verdict == WAY_FRAME_SRCDOC;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), url);
     size_t cap;
@@ -5827,10 +6022,11 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     s_frame_loads_owed |= s_frame_running_n < FRAMES_AT_ONCE;
 }
 
-// `c` navigates to its element's `src`, its parent's ask.
-static void frame_navigate(Page *c)
+// `c` navigates by its element's `srcdoc` or `src`, its parent's ask, made
+// at `at_us` (0: now).
+static void frame_navigate(Page *c, uint64_t at_us)
 {
-    frame_navigate_to(c, NULL, NULL);
+    frame_navigate_to(c, NULL, NULL, at_us);
 }
 
 // The load in hand failed with `why`, an address after it: it ends, and
@@ -5862,11 +6058,18 @@ static void frame_load_stops(Page *c, const char *why)
 
 // A QUEUED load takes a free slot and starts: a local file is read now,
 // whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
-// of them in a pass); any other address is a trip for the pool,
+// of them in a pass); a srcdoc document reads nothing, its bytes copied
+// at the ask, its head written here as a local file's is (HTML, UTF-8, at
+// the address asked); any other address is a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, and
 // the document that asked as its initiator and its referrer (one showing
 // about:blank gives none, where other browsers give its creator's
-// address: DEBTS).
+// address: DEBTS). The fetch starts as the slot is taken (fetchStart); a
+// file's response is its read, which starts then (responseStart, the same
+// instant) and ends when the read has (responseEnd), as a local page's. A
+// srcdoc document fetches nothing, so it has no fetchStart and no
+// responseStart, as about:blank has none, and its responseEnd is here, as
+// other browsers read them.
 static yonder_net_tap_t *net_tap(yonder_diag_t *d, yonder_net_asker_t asker, const char *body);
 
 static void frame_load_start(Page *c)
@@ -5880,7 +6083,12 @@ static void frame_load_start(Page *c)
     s_frame_queued--;
     l->slot = slot;
     l->state = FRAME_LOAD_FETCHING;
-    if (l->local) {
+    uint64_t fetched = l->srcdoc ? 0 : timing_mark(&c->frame_next, OS64_DOM_TIMING_FETCH_START);
+    if (l->srcdoc) {
+        os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
+        os64_strcopy(l->head.url, sizeof(l->head.url), l->url);
+    } else if (l->local) {
+        timing_mark_at(&c->frame_next, OS64_DOM_TIMING_RESPONSE_START, fetched);
         // The file is named by the path alone; its address keeps the query
         // and the fragment, as a fetched one's head does (frame_load_step).
         char path[OS64_FETCH_URL_MAX];
@@ -5895,13 +6103,16 @@ static void frame_load_start(Page *c)
                                 ? "too big to open" : "the file could not be read");
             return;
         }
-        l->head.body = WAY_BODY_HTML;
         if (file_is_utf8(l->bytes, l->bytes_len))
             os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
         os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s%s", path, rest);
+    }
+    if (l->srcdoc || l->local) {
+        l->head.body = WAY_BODY_HTML;
         l->verdict.page = true;
         l->verdict.fetch = OS64_FETCH_OK;
         l->has_verdict = true;
+        timing_mark(&c->frame_next, OS64_DOM_TIMING_RESPONSE_END);
         return;
     }
     if (g.pool == NULL) {
@@ -5999,6 +6210,24 @@ static yonder_scripts_t *frame_root_host(Page *c)
     return NULL;
 }
 
+// Whether an element of `doc` has `autofocus`. A binding is made at the
+// first need of script, so a document may end its parse with none: one
+// that ran no script, or whose scripts never needed one (a module-era
+// page's `<script nomodule>`, skipped under the Modern Web). The binding
+// is what keeps autofocus's candidates (d_focus_gather) and flushes them,
+// and autofocus is the document's, script or none, so such a document is
+// given its binding as its parse ends (autofocus_bind, and a frame's join
+// in frame_parse_over). The walk is paid only by a document with no
+// binding when its parse ends.
+static bool doc_has_autofocus(const os64_html_document_t *doc)
+{
+    const os64_html_node_t *root = doc != NULL ? doc->document : NULL;
+    for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at))
+        if (at->kind == OS64_HTML_ELEMENT && os64_html_attr_ns(at, NULL, "autofocus") != NULL)
+            return true;
+    return false;
+}
+
 // THE JOIN AT A FRAME'S FIRST SCRIPT (F7C2's note § 2): `c` is admitted as
 // script reading it would admit it (frame_wanted), its parent first when
 // that is a frame no script has touched. Its member, or NULL when it has
@@ -6006,7 +6235,8 @@ static yonder_scripts_t *frame_root_host(Page *c)
 // root has no host, or it was or is now refused a window, which the record
 // says once (frame_refusal_said) and which is not asked again for this
 // frame. A member made for a Page a person has touched is born with that
-// activation (frames_touch).
+// activation (frames_touch). A frame that ran no script joins the same way
+// when its parse ends holding an autofocus candidate (frame_parse_over).
 static yonder_scripts_t *frame_join(Page *c)
 {
     if (c->frame_host != NULL)
@@ -6020,8 +6250,8 @@ static yonder_scripts_t *frame_join(Page *c)
     if (host == NULL)
         return NULL;
     yonder_frame_document_t document;
-    char referrer[OS64_FETCH_URL_MAX];
-    frame_document_of(c, &document, referrer, sizeof(referrer));
+    frame_document_text_t text;
+    frame_document_of(c, &document, &text);
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, c->frame,
                                                     c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
                                                     &document);
@@ -6088,17 +6318,22 @@ static int64_t frame_parsed(Page *c, int64_t r)
 // frame whose born about:blank may be kept (Page.frame_keepable) and whose
 // body the HTML parser reads (HTML, text, a picture's page: a sound's
 // never reaches frame_open), of a host that would keep for `origin`
-// (yonder_frame_keeps), whose arena its admission gave the cluster
-// (Page.frame_doc_cluster), which then frees it with both documents in
-// it. Then libdom prepares the keep for the document the load names (its
-// address, its referrer as frame_document_of will give it, its origin and
-// its Last-Modified), an arrival parser is made in the frame's arena with
-// `opt`, and frame_commit_kept commits both. The answer is that parser,
-// committed, the arena's from now on; or NULL with `*why` NULL, nothing
-// committed, for the caller to commit as it would have (a frame that does
-// not keep, a prepare refused, no memory for the parser, a commit refused
-// after the frame's own frames went, which that commit lets go anyway);
-// or NULL with `*why` saying the frame's frames could not leave.
+// (frame_open's; NULL for a srcdoc load, which inherits the origin the
+// born about:blank was bound with) (yonder_frame_keeps), whose
+// arena its admission gave the cluster (Page.frame_doc_cluster), which
+// then frees it with both documents in it. Then libdom prepares the keep
+// for the document the load names (its address, its referrer as
+// frame_document_of will give it, its origin, its Last-Modified, for a
+// srcdoc load its inherited fallback base, and the navigation's timing,
+// whose origin the window takes when it is not the window's own), an
+// arrival parser is made in the frame's arena with `opt`, and
+// frame_commit_kept commits both, a srcdoc load's as a document that
+// inherits (no origin of its own). The answer is that parser, committed,
+// the arena's from now on; or NULL with `*why` NULL, nothing committed,
+// for the caller to commit as it would have (a frame that does not keep, a
+// prepare refused, no memory for the parser, a commit refused after the
+// frame's own frames went, which that commit lets go anyway); or NULL with
+// `*why` saying the frame's frames could not leave.
 static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, const way_origin_t *origin,
                                       const char **why)
 {
@@ -6109,22 +6344,28 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
         !yonder_frame_keeps(c->frame_host, origin))
         return NULL;
     size_t have;
-    const char *from = l->asker ? l->referrer : page_address(c->parent, &have);
+    const char *from = l->asker && !l->srcdoc ? l->referrer : page_address(c->parent, &have);
     char referrer[OS64_FETCH_URL_MAX];
-    os64_url_t *to = os64_malloc(sizeof(*to));
-    referrer[0] = '\0';
-    if (to == NULL || os64_url_parse(l->head.url, to) != OS64_URL_OK || !way_referrer(from, to, referrer, sizeof(referrer)))
-        referrer[0] = '\0';
-    os64_free(to);
+    frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc, referrer, sizeof(referrer));
     int64_t modified;
     if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
         modified = OS64_DOM_NO_DATE;
-    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified};
+    // A fetched document's fallback base is its address, so the born
+    // about:blank's inherited base goes with it; a srcdoc document inherits
+    // its creator's, the parent document's base as it stands now (none
+    // when that cannot be read, as frame_document_of's).
+    char inherited[OS64_FETCH_URL_MAX], fallback[OS64_FETCH_URL_MAX];
+    os64_html_document_t *parent_doc = frames_doc(c->parent);
+    bool based = l->srcdoc && parent_doc != NULL && page_base_address(c->parent, fallback, sizeof(fallback)) &&
+                 os64_page_base_in(parent_doc, fallback, inherited, sizeof(inherited));
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL,
+                                             &c->frame_next};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;
-    frame_kept_t kept = parser != NULL ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)
-                                       : FRAME_KEEP_REFUSED;
+    frame_kept_t kept = parser != NULL
+        ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)
+        : FRAME_KEEP_REFUSED;
     if (kept == FRAME_KEPT)
         return parser;
     os64_dom_context_keep_abandon(keep);
@@ -6137,19 +6378,22 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
 
 // The frame's head is in: a parser for its body (the page's own rules:
 // body_options; `first` the sniffed bytes of a text body, which it is then
-// fed), whose document the frame commits, of the final address's origin:
-// in the window it was born with when it keeps that (frame_keep), else in
-// a new arena (frame_commit). NULL when it did; otherwise nothing is
-// committed and the answer says why, for the record: no memory, or the
-// frame's own frames cannot leave (frames_drop: a runtime that failed).
+// fed; an iframe srcdoc document's for a srcdoc load), whose document the
+// frame commits, of the final address's origin, or inheriting its
+// parent's for a srcdoc load: in the window it was born with when it
+// keeps that (frame_keep), else in a new arena (frame_commit). NULL when
+// it did; otherwise nothing is committed and the answer says why, for the
+// record: no memory, or the frame's own frames cannot leave (frames_drop:
+// a runtime that failed).
 static const char *frame_open(Page *c, const void *first, size_t n)
 {
     FrameLoad *l = c->load;
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
     os64_html_options_t opt = body_options(&l->head, c->scripting, first, n, &l->text_utf8);
+    opt.srcdoc = l->srcdoc;
     const char *why;
-    os64_html_parser_t *parser = frame_keep(c, &opt, &origin, &why);
+    os64_html_parser_t *parser = frame_keep(c, &opt, l->srcdoc ? NULL : &origin, &why);
     if (why != NULL)
         return why;
     if (parser == NULL) {
@@ -6157,7 +6401,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
         os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
         why = state == NULL ? "no memory to read it"
-            : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
+            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head)
             ? "the frames in its document could not leave"
             : NULL;
         if (why != NULL) {
@@ -6169,6 +6413,8 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     }
     body_open(parser, &l->head);
     l->parser = parser;
+    // The committed document's parser is made: domLoading.
+    frame_mark(c, OS64_DOM_TIMING_DOM_LOADING);
     // Its fragment, for its first layout: its address's, which is the one
     // it was asked with (frame_load_step, frame_load_start).
     size_t hash = before_fragment(l->head.url);
@@ -6211,12 +6457,17 @@ static bool frame_left(const FrameLoad *l)
 // names are gathered and sent for (frame_gather, a version's compare when
 // the frames' subresources step has already seen this document), since a
 // small document is parsed whole before that step runs. Then its wait for
-// its own frames begins (frames_wait_begin), its member's deferred scripts
-// may run, with DOMContentLoaded owed it before the load
-// (frame_loaded_task), and it owes its load (frame_load_task). A frame
-// with no member owes its load alone; one admitted later is made
-// "interactive" (frame_document_of).
+// its own frames begins (frames_wait_begin), the element its fragment
+// names, if one does, is its target (frame_targeted), a frame with no
+// member whose document holds an autofocus candidate joins
+// (doc_has_autofocus), domInteractive is marked, on the member that join
+// made too, its member's deferred scripts may run, with DOMContentLoaded
+// owed it before the load (frame_loaded_task), and it owes its load
+// (frame_load_task). A frame with no member owes its load alone, its
+// DOMContentLoaded marked with domInteractive since nobody hears it; one
+// admitted later is made "interactive" (frame_document_of).
 static void frame_gather(Page *c);
+static void frame_targeted(Page *c);
 static void frame_parse_over(Page *c)
 {
     c->frame_ended_ms = yonder_now_ms();
@@ -6225,11 +6476,19 @@ static void frame_parse_over(Page *c)
         frame_gather(c);
     c->parse_over = true;
     frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
+    if (c->frame_fragment_owed)
+        frame_targeted(c);
+    if (c->frame_host == NULL && c->scripting && (c->load == NULL || !c->load->scriptless) && !c->frame_going &&
+        !page_root(c)->frames_departed && doc_has_autofocus(page_doc(c)))
+        (void)frame_join(c);
+    uint64_t interactive = frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
-        page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
         yonder_scripts_parse_ended(m);
         c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
+    } else {
+        frame_mark_at(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START, interactive);
+        frame_mark_at(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END, interactive);
     }
     frame_owe(c, FRAME_OWES_LOAD);
 }
@@ -6346,7 +6605,9 @@ static void frame_goes_on(Page *c)
 // does, and its load ends there; a sound's is not shown in a frame: an
 // empty document of the final address's origin, and a MISSING line); then
 // at most FRAME_SLICE bytes of its body are parsed; and when the verdict
-// is in and nothing is left to take, the load is done.
+// is in and nothing is left to take, the load is done. A trip's head is
+// its responseStart and its verdict its responseEnd (frame_load_mark; a
+// file's are its read's, frame_load_start).
 static void frame_load_step(Page *c)
 {
     FrameLoad *l = c->load;
@@ -6358,6 +6619,8 @@ static void frame_load_step(Page *c)
         if (l->mail != NULL && l->url[hash] == '#')
             (void)fragment_join(l->head.url, sizeof(l->head.url), l->url + hash + 1);
         l->state = FRAME_LOAD_PARSING;
+        if (l->mail != NULL)
+            frame_load_mark(c, OS64_DOM_TIMING_RESPONSE_START);
         if (l->head.body == WAY_BODY_IMAGE) {
             const char *why = frame_open(c, NULL, 0);
             if (why != NULL) {
@@ -6385,8 +6648,10 @@ static void frame_load_step(Page *c)
             return;
         }
     }
-    if (!l->has_verdict && l->mail != NULL && yonder_mail_take_verdict(l->mail, &l->verdict))
+    if (!l->has_verdict && l->mail != NULL && yonder_mail_take_verdict(l->mail, &l->verdict)) {
         l->has_verdict = true;
+        frame_load_mark(c, OS64_DOM_TIMING_RESPONSE_END);
+    }
     uint8_t chunk[YONDER_STREAM_CHUNK];
     size_t fed = 0;
     while (l->has_head && !l->stopped && fed < FRAME_SLICE) {
@@ -6426,7 +6691,10 @@ static void frame_load_step(Page *c)
 // THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
 // QUEUED start while a slot is free, then one running frame, the next in
 // turn with something to take (a file's load always has, until it is
-// done), takes its step. With no frame loading it costs one compare; a
+// done), takes its step, and every running srcdoc load passed on the way
+// takes one too: its bytes are in memory, and a small document's one step
+// parses it whole and ends its load, so a page of many srcdoc frames is
+// not held a pass for each before its `load`. With no frame loading it costs one compare; a
 // QUEUED frame costs a pass nothing, a stopped one (its parse waits at a
 // script: frame_resume goes on with it) a compare and its member's alive
 // check, and an idle running one a look at its mailbox (a lock and three
@@ -6438,7 +6706,7 @@ static void frame_load_step(Page *c)
 // when a trip's mail arrives (it rings BELL_FRAMES itself), and when a
 // load could start or go on that this turn did not see: one became
 // QUEUED, a slot freed with one waiting, or a host retired, later in the
-// pass (a birth, a `src` set by script, a removal at the settle, a
+// pass (a birth, a `srcdoc` or `src` set by script, a removal at the settle, a
 // runaway script: task_said), which leaves s_frame_loads_owed set for the
 // pass's close (frames_load_bell). The turn admits all it can before it
 // returns, so it clears that.
@@ -6449,9 +6717,10 @@ static bool frames_load_turn(void)
         return false;
     }
     frames_admit();
-    bool stepped = false;
-    for (int32_t i = 0; i < FRAMES_AT_ONCE && !stepped; i++) {
-        int32_t at = (s_frame_turn + i) % FRAMES_AT_ONCE;
+    bool stepped = false, spent = false;
+    int32_t first = s_frame_turn;
+    for (int32_t i = 0; i < FRAMES_AT_ONCE && !spent; i++) {
+        int32_t at = (first + i) % FRAMES_AT_ONCE;
         Page *c = s_frame_running[at];
         if (c == NULL || c->frame_going)
             continue;
@@ -6461,16 +6730,18 @@ static bool frames_load_turn(void)
             frame_goes_on(c);
             s_frames_owed = true;
             frames_admit();
-            stepped = true;
+            stepped = spent = true;
             continue;
         }
         if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))
             continue;
+        bool in_memory = c->load->srcdoc;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
         s_frames_owed = true;
         frames_admit();
         stepped = true;
+        spent = !in_memory;
     }
     s_frame_loads_owed = false;
     return stepped;
@@ -6550,6 +6821,40 @@ static bool frame_model(Page *c)
     c->model_version = os64_html_version(c->way.doc);
     c->model_beyond = os64_html_version_beyond_focus(c->way.doc);
     return true;
+}
+
+// THE TARGET ELEMENT (HTML's, Page.targeted): the element `name`, the
+// fragment `p`'s address names now, names in `p`'s document, put in
+// `*node`, NULL for none. Every way a shown document's fragment changes,
+// root or frame, decides its target here: its arrival, a fragment
+// navigation (a link, `location.hash`) and a traversal between its own
+// entries, which Chrome 159 moves too though HTML's traversal does not
+// scroll to the fragment; `pushState` and `replaceState` move the address
+// and leave the target, in HTML and in Chrome (the kit's
+// `af-target-chrome.json`). An empty name and `top` name the document's
+// top, which is no target, and so does a name naming nothing; a frame
+// whose model cannot be had (no memory) has none either. Answers
+// libpage's reason for the name.
+static os64_page_reason_t page_target(Page *p, const char *name, const os64_html_node_t **node)
+{
+    *node = NULL;
+    os64_page_reason_t reason = p->parent != NULL && !frame_model(p)
+                                    ? OS64_PAGE_REASON_NO_MEMORY
+                                    : os64_page_resolve_fragment(page_model(p), name, node);
+    if (reason != OS64_PAGE_REASON_OK)
+        *node = NULL;
+    p->targeted = *node != NULL;
+    return reason;
+}
+
+// Frame `c`'s target element (page_target) for a fragment its first
+// layout has not yet scrolled to (Page.frame_fragment_owed), which that
+// layout's scroll decides again (frame_scroll_to_fragment).
+static void frame_targeted(Page *c)
+{
+    const os64_html_node_t *node;
+    if (c->frame_fragment_owed)
+        (void)page_target(c, c->frame_fragment, &node);
 }
 
 // Whether what `c`'s layout reads, but for its box and what arrives for
@@ -6871,7 +7176,8 @@ static void frame_forms_count(Page *c)
 // tables whose sheets the cascade names, freed, and a new serial keeps a
 // finished sheet job of the old table out of the next (sheets_restage's
 // reason). The next document is gathered and laid out from nothing, at its
-// top, with no fragment until its commit keeps one (frame_open) and no
+// top, with no fragment until its commit keeps one (frame_open), no target
+// element until its fragment names one (Page.targeted), and no
 // animation frame's cost (Motion), last layout's time (Page.laid_ticks) or
 // pause said (motion_pause), and the input states holding the old one's
 // nodes let them go (input_scrub: its controls' widgets among them), its
@@ -6897,6 +7203,7 @@ static void frame_document_leave(Page *c)
     c->frame_scroll = (flow_point_t){0, 0};
     c->frame_fragment[0] = '\0';
     c->frame_fragment_owed = false;
+    c->targeted = false;
     sheets_free(c);
     c->parse_over = false;
     c->parser_fresh = 0;
@@ -7277,14 +7584,14 @@ static bool frame_scroll_set(Page *c, flow_point_t to)
 
 // Frame `c` scrolled to its fragment's target (page_reveal, the page on
 // screen's rule: the target revealed in the boxes it is scrolled inside,
-// then in the frame's view). A name that names nothing leaves it where it
-// is; its parent is not scrolled.
+// then in the frame's view), which is then its target element
+// (page_target). A name that names nothing leaves it where it is, with no
+// target; its parent is not scrolled.
 static void frame_scroll_to_fragment(Page *c)
 {
-    const os64_html_node_t *node = NULL;
+    const os64_html_node_t *node;
     flow_point_t to;
-    if (os64_page_resolve_fragment(page_model(c), c->frame_fragment, &node) == OS64_PAGE_REASON_OK &&
-        page_reveal(c, node, c->laid_width, &to))
+    if (page_target(c, c->frame_fragment, &node) == OS64_PAGE_REASON_OK && page_reveal(c, node, c->laid_width, &to))
         (void)frame_scroll_set(c, to);
 }
 
@@ -9244,8 +9551,8 @@ static void diag_elements(yonder_diag_t *d, Page *p)
     // An iframe with a frame of its own (frames_child_of) has its document
     // drawn in its box, whatever became of the document's load (the
     // record's frames line says that); one with none (frames off, a
-    // sandboxed one, one with `srcdoc`, frames_iframe) is a stand-in that
-    // offers its document as a link, and is counted as asked for and not
+    // sandboxed one, frames_iframe) is a stand-in that offers its document
+    // as a link, and is counted as asked for and not
     // shown. So is a frameset's frame, always, and an embed, which makes no
     // box. An object shows
     // its fallback, as a browser does for what it cannot play, and is not
@@ -11318,10 +11625,13 @@ static void scroll_to_node(const os64_html_node_t *node)
     scroll_to(to.x, to.y);
 }
 
+// The arriving page scrolled to the element its address's fragment names,
+// which is then its target (page_target); an empty fragment and `top`
+// name the document's top.
 static void scroll_to_fragment(const char *name)
 {
-    const os64_html_node_t *node = NULL;
-    os64_page_reason_t reason = os64_page_resolve_fragment(page_model(&g.page), name, &node);
+    const os64_html_node_t *node;
+    os64_page_reason_t reason = page_target(&g.page, name, &node);
     if (reason != OS64_PAGE_REASON_OK) {
         status_rest(os64_page_reason_name(reason));
         return;
@@ -11609,6 +11919,8 @@ static void streamed_cancel(uint64_t id);
 static void script_more(void *opaque, uint64_t id);
 static void streamed_orphaned(void);
 static bool scripts_live(void);
+static Page *focus_page(void);
+static void focus_to_dom(Page *p, bool take);
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
                         int32_t x, int32_t y, uint8_t was);
 static void inputs_drop(void);
@@ -11669,10 +11981,15 @@ static void page_departs(void)
 }
 
 // A milestone of a page's navigation timing (stream_mark's, for a page
-// past its stream, whose host is its own now), reached now.
-static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which)
+// past its stream, whose host is its own now), reached now. It returns the
+// instant, which the event the milestone begins carries
+// (os64_dom_event_t.at_us), so that event's timeStamp is the milestone
+// exactly, as other browsers give a load's.
+static uint64_t page_mark(yonder_scripts_t *host, os64_dom_milestone_t which)
 {
-    yonder_scripts_mark(host, which, yonder_now_us());
+    uint64_t at = yonder_now_us();
+    yonder_scripts_mark(host, which, at);
+    return at;
 }
 
 // A page is shown: laid out BESIDE the one on screen and swapped in only
@@ -11709,9 +12026,9 @@ static void page_load_fire(Page *p, bool shown)
         os64_js_outcome_t out;
         int64_t began = task_begin(host);
         const os64_html_document_t *doc = page_doc(p);
-        // The document is complete as its load event begins.
-        page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);
-        page_mark(host, OS64_DOM_TIMING_LOAD_START);
+        // The document is complete as its load event begins: one instant.
+        loaded.at_us = page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);
+        yonder_scripts_mark(host, OS64_DOM_TIMING_LOAD_START, loaded.at_us);
         yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
         page_mark(host, OS64_DOM_TIMING_LOAD_END);
         task_said(host, true, "load", &out, began);
@@ -11994,29 +12311,48 @@ static void stream_modern_capture(void)
 }
 
 // THE PAGE'S NAVIGATION TIMING (performance.timing, the navigation entry):
-// its origin is the moment the navigation began, on yonder's clock
-// (yonder_now_us) and the wall clock's, and the fetch starts then.
-static void timing_start(os64_dom_timing_t *t, NavKind kind)
+// its origin is the moment the navigation began, `at_us` on yonder's clock
+// (yonder_now_us; 0, or an instant still to come, is now) and the same
+// instant on the wall clock's, read back to back with yonder's and set
+// back by the time since `at_us`. No milestone has happened: the fetch
+// starts when the request leaves (CLOCKS.md § 5).
+static void timing_start_at(os64_dom_timing_t *t, NavKind kind, uint64_t at_us)
 {
-    t->origin_us = yonder_now_us();
+    uint64_t now = yonder_now_us();
+    if (at_us == 0 || at_us > now)
+        at_us = now;
+    t->origin_us = at_us;
     os64_time_t wall;
     t->origin_epoch_us = os64_time(&wall) == 0 && wall.ticks_per_second != 0
-        ? wall.epoch * 1000000 + (int64_t)((uint64_t)wall.ticks_into_second * 1000000 / wall.ticks_per_second)
+        ? wall.epoch * 1000000 + (int64_t)((uint64_t)wall.ticks_into_second * 1000000 / wall.ticks_per_second) -
+              (int64_t)(now - at_us)
         : 0;
     for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
         t->at[i] = OS64_DOM_TIMING_NOT_YET;
-    t->at[OS64_DOM_TIMING_FETCH_START] = 0;
     t->type = kind == NAV_RELOAD ? OS64_DOM_NAVIGATE_RELOADED
             : kind == NAV_BACK || kind == NAV_FORWARD ? OS64_DOM_NAVIGATE_TRAVERSED
             : OS64_DOM_NAVIGATE;
+    t->redirects = 0;
 }
 
-// A milestone of the navigation `t` times, now: kept, and answered on
-// yonder's clock.
+// A navigation beginning now.
+static void timing_start(os64_dom_timing_t *t, NavKind kind)
+{
+    timing_start_at(t, kind, 0);
+}
+
+// A milestone of the navigation `t` times, reached at `at_us` on yonder's
+// clock (an instant before the origin is the origin).
+static void timing_mark_at(os64_dom_timing_t *t, os64_dom_milestone_t which, uint64_t at_us)
+{
+    t->at[which] = at_us > t->origin_us ? at_us - t->origin_us : 0;
+}
+
+// The same, now: kept, and the instant answered.
 static uint64_t timing_mark(os64_dom_timing_t *t, os64_dom_milestone_t which)
 {
     uint64_t at = yonder_now_us();
-    t->at[which] = at > t->origin_us ? at - t->origin_us : 0;
+    timing_mark_at(t, which, at);
     return at;
 }
 
@@ -12048,11 +12384,12 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     os64_snprintf(line, sizeof(line), "file://%s%s", path, query);
     yonder_diag_t *diag = diag_begin(line);
     // A file's response is its read: the navigation begins before it, the
-    // response starts as the read does and ends when it has. The stream is
-    // not this page's until the read has worked, so the times wait here.
+    // fetch and the response start as the read does (one instant) and the
+    // response ends when it has. The stream is not this page's until the
+    // read has worked, so the times wait here.
     os64_dom_timing_t timing;
     timing_start(&timing, kind);
-    timing_mark(&timing, OS64_DOM_TIMING_RESPONSE_START);
+    timing_mark_at(&timing, OS64_DOM_TIMING_RESPONSE_START, timing_mark(&timing, OS64_DOM_TIMING_FETCH_START));
     switch (os64_slurp(path, YONDER_FILE_MAX, &bytes, &len)) {
     case OS64_SLURP_OK:
         break;
@@ -12679,6 +13016,8 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     }
     trip->tap = net_tap(diag, trip->has_request ? YONDER_NET_FORM : YONDER_NET_DOCUMENT,
                         words[0] != '\0' ? words : NULL);
+    // The fetch starts as the request leaves: the trip handed to the pool.
+    timing_mark(&g.stream.timing, OS64_DOM_TIMING_FETCH_START);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -17164,10 +17503,19 @@ static void control_mark(FormWidget *fw)
     os64_ui_mark_dirty(&g.ui, fw->w);
 }
 
+// A widget shown whose element is its document's focused one takes the
+// keyboard, as focus_to_dom gives it, while the keyboard is the page's: a
+// focus() before the first layout had no widget to give it to (FOCUS.md
+// § 3), and a control hidden while focused has none until it shows again.
+// No window event need come first, and nothing is sent: the steps ran.
 static void control_hidden(FormWidget *fw, bool hidden)
 {
     control_counted(fw, g.root.bounds, true);
     os64_ui_set_hidden(&g.ui, fw->w, hidden);
+    const os64_html_node_t *focused;
+    if (!hidden && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&
+        yonder_scripts_focused(page_host(fw->page), &focused) && focused == fw->node)
+        focus_to_dom(fw->page, false);
 }
 
 typedef struct {
@@ -17664,6 +18012,7 @@ static uint64_t resizes_due(void);
 static uint64_t videos_next(void);
 static uint64_t strips_next(void);
 static uint64_t plane_rate_due(void);
+static uint64_t focus_frame_due(void);
 
 // When the shown page's moving frames (Page.frames_moving) next have a
 // layout or a tick for their animations, by the rule the page's own are
@@ -17687,12 +18036,15 @@ static uint64_t frames_motion_next(void)
 // The earliest frame work the shown page has: a layout or a tick for its
 // CSS animations, or its frames' (frames_motion_next), the Web Animations
 // step and requestAnimationFrame's callbacks, a ResizeObserver step, the
-// pointer's re-hit, a video's picture or a layer pass it owes, and its
-// pages' transitions' start or end (transitions_next). Each runs only in
-// an open frame of the display; FRAME_PLAN_NEVER for none.
+// pointer's re-hit, a video's picture or a layer pass it owes, its pages'
+// transitions' start or end (transitions_next), and autofocus's flush or
+// the focus step (focus_frame_due). Each runs only in an open frame of the
+// display; FRAME_PLAN_NEVER for none.
 static uint64_t frame_work_due(void)
 {
-    uint64_t due = motion_next(), next;
+    uint64_t due = focus_frame_due(), next;
+    if ((next = motion_next()) < due)
+        due = next;
     if ((next = videos_next()) < due)
         due = next;
     if ((next = tick_next()) < due)
@@ -25696,7 +26048,7 @@ static bool unshown_place(const yonder_scripts_t *host, const char **url, char *
 // or a form of its own waits for it (DOM.md § D7b, as built: Booked).
 static Page *page_of_host(const yonder_scripts_t *host);
 static bool page_fragment(Page *p, const char *url, bool replace, bool tell);
-static void fragment_scroll(const os64_html_node_t *target, const char *name);
+static void fragment_scroll(const char *name);
 static bool page_traverse(Page *p, int32_t delta);
 static void session_go(int32_t delta, way_initiator_t by, const char *from);
 
@@ -25928,7 +26280,7 @@ static void page_go_url(const yonder_scripts_t *host, const char *url, bool repl
         if (p != NULL)
             (void)page_fragment(p, url, replace, true);
         if (shown)
-            fragment_scroll(NULL, url + n + 1);
+            fragment_scroll(url + n + 1);
         else
             fragment_keep(fragment, cap, has_fragment, url + n + 1);
         return;
@@ -26070,10 +26422,11 @@ static bool frame_hashchange_task(Page *c, const char **what, os64_js_outcome_t 
 // as HTML's navigation to a fragment leaves it). Its binding hears the
 // address first, the step that can fail (yonder_frame_fragment: no memory,
 // nothing moved); then the Page's address moves, a hashchange is owed when
-// the fragment did, and the view scrolls to it (an empty one is the top),
-// now when the frame has a tree, else at its first layout. No entry is
-// added: a frame's navigations
-// step no history (DEBTS.md).
+// the fragment did, its target element is decided now (frame_targeted; a
+// fragment too long to keep names none), and the view scrolls to it (an
+// empty one is the top), now when the frame has a tree, else at its first
+// layout. No entry is added: a frame's navigations step no history
+// (DEBTS.md).
 static void frame_fragment_go(Page *c, const char *url)
 {
     if (yonder_frame_serves(c->frame_host) && !yonder_frame_fragment(c->frame_host, url))
@@ -26085,6 +26438,10 @@ static void frame_fragment_go(Page *c, const char *url)
         frame_hashchange_owe(c, old);
     fragment_keep(c->frame_fragment, sizeof(c->frame_fragment), &c->frame_fragment_owed,
                   url + before_fragment(url) + 1);
+    if (c->frame_fragment_owed)
+        frame_targeted(c);
+    else
+        c->targeted = false;
     if (c->tree != NULL && c->frame_fragment_owed) {
         frame_scroll_to_fragment(c);
         c->frame_fragment_owed = false;
@@ -26112,7 +26469,7 @@ static void page_navigate(Page *p, const char *url, const PageAsk *ask)
         if (url[n] == '#' && n == before_fragment(p->way.url) && os64_memcmp(url, p->way.url, n) == 0)
             frame_fragment_go(p, url);
         else
-            frame_navigate_to(p, url, ask);
+            frame_navigate_to(p, url, ask, ask != NULL ? ask->at_us : 0);
         return;
     }
     root_navigate(p, url, ask);
@@ -26189,19 +26546,32 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
 }
 
 // `nav`, taken from `p`'s context, performed from the address and origin
-// its asker had at the ask.
+// its asker had at the ask; a frame's navigation begins at the ask
+// (PageAsk.at_us).
 static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
-    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};
+    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
+                   nav->asked_us};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
         // A frame's reload is a load of its own address, from itself
         // (libdom's source for a reload is its target), never a fragment
-        // navigation, whatever fragment that address has.
+        // navigation, whatever fragment that address has. A srcdoc
+        // document whose iframe has a `srcdoc` reloads that attribute as
+        // it stands now (frame_navigate_to's decision), where HTML reloads
+        // the bytes the document was made from: they differ for an
+        // attribute changed or removed with the reload asked in the same
+        // task (a removal's reload, finding no attribute, reloads the
+        // address, an empty about:srcdoc), and for a document an
+        // about:srcdoc address made (DEBTS.md).
+        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {
+            frame_navigate_to(p, NULL, &ask, ask.at_us);
+            return;
+        }
         char again[OS64_FETCH_URL_MAX];
         os64_strcopy(again, sizeof(again), p->way.url);
-        frame_navigate_to(p, again, &ask);
+        frame_navigate_to(p, again, &ask, ask.at_us);
     } else if (p == &g.page) {
         // The page's reload; a page not yet shown reloads nothing, as when
         // it asks for its own (navigation_perform).
@@ -26593,16 +26963,17 @@ static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_
     if (c->way.doc == NULL)
         return false;
     os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
-    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+    loaded.at_us = frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
     bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
-    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
+    frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
     return ran;
 }
 
 // A frame's LOAD STEP (frame_load_ready): its window's `load`, which moves
 // its readiness to "complete" and fires readystatechange as a root's does,
-// with the member's timing marks; a frame with no member dispatches
-// nothing. Its iframe's `load` is owed next, as the parent's task. What
+// with domComplete and the load pair marked (frame_mark) whether or not it
+// has a member; a frame with no member dispatches nothing. Its iframe's
+// `load` is owed next, as the parent's task. What
 // the step changes is changed before the dispatch, so a handler that
 // navigates or removes the frame finds it already loaded. Its count is
 // zero here (frame_load_ready), so no wait of its is on.
@@ -26616,13 +26987,12 @@ static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out)
     yonder_frame_t *f = c->frame_host;
     yonder_scripts_t *m = yonder_frame_member(f);
     bool ran = false;
-    if (yonder_scripts_alive(m) && c->way.doc != NULL) {
-        os64_dom_event_t loaded = {.type = "load"};
-        page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);
-        page_mark(m, OS64_DOM_TIMING_LOAD_START);
+    os64_dom_event_t loaded = {.type = "load"};
+    loaded.at_us = frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);
+    frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, loaded.at_us);
+    if (yonder_scripts_alive(m) && c->way.doc != NULL)
         ran = yonder_frame_dispatch_fire(f, NULL, &loaded, out);
-        page_mark(m, OS64_DOM_TIMING_LOAD_END);
-    }
+    frame_mark(c, OS64_DOM_TIMING_LOAD_END);
     return ran;
 }
 
@@ -27864,18 +28234,14 @@ static bool page_fragment(Page *p, const char *url, bool replace, bool tell)
     return true;
 }
 
-// A fragment navigation's scroll on the page on screen: to `target`, or
-// by the fragment's name; a name nothing in the page claims scrolls
-// nowhere, but `top`, which is the page's top (HTML § Scroll to the
-// fragment).
-static void fragment_scroll(const os64_html_node_t *target, const char *name)
+// A fragment navigation's scroll on the page on screen, to the element
+// the fragment `name` names, which is then its target (page_target); a
+// name nothing in the page claims scrolls nowhere, but `top`, which is the
+// page's top (HTML § Scroll to the fragment).
+static void fragment_scroll(const char *name)
 {
-    if (target != NULL) {
-        scroll_to_node(target);
-        return;
-    }
-    const os64_html_node_t *node = NULL;
-    if (os64_page_resolve_fragment(page_model(&g.page), name, &node) == OS64_PAGE_REASON_OK)
+    const os64_html_node_t *node;
+    if (page_target(&g.page, name, &node) == OS64_PAGE_REASON_OK)
         scroll_to_node(node);
     else if (name[0] == '\0' || os64_streq_nocase(name, "top"))
         scroll_to(g.sx, 0);
@@ -27883,7 +28249,8 @@ static void fragment_scroll(const os64_html_node_t *target, const char *name)
 
 // A TRAVERSAL of the page on screen `delta` entries back (below 0) or
 // forward, when every entry it crosses is this document's: no fetch; the
-// address and the state the entry's; popstate owed, and hashchange when
+// address and the state the entry's, and the target element the one its
+// fragment names; popstate owed, and hashchange when
 // the fragment moved; the scroll put back where it was unless the page
 // keeps its own. False, with nothing changed, when they are not all its;
 // true, with nothing changed but the status line, when the page's binding
@@ -27928,6 +28295,11 @@ static bool session_traverse(int32_t delta)
     g.page.entry_skip = arrived.skip;
     way_position_t at = arrived.position;
     page_address_moved(&g.page);
+    // The fragment the entry's address names decides the target
+    // (page_target); the scroll is the entry's own, put back below.
+    const os64_html_node_t *named;
+    size_t hash = before_fragment(g.page.way.url);
+    (void)page_target(&g.page, g.page.way.url + hash + (g.page.way.url[hash] == '#'), &named);
     page_event_owe(&g.page, false, NULL);
     if (fragments_differ(old, g.page.way.url))
         page_event_owe(&g.page, true, old);
@@ -28137,7 +28509,7 @@ static bool history_fragment(void *opaque, const char *url, bool replace)
     size_t cap;
     bool *has;
     if (p == &g.page)
-        fragment_scroll(NULL, name);
+        fragment_scroll(name);
     else if (page_fragment_slot(p, &fragment, &cap, &has))
         fragment_keep(fragment, cap, has, name);
     return true;
@@ -29035,6 +29407,145 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
     return frames_rendering_part(clock, frame_us, true, r);
 }
 
+// The document share of frame `c`, a frame of the page on screen that its
+// turns serve, or NULL.
+static yonder_scripts_t *frame_share(const Page *c)
+{
+    yonder_frame_t *f = c->frame_host;
+    return f != NULL && yonder_frame_serves(f) && yonder_frame_root(f) == g.page.scripts ? yonder_frame_member(f)
+                                                                                          : NULL;
+}
+
+// Whether a share of the tree holds candidates.
+static bool autofocus_owed(void)
+{
+    if (yonder_scripts_autofocus_owed(g.page.scripts))
+        return true;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
+        if (yonder_scripts_autofocus_owed(frame_share(c)))
+            return true;
+    return false;
+}
+
+// WHAT ASKS FOR THE FOCUS'S FRAME (FOCUS.md § 4, the frame's steps):
+// autofocus's flush and the focus step run only in an open frame of the
+// display (script_turn), and a page whose script set a timer and nothing
+// more, or that has no script, asks for no frame of its own. So their work
+// asks: now, while a share of the tree holds candidates and the root's
+// flag is unset (autofocus_owed), or the root or a frame its turns serve
+// owes its focus step (yonder_scripts_focus_step_owed). It asks nothing
+// with scripts off, no binding or tree on the page, or the window covered
+// (no step runs then), or
+// while the page owes a rebuild, as animation_next: a turn makes the
+// rebuild before its steps and the look after it asks, and a rebuild that
+// failed would otherwise ask a frame each refresh for turns that run no
+// step. Nor with nothing owed, so an idle page stays idle. Each turns
+// false once its step has run, or its share was closed or dropped, and
+// neither is owed where the document's binding cannot run the step's task.
+static uint64_t focus_frame_due(void)
+{
+    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))
+        return YONDER_NEVER;
+    if (!g.page.autofocus_processed && autofocus_owed())
+        return 0;
+    if (yonder_scripts_focus_step_owed(g.page.scripts))
+        return 0;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
+        if (yonder_scripts_focus_step_owed(frame_share(c)))
+            return 0;
+    return YONDER_NEVER;
+}
+
+// The tree's flush is done: the processed flag set on the root's Page and
+// every share closed. A share made later is closed by the next pass that
+// finds it holding candidates.
+static void autofocus_done(void)
+{
+    g.page.autofocus_processed = true;
+    yonder_scripts_autofocus_close(g.page.scripts);
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
+        yonder_scripts_autofocus_close(frame_share(c));
+}
+
+// Whether frame `c`'s share may not join the tree's flush, which HTML asks
+// of each candidate (FOCUS.md § 4): a document above it of another origin
+// than its own (the insertion steps ask it of every ancestor document, so
+// a frame of the root's origin under one of another is refused), or a
+// frame document from it up to the root's child that is targeted (the
+// root's own target was asked first).
+static bool autofocus_refused(Page *c)
+{
+    way_origin_t own, above;
+    page_origin(c, &own);
+    for (Page *p = c->parent; p != NULL; p = p->parent) {
+        page_origin(p, &above);
+        if (!way_origin_same(&own, &above))
+            return true;
+    }
+    for (const Page *p = c; p->parent != NULL; p = p->parent)
+        if (p->targeted)
+            return true;
+    return false;
+}
+
+// AUTOFOCUS, HTML's flush of the top-level document's candidates
+// (FOCUS.md § 4, its table the lifecycle): each document keeps its share
+// (os64_dom_autofocus_flush), the window makes them one list, the root's
+// first and then its frames' in tree order, and the root's Page keeps the
+// processed flag; nothing is asked while no share holds a candidate. With
+// the flag set, every share is closed. With the root's focus not on the
+// root document itself (an element of it focused, or the focus in a frame)
+// or the root targeted, the flag is set and every share closed. Else a
+// share HTML refuses is dropped (autofocus_refused), and the first share
+// with a candidate to focus sets the flag, closes the rest and focuses it;
+// a share with none is emptied on the way. The focus a flush asks for
+// reaches the window before the update steps' callbacks run
+// (focus_asks_now), a frame's bringing the window's focus into it. True
+// when one ran.
+static bool autofocus_steps(PassClock *clock)
+{
+    yonder_scripts_t *root = g.page.scripts;
+    if (!autofocus_owed())
+        return false;
+    const os64_html_node_t *focused = NULL;
+    if (g.page.autofocus_processed || focus_page() != &g.page || g.page.targeted ||
+        (yonder_scripts_focused(root, &focused) && focused != NULL)) {
+        autofocus_done();
+        return false;
+    }
+    os64_js_outcome_t out;
+    bool took = false, ran = false;
+    int64_t began = task_begin(root);
+    if (yonder_scripts_autofocus_flush(root, &took, &out)) {
+        pass_after_task(clock);
+        ran = true;
+        task_said(root, true, "focus", &out, began);
+    }
+    uint64_t freed = s_frames_freed;
+    for (Page *c = (Page *)frames_next_in(&g.page, &g.page);
+         c != NULL && !took && s_frames_freed == freed && g.page.scripts == root; c = (Page *)frames_next_in(&g.page, c)) {
+        yonder_scripts_t *share = frame_share(c);
+        if (!yonder_scripts_autofocus_owed(share))
+            continue;
+        if (autofocus_refused(c)) {
+            yonder_scripts_autofocus_drop(share);
+            continue;
+        }
+        began = task_begin(root);
+        if (yonder_frame_autofocus_flush(c->frame_host, &took, &out)) {
+            pass_after_task(clock);
+            ran = true;
+            s_task_realm = share;
+            task_said(root, true, "focus", &out, began);
+        }
+    }
+    // The task may have taken the page or its frames; the flag is the page
+    // on screen's when it is still the one the flush began with.
+    if (took && g.page.scripts == root)
+        autofocus_done();
+    return ran;
+}
+
 // The focus's part of the rendering update (os64_dom_focus_step), the
 // root's and then its frames', each in a task of its own when it lets a
 // focused element go: one that stopped being focusable, or one a removal
@@ -29071,22 +29582,70 @@ static bool focus_steps(PassClock *clock)
 
 static void inputs_run(void);
 
+// THE FOCUS ASKS OF A TURN, carried out before its update steps: the
+// focus and blur asks still waiting (autofocus's flush makes them; a
+// task's are performed after it, asks_perform), for documents of the tree
+// on screen, taken out of the asks and performed (focus_to_dom), then the
+// inputs queued since the turn's start run (inputs_run): a move
+// into another document's `blur` in the document left, the windows'
+// `blur` and `focus`, and the window's word to each document
+// (focus_state_sync), which sends the target's `focus` and `focusin`. So
+// the animation callbacks read the parent's `activeElement` the frame
+// element and the frame's `hasFocus()` true, after the frame's `focus`
+// and `focusin`, as Chrome 159 does for a frame's autofocus candidate and
+// for a timer's `focus()` into a frame (the kit's
+// `af-fraf-chrome.json`). A widget the tree does not have yet is given
+// the keyboard when it shows (control_hidden). With a constraint report
+// waiting, whose widget the report focuses, every ask waits for the
+// turn's end and the inputs for the next turn, so the window's keyboard
+// follows the asks in the order they were made; a form's reset and a
+// navigation always wait for the turn's end. True when any input ran.
+static bool focus_asks_now(PassClock *clock)
+{
+    if (!scripts_live())
+        return false;
+    for (int32_t i = 0; i < g.nasks; i++)
+        if (g.asks[i].what == OS64_DOM_ACTIVATE_REPORT)
+            return false;
+    int32_t kept = 0;
+    for (int32_t i = 0; i < g.nasks; i++) {
+        bool focus = g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS || g.asks[i].what == OS64_DOM_ACTIVATE_BLUR;
+        Page *ap = focus ? shown_page_of_doc(g.asks[i].doc) : NULL;
+        if (ap == NULL) {
+            g.asks[kept++] = g.asks[i];
+            continue;
+        }
+        focus_to_dom(ap, g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS);
+        os64_html_release(g.asks[i].doc, g.asks[i].node);
+    }
+    g.nasks = kept;
+    if (g.ninputs == 0)
+        return false;
+    inputs_run();
+    pass_after_task(clock);
+    return true;
+}
+
 // THE SHOWN PAGE'S TURN: first the inputs a task queued outside a window
 // event (inputs_run), then the pass's one ordinary task, the root's or one
 // of its frames' (realms_task), or an idle callback when none ran; then,
-// in an open frame of the display, the due Web Animations update steps,
-// the root's and then its frames', and the due animation callbacks in the
-// same order, and the focus's steps (focus_steps); then one rendering
-// step. Each task and callback has its own microtask checkpoint.
+// in an open frame of the display, autofocus's flush (autofocus_steps);
+// then the focus the two asked for (focus_asks_now); then, in the open
+// frame, the due Web Animations update steps, the root's and then its
+// frames', and the due animation callbacks in the same order, and the
+// focus's steps (focus_steps); then one rendering step and the asks left.
+// Each task and callback has its own microtask checkpoint.
 // `s_update_steps_ran` says whether the turn reached the open frame's
 // update steps.
 //
-// A window event runs what it queued at its end; a task's focus() into
-// another document, run from a timer or a message, queues the windows'
-// blur and focus (focus_page_move) with no event to run them. Run here,
-// they carry the window's focus into the document that took it
-// (focus_state_sync), whose element then matches :focus and draws its
-// ring, as in other browsers, without waiting for the person's next move.
+// A window event runs what it queued at its end; a focus() into another
+// document from a task or a flush queues the windows' blur and focus
+// (focus_page_move) with no event to run them. Run in the same turn
+// (focus_asks_now), or at the start of the next for one asked later in
+// the turn or with a constraint report waiting, they carry the window's
+// focus into the document that took it (focus_state_sync), whose element
+// then matches :focus and draws its ring, as in other browsers, without
+// waiting for the person's next move.
 static bool s_update_steps_ran;
 static bool script_turn(void)
 {
@@ -29151,6 +29710,19 @@ static bool script_turn(void)
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
     bool framing = s_frames.open && !g.covered && !g.raf_painting;
     s_update_steps_ran = framing;
+    // Autofocus's flush opens the update steps (FOCUS.md § 4), so the
+    // animations' events and the frame callbacks after it read the
+    // candidate focused, as in Chrome.
+    if (s_frames.open && !g.covered && autofocus_steps(clock))
+        ran = true;
+    // The focus the task and the flush asked for reaches the window before
+    // the update steps' script reads it (focus_asks_now). Its inputs' tasks
+    // may have taken the page.
+    if (focus_asks_now(clock)) {
+        ran = true;
+        if (page_doc(&g.page) != doc || g.page.scripts == NULL)
+            return true;
+    }
     if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
         uint64_t given = g.page.tree_given;
@@ -29390,10 +29962,16 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
     // its click are queued before the press is let go.
     bool pressed = p == &g.page ? g.pressed_node != NULL : s_press_page == p;
     bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;
+    // The mouse's own events carry the input's instant; what the input
+    // causes (an edit's input and change, a focus move, an implicit
+    // submission) is stamped when it is made, as other browsers stamp an
+    // `input` after a key (CLOCKS.md § 4).
+    bool is_input = kind == IN_MOUSEDOWN || kind == IN_MOUSEUP || kind == IN_CLICK || kind == IN_OVER ||
+                    kind == IN_OUT || kind == IN_MOVE || kind == IN_BUTTON || kind == IN_CHECK;
     g.inputs[g.ninputs++] = (Input){kind, p, node, related, doc, x, y,
                                     at != NULL ? at->view_x : 0, at != NULL ? at->view_y : 0,
                                     at != NULL ? at->doc_x : 0, at != NULL ? at->doc_y : 0,
-                                    was, 0, false, held, s_event_tick};
+                                    was, 0, false, held, s_event_tick, is_input ? input_us() : 0};
 }
 
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
@@ -29595,11 +30173,12 @@ static const os64_html_node_t *element_cut(const PageHit *h, const Page *p, cons
 // press, a release and a click count one click (UIEvent's detail), and the
 // button is in `buttons` while it is held. A frame's client and page points
 // are its own viewport's and document's (a frame is laid out at its root's
-// zoom); the screen point is the window's.
+// zoom); the screen point is the window's. Its time is the input's own
+// (Input.at_us; 0, stamped as it is made).
 static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Input *in)
 {
     os64_dom_event_t ev = {.type = type, .bubbles = true, .cancelable = cancelable,
-                           .kind = OS64_DOM_EVENT_MOUSE};
+                           .kind = OS64_DOM_EVENT_MOUSE, .at_us = in->at_us};
     bool press = in->kind == IN_MOUSEDOWN || in->kind == IN_MOUSEUP || in->kind == IN_CLICK ||
                  in->kind == IN_BUTTON || in->kind == IN_CHECK;
     ev.detail = press ? 1 : 0;
@@ -30539,7 +31118,7 @@ static bool key_event(const os64_gui_event_t *ev)
     char name[8];
     if (printable)
         name[os64_utf8_encode(a, name)] = '\0';
-    os64_dom_event_t key = {.bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
+    os64_dom_event_t key = {.bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY, .at_us = input_us(),
                             .key = arrow ? arrow : printable ? name : a == '\t' ? "Tab" : a == '\b' || a == 0x7f
                                    ? "Backspace" : "Enter",
                             .key_code = arrow ? arrow_code : a >= 'a' && a <= 'z' ? (uint32_t)(a - 'a' + 'A')
@@ -30803,6 +31382,19 @@ static bool stream_parser(const void *first, size_t n)
 
 static bool stream_open(void);
 
+// A page whose host has no binding as its parse ends, the host made as it
+// arrived or before, has its binding made when an element of it has
+// `autofocus` (doc_has_autofocus) and the binding would hear its
+// candidates (yonder_scripts_autofocus_kept: with the Modern Web and frames
+// both off it would not, and the runtime would be made for nothing).
+static void autofocus_bind(yonder_scripts_t *host, const os64_html_document_t *doc)
+{
+    os64_js_outcome_t out;
+    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host) &&
+        doc_has_autofocus(doc))
+        (void)yonder_scripts_bind(host, &out);
+}
+
 // The parse is over: finish it, build what the page means — adopting the
 // control state the page's scripts already changed — write its standing
 // line, fire DOMContentLoaded, and arrive. `fetch` and `reason` are the
@@ -30844,6 +31436,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         status_rest("Out of memory reading that page.");
         return;
     }
+    g.stream.finished = doc;
     // The scripts, their state and the document are the page's from here.
     // A scripted page that ran no script still gets its host: its handler
     // attributes, `<body onload>` first of all, are scripts too. So does a
@@ -30862,6 +31455,9 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         }
         stream_scripts_entry();
     }
+    // A host with no binding, made just now or while the page arrived,
+    // gets one for the page's autofocus candidates.
+    autofocus_bind(g.stream.scripts, doc);
     // The person navigated to the sound, which is the activation it plays
     // with (AUDIO_YONDER.md § Autoplay).
     if (g.stream.head.body == WAY_BODY_MEDIA)
@@ -31033,7 +31629,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         g.finishing.cap = sizeof(fragment);
         g.finishing.has_fragment = &has_fragment;
         g.finishing.kind = kind;
-        page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+        loaded.at_us = page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
         yonder_scripts_dispatch(fresh.scripts, doc->document, &loaded, NULL, &out);
         page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
         task_said(fresh.scripts, true, "DOMContentLoaded", &out, began);
@@ -34929,10 +35525,7 @@ static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
             os64_snprintf(url, sizeof(url), "%.*s#%s", (int)keep, g.page.way.url, name);
             (void)page_fragment(&g.page, url, os64_strcmp(url, g.page.way.url) == 0, true);
         }
-        if (verdict == OS64_PAGE_FRAGMENT)
-            scroll_to_node(request.anchor);
-        else
-            fragment_scroll(NULL, name);
+        fragment_scroll(name);
         os64_page_request_free(&request);
     } else if (script) {
         // A `javascript:` link is the page's own code in an address: it
@@ -36848,7 +37441,8 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     way_origin_of(initiator, 0, &origin);
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
     PageAsk ask = {from, &origin, false,
-                   replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace};
+                   replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
+                   0};
     page_navigate(p, address, &ask);
 }
 
@@ -39125,7 +39719,15 @@ static void window_event(void *user, const os64_gui_event_t *event)
     if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
         s_tab_back = (event->key.modifiers & OS64_GUI_MOD_SHIFT) != 0;
     s_event_tick = event->tick;
+    s_event_us = 0;
+    // A key or a mouse event is a person's input (input_us); a window's
+    // own news (a resize, focus, a frame) is not. Named one by one, not as
+    // a range of the ABI's numbers, which a new type between them would join.
+    s_event_open = event->type == OS64_GUI_EVENT_KEY_DOWN || event->type == OS64_GUI_EVENT_KEY_UP ||
+                   event->type == OS64_GUI_EVENT_MOUSE_MOVE || event->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN ||
+                   event->type == OS64_GUI_EVENT_MOUSE_BUTTON_UP;
     window_event_handle(event);
+    s_event_open = false;
     s_event_tick = 0;
     if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
         for (int32_t i = 0; i < g.nplayers; i++)

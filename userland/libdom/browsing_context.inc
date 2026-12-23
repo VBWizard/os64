@@ -424,6 +424,61 @@ static void frame_watch(os64_dom_t *dom, const os64_html_change_t *change)
             }
 }
 
+/* THE ACT (dom/frames.h, os64_dom_frame_act_take): an iframe's navigation
+ * begins at the script's act that asked for it, which only libdom sees
+ * happen; the host meets the frame a pass later. So each change to the
+ * document stamps, on the record of the wrapper standing for each iframe it
+ * connected (shadow-including, addressed or not: a src set later is a new
+ * act) or whose src or srcdoc it set or removed while connected, the host's
+ * now, one clock read a change. A src set under a srcdoc navigates nothing
+ * and is stamped all the same: the act that does navigate, the srcdoc's
+ * removal, stamps over it. Only while the cluster has a hook, since no
+ * frame is made otherwise, and only for an iframe a wrapper stands for, whose record
+ * keeps the instant: one with no wrapper at the act (the parser's,
+ * markup's), or whose wrapper was collected before the host asked, begins
+ * when the host starts its navigation (CLOCKS.md § 5). A subtree
+ * placed with no iframe in it leaves the placement stamp still, which keeps
+ * an ordinary insertion to one compare. */
+static void frame_act_stamp(os64_dom_t *dom, const os64_html_node_t *node, uint64_t *now)
+{
+    DValue *entry = d_find(dom, node);
+    DValueMore *more = entry ? d_more(dom, NULL, entry) : NULL;
+    if (!more) return;
+    if (!*now) *now = d_host_now_us(dom);
+    more->frame_act_us = *now;
+}
+
+void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
+{
+    if (!dom->cluster || !dom->cluster->frame_wanted) return;
+    uint64_t now = 0;
+    if (change->kind == OS64_HTML_CHANGE_ATTR) {
+        if (!change->attr_ns && change->attr_local &&
+            (!os64_strcmp(change->attr_local, "src") || !os64_strcmp(change->attr_local, "srcdoc")) &&
+            frame_iframe(change->target) && frame_connected(dom, change->target))
+            frame_act_stamp(dom, change->target, &now);
+        return;
+    }
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN) return;
+    uint64_t placed = os64_html_iframe_placed(dom->document);
+    if (placed == dom->frame_act_placed) return;
+    dom->frame_act_placed = placed;
+    const os64_html_node_t *run = change->added;
+    for (size_t i = 0; i < change->nadded && run; i++, run = run->next)
+        for (const os64_html_node_t *node = run; node; node = frame_subtree_next(run, node))
+            if (frame_iframe(node) && frame_connected(dom, node)) frame_act_stamp(dom, node, &now);
+}
+
+uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element)
+{
+    if (!holder || !element || holder->closed) return 0;
+    DValue *entry = d_find(holder, element);
+    if (!entry || !entry->more) return 0;
+    uint64_t at = entry->more->frame_act_us;
+    entry->more->frame_act_us = 0;
+    return at;
+}
+
 static void frame_watch_start(os64_dom_t *holder)
 {
     if (holder->frame_watching) return;

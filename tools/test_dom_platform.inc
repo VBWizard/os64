@@ -221,6 +221,34 @@ static void dom_performance_cases(void)
         "performance.clearMeasures();assert(performance.getEntries().length===1,'the navigation entry stays');"
         "throws('SyntaxError',()=>performance.measure('x','m1'));",
         "performance: measure, the queries and clearing");
+    /* THE PAGE'S TIME for an event (CLOCKS.md § 4): a script's Event is
+     * stamped now on the page's timeline, floored as now() is; a host's
+     * event carries the instant the host gives it, 0 before the origin; a
+     * message carries its post; a load its milestone. */
+    view_us = 1000000 + 20000049;
+    dom_script(&f, STORAGE_ASSERT
+        "var e=new Event('x');assert(e.timeStamp===20000,'floored on the page timeline: '+e.timeStamp);"
+        "assert(e.timeStamp===performance.now());"
+        "globalThis.stamps=[];addEventListener('clock-probe',ev=>stamps.push(ev.timeStamp));"
+        "addEventListener('load',ev=>stamps.push(ev.timeStamp));"
+        "addEventListener('message',ev=>stamps.push(ev.timeStamp));",
+        "clocks: a script's event");
+    os64_js_outcome_t clock_out;
+    os64_dom_event_t probe = {.type = "clock-probe", .at_us = 1000000 + 15000077};
+    check(os64_dom_dispatch(f.binding, NULL, &probe, NULL, &clock_out) == OS64_JS_OK, "clocks: a carried instant");
+    probe.at_us = 500000;
+    check(os64_dom_dispatch(f.binding, NULL, &probe, NULL, &clock_out) == OS64_JS_OK, "clocks: an instant before the origin");
+    view_timing.at[OS64_DOM_TIMING_LOAD_START] = 7000;
+    os64_dom_event_t load = {.type = "load", .at_us = 1000000 + 7000};
+    check(os64_dom_dispatch(f.binding, NULL, &load, NULL, &clock_out) == OS64_JS_OK, "clocks: a load at its milestone");
+    view_us = 1000000 + 21000000;
+    dom_script(&f, STORAGE_ASSERT "postMessage('m','*');", "clocks: a post");
+    view_us += 5000;
+    check(os64_dom_message_fire(f.binding, &clock_out) && clock_out.status == OS64_JS_OK, "clocks: the message delivered");
+    dom_script(&f, STORAGE_ASSERT
+        "assert(stamps.join()==='15000,0,7,21000','the carried instants: '+stamps.join());"
+        "assert(stamps[2]===performance.getEntriesByType('navigation')[0].loadEventStart,'load at loadEventStart');",
+        "clocks: carried instants on the page timeline");
     dom_script(&f, STORAGE_ASSERT
         "var heard=0;performance.addEventListener('x',()=>heard++,{once:true});"
         "performance.dispatchEvent(new Event('x'));performance.dispatchEvent(new Event('x'));assert(heard===1);"

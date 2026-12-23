@@ -80,7 +80,7 @@ static void dom_document_readiness_cases(void)
         "addEventListener('readystatechange',()=>seen.push('window-bubble'));"
         "document.addEventListener('DOMContentLoaded',()=>seen.push('dcl:'+document.readyState));"
         "addEventListener('load',()=>seen.push('load:'+document.readyState));"
-        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'readyState').get.call(document.body));"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Document.prototype,'readyState').get.call(document.body));"
         "document.readyState='complete';assert(document.readyState==='loading','read-only');",
         "readiness: listeners set");
     os64_js_outcome_t outcome;
@@ -171,7 +171,7 @@ static void dom_document_member_cases(void)
     document_has_focus = true;
     setenv("TZ", "UTC0", 1);
     dom_script(&f, STORAGE_ASSERT
-        "const P=Object.getPrototypeOf(document);"
+        "const P=Document.prototype;"
         "function ro(n){const d=Object.getOwnPropertyDescriptor(P,n);return d&&typeof d.get==='function'&&d.set===undefined}"
         "for(const n of ['readyState','visibilityState','hidden','referrer','activeElement','currentScript','prerendering',"
         "'URL','documentURI','wasDiscarded','compatMode','characterSet','charset','inputEncoding','contentType',"
@@ -384,7 +384,10 @@ static void dom_document_body_cases(void)
         DomFixture f = fixture_new(&options);
         if (!fixture_ready(&f)) return;
         dom_script(&f, STORAGE_ASSERT
-            "const old=document.body,d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'body');"
+            /* Document.prototype, under HTMLDocument's level, which is
+             * there with the switch off too; the name Document is not. */
+            "const old=document.body,"
+            "d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(document)),'body');"
             "assert(typeof d.set==='function');"
             "document.body=old;assert(document.body===old,'the same body: nothing');"
             "const b=document.createElement('body');b.id='new';document.body=b;"
@@ -521,7 +524,7 @@ static void dom_document_links_cases(void)
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, STORAGE_ASSERT
-        "const P=Object.getPrototypeOf(document),d=Object.getOwnPropertyDescriptor(P,'links');"
+        "const P=Document.prototype,d=Object.getOwnPropertyDescriptor(P,'links');"
         "assert(d&&d.get&&!d.set&&d.enumerable,'an attribute');"
         "throws('TypeError',()=>d.get.call(document.body));"
         "const L=document.links;assert(L===document.links&&L instanceof HTMLCollection,'[SameObject]');"

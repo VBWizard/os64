@@ -137,7 +137,11 @@ struct DMessage {
     char *origin;              /* the poster's document's origin, serialized */
     way_origin_t *target;      /* T_ORIGIN: the origin the target's document must have */
     uint8_t target_kind;
-    uint64_t posted;           /* the host's now_ms when it was posted */
+    uint64_t posted;           /* the host's now_ms when it was posted, for the task order */
+    /* The host's now_us when it was posted: its event's timeStamp, as other
+     * browsers stamp a message at its postMessage (CLOCKS.md § 4); the
+     * arrival's instant for one that came down a lane from another window. */
+    uint64_t posted_us;
     /* The binding's own task (d_message_task): run with what it holds, in
      * place of a message's steps; NULL for a message. */
     DMessageTask run;
@@ -165,11 +169,6 @@ static uint64_t now_ms(const os64_dom_t *dom)
     return d_host_now_ms(dom);
 }
 
-static const char *page_address(const os64_dom_t *dom)
-{
-    return dom->url != NULL ? dom->url : "about:blank";
-}
-
 static char *text_copy(os64_dom_t *dom, const char *text)
 {
     size_t length = os64_strlen(text);
@@ -178,13 +177,11 @@ static char *text_copy(os64_dom_t *dom, const char *text)
     return copy;
 }
 
-/* The origin a binding's messages carry and are judged by: its origin
- * settings, which are its authority whatever its address says, or, for a
- * binding without them, its address's origin (opaque without a token). */
+/* The origin a binding's messages carry and are judged by: its document's
+ * (d_document_origin). */
 static void message_origin(const os64_dom_t *dom, way_origin_t *out)
 {
-    if (dom->binding_origin != NULL) *out = *dom->binding_origin;
-    else way_origin_of(page_address(dom), 0, out);
+    d_document_origin(dom, out);
 }
 
 /* A message's engine half released (the registry's value, the clone, the
@@ -331,9 +328,11 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
                        : target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;
     if (converted == 0) converted = post_live(poster, current, target, ctx);
     uint64_t posted = converted > 0 ? now_ms(target) : 0;
+    uint64_t posted_us = converted > 0 ? d_host_now_us(target) : 0;
     DMessage *message = converted > 0 ? d_alloc(target, sizeof(*message)) : NULL;
     if (message != NULL) {
-        *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .posted = posted};
+        *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .posted = posted,
+                              .posted_us = posted_us};
         way_origin_t origin;
         char text[WAY_ORIGIN_TEXT_MAX];
         message_origin(poster, &origin);
@@ -480,7 +479,8 @@ static JSValue message_make(os64_dom_t *dom, JSContext *ctx, void *arg)
     /* A message that came down a lane as bytes no record could be made of
      * (os64_dom_port_message) is a messageerror. */
     if (message->clone == NULL)
-        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);
+        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED,
+                                   message->posted_us);
     /* The ports the message carries arrive with the copy and are its
      * event's ports, entangled only once the event exists: a refusal
      * before then frees the record, which gives them up. */
@@ -491,13 +491,13 @@ static JSValue message_make(os64_dom_t *dom, JSContext *ctx, void *arg)
             JS_FreeValue(ctx, data);
             return JS_EXCEPTION;
         }
-        JSValue event = d_message_event_new(dom, ctx, "message", data, origin, source, ports);
+        JSValue event = d_message_event_new(dom, ctx, "message", data, origin, source, ports, message->posted_us);
         if (!JS_IsException(event)) d_clone_land(ctx, message->clone);
         return event;
     }
     if (!d_exception_catchable(ctx)) return JS_EXCEPTION;
     JS_FreeValue(ctx, JS_GetException(ctx));
-    return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);
+    return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED, message->posted_us);
 }
 
 static DValue *port_target(JSValueConst port);
@@ -1064,6 +1064,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     }
     DClone *clone = converted == 0 ? d_clone_write(dom, ctx, argv[0], transfer, count) : NULL;
     uint64_t posted = clone != NULL ? now_ms(dom) : 0;
+    uint64_t posted_us = clone != NULL ? d_host_now_us(dom) : 0;
     if (clone != NULL && !d_require_active(dom, ctx)) {
         d_clone_free(dom->engine, clone);
         clone = NULL;
@@ -1085,7 +1086,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         return clone == NULL ? JS_EXCEPTION : JS_UNDEFINED;
     }
     *message = (DMessage){.clone = clone, .source = JS_UNDEFINED, .port = JS_UNDEFINED, .target_kind = T_ANY,
-                          .posted = posted};
+                          .posted = posted, .posted_us = posted_us};
     port_deliver(ctx, receiver, target, message);
     return JS_UNDEFINED;
 }
