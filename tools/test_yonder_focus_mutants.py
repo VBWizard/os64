@@ -7,7 +7,9 @@ door to os64_dom_focus_at; the focus parts of frames_input.inc and
 pointer_input.inc) and its F2b half (FOCUS.md § 4: libdom's autofocus
 candidates and their flush, the window's autofocus steps, the target
 element page_target judges, the focus a turn asked for, carried before the
-update steps, and the load-time widget hand-off), against the scripted-page
+update steps, the load-time widget hand-off, and the frame the flush and the
+focus step ask for: focus_frame_due, os64_dom_focus_step_owed), against the
+scripted-page
 host's focus cases and its frames input cases: a mutant is CAUGHT when they
 fail, MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither. Each verdict names the first case that
@@ -248,8 +250,13 @@ mutants = [
      '    autofocus_empty(dom);\n    dom->autofocus_closed = true;\n',
      '    autofocus_empty(dom);\n', CASES_F2B),
     ('af-owed-when-closed', FOCUS_C,
-     '    return dom != NULL && !dom->closed && !dom->autofocus_closed && dom->nautofocus > 0;\n',
-     '    return dom != NULL && !dom->closed && dom->nautofocus > 0;\n', CASES_F2B),
+     '    return dom != NULL && !dom->autofocus_closed && dom->nautofocus > 0 && d_delivery_active(dom);\n',
+     '    return dom != NULL && dom->nautofocus > 0 && d_delivery_active(dom);\n', CASES_F2B),
+    # Owed only where the flush's door is open, so a share that cannot be
+    # flushed is not a reason to ask for frame after frame.
+    ('af-owed-door-closed', FOCUS_C,
+     '    return dom != NULL && !dom->autofocus_closed && dom->nautofocus > 0 && d_delivery_active(dom);\n',
+     '    return dom != NULL && !dom->autofocus_closed && dom->nautofocus > 0;\n', CASES_F2B),
     ('af-task-ring-after-press', FOCUS_C,
      '    return steps(dom, ctx, arg, !dom->focus_pointer, outcome);\n',
      '    return steps(dom, ctx, arg, true, outcome);\n', CASES_F2B),
@@ -318,14 +325,78 @@ mutants = [
      '    g.page.autofocus_processed = true;\n    yonder_scripts_autofocus_close(g.page.scripts);',
      '    g.page.autofocus_processed = true;', CASES_F2B),
     ('af-done-frames-open', YONDER,
-     '        yonder_scripts_autofocus_close(autofocus_share(c));\n}',
-     '        (void)autofocus_share(c);\n}', CASES_F2B),
+     '        yonder_scripts_autofocus_close(frame_share(c));\n}',
+     '        (void)frame_share(c);\n}', CASES_F2B),
     ('af-owed-root-alone', YONDER,
-     '        if (yonder_scripts_autofocus_owed(autofocus_share(c)))\n            return true;\n    return false;',
-     '        (void)autofocus_share(c);\n    return false;', CASES_F2B),
+     '        if (yonder_scripts_autofocus_owed(frame_share(c)))\n            return true;\n    return false;',
+     '        (void)frame_share(c);\n    return false;', CASES_F2B),
     ('af-share-of-another-root', YONDER,
      '    return f != NULL && yonder_frame_serves(f) && yonder_frame_root(f) == g.page.scripts ? yonder_frame_member(f)\n',
      '    return f != NULL && yonder_frame_serves(f) ? yonder_frame_member(f)\n', CASES_F2B),
+    # What asks for the frame autofocus's flush and the focus step run in
+    # (focus_frame_due, FOCUS.md § 4's table of askers), heard by the
+    # "frame asked for" cases, whose frames open only when the window asks:
+    # one asking too little leaves a candidate unfocused or a field focused,
+    # one asking too much fails their idle look.
+    ('ffd-not-in-plan', YONDER,
+     '    uint64_t due = focus_frame_due(), next;\n',
+     '    uint64_t due = ((void)focus_frame_due, YONDER_NEVER), next;\n', CASES_F2B),
+    ('ffd-asks-with-scripts-off', YONDER,
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n',
+     '    if (g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n', CASES_F2B),
+    ('ffd-asks-while-covered', YONDER,
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n',
+     '    if (!g.scripts_on || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n', CASES_F2B),
+    ('ffd-asks-with-no-binding', YONDER,
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n',
+     '    if (!g.scripts_on || g.covered || g.page.tree == NULL || page_rebuild_owed(&g.page))\n', CASES_F2B),
+    ('ffd-asks-with-no-tree', YONDER,
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n',
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || page_rebuild_owed(&g.page))\n', CASES_F2B),
+    ('ffd-asks-while-rebuild-owed', YONDER,
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))\n',
+     '    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL)\n', CASES_F2B),
+    ('ffd-autofocus-after-processed', YONDER,
+     '    if (!g.page.autofocus_processed && autofocus_owed())\n        return 0;\n',
+     '    if (autofocus_owed())\n        return 0;\n', CASES_F2B),
+    ('ffd-autofocus-unasked', YONDER,
+     '    if (!g.page.autofocus_processed && autofocus_owed())\n        return 0;\n',
+     '', CASES_F2B),
+    ('ffd-root-step-unasked', YONDER,
+     '    if (yonder_scripts_focus_step_owed(g.page.scripts))\n        return 0;\n',
+     '', CASES_F2B),
+    ('ffd-frames-step-unasked', YONDER,
+     '        if (yonder_scripts_focus_step_owed(frame_share(c)))\n            return 0;\n',
+     '        (void)c;\n', CASES_F2B),
+    ('ffd-always-due', YONDER,
+     '            return 0;\n    return YONDER_NEVER;\n}\n\n// The tree\'s flush is done',
+     '            return 0;\n    return 0;\n}\n\n// The tree\'s flush is done', CASES_F2B),
+    # The focus step's own tests, asked without judging
+    # (os64_dom_focus_step_owed) and through a live host.
+    ('fso-door-ignored', FOCUS_C,
+     '    if (dom == NULL || !d_delivery_active(dom)) return false;\n    if (dom->focus_removed) return true;\n',
+     '    if (dom == NULL) return false;\n    if (dom->focus_removed) return true;\n', CASES_F2B),
+    ('fso-removal-unowed', FOCUS_C,
+     '    if (dom->focus_removed) return true;\n    if (dom->focused == NULL) return false;\n',
+     '    if (dom->focused == NULL) return false;\n', CASES_F2B),
+    ('fso-nothing-focused-owed', FOCUS_C,
+     '    if (dom->focus_removed) return true;\n    if (dom->focused == NULL) return false;\n',
+     '    if (dom->focus_removed) return true;\n', CASES_F2B),
+    ('fso-nothing-focused-always', FOCUS_C,
+     '    if (dom->focus_removed) return true;\n    if (dom->focused == NULL) return false;\n',
+     '    if (dom->focus_removed) return true;\n    if (dom->focused == NULL) return true;\n', CASES_F2B),
+    ('fso-version-unowed', FOCUS_C,
+     '    if (os64_html_version_beyond_focus(dom->document) != dom->focus_step_version) return true;\n    uint64_t style;\n',
+     '    uint64_t style;\n', CASES_F2B),
+    ('fso-style-unowed', FOCUS_C,
+     '    return style_now(dom, &style) && (!dom->focus_step_judged || style != dom->focus_step_style);\n',
+     '    return style_now(dom, &style) && !dom->focus_step_judged;\n', CASES_F2B),
+    ('fso-unjudged-unowed', FOCUS_C,
+     '    return style_now(dom, &style) && (!dom->focus_step_judged || style != dom->focus_step_style);\n',
+     '    return style_now(dom, &style) && style != dom->focus_step_style;\n', CASES_F2B),
+    ('sfo-dead-asks', SCRIPTS,
+     '    return s != NULL && !s->dead && s->dom != NULL && os64_dom_focus_step_owed(s->dom);\n',
+     '    return s != NULL && s->dom != NULL && os64_dom_focus_step_owed(s->dom);\n', CASES_F2B),
     # The binding a page with no script is given for its candidates.
     ('af-bind-not-made', YONDER,
      '    autofocus_bind(g.stream.scripts, doc);\n',
