@@ -35,6 +35,7 @@ WINDOW = 'userland/libdom/window.c'
 EVENT = 'userland/libdom/event.c'
 DOCUMENT = 'userland/libdom/document.c'
 CUSTOM = 'userland/libdom/custom.c'
+MIXIN = 'userland/libdom/mixin.c'
 CASES = 'bash tools/test_dom_host.sh --focus'
 
 # (name, file, old, new, harness). Each breaks one rule F1 or F2 keeps;
@@ -160,8 +161,10 @@ mutants = [
      '    if (node->shadow_root != NULL)\n'
      '        return delegate(dom, node);\n    return d_focusable', CASES),
     ('delegate-no-autofocus-step', FOCUS,
-     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;\n',
-     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL || 1) continue;\n',
+     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;\n'
+     '        const os64_html_node_t *area = focusable_area(dom, at);\n',
+     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL || 1) continue;\n'
+     '        const os64_html_node_t *area = focusable_area(dom, at);\n',
      CASES),
     ('delegate-nested-delegate-ignored', FOCUS,
      '    if (node->kind != OS64_HTML_ELEMENT) return NULL;\n'
@@ -449,6 +452,19 @@ mutants = [
     ('focusin-attribute-refused', EVENT,
      '    return kind >= 0 && kind != D_EVENT_DOM_CONTENT_LOADED;\n',
      '    return kind >= 0 && kind != D_EVENT_DOM_CONTENT_LOADED && kind != D_EVENT_FOCUSIN;\n', CASES),
+    # The classic DOM's autofocus reflection (the Modern Web's is members.c's).
+    ('autofocus-unreflected', MIXIN,
+     '        {"autofocus", R_AUTOFOCUS, true, HTML_OR_SVG_OR_MATHML},\n',
+     '', CASES),
+    ('autofocus-read-as-text', MIXIN,
+     '        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: case R_AUTOFOCUS: return JS_NewBool(ctx, attr != NULL);\n',
+     '        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: return JS_NewBool(ctx, attr != NULL);\n', CASES),
+    ('autofocus-written-as-text', MIXIN,
+     '    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE || magic == R_AUTOFOCUS) {\n',
+     '    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE) {\n', CASES),
+    ('autofocus-names-another', MIXIN,
+     ' : magic == R_AUTOFOCUS ? "autofocus" :\n',
+     ' : magic == R_AUTOFOCUS ? "autofocused" :\n', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

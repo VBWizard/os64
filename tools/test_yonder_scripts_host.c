@@ -560,24 +560,47 @@ uint64_t yonder_now_us(void) {
     if (!s_link_thread) __atomic_add_fetch(&now_ms,__atomic_load_n(&now_us_read_ms,__ATOMIC_RELAXED),__ATOMIC_RELAXED);
     return t;
 }
-/* A frame of the display, as the compositor answers the window's request:
- * the frame before closes, and this one opens at the window's time now
- * (frame_answered), for the case's next turn of frame work. The window
- * painted since anything marked before it, and took the marks as a paint
- * takes them (whole_take), so no mark made then forces or charges this
- * frame's paint. */
-static void host_frame(void)
+/* The frame before closes; the window painted since anything marked before
+ * it, and took the marks as a paint takes them (whole_take), so no mark
+ * made then forces or charges the next frame's paint. */
+static void host_frame_close(void)
 {
     frame_close();
     WholeBy painted_by;
     os64_gui_rect_t painted_reach;
     (void)whole_take(&painted_by,&painted_reach);
-    s_frames.asked = true;
+}
+/* The compositor's answer to the window's request: a frame opens at the
+ * window's time now (frame_answered), for the case's next turn of frame
+ * work. */
+static void host_frame_answer(void)
+{
     uint64_t number = s_frames.number + 1, blank = yonder_now_us();
     os64_gui_event_t ev = {.type = OS64_GUI_EVENT_FRAME,
         .frame = {.number_lo = (uint32_t)number, .number_hi = (uint32_t)(number >> 32),
                   .blank_lo = (uint32_t)blank, .blank_hi = (uint32_t)(blank >> 32), .period_ns = 16666667}};
     frame_answered(&ev);
+}
+/* A frame of the display, whether or not the window asked for one: the
+ * frame before closes and this one opens. */
+static void host_frame(void)
+{
+    host_frame_close();
+    s_frames.asked = true;
+    host_frame_answer();
+}
+/* A frame of the display only if the window asked for one, as the
+ * compositor answers nothing else: the frame before closes, the loop's
+ * look (pictures_schedule) asks when frame work is due, and the frame
+ * opens at the answer. False, with no frame open, when the window asked
+ * for none: for the cases where whether the window asks is the question. */
+static bool host_frame_asked(void)
+{
+    host_frame_close();
+    pictures_schedule();
+    if (!s_frames.asked) return false;
+    host_frame_answer();
+    return true;
 }
 /* The ticker's deadline, as the window last handed it over. */
 static uint64_t ticker_due=YONDER_NEVER;
@@ -5615,6 +5638,7 @@ static void loop_limit(void) {
         "loop: the next task runs under the limit Settings applied");
     loop_drop();
 }
+#include "test_yonder_focus_load.inc"
 static void loop_local_file(void) {
     stream_window();
     g.scripts_on=true; g.script_ms=5000;
@@ -7539,6 +7563,7 @@ static void loop_cases(void) {
     loop_teardown();
     loop_limit();
     loop_local_file();
+    focus_load_cases();
     loop_write_cases();
     loop_inside();
     loop_modern();
@@ -23096,6 +23121,7 @@ static void frames_navigation_review_cases(void) {
 
 #include "test_yonder_frames_input.inc"
 #include "test_yonder_forms_paint.inc"
+#include "test_yonder_focus_frames.inc"
 #include "test_yonder_focus_frame_ring.inc"
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
@@ -23223,6 +23249,8 @@ int main(void)
         /* The focus in the window (FOCUS.md), alone; with YONDER_FRAMES=on,
          * a frame's field focused after its load too. */
         focus_cases();
+        focus_load_cases();
+        focus_frames_cases();
         focus_frame_ring_cases();
         loop_view_focus_style();
         os64_text_font_release(probe_font);
@@ -23595,6 +23623,7 @@ int main(void)
     frames_navigation_review_cases();
     frames_input_cases();
     forms_paint_cases();
+    focus_frames_cases();
     focus_frame_ring_cases();
     forms_cost_cases();
     frames_motion_cases();

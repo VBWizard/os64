@@ -4028,6 +4028,58 @@ bool yonder_scripts_focus_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     return ran;
 }
 
+bool yonder_scripts_focus_step_owed(yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_focus_step_owed(s->dom);
+}
+
+// libdom hears a binding's candidates through its mutation listener, which
+// it installs under the Modern Web or in a frames cluster
+// (d_create_in_realm).
+bool yonder_scripts_autofocus_kept(const yonder_scripts_t *s)
+{
+    return s != NULL && (s->options.modern || s->options.frames);
+}
+
+bool yonder_scripts_autofocus_owed(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && os64_dom_autofocus_owed(s->dom);
+}
+
+bool yonder_scripts_autofocus_flush(yonder_scripts_t *s, bool *took, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    *took = false;
+    if (!yonder_scripts_autofocus_owed(s))
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_autofocus_flush(s->dom, took, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_autofocus_flush(yonder_frame_t *f, bool *took, os64_js_outcome_t *out)
+{
+    *took = false;
+    return frame_task_begin(f, out) && yonder_scripts_autofocus_flush(f->own, took, out);
+}
+
+void yonder_scripts_autofocus_drop(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead)
+        os64_dom_autofocus_drop(s->dom);
+}
+
+void yonder_scripts_autofocus_close(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead)
+        os64_dom_autofocus_close(s->dom);
+}
+
 bool yonder_frame_focus_step(yonder_frame_t *f, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_focus_step(f->own, out);
