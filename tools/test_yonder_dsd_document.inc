@@ -389,6 +389,18 @@ static void dsd_document_frame_cases(void) {
     check(a!=NULL && dsd_is(dsd_root_of(probe_id_in(a->way.doc,"h")),"-"),
           "declarative document: a definition made in the kept window before its document arrived refuses the root");
     frames_load_drop();
+
+    /* A definition is its own window's: the page's does not reach a frame's
+     * document, whose root is made. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,custom_body);
+    frames_load_page("<script>customElements.define('x-no',class extends HTMLElement{static disabledFeatures=['shadow']})"
+                     "</script><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    (void)frames_load_settle(NULL);
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && dsd_is(dsd_root_of(probe_id_in(a->way.doc,"h")),"<p>framed</p>"),
+          "declarative document: a definition in the page's window leaves a frame's document its root");
+    frames_load_drop();
     s_shadow_dom=had;
 }
 

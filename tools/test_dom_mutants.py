@@ -831,6 +831,79 @@ mutants = [
     ('members-decodes-unadopted', 'members', 'node',
      '        d_image_decodes_adopted(moved->from, at);',
      '        (void)at;'),
+    # The HTML family (test_dom_members_html.inc): parseHTMLUnsafe and its
+    # document's writes make declarative roots, the setHTMLUnsafe members
+    # place what their fragment parse made, getHTML picks the roots it
+    # writes, and attachShadow takes a declarative root over.
+    ('members-unsafe-parse-allows-roots', 'members', 'implementation',
+     'dom->options.shadow_trees ? &kNoRegistry : NULL, &status);',
+     'NULL, &status);'),
+    ('members-unsafe-parse-marks-writer', 'members', 'implementation',
+     '    more->declarative_roots = true;\n',
+     '    (void)more;\n'),
+    ('members-writer-roots-any-document', 'members', 'implementation',
+     'd_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);',
+     '((void)entry, true) && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);'),
+    ('members-writer-roots-never', 'members', 'implementation',
+     'd_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);',
+     '((void)entry, (const os64_html_declarative_t *)NULL), &status);'),
+    ('members-template-mode-ungated', 'members', 'members',
+     'false, M_REFLECT, 0, 0, 0, true},',
+     'false, M_REFLECT, 0, 0, 0, false},'),
+    ('members-fragment-roots-unrefused', 'members', 'content',
+     '    return d_custom_name_disables_shadow(opaque, host);',
+     '    (void)opaque;\n    (void)host;\n    return false;'),
+    ('members-sanitizer-allowed', 'members', 'content',
+     '    if (given) {\n        d_error(ctx, "NotSupportedError",',
+     '    if ((void)given, false) {\n        d_error(ctx, "NotSupportedError",'),
+    ('members-beside-html-allowed', 'members', 'content',
+     '    if (*context == NULL || (*context)->kind != OS64_HTML_ELEMENT ||\n'
+     '        ((*context)->ns == OS64_HTML_NS_HTML && (*context)->tag == OS64_HTML_TAG_HTML)) {',
+     '    if (*context == NULL || (*context)->kind != OS64_HTML_ELEMENT) {'),
+    ('members-beside-no-parent-throws', 'members', 'content',
+     '    if (*parent == NULL) return 0;',
+     '    if (*parent == NULL) return -1;'),
+    ('members-serializable-unread', 'members', 'content',
+     '        pick.serializable = serializable != 0;',
+     '        pick.serializable = false;'),
+    ('members-roots-any-fragment', 'members', 'content',
+     '                if (root == NULL || os64_html_shadow_host(root) == NULL) {',
+     '                if (root == NULL) {'),
+    ('members-roots-unsorted', 'members', 'content',
+     '            roots_sort(roots, count);\n',
+     '            (void)roots_sort;\n'),
+    ('members-template-markup-on-template', 'members', 'content',
+     '    if (parent == node && node->template_contents != NULL) parent = node->template_contents;\n',
+     ''),
+    ('members-fragment-roots-never', 'members', 'content',
+     '        : dom->options.shadow_trees\n        ? os64_html_parse_fragment_declarative(',
+     '        : false\n        ? os64_html_parse_fragment_declarative('),
+    ('members-prepend-appends', 'members', 'content',
+     'D_INSERT, parent, fragment, parent->first_child); break;',
+     'D_APPEND, parent, fragment, NULL); break;'),
+    ('members-after-before', 'members', 'content',
+     'D_INSERT, parent, fragment, node->next); break;',
+     'D_INSERT, parent, fragment, node); break;'),
+    ('members-html-element-inside-allowed', 'members', 'content',
+     '    else if (magic != D_HTML_SET && host == NULL && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_HTML) {',
+     '    else if (false) {'),
+    # A script the HTML family inserts is born started (test_dom_events.inc,
+    # the script flags): the events probe counts the scripts connected.
+    ('members-scripts-unmarked', 'events', 'content',
+     '    if (d_script_mark_tree(dom, fragment) < 0)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");',
+     '    if (false)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");'),
+    ('members-attach-declarative-refused', 'members', 'shadow',
+     '        if (!os64_html_shadow_declarative(current) || !same)',
+     '        if (true || !same)'),
+    ('members-attach-mode-unchecked', 'members', 'shadow',
+     '        if (!os64_html_shadow_declarative(current) || !same)',
+     '        if (!os64_html_shadow_declarative(current) || ((void)same, false))'),
+    ('members-attach-stays-declarative', 'members', 'shadow',
+     '        os64_html_shadow_undeclare(dom->document, current);\n',
+     ''),
+    ('members-name-never-disables', 'members', 'custom',
+     '    const DDefinition *d = definition_named(dom->custom, element->name);\n    return d != NULL && d->disable_shadow;',
+     '    const DDefinition *d = definition_named(dom->custom, element->name);\n    return d != NULL && false;'),
     # The style split (test_dom_view.inc): a longhand read from inside a
     # shorthand, and the shorthand written as the rest of its longhands.
     ('split-read-shorthand-silent', 'scroll', 'style',
@@ -1002,6 +1075,8 @@ else:
 def mode_of(m): return args.probe or PROBES[m[1]]
 
 # The objects: given, or built once in this TMPDIR and found there again.
+# Built here, the suite has run its own probe on them (SUITE's arguments).
+suite_probes=set()
 if args.objects is None:
     tmp=pathlib.Path(os.environ.get('TMPDIR') or tempfile.gettempdir())
     note=tmp/'os64-dom-mutants-objects'
@@ -1015,11 +1090,15 @@ if args.objects is None:
         if built.returncode or not said: raise SystemExit(f'the DOM host suite did not build its objects; see {args.logs}/objects.log')
         kept=pathlib.Path(said[-1].split(': ',1)[1])
         note.write_text(str(kept))
+        suite_probes={' '.join(shlex.split(SUITE)[2:])}
     args.objects=kept
 
-# The probes the chosen mutants run, each run once unmutated first (the sets
-# whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names','view','collections') or args.probe}):
+# Every probe the chosen mutants run is run once unmutated first, and one
+# that fails stops the run: a probe already failing would read every mutant
+# as caught. The one exception is a probe the suite passed in this run while
+# building the objects. Objects given or found again were built by some
+# earlier run on some earlier tree, so their suite covers nothing here.
+for mode in sorted({mode_of(m) for m in mutants} - suite_probes):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
