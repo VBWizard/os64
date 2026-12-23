@@ -17,7 +17,10 @@ enclosing call is using; and the keep (window_keep.inc, dom/frames.h § THE
 KEEP): the refusals of its prepare and of its commit a host can reach, the
 parts of the window it gives the arrived document, the Selection and timing
 entry made only for a window that has them, and its requests cut oldest
-first, each ending by its queued failure alone (fetch.c, xhr.c).
+first, each ending by its queued failure alone (fetch.c, xhr.c); and the
+fallback base a host hands (os64_dom_options_t.base_url): its copy at
+install and at the keep, and each resolver's use of it in place of the
+document's address, where a form's missing action still reads the address.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -47,6 +50,14 @@ CORE = 'userland/libdom/core.c'
 KEEP = 'userland/libdom/window_keep.inc'
 FETCH = 'userland/libdom/fetch.c'
 XHR = 'userland/libdom/xhr.c'
+WINDOW = 'userland/libdom/window.c'
+MIXIN = 'userland/libdom/mixin.c'
+URL = 'userland/libdom/url.c'
+CONTROLS = 'userland/libdom/controls.c'
+SHEETS = 'userland/libdom/sheets.c'
+CLASSIC = 'userland/libdom/classic.c'
+AUTHORITY = 'userland/libdom/navigation_authority.inc'
+OPEN = 'userland/libdom/window_open.inc'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
            '        !os64_dom_context_keeps(context, expected, arrival->origin)) {\n')
 COMMIT = ('    if (!arrival || !keep_context_fit(context, keep->expected) || context->active != dom ||\n'
@@ -131,7 +142,7 @@ mutants = [
     ('keep-prepare-while-restless', KEEP,
      '    if (keep_restless(binding)) {\n', '    if (false && keep_restless(binding)) {\n'),
     ('keep-prepare-while-animating', KEEP,
-     ' || dom->wa_count != 0 || dom->wa_nseen != 0;\n', ';\n'),
+     ' || dom->wa_count != 0 || dom->wa_nseen != 0 ||\n        dom->wa_tr_nseen != 0;\n', ';\n'),
     ('keep-prepare-no-memory-says-busy', KEEP,
      '    if (made) return keep;\n    if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));\n'
      '    keep_free(keep);\n    outcome->status = os64_js_realm_context(binding->realm, OS64_JS_ABI_ID, &access) ? OS64_JS_ADMISSION_REFUSED',
@@ -206,6 +217,55 @@ mutants = [
      '    if (request != NULL && request->cut) return JS_UNDEFINED;\n', '    (void)request;\n'),
     ('cut-xhr-says-error', XHR, '    return request->cut ? "abort" : "error";',
      '    (void)request;\n    return "error";'),
+    # The fallback base (os64_dom_options_t.base_url): copied at install,
+    # given by the keep, and what every resolver takes before the
+    # document's <base href>, its address left to location and the URL.
+    ('base-not-copied', CORE, '    if (selected.base_url != NULL) {\n', '    if (false) {\n'),
+    ('base-fallback-is-address', WINDOW,
+     '    return dom->base_url != NULL ? dom->base_url : dom->url;\n', '    return dom->url;\n'),
+    ('base-resolve-by-address', WINDOW,
+     '    return os64_dom_resolve(dom->document, page_base(dom), reference, out, cap);\n',
+     '    return os64_dom_resolve(dom->document, page_url(dom), reference, out, cap);\n'),
+    ('base-uri-by-address', MIXIN,
+     '    const char *url = window && fallback != NULL ? fallback : "about:blank";\n',
+     '    const char *url = window && dom->url != NULL ? dom->url : "about:blank";\n'),
+    ('base-reflection-by-address', MIXIN,
+     '            JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,',
+     '            JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute,'),
+    ('base-hyperlink-by-address', MIXIN,
+     '                        os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,',
+     '                        os64_dom_resolve(dom->document, dom->url, attr->value, absolute,'),
+    ('base-url-parse-by-address', URL,
+     '    bool parsed = os64_dom_resolve(dom->document, fallback != NULL ? fallback : "about:blank", "", *out,\n',
+     '    bool parsed = os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", "", *out,\n'),
+    ('base-control-url-by-address', CONTROLS,
+     '    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), text, absolute, OS64_DOM_URL_MAX)\n',
+     '    JSValue result = os64_dom_resolve(dom->document, dom->url, text, absolute, OS64_DOM_URL_MAX)\n'),
+    ('base-base-href-by-address', CONTROLS,
+     '    const char *own = d_window_document(dom, node) && fallback != NULL ? fallback : "about:blank";\n',
+     '    const char *own = d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank";\n'),
+    ('base-form-action-by-base', CONTROLS,
+     '            return JS_NewString(ctx, d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank");\n',
+     '            return JS_NewString(ctx, d_window_document(dom, node) && d_fallback_base(dom) != NULL\n'
+     '                                     ? d_fallback_base(dom) : "about:blank");\n'),
+    ('base-sheet-href-by-address', SHEETS,
+     '    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,',
+     '    JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute,'),
+    ('base-image-src-by-address', CLASSIC,
+     'os64_dom_resolve(dom->document,d_fallback_base(dom),text,absolute,sizeof(absolute))',
+     'os64_dom_resolve(dom->document,dom->url,text,absolute,sizeof(absolute))'),
+    ('base-authority-by-address', AUTHORITY,
+     'os64_dom_resolve(entry->document, page_base(entry), text.data, request.url,',
+     'os64_dom_resolve(entry->document, page_url(entry), text.data, request.url,'),
+    ('base-open-by-address', OPEN,
+     '        !os64_dom_resolve(entry->document, page_base(entry), url.data, address, sizeof(address))) {\n',
+     '        !os64_dom_resolve(entry->document, page_url(entry), url.data, address, sizeof(address))) {\n'),
+    ('base-keep-not-copied', KEEP,
+     '        (!arrival->base_url || (keep->base_url = keep_copy(binding, arrival->base_url))) &&\n', ''),
+    ('base-keep-old-kept', KEEP,
+     '    char *url = dom->url, *referrer = dom->referrer, *base_url = dom->base_url;\n',
+     '    char *url = dom->url, *referrer = dom->referrer, *base_url = keep->base_url;\n'
+     '    keep->base_url = dom->base_url;\n'),
 ]
 
 caught, missed, unbuilt = [], [], []

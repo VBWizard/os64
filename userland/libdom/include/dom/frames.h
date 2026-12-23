@@ -193,15 +193,18 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
 /* What the arriving document carries that its window answers from: its
  * address (copied; required), its referrer (copied; NULL or "" for none),
  * its origin (required, read only to judge the keep), its Last-Modified
- * (OS64_DOM_NO_DATE for none) and its navigation timing as options.timing
- * will give it (copied at the prepare, the window's sample of it from the
- * commit when its origin is the window's or becomes it; NULL keeps the
- * window's clock and gives no milestone). */
+ * (OS64_DOM_NO_DATE for none), its fallback base when that is not its
+ * address (copied; NULL for its address: dom.h's options.base_url) and its
+ * navigation timing as options.timing will give it (copied at the prepare,
+ * the window's sample of it from the commit when its origin is the
+ * window's or becomes it; NULL keeps the window's clock and gives no
+ * milestone). */
 typedef struct {
     const char *url;
     const char *referrer;
     const way_origin_t *origin;
     int64_t last_modified;
+    const char *base_url;
     const os64_dom_timing_t *timing;
 } os64_dom_keep_arrival_t;
 
@@ -244,8 +247,9 @@ bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const
  *     every descendant context is discarded and its binding departed, which
  *     the host finishes as after a replace;
  *   - the window, its global, its proxy and every object script took from
- *     them stay, and answer for the new document: its address, referrer and
- *     Last-Modified, readyState "loading", a new navigation timing entry, a
+ *     them stay, and answer for the new document: its address, referrer,
+ *     fallback base and Last-Modified, readyState "loading", a new
+ *     navigation timing entry, a
  *     new Selection, a history state of null, and frames and named access
  *     read from the new document;
  *   - an arrival whose timing has an origin that is not the window's

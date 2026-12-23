@@ -22330,6 +22330,19 @@ static void frames_load_base_cases(void) {
               "frames base: a refused frame's opaque empty document inherits no base, so a relative reference resolves to nothing");
         frames_load_drop();
     }
+    /* The blank frame's binding answers the same base: its creator's
+     * document base, the creator's <base href> included, for baseURI and
+     * a reflected address; its own address stays about:blank. */
+    {
+        frames_load_page("<head><base href='https://fixture.test/based/'></head><p id=out>-</p><iframe id=n></iframe>",
+                         "https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("var d=document.getElementById('n').contentDocument,l=d.createElement('a');l.href='x.html';"
+                        "document.getElementById('out').textContent=[d.URL,d.baseURI,l.href].join('|')") &&
+              probe_text_is("out","about:blank|https://fixture.test/based/|https://fixture.test/based/x.html"),
+              "frames base: a blank frame's baseURI and its reflected addresses are its creator's document base");
+        frames_load_drop();
+    }
     /* The recursion check still judges the addresses: a relative src in a
      * blank frame naming the page itself is refused before any fetch. */
     {

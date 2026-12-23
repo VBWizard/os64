@@ -121,7 +121,7 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
         }
         resolved = resolved && keep + 1 + os64_strlen(encoded) < sizeof(request.url);
         if (resolved) os64_snprintf(request.url, sizeof(request.url), "%.*s#%s", (int)keep, base, encoded);
-    } else resolved = os64_dom_resolve(entry->document, page_url(entry), text.data, request.url, sizeof(request.url));
+    } else resolved = os64_dom_resolve(entry->document, page_base(entry), text.data, request.url, sizeof(request.url));
     d_string_free(target, &text);
     if (!resolved) return d_error(ctx, "SyntaxError", "The address cannot be resolved against the entry document");
     authority->busy = true;

@@ -167,6 +167,9 @@ static bool door_open_showing(DoorPage *page, bool modern, bool settings, const 
 /* How many times the usual memory a page opened now gets: a case that
  * fills the cluster's 65 contexts needs more than one page's worth. */
 static size_t door_memory_scale = 1;
+/* The fallback base a page opened now is handed (os64_dom_options_t
+ * .base_url); NULL, its address. */
+static const char *door_root_base;
 
 /* With a provider or a live table, the binding is made by the audio
  * constructor; with neither, by the plain one. */
@@ -190,6 +193,7 @@ static bool door_open_audio(DoorPage *page, bool modern, bool settings, const ch
     way_origin_of("https://b.test/", 0, &page->b);
     DoorDocument d = door_parse(html);
     os64_dom_options_t options = door_options("https://a.test/parent", modern);
+    options.base_url = door_root_base;
     os64_dom_admission_t admission = provider || live
         ? os64_dom_create_in_realm_with_origin_and_audio(page->cluster, page->realm,
             d.document, d.state, &options, &page->a, provider, live, &out)
@@ -2709,9 +2713,9 @@ static void door_keep_refusals(door_settled_fn settled)
     door_check(!os64_dom_context_keeps(blank.context, 1, &page.b) && !os64_dom_context_keeps(blank.context, 1, &opaque)
         && !os64_dom_context_keeps(blank.context, 2, &page.a) && !os64_dom_context_keeps(blank.context, 1, NULL),
         "frames door keep refusals: another origin, an opaque one, another generation and no origin do not");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
-    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE, NULL};
-    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     bool refused = !os64_dom_context_keep_prepare(blank.context, 2, blank.child.binding, &arrival, &out) &&
         out.status == OS64_JS_BAD_ARGUMENT;
     refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, page.binding, &arrival, &out) &&
@@ -2815,7 +2819,7 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "frames door keep: the second request has its head");
     door_heard_is(heard, "", "frames door keep: nothing heard before");
 
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     /* Every allocation the prepare makes, refused in turn: each refusal
      * leaves the window as it was. */
     os64_dom_keep_t *keep = NULL;
@@ -2964,7 +2968,7 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
         "performance.mark('before');assert(performance.now()===1000,String(performance.now()));"
         "assert(performance.timeOrigin===1234000,String(performance.timeOrigin));",
         "frames door keep clock: the blank's clock");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, &same};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, &same};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3065,7 +3069,7 @@ static void door_keep_image_cases(door_settled_fn settled)
         "globalThis.md=document.implementation.createHTMLDocument('');globalThis.mi=md.createElement('img');"
         "mi.src='https://a.test/j.png';md.body.appendChild(mi);",
         "frames door keep images: an image in the about:blank and one in a made document");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3182,7 +3186,7 @@ static void door_keep_classic_cases(door_settled_fn settled)
      * a Selection class first asked for now would land. */
     static JSClassID taken[1024];
     for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) (void)os64_js_class_id(&taken[i]);
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3218,7 +3222,7 @@ static void door_keep_timeout_cases(door_settled_fn settled)
         "globalThis.c=new AbortController();"
         "fetch('https://a.test/f',{signal:c.signal}).then(()=>ran.push('fetch-ok'),e=>ran.push('fetch:'+e.name));",
         "frames door keep timeout: a request with a timeout out, and a fetch with a signal");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(net.started == 2 && keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3254,7 +3258,7 @@ static void door_keep_commit_refusals(door_settled_fn settled)
     static char heard[256];
     heard[0] = 0;
     door_census(window, heard);
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     os64_dom_keep_t *outlived = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     door_check(keep && outlived, "frames door keep commit refusals: two records");
@@ -3467,7 +3471,7 @@ static void door_keep_transition_cases(door_settled_fn settled)
     DoorBlank blank = door_blank(&page, "one");
     door_check(blank.context != NULL, "frames door keep transition: an initial context");
     if (!blank.context) { door_close(&page); return; }
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
     door_run(blank.child.realm, "document.addEventListener('transitionend',()=>{});",
         "frames door keep transition: a listener");
     os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL,
@@ -3494,6 +3498,181 @@ static void door_keep_transition_cases(door_settled_fn settled)
     door_check(settled(), "frames door keep transition: teardown returns every allocation");
 }
 
+/* The born about:blank of door_blank with a fallback base of its own:
+ * `base` handed as the host hands an inheriting document its creator's
+ * base (os64_dom_options_t.base_url); NULL hands none. */
+static DoorBlank door_blank_based(DoorPage *page, const char *frame, const char *base)
+{
+    DoorBlank b = {0};
+    DoorDocument d = door_parse(door_blank_html);
+    b.document = d.document;
+    os64_dom_options_t options = door_options("about:blank", page->modern);
+    options.base_url = base;
+    options.readiness = OS64_DOM_COMPLETE;
+    os64_dom_installation_t installation = door_installation();
+    os64_js_outcome_t out;
+    b.child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options, &installation,
+        &page->a, &out);
+    door_unconsumed(&d, b.child.consumed);
+    if (b.child.state == OS64_DOM_CHILD_ACTIVE)
+        b.context = os64_dom_context_create_initial(page->cluster, page->context, b.child.binding,
+            door_find(page->document->document, frame), frame, &out).context;
+    return b;
+}
+
+/* What a document resolves against before its own `<base href>` (HTML's
+ * fallback base URL): its address, or the base the host handed it, which
+ * every reader and resolver in the binding takes while location and the
+ * document's URL still read the address; and the keep, which gives the
+ * window the arrival's fallback base with its address. */
+static const char door_base_reads[] =
+    "const a=document.createElement('a');a.href='x.html';"
+    "const img=document.createElement('img');img.src='p.png';"
+    "const link=document.createElement('link');link.href='s.css';"
+    "const base=document.createElement('base');"
+    "const input=document.createElement('input');input.src='i.png';"
+    "const form=document.createElement('form'),sent=document.createElement('form');sent.action='go';"
+    "document.body.append(form,sent);"
+    "globalThis.read={url:document.URL,href:location.href,baseURI:document.baseURI,a:a.href,"
+    "pathname:a.pathname,img:img.src,link:link.href,base:base.href,input:input.src,action:form.action,"
+    "sent:sent.action};form.remove();sent.remove();"
+    "try{read.request=new Request('r').url}catch(e){read.request=e.name}"
+    "let threw='';try{new XMLHttpRequest().open('GET','x')}catch(e){threw=e.name}read.xhr=threw;";
+/* The resolutions a framed document's navigations make, through the door: a
+ * sibling frame's and its own location's (the asker's base, which the
+ * navigation authority takes), and open's, each what it threw or "ok". */
+static const char door_base_navigations[] =
+    "function tried(f){try{f();return 'ok'}catch(e){return e.name}}"
+    "globalThis.navigated=[tried(()=>{parent.frames[0].location.href='sib'}),tried(()=>{location.href='nav'}),"
+    "tried(()=>{open('pop','zz')})].join('|');";
+
+/* A policy that allows everything and keeps the addresses it was asked. */
+typedef struct {
+    unsigned asked;
+    char urls[4][OS64_DOM_URL_MAX];
+} DoorBaseAsked;
+
+static bool door_base_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    (void)opaque; (void)source; (void)target;
+    snapshot->target_loaded = true;
+    return true;
+}
+
+static bool door_base_allow(void *opaque, const os64_dom_frame_nav_request_t *request, os64_dom_frame_nav_phase_t phase)
+{
+    DoorBaseAsked *asked = opaque;
+    if (phase == OS64_DOM_FRAME_NAV_ENQUEUE && asked->asked < 4)
+        snprintf(asked->urls[asked->asked++], OS64_DOM_URL_MAX, "%s", request->url);
+    return true;
+}
+
+static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorBaseAsked asked = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = door_base_snapshot, .allow = door_base_allow};
+
+    /* A root handed a base: its own navigations resolve against it,
+     * pushState's too, and the address it rewrites is its own. */
+    door_root_base = "https://a.test/dir/page";
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door base: a root handed a base");
+    door_root_base = NULL;
+    door_run(page.realm, "location.href='nav';", "frames door base: the root sets its own location");
+    os64_dom_navigation_t ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_URL && !strcmp(ask.url, "https://a.test/dir/nav"),
+        "frames door base: the root's own location resolves against its base");
+    door_run(page.realm,
+        "history.pushState(null,'','push');"
+        "assert(location.href==='https://a.test/dir/push'&&document.baseURI==='https://a.test/dir/page',"
+        "location.href+' '+document.baseURI);",
+        "frames door base: the root's pushState resolves against its base, which it keeps");
+    door_close(&page);
+    door_check(settled(), "frames door base: the root's teardown returns every allocation");
+
+    door_check(door_open(&page, true, true) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door base: parent and a policy");
+    DoorBlank based = door_blank_based(&page, "one", "https://a.test/dir/page#frag");
+    DoorBlank plain = door_blank_based(&page, "two", NULL);
+    door_check(based.context && plain.context, "frames door base: two born about:blanks, one handed a base");
+    door_run(based.child.realm, door_base_reads, "frames door base: the reads");
+    door_run(based.child.realm,
+        "assert(read.url==='about:blank'&&read.href==='about:blank','the address is the document\\'s');"
+        "assert(read.baseURI==='https://a.test/dir/page#frag',read.baseURI);"
+        "assert(read.a==='https://a.test/dir/x.html'&&read.pathname==='/dir/x.html',read.a);"
+        "assert(read.img==='https://a.test/dir/p.png'&&read.link==='https://a.test/dir/s.css',read.img+' '+read.link);"
+        "assert(read.base==='https://a.test/dir/page',read.base);"
+        "assert(read.input==='https://a.test/dir/i.png'&&read.sent==='https://a.test/dir/go',read.input+' '+read.sent);"
+        "assert(read.action==='about:blank','a form with no action reads the document\\'s address: '+read.action);"
+        "assert(read.request==='https://a.test/dir/r',read.request);"
+        "assert(read.xhr==='',read.xhr);",
+        "frames door base: a relative address resolves against the handed base, the address stays about:blank");
+    door_run(based.child.realm,
+        "const b=document.createElement('base');b.href='../other/';document.head.appendChild(b);"
+        "assert(document.baseURI==='https://a.test/other/',document.baseURI);"
+        "assert(b.href==='https://a.test/other/',b.href);"
+        "const a=document.createElement('a');a.href='y';assert(a.href==='https://a.test/other/y',a.href);"
+        "b.remove();assert(document.baseURI==='https://a.test/dir/page#frag','the base gone');",
+        "frames door base: its own <base href> resolves against the handed base and wins");
+    door_run(plain.child.realm, door_base_reads, "frames door base: the reads with none handed");
+    door_run(plain.child.realm,
+        "assert(read.baseURI==='about:blank'&&read.a==='x.html'&&read.img==='p.png',read.baseURI+' '+read.a);"
+        "assert(read.base==='about:blank'&&read.xhr==='SyntaxError'&&read.request==='TypeError',"
+        "read.base+' '+read.xhr+' '+read.request);",
+        "frames door base: with none handed, about:blank resolves nothing relative, as before");
+    door_run(plain.child.realm, door_base_navigations,
+        "frames door base: the navigations with none handed");
+    door_run(plain.child.realm, "assert(navigated==='SyntaxError|SyntaxError|SyntaxError',navigated);",
+        "frames door base: with none handed, a relative navigation, open and a sibling's navigation resolve nothing");
+    door_check(asked.asked == 0, "frames door base: and nothing is asked of the door");
+
+    /* The keep: the arrival's fallback base, handed or not, replaces the
+     * about:blank's; its copy is one more allocation the prepare may be
+     * refused. */
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(based.context, 1, based.child.binding, &arrival, &out);
+    os64_html_parser_t *parser = keep ? door_arrival_parser(based.document) : NULL;
+    door_check(parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door base: a kept arrival with no base handed");
+    if (parser) door_arrival_feed(parser, door_arrived_html);
+    door_run(based.child.realm, door_base_reads, "frames door base: the reads after the keep");
+    door_run(based.child.realm,
+        "assert(read.url==='https://a.test/first'&&read.baseURI==='https://a.test/first',read.baseURI);"
+        "assert(read.a==='https://a.test/x.html',read.a);",
+        "frames door base: the arrival's own address is its fallback base");
+
+    os64_dom_keep_arrival_t inheriting = {"about:blank", NULL, &page.a, OS64_DOM_NO_DATE, "https://a.test/q/", NULL};
+    keep = NULL;
+    bool swept = true;
+    for (size_t at = 1; at < 64 && !keep; at++) {
+        cut(at);
+        keep = os64_dom_context_keep_prepare(plain.context, 1, plain.child.binding, &inheriting, &out);
+        bool met = cut_end();
+        swept = swept && (keep ? !met : met && out.status == OS64_JS_ADMISSION_REFUSED);
+    }
+    door_check(swept && keep, "frames door base: the prepare under each allocation refused, then whole");
+    parser = keep ? door_arrival_parser(plain.document) : NULL;
+    door_check(parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door base: a kept arrival handed a base");
+    if (parser) door_arrival_feed(parser, door_arrived_html);
+    door_run(plain.child.realm, door_base_reads, "frames door base: the reads after the second keep");
+    door_run(plain.child.realm,
+        "assert(read.url==='about:blank'&&read.baseURI==='https://a.test/q/',read.baseURI);"
+        "assert(read.a==='https://a.test/q/x.html'&&read.xhr==='',read.a+' '+read.xhr);",
+        "frames door base: the arrival's handed base is its fallback base");
+    door_run(plain.child.realm, door_base_navigations, "frames door base: the navigations after the second keep");
+    door_run(plain.child.realm, "assert(navigated==='ok|ok|ok',navigated);",
+        "frames door base: a relative navigation, open and a sibling's navigation resolve against the handed base");
+    door_check(asked.asked == 2 && !strcmp(asked.urls[0], "https://a.test/q/sib") &&
+        !strcmp(asked.urls[1], "https://a.test/q/nav"),
+        "frames door base: the door is asked the addresses the handed base resolves");
+    door_close(&page);
+    door_check(settled(), "frames door base: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -3503,6 +3682,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_keep_refusals(settled);
     door_keep_cases(settled, cut, cut_end);
     door_keep_clock_cases(settled, cut, cut_end);
+    door_base_cases(settled, cut, cut_end);
     door_keep_image_cases(settled);
     door_decode_cases(settled);
     door_keep_timeout_cases(settled);

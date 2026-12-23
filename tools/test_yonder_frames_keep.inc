@@ -77,6 +77,28 @@ static void frames_keep_cases(void) {
         if (pass==1) check(live==before,"frames keep: the page's drop frees the arena, both documents in it, once");
     }
 
+    /* The born about:blank's fallback base is its creator's; the document
+     * the kept window shows next is at its own address, its fallback base
+     * from then on, in its binding and its member host alike. */
+    {
+        fake_answer(NULL,"https://fixture.test/dir/f.html",200,html_type,"<p id=x>framed</p>");
+        Page *a=keep_page("<iframe id=a src=dir/f.html></iframe>","window.b0=w.document.baseURI;");
+        check(keep_is(keep_read(",w.document.baseURI,window.b0,(function(){var l=w.document.createElement('a');"
+                                "l.href='rel.html';return l.href})()"),
+                      "true|e1|https://fixture.test/dir/f.html|https://fixture.test/dir/f.html|https://fixture.test/page|"
+                      "https://fixture.test/dir/rel.html"),
+              "frames keep: the about:blank's base was its creator's, the kept document's is its own address");
+        check(frames_js("var f=document.getElementById('a').contentDocument,s=f.createElement('script');"
+                        "s.src='rel.js';f.body.appendChild(s)"),
+              "frames keep: the kept document is given a script with a relative src");
+        frames_scripts_settle();
+        check(script_land("https://fixture.test/dir/rel.js","document.getElementById('x').textContent='rel'"),
+              "frames keep: its member host resolves it against the kept document's address");
+        frames_scripts_settle();
+        check(a!=NULL && os64_streq(frames_text_in(a,"x"),"rel"),"frames keep: and runs it in the kept document");
+        frames_load_drop();
+    }
+
     /* A text body and a picture's page keep the window too (Chrome 159 keeps
      * both); a sound's page and another origin's document do not. */
     {
