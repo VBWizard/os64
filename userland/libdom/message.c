@@ -146,14 +146,16 @@ struct DMessage {
     const char *kind;
 };
 
-/* A post to another window (lanes.inc, A PORT CROSSES A LINK): the ask, its verb,
- * origins and lane filled in by the door, and who carries it, a handle's
- * holder or the posting port's binding. */
+/* A post to another window or a worker (lanes.inc, A PORT CROSSES A LINK):
+ * the ask, its verb, origins and lane filled in by the door, and who
+ * carries it, a handle's holder or the posting binding. `worker`: the link
+ * is a worker's, whose asks go to the workers provider. */
 typedef struct {
     DHandle *handle;
     os64_dom_t *provider;
     os64_dom_link_t link;
     os64_dom_link_ask_t ask;
+    bool worker;
 } DFarPost;
 static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clone, const JSValue *transfer,
                     size_t count);
@@ -623,6 +625,7 @@ struct DLane {
     uint32_t lane;
     uint8_t state;
     bool tried;                 /* its PORT_CLOSE answered FULL at this settle */
+    bool worker;                /* the link is a worker's: told through the workers provider */
     /* The far port, held while the lane is live; JS_UNDEFINED for a lane
      * closed as it arrived (past OS64_DOM_LANES_MAX). */
     JSValue proxy;

@@ -34,7 +34,12 @@ typedef enum { W_WAITING, W_STARTING, W_RUNNING, W_CLOSING, W_ENDED } WState;
 
 // An item on an inbox. A NOTE is a FAILED line a worker's binding told
 // (options.failed), which its page's record takes in order with the rest.
-enum { ITEM_NOTE = YONDER_WORKER_ITEM_END + 1 };
+// A PORT is a MessagePort's message on a lane of the worker's link (its
+// pack), a PORT_CLOSE that lane's close (no pack): each side takes them
+// from its inbox in order with its messages, outside any task, so a PORT
+// never comes before the message that opened its lane (WORKERS.md § W3,
+// as built).
+enum { ITEM_NOTE = YONDER_WORKER_ITEM_END + 1, ITEM_PORT, ITEM_PORT_CLOSE };
 
 typedef struct {
     int kind;
@@ -43,6 +48,7 @@ typedef struct {
     size_t length;
     char *message, *filename;   // an ERROR's; a NOTE's line is its message
     uint32_t line, column;
+    uint32_t lane;              // a PORT's or a PORT_CLOSE's
 } Item;
 
 // A ring of items, doubling under its record's lock (an allocation that
@@ -110,6 +116,15 @@ struct Record {
     int32_t console;
     os64_dom_blob_store_t *blobs;
     char key[WORKER_KEY_MAX];   // "worker <address>"
+    // The lanes each side has given on the link (OS64_DOM_LINK_LANE),
+    // each count written by its own side's thread alone: [0] the window's
+    // (the owner's), [1] the serving thread's. Read by the window at the
+    // end, once ENDED.
+    uint32_t lanes_given[2];
+    // Whether a lane's record refused between tasks has been told on the
+    // page's record, each written by its own side's thread alone: [0] the
+    // serving thread's, [1] the window's.
+    bool refused_told[2];
     // The window's alone.
     os64_dom_t *owner;          // NULL once its document is gone
     uint64_t job;               // its script's fetch while WAITING
@@ -129,6 +144,13 @@ struct Record {
     // inbox[0]'s.
     Request *requests, **requests_tail;
     Answer *answers, **answers_tail;
+    // Its lanes' records queued: PORTs and PORT_CLOSEs, [0] to the
+    // worker, [1] to the page.
+    uint64_t port_records[2], port_closes[2];
+    // Its lanes' records the receiving runtime did not take (a closed
+    // port's, a refusal, a relay's full link, no memory): [0] the
+    // worker's, [1] the page's.
+    uint64_t port_drops[2];
     bool page_closed;           // the page hears nothing more: an append is freed
     os64_bell_t *bell;          // the serving thread's, while it serves
     os64_js_runtime_t *runtime; // published while RUNNING
@@ -221,19 +243,18 @@ static void item_release(Item *it)
     os64_memset(it, 0, sizeof(*it));
 }
 
-// Under the record's lock. 1 appended (the inbox owns the item's
-// storage now), 0 past the bound, -1 no memory for the ring; on 0 and -1
-// the caller still owns it.
-static int inbox_append(Inbox *b, const Item *it)
+// Under the record's lock: the ring doubled until `more` items fit
+// beside those it holds. False for no memory, with every item still in
+// it (the ring perhaps grown).
+static bool inbox_room(Inbox *b, size_t more)
 {
-    size_t bytes = item_bytes(it);
-    if (bytes > YONDER_WORKER_INBOX_BYTES - b->bytes - b->beside)
-        return 0;
-    if (b->count == b->cap) {
+    while (more > (size_t)(b->cap - b->count)) {
+        if (b->cap > UINT32_MAX / 2)
+            return false;
         uint32_t cap = b->cap != 0 ? b->cap * 2 : YONDER_WORKER_INBOX_SLOTS;
         Item *slots = os64_calloc(cap, sizeof(*slots));
         if (slots == NULL)
-            return -1;
+            return false;
         for (uint32_t i = 0; i < b->count; i++)
             slots[i] = b->slots[(b->head + i) % b->cap];
         os64_free(b->slots);
@@ -241,11 +262,63 @@ static int inbox_append(Inbox *b, const Item *it)
         b->cap = cap;
         b->head = 0;
     }
+    return true;
+}
+
+// Under the record's lock, with room made for it: `it` at the tail.
+static void inbox_put(Inbox *b, const Item *it)
+{
     b->slots[(b->head + b->count) % b->cap] = *it;
     b->count++;
-    b->bytes += bytes;
+    b->bytes += item_bytes(it);
     if (b->bytes + b->beside > b->peak)
         b->peak = b->bytes + b->beside;
+}
+
+// Under the record's lock. 1 appended (the inbox owns the item's
+// storage now), 0 past the bound, -1 no memory for the ring; on 0 and -1
+// the caller still owns it.
+static int inbox_append(Inbox *b, const Item *it)
+{
+    if (item_bytes(it) > YONDER_WORKER_INBOX_BYTES - b->bytes - b->beside)
+        return 0;
+    if (!inbox_room(b, 1))
+        return -1;
+    inbox_put(b, it);
+    return 1;
+}
+
+// Under the record's lock: what a link's ask carries, appended as
+// inbox_append appends one item. A POST's message or a PORT_POST's record
+// and every record that follows it (`follow`, each a PORT on its lane) go
+// on together, bounded together, or none of them does; a PORT_CLOSE is
+// one item with no pack. On 1 the inbox owns every pack.
+static int inbox_append_ask(Inbox *b, const os64_dom_link_ask_t *ask, uint64_t queued_ms)
+{
+    bool closing = ask->verb == OS64_DOM_LINK_PORT_CLOSE;
+    size_t follow = closing ? 0 : ask->follow_count;
+    size_t room = YONDER_WORKER_INBOX_BYTES - b->bytes - b->beside;
+    size_t bytes = YONDER_WORKER_ITEM_BYTES + (closing ? 0 : ask->pack_length);
+    for (size_t i = 0; i < follow && bytes <= room; i++)
+        bytes += YONDER_WORKER_ITEM_BYTES + (ask->follow[i].pack_length < room ? ask->follow[i].pack_length : room);
+    if (bytes > room)
+        return 0;
+    if (!inbox_room(b, 1 + follow))
+        return -1;
+    Item first = {.kind = ask->verb == OS64_DOM_LINK_POST ? YONDER_WORKER_ITEM_MESSAGE
+                          : closing                       ? ITEM_PORT_CLOSE
+                                                          : ITEM_PORT,
+                  .queued_ms = queued_ms, .lane = ask->lane};
+    if (!closing) {
+        first.pack = ask->pack;
+        first.length = ask->pack_length;
+    }
+    inbox_put(b, &first);
+    for (size_t i = 0; i < follow; i++) {
+        Item it = {.kind = ITEM_PORT, .queued_ms = queued_ms, .pack = ask->follow[i].pack,
+                   .length = ask->follow[i].pack_length, .lane = ask->follow[i].lane};
+        inbox_put(b, &it);
+    }
     return 1;
 }
 
@@ -585,26 +658,119 @@ void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, 
     w->env.ring(w->env.opaque);
 }
 
-os64_dom_link_answer_t yonder_workers_post(yonder_workers_t *w, os64_dom_link_t token, uint8_t *pack,
-                                           size_t length)
+// The window's end of a record for a failure it found: CLOSING, and a
+// WAITING record, which has no thread to end it, ended here.
+static void record_fail(yonder_workers_t *w, Record *r, const char *why)
 {
-    Record *r = w != NULL ? record_find(w, token) : NULL;
-    if (r == NULL)
-        return OS64_DOM_LINK_CLOSED;
-    Item it = {.kind = YONDER_WORKER_ITEM_MESSAGE, .queued_ms = yonder_now_ms(), .pack = pack, .length = length};
     os64_lock_acquire(&r->lock);
-    int appended = r->state < W_CLOSING ? inbox_append(&r->inbox[0], &it) : -2;
-    if (appended == 0)
-        (void)record_close(r, YONDER_WORKER_END_FAILED, "its inbox passed 256 MiB");
-    else if (appended > 0 && r->bell != NULL)
-        (void)os64_bell_ring(r->bell);
-    bool waiting = appended == 0 && r->thread == NULL;
+    (void)record_close(r, YONDER_WORKER_END_FAILED, why);
+    bool waiting = r->state != W_ENDED && r->thread == NULL;
     os64_lock_release(&r->lock);
-    // A WAITING record the bound ended has no thread to end it.
     if (waiting) {
         record_end_waiting(r, YONDER_WORKER_END_FAILED, NULL);
         w->env.ring(w->env.opaque);
     }
+}
+
+typedef struct {
+    Record *r;
+    int side;                   // the inbox the closes go on: back toward the pack's sender
+    bool queued;                // a close went on it
+    bool over;                  // a close met the inbox's bound
+} CloseBack;
+
+static void close_back_one(void *opaque, uint32_t lane)
+{
+    CloseBack *c = opaque;
+    Record *r = c->r;
+    Item it = {.kind = ITEM_PORT_CLOSE, .queued_ms = yonder_now_ms(), .lane = lane};
+    os64_lock_acquire(&r->lock);
+    bool open = c->side == 0 ? r->state < W_CLOSING : !r->page_closed;
+    int appended = open ? inbox_append(&r->inbox[c->side], &it) : -2;
+    if (appended > 0) {
+        r->port_closes[c->side]++;
+        c->queued = true;
+        if (c->side == 0 && r->bell != NULL)
+            (void)os64_bell_ring(r->bell);
+    }
+    c->over = c->over || appended == 0;
+    os64_lock_release(&r->lock);
+}
+
+// The rule a lane's record broke, the worker's FAILED line.
+#define WORKER_LANE_RULE "a MessagePort's record broke a lane's rule"
+// A lane's record refused between tasks and dropped: a FAILED line on the
+// page's record, the worker running on.
+#define WORKER_PORT_REFUSED "a MessagePort's message was refused between tasks and dropped"
+
+// A lane's record the receiving runtime did not take, counted for the
+// record's ports: line. `side` is the receiver: 0 the worker, 1 the page.
+static void port_dropped(Record *r, int side)
+{
+    os64_lock_acquire(&r->lock);
+    r->port_drops[side]++;
+    os64_lock_release(&r->lock);
+}
+
+// A pack from the other side that no runtime unpacked (a MESSAGE nobody
+// heard, a PORT dropped): each lane it opens closed back onto inbox
+// `side`, so the ports at the sender's end do not wait for ever, and the
+// window rung for a close toward the page. `introducer` is the sender's
+// role. NULL, or why the caller fails the worker: a lane that breaks the
+// lane's rule (the two sides are one libdom), or a close past the inbox's
+// bound, as any item past it does. A close toward a side that is closed
+// is not queued, since that side is ending; one with no memory for the
+// ring is not either, and its far port is held until the link ends.
+static const char *close_back(Record *r, int side, const uint8_t *pack, size_t length, uint8_t introducer)
+{
+    CloseBack c = {r, side, false, false};
+    bool rule = os64_dom_pack_lanes(pack, length, introducer, close_back_one, &c) == OS64_DOM_PACK_LANES_RULE;
+    if (side == 1 && c.queued)
+        r->w->env.ring(r->w->env.opaque);
+    if (rule)
+        return WORKER_LANE_RULE;
+    if (c.over)
+        return side == 0 ? "its inbox passed 256 MiB" : "its page's inbox passed 256 MiB";
+    return NULL;
+}
+
+os64_dom_link_answer_t yonder_workers_link(yonder_workers_t *w, os64_dom_link_t token, const os64_dom_link_ask_t *ask)
+{
+    Record *r = w != NULL && ask != NULL ? record_find(w, token) : NULL;
+    if (r == NULL)
+        return OS64_DOM_LINK_CLOSED;
+    if (ask->verb == OS64_DOM_LINK_LANE) {
+        // The count is the window's alone and needs no lock; the lock is
+        // for the state. A closing record's posts go nowhere, and a
+        // refused lane makes its post go nowhere too.
+        os64_lock_acquire(&r->lock);
+        bool open = r->state < W_CLOSING;
+        os64_lock_release(&r->lock);
+        if (!open || ask->new_lane == NULL || r->lanes_given[0] >= UINT32_MAX >> 1)
+            return OS64_DOM_LINK_CLOSED;
+        *ask->new_lane = (++r->lanes_given[0] << 1) | 0;
+        return OS64_DOM_LINK_OK;
+    }
+    if (ask->verb != OS64_DOM_LINK_POST && ask->verb != OS64_DOM_LINK_PORT_POST &&
+        ask->verb != OS64_DOM_LINK_PORT_CLOSE)
+        return OS64_DOM_LINK_CLOSED;
+    os64_lock_acquire(&r->lock);
+    int appended = r->state < W_CLOSING ? inbox_append_ask(&r->inbox[0], ask, yonder_now_ms()) : -2;
+    if (appended > 0) {
+        r->port_records[0] += ask->verb == OS64_DOM_LINK_PORT_POST;
+        r->port_closes[0] += ask->verb == OS64_DOM_LINK_PORT_CLOSE;
+        if (ask->verb != OS64_DOM_LINK_PORT_CLOSE)
+            r->port_records[0] += ask->follow_count;
+        if (r->bell != NULL)
+            (void)os64_bell_ring(r->bell);
+    }
+    os64_lock_release(&r->lock);
+    if (appended == 0)
+        record_fail(w, r, "its inbox passed 256 MiB");
+    // A close nothing could queue stays owed, and the window's next settle
+    // asks again; any other refusal ends the lane, the worker going.
+    if (appended == -1 && ask->verb == OS64_DOM_LINK_PORT_CLOSE)
+        return OS64_DOM_LINK_FULL;
     return appended > 0 ? OS64_DOM_LINK_OK : OS64_DOM_LINK_CLOSED;
 }
 
@@ -674,29 +840,56 @@ typedef struct {
     yonder_worker_numbers_t numbers;
 } Serving;
 
-// The worker's side of the link: its POSTs onto the page's inbox, which
-// is bounded as the worker's is.
+// The worker's side of the link: its POSTs, its lanes' records and their
+// closes onto the page's inbox, which is bounded as the worker's is, and
+// its lanes from its own count.
 static os64_dom_link_answer_t serving_link(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask)
 {
     Serving *s = opaque;
     Record *r = s->r;
-    if (worker != r->token || ask->verb != OS64_DOM_LINK_POST)
+    if (worker != r->token)
         return OS64_DOM_LINK_CLOSED;
-    Item it = {.kind = YONDER_WORKER_ITEM_MESSAGE, .queued_ms = yonder_now_ms(), .pack = ask->pack,
-               .length = ask->pack_length};
+    if (ask->verb == OS64_DOM_LINK_LANE) {
+        // This thread's count alone; a page that hears nothing more is
+        // given no lane, and the post that asked goes nowhere.
+        os64_lock_acquire(&r->lock);
+        bool open = !r->page_closed;
+        os64_lock_release(&r->lock);
+        if (!open || ask->new_lane == NULL || r->lanes_given[1] >= UINT32_MAX >> 1)
+            return OS64_DOM_LINK_CLOSED;
+        *ask->new_lane = (++r->lanes_given[1] << 1) | 1;
+        return OS64_DOM_LINK_OK;
+    }
+    if (ask->verb != OS64_DOM_LINK_POST && ask->verb != OS64_DOM_LINK_PORT_POST &&
+        ask->verb != OS64_DOM_LINK_PORT_CLOSE)
+        return OS64_DOM_LINK_CLOSED;
     os64_lock_acquire(&r->lock);
-    int appended = r->page_closed ? -2 : inbox_append(&r->inbox[1], &it);
+    int appended = r->page_closed ? -2 : inbox_append_ask(&r->inbox[1], ask, yonder_now_ms());
     if (appended == 0)
         (void)record_close(r, YONDER_WORKER_END_FAILED, "its page's inbox passed 256 MiB");
+    if (appended > 0) {
+        r->port_records[1] += ask->verb == OS64_DOM_LINK_PORT_POST;
+        r->port_closes[1] += ask->verb == OS64_DOM_LINK_PORT_CLOSE;
+        if (ask->verb != OS64_DOM_LINK_PORT_CLOSE)
+            r->port_records[1] += ask->follow_count;
+    }
     os64_lock_release(&r->lock);
     if (appended > 0)
         r->w->env.ring(r->w->env.opaque);
-    // The poster frees a pack not taken; a closed page takes it and frees
-    // it here, as a message nobody hears.
+    // The poster frees what is not taken; a closed page takes it all and
+    // frees it here, as a message nobody hears.
     if (appended == -2) {
-        os64_dom_pack_free(ask->pack);
+        if (ask->verb != OS64_DOM_LINK_PORT_CLOSE) {
+            os64_dom_pack_free(ask->pack);
+            for (size_t i = 0; i < ask->follow_count; i++)
+                os64_dom_pack_free(ask->follow[i].pack);
+        }
         return OS64_DOM_LINK_OK;
     }
+    // A close nothing could queue stays owed, asked again at the next
+    // settle.
+    if (appended == -1 && ask->verb == OS64_DOM_LINK_PORT_CLOSE)
+        return OS64_DOM_LINK_FULL;
     return appended > 0 ? OS64_DOM_LINK_OK : OS64_DOM_LINK_CLOSED;
 }
 
@@ -1255,9 +1448,52 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     return dom;
 }
 
-// One task, in order: a message from the page, a request's news, a
-// message of the worker's own queue (a port's), a due timer. False when
-// none ran.
+// The serving thread's end of a record for a failure it found: CLOSING,
+// which its loop reads before the next task.
+static void serving_fail(Record *r, const char *why)
+{
+    os64_lock_acquire(&r->lock);
+    (void)record_close(r, YONDER_WORKER_END_FAILED, why);
+    os64_lock_release(&r->lock);
+}
+
+// A record of the page's on a lane, taken outside any task: queued at the
+// port that holds the lane (which runs it as its own message), relayed to
+// the lane it is paired with, or dropped, its pack's lanes closed back. A
+// pack that breaks a lane's rule fails the worker, as does a close back
+// past the page's inbox's bound (close_back). REFUSED, which a call
+// made between tasks is not answered, is taken as a drop rather than
+// left at the head, which would leave the loop asking again for ever.
+// Every drop is counted on the record, and the first REFUSED is told on
+// it, since it is a message nobody should have lost. False when the
+// worker failed.
+static bool serving_port(Serving *s, const Item *it)
+{
+    Record *r = s->r;
+    if (it->kind == ITEM_PORT_CLOSE) {
+        (void)os64_dom_port_closed(s->dom, r->token, it->lane);
+        return true;
+    }
+    os64_dom_port_arrival_t a =
+        os64_dom_port_message(s->dom, r->token, it->lane, 0, it->pack, it->length, NULL, NULL);
+    if (a == OS64_DOM_PORT_DELIVERED || a == OS64_DOM_PORT_RELAYED)
+        return true;
+    if (a != OS64_DOM_PORT_BROKEN)
+        port_dropped(r, 0);
+    if (a == OS64_DOM_PORT_REFUSED && !r->refused_told[0]) {
+        r->refused_told[0] = true;
+        serving_tell(r, ITEM_NOTE, WORKER_PORT_REFUSED, NULL, 0, 0);
+    }
+    const char *why = a == OS64_DOM_PORT_BROKEN ? WORKER_LANE_RULE : close_back(r, 1, it->pack, it->length, 0);
+    if (why == NULL)
+        return true;
+    serving_fail(r, why);
+    return false;
+}
+
+// One task, in order: a message from the page (or a record on a lane,
+// which is no task), a request's news, a message of the worker's own
+// queue (a port's), a due timer. False when it took nothing.
 static bool serving_task(Serving *s, bool *going)
 {
     Record *r = s->r;
@@ -1270,12 +1506,26 @@ static bool serving_task(Serving *s, bool *going)
     bool open = r->state < W_CLOSING;
     bool took = open && inbox_take(&r->inbox[0], &it);
     os64_lock_release(&r->lock);
+    if (took && it.kind != YONDER_WORKER_ITEM_MESSAGE) {
+        *going = !serving_port(s, &it);
+        item_release(&it);
+        return true;
+    }
     int64_t began = os64_micros();
     if (took) {
         os64_dom_arrival_refusal_t refusal;
-        (void)os64_dom_worker_message(s->dom, r->token, it.pack, it.length, &refusal, &out);
+        os64_dom_arrival_t arrival = os64_dom_worker_message(s->dom, r->token, it.pack, it.length, &refusal, &out);
+        // A refusal asks to be asked again; the message is dropped instead,
+        // as the owner's runner drops one, so its lanes close back.
+        bool unread = refusal.unread || arrival == OS64_DOM_ARRIVAL_REFUSED;
+        const char *why = refusal.lane ? WORKER_LANE_RULE
+                          : unread     ? close_back(r, 1, it.pack, it.length, 0)
+                                       : NULL;
+        bool broke = why != NULL;
+        if (broke)
+            serving_fail(r, why);
         item_release(&it);
-        *going = !serving_judged(s, &out, began);
+        *going = !serving_judged(s, &out, began) || broke;
         return true;
     }
     if (open && relay_step(s, going))
@@ -1292,11 +1542,25 @@ static bool serving_task(Serving *s, bool *going)
     return false;
 }
 
-// When the binding's next timer or message is due: UINT64_MAX for none.
+// How long an owed close waits to be asked again.
+#define SERVING_LANES_RETRY_MS 100u
+
+// When the binding's next timer or message is due, or an owed close's
+// retry: UINT64_MAX for none.
 static uint64_t serving_due(const Serving *s)
 {
     uint64_t due = os64_dom_timer_next(s->dom), message = os64_dom_message_next(s->dom);
-    return message < due ? message : due;
+    if (message < due)
+        due = message;
+    // A close the settle could not queue for want of memory stays owed,
+    // and is asked again this long after, as the window asks again for its
+    // runtimes'.
+    if (os64_dom_lanes_owed(s->dom) != 0) {
+        uint64_t retry = yonder_now_ms() + SERVING_LANES_RETRY_MS;
+        if (retry < due)
+            due = retry;
+    }
+    return due;
 }
 
 // How long the thread may sleep before `due`.
@@ -1390,6 +1654,10 @@ static void serve(WThread *t, Record *r)
     }
     going = !serving_script(&s, runtime);
     while (!going) {
+        // The closes the worker's lanes owe, told after every task and
+        // before the thread parks.
+        if (os64_dom_lanes_owed(s.dom) != 0)
+            os64_dom_lanes_settle(s.dom);
         if (serving_task(&s, &going))
             continue;
         uint64_t due = serving_due(&s);
@@ -1768,6 +2036,16 @@ static void record_said(yonder_workers_t *w, Record *r)
                   (unsigned long)(r->numbers.inbox_peak[1] >> 10));
     if (e->fact != NULL)
         e->fact(e->opaque, r->owner, r->key, line);
+    if (e->fact != NULL && (r->lanes_given[0] | r->lanes_given[1]) != 0) {
+        os64_snprintf(line, sizeof(line),
+                      "ports: %lu lanes given, records %lu to the worker and %lu to the page, closes %lu and %lu, "
+                      "dropped %lu and %lu",
+                      (unsigned long)r->lanes_given[0] + r->lanes_given[1], (unsigned long)r->port_records[0],
+                      (unsigned long)r->port_records[1], (unsigned long)r->port_closes[0],
+                      (unsigned long)r->port_closes[1], (unsigned long)r->port_drops[0],
+                      (unsigned long)r->port_drops[1]);
+        e->fact(e->opaque, r->owner, r->key, line);
+    }
     if (r->end == YONDER_WORKER_END_FAILED && e->failed != NULL)
         e->failed(e->opaque, r->owner, r->key, r->why[0] != '\0' ? r->why : "it failed");
     if (r->broken != 0 && e->failed != NULL)
@@ -1776,10 +2054,65 @@ static void record_said(yonder_workers_t *w, Record *r)
         e->missing(e->opaque, r->owner, r->misses[i].kind, r->misses[i].name, r->misses[i].times);
 }
 
+// A record of the worker's on a lane, taken by its owner between tasks:
+// serving_port's rules, against the owner's runtime, with the closes back
+// onto the worker's inbox. A relay that found its window's link full is a
+// drop too: a relayed pack names no lane to close back, so it is counted
+// and nothing more (DEBTS.md).
+static void owner_port(yonder_workers_t *w, Record *r, const Item *it)
+{
+    if (it->kind == ITEM_PORT_CLOSE) {
+        (void)os64_dom_port_closed(r->owner, r->token, it->lane);
+        return;
+    }
+    os64_dom_port_arrival_t a =
+        os64_dom_port_message(r->owner, r->token, it->lane, 1, it->pack, it->length, NULL, NULL);
+    if (a == OS64_DOM_PORT_DELIVERED || a == OS64_DOM_PORT_RELAYED)
+        return;
+    if (a != OS64_DOM_PORT_BROKEN)
+        port_dropped(r, 1);
+    if (a == OS64_DOM_PORT_REFUSED && !r->refused_told[1] && w->env.failed != NULL) {
+        r->refused_told[1] = true;
+        w->env.failed(w->env.opaque, r->owner, r->key, WORKER_PORT_REFUSED);
+    }
+    const char *why = a == OS64_DOM_PORT_BROKEN ? WORKER_LANE_RULE : close_back(r, 0, it->pack, it->length, 1);
+    if (why != NULL)
+        record_fail(w, r, why);
+}
+
+// A MESSAGE item the owner took and ran: a pack that broke a lane's rule
+// fails the worker; one never unpacked has its lanes closed back onto the
+// worker's inbox.
+void yonder_workers_ran(yonder_workers_t *w, const yonder_worker_item_t *item)
+{
+    Record *r = w != NULL && item->kind == YONDER_WORKER_ITEM_MESSAGE && (item->unread || item->lane_broken)
+                    ? record_find(w, item->token)
+                    : NULL;
+    const char *why = r == NULL         ? NULL
+                      : item->lane_broken ? WORKER_LANE_RULE
+                                          : close_back(r, 0, item->pack, item->length, 1);
+    if (why != NULL)
+        record_fail(w, r, why);
+}
+
+// The most records a take hands on (NOTEs, lanes' records) before it
+// answers false and lets the page's loop turn.
+#define TAKE_HANDED_MAX 32u
+
 bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item)
 {
     os64_memset(item, 0, sizeof(*item));
+    // Once something that is no task has been handed on (a NOTE, a lane's
+    // record), the take stops before the next task item: the caller judged
+    // only the first item's time against the document's timers and
+    // messages, and the next must be judged by its own. It also stops
+    // after TAKE_HANDED_MAX of them, so a burst over a port holds the
+    // page's loop no longer than that: the next pass comes straight back,
+    // as yonder_workers_next still answers the head's time.
+    unsigned handed = 0;
     for (;;) {
+        if (handed >= TAKE_HANDED_MAX)
+            return false;
         Record *r = NULL;
         uint64_t first = UINT64_MAX;
         for (Record *at = w != NULL ? w->records : NULL; at != NULL && owner != NULL; at = at->next) {
@@ -1795,13 +2128,23 @@ bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_wo
             return false;
         Item it;
         os64_lock_acquire(&r->lock);
-        bool took = inbox_take(&r->inbox[1], &it);
-        bool ended = !took && r->state == W_ENDED;
+        Inbox *b = &r->inbox[1];
+        int head = b->count != 0 ? b->slots[b->head].kind : -1;
+        bool task = head != ITEM_NOTE && head != ITEM_PORT && head != ITEM_PORT_CLOSE;
+        bool took = !(handed != 0 && task) && inbox_take(b, &it);
+        bool ended = handed == 0 && !took && r->state == W_ENDED;
         os64_lock_release(&r->lock);
         if (took && it.kind == ITEM_NOTE) {
             if (w->env.failed != NULL)
                 w->env.failed(w->env.opaque, r->owner, r->key, it.message);
             item_release(&it);
+            handed++;
+            continue;
+        }
+        if (took && (it.kind == ITEM_PORT || it.kind == ITEM_PORT_CLOSE)) {
+            owner_port(w, r, &it);
+            item_release(&it);
+            handed++;
             continue;
         }
         if (took) {
@@ -1810,6 +2153,7 @@ bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_wo
             item->pack = it.pack;
             item->length = it.length;
             item->report = (os64_dom_worker_report_t){it.message, it.filename, it.line, it.column};
+            item->unread = it.kind == YONDER_WORKER_ITEM_MESSAGE;
             if (it.kind == YONDER_WORKER_ITEM_ERROR)
                 item->key = copy_text(r->key);
             return true;

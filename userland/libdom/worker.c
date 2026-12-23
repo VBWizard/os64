@@ -230,35 +230,22 @@ bool os64_dom_worker_closed(const os64_dom_t *dom)
 /* ── A message to the other side ────────────────────────────────────── */
 
 /* postMessage(message, transfer) and postMessage(message, {transfer}),
- * from a Worker object or a worker's global: written, packed (a port
- * cannot cross yet: the pack refuses one with DataCloneError) and handed
- * to the host as `link`'s POST; the transfer list is detached only once
- * the host has taken the pack, so a refusal leaves it as it was. A link
- * that is gone (no worker started, terminated, ended) takes nothing and
- * nothing is thrown, as a post to a terminated worker throws nothing. */
+ * from a Worker object or a worker's global: written, then posted as
+ * `link`'s POST by d_worker_post, each port in the transfer list crossing
+ * on a lane of the link (lanes.inc, A PORT CROSSES A LINK); the transfer
+ * list is detached only once the host has taken the pack, so a refusal
+ * leaves it as it was. A link that is gone (no worker started,
+ * terminated, ended) takes nothing and nothing is thrown, as a post to a
+ * terminated worker throws nothing (the kit's workers/capture15). */
 static JSValue post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, int argc, JSValueConst *argv)
 {
     if (argc < 1) return JS_ThrowTypeError(ctx, "postMessage needs a message");
     JSValue *transfer = NULL;
-    size_t count = 0, length = 0;
+    size_t count = 0;
     int result = d_post_transfer(dom, ctx, argc, argv, &transfer, &count) < 0 ? -1 : 1;
     DClone *clone = result > 0 ? d_clone_write(dom, ctx, argv[0], transfer, count) : NULL;
     if (result > 0 && clone == NULL) result = -1;
-    uint8_t *pack = result > 0 ? d_clone_pack(ctx, clone, NULL, &length) : NULL;
-    if (result > 0 && pack == NULL) result = -1;
-    if (result > 0 && link != OS64_DOM_NO_LINK && dom->workers.link != NULL && d_provider_enter(dom)) {
-        os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_POST, .pack = pack, .pack_length = length};
-        os64_dom_link_answer_t answer = dom->workers.link(dom->workers.opaque, link, &ask);
-        d_provider_leave(dom);
-        if (answer == OS64_DOM_LINK_OK) {
-            pack = NULL;
-            d_clone_detach(ctx, clone, transfer, count);
-        } else if (answer == OS64_DOM_LINK_FULL) {
-            d_error(ctx, "QuotaExceededError", "The worker's messages are not being taken");
-            result = -1;
-        }
-    }
-    d_clone_pack_free(pack);
+    if (result > 0 && link != OS64_DOM_NO_LINK) result = d_worker_post(dom, ctx, link, clone, transfer, count);
     d_clone_free(dom->engine, clone);
     d_sequence_free(ctx, transfer, count);
     return result < 0 ? JS_EXCEPTION : JS_UNDEFINED;
@@ -460,12 +447,17 @@ static JSValue worker_unlist(os64_dom_t *dom, DWorkerObject *o)
 /* A document that departs ends its workers, as HTML's do once their owner
  * is no longer fully active: the host told (owner_gone, which calls
  * nothing of ours, so it needs no loan) before the object is let go, and
- * never asked of this binding for them again. */
+ * never asked of this binding for them again. The lanes of each worker's
+ * link end here, as terminate() ends them, those whose far port is
+ * another document's of the runtime too (a port of the top document's
+ * posted through a frame's Worker), which that document's own departure
+ * would not reach. */
 void d_workers_drain(os64_dom_t *dom)
 {
     while (dom->workers_live != NULL) {
         DWorkerObject *o = dom->workers_live;
         if (dom->workers.owner_gone != NULL) dom->workers.owner_gone(dom->workers.opaque, o->link);
+        d_lanes_link_end(dom, o->link);
         JS_FreeValueRT(dom->engine, worker_unlist(dom, o));
     }
 }
@@ -625,13 +617,16 @@ static JSValue worker_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (magic == K_POST) return post(dom, ctx, o->terminated ? OS64_DOM_NO_LINK : o->link, argc, argv);
     /* terminate(): the object hears nothing more, a start's failure
      * included; a started worker's host is told once, and the object stays
-     * held until the end comes back. */
+     * held until the end comes back. The ports paired across the link post
+     * nowhere from now on: its lanes end here without a word, since the
+     * worker is going and nothing there waits for their closes. */
     if (!o->terminated) {
         o->terminated = true;
         if (o->link != OS64_DOM_NO_LINK && dom->workers.terminate != NULL && d_provider_enter(dom)) {
             dom->workers.terminate(dom->workers.opaque, o->link);
             d_provider_leave(dom);
         }
+        if (o->link != OS64_DOM_NO_LINK) d_lanes_link_end(dom, o->link);
     }
     return JS_UNDEFINED;
 }
@@ -701,7 +696,10 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
             return OS64_DOM_ARRIVAL_UNHEARD;
         plain = &o->target;
     }
-    DArrival a = {.pack = pack, .pack_length = pack_length, .origin = "", .refusal = refusal};
+    /* Its ports open lanes of the worker's link, whose low bit is the
+     * sender's role: 0 the owner, 1 the worker. */
+    DLaneSource lanes = {.link = worker, .introducer = d_is_worker(dom) ? 0 : 1, .worker = true};
+    DArrival a = {.pack = pack, .pack_length = pack_length, .origin = "", .lanes = &lanes, .refusal = refusal};
     os64_js_status_t status = d_host_dispatch(dom, NULL, plain, "message", arrival_make, &a, NULL, outcome);
     refusal->unread = !a.unpacked;
     if (status != OS64_JS_OK) return OS64_DOM_ARRIVAL_FAILED;
@@ -758,6 +756,9 @@ os64_js_status_t os64_dom_worker_ended(os64_dom_t *dom, os64_dom_link_t worker, 
     bool live;
     os64_js_status_t status = owner_door(dom, outcome, &live);
     if (status != OS64_JS_OK) return status;
+    /* The link carries nothing more: the ports paired across it post
+     * nowhere. */
+    d_lanes_link_end(dom, worker);
     DWorkerObject *o = worker_find(dom, worker);
     if (o == NULL) return OS64_JS_OK;
     /* Off the list first, so a listener's post goes nowhere; the hold kept

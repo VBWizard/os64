@@ -1392,9 +1392,20 @@ static void wo_port_cases(void)
     check(os64_dom_port_message(wo.windows[1].dom, wo_token(0), 4444, 0, thrown, sizeof(thrown) - 1, NULL, &out) ==
           OS64_DOM_PORT_NO_LANE && !os64_dom_port_closed(wo.windows[1].dom, wo_token(0), 4444),
           "window ports: no such lane");
-    /* close() at one end reaches the other. */
+    /* close() at one end reaches the other. A settle the link answers FULL
+     * leaves the close owed and the lane open, and the next settle tells it. */
     port_posts = wo.port_posts;
+    unsigned closes_before = wo.port_closes;
+    wo.close_full = true;
     wo_run(1, "d.port1.close();", "window ports: close");
+    size_t owed = os64_dom_lanes_owed(wo.windows[1].dom);
+    os64_dom_lanes_settle(wo.windows[1].dom);
+    check(owed >= 1 && os64_dom_lanes_owed(wo.windows[1].dom) == owed && wo.port_closes == closes_before,
+          "window ports: a close the link answers FULL stays owed");
+    wo.close_full = false;
+    os64_dom_lanes_settle(wo.windows[1].dom);
+    check(os64_dom_lanes_owed(wo.windows[1].dom) == 0 && wo.port_closes == closes_before + owed,
+          "window ports: the next settle tells it");
     wo_pump();
     wo_run(0, "q.postMessage('after close');", "window ports: a post to a closed end");
     check(wo.port_posts == port_posts, "window ports: the lane ended at both ends");

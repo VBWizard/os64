@@ -2581,7 +2581,7 @@ bool yonder_frame_window_message(yonder_frame_t *f, os64_dom_link_t link, const 
     return frame_task_begin(f, out) && yonder_scripts_window_message(f->own, link, message, arrival, refusal, out);
 }
 
-bool yonder_frame_worker_item(yonder_frame_t *f, const yonder_worker_item_t *item, os64_js_outcome_t *out)
+bool yonder_frame_worker_item(yonder_frame_t *f, yonder_worker_item_t *item, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_worker_item(f->own, item, out);
 }
@@ -4256,7 +4256,7 @@ bool yonder_scripts_window_message(yonder_scripts_t *s, os64_dom_link_t link,
     return true;
 }
 
-bool yonder_scripts_worker_item(yonder_scripts_t *s, const yonder_worker_item_t *item, os64_js_outcome_t *out)
+bool yonder_scripts_worker_item(yonder_scripts_t *s, yonder_worker_item_t *item, os64_js_outcome_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
     if (s == NULL || s->dead || s->dom == NULL)
@@ -4268,6 +4268,11 @@ bool yonder_scripts_worker_item(yonder_scripts_t *s, const yonder_worker_item_t 
         os64_dom_arrival_refusal_t refusal;
         os64_dom_arrival_t arrival =
             os64_dom_worker_message(s->dom, item->token, item->pack, item->length, &refusal, out);
+        // A refusal asks to be asked again; the item is dropped instead
+        // (the loop runs it between tasks, where none comes), so its lanes
+        // are the caller's to close as an unread pack's.
+        item->unread = refusal.unread || arrival == OS64_DOM_ARRIVAL_REFUSED;
+        item->lane_broken = refusal.lane;
         // Only these entered the engine.
         if (arrival != OS64_DOM_ARRIVAL_MESSAGE && arrival != OS64_DOM_ARRIVAL_ERROR &&
             arrival != OS64_DOM_ARRIVAL_FAILED)

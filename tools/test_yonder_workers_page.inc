@@ -281,6 +281,36 @@ static void workers_import_case(void) {
     workers_page_drop();
 }
 
+/* A MessagePort to a worker and one back, through yonder's own loop
+ * (WORKERS.md § W3, as built): the message waiting behind the page's port
+ * goes with it and is answered on the worker's end; a port the worker
+ * made is answered by the page; terminate() with both live, then a post
+ * on the page's port, throws nothing; and the worker's record line counts
+ * its lanes and records. */
+static void workers_port_case(void) {
+    workers_page("<p id=out>before</p><p id=back>none</p><p id=after>none</p><script>var w=new Worker('port.js');"
+        "var c=new MessageChannel();"
+        "c.port1.onmessage=function(e){document.getElementById('out').textContent=e.data};"
+        "c.port1.postMessage('waiting');"
+        "w.postMessage('take',[c.port2]);"
+        "w.onmessage=function(e){var p=e.ports[0];"
+        "p.onmessage=function(m){document.getElementById('back').textContent=m.data;w.terminate();"
+        "try{c.port1.postMessage('late');document.getElementById('after').textContent='quiet'}"
+        "catch(x){document.getElementById('after').textContent='threw '+x.name}};"
+        "p.postMessage('to worker')}</script>");
+    check(script_land("/port.js","onmessage=function(e){var p=e.ports[0];"
+        "p.onmessage=function(m){p.postMessage('heard '+m.data);var c=new MessageChannel();"
+        "c.port1.onmessage=function(x){c.port1.postMessage('worker got '+x.data)};postMessage('mine',[c.port2])}}"),
+        "workers port: the worker's script is landed");
+    check(workers_settle(),"workers port: the ports come to rest");
+    check(probe_text_is("out","heard waiting"),"workers port: the waiting message reached the worker's end, which answered");
+    check(probe_text_is("back","worker got to worker"),"workers port: the page answered the worker's port, and heard back");
+    check(probe_text_is("after","quiet"),"workers port: a post on a port paired with a terminated worker throws nothing");
+    check(javascript_record_has("ports: 2 lanes given, records 2 to the worker and 2 to the page, closes 0 and 0, dropped 0 and 0"),
+        "workers port: the worker's record line counts its lanes and records");
+    workers_page_drop();
+}
+
 static void worker_page_cases(void) {
     workers_close_case();
     workers_echo_case();
@@ -294,4 +324,5 @@ static void worker_page_cases(void) {
     workers_fetch_case();
     workers_sync_case();
     workers_import_case();
+    workers_port_case();
 }

@@ -3323,11 +3323,13 @@ typedef struct {
  * leaves the transfer list as it was. */
 uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length);
 void d_clone_pack_free(uint8_t *bytes);
-/* Where a pack came from, for the ports it carries: the link, and the low
- * bit of every lane the sender gives (dom/windows.h). */
+/* Where a pack came from, for the ports it carries: the link, the low bit
+ * of every lane the sender gives (dom/windows.h), and whether the link is a
+ * worker's (its lanes told through the workers provider). */
 typedef struct {
     os64_dom_link_t link;
     uint8_t introducer;
+    bool worker;
 } DLaneSource;
 /* Bytes a pack, as a record of `dom`'s engine that d_clone_read takes; or
  * NULL with `refusal` naming the rule the bytes broke and no exception
@@ -3396,6 +3398,16 @@ void d_lanes_free(DLanes *lanes);
 /* A lane an unpack opened, ended without a word: its pack made no record,
  * and the host closes every lane such a pack names. */
 void d_lane_forget(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane);
+/* Every lane of `link` in `dom`'s runtime ended without a word: the link
+ * delivers nothing more (os64_dom_link_ended), or its worker is going. */
+void d_lanes_link_end(os64_dom_t *dom, os64_dom_link_t link);
+/* A message to the worker at the other end of `link` (worker.c's post,
+ * from a Worker object or a worker's global): each port in the transfer
+ * list given a lane of that link, as a post to another window's are. 1
+ * when posted, 0 for a post that answers nothing (the link is gone), -1
+ * with the exception pending. */
+int d_worker_post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, DClone *clone, const JSValue *transfer,
+                  size_t count);
 /* A new frozen array of `count` values, each duplicated (event.c): what
  * WebIDL's FrozenArray is. */
 JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count);

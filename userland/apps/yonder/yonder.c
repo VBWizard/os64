@@ -25942,6 +25942,9 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
         *what = "worker message";
         if (workers_fire(owner, host, NULL, out))
             return true;
+        // A take that ran no task may have queued its lanes' records at
+        // the document's ports.
+        message = yonder_scripts_message_next(host);
     }
     if (queued_message_first(message, timer, now)) {
         *what = "message";
@@ -25993,6 +25996,7 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
         *what = "worker message";
         if (workers_fire(owner, NULL, f, out))
             return true;
+        message = yonder_frame_message_next(f);
     }
     if (queued_message_first(message, timer, now)) {
         *what = "message";
@@ -36365,9 +36369,7 @@ static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const cha
 static os64_dom_link_answer_t workers_link(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask)
 {
     (void)opaque;
-    if (ask->verb != OS64_DOM_LINK_POST)
-        return OS64_DOM_LINK_CLOSED;
-    return yonder_workers_post(s_workers, worker, ask->pack, ask->pack_length);
+    return yonder_workers_link(s_workers, worker, ask);
 }
 
 static void workers_terminate(void *opaque, os64_dom_link_t worker)
@@ -36419,7 +36421,10 @@ static uint64_t frame_workers_at(const yonder_frame_t *f)
 // `host`): true when a task ran. It is taken only when that document can
 // run it: a taken END frees its record, and an END nobody ran would leave
 // the Worker object held until the document drains, its failure's `error`
-// unheard.
+// unheard. The records of the worker's lanes ahead of it are handed to the
+// document's runtime by the take, which is why the take waits for the
+// same: a lane's message is queued at its port only in a document that
+// can run it.
 static bool workers_fire(const os64_dom_t *owner, yonder_scripts_t *host, yonder_frame_t *frame,
                          os64_js_outcome_t *out)
 {
@@ -36430,6 +36435,7 @@ static bool workers_fire(const os64_dom_t *owner, yonder_scripts_t *host, yonder
         return false;
     bool ran = frame != NULL ? yonder_frame_worker_item(frame, &item, out)
                              : yonder_scripts_worker_item(host, &item, out);
+    yonder_workers_ran(s_workers, &item);
     yonder_workers_item_free(&item);
     return ran;
 }
@@ -36441,11 +36447,14 @@ static uint64_t s_spawn_failed_seen;  // and its spawn_failed
 // threads handed over (the JARs among them applied to the jar, the PORTs
 // to their lanes), the PORT_CLOSEs the runtimes owe, the mirrors, the
 // start's NAVIGATE once its hold ends, and the messages no document will
-// take.
+// take. A window with no links still settles: its runtimes' lanes on its
+// workers' links owe their closes too.
 static void windows_turn(void)
 {
-    if (s_links == NULL)
+    if (s_links == NULL) {
+        windows_lanes_settle();
         return;
+    }
     windows_document();
     uint64_t now = yonder_now_us();
     links_turn(s_links, now);
@@ -36480,7 +36489,7 @@ static uint64_t windows_due(void)
 {
     uint64_t us = links_wake_us(s_links);
     uint64_t due = us == UINT64_MAX ? YONDER_NEVER : (us + 999) / 1000;
-    if (s_links != NULL && windows_lanes_owed() != 0 && s_lanes_retry_ms < due)
+    if (windows_lanes_owed() != 0 && s_lanes_retry_ms < due)
         due = s_lanes_retry_ms;
     return due;
 }

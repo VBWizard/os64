@@ -100,7 +100,7 @@ size_t yonder_script_stack_limit(size_t stack) { return stack - (256u << 10); }
 
 // ── libjs and libdom, stood in for ──────────────────────────────────────
 
-typedef enum { RUN_QUIET, RUN_ECHO, RUN_THROW, RUN_CLOSE, RUN_BUDGET, RUN_SPIN, RUN_FETCH } RunMode;
+typedef enum { RUN_QUIET, RUN_ECHO, RUN_THROW, RUN_CLOSE, RUN_BUDGET, RUN_SPIN, RUN_FETCH, RUN_PORT } RunMode;
 
 // A "fetch" worker's requests: their binding tokens, 1 to FETCHES.
 #define FETCHES 3u
@@ -120,6 +120,8 @@ struct os64_dom {
     bool closed;
     uint64_t ids[FETCHES + 1];      // a "fetch" worker's: each request's id from start, by token
     uint32_t waiting;               // the tokens whose answers are owed, a bit each
+    uint32_t own;                   // a "port" worker's lane, given by its link
+    uint32_t owed;                  // a lane whose close it owes, 0 for none
 };
 
 static int s_runtimes, s_doms, s_stores, s_spinning;
@@ -286,6 +288,8 @@ os64_js_status_t os64_js_run(os64_js_runtime_t *runtime, const void *source, siz
         fetch_sync(dom);
     else if (strcmp(word, "import") == 0)
         fetch_import(dom);
+    else if (strcmp(word, "port") == 0)
+        dom->mode = RUN_PORT;
     else if (strcmp(word, "spin") == 0) {
         __atomic_add_fetch(&s_spinning, 1, __ATOMIC_ACQ_REL);
         while (!__atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE))
@@ -412,13 +416,82 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
     return true;
 }
 
+static uint8_t *pack_of(uint32_t n)
+{
+    uint8_t *p = malloc(4);
+    memcpy(p, &n, 4);
+    return p;
+}
+
+// A "port" worker's side of its link: libdom's asks, as its binding makes
+// them.
+static uint32_t port_lane(os64_dom_t *dom)
+{
+    uint32_t lane = 0;
+    os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_LANE, .new_lane = &lane};
+    return dom->provider.link(dom->provider.opaque, dom->token, &ask) == OS64_DOM_LINK_OK ? lane : 0;
+}
+
+static void port_post(os64_dom_t *dom, os64_dom_link_verb_t verb, uint32_t lane, uint32_t n,
+                      const os64_dom_port_record_t *follow, size_t follow_count)
+{
+    os64_dom_link_ask_t ask = {.verb = verb, .lane = lane, .pack = pack_of(n), .pack_length = 4,
+                               .follow = follow, .follow_count = follow_count};
+    if (dom->provider.link(dom->provider.opaque, dom->token, &ask) != OS64_DOM_LINK_OK) {
+        free(ask.pack);
+        for (size_t i = 0; i < follow_count; i++)
+            free(follow[i].pack);
+    }
+}
+
+// A "port" worker's message, by its number: one naming a lane (1000 + the
+// lane, PORT_PACKS) opens it and answers with a lane of its own, a record
+// following on it; 1500 and above are heard by nobody, so their lanes go
+// back unread; 55 sends a lane the page will not read, 77 a record on a
+// lane whose pack the page drops, 88 closes its own port, whose close it
+// then owes, 99 sends a record on its lane and then a plain message 3, 44
+// sends PORT_BURST records on its lane and then a message 4, 33 sends a
+// record the page refuses (records 1800 to 1899 are refused on either
+// side), and 66 is a pack that broke a lane's rule.
+#define PORT_BURST 40u
+static void port_message(os64_dom_t *dom, uint32_t n, os64_dom_arrival_refusal_t *refusal)
+{
+    refusal->unread = n >= 1500 && n < 2000;
+    refusal->lane = n == 66;
+    if (n >= 1000 && n < 1500) {
+        dom->own = port_lane(dom);
+        os64_dom_port_record_t follow[1] = {{dom->own, pack_of(21), 4}};
+        port_post(dom, OS64_DOM_LINK_POST, 0, 1000 + dom->own, follow, 1);
+    } else if (n == 55) {
+        port_post(dom, OS64_DOM_LINK_POST, 0, 1005, NULL, 0);
+    } else if (n == 77) {
+        port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1607, NULL, 0);
+    } else if (n == 88) {
+        dom->owed = dom->own;
+    } else if (n == 99) {
+        port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1699, NULL, 0);
+        port_post(dom, OS64_DOM_LINK_POST, 0, 3, NULL, 0);
+    } else if (n == 44) {
+        for (uint32_t i = 0; i < PORT_BURST; i++)
+            port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 500 + i, NULL, 0);
+        port_post(dom, OS64_DOM_LINK_POST, 0, 4, NULL, 0);
+    } else if (n == 33) {
+        port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1801, NULL, 0);
+    }
+}
+
 os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t worker, const uint8_t *pack,
                                            size_t pack_length, os64_dom_arrival_refusal_t *refusal,
                                            os64_js_outcome_t *outcome)
 {
-    (void)refusal;
+    memset(refusal, 0, sizeof(*refusal));
     memset(outcome, 0, sizeof(*outcome));
     check(worker == dom->token, "a message reaches the worker it was posted to");
+    if (dom->mode == RUN_PORT && pack_length == 4) {
+        uint32_t n;
+        memcpy(&n, pack, 4);
+        port_message(dom, n, refusal);
+    }
     // A "fetch" worker sent 100 + n cancels its request n.
     uint32_t n = 0;
     if (dom->mode == RUN_FETCH && pack_length == 4 && (memcpy(&n, pack, 4), n > 100 && n - 100 <= FETCHES)) {
@@ -486,6 +559,115 @@ void os64_dom_blob_store_free(os64_dom_blob_store_t *store)
 
 static os64_dom_t *const kOwner = (os64_dom_t *)&s_checks;
 static os64_dom_t *const kOther = (os64_dom_t *)&s_failed;
+
+// ── The lanes' calls, stood in for ──────────────────────────────────────
+//
+// A pack naming a lane is the number 1000 + the lane (below 2000); a lane
+// whose low bit is not its sender's role breaks the lane's rule. What each
+// side's runtime is handed is written down, one "lane:number;" or
+// "C:lane;" each: the owner's on the window's thread, the worker's on its
+// own under a lock, both read by the window.
+static char s_owner_heard[512];
+static char s_worker_heard[512];
+static pthread_mutex_t s_worker_heard_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void heard_vadd(char *heard, size_t cap, const char *fmt, va_list ap)
+{
+    size_t at = strlen(heard);
+    vsnprintf(heard + at, cap - at, fmt, ap);
+}
+
+static void owner_heard_add(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    heard_vadd(s_owner_heard, sizeof(s_owner_heard), fmt, ap);
+    va_end(ap);
+}
+
+static void worker_heard_add(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    pthread_mutex_lock(&s_worker_heard_lock);
+    heard_vadd(s_worker_heard, sizeof(s_worker_heard), fmt, ap);
+    pthread_mutex_unlock(&s_worker_heard_lock);
+    va_end(ap);
+}
+
+static bool worker_heard(const char *want)
+{
+    pthread_mutex_lock(&s_worker_heard_lock);
+    bool found = strstr(s_worker_heard, want) != NULL;
+    pthread_mutex_unlock(&s_worker_heard_lock);
+    return found;
+}
+
+os64_dom_pack_lanes_t os64_dom_pack_lanes(const uint8_t *pack, size_t pack_length, uint8_t introducer,
+                                          void (*each)(void *opaque, uint32_t lane), void *opaque)
+{
+    uint32_t n = 0;
+    if (pack_length != 4)
+        return OS64_DOM_PACK_LANES_BROKEN;
+    memcpy(&n, pack, 4);
+    if (n < 1000 || n >= 2000)
+        return OS64_DOM_PACK_LANES_OK;
+    if (((n - 1000) & 1u) != introducer)
+        return OS64_DOM_PACK_LANES_RULE;
+    each(opaque, n - 1000);
+    return OS64_DOM_PACK_LANES_OK;
+}
+
+// A record on a lane. The owner's drops a pack from 1600 up (its lanes
+// go back) and breaks on 2001; the worker's breaks on 2001 and answers
+// any other below 1000 with that number + 100 on the same lane.
+os64_dom_port_arrival_t os64_dom_port_message(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane,
+                                              uint8_t introducer, const uint8_t *pack, size_t pack_length,
+                                              bool *full, os64_js_outcome_t *outcome)
+{
+    (void)link;
+    (void)full;
+    (void)outcome;
+    uint32_t n = 0;
+    if (pack_length == 4)
+        memcpy(&n, pack, 4);
+    if (dom == kOwner) {
+        check(introducer == 1, "the owner reads a worker's records as the worker's role");
+        owner_heard_add("%u:%u;", lane, n);
+        return n == 2001                ? OS64_DOM_PORT_BROKEN
+               : n >= 1800 && n < 1900  ? OS64_DOM_PORT_REFUSED
+               : n >= 1600 && n < 2000  ? OS64_DOM_PORT_DROPPED
+                                        : OS64_DOM_PORT_DELIVERED;
+    }
+    check(introducer == 0, "a worker reads its owner's records as the owner's role");
+    worker_heard_add("%u:%u;", lane, n);
+    if (n == 2001)
+        return OS64_DOM_PORT_BROKEN;
+    if (n >= 1800 && n < 1900)
+        return OS64_DOM_PORT_REFUSED;
+    if (n < 1000)
+        port_post(dom, OS64_DOM_LINK_PORT_POST, lane, n + 100, NULL, 0);
+    return OS64_DOM_PORT_DELIVERED;
+}
+
+bool os64_dom_port_closed(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane)
+{
+    (void)link;
+    if (dom == kOwner)
+        owner_heard_add("C:%u;", lane);
+    else
+        worker_heard_add("C:%u;", lane);
+    return true;
+}
+
+size_t os64_dom_lanes_owed(const os64_dom_t *dom) { return dom->owed != 0; }
+
+void os64_dom_lanes_settle(os64_dom_t *dom)
+{
+    os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_PORT_CLOSE, .lane = dom->owed};
+    if (dom->owed != 0 && dom->provider.link(dom->provider.opaque, dom->token, &ask) != OS64_DOM_LINK_FULL)
+        dom->owed = 0;
+}
 
 static int s_rings;                     // any thread
 static uint64_t s_jobs, s_cancels;      // the window's thread, all below
@@ -606,6 +788,29 @@ static void give_script(yonder_workers_t *w, os64_dom_link_t token, const char *
     yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js");
 }
 
+// The owner's link, as libdom's provider asks it: a POST (with the
+// records that follow it), a PORT_POST, a PORT_CLOSE, a lane.
+static os64_dom_link_answer_t post_with(yonder_workers_t *w, os64_dom_link_t t, os64_dom_link_verb_t verb,
+                                        uint32_t lane, uint8_t *pack, size_t length,
+                                        const os64_dom_port_record_t *follow, size_t follow_count)
+{
+    os64_dom_link_ask_t ask = {.verb = verb, .lane = lane, .pack = pack, .pack_length = length,
+                               .follow = follow, .follow_count = follow_count};
+    return yonder_workers_link(w, t, &ask);
+}
+
+static os64_dom_link_answer_t post(yonder_workers_t *w, os64_dom_link_t t, uint8_t *pack, size_t length)
+{
+    return post_with(w, t, OS64_DOM_LINK_POST, 0, pack, length, NULL, 0);
+}
+
+static uint32_t owner_lane(yonder_workers_t *w, os64_dom_link_t t)
+{
+    uint32_t lane = 0;
+    os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_LANE, .new_lane = &lane};
+    return yonder_workers_link(w, t, &ask) == OS64_DOM_LINK_OK ? lane : 0;
+}
+
 // The window's loop, until `owner` has an item or the deadline passes: the
 // turn, then a take.
 static bool next_item(yonder_workers_t *w, os64_dom_t *owner, yonder_worker_item_t *item)
@@ -646,11 +851,13 @@ static bool expect_end(yonder_workers_t *w, os64_dom_link_t token, bool failed, 
 
 static bool said(const char *text) { return strstr(s_said, text) != NULL; }
 
-static uint8_t *pack_of(uint32_t n)
+// How many times `text` occurs in `in`.
+static unsigned heard_count(const char *in, const char *text)
 {
-    uint8_t *p = malloc(4);
-    memcpy(p, &n, 4);
-    return p;
+    unsigned n = 0;
+    for (const char *at = strstr(in, text); at != NULL; at = strstr(at + 1, text))
+        n++;
+    return n;
 }
 
 // The window's loop, until `n` requests have been handed it.
@@ -732,7 +939,7 @@ static void case_echo(yonder_workers_t *w)
     while (heard < N && now_us() < deadline) {
         if (posted < N) {
             uint8_t *p = pack_of(posted);
-            if (yonder_workers_post(w, t, p, 4) == OS64_DOM_LINK_OK)
+            if (post(w, t, p, 4) == OS64_DOM_LINK_OK)
                 posted++;
             else
                 free(p);
@@ -763,7 +970,7 @@ static void case_echo(yonder_workers_t *w)
     check(__atomic_load_n(&s_runtime_stack, __ATOMIC_RELAXED) == YONDER_WORKER_STACK - (256u << 10), "a worker's runtime limit leaves the headroom");
     yonder_workers_terminate(w, t);
     uint8_t *late = pack_of(9);
-    check(yonder_workers_post(w, t, late, 4) == OS64_DOM_LINK_CLOSED, "a post after terminate is refused");
+    check(post(w, t, late, 4) == OS64_DOM_LINK_CLOSED, "a post after terminate is refused");
     free(late);   // a refused pack stays the poster's
     expect_end(w, t, false, "a terminated worker ends, not failed");
     check(said("fact worker http://test/echo.js: ran "), "its record line is said at its end");
@@ -907,7 +1114,7 @@ static void case_owner_gone(yonder_workers_t *w)
     for (int i = 0; i < 5; i++)
         (void)yonder_workers_turn(w);
     check(wait_spinning(w, 1), "the gone owner's spinner runs");
-    check(yonder_workers_post(w, b, pack_of(1), 4) == OS64_DOM_LINK_OK, "a post before the owner goes");
+    check(post(w, b, pack_of(1), 4) == OS64_DOM_LINK_OK, "a post before the owner goes");
     yonder_workers_owner_gone(w, a);
     yonder_workers_owner_gone(w, b);
     yonder_worker_item_t item;
@@ -961,7 +1168,7 @@ static void case_fetch(yonder_workers_t *w)
     check(hear(w, kOwner, "E2:1"), "and its end, whole");
     // The third cancelled by the worker: the job is cancelled at the turn.
     uint64_t cancels = s_cancels;
-    check(yonder_workers_post(w, t, pack_of(103), 4) == OS64_DOM_LINK_OK, "the page asks for a cancel");
+    check(post(w, t, pack_of(103), 4) == OS64_DOM_LINK_OK, "the page asks for a cancel");
     uint64_t deadline = now_us() + 10u * 1000000u;
     while (s_cancels == cancels && now_us() < deadline) {
         (void)yonder_workers_turn(w);
@@ -1075,6 +1282,192 @@ static void case_orphaned(yonder_workers_t *w)
     s_pool_gone = false;
 }
 
+// The window's loop until the owner's runtime has been handed `want`
+// (s_owner_heard): each item taken on the way freed as read.
+static bool owner_hears(yonder_workers_t *w, const char *want)
+{
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (now_us() < deadline) {
+        (void)yonder_workers_turn(w);
+        yonder_worker_item_t item;
+        while (yonder_workers_take(w, kOwner, &item))
+            yonder_workers_item_free(&item);
+        if (strstr(s_owner_heard, want) != NULL)
+            return true;
+        usleep(200);
+    }
+    fprintf(stderr, "the owner heard %s, wanted %s\n", s_owner_heard, want);
+    return false;
+}
+
+// The window's loop until the worker's runtime has been handed `want`.
+static bool worker_hears(yonder_workers_t *w, const char *want)
+{
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (now_us() < deadline) {
+        (void)yonder_workers_turn(w);
+        if (worker_heard(want))
+            return true;
+        usleep(200);
+    }
+    fprintf(stderr, "the worker heard %s, wanted %s\n", s_worker_heard, want);
+    return false;
+}
+
+// A MessagePort's lanes on a worker's link (WORKERS.md § W3, as built):
+// the owner's lane and the worker's, the records that follow a POST, each
+// side's records in order, closes each way, the lanes of a pack nobody
+// read closed back from either side, a close the worker owes, a record
+// the owner drops, the rule a pack breaks, and the bound over a POST and
+// what follows it together.
+static void case_ports(yonder_workers_t *w)
+{
+    s_owner_heard[0] = '\0';
+    os64_dom_link_t t = start(w, kOwner, "http://test/port.js");
+    uint32_t lane = owner_lane(w, t);
+    check(lane == 2, "the owner's first lane is (1 << 1) | its role, 0");
+    // A port and two messages waiting behind it, sent before the worker's
+    // script has come: they wait on its inbox, in order.
+    os64_dom_port_record_t follow[2] = {{lane, pack_of(11), 4}, {lane, pack_of(12), 4}};
+    check(post_with(w, t, OS64_DOM_LINK_POST, 0, pack_of(1000 + lane), 4, follow, 2) == OS64_DOM_LINK_OK,
+          "a POST and the records following it are taken together");
+    check(post_with(w, t, OS64_DOM_LINK_PORT_POST, lane, pack_of(13), 4, NULL, 0) == OS64_DOM_LINK_OK,
+          "a record on the owner's lane is taken");
+    give_script(w, t, "port");
+    check(owner_hears(w, "2:113;") && strcmp(s_owner_heard, "3:21;2:111;2:112;2:113;") == 0,
+          "the worker's lane (1 << 1) | 1, its record following its POST, and its answers, in order");
+    check(worker_heard("2:11;2:12;2:13;"), "the worker's runtime is handed the owner's records in order");
+
+    check(post_with(w, t, OS64_DOM_LINK_PORT_CLOSE, lane, NULL, 0, NULL, 0) == OS64_DOM_LINK_OK,
+          "the owner's close is taken");
+    check(worker_hears(w, "C:2;"), "the worker's runtime is handed the owner's close");
+
+    check(post(w, t, pack_of(1504), 4) == OS64_DOM_LINK_OK, "a message the worker will not hear");
+    check(owner_hears(w, "C:504;"), "the lane of a pack the worker never read is closed back to the owner");
+
+    check(post(w, t, pack_of(55), 4) == OS64_DOM_LINK_OK, "the worker sends a lane");
+    yonder_worker_item_t item;
+    bool got = next_item(w, kOwner, &item);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE && item.unread, "a message is taken unread");
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+    check(worker_hears(w, "C:5;"), "the lane of a message the owner never read is closed back to the worker");
+
+    check(post(w, t, pack_of(88), 4) == OS64_DOM_LINK_OK, "the worker closes its own port");
+    check(owner_hears(w, "C:3;"), "the close the worker owes is settled to the owner");
+
+    check(post(w, t, pack_of(77), 4) == OS64_DOM_LINK_OK, "the worker sends a record the owner drops");
+    check(owner_hears(w, "3:1607;") && worker_hears(w, "C:607;"),
+          "the lanes of a record the owner dropped are closed back to the worker");
+
+    // A record and a message behind it: the take hands the record on and
+    // stops, so the message is judged by its own time at the next.
+    check(post(w, t, pack_of(99), 4) == OS64_DOM_LINK_OK, "the worker sends a record, then a message");
+    uint64_t until = now_us() + 10u * 1000000u;
+    while (!yonder_workers_quiet(w, now_us() / 1000u) && now_us() < until) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    check(!yonder_workers_take(w, kOwner, &item) && strstr(s_owner_heard, "3:1699;") != NULL,
+          "a take that hands on a record stops before the message behind it");
+    got = yonder_workers_take(w, kOwner, &item);
+    uint32_t said3 = 0;
+    if (got && item.length == 4)
+        memcpy(&said3, item.pack, 4);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE && said3 == 3, "the next take is the message");
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+    check(worker_hears(w, "C:699;"), "the dropped record's lanes are closed back");
+
+    // A close back toward the page rings the window.
+    __atomic_store_n(&s_rings, 0, __ATOMIC_RELEASE);
+    check(post(w, t, pack_of(1506), 4) == OS64_DOM_LINK_OK, "another message the worker will not hear");
+    until = now_us() + 10u * 1000000u;
+    while (__atomic_load_n(&s_rings, __ATOMIC_ACQUIRE) == 0 && now_us() < until)
+        usleep(200);
+    check(__atomic_load_n(&s_rings, __ATOMIC_ACQUIRE) > 0, "a close back toward the page rings the window");
+    check(owner_hears(w, "C:506;"), "and the owner is handed it");
+
+    // A burst of records: a take hands on a bounded number and lets the
+    // loop turn, and the message behind them is the take after.
+    check(post(w, t, pack_of(44), 4) == OS64_DOM_LINK_OK, "the worker sends a burst of records, then a message");
+    until = now_us() + 10u * 1000000u;
+    while (!yonder_workers_quiet(w, now_us() / 1000u) && now_us() < until) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    s_owner_heard[0] = '\0';
+    check(!yonder_workers_take(w, kOwner, &item) && heard_count(s_owner_heard, "3:5") == 32,
+          "a take hands on 32 records and answers nothing");
+    check(!yonder_workers_take(w, kOwner, &item) && heard_count(s_owner_heard, "3:5") == PORT_BURST,
+          "the next hands on the rest");
+    got = yonder_workers_take(w, kOwner, &item);
+    uint32_t said4 = 0;
+    if (got && item.length == 4)
+        memcpy(&said4, item.pack, 4);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE && said4 == 4, "and the message behind them is the next");
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+
+    // A record refused between tasks, on either side: dropped, its lanes
+    // closed back, and the first refusal a side meets written on the
+    // record, the worker running on.
+    const char *refused = "FAILED worker http://test/port.js: a MessagePort's message was refused between tasks "
+                          "and dropped";
+    check(post(w, t, pack_of(33), 4) == OS64_DOM_LINK_OK, "the worker sends a record the page refuses");
+    check(owner_hears(w, "3:1801;") && worker_hears(w, "C:801;"), "its lane is closed back to the worker");
+    check(heard_count(s_said, refused) == 1, "the page's refusal is written on the record");
+    check(post(w, t, pack_of(33), 4) == OS64_DOM_LINK_OK && owner_hears(w, "3:1801;3:1801;"),
+          "a second refusal on the page's side");
+    check(post_with(w, t, OS64_DOM_LINK_PORT_POST, lane, pack_of(1802), 4, NULL, 0) == OS64_DOM_LINK_OK,
+          "a record the worker refuses");
+    check(owner_hears(w, "C:802;"), "its lane is closed back to the page");
+    check(heard_count(s_said, refused) == 2, "the worker's side writes its own first refusal, once each side");
+
+    check(post_with(w, t, OS64_DOM_LINK_PORT_POST, lane, pack_of(2001), 4, NULL, 0) == OS64_DOM_LINK_OK,
+          "a record that breaks a lane's rule");
+    expect_end(w, t, true, "a record that breaks a lane's rule fails the worker");
+    check(said("FAILED worker http://test/port.js: a MessagePort's record broke a lane's rule"),
+          "the failure is named on the record");
+    check(said("fact worker http://test/port.js: ports: 2 lanes given, records 5 to the worker and 48 to the page, "
+               "closes 6 and 4, dropped 1 and 4"),
+          "its record line counts its lanes, records, closes and drops");
+
+    // An unread pack whose lane has the wrong role's bit breaks the rule.
+    os64_dom_link_t t2 = start(w, kOwner, "http://test/port-rule.js");
+    give_script(w, t2, "port");
+    check(post(w, t2, pack_of(1505), 4) == OS64_DOM_LINK_OK, "an unread pack naming the worker's role's lane");
+    expect_end(w, t2, true, "closing back a lane of the wrong role fails the worker");
+    check(owner_lane(w, t2) == 0, "an ended worker gives no lane");
+
+    // The bound weighs a POST and what follows it together: past it,
+    // none is taken and the worker fails.
+    os64_dom_link_t t3 = start(w, kOwner, "http://test/port-bound.js");
+    uint8_t *a = pack_of(1), *b = pack_of(2);
+    os64_dom_port_record_t big[1] = {{2, b, YONDER_WORKER_INBOX_BYTES}};
+    check(post_with(w, t3, OS64_DOM_LINK_POST, 0, a, 4, big, 1) == OS64_DOM_LINK_CLOSED,
+          "a POST whose records pass the bound is refused whole");
+    free(a);   // a refused POST's packs stay the poster's
+    free(b);
+    expect_end(w, t3, true, "the bound fails a worker still waiting for its script");
+
+    // The arrival says the pack broke a lane's rule: on the worker's side
+    // and on the window's, the worker fails.
+    os64_dom_link_t t4 = start(w, kOwner, "http://test/port-lane.js");
+    give_script(w, t4, "port");
+    check(post(w, t4, pack_of(66), 4) == OS64_DOM_LINK_OK, "a message whose pack broke a lane's rule");
+    expect_end(w, t4, true, "the worker's runtime saying so fails the worker");
+    os64_dom_link_t t5 = start(w, kOwner, "http://test/port-owner.js");
+    give_script(w, t5, "port");
+    check(post(w, t5, pack_of(55), 4) == OS64_DOM_LINK_OK, "the worker sends a message");
+    got = next_item(w, kOwner, &item);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE, "the owner takes it");
+    item.lane_broken = true;   // as the runner writes an arrival's refusal.lane
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+    expect_end(w, t5, true, "the owner's runtime saying so fails the worker");
+}
+
 // The window's leave with workers mid-task: every one told to go, every
 // thread joined, nothing left alive.
 static void case_leave(void)
@@ -1084,7 +1477,7 @@ static void case_leave(void)
         os64_dom_link_t t = start(w, kOwner, "http://test/leave.js");
         give_script(w, t, i % 2 ? "spin" : "echo");
         if (i % 2 == 0)
-            (void)yonder_workers_post(w, t, pack_of(7), 4);
+            (void)post(w, t, pack_of(7), 4);
     }
     (void)start(w, kOwner, "http://test/leave-waiting.js");
     for (int i = 0; i < 5; i++)
@@ -1119,6 +1512,7 @@ int main(void)
     case_sync(w);
     case_import(w);
     case_orphaned(w);
+    case_ports(w);
     yonder_workers_counts_t c = yonder_workers_counts(w);
     check(c.started == c.ended && c.live == 0, "every worker started has ended");
     check(said("fact workers: "), "the workers: line is said");

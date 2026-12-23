@@ -1209,6 +1209,134 @@ runner makes as WPT's server does (`.any.worker.html`, `.worker.html`,
 the generated `.any.worker.js`), their `importScripts` and `fetch`
 lines among the expectations' `[required]`.
 
+## W3, as built
+
+W3 lets a worker's link carry WINDOW_OPEN.md § WO.6's lanes: a
+`MessagePort` in the transfer list of a post between a page and its
+dedicated worker crosses on a lane, either way, and the lane's far end
+is the other thread's runtime. The design state is the kit's
+`workers/W3_DESIGN_STATE.md`; this is the code, and where the two
+differ, the code is below.
+
+**libdom.** A lane knows its link's kind (`DLane.worker`, and
+`DFarPost.worker` and `DLaneSource.worker` where one is born), and
+`lanes_tell` takes a worker lane's ask to the workers provider and a
+window lane's to the windows provider, so a settle, a relay and a drain
+go to the right host whichever lanes they pair: a port from another
+yonder handed on to a worker, or one joining two workers through the
+page. `post()` in `worker.c`, both doors, is a far post
+(`d_worker_post`): a lane reserved for each port, the record packed
+naming them, each port's waiting messages packed behind it as the ask's
+`follow`, one ask, committed once taken. Arrival
+(`os64_dom_worker_message`) opens the lanes of what it unpacks, the
+sender's role fixed by the side: the owner is 0, the worker 1. The
+owner's lanes on a link end without a word at `terminate()`, at
+`os64_dom_worker_ended`, and when the owning document departs
+(`d_lanes_link_end`, which `os64_dom_link_ended` shares; the departure's
+`d_workers_drain` ends them too, so a lane whose far port is another
+document's, a port of the top document's posted through a frame's
+`Worker`, does not outlive the frame); a lane relayed to one of them
+owes its partner's close. The
+worker's lanes drain as its runtime retires, as a window's do.
+`windows.h`'s lane calls serve both kinds.
+
+**yonder.** Each inbox carries a lane's records beside the messages:
+
+| Ask | Owner side (the window's thread) | Worker side (the serving thread) |
+|---|---|---|
+| `LANE` | `(++lanes_given[0] << 1) \| 0`; `CLOSED` when the record is closing or the count is spent | `(++lanes_given[1] << 1) \| 1`; `CLOSED` once the page's side is closed. Each count is written by its own side's thread |
+| `POST` and its `follow` | appended to inbox[0] together, all or none, weighed against the bound together; past it the worker fails | onto inbox[1] the same way |
+| `PORT_POST` | an item `PORT` (lane, pack) on inbox[0] | on inbox[1] |
+| `PORT_CLOSE` | an item `PORT_CLOSE` (lane); answered `FULL`, and still owed, when it cannot be queued for want of memory | the same |
+
+A record and the message that opened its lane travel one inbox in
+order, so a record never arrives before its lane. Each side takes its
+inbox's items between its tasks, and a record is no task (nothing
+judges it against the budget): the window in `yonder_workers_take`,
+a `PORT` or `PORT_CLOSE` handed to the owner's runtime
+(`os64_dom_port_message`, `os64_dom_port_closed`) and never returned as
+an item; the serving thread in its task loop, ahead of the task it
+would run. A take that has handed something on stops before the next
+task item and answers nothing, so that item is judged against the
+document's timers and messages by its own time, and it hands on at most
+`TAKE_HANDED_MAX` before answering nothing, so a burst over a port does not hold the
+page's loop (the next pass comes straight back, since the head's time
+is still the record's); the pass then reads the document's message
+queue again (`queued_task`, `frame_queued_task`), so a port's message
+waits on nothing. That message is stamped when it is handed over
+(`os64_dom_port_message`), not when the worker posted it, so a timer
+that came due in between runs before it, where a message the worker
+posted to the `Worker` at the same moment would run first; HTML orders
+nothing between a timer's task and a port's. A record delivered or relayed is
+done; one dropped, errored or on a lane no longer known has its pack's
+lanes closed back toward the sender (`close_back`, through
+`os64_dom_pack_lanes`), and a close back toward the page rings the
+window. `REFUSED`, which a call made between tasks is not answered, is
+taken as a drop, since leaving the item at the head would ask again for
+ever, and the first such drop on each side writes a FAILED line on the
+record (`a MessagePort's message was refused between tasks and
+dropped`), the worker running on. A relay on the window's side that finds the window
+link it relays to full drops its message: a relayed pack names no lane
+to close back (DEBTS.md). A message the runtime never unpacked (`refusal.unread`, and the
+runner's `REFUSED`) has its lanes closed back the same way
+(`yonder_workers_ran` on the window's side). A close back past the
+inbox's bound fails the worker, as any item past it does; one with no
+memory for the ring is dropped, and so is one toward a side that is
+closed. A pack that breaks a lane's rule (`refusal.lane`, or a lane
+whose role's bit is the wrong side's) is a thing the two sides, being
+one libdom, never do: the worker fails with `a MessagePort's record
+broke a lane's rule`. The serving thread settles its runtime's owed
+closes after every task and before it parks, and a close it could not
+queue for want of memory is asked again 100 ms later; the window
+settles its runtimes' every turn, with or without a window link.
+
+A port's record costs one item, its pack, as a message does, and a
+close one item with no storage: nothing is allocated per record beyond
+what a message costs.
+
+The record's line, when a lane was given: `ports: N lanes given,
+records N to the worker and N to the page, closes N and N, dropped N
+and N`, the drops being the records each side's runtime did not take
+(a closed port's, a refusal, a full relay, no memory).
+
+**At each end.** `terminate()` ends the owner's lanes at the call, so a
+page that keeps posting on the port spends nothing on the record; the
+worker's runtime drains as it retires, and its closes meet a closed
+inbox and are freed. A worker's `close()`, its failure, and its
+departure end the owner's lanes at END. A worker still waiting for its
+script holds its `PORT`s on inbox[0] behind the message that opened
+their lanes; one whose script fails ends at END with them.
+
+**Where it matches Chrome** (the kit's workers/capture15): a port goes
+each way, before the worker has started too, with the messages it held
+behind it in order; a port's message has origin `""`, source null and
+the port as its target; there is no `close` event, and a post on a port
+paired with a terminated worker, or of a port to one, throws nothing.
+
+**Where it differs**: the refusals (a port not transferred, one listed
+twice, one already shipped) are DataCloneErrors in libdom's words, as
+every post's are, where Chrome names the interface and the index; a
+port whose waiting messages carry ports is refused (DEBTS.md), as it is
+toward another window; a post to a worker that is gone leaves its
+transfer list as it was, where HTML transfers first (DEBTS.md); and a
+port sent to the worker and back stays paired through the worker's
+thread, so it ends with the worker, where Chrome's pair outlives it
+(WINDOW_OPEN.md's lanes, DIVERGENCES.md).
+
+**Proven by:** the DOM host's `--worker` part (`dom_worker_port_cases`:
+a port each way, waiting messages in order, a close through the settle,
+an unread pack closed back, a relay to a second worker, the bound of 64
+lanes, `terminate()` ending the lanes and owing a relayed partner's
+close, the owner's drain ending its workers' lanes); `tools/test_yonder_workers_host.sh` (`case_ports`: both sides'
+lanes, records following a `POST`, closes each way, an unread pack's
+lanes closed back from either side, an owed close settled, a dropped
+record, the rule, the bound over a `POST` and its records, the take's
+bound, the drop counts and a refusal's line; ASan and
+UBSan, then ThreadSanitizer); the scripted-page host's
+`workers_port_case` (a port each way through yonder's own loop, a
+waiting message, `terminate()` with ports live, the record line); and
+WPT's worker port pages.
+
 ## The cut
 
 | Cut | Builds | Oracle | Owner |
@@ -1217,7 +1345,7 @@ lines among the expectations' `[required]`.
 | W1.0 | **Built** (§ W1.0, as built): the sized thread (§ The thread's stack): `SYSCALL_THREAD`'s fifth argument, `os64_thread_sized`, `/tests/threadtest`'s cases, the syscall header's and SCRIPT_STACK.md's lines made true | `/tests/threadtest` and `/tests/stacktest` in QEMU; the boot's tests | Opus; **Fable reads** it; Codex (the ring boundary) |
 | W1 | **Built** (§ W1, as built): the threads and the worker's loop (yonder worker.c); the binding's kinds and the exposure table; `Worker`, `DedicatedWorkerGlobalScope`, `WorkerLocation`, `WorkerNavigator`; the worker's link and its messages both ways; the Chrome agent's worker; `terminate`, `close`, departure (a window's and a frame's), errors, the budget; the record and the kept script | `workers/` less `importscripts_*` and the module and shared pages; the DOM host's two-thread fixture; the kit's Chrome capture; the scripted-page host's worker cases | Opus; **Fable reads** the design state, then the threads' lifetimes, the link and what two runtimes share, before Codex; the statics audit is in the PR |
 | W2 | **Built** (§ W2, as built): the fetch relay: `fetch`, `XMLHttpRequest` (async and sync), `importScripts`, the pipe's reader on the worker's thread, blob and data answers, a worker ending mid-request | `importscripts_*`, `fetch/api/basic/*.any.worker.html` and the XHR pages' worker variants; the scripted-page host's relay cases | Opus; **Fable reads** the pipe's two-thread release before Codex |
-| W3 | `MessagePort` transfer to a worker: a port crossing on a lane of the worker's link, as it crosses between two yonders since WINDOW_OPEN.md's WO.6. What W3 adds is the second thread at the far end of the lane | `workers/` port pages, `webmessaging/`'s worker pages | Opus; Fable reads |
+| W3 | **Built** (§ W3, as built): `MessagePort` transfer to a worker: a port crossing on a lane of the worker's link, as it crosses between two yonders since WINDOW_OPEN.md's WO.6. What W3 adds is the second thread at the far end of the lane | `workers/` port pages, `webmessaging/`'s worker pages | Opus; Fable reads |
 
 W1.0 first and alone: it is small, it is the kernel's, and W1 cannot be
 measured without it. W1 and W2 may be built side by side off one branch
