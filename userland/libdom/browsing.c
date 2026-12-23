@@ -393,28 +393,37 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    static const struct { const char *name; int magic; bool writable; } kAttributes[] = {
-        {"opener", B_OPENER, true}, {"closed", B_CLOSED, false},
-        {"clientInformation", B_CLIENT_INFORMATION, true}, {"isSecureContext", B_CONTEXT + C_SECURE, false},
-        {"frameElement", B_CONTEXT + C_FRAME_ELEMENT, false}, {"origin", B_CONTEXT + C_ORIGIN, true},
-        {"crossOriginIsolated", B_ISOLATED, false}, {"originAgentCluster", B_CONTEXT + C_AGENT_CLUSTER, false},
+    /* `worker`: a dedicated worker's global has it too (WebIDL's
+     * [Exposed]; WindowOrWorkerGlobalScope's and WorkerGlobalScope's). */
+    static const struct { const char *name; int magic; bool writable, worker; } kAttributes[] = {
+        {"opener", B_OPENER, true, false}, {"closed", B_CLOSED, false, false},
+        {"clientInformation", B_CLIENT_INFORMATION, true, false},
+        {"isSecureContext", B_CONTEXT + C_SECURE, false, true},
+        {"frameElement", B_CONTEXT + C_FRAME_ELEMENT, false, false}, {"origin", B_CONTEXT + C_ORIGIN, true, true},
+        {"crossOriginIsolated", B_ISOLATED, false, true},
+        {"originAgentCluster", B_CONTEXT + C_AGENT_CLUSTER, false, false},
     };
-    static const struct { const char *name; int magic, length; } kMethods[] = {
-        {"close", B_CLOSE, 0}, {"moveTo", B_MOVE_TO, 2}, {"moveBy", B_MOVE_BY, 2},
-        {"resizeTo", B_RESIZE_TO, 2}, {"resizeBy", B_RESIZE_BY, 2}, {"captureEvents", B_CAPTURE_EVENTS, 0},
-        {"releaseEvents", B_RELEASE_EVENTS, 0}, {"queueMicrotask", B_QUEUE_MICROTASK, 1},
-        {"open", B_OPEN, 0},
+    static const struct { const char *name; int magic, length; bool worker; } kMethods[] = {
+        {"close", B_CLOSE, 0, false}, {"moveTo", B_MOVE_TO, 2, false}, {"moveBy", B_MOVE_BY, 2, false},
+        {"resizeTo", B_RESIZE_TO, 2, false}, {"resizeBy", B_RESIZE_BY, 2, false},
+        {"captureEvents", B_CAPTURE_EVENTS, 0, false}, {"releaseEvents", B_RELEASE_EVENTS, 0, false},
+        {"queueMicrotask", B_QUEUE_MICROTASK, 1, true}, {"open", B_OPEN, 0, false},
     };
+    bool worker = d_is_worker(dom);
     for (size_t i = 0; i < sizeof(kAttributes) / sizeof(kAttributes[0]); i++)
-        if (d_accessor(dom, ctx, global, kAttributes[i].name, browsing_member, kAttributes[i].magic,
+        if ((!worker || kAttributes[i].worker) &&
+            d_accessor(dom, ctx, global, kAttributes[i].name, browsing_member, kAttributes[i].magic,
                        kAttributes[i].writable) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
+        if ((!worker || kMethods[i].worker) &&
+            d_method(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
                      kMethods[i].magic) < 0)
             return -1;
-    return d_event_handler(dom, ctx, global, D_EVENT_ONLINE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_OFFLINE) < 0 ||
+    /* Chrome's worker has no ononline or onoffline, the standard's though
+     * they are (WorkerGlobalScope). */
+    return (!worker && d_event_handler(dom, ctx, global, D_EVENT_ONLINE) < 0) ||
+           (!worker && d_event_handler(dom, ctx, global, D_EVENT_OFFLINE) < 0) ||
            d_event_handler(dom, ctx, global, D_EVENT_LANGUAGECHANGE) < 0 ? -1 : 0;
 }
 

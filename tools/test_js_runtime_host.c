@@ -69,6 +69,10 @@ int64_t os64_close(int32_t handle)
 static bool realm_output_recording;
 static char realm_output_bytes[2][512];
 static size_t realm_output_lengths[2];
+/* Handle 103 records each write apart, so line mode's one write a line can
+ * be counted. */
+static char line_writes[8][1100];
+static size_t line_write_lengths[8], line_write_count;
 int64_t os64_write(int32_t handle, const void *bytes, size_t size)
 {
     if (realm_output_recording && (handle == 101 || handle == 102)) {
@@ -76,6 +80,13 @@ int64_t os64_write(int32_t handle, const void *bytes, size_t size)
         if (size >= sizeof(realm_output_bytes[at]) - realm_output_lengths[at]) return -1;
         memcpy(realm_output_bytes[at] + realm_output_lengths[at], bytes, size);
         realm_output_lengths[at] += size;
+        return (int64_t)size;
+    }
+    if (handle == 103) {
+        if (line_write_count == 8 || size >= sizeof(line_writes[0])) return -1;
+        memcpy(line_writes[line_write_count], bytes, size);
+        line_writes[line_write_count][size] = '\0';
+        line_write_lengths[line_write_count++] = size;
         return (int64_t)size;
     }
     if (handle != 2 && output_len >= output_fail_at) return output_error;
@@ -758,6 +769,38 @@ static void console_cases(void)
     check(strncmp(tail, "t: ", 3) == 0 && second != NULL && strncmp(second - 7, "ms more", 7) == 0 &&
           strncmp(second + 1, "t: ", 3) == 0 && strstr(second + 1, "ms\nTimer 't' does not exist\n") != NULL,
           "console timers log, end, and forget");
+    os64_js_destroy(runtime);
+}
+
+/* Line mode: each line one write, beginning with the prefix (before a
+ * group's indent); a line past the buffer in pieces, only the first
+ * prefixed; a prefix past 64 bytes refused. */
+static void console_lines_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    reset_io("");
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    char long_prefix[66];
+    memset(long_prefix, 'p', 65);
+    long_prefix[65] = '\0';
+    check(os64_js_install_output_lines(runtime, 103, OS64_JS_OUTPUT_CONSOLE, long_prefix, &outcome) ==
+              OS64_JS_BAD_ARGUMENT, "a prefix past 64 bytes is refused");
+    check(os64_js_install_output_lines(runtime, 103, OS64_JS_OUTPUT_CONSOLE | OS64_JS_OUTPUT_PRINT, "[w] ",
+                                       &outcome) == OS64_JS_OK, "line mode installed");
+    line_write_count = 0;
+    check(execute_fixture(runtime,
+          "console.log('a', 1, 'b');console.group('g');console.log('in');console.groupEnd();print('p', 2);"
+          "console.log('x'.repeat(1100));",
+          &outcome) == OS64_JS_OK, "lines written in line mode");
+    check(line_write_count == 6, "one write a line, and two for the long one");
+    check(line_write_count > 3 && strcmp(line_writes[0], "[w] a 1 b\n") == 0 &&
+          strcmp(line_writes[1], "[w] g\n") == 0 && strcmp(line_writes[2], "[w]   in\n") == 0 &&
+          strcmp(line_writes[3], "[w] p 2\n") == 0, "each line begins with the prefix, before the indent");
+    check(line_write_count == 6 && line_write_lengths[4] == 1024 && memcmp(line_writes[4], "[w] xxx", 7) == 0 &&
+          line_write_lengths[5] == 1100 - (1024 - 4) + 1 && line_writes[5][0] == 'x' &&
+          line_writes[5][line_write_lengths[5] - 1] == '\n', "a long line's second piece carries no prefix");
     os64_js_destroy(runtime);
 }
 
@@ -5233,7 +5276,7 @@ int main(int argc, char **argv)
         return 1;
     }
     tracked_allocator_cases(); tracked_construction_cases(); set_prototype_refused_cases(); teardown_cases(); runtime_cases(); clock_cases(); diagnostic_cases(); regexp_unicode_sets_cases(); allocation_cases(); thread_cases();
-    file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_error_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
+    file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_lines_cases(); console_error_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
     execution_scope_cases(); ledger_cases(); collector_cases(); collector_limit_cases(); failed_code_cases(); failure_record_cases(); recovery_barrier_cases(); child_recovery_cases(); retention_cases(); owner_runtime_failure_cases(); owner_admission_failure_cases(); owner_realm_failure_cases(); owner_scope_failure_cases(); owner_failure_host_cases(); owner_setup_failure_cases(); owner_rejection_host_cases(); owner_task_host_cases(); owner_provider_host_cases(); owner_settings_host_cases(); owner_invocation_host_cases(); owner_callback_host_cases();
     realm_cases(); finalization_task_recovery_cases(); realm_host_cases(); promise_failure_cases(); finalization_failure_cases(); import_failure_cases(); neutral_promise_failure_cases();
     job_payload_cases();

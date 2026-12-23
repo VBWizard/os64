@@ -433,8 +433,9 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
             d_provider_leave(dom);
             return JS_NewBool(ctx, enabled);
         }
-        /* A page sizes a pool of workers by it, and there are no workers
-         * here, so it is a middling machine's count rather than this one's. */
+        /* A page sizes a pool of workers by it, so it is a middling
+         * machine's count rather than this one's: a window runs only so
+         * many workers at once (WORKERS.md § Bounds). */
         case C_HARDWARE_CONCURRENCY: return JS_NewInt32(ctx, 4);
         /* Pointer Events: a mouse, no touch screen. */
         case C_MAX_TOUCH_POINTS: return JS_NewInt32(ctx, 0);
@@ -1507,6 +1508,21 @@ int d_interface_class(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSCl
     if (JS_IsException(f) ||
         JS_DefinePropertyValueStr(ctx, global, definition->class_name, f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
+    return 0;
+}
+
+int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
+{
+    /* What Chrome's WorkerNavigator has of the window's Navigator (the
+     * kit's capture, WORKERS.md § W1, as built), each the window's own
+     * getter, which answers from the navigator it is called on. */
+    static const struct { const char *name; int magic; } kMembers[] = {
+        {"appCodeName", C_APP_CODE_NAME}, {"appName", C_APP_NAME}, {"appVersion", C_APP_VERSION},
+        {"hardwareConcurrency", C_HARDWARE_CONCURRENCY}, {"language", C_LANGUAGE}, {"languages", C_LANGUAGES},
+        {"onLine", C_ON_LINE}, {"platform", C_PLATFORM}, {"product", C_PRODUCT}, {"userAgent", C_USER_AGENT},
+    };
+    for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++)
+        if (d_accessor(dom, ctx, prototype, kMembers[i].name, classic, kMembers[i].magic, false) < 0) return -1;
     return 0;
 }
 

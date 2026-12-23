@@ -173,6 +173,14 @@ os64_js_status_t os64_js_drain_jobs(os64_js_runtime_t *runtime,
 os64_js_status_t os64_js_install_output(os64_js_runtime_t *runtime,
                                         int32_t handle, uint32_t names,
                                         os64_js_outcome_t *outcome);
+/* The same, in line mode: each line the output writes reaches the handle
+ * in one write, beginning with `prefix` (copied, 64 bytes at most; NULL is
+ * ""), so two threads writing lines to one handle never interleave inside
+ * a line. A line past 1,024 bytes goes in pieces, only the first prefixed.
+ * The plain mode writes a line's pieces as they come. */
+os64_js_status_t os64_js_install_output_lines(os64_js_runtime_t *runtime,
+                                              int32_t handle, uint32_t names, const char *prefix,
+                                              os64_js_outcome_t *outcome);
 os64_js_status_t os64_js_install_args(os64_js_runtime_t *runtime,
                                       size_t count, const char *const *args,
                                       os64_js_outcome_t *outcome);

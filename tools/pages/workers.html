@@ -1,0 +1,80 @@
+<!doctype html>
+<title>Dedicated workers</title>
+<style>body{font:16px sans-serif;margin:1em}li.pass{color:#060}li.fail{color:#a00}</style>
+<h1>Dedicated workers</h1>
+<p>Each line turns green when its worker answers as Chrome's does.</p>
+<ol id="out"></ol>
+<script>
+const out = document.getElementById('out');
+function line(name) {
+  const li = document.createElement('li');
+  li.textContent = name + ': waiting';
+  out.appendChild(li);
+  return (ok, said) => { li.className = ok ? 'pass' : 'fail'; li.textContent = name + ': ' + said; };
+}
+
+// A script of the page's own, a message there and back.
+{
+  const done = line('a script worker answers');
+  const w = new Worker('workers-echo.js', {name: 'echo'});
+  w.onmessage = e => done(e.data === 'echo:ping:echo', e.data);
+  w.onerror = e => done(false, 'error ' + e.message);
+  w.postMessage('ping');
+}
+
+// A blob: worker, its transfer list honoured.
+{
+  const done = line('a blob worker takes a transferred buffer');
+  const url = URL.createObjectURL(new Blob(['onmessage=e=>postMessage(e.data.byteLength)'],
+                                           {type: 'text/javascript'}));
+  const w = new Worker(url);
+  const buffer = new ArrayBuffer(8);
+  w.onmessage = e => done(e.data === 8 && buffer.byteLength === 0, 'length ' + e.data + ', left ' + buffer.byteLength);
+  w.postMessage(buffer, [buffer]);
+}
+
+// A data: worker.
+{
+  const done = line('a data: worker runs');
+  const w = new Worker('data:text/javascript,postMessage(typeof self.postMessage)');
+  w.onmessage = e => done(e.data === 'function', e.data);
+}
+
+// An error nothing in the worker cancels reaches the Worker as an ErrorEvent.
+{
+  const done = line('an uncaught error reaches the Worker');
+  const w = new Worker('data:text/javascript,throw new Error("boom")');
+  w.onerror = e => { e.preventDefault(); done(e instanceof ErrorEvent && /boom/.test(e.message), e.message); };
+}
+
+// An error neither the Worker nor anything else cancels reaches the
+// window's own error event.
+{
+  const done = line('an uncancelled error reaches the window');
+  addEventListener('error', e => {
+    if (/loud/.test(e.message)) { e.preventDefault(); done(e.filename.startsWith('data:'), e.message); }
+  });
+  new Worker('data:text/javascript,throw new Error("loud")');
+}
+
+// A script that is not there: a plain error event.
+{
+  const done = line('a missing script fires error');
+  const w = new Worker('workers-not-there.js');
+  w.onerror = e => done(!(e instanceof ErrorEvent), e.constructor.name);
+}
+
+// terminate(): a message posted after it is never answered.
+{
+  const done = line('terminate() ends a worker');
+  const w = new Worker('data:text/javascript,onmessage=e=>postMessage(e.data)');
+  let heard = 0;
+  w.onmessage = () => {
+    if (++heard > 1) return;
+    w.terminate();
+    w.postMessage('after');
+    setTimeout(() => done(heard === 1, 'heard ' + heard), 300);
+  };
+  w.postMessage('before');
+}
+</script>

@@ -1104,11 +1104,20 @@ static bool rp_names(const RpEntry *e, const RpJob *j) { return rp_entry_is(e,j-
  * order they ran there whatever order the replay submitted them in. */
 static RpIndex *rp_order;
 
+/* A script whose bytes its job carries, a blob: entry's or a data: URL's
+ * (a worker's may be either): the script job reads them and fetches
+ * nothing, so the replay answers it from what it carries (rp_fed_script)
+ * and its kept line is no network's answer: it takes no turn in the kept
+ * order and is never owed one. A blob: address is a fresh one each time
+ * the page makes it, so it could not be named again in any case. */
+static bool rp_carried(uint32_t kind, const char *url) {
+    return kind==YONDER_JOB_SCRIPT && (!strncmp(url,"blob:",5) || !strncmp(url,"data:",5));
+}
 /* The first index line no job has taken: the next the kept order hands
  * over. NULL when every line is taken. */
 static const RpEntry *rp_next_line(void) {
     for(size_t i=0;rp_order!=NULL && i<rp_order->n;i++)
-        if(rp_order->e[i].used==0) return &rp_order->e[i];
+        if(rp_order->e[i].used==0 && !rp_carried(rp_order->e[i].kind,rp_order->e[i].url)) return &rp_order->e[i];
     return NULL;
 }
 /* Whether a line for this job is still to come in the kept order. */
@@ -1118,15 +1127,37 @@ static bool rp_line_left(const RpJob *j) {
             return true;
     return false;
 }
-/* A sheet's job that carries its input: a stylesheet fed a preload's
- * retained response (style_preload.inc), which fetches nothing, so no kept
- * line is its. */
+/* A job that carries its input, which fetches nothing, so no kept line is
+ * its: a stylesheet fed a preload's retained response
+ * (style_preload.inc), and a carried script (rp_carried). */
 static bool rp_fed(const RpJob *j) {
+    if(j->kind==YONDER_JOB_SCRIPT) return rp_carried(j->kind,rp_job_url(j));
     return j->kind==YONDER_JOB_SHEET && ((const yonder_sheet_job_t *)j->work.job)->input_present;
 }
-/* Whether job `j` may be answered now: a navigation's and a fed sheet's at
- * once; a script's or a sheet's when it is the job the kept order's next
- * line names, or has no line left at all (which makes it incomplete). */
+/* A carried script's product as script_job.c makes it from what it carries
+ * (rp_carried): the blob entry's bytes, or the data: URL's body, read as
+ * text under the charset its type names. */
+static void *rp_fed_script(const yonder_script_job_t *job) {
+    yonder_script_t *got=os64_calloc(1,sizeof(*got));
+    os64_strcopy(got->url,sizeof(got->url),job->url);
+    size_t len=0;
+    uint8_t *body=NULL; char type[WAY_MIME_SERIALIZED_MAX];
+    if(job->blob!=NULL) {
+        len=os64_dom_blob_length(job->blob);
+        if(len<=SCRIPT_SOURCE_MAX)
+            got->source=yonder_script_decode_typed(os64_dom_blob_bytes(job->blob),len,os64_dom_blob_type(job->blob),
+                                                   job->fallback,&got->length);
+    } else if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
+        got->source=yonder_script_decode_typed(body,len,type,job->fallback,&got->length);
+    }
+    got->ok=got->source!=NULL;
+    os64_free(body);
+    return got;
+}
+/* Whether job `j` may be answered now: a navigation's, a fed sheet's and a
+ * carried script's at once; a script's or a sheet's when it is the job the
+ * kept order's next line names, or has no line left at all (which makes it
+ * incomplete). */
 static bool rp_turn_of(const RpJob *j) {
     if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_order==NULL) return true;
     const RpEntry *head=rp_next_line();
@@ -1151,7 +1182,9 @@ static void rp_answer(void) {
         if(i==rp_njobs) return;
         RpJob *j=&rp_jobs[i];
         void *product=NULL;
-        if(rp_fed(j)) {
+        if(rp_fed(j) && j->kind==YONDER_JOB_SCRIPT) {
+            product=rp_fed_script(j->work.job);
+        } else if(rp_fed(j)) {
             (void)yonder_sheet_run(j->work.job,NULL,NULL,&product);
         } else if(j->kind!=YONDER_JOB_TRIP) {
             const char *url=rp_job_url(j);
@@ -1196,7 +1229,7 @@ static void rp_left_over(void) {
         }
     }
     for(size_t i=0;rp_order!=NULL && i<rp_order->n;i++)
-        if(rp_order->e[i].used==0) {
+        if(rp_order->e[i].used==0 && !rp_carried(rp_order->e[i].kind,rp_order->e[i].url)) {
             char head[64];
             snprintf(head,sizeof(head),"never asked for %s",rp_order->e[i].kind==YONDER_JOB_SCRIPT ? "script" : "sheet");
             rp_incomplete_add(head,rp_order->e[i].url);
@@ -1282,6 +1315,10 @@ static void rp_apply_inputs(const RpLoad *load) {
  * for every next frame runs until the budget is spent. */
 static bool rp_quiet(void) {
     if(g.stream.active || g.coming.active || rp_answerable()) return false;
+    /* A page's dedicated workers run on threads of their own, against the
+     * replay's clock, which the loop moves only once every one is at rest
+     * (and a worker's reads never: s_worker_reads_move is off here). */
+    if(!yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))) return false;
     return !yonder_scripts_alive(g.page.scripts) ||
            (yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER);
 }
@@ -1292,8 +1329,9 @@ static bool rp_quiet(void) {
  * its own. A navigation to a file takes no job (open_local reads it at
  * once), so it shows as a load the replay did not start: the record
  * sequence (`next`, where it stood after the page's own load) moved. */
+#define RP_WORKER_NAPS 2000
 static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
-    uint64_t waited=0, framed=0; unsigned busy=0; bool any_frame=false;
+    uint64_t waited=0, framed=0; unsigned busy=0, naps=0; bool any_frame=false;
     for(;;) {
         rp_answer();
         /* The display's frame, answered at the window's time in a turn
@@ -1308,6 +1346,7 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
             host_frame();
             framed=yonder_now_ms(); any_frame=true;
         }
+        workers_turn();
         bool more=stream_turn();
         more=coming_turn() || more;
         more=script_turn() || more;
@@ -1335,6 +1374,13 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         busy=0;
         if(rp_quiet()) return RP_QUIET;
         if(waited>=budget_ms) return RP_SPENT;
+        /* A worker still running has the CPU before the clock moves, for
+         * as long as RP_WORKER_NAPS of the host's milliseconds: one that
+         * runs on past them is a worker whose own budget is the clock's. */
+        if(naps<RP_WORKER_NAPS && !yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))) {
+            naps++; link_nap(); continue;
+        }
+        naps=0;
         now_ms+=RP_TICK_MS; clock_us+=RP_TICK_MS*1000; waited+=RP_TICK_MS;
     }
 }
@@ -1355,6 +1401,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"replay: a text context");
     check(os64_text_font_bitmap(probe_text,&probe_font)==OS64_FONT_OK,"replay: its bitmap face");
     stream_window();
+    workers_begin();
     pool_submit_hook=rp_submit; pool_cancel_hook=rp_cancel;
     g.scripts_on=load->scripts; g.script_ms=(uint64_t)load->script_seconds*1000;
     /* The heap and the document ceilings yonder runs a page with by
@@ -1410,15 +1457,18 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
                  (unsigned long)(load->budget_ms/1000));
         rp_unfinished_add(why);
     }
-    /* Leaving, in yonder's own order as it closes: the pool first, which
-     * lets go of what it still holds, then the pages, a window's question
+    /* Leaving, in yonder's own order as it closes: the workers told to go,
+     * the pool, which lets go of what it still holds, the workers' threads
+     * joined, then the pages, a window's question
      * the page asked going with its host, which write their records, the
      * session history the page's own entries are in, the links' end, and
      * after the departure write, which reads their counts, the canvases'
      * kept draws. */
     clock_step=0;
+    yonder_workers_leave_begin(s_workers);
     rp_release_all();
     pool_submit_hook=NULL; pool_cancel_hook=NULL; pool_open=false; g.pool=NULL; rp_order=NULL;
+    yonder_workers_free(s_workers); s_workers=NULL;
     if(g.stream.active) stream_drop();
     inputs_drop();
     window_host_going(g.page.scripts);
@@ -2510,10 +2560,15 @@ static bool rp_same(const char *name, const char *a, const char *b, const char *
         if(going!=NULL && *y && yl==gl && !memcmp(y,going,gl)) { going=NULL; y+=yl+(ye?1:0); continue; }
         bool stages=xl>14 && yl>14 && !strncmp(x,"paint stages: ",14) && !strncmp(y,"paint stages: ",14);
         bool heap=xl>13 && yl>13 && !strncmp(x,"script heap: ",13) && !strncmp(y,"script heap: ",13);
+        /* A worker's line is its thread's measure (WORKERS.md § The record),
+         * which no two runs of a thread share; its address is compared. */
+        const char *xr=xl>7 && !strncmp(x,"worker ",7) ? rp_find(x,xl,": ran ",6) : NULL;
+        const char *yr=yl>7 && !strncmp(y,"worker ",7) ? rp_find(y,yl,": ran ",6) : NULL;
+        bool worker=xr!=NULL && yr!=NULL && xr-x==yr-y && !memcmp(x,y,(size_t)(xr-x));
         bool census=(xl>6 && yl>6 && !strncmp(x,"memory",6) && !strncmp(y,"memory",6)) ||
                     (xl>8 && yl>8 && !strncmp(x,"census: ",8) && !strncmp(y,"census: ",8));
         bool paint=xl>7 && yl>7 && !strncmp(x,"paint: ",7) && !strncmp(y,"paint: ",7) && rp_paint_same(x,xl,y,yl);
-        if(!stages && !heap && !census && !paint && (xl!=yl || memcmp(x,y,xl))) {
+        if(!stages && !heap && !census && !paint && !worker && (xl!=yl || memcmp(x,y,xl))) {
             if(same) printf("  %s: the replay's record differs from the page's own\n",name);
             printf("    kept:   %.*s\n    replay: %.*s\n",(int)xl,x,(int)yl,y);
             same=false;
@@ -3806,6 +3861,9 @@ static int rp_self_test(const char *work) {
         {"file:///pages/f.js","document.title='from the file'; setTimeout(function(){ document.body.className='later' },250)",
          NULL,NULL},
         {"http://fixture.test/M%49SSING/MISSING/s.js","document.body.className='came'",NULL,NULL},
+        /* A dedicated worker's script, kept as a page's script is and so
+         * answered again in the replay (WORKERS.md § The binding). */
+        {"http://fixture.test/w.js","onmessage=function(e){postMessage('worker:'+e.data)}",NULL,NULL},
         {NULL,NULL,NULL,NULL}};
     static char deep[16384];
     size_t at=(size_t)snprintf(deep,sizeof(deep),"<p id=t>deep</p>");
@@ -3817,6 +3875,21 @@ static int rp_self_test(const char *work) {
          "<p id=out class=caf\xE9>caf\xE9</p><script src=m.js></script><canvas></canvas>",
          rp_head(200,"OK","text/html","windows-1252","https://fixture.test/final",true,WAY_BODY_HTML),
          "sheetUnread charsetLost","field-sizing m.js:",0,false,false,false},
+        {"a dedicated worker, its script kept and answered again","http://fixture.test/worker",
+         "<!doctype html><p id=out></p><script>var w=new Worker('w.js');"
+         "w.onmessage=function(e){if(e.data!='worker:ping')workerUnheard();document.getElementById('out').textContent=e.data};"
+         "w.postMessage('ping')</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker",false,WAY_BODY_HTML),
+         "workerUnheard FAILED","workers: 1 started",0,false,false,false},
+        /* A worker's script that carries its bytes, labelled windows-1252:
+         * the replay reads it under its label as the live job does. */
+        {"a carried worker script in windows-1252","http://fixture.test/worker-1252",
+         "<!doctype html><p id=out></p><script>"
+         "var w=new Worker('data:text/javascript;charset=windows-1252,postMessage(%22caf%E9%80%22)');"
+         "w.onmessage=function(e){if(e.data!='caf\\u00e9\\u20ac')workerUndecoded();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-1252",false,WAY_BODY_HTML),
+         "workerUndecoded FAILED","workers: 1 started",0,false,false,false},
         {"a text body","http://fixture.test/notes.txt","\xEF\xBB\xBFplain <b>text</b> caf\xC3\xA9\n",
          rp_head(200,"OK","text/plain","","http://fixture.test/notes.txt",false,WAY_BODY_TEXT),NULL,"body:",0,false,false,false},
         {"a file's page, its script, and a timer that fires after it is shown","file:///pages/f.html",

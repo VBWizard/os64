@@ -1,0 +1,634 @@
+# WPT's workers in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh workers --update
+# rewrites [passing].
+[required]
+# A dedicated worker (WORKERS.md, W1): its constructor, its messages both
+# ways and the clone they carry, close() and terminate(), its errors at
+# its global and at the Worker, WorkerLocation, WorkerNavigator and the
+# timers. importScripts and the .any.js pages' worker variants are W2's,
+# a MessagePort sent to a worker W3's; module, nested and shared workers
+# are out of the design (WORKERS.md § What this settles, item 10).
+Worker-simultaneous-errors.html	Test simultaneous errors on workers.
+Worker-structure-message.html	Tests sending structure message to/from worker.
+Worker-terminate-forever.html	Tests terminating a worker that is trying to run forever.
+Worker-timeout-cancel-order.html	Tests setting and canceling timeout in workers.
+Worker-timeout-decreasing-order.html	Tests timeouts on the worker are fired in decreasing order.
+Worker-timeout-increasing-order.html	Tests timeouts on the worker are fired in increasing order.
+WorkerGlobalScope-close.html	Test errors are delivered after close.
+WorkerGlobalScope-close.html	Test sending a message after closing.
+WorkerGlobalScope-close.html	Test terminating a worker after close.
+WorkerGlobalScope-close.html	Test type of close function.
+WorkerGlobalScope_ErrorEvent_colno.htm	 WorkerGlobalScope onerror event handler argument: col 
+WorkerGlobalScope_ErrorEvent_filename.htm	 WorkerGlobalScope onerror event handler argument: location 
+WorkerGlobalScope_ErrorEvent_lineno.htm	 WorkerGlobalScope onerror event handler argument: line 
+WorkerGlobalScope_ErrorEvent_message.htm	 WorkerGlobalScope onerror event handler argument: message 
+WorkerGlobalScope_setInterval.htm	 WorkerGlobalScope API: setInterval() 
+WorkerGlobalScope_setTimeout.htm	 WorkerGlobalScope API: setTimeout() 
+WorkerLocation.htm	 WorkerLocation object 
+WorkerLocation_hash.htm	 WorkerLocation URL decomposition IDL attribute: hash 
+WorkerLocation_hash_encoding.htm	 WorkerLocation.hash with url encoding string 
+WorkerLocation_hash_nonexist.htm	 WorkerLocation.hash with no <fragment> component 
+WorkerLocation_host.htm	 WorkerLocation URL decomposition IDL attribute: host 
+WorkerLocation_hostname.htm	 WorkerLocation URL decomposition IDL attribute: hostname 
+WorkerLocation_href.htm	 WorkerLocation href attribute 
+WorkerLocation_pathname.htm	 WorkerLocation URL decomposition IDL attribute: pathname 
+WorkerLocation_port.htm	 WorkerLocation URL decomposition IDL attribute: port 
+WorkerLocation_protocol.htm	 WorkerLocation URL decomposition IDL attribute: protocol 
+WorkerLocation_search.htm	 WorkerLocation URL decomposition IDL attribute: search 
+WorkerLocation_search_empty.htm	 WorkerLocation.search with empty <query> 
+WorkerLocation_search_fragment.htm	 WorkerLocation.search with <fragment> in <query> 
+WorkerLocation_search_nonexist.htm	 WorkerLocation.search  with no <query> component 
+WorkerNavigator_appName.htm	 WorkerNavigator appName 
+WorkerNavigator_appVersion.htm	 WorkerNavigator appVersion 
+WorkerNavigator_onLine.htm	 WorkerNavigator.onLine 
+WorkerNavigator_platform.htm	 WorkerNavigator.platform 
+WorkerNavigator_userAgent.htm	 WorkerNavigator.userAgent 
+WorkerNavigator_userAgentData.http.html	Test that userAgentData is not available in workers in non-secure contexts
+Worker_ErrorEvent_bubbles_cancelable.htm	ErrorEvent on worker doesn't bubble and is cancelable
+Worker_ErrorEvent_error.htm	Error handler outside the worker should not see the error value
+Worker_ErrorEvent_error.htm	Error handlers inside a worker should see the error value
+Worker_ErrorEvent_error.htm	Worker_ErrorEvent_error
+Worker_ErrorEvent_filename.htm	 AbstractWorker ErrorEvent.filename 
+Worker_ErrorEvent_lineno.htm	 AbstractWorker ErrorEvent.lineno 
+Worker_ErrorEvent_message.htm	 AbstractWorker ErrorEvent.message 
+Worker_ErrorEvent_type.htm	 AbstractWorker ErrorEvent.type 
+Worker_basic.htm	MessageEvent.data
+Worker_basic.htm	MessageEvent.type
+Worker_basic.htm	Worker constructor
+Worker_terminate_event_queue.htm	 AbstractWorker terminate(): clear event queue 
+constructors/Worker/Blob-url.html	Worker supports Blob url
+constructors/Worker/Worker-constructor.html	Test Worker creation with empty script URL.
+constructors/Worker/Worker-constructor.html	Test invalid script URL.
+constructors/Worker/Worker-constructor.html	Test not existent script URL.
+constructors/Worker/Worker-constructor.html	Test recursive Worker creation.
+constructors/Worker/Worker-constructor.html	Test the Worker object defines postMessage() and addEventListener().
+constructors/Worker/Worker-constructor.html	Test toString propagation exception.
+constructors/Worker/Worker-constructor.html	Test worker creation with no arguments
+constructors/Worker/use-base-url.html	Use the document base url when resolving worker URLs
+dedicated-worker-from-blob-url.window.html	Blob URLs should not resolve relative to document base URL.
+dedicated-worker-from-blob-url.window.html	Creating a dedicated worker from a blob URL works immediately before revoking.
+dedicated-worker-from-blob-url.window.html	Creating a dedicated worker from a blob URL works.
+interfaces/DedicatedWorkerGlobalScope/postMessage/event-ports-dedicated.html	e.ports in dedicated worker
+interfaces/DedicatedWorkerGlobalScope/postMessage/imagedata-cloned-canvas-in-array.html	posting an imagedata (from a cloned canvas) in an array
+interfaces/DedicatedWorkerGlobalScope/postMessage/message-event.html	Properties of the 'message' event
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-dictionary.html	Using dictionary as postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null-in-array.html	Using [null] in postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null.html	Using null in postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-undefined.html	Using undefined in postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/setting-postMessage.html	setting postMessage
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-imagedata.html	structured clone of ImageData
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	1
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	Infinity
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	NaN
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	array
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	date
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	error
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	false
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	null
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	object
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	regexp
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	self
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	string
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	structured clone of message
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	true
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	undefined
+interfaces/WorkerGlobalScope/close/incoming-message.html	close() and incoming message
+interfaces/WorkerGlobalScope/close/sending-messages.html	close() and sending messages
+interfaces/WorkerGlobalScope/close/setInterval.html	close() and setInterval
+interfaces/WorkerGlobalScope/close/setTimeout.html	close() and setTimeout
+interfaces/WorkerGlobalScope/location/members.html	members of WorkerLocation
+interfaces/WorkerGlobalScope/location/setting-members.html	setting members of WorkerLocation
+interfaces/WorkerGlobalScope/location/worker-separate-file.html	location with a worker in separate file
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in message handler: classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in message handler: classic: listener
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(function): classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(function): classic: listener
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(string): classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(string): classic: listener
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in worker initialization: classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in worker initialization: classic: listener
+interfaces/WorkerGlobalScope/onerror/handled.html	onerror, "handled"
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onerror: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onerror: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onmessage: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onmessage: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-function: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-function: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-string: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-string: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in toplevel: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in toplevel: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onerror: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onerror: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onmessage: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onmessage: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-function: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-function: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-string: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-string: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in toplevel: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in toplevel: classic: listener
+interfaces/WorkerGlobalScope/onerror/not-handled.html	Not handled evaluation error => Worker error listener
+interfaces/WorkerGlobalScope/onerror/not-handled.html	Not handled evaluation error => Worker.onerror handler
+interfaces/WorkerGlobalScope/onerror/propagate-to-window-onerror.html	onerror, "not handled" with only window.onerror defined
+interfaces/WorkerUtils/WindowTimers/001.html	setTimeout
+interfaces/WorkerUtils/WindowTimers/002.html	clearTimeout
+interfaces/WorkerUtils/WindowTimers/003.html	setInterval
+interfaces/WorkerUtils/WindowTimers/004.html	clearInterval
+interfaces/WorkerUtils/WindowTimers/005.html	setInterval when closing
+interfaces/WorkerUtils/navigator/002.html	navigator.appName
+interfaces/WorkerUtils/navigator/003.html	navigator.appVersion
+interfaces/WorkerUtils/navigator/004.html	navigator.platform
+interfaces/WorkerUtils/navigator/005.html	navigator.userAgent
+interfaces/WorkerUtils/navigator/006.html	navigator.onLine
+interfaces/WorkerUtils/navigator/007.html	readonlyness of members of Navigator
+interfaces/WorkerUtils/navigator/language.html	navigator.language
+semantics/multiple-workers/001.html	dedicated
+semantics/multiple-workers/002.html	creating 3 sibling dedicated workers
+semantics/multiple-workers/exposure.any.html	Worker exposure
+semantics/run-a-worker/001.html	worker global scope, dedicated worker
+semantics/run-a-worker/003.html	worker
+semantics/structured-clone/dedicated.html	A detached ArrayBuffer cannot be transferred
+semantics/structured-clone/dedicated.html	A subclass instance will deserialize as its closest serializable superclass
+semantics/structured-clone/dedicated.html	An object whose interface is deleted from the global must still deserialize
+semantics/structured-clone/dedicated.html	Array Blob object, Blob NUL
+semantics/structured-clone/dedicated.html	Array Blob object, Blob basic
+semantics/structured-clone/dedicated.html	Array Blob object, Blob empty
+semantics/structured-clone/dedicated.html	Array Blob object, Blob paired surrogates (invalid utf-8)
+semantics/structured-clone/dedicated.html	Array Blob object, Blob unpaired high surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Array Blob object, Blob unpaired low surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Array Blob object, two Blobs
+semantics/structured-clone/dedicated.html	Array Boolean objects
+semantics/structured-clone/dedicated.html	Array Date objects
+semantics/structured-clone/dedicated.html	Array ImageData object, ImageData 1x1 non-transparent non-black
+semantics/structured-clone/dedicated.html	Array ImageData object, ImageData 1x1 transparent black
+semantics/structured-clone/dedicated.html	Array Number objects
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp empty
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp flags and lastIndex
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp new line
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp slash
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp sticky flag
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp unicode flag
+semantics/structured-clone/dedicated.html	Array String objects
+semantics/structured-clone/dedicated.html	Array primitives
+semantics/structured-clone/dedicated.html	Array sparse
+semantics/structured-clone/dedicated.html	Array with circular reference
+semantics/structured-clone/dedicated.html	Array with identical property values
+semantics/structured-clone/dedicated.html	Array with non-index property
+semantics/structured-clone/dedicated.html	ArrayBuffer
+semantics/structured-clone/dedicated.html	BigInt -9007199254740994n
+semantics/structured-clone/dedicated.html	Blob NUL
+semantics/structured-clone/dedicated.html	Blob basic
+semantics/structured-clone/dedicated.html	Blob empty
+semantics/structured-clone/dedicated.html	Blob paired surrogates (invalid utf-8)
+semantics/structured-clone/dedicated.html	Blob unpaired high surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Blob unpaired low surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Boolean false
+semantics/structured-clone/dedicated.html	Boolean true
+semantics/structured-clone/dedicated.html	Date -0
+semantics/structured-clone/dedicated.html	Date -8.64e15
+semantics/structured-clone/dedicated.html	Date 0
+semantics/structured-clone/dedicated.html	Date 8.64e15
+semantics/structured-clone/dedicated.html	Empty Error object
+semantics/structured-clone/dedicated.html	Error object
+semantics/structured-clone/dedicated.html	EvalError object
+semantics/structured-clone/dedicated.html	File basic
+semantics/structured-clone/dedicated.html	ImageData 1x1 non-transparent non-black
+semantics/structured-clone/dedicated.html	ImageData 1x1 transparent black
+semantics/structured-clone/dedicated.html	Length-tracking DataView
+semantics/structured-clone/dedicated.html	Length-tracking TypedArray
+semantics/structured-clone/dedicated.html	Number -0
+semantics/structured-clone/dedicated.html	Number -9007199254740992
+semantics/structured-clone/dedicated.html	Number -9007199254740994
+semantics/structured-clone/dedicated.html	Number -Infinity
+semantics/structured-clone/dedicated.html	Number 0
+semantics/structured-clone/dedicated.html	Number 0.2
+semantics/structured-clone/dedicated.html	Number 9007199254740992
+semantics/structured-clone/dedicated.html	Number 9007199254740994
+semantics/structured-clone/dedicated.html	Number Infinity
+semantics/structured-clone/dedicated.html	Number NaN
+semantics/structured-clone/dedicated.html	Object Blob object, Blob NUL
+semantics/structured-clone/dedicated.html	Object Blob object, Blob basic
+semantics/structured-clone/dedicated.html	Object Blob object, Blob empty
+semantics/structured-clone/dedicated.html	Object Blob object, Blob paired surrogates (invalid utf-8)
+semantics/structured-clone/dedicated.html	Object Blob object, Blob unpaired high surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Object Blob object, Blob unpaired low surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Object Boolean objects
+semantics/structured-clone/dedicated.html	Object Date objects
+semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 non-transparent non-black
+semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 transparent black
+semantics/structured-clone/dedicated.html	Object Number objects
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp empty
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp flags and lastIndex
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp new line
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp slash
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp sticky flag
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp unicode flag
+semantics/structured-clone/dedicated.html	Object String objects
+semantics/structured-clone/dedicated.html	Object primitives
+semantics/structured-clone/dedicated.html	Object with a getter that throws
+semantics/structured-clone/dedicated.html	Object with circular reference
+semantics/structured-clone/dedicated.html	Object with identical property values
+semantics/structured-clone/dedicated.html	Object with index property and length
+semantics/structured-clone/dedicated.html	Object with non-configurable property
+semantics/structured-clone/dedicated.html	Object with non-enumerable property
+semantics/structured-clone/dedicated.html	Object with non-writable property
+semantics/structured-clone/dedicated.html	Object with property on prototype
+semantics/structured-clone/dedicated.html	ObjectPrototype must lose its exotic-ness when cloned
+semantics/structured-clone/dedicated.html	RangeError object
+semantics/structured-clone/dedicated.html	ReferenceError object
+semantics/structured-clone/dedicated.html	RegExp empty
+semantics/structured-clone/dedicated.html	RegExp flags and lastIndex
+semantics/structured-clone/dedicated.html	RegExp new line
+semantics/structured-clone/dedicated.html	RegExp slash
+semantics/structured-clone/dedicated.html	RegExp sticky flag
+semantics/structured-clone/dedicated.html	RegExp unicode flag
+semantics/structured-clone/dedicated.html	Resizable ArrayBuffer
+semantics/structured-clone/dedicated.html	Resizable ArrayBuffer is transferable
+semantics/structured-clone/dedicated.html	Serializing OOB DataView throws
+semantics/structured-clone/dedicated.html	Serializing OOB TypedArray throws
+semantics/structured-clone/dedicated.html	Serializing a non-serializable platform object fails
+semantics/structured-clone/dedicated.html	String NUL
+semantics/structured-clone/dedicated.html	String astral character
+semantics/structured-clone/dedicated.html	String empty string
+semantics/structured-clone/dedicated.html	String lone high surrogate
+semantics/structured-clone/dedicated.html	String lone low surrogate
+semantics/structured-clone/dedicated.html	SyntaxError object
+semantics/structured-clone/dedicated.html	Transferring OOB DataView throws
+semantics/structured-clone/dedicated.html	Transferring OOB TypedArray throws
+semantics/structured-clone/dedicated.html	Transferring a non-transferable platform object fails
+semantics/structured-clone/dedicated.html	TypeError object
+semantics/structured-clone/dedicated.html	URIError object
+semantics/structured-clone/dedicated.html	primitive BigInt, -0n
+semantics/structured-clone/dedicated.html	primitive BigInt, -9007199254740994000900719925474099400090071992547409940009007199254740994000n
+semantics/structured-clone/dedicated.html	primitive BigInt, -9007199254740994000n
+semantics/structured-clone/dedicated.html	primitive BigInt, 0n
+semantics/structured-clone/dedicated.html	primitive false
+semantics/structured-clone/dedicated.html	primitive null
+semantics/structured-clone/dedicated.html	primitive number, -0
+semantics/structured-clone/dedicated.html	primitive number, -9007199254740992
+semantics/structured-clone/dedicated.html	primitive number, -9007199254740994
+semantics/structured-clone/dedicated.html	primitive number, -Infinity
+semantics/structured-clone/dedicated.html	primitive number, 0
+semantics/structured-clone/dedicated.html	primitive number, 0.2
+semantics/structured-clone/dedicated.html	primitive number, 9007199254740992
+semantics/structured-clone/dedicated.html	primitive number, 9007199254740994
+semantics/structured-clone/dedicated.html	primitive number, Infinity
+semantics/structured-clone/dedicated.html	primitive number, NaN
+semantics/structured-clone/dedicated.html	primitive string, NUL
+semantics/structured-clone/dedicated.html	primitive string, astral character
+semantics/structured-clone/dedicated.html	primitive string, empty string
+semantics/structured-clone/dedicated.html	primitive string, lone high surrogate
+semantics/structured-clone/dedicated.html	primitive string, lone low surrogate
+semantics/structured-clone/dedicated.html	primitive true
+semantics/structured-clone/dedicated.html	primitive undefined
+[excluded]
+SharedWorker-extendedLifetime-blob.html	opens a window (window.open), which the WPT runner does not run
+SharedWorker-extendedLifetime-data.html	opens a window (window.open), which the WPT runner does not run
+SharedWorker-extendedLifetime-named-module.html	opens a window (window.open), which the WPT runner does not run
+SharedWorker-extendedLifetime.html	opens a window (window.open), which the WPT runner does not run
+data-url-shared.html	opens a window (window.open), which the WPT runner does not run
+modules/dedicated-worker-import-csp.html	opens a window (window.open), which the WPT runner does not run
+modules/dedicated-worker-import-referrer.html	opens a window (window.open), which the WPT runner does not run
+modules/shared-worker-import-csp.html	opens a window (window.open), which the WPT runner does not run
+modules/shared-worker-import-referrer.html	opens a window (window.open), which the WPT runner does not run
+same-site-cookies/first-party.all.tentative.https.window.html	opens a window (window.open), which the WPT runner does not run
+same-site-cookies/first-party.default.tentative.https.window.html	opens a window (window.open), which the WPT runner does not run
+same-site-cookies/first-party.none.tentative.https.window.html	opens a window (window.open), which the WPT runner does not run
+same-site-cookies/third-party.all.tentative.sub.https.window.html	opens a window (window.open), which the WPT runner does not run
+same-site-cookies/third-party.default.tentative.sub.https.window.html	opens a window (window.open), which the WPT runner does not run
+same-site-cookies/third-party.none.tentative.sub.https.window.html	opens a window (window.open), which the WPT runner does not run
+shared-worker-partitioned-cookies.tentative.https.html	opens a window (window.open), which the WPT runner does not run
+shared-worker-partitioned.tentative.html	opens a window (window.open), which the WPT runner does not run
+[passing]
+Worker-messageport.html	Test sending messages to workers with no port.
+Worker-multi-port.html	Test empty postMessage throws exception.
+Worker-multi-port.html	Test postMessage with incorrect ports throws exception
+Worker-multi-port.html	Test postMessage with no arguments.
+Worker-multi-port.html	Test postMessage with no port.
+Worker-multi-port.html	Test postMessage with no ports and empty array.
+Worker-multi-port.html	Test postMessage with null ports throws exception.
+Worker-multi-port.html	Test postMessage without sequence throws exception
+Worker-simultaneous-errors.html	Test simultaneous errors on workers.
+Worker-structure-message.html	Tests sending structure message to/from worker.
+Worker-terminate-forever-during-evaluation.html	Worker is terminated during top-level script evaluation
+Worker-terminate-forever.html	Tests terminating a worker that is trying to run forever.
+Worker-timeout-cancel-order.html	Tests setting and canceling timeout in workers.
+Worker-timeout-decreasing-order.html	Tests timeouts on the worker are fired in decreasing order.
+Worker-timeout-increasing-order.html	Tests timeouts on the worker are fired in increasing order.
+WorkerGlobalScope-close.html	Test errors are delivered after close.
+WorkerGlobalScope-close.html	Test sending a message after closing.
+WorkerGlobalScope-close.html	Test terminating a worker after close.
+WorkerGlobalScope-close.html	Test type of close function.
+WorkerGlobalScope_ErrorEvent_colno.htm	 WorkerGlobalScope onerror event handler argument: col 
+WorkerGlobalScope_ErrorEvent_filename.htm	 WorkerGlobalScope onerror event handler argument: location 
+WorkerGlobalScope_ErrorEvent_lineno.htm	 WorkerGlobalScope onerror event handler argument: line 
+WorkerGlobalScope_ErrorEvent_message.htm	 WorkerGlobalScope onerror event handler argument: message 
+WorkerGlobalScope_setInterval.htm	 WorkerGlobalScope API: setInterval() 
+WorkerGlobalScope_setTimeout.htm	 WorkerGlobalScope API: setTimeout() 
+WorkerLocation.htm	 WorkerLocation object 
+WorkerLocation_hash.htm	 WorkerLocation URL decomposition IDL attribute: hash 
+WorkerLocation_hash_encoding.htm	 WorkerLocation.hash with url encoding string 
+WorkerLocation_hash_nonexist.htm	 WorkerLocation.hash with no <fragment> component 
+WorkerLocation_host.htm	 WorkerLocation URL decomposition IDL attribute: host 
+WorkerLocation_hostname.htm	 WorkerLocation URL decomposition IDL attribute: hostname 
+WorkerLocation_href.htm	 WorkerLocation href attribute 
+WorkerLocation_pathname.htm	 WorkerLocation URL decomposition IDL attribute: pathname 
+WorkerLocation_port.htm	 WorkerLocation URL decomposition IDL attribute: port 
+WorkerLocation_protocol.htm	 WorkerLocation URL decomposition IDL attribute: protocol 
+WorkerLocation_search.htm	 WorkerLocation URL decomposition IDL attribute: search 
+WorkerLocation_search_empty.htm	 WorkerLocation.search with empty <query> 
+WorkerLocation_search_fragment.htm	 WorkerLocation.search with <fragment> in <query> 
+WorkerLocation_search_nonexist.htm	 WorkerLocation.search  with no <query> component 
+WorkerNavigator_appName.htm	 WorkerNavigator appName 
+WorkerNavigator_appVersion.htm	 WorkerNavigator appVersion 
+WorkerNavigator_onLine.htm	 WorkerNavigator.onLine 
+WorkerNavigator_platform.htm	 WorkerNavigator.platform 
+WorkerNavigator_userAgent.htm	 WorkerNavigator.userAgent 
+WorkerNavigator_userAgentData.http.html	Test that userAgentData is not available in workers in non-secure contexts
+WorkerPerformanceNow.html	performance.now() exists in dedicated workers and reports reasonable times
+Worker_ErrorEvent_bubbles_cancelable.htm	ErrorEvent on worker doesn't bubble and is cancelable
+Worker_ErrorEvent_error.htm	Error handler outside the worker should not see the error value
+Worker_ErrorEvent_error.htm	Error handlers inside a worker should see the error value
+Worker_ErrorEvent_error.htm	Worker_ErrorEvent_error
+Worker_ErrorEvent_filename.htm	 AbstractWorker ErrorEvent.filename 
+Worker_ErrorEvent_lineno.htm	 AbstractWorker ErrorEvent.lineno 
+Worker_ErrorEvent_message.htm	 AbstractWorker ErrorEvent.message 
+Worker_ErrorEvent_type.htm	 AbstractWorker ErrorEvent.type 
+Worker_NosniffErr.htm	 Worker with nosniff X-Content-Type-Options header 
+Worker_basic.htm	MessageEvent.data
+Worker_basic.htm	MessageEvent.type
+Worker_basic.htm	Worker constructor
+Worker_dispatchEvent_ErrorEvent.htm	 ErrorEvent and Worker.dispatchEvent() 
+Worker_dispatchEvent_ErrorEvent.htm	ErrorEvent constructor called as normal function
+Worker_dispatchEvent_ErrorEvent.htm	initErrorEvent
+Worker_script_mimetype.htm	blob: URLs should load, despite no MIME type for the backing Blob
+Worker_script_mimetype.htm	blob: URLs should load, despite the wrong MIME type for the backing Blob
+Worker_script_mimetype.htm	data: URLs should load, despite the wrong MIME type
+Worker_terminate_event_queue.htm	 AbstractWorker terminate(): clear event queue 
+constructors/Worker/AbstractWorker.onerror.html	AbstractWorker.onerror
+constructors/Worker/Blob-url.html	Worker supports Blob url
+constructors/Worker/Worker-constructor.html	Test Worker creation with empty script URL.
+constructors/Worker/Worker-constructor.html	Test invalid script URL.
+constructors/Worker/Worker-constructor.html	Test not existent script URL.
+constructors/Worker/Worker-constructor.html	Test recursive Worker creation.
+constructors/Worker/Worker-constructor.html	Test the Worker object defines postMessage() and addEventListener().
+constructors/Worker/Worker-constructor.html	Test toString propagation exception.
+constructors/Worker/Worker-constructor.html	Test worker creation with no arguments
+constructors/Worker/constructor-utf16-bom.html	Worker with UTF-16BE BOM
+constructors/Worker/constructor-utf16-bom.html	Worker with UTF-16LE BOM
+constructors/Worker/ctor-1.html	1 as argument
+constructors/Worker/ctor-null.html	null as argument
+constructors/Worker/ctor-undefined.html	undefined as argument
+constructors/Worker/same-origin.html	data_url
+constructors/Worker/same-origin.html	non-parsable URL
+constructors/Worker/use-base-url.html	Use the document base url when resolving worker URLs
+dedicated-worker-from-blob-url.window.html	Blob URLs should not resolve relative to document base URL.
+dedicated-worker-from-blob-url.window.html	Creating a dedicated worker from a blob URL works immediately before revoking.
+dedicated-worker-from-blob-url.window.html	Creating a dedicated worker from a blob URL works.
+dedicated-worker-runtime-error-is-not-parse-error.html	JSON.parse() error dispatches ErrorEvent at Worker
+dedicated-worker-runtime-error-is-not-parse-error.html	eval() with syntax error dispatches ErrorEvent at Worker
+interfaces/DedicatedWorkerGlobalScope/postMessage/event-ports-dedicated.html	e.ports in dedicated worker
+interfaces/DedicatedWorkerGlobalScope/postMessage/imagedata-cloned-canvas-in-array.html	posting an imagedata (from a cloned canvas) in an array
+interfaces/DedicatedWorkerGlobalScope/postMessage/message-event.html	Properties of the 'message' event
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-dictionary.html	Using dictionary as postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null-in-array.html	Using [null] in postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null.html	Using null in postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-undefined.html	Using undefined in postMessage's second argument
+interfaces/DedicatedWorkerGlobalScope/postMessage/setting-postMessage.html	setting postMessage
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-imagedata.html	structured clone of ImageData
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	1
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	Infinity
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	NaN
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	array
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	date
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	error
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	false
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	null
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	object
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	regexp
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	self
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	string
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	structured clone of message
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	true
+interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html	undefined
+interfaces/WorkerGlobalScope/close/incoming-message.html	close() and incoming message
+interfaces/WorkerGlobalScope/close/sending-messages.html	close() and sending messages
+interfaces/WorkerGlobalScope/close/setInterval.html	close() and setInterval
+interfaces/WorkerGlobalScope/close/setTimeout.html	close() and setTimeout
+interfaces/WorkerGlobalScope/location/members.html	members of WorkerLocation
+interfaces/WorkerGlobalScope/location/setting-members.html	setting members of WorkerLocation
+interfaces/WorkerGlobalScope/location/worker-separate-file.html	location with a worker in separate file
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in message handler: classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in message handler: classic: listener
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(function): classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(function): classic: listener
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(string): classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in setTimeout(string): classic: listener
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in worker initialization: classic: handler
+interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in worker initialization: classic: listener
+interfaces/WorkerGlobalScope/onerror/handled.html	onerror, "handled"
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onerror: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onerror: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onmessage: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in onmessage: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-function: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-function: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-string: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in setTimeout-string: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in toplevel: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html	Throw DOMException-TypeError in toplevel: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onerror: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onerror: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onmessage: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in onmessage: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-function: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-function: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-string: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in setTimeout-string: classic: listener
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in toplevel: classic: handler
+interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in toplevel: classic: listener
+interfaces/WorkerGlobalScope/onerror/not-handled.html	Not handled evaluation error => Worker error listener
+interfaces/WorkerGlobalScope/onerror/not-handled.html	Not handled evaluation error => Worker.onerror handler
+interfaces/WorkerGlobalScope/onerror/propagate-to-window-onerror.html	onerror, "not handled" with only window.onerror defined
+interfaces/WorkerUtils/WindowTimers/001.html	setTimeout
+interfaces/WorkerUtils/WindowTimers/002.html	clearTimeout
+interfaces/WorkerUtils/WindowTimers/003.html	setInterval
+interfaces/WorkerUtils/WindowTimers/004.html	clearInterval
+interfaces/WorkerUtils/WindowTimers/005.html	setInterval when closing
+interfaces/WorkerUtils/importScripts/005.html	importScripts separate scripts
+interfaces/WorkerUtils/navigator/002.html	navigator.appName
+interfaces/WorkerUtils/navigator/003.html	navigator.appVersion
+interfaces/WorkerUtils/navigator/004.html	navigator.platform
+interfaces/WorkerUtils/navigator/005.html	navigator.userAgent
+interfaces/WorkerUtils/navigator/006.html	navigator.onLine
+interfaces/WorkerUtils/navigator/007.html	readonlyness of members of Navigator
+interfaces/WorkerUtils/navigator/language.html	navigator.language
+modules/dedicated-worker-options-type.html	Test worker construction with an empty worker type.
+modules/dedicated-worker-options-type.html	Test worker construction with an unknown worker type.
+modules/dedicated-worker-options-type.html	Test worker construction with the "classic" worker type.
+modules/dedicated-worker-options-type.html	Test worker construction with the default worker type.
+postMessage_DataCloneErr.htm	 postMessage() with WorkerNavigator 
+postMessage_clone_port.htm	 postMessage(): clone a port 
+postMessage_clone_port_error.htm	 postMessage(): cloning source port 
+postMessage_event_properties.htm	 postMessage(): MessageEvent properties 
+postMessage_ports_readonly_array.htm	 postMessage(): read-only ports array 
+postMessage_target_source.htm	 postMessage(): target port and source port 
+same-origin-check.sub.html	SharedWorker: cross-origin (classic)
+same-origin-check.sub.html	SharedWorker: cross-origin (module)
+same-origin-check.sub.html	SharedWorker: cross-origin-to-same-origin-redirect (classic)
+same-origin-check.sub.html	SharedWorker: cross-origin-to-same-origin-redirect (module)
+same-origin-check.sub.html	SharedWorker: same-origin-to-cross-origin-redirect (classic)
+same-origin-check.sub.html	SharedWorker: same-origin-to-cross-origin-redirect (module)
+same-origin-check.sub.html	SharedWorker: same-origin-to-cross-origin-to-same-origin-redirect (classic)
+same-origin-check.sub.html	SharedWorker: same-origin-to-cross-origin-to-same-origin-redirect (module)
+same-origin-check.sub.html	Worker: cross-origin (classic)
+same-origin-check.sub.html	Worker: cross-origin (module)
+same-origin-check.sub.html	Worker: cross-origin-to-same-origin-redirect (classic)
+same-origin-check.sub.html	Worker: cross-origin-to-same-origin-redirect (module)
+same-origin-check.sub.html	Worker: same-origin-to-cross-origin-redirect (classic)
+same-origin-check.sub.html	Worker: same-origin-to-cross-origin-redirect (module)
+same-origin-check.sub.html	Worker: same-origin-to-cross-origin-to-same-origin-redirect (classic)
+same-origin-check.sub.html	Worker: same-origin-to-cross-origin-to-same-origin-redirect (module)
+semantics/encodings/001.html	encoding, dedicated worker
+semantics/multiple-workers/001.html	dedicated
+semantics/multiple-workers/002.html	creating 3 sibling dedicated workers
+semantics/multiple-workers/exposure.any.html	Worker exposure
+semantics/run-a-worker/001.html	worker global scope, dedicated worker
+semantics/run-a-worker/003.html	worker
+semantics/structured-clone/dedicated.html	A detached ArrayBuffer cannot be transferred
+semantics/structured-clone/dedicated.html	A subclass instance will deserialize as its closest serializable superclass
+semantics/structured-clone/dedicated.html	An object whose interface is deleted from the global must still deserialize
+semantics/structured-clone/dedicated.html	Array Blob object, Blob NUL
+semantics/structured-clone/dedicated.html	Array Blob object, Blob basic
+semantics/structured-clone/dedicated.html	Array Blob object, Blob empty
+semantics/structured-clone/dedicated.html	Array Blob object, Blob paired surrogates (invalid utf-8)
+semantics/structured-clone/dedicated.html	Array Blob object, Blob unpaired high surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Array Blob object, Blob unpaired low surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Array Blob object, two Blobs
+semantics/structured-clone/dedicated.html	Array Boolean objects
+semantics/structured-clone/dedicated.html	Array Date objects
+semantics/structured-clone/dedicated.html	Array ImageData object, ImageData 1x1 non-transparent non-black
+semantics/structured-clone/dedicated.html	Array ImageData object, ImageData 1x1 transparent black
+semantics/structured-clone/dedicated.html	Array Number objects
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp empty
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp flags and lastIndex
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp new line
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp slash
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp sticky flag
+semantics/structured-clone/dedicated.html	Array RegExp object, RegExp unicode flag
+semantics/structured-clone/dedicated.html	Array String objects
+semantics/structured-clone/dedicated.html	Array primitives
+semantics/structured-clone/dedicated.html	Array sparse
+semantics/structured-clone/dedicated.html	Array with circular reference
+semantics/structured-clone/dedicated.html	Array with identical property values
+semantics/structured-clone/dedicated.html	Array with non-index property
+semantics/structured-clone/dedicated.html	ArrayBuffer
+semantics/structured-clone/dedicated.html	BigInt -9007199254740994n
+semantics/structured-clone/dedicated.html	Blob NUL
+semantics/structured-clone/dedicated.html	Blob basic
+semantics/structured-clone/dedicated.html	Blob empty
+semantics/structured-clone/dedicated.html	Blob paired surrogates (invalid utf-8)
+semantics/structured-clone/dedicated.html	Blob unpaired high surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Blob unpaired low surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Boolean false
+semantics/structured-clone/dedicated.html	Boolean true
+semantics/structured-clone/dedicated.html	Date -0
+semantics/structured-clone/dedicated.html	Date -8.64e15
+semantics/structured-clone/dedicated.html	Date 0
+semantics/structured-clone/dedicated.html	Date 8.64e15
+semantics/structured-clone/dedicated.html	Empty Error object
+semantics/structured-clone/dedicated.html	Error object
+semantics/structured-clone/dedicated.html	EvalError object
+semantics/structured-clone/dedicated.html	File basic
+semantics/structured-clone/dedicated.html	ImageData 1x1 non-transparent non-black
+semantics/structured-clone/dedicated.html	ImageData 1x1 transparent black
+semantics/structured-clone/dedicated.html	Length-tracking DataView
+semantics/structured-clone/dedicated.html	Length-tracking TypedArray
+semantics/structured-clone/dedicated.html	Number -0
+semantics/structured-clone/dedicated.html	Number -9007199254740992
+semantics/structured-clone/dedicated.html	Number -9007199254740994
+semantics/structured-clone/dedicated.html	Number -Infinity
+semantics/structured-clone/dedicated.html	Number 0
+semantics/structured-clone/dedicated.html	Number 0.2
+semantics/structured-clone/dedicated.html	Number 9007199254740992
+semantics/structured-clone/dedicated.html	Number 9007199254740994
+semantics/structured-clone/dedicated.html	Number Infinity
+semantics/structured-clone/dedicated.html	Number NaN
+semantics/structured-clone/dedicated.html	Object Blob object, Blob NUL
+semantics/structured-clone/dedicated.html	Object Blob object, Blob basic
+semantics/structured-clone/dedicated.html	Object Blob object, Blob empty
+semantics/structured-clone/dedicated.html	Object Blob object, Blob paired surrogates (invalid utf-8)
+semantics/structured-clone/dedicated.html	Object Blob object, Blob unpaired high surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Object Blob object, Blob unpaired low surrogate (invalid utf-8)
+semantics/structured-clone/dedicated.html	Object Boolean objects
+semantics/structured-clone/dedicated.html	Object Date objects
+semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 non-transparent non-black
+semantics/structured-clone/dedicated.html	Object ImageData object, ImageData 1x1 transparent black
+semantics/structured-clone/dedicated.html	Object Number objects
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp empty
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp flags and lastIndex
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp new line
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp slash
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp sticky flag
+semantics/structured-clone/dedicated.html	Object RegExp object, RegExp unicode flag
+semantics/structured-clone/dedicated.html	Object String objects
+semantics/structured-clone/dedicated.html	Object primitives
+semantics/structured-clone/dedicated.html	Object with a getter that throws
+semantics/structured-clone/dedicated.html	Object with circular reference
+semantics/structured-clone/dedicated.html	Object with identical property values
+semantics/structured-clone/dedicated.html	Object with index property and length
+semantics/structured-clone/dedicated.html	Object with non-configurable property
+semantics/structured-clone/dedicated.html	Object with non-enumerable property
+semantics/structured-clone/dedicated.html	Object with non-writable property
+semantics/structured-clone/dedicated.html	Object with property on prototype
+semantics/structured-clone/dedicated.html	ObjectPrototype must lose its exotic-ness when cloned
+semantics/structured-clone/dedicated.html	RangeError object
+semantics/structured-clone/dedicated.html	ReferenceError object
+semantics/structured-clone/dedicated.html	RegExp empty
+semantics/structured-clone/dedicated.html	RegExp flags and lastIndex
+semantics/structured-clone/dedicated.html	RegExp new line
+semantics/structured-clone/dedicated.html	RegExp slash
+semantics/structured-clone/dedicated.html	RegExp sticky flag
+semantics/structured-clone/dedicated.html	RegExp unicode flag
+semantics/structured-clone/dedicated.html	Resizable ArrayBuffer
+semantics/structured-clone/dedicated.html	Resizable ArrayBuffer is transferable
+semantics/structured-clone/dedicated.html	Serializing OOB DataView throws
+semantics/structured-clone/dedicated.html	Serializing OOB TypedArray throws
+semantics/structured-clone/dedicated.html	Serializing a non-serializable platform object fails
+semantics/structured-clone/dedicated.html	String NUL
+semantics/structured-clone/dedicated.html	String astral character
+semantics/structured-clone/dedicated.html	String empty string
+semantics/structured-clone/dedicated.html	String lone high surrogate
+semantics/structured-clone/dedicated.html	String lone low surrogate
+semantics/structured-clone/dedicated.html	SyntaxError object
+semantics/structured-clone/dedicated.html	Transferring OOB DataView throws
+semantics/structured-clone/dedicated.html	Transferring OOB TypedArray throws
+semantics/structured-clone/dedicated.html	Transferring a non-transferable platform object fails
+semantics/structured-clone/dedicated.html	TypeError object
+semantics/structured-clone/dedicated.html	URIError object
+semantics/structured-clone/dedicated.html	primitive BigInt, -0n
+semantics/structured-clone/dedicated.html	primitive BigInt, -9007199254740994000900719925474099400090071992547409940009007199254740994000n
+semantics/structured-clone/dedicated.html	primitive BigInt, -9007199254740994000n
+semantics/structured-clone/dedicated.html	primitive BigInt, 0n
+semantics/structured-clone/dedicated.html	primitive false
+semantics/structured-clone/dedicated.html	primitive null
+semantics/structured-clone/dedicated.html	primitive number, -0
+semantics/structured-clone/dedicated.html	primitive number, -9007199254740992
+semantics/structured-clone/dedicated.html	primitive number, -9007199254740994
+semantics/structured-clone/dedicated.html	primitive number, -Infinity
+semantics/structured-clone/dedicated.html	primitive number, 0
+semantics/structured-clone/dedicated.html	primitive number, 0.2
+semantics/structured-clone/dedicated.html	primitive number, 9007199254740992
+semantics/structured-clone/dedicated.html	primitive number, 9007199254740994
+semantics/structured-clone/dedicated.html	primitive number, Infinity
+semantics/structured-clone/dedicated.html	primitive number, NaN
+semantics/structured-clone/dedicated.html	primitive string, NUL
+semantics/structured-clone/dedicated.html	primitive string, astral character
+semantics/structured-clone/dedicated.html	primitive string, empty string
+semantics/structured-clone/dedicated.html	primitive string, lone high surrogate
+semantics/structured-clone/dedicated.html	primitive string, lone low surrogate
+semantics/structured-clone/dedicated.html	primitive true
+semantics/structured-clone/dedicated.html	primitive undefined
+worker-url-encoding.html	Worker URL is parsed using document encoding

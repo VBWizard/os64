@@ -321,9 +321,9 @@ mutants = [
     ('a-window-message-breaking-a-lane-is-not-said', OPEN,
      '    a->refusal->lane = broke.rule == D_UNPACK_LANE;\n', '    a->refusal->lane = false;\n'),
     ('an-unread-pack-is-not-said', OPEN,
-     '    refusal->unread = !a.unpacked;\n', '    refusal->unread = false;\n'),
+     '    refusal->unread = !a.arrival.unpacked;\n', '    refusal->unread = false;\n'),
     ('a-departed-frame-keeps-its-lanes', CORE,
-     '    d_message_far_end(dom);\n    departure_detach(dom);\n', '    departure_detach(dom);\n'),
+     '    d_message_far_end(dom);\n    d_workers_drain(dom);\n', '    d_workers_drain(dom);\n'),
     ('a-far-end-stops-at-the-first', MESSAGE,
      '            again = true;\n            break;\n', '            break;\n'),
 ]

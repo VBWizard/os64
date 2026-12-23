@@ -994,6 +994,16 @@ static int is_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
     return sequence;
 }
 
+int d_post_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, JSValue **transfer,
+                    size_t *count)
+{
+    int sequence = argc > 1 ? is_sequence(dom, ctx, argv[1]) : 0;
+    if (sequence < 0) return -1;
+    if (sequence == 0) return d_clone_transfer(dom, ctx, argc, argv, 1, transfer, count);
+    int converted = d_sequence(dom, ctx, argv[1], D_SEQUENCE_MAX, transfer, count);
+    return converted == 0 ? d_clone_objects(ctx, *transfer, *count) : converted;
+}
+
 /* postMessage(message, transfer) and postMessage(message, {transfer})
  * (HTML's message port post message steps): the overloads told apart as
  * WebIDL tells them (is_sequence), the message serialized whatever becomes
@@ -1024,14 +1034,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (p->shipped) return JS_UNDEFINED;
     JSValue *transfer = NULL;
     size_t count = 0;
-    int sequence = argc > 1 ? is_sequence(dom, ctx, argv[1]) : 0;
-    int converted = sequence < 0 ? -1 : 0;
-    if (sequence > 0) {
-        converted = d_sequence(dom, ctx, argv[1], D_SEQUENCE_MAX, &transfer, &count);
-        if (converted == 0) converted = d_clone_objects(ctx, transfer, count);
-    } else if (converted == 0) {
-        converted = d_clone_transfer(dom, ctx, argc, argv, 1, &transfer, &count);
-    }
+    int converted = d_post_transfer(dom, ctx, argc, argv, &transfer, &count);
     bool doomed = false;
     for (size_t i = 0; converted == 0 && i < count; i++) {
         if (same_object(transfer[i], self)) {
@@ -1228,8 +1231,9 @@ static int channel_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
+    /* A worker's postMessage is its scope's (worker.c), not a window's. */
     if (d_clone_setup(dom, ctx, global) < 0 || d_message_event_install(dom, ctx, global) < 0 ||
-        d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0 ||
+        (!d_is_worker(dom) && d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0) ||
         channel_install(dom, ctx, global) < 0)
         return -1;
     return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
