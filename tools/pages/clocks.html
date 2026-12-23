@@ -17,7 +17,7 @@ td.n { font-family: monospace; }
 </head>
 <body>
 <h1>Clocks</h1>
-<p><button id=press>Click me</button> <input id=field placeholder="type a letter"></p>
+<p><button id=button>Click me</button> <input id=field placeholder="type a letter"></p>
 <table>
 <thead><tr><th>Time</th><th>yonder</th><th>Chrome 159</th></tr></thead>
 <tbody id=rows></tbody>
@@ -88,7 +88,7 @@ addEventListener('load', function (e) {
 });
 
 var stamps = {};
-var press = document.getElementById('press');
+var press = document.getElementById('button');
 ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (type) {
     press.addEventListener(type, function (e) { stamps[type] = e.timeStamp; });
 });
