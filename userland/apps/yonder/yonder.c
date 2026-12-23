@@ -1261,7 +1261,8 @@ typedef struct Page {
     // references resolve against the parent's base: page_base_address),
     // the asker's for an about:blank a script asked for (`frame_asked`,
     // below; as its binding was made with, so an opaque one carries the
-    // cluster's token, as do the frames that inherit it), its final
+    // cluster's token, as do the frames that inherit it; a new opaque one
+    // when the asker's is a file's, frame_blank), its final
     // address's for any other load, opaque for the empty
     // document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
@@ -1298,7 +1299,9 @@ typedef struct Page {
     // AN ABOUT:BLANK A SCRIPT ASKED FOR (`frame_asked`; frame_blank)
     // is the asker's document, as other browsers make it: of its origin as
     // its binding was made with, an opaque one the same identity
-    // (frame_origin; navigation_source), and its encryption (`encrypted`),
+    // (frame_origin; navigation_source), except that a file's ask makes a
+    // new opaque origin the asker cannot reach (frame_blank, as Chrome
+    // does), and of its encryption (`encrypted`),
     // its fallback base the asker's document base as it was at the ask
     // (`frame_base`, a copy, which page_base_address answers), its
     // referrer judged from the asker's address against about:blank, which
@@ -5736,15 +5739,22 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
 
 // An empty document committed (frame_commit) at about:blank, of `origin`
 // (NULL: the parent's), or the asker's document when a script asked for it
-// (`asked`, whose origin it is; Page.frame_asked); with no memory, or while
-// its frames cannot go, the frame keeps the one it has, and the answer is
-// false.
+// (`asked`, whose origin it is, as its binding was made with; Page.
+// frame_asked); with no memory, or while its frames cannot go, the frame
+// keeps the one it has, and the answer is false.
+// A FILE'S ASK IS THE EXCEPTION, as Chrome 159 makes it: a blank a document
+// of a file's origin asks for (its `file` mark, way_origin_t) is a NEW
+// opaque origin, which the asker cannot reach. That new origin carries no
+// file mark, the answer that grants nothing (no storage): what Chrome gives
+// it there cannot be seen, since the blank runs no script and its asker
+// cannot reach it.
 static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked)
 {
+    static const way_origin_t fresh = {.opaque = true};
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     if (asked != NULL)
-        origin = asked->origin;
+        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;
     if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL, asked)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
@@ -24834,7 +24844,8 @@ static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
 // href>` against page_base_address, page_encrypted), and the origin its
 // binding was made with (yonder_scripts_origin: an opaque one is its
 // cluster's token, so an about:blank made of it is the same origin as the
-// asker, which page_origin's untokened opaque answer never is), which the
+// asker, which page_origin's untokened opaque answer never is; a file's is
+// the exception frame_blank makes), which the
 // request carries to its perform, so it is performed from them whatever
 // becomes of that Page by then. Only a host with a binding runs the script
 // that asks, so the bound origin is there for a root and for a frame

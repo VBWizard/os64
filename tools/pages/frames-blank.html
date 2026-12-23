@@ -19,14 +19,16 @@ in the same task. Other browsers make the grandchild a new document, in a
 new window, of the asker's: its base this page's as it was at the ask, its
 referrer this page's origin alone, its cookies the child's address's. A
 reload of it keeps that base and has no referrer. The empty frame beside
-it was born here; this page sends it to about:blank and then reloads it,
-and each time it stays this page's, reachable from here, as a local file
-too, whose origin is opaque. With <code>frames = on</code> and
-<code>scripts = on</code> in <code>yonder.conf</code> every line should
-read <code>pass</code>; with frames off no frame has a document and the
-lines read <code>FAIL</code>. Opened as a local file only the empty
-frame's lines run: a file: child is an origin of its own, which this page
-may not read. Each line goes to the console too.</p>
+it was born here, and is this page's; this page sends it to about:blank
+and then reloads it, and each time it stays this page's, reachable from
+here. With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>; with
+frames off no frame has a document and the lines read <code>FAIL</code>.
+Opened as a local file only the empty frame's lines run, and read what
+other browsers do there: a file: child is an origin of its own, which this
+page may not read, and an about:blank a local file asks for is a new
+origin, which it may not reach either. Each line goes to the console
+too.</p>
 <iframe id="c" src="frames-blank-child.html"></iframe><iframe id="n"></iframe>
 <ol id="out"></ol>
 <script>
@@ -51,8 +53,9 @@ function leaf() {
 function reaches(n) {
     try { return n.document.URL === 'about:blank' && n.origin === self.origin; } catch (e) { return false; }
 }
-// The empty frame: sent to about:blank, then reloaded; each time this
-// page's, reachable from here. Then `then`.
+// The empty frame: born this page's; sent to about:blank, then reloaded,
+// each time this page's, reachable from here; but sent there by a local
+// file, a new origin this page cannot reach. Then `then`.
 function own(then) {
     var n = document.getElementById('n').contentWindow;
     if (n === null) {
@@ -60,9 +63,15 @@ function own(then) {
         then();
         return;
     }
+    line('the empty frame, born here, is this page\'s', reaches(n));
     n.location = 'about:blank';
     setTimeout(function () {
-        line('the empty frame, sent to about:blank by this page, is this page\'s', reaches(n));
+        if (location.protocol === 'file:') {
+            line('sent to about:blank by a local file, it is a new origin this page cannot reach', !reaches(n));
+            then();
+            return;
+        }
+        line('sent to about:blank by this page, it is this page\'s', reaches(n));
         n.location.reload();
         setTimeout(function () {
             line('and reloaded, it is still this page\'s', reaches(n));

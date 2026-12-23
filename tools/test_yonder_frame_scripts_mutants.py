@@ -722,8 +722,8 @@ mutants = [
      '        if (address != NULL && ask != NULL && ask->from != NULL) {\n',
      '        if (false && address != NULL && ask != NULL && ask->from != NULL) {\n', BLANK),
     ('blank-asked-of-parents-origin', YONDER,
-     '    if (asked != NULL)\n        origin = asked->origin;\n',
-     '    if (false)\n        origin = asked->origin;\n', BLANK),
+     '    if (asked != NULL)\n        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n',
+     '    if (false)\n        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n', BLANK),
     ('blank-asked-base-dropped', YONDER,
      '    if (asked != NULL && asked->base != NULL)\n        c->frame_base = text_copy(asked->base);\n',
      '    if (false)\n        c->frame_base = text_copy(asked->base);\n', BLANK),
@@ -762,6 +762,9 @@ mutants = [
     ('blank-opaque-reminted', SCRIPTS,
      '    return !out->opaque || out->id != 0 || os64_dom_cluster_opaque_origin_for(',
      '    return !out->opaque || os64_dom_cluster_opaque_origin_for(', BLANK),
+    ('blank-file-ask-keeps-asker', YONDER,
+     '        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n',
+     '        origin = asked->origin != NULL ? asked->origin : &fresh;\n', BLANK),
 ]
 
 caught, missed, unbuilt = [], [], []

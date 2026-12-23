@@ -1,7 +1,8 @@
 /* AN ABOUT:BLANK A SCRIPT ASKS A FRAME FOR (IFRAME.md, as built in
  * F.12.6; DEBTS row 629 paid): the asker's document, in a new window, as
  * other browsers make it: of the asker's origin as bound (an opaque one
- * the same identity) and its encryption, its fallback base the asker's
+ * the same identity, except that a file's ask makes a new opaque origin
+ * the asker cannot reach, as Chrome does) and its encryption, its fallback base the asker's
  * document base as it was at the ask, its referrer the asker's origin
  * alone, its cookies of the address its parent's are of and none while
  * its origin is not that address's. An about:blank nobody
@@ -224,24 +225,50 @@ static void frames_blank_cases(void) {
     }
 
     /* AN OPAQUE ASKER: the blank is of the asker's origin as its binding
-     * was made with, the same opaque identity, so the asker reaches it. A
-     * file: page reloading its born blank and blanking its file: frame; a
-     * file: frame blanking itself, which its parent, another opaque origin,
-     * cannot reach before or after; and a data: page, opaque and no file. */
+     * was made with, the same opaque identity, so the asker reaches it: a
+     * data: page, opaque and no file, asking and reloading. A FILE'S ASK
+     * is Chrome 159's exception (frame_blank): a new opaque origin, with
+     * no file mark, which the asker cannot reach, while the born blank it
+     * never asked for stays reachable: a file: page reloading its born
+     * blank and blanking its file: frame, and a file: frame blanking
+     * itself, whose blank neither it nor its parent is. */
     {
-        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","file:///home/blank-a.html",true);
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","data:text/html,page",true);
         frames_scripts_settle();
-        (void)frames_js("frames[0].location.reload()");
+        (void)frames_js("frames[0].location='about:blank'");
         frames_scripts_settle();
         Page *n=frames_of(&g.page,"n");
         way_origin_t asker, blank;
         check(n!=NULL && n->frame_asked && blank_origin_of(&g.page,&asker) && blank_origin_of(n,&blank) &&
-              asker.opaque && way_origin_same(&asker,&blank),
-              "frames blank: a file: page's reloaded born blank is of the page's origin as bound");
+              asker.opaque && !asker.file && way_origin_same(&asker,&blank),
+              "frames blank: a data: page's asked blank is of its opaque origin as bound");
+        check(frames_js("var r;try{r=frames[0].document.URL}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
+              os64_streq(frames_text_in(&g.page,"out"),"about:blank"),
+              "frames blank: and the page reaches it");
+        (void)frames_js("frames[0].location.reload()");
+        frames_scripts_settle();
+        n=frames_of(&g.page,"n");
+        check(n!=NULL && n->frame_asked && blank_origin_of(n,&blank) && way_origin_same(&asker,&blank) &&
+              frames_js("var r;try{r=frames[0].document.URL}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
+              os64_streq(frames_text_in(&g.page,"out"),"about:blank"),
+              "frames blank: and reloaded, it is still the page's and reached");
+        frames_load_drop();
+
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","file:///home/blank-a.html",true);
+        frames_scripts_settle();
         check(frames_js(BLANK_STORAGE "var w=frames[0],r;try{r=[w.document.URL,self.origin,w.origin,blank_storage(self)==blank_storage(w)]"
                         ".join('|')}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
               os64_streq(frames_text_in(&g.page,"out"),"about:blank|null|null|true"),
-              "frames blank: and the page reaches it, its storage as the page's");
+              "frames blank: a file: page reaches its born blank, its storage as the page's");
+        (void)frames_js("frames[0].location.reload()");
+        frames_scripts_settle();
+        n=frames_of(&g.page,"n");
+        check(n!=NULL && n->frame_asked && blank_origin_of(&g.page,&asker) && blank_origin_of(n,&blank) &&
+              asker.opaque && asker.file && blank.opaque && !blank.file && !way_origin_same(&asker,&blank),
+              "frames blank: reloaded, the born blank is a new opaque origin, no file's");
+        check(frames_js("var r;try{r=frames[0].document.URL}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
+              os64_streq(frames_text_in(&g.page,"out"),"SecurityError"),
+              "frames blank: which the page cannot reach");
         frames_load_drop();
 
         static const char frame_b[]="<p id=x>b</p><script>addEventListener('message',function(e){"
@@ -254,13 +281,12 @@ static void frames_blank_cases(void) {
         (void)frames_js("frames[0].location='about:blank'");
         frames_scripts_settle();
         b=frames_of(&g.page,"b");
-        check(b!=NULL && b->frame_asked && blank_origin_of(&g.page,&asker) && blank_origin_of(b,&blank) &&
-              way_origin_same(&asker,&blank),
-              "frames blank: the page blanks it: of the page's origin as bound");
-        check(frames_js(BLANK_STORAGE "var w=frames[0],r;try{r=[w.document.URL,w.origin,blank_storage(self)==blank_storage(w)].join('|')}"
-                        "catch(e){r=e.name}document.getElementById('out').textContent=r") &&
-              os64_streq(frames_text_in(&g.page,"out"),"about:blank|null|true"),
-              "frames blank: and reaches it");
+        check(b!=NULL && b->frame_asked && os64_streq(b->way.url,"about:blank") && blank_origin_of(&g.page,&asker) &&
+              blank_origin_of(b,&blank) && blank.opaque && !blank.file && !way_origin_same(&asker,&blank),
+              "frames blank: the page blanks it: a new opaque origin, no file's");
+        check(frames_js("var r;try{r=frames[0].document.URL}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
+              os64_streq(frames_text_in(&g.page,"out"),"SecurityError"),
+              "frames blank: which the page cannot reach");
         frames_load_drop();
 
         frames_load_page("<p id=out>-</p><iframe id=b src=blank-b.html></iframe>","file:///home/blank-a.html",true);
@@ -273,24 +299,11 @@ static void frames_blank_cases(void) {
         frames_scripts_settle();
         b=frames_of(&g.page,"b");
         check(b!=NULL && b->frame_asked && os64_streq(b->way.url,"about:blank") && blank_origin_of(b,&blank) &&
-              way_origin_same(&own,&blank),
-              "frames blank: blanking itself, its blank is of its own origin as bound");
+              blank.opaque && !blank.file && !way_origin_same(&own,&blank) && !way_origin_same(&asker,&blank),
+              "frames blank: blanking itself, its blank is a new opaque origin, neither its own nor the page's");
         check(frames_js("var r;try{r=frames[0].document.URL}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
               os64_streq(frames_text_in(&g.page,"out"),"SecurityError"),
               "frames blank: which its parent cannot reach, as it could not reach the frame");
-        frames_load_drop();
-
-        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","data:text/html,page",true);
-        frames_scripts_settle();
-        (void)frames_js("frames[0].location='about:blank'");
-        frames_scripts_settle();
-        n=frames_of(&g.page,"n");
-        check(n!=NULL && n->frame_asked && blank_origin_of(&g.page,&asker) && blank_origin_of(n,&blank) &&
-              asker.opaque && !asker.file && way_origin_same(&asker,&blank),
-              "frames blank: a data: page's asked blank is of its opaque origin as bound");
-        check(frames_js("var r;try{r=frames[0].document.URL}catch(e){r=e.name}document.getElementById('out').textContent=r") &&
-              os64_streq(frames_text_in(&g.page,"out"),"about:blank"),
-              "frames blank: and the page reaches it");
         frames_load_drop();
     }
 }

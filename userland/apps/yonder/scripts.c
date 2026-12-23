@@ -2083,7 +2083,8 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
 // about:blank a script asked for is its asker's origin as bound, the same
 // identity: yonder.c navigation_source); a new opaque token of the
 // cluster's when it is opaque with none (a refused or failed load's empty
-// document, a file:, whose mark it keeps); and with no `origin`, the one
+// document, a file:, whose mark it keeps, and the blank a file's document
+// asks for, yonder.c frame_blank); and with no `origin`, the one
 // an about:blank document inherits, its holder's (the root's for a frame
 // of the root's document). False when the cluster gives no token.
 static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, const way_origin_t *origin,
