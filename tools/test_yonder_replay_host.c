@@ -1407,10 +1407,10 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         }
         if(rp_navigated)
             return RP_NAVIGATED;
-        /* A turn with more to do, or one that woke a worker (a message to
-         * it, a port's record its take handed on, a timer come due), is
-         * followed by another before the clock moves, once the workers
-         * have settled again. */
+        /* A turn with more to do, or one after which a worker runs (a
+         * message the turn gave it, a port's record its take handed on, a
+         * timer of its own already due), is followed by another before the
+         * clock moves, once the workers have settled again. */
         yonder_workers_state_t workers=yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
         if(more || workers==YONDER_WORKERS_RUNNING) {
             if(++busy>=RP_BUSY_MAX) return RP_BUSY;
@@ -3947,14 +3947,16 @@ static int rp_self_test(const char *work) {
          "document.getElementById('out').textContent=e.data}</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/worker-1252",false,WAY_BODY_HTML),
          "workerUndecoded FAILED","workers: 1 started",0,false,false,false},
-        /* Two workers sending three messages each from one tick: the page
-         * takes them in the order the workers were made, each worker's in
-         * its own order, whichever thread the host ran first. */
+        /* Two workers sending three messages each from one tick, each
+         * working between its sends: the page takes them in the order the
+         * workers were made, each worker's in its own order, whichever
+         * thread the host ran first. A turn taken while they run would
+         * take a message before its worker's next was sent. */
         {"two workers' messages from one tick, in a fixed order","http://fixture.test/workers-two",
          "<!doctype html><p id=out></p><script>var s='',n=0;"
          "function heard(e){s+=e.data;if(++n==6){document.getElementById('out').textContent=s;if(s!='AAABBB')orderLost(s)}}"
-         "var a=new Worker('data:text/javascript,for(var i=0;i<3;i++)postMessage(%22A%22)');a.onmessage=heard;"
-         "var b=new Worker('data:text/javascript,for(var i=0;i<3;i++)postMessage(%22B%22)');b.onmessage=heard</script>",
+         "var a=new Worker('data:text/javascript,for(var i=0;i<3;i++){for(var k=0;k<1e6;k++);postMessage(%22A%22)}');a.onmessage=heard;"
+         "var b=new Worker('data:text/javascript,for(var i=0;i<3;i++){for(var k=0;k<1e6;k++);postMessage(%22B%22)}');b.onmessage=heard</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/workers-two",false,WAY_BODY_HTML),
          "orderLost FAILED","workers: 2 started",0,false,false,false},
         /* A worker's synchronous request is refused at once, as the page's

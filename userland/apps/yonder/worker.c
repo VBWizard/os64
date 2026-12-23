@@ -159,8 +159,9 @@ struct Record {
     bool parked;
     uint64_t parked_due;
     // The relay its thread waits on inside relay_wait, a synchronous
-    // request's or an import's, once its deadline said it may wait; 0 when
-    // it is not waiting there: yonder_workers_state's.
+    // request's or an import's, from when its deadline first let it wait
+    // until it leaves; 0 when it is not waiting there:
+    // yonder_workers_state's.
     uint64_t relay_waiting;
     yonder_worker_end_t end;
     char why[WORKER_SENTENCE];
@@ -1210,23 +1211,27 @@ static void relay_more(void *opaque, uint64_t id)
 static Answer *relay_wait(Serving *s, uint64_t relay, bool (*stop)(void *stop_ctx), void *stop_ctx)
 {
     Record *r = s->r;
+    // `relay_waiting` is said once `stop` has first let the thread wait and
+    // held across the polls, so a harness reading it sees one wait and not
+    // a run between each poll; it is unsaid on every way out. A poll that
+    // finds the deadline passed runs on while it still says it waits.
     for (;;) {
         os64_lock_acquire(&r->lock);
-        r->relay_waiting = 0;
         Answer *a = answer_take(r, relay);
         bool going = r->state >= W_CLOSING;
+        if (a != NULL || going)
+            r->relay_waiting = 0;
         os64_lock_release(&r->lock);
         if (a != NULL)
             return a;
-        if (going || (stop != NULL && stop(stop_ctx))) {
+        bool stopped = going || (stop != NULL && stop(stop_ctx));
+        os64_lock_acquire(&r->lock);
+        r->relay_waiting = stopped ? 0 : relay;
+        os64_lock_release(&r->lock);
+        if (stopped) {
             (void)request_send(s, REQUEST_CANCEL, relay, NULL, NULL, NULL);
             return NULL;
         }
-        // Said only once `stop` has let it wait, so a harness that reads it
-        // never takes a thread about to cancel and run on for one waiting.
-        os64_lock_acquire(&r->lock);
-        r->relay_waiting = relay;
-        os64_lock_release(&r->lock);
         (void)os64_bell_wait(&s->t->bell, RELAY_WAIT_MS);
     }
 }

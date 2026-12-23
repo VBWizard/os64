@@ -238,11 +238,13 @@ typedef enum {
     // Every worker at rest, and nothing waits on the window: none mid-task
     // or closing, holding a message, an answer or a request's news, or due
     // a timer, no request waiting for the turn, and no script in hand that
-    // the turn would give a thread. The clock may move.
+    // the turn would give a thread.
     YONDER_WORKERS_AT_REST,
     // None running, and one waits on the window: a request for the turn to
     // take, a script in hand for it to give a thread, or a synchronous
-    // request or import whose answer only the window can give.
+    // request or import waiting on the window's answer. That last thread
+    // also polls its deadlines (the task's budget, a request's timeout),
+    // and runs on without the window when one passes.
     YONDER_WORKERS_OWED,
     // A worker runs: neither at rest nor waiting on the window, or closing,
     // its thread on its way to its end. What it does next depends on how
@@ -251,8 +253,8 @@ typedef enum {
     YONDER_WORKERS_RUNNING,
 } yonder_workers_state_t;
 yonder_workers_state_t yonder_workers_state(yonder_workers_t *w, uint64_t now);
-// yonder_workers_state is YONDER_WORKERS_AT_REST: a harness turns the window
-// until this is true before it moves the clock.
+// yonder_workers_state is YONDER_WORKERS_AT_REST: nothing left for a worker
+// to do, nor for the window to do for one.
 bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now);
 
 // How many the window has had, for the record's fact line.
