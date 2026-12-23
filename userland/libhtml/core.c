@@ -1237,12 +1237,14 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
 }
 static os64_html_document_t *release(os64_html_parser_t *p);
 /* A SECOND PARSER: one that builds `document`, a DOCUMENT node of `d`'s
- * arena other than the embedded one, in place. Its status block is its own
- * (see `status` in internal.h), its caps are the arena's own parser's, and
- * its html element is a new one, made here for `document`; the embedded
- * pair is the arena's parser's. The caller sets what the kind of parser
- * adds (a document of its own's `made`, an arrival's encoding and
- * scripting). NULL with `*why` set on no memory, and nothing kept. */
+ * arena, in place: a document of its own, an arrival's new one, or for a
+ * reopen the arena's current document, which may be the embedded one. Its
+ * status block is its own (see `status` in internal.h), its caps are the
+ * arena's own parser's, and its html element is a new one, made here for
+ * `document`; the embedded html is the arena's parser's. The caller sets
+ * what the kind of parser adds (a document of its own's `made`, an
+ * arrival's encoding and scripting, a reopen's `reopen`). NULL with `*why`
+ * set on no memory, and nothing kept. */
 static os64_html_parser_t *second_parser(HDoc *d, HNode *document, int64_t *why)
 {
     os64_html_parser_t *p = d_alloc(d, sizeof(*p), why);
@@ -1359,6 +1361,41 @@ os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, cons
         *status = OS64_HTML_OK;
     return p;
 }
+/* A REOPEN: the arrival's twin for document.open() on a window's document,
+ * which builds the arena's CURRENT document again rather than a new one,
+ * so the Document node (and its script wrapper) stays. Its input is text,
+ * as a made document's is: UTF-8, appended, no sniff. It may be made while
+ * the arena's own parser is open, so a host can make it before it ends
+ * the parse it replaces; the promote waits for that parser to be gone.
+ * Construction links nothing: the html element it makes stays unlinked
+ * until the parse after the promote needs it. */
+os64_html_parser_t *os64_html_parser_for_reopen(os64_html_document_t *doc, const os64_html_options_t *options,
+                                                int64_t *status)
+{
+    HDoc *d = (HDoc *)doc;
+    int64_t why = OS64_HTML_OK;
+    if (!d || d->pub.is_xml || d->node_document || d->arrival) {
+        if (status)
+            *status = OS64_HTML_BAD_ARGUMENT;
+        return NULL;
+    }
+    os64_html_options_t asked = options ? *options : os64_html_options_default();
+    os64_html_parser_t *p = second_parser(d, d->pub.document, &why);
+    if (!p) {
+        if (status)
+            *status = why;
+        return NULL;
+    }
+    p->reopen = true;
+    /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass. */
+    p->started = true;
+    p->opt.scripting = asked.scripting;
+    p->opt.declarative = p->declarative = asked.declarative;
+    d->arrival = p;
+    if (status)
+        *status = OS64_HTML_OK;
+    return p;
+}
 const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p)
 {
     return p ? p->status : NULL;
@@ -1430,10 +1467,11 @@ void h_pump(os64_html_parser_t *p)
         if (p->written_at < written_end) {
             /* A script's written text has no byte offset of its own: a
              * diagnostic gets the input's position at the point it went in.
-             * A document of its own's input is all appended text, so its
-             * position is the character's own in that text: the bytes
-             * appended so far less those not yet read. */
-            p->offset = p->made ? p->status->input_bytes - (p->written_len - p->written_at) : p->parsed;
+             * A document of its own's input, and a reopen's, is all
+             * written text, so its position is the character's own in that
+             * text: the bytes written so far less those not yet read. */
+            p->offset = p->made || p->reopen ? p->status->input_bytes - (p->written_len - p->written_at)
+                                             : p->parsed;
             h_codepoint(p, written_next(p));
         } else if (p->running)
             break;
@@ -1445,11 +1483,11 @@ void h_pump(os64_html_parser_t *p)
         else
             break;
     }
-    /* A document of its own is written to many times a second by a page
-     * that streams: its buffer keeps its capacity, so a write allocates
-     * nothing once the buffer has grown to the largest one. */
+    /* A document of its own, or a reopened one, is written to many times a
+     * second by a page that streams: its buffer keeps its capacity, so a
+     * write allocates nothing once the buffer has grown to the largest one. */
     if (p->written_at == p->written_len) {
-        if (p->made)
+        if (p->made || p->reopen)
             p->written_len = p->written_at = p->insertion = 0;
         else
             written_free(p);
@@ -1529,11 +1567,11 @@ static bool foreign(const os64_html_parser_t *p)
  * `max_bytes`, is acted on here, once nothing is waiting to be parsed: a
  * parse that is not stopped and not refused has parsed all it was given.
  * The end may still link (table text held back, open elements popped), so
- * for a document of its own it passes the check an append passes, here,
- * where every way of ending its input arrives. */
+ * for a document of its own or a reopened one it passes the check an
+ * append passes, here, where every way of ending its input arrives. */
 static int64_t settle(os64_html_parser_t *p)
 {
-    if ((p->cut || p->ended) && !p->status->refusal && p->made && foreign(p))
+    if ((p->cut || p->ended) && !p->status->refusal && (p->made || p->reopen) && foreign(p))
         h_refuse(p, OS64_HTML_NOT_SUPPORTED);
     if ((p->cut || p->ended) && !p->status->refusal) {
         /* A document shorter than the sniff window is parsed here, and may
@@ -1559,8 +1597,9 @@ int64_t os64_html_parser_feed(os64_html_parser_t *p, const void *bytes, size_t l
         return OS64_HTML_NO_MEMORY;
     if (p->status->refusal)
         return p->status->refusal;
-    /* A document of its own takes text by append, never bytes. */
-    if (p->ended || p->made)
+    /* A document of its own, or a reopened one, takes text by append,
+     * never bytes. */
+    if (p->ended || p->made || p->reopen)
         return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
     const unsigned char *s = bytes;
@@ -1669,7 +1708,14 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    if (!p->made || p->ended || (!utf8 && len))
+    if ((!p->made && !p->reopen) || p->ended || (!utf8 && len))
+        return OS64_HTML_BAD_ARGUMENT;
+    /* A reopen appends only once it is the arena's parser: before the
+     * promote its nodes would join the document the host is still
+     * emptying. And never while a script it stopped at is running: that
+     * script's writes go in at the insertion point (`write`), and an append
+     * would move the point to the end. */
+    if (p->reopen && (p->d->arrival == p || p->running))
         return OS64_HTML_BAD_ARGUMENT;
     if (p->status->refusal)
         return p->status->refusal;
@@ -1729,8 +1775,9 @@ int64_t os64_html_parser_end(os64_html_parser_t *p)
         return OS64_HTML_NO_MEMORY;
     if (p->status->refusal)
         return p->status->refusal;
-    /* A document of its own ends at finish. */
-    if (p->made)
+    /* A document of its own ends at finish, and a reopen before its
+     * promote has no input to end. */
+    if (p->made || (p->reopen && p->d->arrival == p))
         return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
     p->ended = true;
@@ -1746,12 +1793,18 @@ os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p)
 static os64_html_document_t *release(os64_html_parser_t *p)
 {
     HDoc *d = p->d;
-    /* The arena's parser (its own, or an arrival the promote made it)
-     * seats the html element it reserved. A second parser that is not the
-     * arena's leaves the arena's document and its html where they are:
-     * they were never this parser's. */
+    /* The arena's parser (its own, or an arrival or a reopen the promote
+     * made it) seats the html element it reserved. A second parser that is
+     * not the arena's leaves the arena's document and its html where they
+     * are: they were never this parser's. */
     bool arenas = d->parser == p;
     if (arenas)
+        d_seat_html(d, p->root, p->html);
+    /* A reopen released before its promote, from a document its host
+     * emptied, leaves its html element there: the landmarks name it while
+     * the document has no element (dom.c, reopening), and the arena's
+     * document keeps one. */
+    else if (p->reopen && d->pub.html == p->html)
         d_seat_html(d, p->root, p->html);
     /* Internal tree algorithms do not collect their transient nodes. The
      * transfer drops protection for parser references at a stable boundary. */
@@ -1769,10 +1822,12 @@ static os64_html_document_t *release(os64_html_parser_t *p)
      * rest of what the parser held; one a verb has removed is already the
      * collector's. So is an arrival's document, abandoned before its
      * promote: it never became the arena's, and a host keeps nothing an
-     * arrival parses before its promote (html.h). */
+     * arrival parses before its promote (html.h). A reopen's document is
+     * the arena's own, live whether or not the promote came: never this
+     * parser's to give back. */
     if (!arenas && !p->html->parent && !(h_meta(p->html)->flags & H_NODE_PENDING))
         d_detached(d, p->html);
-    if (!arenas && !p->made && !(h_meta(p->root)->flags & H_NODE_PENDING))
+    if (!arenas && !p->made && !p->reopen && !(h_meta(p->root)->flags & H_NODE_PENDING))
         d_detached(d, p->root);
     if (!arenas) {
         /* The mode outlives the status, which goes with the parser: the

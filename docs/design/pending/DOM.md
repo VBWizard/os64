@@ -238,7 +238,12 @@ to break what every consumer assumes:
 - **The document keeps its `html` element.** `doc->html` is promised never
   NULL, and libflow's root is that element. A verb that would leave the
   document node without an `html` element child is refused. That is a
-  deviation (the DOM allows an empty document), booked below.
+  deviation (the DOM allows an empty document), booked below. The
+  exception is a REOPEN's (html.h, A REOPEN: document.open() on a window's
+  document): from the reopen parser's construction to its promote the
+  verbs let the element go, so the host can empty the document, and while
+  it has none `doc->html` names the reopen's own `html`, unlinked, as it
+  does after any promote until the parse links it.
   `doc->head` and `doc->body` are recomputed by the verbs when a child of
   `html` changes, by the standard's definitions of them.
 - **A form-owner record is cleared by the mutation that invalidates it,

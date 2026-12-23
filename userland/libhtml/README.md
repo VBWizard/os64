@@ -77,6 +77,17 @@ and its status the arena's, leaving the about:blank in the arena as a made
 document. The promote tells the listener nothing; every change reader
 answers -1. The contract is in `html.h` under AN ARRIVAL, AND THE PROMOTE.
 
+`document.open()` on a window's document after its parse builds that
+document again in the same node: `os64_html_parser_for_reopen(doc, options,
+&status)` makes a parser of the same second kind for `doc->document`
+itself, with the page parser's stops and a document of its own's input
+(UTF-8 text by `os64_html_parser_append`, no sniff). It may be made while
+the arena's own parser is open and links nothing; the host closes that
+parser, empties the document (while it is reopening the verbs let the
+document's element go) and promotes it, which makes it the arena's parser
+and resets the status (the node and the charsets stay). The
+contract is in `html.h` under A REOPEN, beside the arrival's.
+
 Nodes and attributes are read-only views. A document is changed
 through the verbs at the foot of `html.h` (create, insert, replace, remove,
 attributes, text, clone, fragment parsing), which keep every rule a reader relies on; the design
@@ -240,7 +251,14 @@ next went to another arena, the frees it guards, and every allocation failed in 
 in another (`--arrival`) an arrival and its promote: the arena unchanged by
 construction and given back whole by an abandon, each refusal, each field
 the promote moves, the verbs that mean the arena's document with both
-documents in the arena, and every allocation failed in turn. Corpus snapshots can be regenerated
+documents in the arena, and every allocation failed in turn, and in a third
+(`--reopen`) a reopen: construction beside an open page parser changing
+nothing, the emptying the verbs allow while reopening, the promote's
+refusals and resets, appends and a script's writes cut at every character
+against the page parser's tree, stops, writes and the end in each state,
+the mode, the cut at `max_bytes`, and every allocation failed in turn.
+`tools/test_html_made_mutants.py` breaks the rules of all three second
+parsers, one at a time. Corpus snapshots can be regenerated
 with `tools/test_html_corpus.py --driver <host-driver> --refresh-snapshots`.
 
 

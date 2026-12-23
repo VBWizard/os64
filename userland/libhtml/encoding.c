@@ -374,7 +374,7 @@ void h_encoding_start(os64_html_parser_t *p)
 void h_late_meta(os64_html_parser_t *p, HNode *n)
 {
     /* Text a script wrote has no encoding to change. */
-    if (p->fragment_context || p->made)
+    if (p->fragment_context || p->made || p->reopen)
         return;
     if (p->offset < 1024 || p->status->charset_late_meta)
         return;

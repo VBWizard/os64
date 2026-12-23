@@ -111,8 +111,10 @@ typedef struct os64_html_node {
     uint8_t state;
     /* A document of its own's mode, an os64_html_quirks_t, as the parser
      * os64_html_parser_for_document made for it left it when it was
-     * finished or abandoned; zero (no-quirks) at birth and on every other
-     * node. Only that parser's release changes it. */
+     * finished or abandoned, or as the arena's status had it when an
+     * arrival's promote left it behind; zero (no-quirks) at birth and on
+     * every other node. Only that parser's release and that promote
+     * change it. */
     uint8_t quirks;
     const char *public_id, *system_id;
     const char *text;
@@ -174,8 +176,9 @@ void os64_html_document_free(os64_html_document_t *doc);
  * still be parsing (os64_html_parser_document's document), between two
  * parser calls or inside one; its parser is then finished or abandoned,
  * never destroyed, since the document is the group's, and group_free ends
- * the program on a member still borrowed or parsing (by its own parser or
- * a parser of a document of its own, os64_html_parser_for_document).
+ * the program on a member still borrowed or parsing (by its own parser, a
+ * parser of a document of its own, os64_html_parser_for_document, or an
+ * arrival or reopen parser not yet promoted).
  * A realm is a host-assigned byte; this API has no JavaScript dependency.
  * Free models/state/readers/holds before group_free; do not individually free
  * admitted documents. Failed admission changes neither ownership nor budget. */
@@ -382,6 +385,9 @@ os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document
                                                               uint8_t created_binding,
                                                               const struct os64_html_declarative *declarative,
                                                               int64_t *status);
+/* `append` is the verb of a document of its own's parser (above) and of a
+ * reopen's (A REOPEN, below); any other parser answers
+ * OS64_HTML_BAD_ARGUMENT. */
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
 /* AN ARRIVAL, AND THE PROMOTE: an arena that already holds a document takes
  * another as its own (a frame's first window keeping its about:blank's
@@ -395,10 +401,10 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * parser's, counted from zero, and its nodes are charged to the arena's
  * budget. OS64_HTML_BAD_ARGUMENT for an XML arena, a fragment's staging
  * arena, an arena whose own parser is still open, and an arena with
- * another arrival parser not yet promoted or released; NO_MEMORY with
- * nothing kept. A document of its own's parser in flight blocks neither
- * this constructor nor the promote: it builds its own document, whose
- * nodes the promote does not move.
+ * another arrival or reopen parser (below) not yet promoted or released;
+ * NO_MEMORY with nothing kept. A document of its own's parser in flight
+ * blocks neither this constructor nor the promote: it builds its own
+ * document, whose nodes the promote does not move.
  *
  * CONSTRUCTION WRITES NO STATUS. Until the promote the parser's status is
  * a block of its own (`os64_html_parser_status`), as a document of its
@@ -427,13 +433,80 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * moved, and DOM records no mutation for a document's replacement. A host
  * with a listener resets what the listener derived from the old document.
  *
- * The promote requires an arrival parser of `doc` not yet promoted, neither
- * fed nor ended.
+ * The promote requires an arrival (or reopen) parser of `doc` not yet
+ * promoted, neither fed nor ended, and the arena's own parser closed.
  * `os64_html_document_may_promote` answers whether it would be taken, and
  * reads only; the promote answers the same verdict and, on any but
- * OS64_HTML_OK, changes nothing. */
+ * OS64_HTML_OK, changes nothing.
+ *
+ * A REOPEN (HTML § 8.4, document.open() on a window's document after its
+ * parse) is the arrival's twin for the arena's CURRENT document:
+ * `os64_html_parser_for_reopen` makes a parser that builds `doc->document`
+ * again, in place, so the Document node stays the same node. It has the
+ * page parser's behaviour (`options`' scripting and declarative policy,
+ * borrowed as the page parser's is; it stops at a script and takes `write`,
+ * `resume` and `end` as `os64_html_parser_new`'s does) and a document of
+ * its own's input: UTF-8 text appended at the end (`append`), no encoding
+ * to sniff, a `<meta charset>` inert, starting in the initial insertion
+ * mode, so the mode is no-quirks until its first token and then what that
+ * token makes of it (a doctype's mode, quirks for anything else). Its
+ * limits are the arena's own parser's, counted from zero at the promote,
+ * and its nodes are charged to the arena's budget. OS64_HTML_BAD_ARGUMENT
+ * for an XML arena, a fragment's staging arena, and an arena with an
+ * arrival or reopen parser not yet promoted or released; NO_MEMORY with
+ * nothing kept. Unlike an arrival it may be made while the arena's own
+ * parser is open, so a host can make it before it gives up the parse it
+ * replaces (and refuse document.open() with nothing changed if it cannot).
+ *
+ * Construction links nothing and writes no status: the parser's `html`
+ * element stays unlinked until the parse after the promote needs it.
+ * From construction to the promote (or the release) the arena is
+ * REOPENING: its host empties the document with the verbs
+ * (os64_html_parser_for_reopen removes nothing), and the verbs let the
+ * document's element go (removed, moved or adopted out, or replaced by a
+ * node that is no element), which otherwise they refuse with
+ * OS64_HTML_ROOT_REQUIRED. While the document has no element, `doc->html`
+ * is the parser's own, unlinked, and `head` and `body` are NULL; an element
+ * put under the document must still be an `html` one. Before the promote,
+ * `append` and `end` are OS64_HTML_BAD_ARGUMENT (its nodes would join the
+ * document the host is still emptying), and abandoning or destroying the
+ * parser gives back what it allocated and leaves the document as it is,
+ * except that a document left with no element is given the parser's
+ * `html` element, so the arena's document keeps one. The host closes the
+ * arena's own parser (finished or abandoned) BEFORE it empties the
+ * document, since that parser's release seats its own `html` element in a
+ * document that has none, and after the emptying calls
+ * `os64_html_document_promote`, which does for a reopen what it does for
+ * an arrival, but for three things: `doc->document` does not change, the
+ * node's `quirks` is not written (no document is left behind), and the
+ * charsets stay the arena's (document.open() does not change a document's
+ * encoding). Nodes left under the document when it is promoted (an
+ * emptying the host could not finish) bind the parse as a verb's moves
+ * do (see "A verb between two calls" above): it links no second element or
+ * doctype beside them.
+ *
+ * After the promote it is the arena's parser. `feed` is not its verb
+ * (OS64_HTML_BAD_ARGUMENT). `append` puts its text at the end of the
+ * input and parses it at once when the parse is not stopped, answering
+ * OS64_HTML_SCRIPT at a script as `feed` does; when it is stopped the
+ * text waits behind the script, as fed bytes do, and the answer is
+ * OS64_HTML_SCRIPT again. While the script it stopped at is running (the
+ * host has called `write` for it and not yet `resume`), `append` is
+ * OS64_HTML_BAD_ARGUMENT: the running script has an insertion point, and
+ * its text goes there by `write`. Where an append ends stays invisible, as
+ * where a fed chunk ends does. `max_bytes` cuts appended and written text
+ * alike, on a character, and the end of the input is met at the cut;
+ * later text is ignored whole. A refusal ends its parsing, as a page's.
+ * An append or an end made while an element it may link under next is
+ * owned by ANOTHER arena of the group is refused whole with
+ * OS64_HTML_NOT_SUPPORTED, as a document of its own's. `end`, `finish`
+ * and `abandon` are the page parser's (finish and abandon seat its own
+ * `html` element if the parse made none), and destroying it is abandoning
+ * it. */
 os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
                                                  int64_t *status);
+os64_html_parser_t *os64_html_parser_for_reopen(os64_html_document_t *doc, const os64_html_options_t *options,
+                                                int64_t *status);
 int64_t os64_html_document_may_promote(const os64_html_document_t *doc, const os64_html_parser_t *p);
 int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t *p);
 const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p);

@@ -45,7 +45,11 @@ mutants = [
     # arrival's from the options it was made with.
     ('parser-takes-the-policy', CORE, '    p->declarative = opt.declarative;\n', '', HTML),
     ('arrival-takes-the-policy', CORE,
+     '    p->opt.charset = asked.charset ? p->charset_label.s : NULL;\n'
+     '    p->opt.scripting = asked.scripting;\n'
      '    p->opt.declarative = p->declarative = asked.declarative;\n',
+     '    p->opt.charset = asked.charset ? p->charset_label.s : NULL;\n'
+     '    p->opt.scripting = asked.scripting;\n'
      '    p->opt.declarative = asked.declarative;\n', DOMH),
     # A document parse tells the root's birth to the change log.
     ('birth-logged', TREE, '    if (!p->fragment_context)\n        d_shadow_attached(p->d, host);\n', '', HTML),
