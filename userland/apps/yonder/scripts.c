@@ -209,7 +209,9 @@ struct yonder_scripts {
     // A member whose document inherits its creator's base (about:blank):
     // that fallback base, a copy (yonder_frame_document_t.base), which its
     // scripts' addresses and its binding resolve against (fallback_base);
-    // NULL for any other host, whose fallback base is its own address.
+    // NULL for any other host, whose fallback base is its own address, and
+    // for an inheriting member whose creator's base could not be read or
+    // kept, which then resolves only absolute references.
     char *base;
     // A member whose document inherits its origin (about:blank): the
     // address of the document it inherits from, its holder's or the root's,
