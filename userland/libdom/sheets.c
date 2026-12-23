@@ -106,7 +106,7 @@ static JSValue href(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
     if (attr == NULL) return JS_NULL;
     char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
     if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
-    JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX)
+    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute, OS64_DOM_URL_MAX)
         ? JS_NewString(ctx, absolute) : JS_NewString(ctx, attr->value);
     d_free(dom, absolute);
     return result;

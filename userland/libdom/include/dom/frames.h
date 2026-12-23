@@ -200,15 +200,18 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
 /* What the arriving document carries that its window answers from: its
  * address (copied; required), its referrer (copied; NULL or "" for none),
  * its origin (required, read only to judge the keep), its Last-Modified
- * (OS64_DOM_NO_DATE for none) and its sandbox word (os64_dom_options_t's
- * `sandbox`), which the window takes at the commit and never before. The
- * prepare refuses a word lacking a bit of the parent document's, and a
- * word refusing an origin with a tuple origin (BAD_ARGUMENT). */
+ * (OS64_DOM_NO_DATE for none), its fallback base when that is not its
+ * address (copied; NULL for its address: dom.h's options.base_url), and its
+ * sandbox word (os64_dom_options_t's `sandbox`), which the window takes at
+ * the commit and never before. The prepare refuses a word lacking a bit of
+ * the parent document's, and a word refusing an origin with a tuple origin
+ * (BAD_ARGUMENT). */
 typedef struct {
     const char *url;
     const char *referrer;
     const way_origin_t *origin;
     int64_t last_modified;
+    const char *base_url;
     uint32_t sandbox;
 } os64_dom_keep_arrival_t;
 
@@ -251,8 +254,9 @@ bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const
  *     every descendant context is discarded and its binding departed, which
  *     the host finishes as after a replace;
  *   - the window, its global, its proxy and every object script took from
- *     them stay, and answer for the new document: its address, referrer and
- *     Last-Modified, readyState "loading", a new navigation timing entry, a
+ *     them stay, and answer for the new document: its address, referrer,
+ *     fallback base and Last-Modified, readyState "loading", a new
+ *     navigation timing entry, a
  *     new Selection, a history state of null, and frames and named access
  *     read from the new document;
  *   - the document left behind stays in the arena with its nodes, a

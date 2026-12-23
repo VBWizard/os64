@@ -2,8 +2,10 @@
 """One deliberate break at a time to a frame's scripts, its load and its
 navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
 F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
-a frame's document.all read from its parent), against the scripted-page
-host's frame script, load event, navigation, module and document.all cases:
+a frame's document.all read from its parent, and the fallback base an
+about:blank frame inherits), against the scripted-page host's frame script,
+load event, navigation, module, document.all, frame load and kept-window
+cases:
 a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
@@ -12,7 +14,8 @@ The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the cases are run with the frames switch on
 (YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
 navigation cases, =modules the module cases, =all the document.all
-cases), and the file is put back from
+cases, =load the frame load cases, =keep the kept-window cases), and the
+file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -40,6 +43,8 @@ MODS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=modules bash tools/test_yonder_scrip
 NAV = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=nav bash tools/test_yonder_scripts_host.sh'
 ALL_C = 'userland/libdom/all.c'
 ALLF = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=all bash tools/test_yonder_scripts_host.sh'
+LOAD = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=load bash tools/test_yonder_scripts_host.sh'
+KEPT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=keep bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -622,6 +627,30 @@ mutants = [
      '    ctx = caller;\n    if (ctx == NULL) {', ALLF),
     ('all-name-answered-in-the-frame-realm', ALL_C,
      '    ctx = own;\n', '    (void)own;\n', ALLF),
+    # An inheriting document's fallback base is its creator's base, handed
+    # at admission and at each commit, which its binding and its scripts'
+    # addresses resolve against; a document at an address of its own
+    # resolves against that address once its member is renewed.
+    ('base-not-handed', YONDER,
+     '    document->base = c->frame_inherits && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;\n',
+     '    document->base = NULL;\n', MODS),
+    ('base-member-fallback-is-address', SCRIPTS,
+     '    return s->base != NULL ? s->base : s->url;\n', '    return s->url;\n', MODS),
+    ('base-binding-not-handed', SCRIPTS, '    options->base_url = s->base;\n', '', LOAD),
+    ('base-script-src-by-address', SCRIPTS,
+     '        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url)))',
+     '        !os64_dom_resolve(s->doc, s->url, src->value, url, sizeof(url)))', MODS),
+    ('base-module-base-by-address', SCRIPTS,
+     '    return os64_page_base_in(s->doc, fallback_base(s), out, cap);\n',
+     '    return os64_page_base_in(s->doc, s->url, out, cap);\n', MODS),
+    ('base-module-src-by-address', SCRIPTS,
+     "os64_page_resolve_in_alloc(s->doc, fallback_base(s), src->value) : NULL;",
+     "os64_page_resolve_in_alloc(s->doc, s->url, src->value) : NULL;", MODS),
+    ('base-import-map-by-address', SCRIPTS,
+     '    else if (!os64_page_base_in(s->doc, fallback_base(s), base, sizeof(base)) || (it->base = keep(base)) == NULL)',
+     '    else if (!os64_page_base_in(s->doc, s->url, base, sizeof(base)) || (it->base = keep(base)) == NULL)', MODS),
+    ('base-renewal-keeps-the-old', SCRIPTS,
+     '    os64_free(m->base);\n    m->base = base;\n', '    os64_free(base);\n', KEPT),
 ]
 
 caught, missed, unbuilt = [], [], []

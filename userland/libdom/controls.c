@@ -155,21 +155,23 @@ static JSValue url_value(os64_dom_t *dom, JSContext *ctx, const char *text)
 {
     char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
     if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
-    JSValue result = os64_dom_resolve(dom->document, dom->url, text, absolute, OS64_DOM_URL_MAX)
+    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), text, absolute, OS64_DOM_URL_MAX)
         ? JS_NewString(ctx, absolute) : JS_NewString(ctx, text);
     d_free(dom, absolute);
     return result;
 }
 
 /* base's href (HTML § 4.2.3): the attribute, "" when it is missing,
- * resolved against the document's fallback base URL, its own URL, not
+ * resolved against the document's fallback base URL (d_fallback_base: its
+ * own URL, or its creator's base for a document that inherits one), not
  * through a base (it is the base); so a missing one reads that URL without
  * its fragment, as resolving "" drops it. As written when it does not
  * resolve. */
 static JSValue base_url_value(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
                               const os64_html_attr_t *attr)
 {
-    const char *own = d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank";
+    const char *fallback = d_fallback_base(dom);
+    const char *own = d_window_document(dom, node) && fallback != NULL ? fallback : "about:blank";
     const char *text = attr != NULL ? attr->value : "";
     char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
     if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");

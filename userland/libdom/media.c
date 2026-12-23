@@ -633,7 +633,8 @@ static void select_resource(os64_dom_t *dom, DMediaElement *m)
     m->current_src = NULL;
     char *url = reference[0] != '\0' ? d_alloc(dom, OS64_DOM_URL_MAX) : NULL;
     if (url != NULL &&
-        os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", reference, url, OS64_DOM_URL_MAX))
+        os64_dom_resolve(dom->document, d_fallback_base(dom) != NULL ? d_fallback_base(dom) : "about:blank", reference,
+                         url, OS64_DOM_URL_MAX))
         m->current_src = copy_text(dom, url);
     d_free(dom, url);
     if (m->current_src == NULL) {

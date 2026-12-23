@@ -138,6 +138,42 @@ static void fmod_inline_case(void) {
     frames_load_drop();
 }
 
+/* A frame with no src shows an about:blank of its parent's origin, whose
+ * fallback base is its creator's document base: a classic script's src, a
+ * module script's src, an inline module's import, an import() and an
+ * import map's addresses inserted there resolve against the parent's
+ * directory, never against about:blank. */
+static void fmod_blank_base_case(void) {
+    fake_answer(NULL,"https://fixture.test/dir/m.js",200,FMOD_JS,"document.getElementById('m').textContent='src module'");
+    fake_answer(NULL,"https://fixture.test/dir/k.js",200,FMOD_JS,"export const k='inline'");
+    fake_answer(NULL,"https://fixture.test/dir/dyn.js",200,FMOD_JS,"export const d='dynamic'");
+    fake_answer(NULL,"https://fixture.test/dir/mapped.js",200,FMOD_JS,"export const e='mapped'");
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe><script>"
+                     "var d=document.getElementById('a').contentDocument;"
+                     "d.body.innerHTML='<p id=c>-</p><p id=m>-</p><p id=k>-</p><p id=y>-</p><p id=e>-</p>';"
+                     "function add(type,src,text){var s=d.createElement('script');if(type)s.type=type;"
+                     "if(src)s.src=src;if(text)s.text=text;d.body.appendChild(s)}"
+                     "add('importmap',null,'{\"imports\":{\"engine\":\"./mapped.js\"}}');"
+                     "add(null,'c.js');add('module','m.js');"
+                     "add('module',null,\"import {k} from './k.js';document.getElementById('k').textContent=k\");"
+                     "add(null,null,\"import('./dyn.js').then(function(m){document.getElementById('y').textContent=m.d})\");"
+                     "add('module',null,\"import {e} from 'engine';document.getElementById('e').textContent=e\");"
+                     "</script>","https://fixture.test/dir/page",true);
+    frames_scripts_settle();
+    check(script_land("https://fixture.test/dir/c.js","document.getElementById('c').textContent='classic'"),
+          "frame modules: a blank frame's classic script is fetched from its creator's directory");
+    frames_scripts_settle();
+    fmod_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"c"),"classic") && os64_streq(frames_text_in(a,"m"),"src module"),
+          "frame modules: a blank frame's script and module src resolve against its creator's base");
+    check(a!=NULL && os64_streq(frames_text_in(a,"k"),"inline") && os64_streq(frames_text_in(a,"y"),"dynamic"),
+          "frame modules: a blank frame's inline module import and its import() resolve against its creator's base");
+    check(a!=NULL && os64_streq(frames_text_in(a,"e"),"mapped") && fmod_sent("https://fixture.test/dir/mapped.js")==1,
+          "frame modules: a blank frame's import map resolves its addresses against its creator's base");
+    frames_load_drop();
+}
+
 /* Inline modules a frame's script connects wait, PENDING, until the
  * script is over: then one compiles and runs and one throws its
  * SyntaxError at the frame's window, and the map owes nothing after (the
@@ -391,9 +427,9 @@ static void fmod_after_departure_case(void) {
  * script, its realm fresh, and the parent's code then runs in it (an
  * eval), so the frame's map must be its loader already: a module and a
  * classic script the parent puts in its document both run in the frame,
- * the classic one's import() through the frame's map (an absolute
- * address: DEBTS.md, "An about:blank frame's scripts resolve against
- * 'about:blank', not its creator's base"). An import() in the
+ * the classic one's import() through the frame's map (an absolute address
+ * here; a relative one resolves against the parent's base, which
+ * fmod_blank_base_case proves). An import() in the
  * code the parent hands the frame's eval is the PARENT's: an eval's code
  * keeps its caller's active script (ECMA-262 PerformEval), whose settings
  * HTML's HostLoadImportedModule takes. */
@@ -784,6 +820,7 @@ static void frames_module_cases(void) {
     }
     fmod_request_case();
     fmod_inline_case();
+    fmod_blank_base_case();
     fmod_pending_case();
     fmod_instances_case();
     fmod_dynamic_case();

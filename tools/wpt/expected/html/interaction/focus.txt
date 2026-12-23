@@ -205,5 +205,15 @@ processing-model/preventScroll-nested-scroll-elements.html	focus(options) - prev
 processing-model/preventScroll-textarea.html	preventScroll: true on a textarea element
 sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html	The default value of tabIndex attribute must be -1 for elements that are not focusable
 sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html	The default value of tabIndex attribute must be 0 for elements that are focusable
+the-autofocus-attribute/autofocus-area.html	autofocus works on area element
 the-autofocus-attribute/autofocus-not-processed-when-top-document-has-focused-element.html	If topDocument's focused area is topDocument but has a focused element, autofocus is not processed.
+the-autofocus-attribute/autofocus-on-stable-document.html	Autofocus should work if an element with autofocus is inserted into a document which was loaded some time ago.
+the-autofocus-attribute/first-reconnected.html	The second autofocus element wins if the first autofocus element was disconnected and reconnected before flushing the autofocus candidates.
+the-autofocus-attribute/first-when-later-but-before.html	The temporally first autofocus in the document wins, even if an element is inserted later that is previous in the document tree.
+the-autofocus-attribute/first-when-later.html	The first autofocus in the document wins, even if elements are inserted later.
+the-autofocus-attribute/first.html	The first autofocus element in the document should win.
+the-autofocus-attribute/no-autofocus-on-changing-input-type.html	Changing input type should not refocus on the element.
 the-autofocus-attribute/not-on-first-task.html	The element is not focused during the initial parsing task
+the-autofocus-attribute/queue-non-focusable.html	If the first autofocus element is not focusable, but becomes focusable before a frame, it should be focused.
+the-autofocus-attribute/skip-non-focusable.html	Non-focusable autofocus element is skipped.
+the-autofocus-attribute/spin-by-blocking-style-sheet.html	Script-blocking style sheet should pause flushing autofocus candidates.
