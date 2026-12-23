@@ -562,6 +562,81 @@ carries the page's serial, as pictures and sheets do. A timer lives in its
 page's own table. So every door into a runtime either belongs to the page
 or is checked against it.
 
+**An address's fragment, at every door** (design state for
+`opus/fragment-doors`; not built). A navigation's URL keeps its fragment;
+the request sends the URL without it; a redirect whose `Location` has no
+fragment keeps the request's (Fetch § Responses, a response's location
+URL, given the request's fragment); the document's URL is the response's
+URL with that fragment, and the history entry's URL is the document's
+(HTML § Navigate). So
+`location.href`, `location.hash`, the address field and the entry all carry
+it, whichever door started the trip. The arrival scrolls to it on a new way
+only: a reload and a traversal restore the entry's scroll position (HTML §
+Restore persisted state), the fragment riding on the address.
+Chrome 159 does each of these (the kit's `fragment-doors/doors-chrome.json`,
+ten captures, the back-forward cache off so Back fetches): typed `#x`,
+`r#x` redirected to a bare address, a link, a script's `location.href`, a
+declared refresh and a `file:` address with `?q=1#x` all read `#x` at parse
+and arrive at `x`; a redirect to `#y` reads `#y`; a reload left at 1000 and
+a Back left at 1500 read `#x` and stay at 1000 and 1500; Back to the entry
+`location.hash = 'b'` made, after the page was left, fetches and reads `#b`.
+
+What each door does today, and what it will do:
+
+| Door | Enters at | Today | Will be |
+|---|---|---|---|
+| The address field | `open_address`, http(s) | the trip's URL keeps `#x`, libfetch drops it from the wire, the stream has no fragment: no scroll; `location.hash` empty; the field and the entry lose it | the split: fetched bare, the document's address `…#x`, scrolled to `x` |
+| The command line | `open_address` from `main` | the same function as the address field, the same result | the same |
+| A typed path (`/p.html?q#x`) | `open_address`'s leading `/` | `open_local` with the literal text: "No such file" | becomes `file:///p.html?q#x` and takes the trip's door: the file branch below |
+| A script's navigation | `page_go_url` → `request_for` → `request_navigate` | the request's URL keeps `#x`, `has_fragment` false: as the address field | the split, as the address field |
+| A link, a form's GET | `follow_link` → libpage's request (`navigate_ref`) | `has_fragment` and the fragment DECODED beside a bare URL: scrolled to the decoded name; the document's address bare, so `location.hash` empty | the request's fragment as spelled, the split's input; the address carries it |
+| A declared refresh | `refresh_if_declared` → `way_refresh_step` → `request_navigate` | as a link (libpage's request) | as a link |
+| A `file:` address, by any door | `trip_send`'s file branch → `open_local` | the path cut at `#` (not at `?`); `open_local` clears the stream, so even a link's fragment is lost: no scroll, `location.hash` and `location.search` empty | the path cut at `?` and `#`; the document's address keeps the query and the fragment; scrolled |
+| Back, Forward that fetch | `session_go` → `start_trip(crumb.url)` | the entry's `#b` reaches the trip's URL only: the page arrives with a bare address, so `location.hash` is empty and the entry, left again, goes back without `#b` | the split; the address keeps `#b`; the position restored, no fragment scroll |
+| Reload | `reload_as` → `start_trip(g.page.way.url)` | a page whose address gained `#x` (a fragment navigation) comes back without it | the split; the address keeps `#x`; the position kept, no fragment scroll |
+| A frame's load | `frame_load_start`, then `frame_open` at its head | its first layout scrolls to the asked fragment (`frame_fragment_owed`), matched as written; its document's address is the final address, bare, so its `location.hash` is empty | the same split for the asked address, the same join at its commit (`frame_commit_facts`) |
+
+**One split, one join.** Every top-level trip passes `trip_send`, so the
+split is made there, before the file branch and before the stop that may
+free the caller's text: the address before its `#`, and the fragment as
+spelled, which is the request's own when it carries one (a link, a form, a
+refresh) and otherwise the text after the address's `#`, written as the URL
+parser's fragment state writes it (a typed space becomes `%20`). The stream
+keeps the spelled fragment where it keeps a link's today
+(`g.stream.fragment`), so the arrival, the page held at its
+DOMContentLoaded and the page waiting for its sheets all have it as they do
+now, and a fragment-only navigation before the page is shown moves it as it
+does now (`page_go_url`). The join is made where the head is taken
+(`stream_turn`, and `open_local`, which writes a file's head): the
+document's address is the final address, `#`, the fragment. A frame's load
+calls the same two for its asked address and its commit.
+
+**The lookup is HTML's** (§ Find a potential indicated element):
+the element named by the fragment as spelled, else by its percent-decoding,
+else the top for an empty fragment or `top`. Chrome 159: a link to
+`t.html#a%41` on a page with ids `a%41` and `aA` arrives at `a%41`. Today
+libpage hands yonder the decoded name and matches only that, a same-document
+link writes the decoded name into the address (`#a b` where Chrome has
+`#a%20b`), and a frame and a script's fragment match the spelled text only.
+**My lean:** libpage carries the fragment AS SPELLED in its references and
+requests (`os64_page_ref_t.fragment`, `os64_page_request_t.fragment`), and
+`os64_page_resolve_fragment` takes the spelled form and makes HTML's two
+tries; every caller (yonder's arrival, its same-document link, frames,
+scripts' fragments, wend's `jump_to_fragment`) then holds one spelling and
+one rule. A decoded U+0000 then simply matches nothing, so libpage stops
+refusing such a link (half of the `javascript:` row in DEBTS.md). The
+smaller alternative leaves libpage alone and re-encodes its decoded name in
+yonder, which differs from Chrome wherever the page spelled an escape of a
+character that needs none (`%41`), and keeps the two lookups that disagree.
+
+**What it closes in DEBTS.md:** the page opened at an address with a
+fragment (removed); the file page brought back to a pushed entry (removed);
+the `file:` query and fragment row, for the top level and a frame (rewritten
+to what is left: `media.c`'s `file_path`, which cuts at neither). It books
+one: a redirect whose `Location` names its own fragment arrives with the
+request's, because libfetch renders the final address without a fragment
+(`http_url_render`); Chrome arrives at the `Location`'s.
+
 ## The event loop
 
 yonder's loop today: wait for an event, dispatch a bounded input batch, lay
