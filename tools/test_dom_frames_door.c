@@ -3467,7 +3467,7 @@ static void door_keep_transition_cases(door_settled_fn settled)
     DoorBlank blank = door_blank(&page, "one");
     door_check(blank.context != NULL, "frames door keep transition: an initial context");
     if (!blank.context) { door_close(&page); return; }
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL};
     door_run(blank.child.realm, "document.addEventListener('transitionend',()=>{});",
         "frames door keep transition: a listener");
     os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL,
