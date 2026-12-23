@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Declarative shadow roots: the document's own templates</title>
+<!-- Read by eye (MEMBERS.md § The HTML family, as built), and loaded whole
+     from its file and served by the scripts host
+     (tools/test_yonder_dsd_document.inc, the page's case).
+     Pass, scripts on or off: box 1 has a green border and reads "drawn
+     from the document's root", with "light child" on yellow inside it;
+     box 2 has a blue border and reads "a closed root"; box 4 reads "first
+     root" in a green border and shows no "second", the second template
+     kept inert. With scripts on, box 3 has an orange border holding "the
+     root's own script wrote this", and every row under the boxes ends in
+     "pass"; with scripts off box 3 is an orange border with nothing in it,
+     and the rows read "running". -->
+<style>
+body { margin: 16px; font: 18px/1.4 sans-serif; background: #f4f4f4; }
+.case { margin: 0 0 12px; padding: 8px; background: white; border: 2px solid #888; }
+.case > b { display: block; font-size: 15px; color: #555; }
+#rows div { font: 16px/1.5 monospace; }
+</style>
+<div class="case"><b>1. an open root, the light child slotted</b>
+<div id="one"><template shadowrootmode="open" shadowrootserializable><div style="border:4px solid green;padding:8px">drawn from the document's root: <span style="background:#ff0"><slot></slot></span></div></template>light child</div></div>
+<div class="case"><b>2. a closed root</b>
+<div id="two"><template shadowrootmode="closed"><div style="border:4px solid blue;padding:8px">a closed root</div></template></div></div>
+<div class="case"><b>3. a script inside the root runs</b>
+<div id="three"><template shadowrootmode="open"><div id="said" style="border:4px solid orange;padding:8px;min-height:1em"></div><script>
+window.rootScript = document.currentScript.getRootNode();
+window.rootScript.getElementById('said').textContent = "the root's own script wrote this";
+</script></template></div></div>
+<div class="case"><b>4. a second template in the same host stays a template</b>
+<div id="four"><template shadowrootmode="open"><div style="border:4px solid green;padding:8px">first root</div></template><template shadowrootmode="open">second</template></div></div>
+<div id="rows">
+<div id="r1">1. running</div>
+<div id="r2">2. running</div>
+<div id="r3">3. running</div>
+<div id="r4">4. running</div>
+<div id="r5">5. running</div>
+</div>
+<script>
+function row(n, what, facts, pass) {
+    document.getElementById('r' + n).textContent = n + '. ' + what + ': ' + facts + ' - ' + (pass ? 'pass' : 'FAIL');
+}
+function at(id) { return document.getElementById(id); }
+
+const one = at('one'), sr = one.shadowRoot;
+const slotted = !!sr && sr.querySelector('slot').assignedNodes().length === 1;
+const noTemplate = one.querySelector('template') === null;
+row(1, 'open root', 'attached ' + !!(sr && sr.mode === 'open') + ', light child slotted ' + slotted +
+    ', template left ' + !noTemplate, !!sr && sr.mode === 'open' && slotted && noTemplate);
+
+row(2, 'closed root', 'hidden ' + (at('two').shadowRoot === null) + ', template left ' +
+    (at('two').querySelector('template') !== null),
+    at('two').shadowRoot === null && at('two').querySelector('template') === null);
+
+const three = at('three').shadowRoot;
+const ran = !!three && window.rootScript === three;
+row(3, 'scripts', "the root's script ran in the host's root " + ran, ran);
+
+const four = at('four');
+const kept = !!four.shadowRoot && four.children.length === 1 && four.firstElementChild.localName === 'template';
+row(4, 'second template', 'kept inert ' + kept, kept);
+
+const written = one.getHTML({serializableShadowRoots: true});
+const again = document.createElement('div');
+again.setHTMLUnsafe(written);
+const same = again.getHTML({serializableShadowRoots: true}) === written && written.includes('shadowrootmode="open"');
+row(5, 'getHTML', 'round trip through setHTMLUnsafe equal ' + same, same);
+</script>

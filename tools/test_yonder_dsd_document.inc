@@ -339,6 +339,64 @@ static void dsd_document_switch_off_cases(void) {
     s_shadow_dom=had;
 }
 
+/* tools/pages/declarative-shadow-document.html, the page read by eye, from
+ * its file and served, with scripts on (its rows say pass) and off (its
+ * roots are made and laid out, its rows not run). */
+static void dsd_document_page_cases(void) {
+    char *page=classic_source("tools/pages","declarative-shadow-document.html");
+    if (page==NULL) return;
+    bool had=s_shadow_dom;
+    s_shadow_dom=true;
+    static const char *const kRows[]={
+        "1. open root: attached true, light child slotted true, template left false - pass",
+        "2. closed root: hidden true, template left false - pass",
+        "3. scripts: the root's script ran in the host's root true - pass",
+        "4. second template: kept inert true - pass",
+        "5. getHTML: round trip through setHTMLUnsafe equal true - pass",
+    };
+    for (int way=0;way<4;way++) {
+        bool file=(way&1)!=0, scripts=(way&2)==0;
+        char what[96];
+        snprintf(what,sizeof(what),"declarative document page (%s, scripts %s)",file ? "file" : "served",scripts ? "on" : "off");
+        if (file) {
+            stream_window();
+            g.scripts_on=scripts; g.script_ms=5000; now_ms=100;
+            slurp_path="/pages/declarative-shadow-document.html";
+            slurp_bytes=page;
+            open_address(slurp_path,NAV_GO,NULL,NULL);
+        } else {
+            loop_scripts_off=!scripts;
+            loop_page(page);
+        }
+        bool arrived=loop_settle() && g.page.tree!=NULL;
+        if (!arrived) printf("%s: never arrived\n",what);
+        check(arrived,"declarative document page: the page arrives");
+        for (size_t i=0;arrived && i<sizeof(kRows)/sizeof(kRows[0]);i++) {
+            char id[3]={'r',(char)('1'+i),'\0'};
+            char running[16];
+            snprintf(running,sizeof(running),"%c. running",(char)('1'+i));
+            const char *said=probe_text_of(id);
+            bool ok=os64_streq(said,scripts ? kRows[i] : running);
+            if (!ok) printf("%s: %s\n",what,said);
+            check(ok,"declarative document page: a row says pass with scripts on, and is not run with them off");
+        }
+        const os64_html_node_t *one=probe_id("one"), *two=probe_id("two"), *three=probe_id("three"),
+                               *four=probe_id("four");
+        check(one!=NULL && one->shadow_root!=NULL && two!=NULL && two->shadow_root!=NULL && three!=NULL &&
+              three->shadow_root!=NULL && four!=NULL && four->shadow_root!=NULL && four->first_child!=NULL &&
+              os64_streq(four->first_child->name,"template"),
+              "declarative document page: each host has its root, and the second template stays a template");
+        const os64_html_node_t *drawn=one!=NULL && one->shadow_root!=NULL ? one->shadow_root->first_child : NULL;
+        const flow_box_t *box=arrived && drawn!=NULL ? flow_box_for(g.page.tree,drawn) : NULL;
+        check(box!=NULL && box->rect.w>0 && box->rect.h>0,"declarative document page: the root is laid out");
+        if (file) slurp_path=NULL;
+        loop_scripts_off=false;
+        loop_drop();
+    }
+    s_shadow_dom=had;
+    free(page);
+}
+
 static void dsd_document_cases(void) {
     dsd_document_action_cases();
     dsd_document_shape_cases();
@@ -347,4 +405,5 @@ static void dsd_document_cases(void) {
     dsd_document_streamed_cases();
     dsd_document_frame_cases();
     dsd_document_switch_off_cases();
+    dsd_document_page_cases();
 }
