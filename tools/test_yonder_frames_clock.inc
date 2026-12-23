@@ -257,6 +257,37 @@ static void frames_clock_cases(void) {
           "frames clock: a sound's frame commits a blank document that fetched nothing");
     frames_load_drop();
 
+    /* A srcdoc frame's clock begins at the append, and a srcdoc set again
+     * begins the next document's at the set; a srcdoc document fetched
+     * nothing, so it has no fetchStart and no responseStart, and its
+     * response ends, as Chrome 159 reads them. */
+    clock_at(120000);
+    frames_load_page("<p id=out>-</p>","https://fixture.test/page",true);
+    clock_at(121000);
+    (void)frames_js("window.at=performance.now();var f=document.createElement('iframe');f.id='s';"
+                    "f.srcdoc='<p id=x>one</p>';document.body.appendChild(f);window.f=f;");
+    clock_at(121200);
+    frames_scripts_settle();
+    clock_at(121500);
+    check(clock_is(clock_read("(function(){var p=f.contentWindow.performance,e=p.getEntriesByType('navigation')[0];"
+                              "return [p.now(),(performance.now()-p.now()).toFixed(1)===at.toFixed(1),e.name,"
+                              "e.fetchStart,e.responseStart,e.responseEnd>0];})()"),
+                   "500,true,about:srcdoc,0,0,true"),
+          "frames clock: a srcdoc frame begins at the append, its document one that fetched nothing");
+    check(clock_is(clock_read(CLOCK_AGREES("f.contentWindow")),"agrees"),
+          "frames clock: a srcdoc window's entry is in order and performance.timing agrees with it");
+    clock_at(122000);
+    (void)frames_js("f.srcdoc='<p id=x>two</p>';");
+    clock_at(122100);
+    frames_scripts_settle();
+    clock_at(122300);
+    check(clock_is(clock_read("[f.contentWindow.performance.now(),"
+                              "f.contentWindow.performance.getEntriesByType('navigation')[0].name,"
+                              "f.contentDocument.getElementById('x').textContent]"),
+                   "300,about:srcdoc,two"),
+          "frames clock: a srcdoc set again begins the next document's clock at the set");
+    frames_load_drop();
+
     now_step=saved_step;
     now_ms=saved_ms>now_ms ? saved_ms : now_ms;
 }

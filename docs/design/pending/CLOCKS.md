@@ -224,16 +224,20 @@ read moves from its delivery to its post. Nothing allocates.
 
 **The origin is the script's act, heard inside libdom.** The act is what
 only libdom sees happen; yonder meets the frame a pass later.
-- **Connecting an iframe or setting its `src`.** While the cluster has a
-  hook, each change to a document (libdom `browsing_context.inc`,
-  `d_frame_act`, called by the document's listener) stamps the host's now,
-  one clock read a change, on the record of the wrapper standing for each
-  iframe it connected (shadow-including, addressed or not) or whose `src`
-  it set or removed while connected (`DValueMore.frame_act_us`). yonder
-  takes it (`os64_dom_frame_act_take`, which forgets it) when it births the
-  frame (`frames_birth`) and when it follows the iframe's src mark
-  (`frames_follow`). A subtree placed with no iframe in it costs one
-  compare of the placement stamp.
+- **Connecting an iframe or setting its `src` or `srcdoc`.** While the
+  cluster has a hook, each change to a document (libdom
+  `browsing_context.inc`, `d_frame_act`, called by the document's listener)
+  stamps the host's now, one clock read a change, on the record of the
+  wrapper standing for each iframe it connected (shadow-including,
+  addressed or not) or whose `src` or `srcdoc` it set or removed while
+  connected (`DValueMore.frame_act_us`). yonder takes it
+  (`os64_dom_frame_act_take`, which forgets it) when it births the frame
+  (`frames_birth`) and when it follows the iframe's navigate mark
+  (`frames_follow`). A `src` set under a `srcdoc` navigates nothing and is
+  stamped all the same; the act that does navigate, the `srcdoc`'s removal,
+  stamps over it, so no navigation begins at a stamp older than its own
+  act. A subtree placed with no iframe in it costs one compare of the
+  placement stamp.
 - **Assigning a frame's `location`.** The request carries the ask's
   instant (`os64_dom_frame_nav_request_t.asked_us`, read in
   `context_navigate` once the policy has accepted it), and yonder's
@@ -241,10 +245,6 @@ only libdom sees happen; yonder meets the frame a pass later.
 - **Everything else begins when yonder starts it**: an iframe with no
   wrapper at the act (the parser's, one inserted by markup) begins at its
   birth; form submission into a frame is not built (IFRAME_TRACKER F.10.3).
-- **An iframe with `srcdoc` has no frame** (yonder `frames_iframe`), so
-  nothing begins its clock; its act is Chrome's for `src` (§ 2: the
-  connection, or a `srcdoc` set while connected), and `d_frame_act`
-  stamps a change of `src` and not of `srcdoc`.
 
 **The Page owns the timing**, member or not: `Page.frame_timing` is the
 document shown, `Page.frame_next` the navigation in flight, from
@@ -266,7 +266,10 @@ the load pair around the window's `load`, with or without a member. An
 about:blank, the one a frame is born with and any committed later
 (`timing_blank`), has no `fetchStart` or `responseStart` and its response,
 parse and DCL at its commit; the born one's load is marked as its
-element's `load` is owed. The root marks `fetchStart` when its trip is
+element's `load` is owed. A srcdoc document fetches nothing either: no
+`fetchStart` and no `responseStart`, its `responseEnd` when its load takes
+a slot, and the parse's milestones as any document's (Chrome 159 reads 0,
+0, then real instants). The root marks `fetchStart` when its trip is
 handed to the pool.
 
 **A kept window** (dom/frames.h § THE KEEP) is given the arrival's timing

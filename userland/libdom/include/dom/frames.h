@@ -329,12 +329,12 @@ os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wan
  * that asked for it. While the cluster has a hook, libdom keeps, on the
  * record of an iframe's wrapper in `holder`, the instant (the host's now_us
  * clock) a script last connected that iframe to `holder`'s document or set
- * or removed the `src` of it connected; this answers that instant and
- * forgets it, and answers 0 when it heard none since it was last asked: an
+ * or removed the `src` or `srcdoc` of it connected; this answers that
+ * instant and forgets it, and answers 0 when it heard none since it was last asked: an
  * iframe with no wrapper at the act (the parser's, markup's) or whose
  * wrapper has been collected since, an act made with no hook, a holder
  * that is NULL or closed. A host asks it when it births a frame for the
- * iframe or follows its src mark (os64_html_iframe_src_marked), and an
+ * iframe or follows its navigate mark (os64_html_iframe_navigate_marked), and an
  * answer of 0 is a navigation that begins when the host starts it. Owner
  * thread, any engine state, allocation-free. */
 uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element);

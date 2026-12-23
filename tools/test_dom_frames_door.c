@@ -775,9 +775,10 @@ static void door_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t
 }
 
 /* THE ACT (dom/frames.h, os64_dom_frame_act_take; CLOCKS.md § 5): libdom
- * keeps when a script connected an iframe or set its src, for the host's
- * frame to begin at; and a frame's navigation request carries when it was
- * asked. The hook makes nothing: the host's frame is a pass away. */
+ * keeps when a script connected an iframe or set its src or srcdoc, for
+ * the host's frame to begin at; and a frame's navigation request carries
+ * when it was asked. The hook makes nothing: the host's frame is a pass
+ * away. */
 static void door_act_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
 {
     (void)opaque; (void)holder; (void)element;
@@ -828,6 +829,17 @@ static void door_act_cases(door_settled_fn settled)
     door_clock_us = 3600000;
     door_run(page.realm, "f.removeAttribute('src');", "frames door act: its src removed");
     door_check(door_act(&page, "act") == 3600000, "frames door act: a src removed while connected");
+    door_clock_us = 3620000;
+    door_run(page.realm, "f.setAttribute('srcdoc','<p>a</p>');", "frames door act: its srcdoc set");
+    door_check(door_act(&page, "act") == 3620000, "frames door act: a srcdoc set while connected");
+    /* A src set under a srcdoc navigates nothing; the srcdoc's removal is
+     * the act that does, and its instant is the one kept. */
+    door_clock_us = 3640000;
+    door_run(page.realm, "f.src='https://a.test/w';", "frames door act: its src set under a srcdoc");
+    door_clock_us = 3660000;
+    door_run(page.realm, "f.removeAttribute('srcdoc');", "frames door act: its srcdoc removed");
+    door_check(door_act(&page, "act") == 3660000 && door_act(&page, "act") == 0,
+        "frames door act: a srcdoc removed while connected, over the src set under it");
     door_clock_us = 3700000;
     /* Taken by the node the script still holds: once removed, no lookup in
      * the document finds it. */
