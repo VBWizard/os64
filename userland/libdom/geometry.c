@@ -27,13 +27,16 @@ static uint64_t add_count(uint64_t a, uint64_t b)
     return b > UINT64_MAX - a ? UINT64_MAX : a + b;
 }
 
+/* The work counter (d_work) before a provider call, which throws only when
+ * the last check failed, and after it, by what the call made. */
 static bool budget(os64_dom_t *dom, JSContext *ctx)
 {
-    os64_js_outcome_t outcome;
-    if (os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) == OS64_JS_OK)
-        return true;
-    d_error(ctx, "InvalidStateError", "Geometry requires a live script budget");
-    return false;
+    return d_work(dom, ctx, 0, "Geometry requires a live script budget");
+}
+
+static bool budget_after(os64_dom_t *dom, JSContext *ctx, uint64_t layouts)
+{
+    return d_work_after_layout(dom, ctx, layouts, "Geometry requires a live script budget");
 }
 
 bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
@@ -44,7 +47,7 @@ bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *el
     out->need = need;
     // Foreign elements share the Element prototype but their geometry is
     // outside the HTML provider contract: the empty snapshot.
-    if (element->ns != OS64_HTML_NS_HTML) return budget(dom, ctx);
+    if (element->ns != OS64_HTML_NS_HTML) return budget_after(dom, ctx, 0);
     if (dom->geometry == NULL) {
         d_error(ctx, "InvalidStateError", "No layout provider is installed");
         return false;
@@ -54,7 +57,7 @@ bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *el
     d_provider_leave(dom);
     dom->geometry_stats.layouts = add_count(dom->geometry_stats.layouts, out->layouts);
     dom->geometry_stats.elapsed_us = add_count(dom->geometry_stats.elapsed_us, out->elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return false;
+    if (!budget_after(dom, ctx, out->layouts) || !d_require_active(dom, ctx)) return false;
     if (!ready) {
         d_error(ctx, "InvalidStateError", "A current layout could not be produced");
         return false;

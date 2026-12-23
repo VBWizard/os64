@@ -514,12 +514,28 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
 
 /* location itself: reading answers the object, assigning navigates, on
  * window and on document alike. A document with no window has none: it
- * reads null, and assigning to it is assigning to null's href. */
+ * reads null, and assigning to it is assigning to null's href. Window's
+ * accessor has its receiver checked as every window member's is
+ * (d_member_callback); Document.prototype's answers for a document of
+ * this binding cluster and refuses anything else, as WebIDL refuses a
+ * receiver that does not implement the interface, so the setter taken off
+ * the prototype cannot navigate the page from a plain object. A document
+ * answers for the window of the cluster member that owns it. */
+enum { LOCATION_OF_WINDOW, LOCATION_OF_DOCUMENT };
 static JSValue location_property(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                                  int magic, JSValue *data)
 {
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
+    if ((magic & ~D_SET) == LOCATION_OF_DOCUMENT) {
+        DValue *entry = JS_GetOpaque(self, dom->node_class);
+        const os64_html_node_t *node = entry != NULL ? entry->node : NULL;
+        if (node == NULL || node->kind != OS64_HTML_DOCUMENT || !d_same_cluster(entry->dom, dom))
+            return d_throw_receiver(ctx, "Expected a Document receiver");
+        // A document no member of the cluster owns is windowless, below.
+        os64_dom_t *owner = d_owner(dom, node);
+        if (owner != NULL) dom = owner;
+    }
     if (windowless(dom, self))
         return magic & D_SET ? JS_ThrowTypeError(ctx, "This document has no location") : JS_NULL;
     if (!d_member_access(dom, ctx, true)) return JS_EXCEPTION;
@@ -660,8 +676,6 @@ static void notify(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_activ
         d_provider_leave(dom);
     }
 }
-
-enum { A_CLICK, A_FOCUS, A_BLUR, A_SUBMIT, A_REQUEST_SUBMIT, A_RESET };
 
 /* A form's submission: unless the script called submit() itself, HTML
  * validates the form's constraints (validity.c, with the Modern Web switch
@@ -908,12 +922,20 @@ static JSValue element_method(JSContext *ctx, JSValueConst self, int argc, JSVal
             return d_error(ctx, "NotFoundError", "The submitter is not this form's");
         return submit(dom, ctx, node, submitter, true, false) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
-    /* focus(options) (HTML § 6.6.6): a FocusOptions dictionary, its members
-     * read in their order, focusVisible then preventScroll (no scroll is
-     * made for the focus here, but its getter runs and may throw). */
-    if (magic == A_FOCUS && argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+    if (magic == A_FOCUS) return d_element_focus(dom, ctx, node, argc, argv);
+    return d_element_action(dom, ctx, node, magic);
+}
+
+/* focus(options) (HTML § 6.6.6): a FocusOptions dictionary, its members
+ * read in their order, focusVisible then preventScroll (no scroll is made
+ * for the focus here, but its getter runs and may throw). Absent, null or
+ * undefined, it is the script's plain focus(). */
+JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
+                        JSValueConst *argv)
+{
+    int visible = D_FOCUS_SCRIPT;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");
-        int visible = D_FOCUS_SCRIPT;
         JSValue member = JS_GetPropertyStr(ctx, argv[0], "focusVisible");
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) visible = JS_ToBool(ctx, member) ? D_FOCUS_SHOWN : D_FOCUS_HIDDEN;
@@ -922,9 +944,8 @@ static JSValue element_method(JSContext *ctx, JSValueConst self, int argc, JSVal
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) (void)JS_ToBool(ctx, member);
         JS_FreeValue(ctx, member);
-        return d_focus_element(dom, ctx, node, visible) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
-    return d_element_action(dom, ctx, node, magic);
+    return d_focus_element(dom, ctx, node, visible) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
 typedef struct { const char *name; int magic, argc; bool accessor, writable; } Member;
@@ -979,8 +1000,8 @@ int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     /* history is a read-only accessor (HTML § Window): an assignment to it
      * is ignored outside strict mode, a TypeError in it. Its getter answers
      * the receiver's retained History object through d_held_getter. */
-    if (d_accessor(dom, ctx, global, "location", location_property, 0, true) < 0 ||
-        d_accessor(dom, ctx, document_prototype, "location", location_property, 0, true) < 0 ||
+    if (d_accessor(dom, ctx, global, "location", location_property, LOCATION_OF_WINDOW, true) < 0 ||
+        d_accessor(dom, ctx, document_prototype, "location", location_property, LOCATION_OF_DOCUMENT, true) < 0 ||
         d_held_getter(dom, ctx, global, "history", dom->history->value,
                       JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) < 0 ||
         d_accessor(dom, ctx, global, "status", window_member, W_STATUS, true) < 0 ||
@@ -989,9 +1010,11 @@ int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_method(dom, ctx, document_prototype, "writeln", window_member, 0, W_WRITELN) < 0 ||
         d_method(dom, ctx, document_prototype, "open", window_member, 0, W_OPEN) < 0 ||
         d_method(dom, ctx, document_prototype, "close", window_member, 0, W_CLOSE) < 0 ||
-        d_method(dom, ctx, element_prototype, "click", element_method, 0, A_CLICK) < 0 ||
-        d_method(dom, ctx, element_prototype, "focus", element_method, 0, A_FOCUS) < 0 ||
-        d_method(dom, ctx, element_prototype, "blur", element_method, 0, A_BLUR) < 0 ||
+        /* With the switch on, members.c's rows put these on HTMLElement's,
+         * SVGElement's and MathMLElement's prototypes instead. */
+        (!dom->options.modern && d_method(dom, ctx, element_prototype, "click", element_method, 0, A_CLICK) < 0) ||
+        (!dom->options.modern && d_method(dom, ctx, element_prototype, "focus", element_method, 0, A_FOCUS) < 0) ||
+        (!dom->options.modern && d_method(dom, ctx, element_prototype, "blur", element_method, 0, A_BLUR) < 0) ||
         d_method(dom, ctx, form_prototype, "submit", element_method, 0, A_SUBMIT) < 0 ||
         d_method(dom, ctx, form_prototype, "requestSubmit", element_method, 0, A_REQUEST_SUBMIT) < 0)
         return -1;
@@ -1552,9 +1575,7 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_method(dom, ctx, history, "pushState", history_member, 2, HS_PUSH) < 0 ||
         d_method(dom, ctx, history, "replaceState", history_member, 2, HS_REPLACE) < 0 ||
         d_accessor(dom, ctx, history, "state", history_member, HS_STATE, false) < 0 ||
-        d_accessor(dom, ctx, history, "scrollRestoration", history_member, HS_RESTORATION, true) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_POPSTATE) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_HASHCHANGE) < 0)
+        d_accessor(dom, ctx, history, "scrollRestoration", history_member, HS_RESTORATION, true) < 0)
         return -1;
     JSValue event_prototype = JS_GetClassProto(ctx, dom->event_class);
     JSValue event = JS_GetPropertyStr(ctx, global, "Event");
@@ -1790,7 +1811,7 @@ static int pdf_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
  * agent.c), as other browsers derive both from one list; a frozen array,
  * the same one every read, since the person's languages never change
  * here. */
-static int languages_install(os64_dom_t *dom, JSContext *ctx)
+int d_languages_install(os64_dom_t *dom, JSContext *ctx)
 {
     JSValue array = JS_NewArray(ctx);
     if (JS_IsException(array)) return -1;
@@ -1851,7 +1872,7 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
             result = -1;
         JS_FreeValue(ctx, prototype);
     }
-    if (result == 0 && (languages_install(dom, ctx) < 0 ||
+    if (result == 0 && (d_languages_install(dom, ctx) < 0 ||
                         pdf_list_install(dom, ctx, global, "PluginArray", true, &dom->plugins) < 0 ||
                         pdf_list_install(dom, ctx, global, "MimeTypeArray", false, &dom->mime_types) < 0 ||
                         d_chrome_install(dom, ctx, global) < 0))
@@ -1961,22 +1982,31 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 }
 
 /* Shadow-including preorder over `root`'s subtree, a script in a shadow
- * tree being one a verb connects with its host. With `clonable_only` it
- * enters only the shadow roots a clone copies, so it walks an original
- * and its clone in step. */
+ * tree being one a verb connects with its host. With `clone_walk` it
+ * visits what a deep clone copies, the shadow roots a clone copies and a
+ * template's contents included, so it walks an original and its clone in
+ * step. A fragment it enters comes before its owner's children, and the
+ * walk climbs back out of one through its owner. */
 static const os64_html_node_t *subtree_next(const os64_html_node_t *root, const os64_html_node_t *at,
-                                            bool clonable_only)
+                                            bool clone_walk)
 {
-    if (at->shadow_root != NULL && (!clonable_only || (at->shadow_root->shadow & OS64_HTML_SHADOW_CLONABLE)))
+    if (at->shadow_root != NULL && (!clone_walk || (at->shadow_root->shadow & OS64_HTML_SHADOW_CLONABLE)))
         return at->shadow_root;
+    if (clone_walk && at->template_contents != NULL) return at->template_contents;
     if (at->first_child != NULL) return at->first_child;
     while (at != root) {
         if (at->next != NULL) return at->next;
-        const os64_html_node_t *host = os64_html_shadow_host(at);
-        if (host != NULL && host->first_child != NULL) return host->first_child;
-        at = host != NULL ? host : at->parent;
+        const os64_html_node_t *owner = os64_html_shadow_host(at);
+        if (owner == NULL && clone_walk) owner = os64_html_template_host(at);
+        if (owner != NULL && owner->first_child != NULL) return owner->first_child;
+        at = owner != NULL ? owner : at->parent;
     }
     return NULL;
+}
+
+const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os64_html_node_t *at)
+{
+    return subtree_next(root, at, true);
 }
 
 /* A script parsed for innerHTML never runs: it is born started. */

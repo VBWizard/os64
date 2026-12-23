@@ -6,6 +6,7 @@
 // CSS 2.1. Incremental-layout cases additionally compare independent whole
 // layouts, proving equivalence and ownership rather than spec conformance.
 
+#include <dirent.h>
 #include <float.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -1419,6 +1420,7 @@ static void layout_sweep(void)
 #include "test_libflow_cover.inc"
 #include "test_libflow_cliptext.inc"
 #include "test_libflow_motion.inc"
+#include "test_libflow_transitions.inc"
 #include "test_libflow_computed.inc"
 #include "test_libflow_script.inc"
 #include "test_libflow_restyle.inc"
@@ -1485,6 +1487,7 @@ int main(int argc, char **argv)
         computed_round2_cases();
         computed_svg_cases();
         conic_computed_cases();
+        transition_runs_cases();
         text_teardown();
         printf("libflow: %d checks, %d failed%s\n", checks, failures,
                live != 0 ? " (AND LEAKED)" : "");
@@ -1550,6 +1553,14 @@ int main(int argc, char **argv)
     // test_libflow_percent_height_mutants.py.
     bool origin = argc == 2 && strcmp(argv[1], "--origin") == 0;
     bool percent = argc == 2 && strcmp(argv[1], "--percent-height") == 0;
+    // `--transitions`: test_libflow_transitions.inc's cases alone.
+    if (argc == 2 && strcmp(argv[1], "--transitions") == 0) {
+        text_setup();
+        transition_cases();
+        text_teardown();
+        printf("libflow: %d checks, %d failed%s\n", checks, failures, live != 0 ? " (AND LEAKED)" : "");
+        return failures != 0 || live != 0 ? 1 : 0;
+    }
     // `--script-effects`: test_libflow_script.inc's cases alone, a script's
     // effects and their composite, for test_web_animations_mutants.py.
     bool scripted = argc == 2 && strcmp(argv[1], "--script-effects") == 0;
@@ -1635,6 +1646,7 @@ int main(int argc, char **argv)
     transform_cases();
     cliptext_cases();
     motion_cases();
+    transition_cases();
     restyle_cases();
     snapshot_cases();
     shadow_flow_cases();

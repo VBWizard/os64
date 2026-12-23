@@ -303,7 +303,12 @@ Event-dispatch-detached-input-and-change.html	attached checkbox should emit inpu
 Event-dispatch-detached-input-and-change.html	attached checkbox should emit input and change events on dispatchEvent(new MouseEvent('click')).
 Event-dispatch-detached-input-and-change.html	attached radio should emit input and change events on click().
 Event-dispatch-detached-input-and-change.html	attached radio should emit input and change events on dispatchEvent(new MouseEvent('click')).
+Event-dispatch-detached-input-and-change.html	attached to shadow dom checkbox should emit input and change events on click().
+Event-dispatch-detached-input-and-change.html	attached to shadow dom checkbox should emit input and change events on dispatchEvent(new MouseEvent('click')).
+Event-dispatch-detached-input-and-change.html	attached to shadow dom radio should emit input and change events on click().
+Event-dispatch-detached-input-and-change.html	attached to shadow dom radio should emit input and change events on dispatchEvent(new MouseEvent('click')).
 Event-dispatch-handlers-changed.html	 Dispatch additional events inside an event listener 
+Event-dispatch-listener-order.window.html	Event-dispatch-listener-order
 Event-dispatch-multiple-cancelBubble.html	Multiple dispatchEvent() and cancelBubble
 Event-dispatch-multiple-stopPropagation.html	 Multiple dispatchEvent() and stopPropagation() 
 Event-dispatch-omitted-capture.html	EventTarget.addEventListener with the capture argument omitted
@@ -568,6 +573,7 @@ event-global.html	window.event is only defined during dispatch
 event-global.html	window.event is set to the current event during dispatch
 event-global.html	window.event is set to the current event, which is the event passed to dispatch
 event-global.html	window.event is set to the current event, which is the event passed to dispatch (2)
+event-global.html	window.event is undefined if the target is in a shadow tree (event dispatched outside shadow tree)
 event-handler-attribute-replace-preserves-passive.html	Replacing a wheel event handler attribute on body via setAttribute preserves its passive flag
 event-handler-attribute-replace-preserves-passive.html	Replacing a wheel event handler attribute on document element via setAttribute preserves its passive flag
 event-src-element-nullable.html	Event srcElement should be nullable
@@ -628,9 +634,24 @@ passive-by-default.html	wheel listener is non-passive with {passive:false} for H
 passive-by-default.html	wheel listener is non-passive with {passive:false} for Window
 passive-by-default.html	wheel listener is non-passive with {passive:undefined} for HTMLDivElement
 preventDefault-during-activation-behavior.html	behavior of preventDefault during activation behavior
+relatedTarget.window.html	Reset if target pointed to a shadow tree
+relatedTarget.window.html	Reset if target pointed to a shadow tree pre-dispatch
+relatedTarget.window.html	Retarget a shadow-tree relatedTarget, part 2
 remove-all-listeners.html	Nested usage of once listeners should work.
 remove-all-listeners.html	Removing all listeners and then adding a new one should work.
 scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with invalid scroll offset.
 scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with the same value.
+webkit-animation-end-event.html	dispatchEvent of a webkitAnimationEnd event does not trigger an unprefixed event handler or listener
+webkit-animation-end-event.html	webkitAnimationEnd event listener is case sensitive
+webkit-animation-end-event.html	webkitAnimationEnd event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-end-event.html	webkitAnimationEnd event listener should not trigger if an unprefixed listener also exists
+webkit-animation-iteration-event.html	dispatchEvent of a webkitAnimationIteration event does not trigger an unprefixed event handler or listener
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener is case sensitive
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener should not trigger if an unprefixed listener also exists
+webkit-animation-start-event.html	dispatchEvent of a webkitAnimationStart event does not trigger an unprefixed event handler or listener
+webkit-animation-start-event.html	webkitAnimationStart event listener is case sensitive
+webkit-animation-start-event.html	webkitAnimationStart event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-start-event.html	webkitAnimationStart event listener should not trigger if an unprefixed listener also exists
 window-composed-path.html	window target has an empty path after dispatch
 window-event-restored-after-throwing-onerror.html	window.event is restored after a throwing window.onerror handler

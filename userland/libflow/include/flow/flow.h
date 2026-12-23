@@ -318,6 +318,9 @@ typedef enum { FLOW_TABLE_AUTO = 0, FLOW_TABLE_FIXED } flow_table_layout_t;
 typedef enum { FLOW_FLOAT_NONE = 0, FLOW_FLOAT_LEFT, FLOW_FLOAT_RIGHT } flow_float_t;
 typedef enum { FLOW_CONTENT_BOX = 0, FLOW_BORDER_BOX } flow_box_sizing_t;
 typedef enum { FLOW_REPEAT = 0, FLOW_REPEAT_X, FLOW_REPEAT_Y, FLOW_NO_REPEAT } flow_repeat_t;
+// What a background picture is placed against (Backgrounds 3 § 3.5). Kept
+// to be read back; every layer is drawn as SCROLL (DEBTS.md).
+typedef enum { FLOW_ATTACH_SCROLL = 0, FLOW_ATTACH_FIXED, FLOW_ATTACH_LOCAL } flow_attachment_t;
 typedef enum { FLOW_FIT_LENGTHS = 0, FLOW_FIT_COVER, FLOW_FIT_CONTAIN } flow_bg_fit_t;
 // A box a layer is placed in or cut to; NO_CLIP is a mask's clip that cuts
 // to nothing (Masking 1 § 7.5), never a background's.
@@ -638,6 +641,30 @@ typedef struct {
     int32_t nname, nduration, ndelay, neasing, niterations, ndirection, nfill, npaused;
 } flow_animations_t;
 
+// Each `transition-*` longhand's list as computed (TRANSITIONS.md): what
+// each transition names (`text` NULL for `none`, which is only ever the
+// list's one item; `all` and a name libgarb reads in its lowercase
+// spelling, any other name as written), durations and delays in
+// milliseconds, easings, and whether a discrete property transitions
+// (`allow-discrete`). A list whose count is 0 stands for the property's
+// initial value, one item long. `runs`: some item's name is not `none`
+// (`all`, a known name or an unknown one: it may say yes for a list whose
+// names name nothing) and its combined duration (`max(duration, 0) +
+// delay`) is above 0, each list repeated to `transition-property`'s
+// length. A style without it starts no transition: at a style change an
+// element whose new style lacks it and that has no live transition record
+// is compared no further, while one with a live record is visited whatever
+// its new style says, since that record may be cancelled (TRANSITIONS.md
+// § 3, § 5).
+typedef struct {
+    const flow_name_t *property;
+    const double *duration, *delay;
+    const garb_easing_t *easing;
+    const bool *allow_discrete;
+    int32_t nproperty, nduration, ndelay, neasing, nbehavior;
+    bool runs;
+} flow_transitions_t;
+
 // One animation, the `i`th `animation-name` names: each list repeated to
 // that list's length or cut to it (Values 4's coordinated lists).
 typedef struct {
@@ -707,14 +734,16 @@ typedef struct {
 } flow_bg_size_t;
 
 // Each background property's list (§ 3.1). The images say how many layers
-// there are; a shorter list is repeated to fill them, a longer one cut.
+// there are; a shorter list is repeated to fill them, a longer one cut. A
+// mask's lists have no attachment (NULL, 0).
 typedef struct {
     const flow_bg_image_t *image;
     const flow_repeat_t *repeat;
     const flow_length_t *x, *y;
     const flow_bg_size_t *size;
     const flow_edge_t *origin, *clip;
-    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip;
+    const flow_attachment_t *attachment;
+    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip, nattachment;
 } flow_backgrounds_t;
 
 // How a mask layer is laid onto the layers below it (Masking 1 § 7.8):
@@ -947,6 +976,9 @@ typedef struct {
     // style's and living as long as it does, and `will-change`'s
     // FLOW_WILL_* bits.
     flow_animations_t animations;
+    // Transitions (TRANSITIONS.md): the `transition-*` lists, the style's
+    // and living as long as it does.
+    flow_transitions_t transitions;
     uint8_t will_change;
     // Not a property: of FLOW_WILL_*, what an animation that is current or
     // in effect animates (Web Animations 1 § 5.6) — which acts as if
@@ -1130,6 +1162,21 @@ typedef struct {
     // layout is the page at, on the face's clock in milliseconds.
     const struct flow_timeline *timeline;
     uint64_t now_ms;
+    // TRANSITIONS.md § 6. A layout is a style change event for the page's
+    // CSS transitions when its caller hands it the tree on screen
+    // (`transitions_from`), whose styles are each element's before-change
+    // style: it starts, reverses and cancels transitions by Transitions 1's
+    // rules (§ 5). NULL, and it starts, reverses and cancels none, carrying
+    // the running ones as they are. Either way it needs `timeline`.
+    // `animations_off` is the face's animations turned off: CSS animations
+    // do not run (their records carried on as they are, so they run on
+    // from their starts when turned on again), and every transition
+    // finishes at once, a new one born finished; the face that turns them
+    // off clears `ticks` too. And
+    // `transitions_finish` finishes every running transition at once, at
+    // `now_ms` (a change of zoom, § 14 Q1).
+    const struct flow_tree *transitions_from;
+    bool animations_off, transitions_finish;
     // The page's script effects on `node` (garb_effect_t), in composite
     // order (the order their animations were made), as `*out` and how
     // many; NULL, or 0, for none. They are laid over its CSS animations whether or not a
@@ -1779,9 +1826,77 @@ bool flow_timeline_at(const flow_timeline_t *t, int32_t i, flow_css_animation_t 
 // `clock`, written into the timeline the page shows, whose tree reads it at
 // once and whose next layouts carry it on, leaving it alone when
 // animation-play-state changes — the script answers that itself (CSS
-// Animations 2: the change pauses or plays the CSSAnimation). False when
-// no animation has that id.
+// Animations 2: the change pauses or plays the CSSAnimation). A
+// transition's id is driven by its CSSTransition (TRANSITIONS.md § 7, A
+// script's CSSTransition): its clock from then on is the script's, a
+// pending one has its start, and a canceled clock is a cancel made at
+// `start_ms` where its local time had reached `hold_ms` — CANCELLED
+// there, wherever that is, applying nothing from then on; one the host
+// finished, or one cancelled, stays as it is, and one that ended by its
+// own clock is moved. False when no animation has that id.
 bool flow_timeline_drive(flow_timeline_t *t, uint64_t id, const flow_css_clock_t *clock);
+// CSS transitions on the timeline (TRANSITIONS.md § 7). A transition a
+// layout starts is PENDING, at its local time 0, until a frame gives it its
+// start: at a frame, before the frame's layout or tick, the face hands the
+// timeline the page shows the frame's time, which every pending
+// transition takes as its start, written in place (the tree shown reads it
+// at once, as flow_timeline_drive's clock). The value at that time is the
+// one already shown, so nothing jumps. True when one was pending.
+bool flow_timeline_ready(flow_timeline_t *t, uint64_t frame_ms);
+// After the frame's update step (the events, TRANSITIONS.md § 8): every
+// transition cancelled, or finished by `frame_ms`, is marked seen, and the
+// next layout leaves it out; what it counts is counted then.
+void flow_timeline_settle(flow_timeline_t *t, uint64_t frame_ms);
+// When the timeline's transitions next owe a frame, seen or not: at once
+// (`now_ms`) while one is pending, or cancelled or finished and not yet
+// settled; else the soonest end of one running (a clock a script holds,
+// or runs back, has none ahead); FLOW_NEVER with none.
+uint64_t flow_timeline_transitions_due(const flow_timeline_t *t, uint64_t now_ms);
+// Whether the timeline holds a transition pending or running, which is
+// what the counts' `live` says above 0, found without counting them all.
+bool flow_timeline_transitions_live(const flow_timeline_t *t);
+// What the timeline's transitions have done since the page's first
+// timeline, carried from timeline to timeline as its record ids are:
+// started (born finished among them), finished and cancelled, as the
+// frames' updates saw them; and how many are pending or running now.
+typedef struct {
+    uint64_t started, born_finished, finished, cancelled;
+    int32_t live;
+} flow_transition_counts_t;
+void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out);
+// The timeline's transitions, for their events (TRANSITIONS.md § 8), in
+// composite order: elements as the layout met them, which is tree order,
+// those it did not meet (each record cancelled with it) after them; each
+// element's by the style change event that made it, then by its
+// longhand's name. Each with
+// its id, the same through every layout it lives through; its element;
+// its longhand's name (the timeline's bytes, good while it is); its state
+// as recorded, so a running one past its end still says RUNNING and its
+// clock tells; whether a frame's update has seen it finished or cancelled
+// (flow_timeline_settle); when the style change event that made it was;
+// whether that event made it finished (yonder's animations off), when its
+// start is the change's time less its delay and duration; whether it has
+// a start (a pending one has none, nor one cancelled while pending), and
+// its clock on the face's: while `paused` the local time it holds, else
+// the time its local time was 0 at and its rate (a script's
+// CSSTransition may hold it, seek it or change its rate); its delay, its
+// active duration (the reversing factor in it) and its timing function;
+// and when it was cancelled.
+typedef enum {
+    FLOW_TRANSITION_PENDING, FLOW_TRANSITION_RUNNING, FLOW_TRANSITION_FINISHED, FLOW_TRANSITION_CANCELLED
+} flow_transition_state_t;
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *node;
+    const char *property;
+    uint32_t property_len;
+    flow_transition_state_t state;
+    bool reported, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    garb_easing_t easing;
+} flow_css_transition_t;
+int32_t flow_timeline_transitions(const flow_timeline_t *t);
+bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_transition_t *out);
 
 #define FLOW_NEVER UINT64_MAX
 // When the page next shows another value than the layout at its time
@@ -1834,8 +1949,9 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
                             flow_motion_entry_t *out, int32_t cap);
 // One animation of the `entry`th element flow_motion_entries lists, the
 // `anim`th in composite order, said for a record of what a page started:
-// whether it is a script's effect (element.animate and the like) or a CSS
-// animation, and its name; its timing, and whether it is held (paused, or
+// whether it is a script's effect (element.animate and the like), a CSS
+// transition or a CSS animation, and its name (a transition's is its
+// longhand's, not NUL-terminated); its timing, and whether it is held (paused, or
 // a playback rate of 0: a script's effect by its own clock, a CSS animation
 // by its record, which a play state and a script's pause() both set) with,
 // for a script's effect, its local time at the layout's time, which may be
@@ -1848,7 +1964,7 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
 // not tick, the layout's time and none: INFINITY), and the tree's layout
 // time and last tick, all on the page's clock in milliseconds.
 typedef struct {
-    bool script;
+    bool script, transition;
     flow_name_t name;
     flow_animation_t timing;
     bool held;
@@ -2258,6 +2374,27 @@ int32_t flow_scroller_for(const flow_tree_t *tree, const os64_html_node_t *node)
 // wider than the view — as Firefox and Chrome reveal a fragment. Each is
 // held to its range; the page's own scroll is the face's.
 void flow_scroll_reveal(flow_tree_t *tree, const flow_box_t *box);
+// Where an edge of what is revealed goes in what holds it, on one axis
+// (CSSOM View's ScrollLogicalPosition; the block axis is y and the inline
+// axis x, as libflow lays out horizontal-tb left to right).
+typedef enum { FLOW_REVEAL_START, FLOW_REVEAL_CENTER, FLOW_REVEAL_END, FLOW_REVEAL_NEAREST } flow_reveal_align_t;
+// The scroll position, on one axis, that shows the span b0..b1 of a
+// container's content in its view of `view` from `at`, aligned by `how`
+// (CSSOM View's "determine the scroll-into-view position"): START puts b0
+// at the view's start, END b1 at its end, CENTER the span's middle at the
+// view's; NEAREST leaves a span that shows, or that covers the whole view,
+// where it is, and otherwise aligns the edge that is out when the span
+// fits and the other edge when it does not. Not held to any range.
+int64_t flow_reveal_axis(int64_t at, int64_t view, int64_t b0, int64_t b1, flow_reveal_align_t how);
+// flow_scroll_reveal's walk with an alignment on each axis
+// (Element.scrollIntoView), showing `within` (a rectangle in `box`'s border
+// box, from its top left; NULL for the whole box): every scroll container
+// `box` is in, innermost first, each asked to show it where the ones inside
+// have moved it, each held to its range; with `nearest`, the innermost
+// alone (scrollIntoView's `container: "nearest"`). The page's own scroll
+// is the face's, by flow_reveal_axis over where the walk left the box.
+void flow_scroll_reveal_aligned(flow_tree_t *tree, const flow_box_t *box, const os64_gui_rect_t *within,
+                                flow_reveal_align_t block, flow_reveal_align_t inline_axis, bool nearest);
 // The innermost scroll container whose scrolling moves `box`, or -1: its
 // containing blocks', which a scroll container's own box is not — asked of
 // one, this answers the container it is in. A wheel goes here when it is
@@ -2619,6 +2756,10 @@ bool flow_computed_styled(const flow_computed_t *c);
 // `prop` past the table.
 size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, size_t cap);
 void flow_computed_free(flow_computed_t *c);
+// An easing as the computed style writes it (a keyword when it was one,
+// else the function), like snprintf: the length the whole text needs,
+// what fits written.
+size_t flow_easing_text(const garb_easing_t *e, char *out, size_t cap);
 
 #pragma GCC visibility pop
 

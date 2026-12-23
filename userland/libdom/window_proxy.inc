@@ -209,7 +209,7 @@ static int window_frame_by_name(JSContext *ctx, DBrowsingContext *context, const
             continue;
         }
         if (at[i]->binding & D_BINDING_FRAME_REFUSED) continue;
-        const os64_html_attr_t *attribute = os64_html_attr(at[i], "name");
+        const os64_html_attr_t *attribute = os64_html_attr_ns(at[i], NULL, "name");
         if (attribute && attribute->value && os64_strlen(attribute->value) == length &&
             !os64_memcmp(attribute->value, name, length)) {
             *element = at[i];

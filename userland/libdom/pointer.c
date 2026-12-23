@@ -253,6 +253,13 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
     if (!d_delivery_active(dom)) return OS64_JS_OK;
     if (d_provider_busy(dom)) return out->status = OS64_JS_BUSY;
     if (!dom->options.modern) return OS64_JS_OK;
+    /* Every sample moves the last position, the unheard ones too, so the
+     * next move's movement is measured from where the pointer was. */
+    p->movement_x = p->seen ? s->event.screen_x - p->seen_x : 0;
+    p->movement_y = p->seen ? s->event.screen_y - p->seen_y : 0;
+    p->seen_x = s->event.screen_x;
+    p->seen_y = s->event.screen_y;
+    p->seen = true;
     bool hover = s->action == OS64_DOM_POINTER_MOVE || s->action == OS64_DOM_POINTER_BOUNDARY;
     if (hover && !p->buttons && !s->event.buttons && !p->capture && !p->pending &&
         !p->draining && !p->cancel_owed) {
@@ -355,13 +362,10 @@ done:
 }
 int d_pointer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
+    (void)global;
     const char *names[] = {"setPointerCapture", "releasePointerCapture", "hasPointerCapture"};
     for (int i = 0; i < 3; i++)
         if (d_method(dom, ctx, dom->prototypes[D_PROTO_ELEMENT]->value, names[i], capture_method, 1, i) < 0) return -1;
-    JSValue holders[] = {global, dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value};
-    for (int kind = D_EVENT_POINTERDOWN; kind <= D_EVENT_AUXCLICK; kind++)
-        for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-            if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
     d_mutation_register(dom, &dom->pointer.mutations, changed);
     return 0;
 }

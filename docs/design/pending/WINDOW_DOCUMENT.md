@@ -510,9 +510,20 @@ fetched.
 Document to 64.6% C / 94.0% scan.
 
 - `document.all` (37.5%, 146 pages): an HTMLAllCollection with the engine's
-  `[IsHTMLDDA]` slot (`JS_SetIsHTMLDDA` is in the pinned QuickJS). Absent, it
-  already reads falsy as the real one does, so this serves only code that
-  indexes it.
+  `[IsHTMLDDA]` slot (`JS_SetIsHTMLDDA` is in the pinned QuickJS). **Built
+  2026-12-22, ahead of the rest of P3c, in both profiles** (`libdom/all.c`;
+  the `HTMLAllCollection` interface object with the switch, as every
+  interface object is). Absent, it read falsy as the real one does, but
+  `undefined === document.all` was true, and template libraries test a value
+  with `v || v === document.all`: every missing value was taken for the
+  collection and came back as the library's placeholder, which hid a search
+  page's results. It is a live collection on the collections' machinery, made
+  at the first read and kept on the document; its behaviours are Chrome
+  159's where the standard leaves a choice, but for a shared name's lookup,
+  which answers a new collection each time as the standard says (DEBTS).
+  Proof: the DOM host's `all` part, WPT's `htmlallcollection.html`,
+  `tools/pages/document-all.html`, and a frame's read from its parent in the
+  yonder scripts host (`document_all_frame_cases`).
 - Named access on Window (Chrome's `WindowProxyNamedGetter` is 19.0%),
   through the global-miss hook's engine patch.
 - Named access on Document, through storage.c's legacy-platform-object
@@ -892,7 +903,7 @@ Columns as in Appendix A, without MISSING (the census hears only lookups on `win
 | `cookie` | attr | html | classic | 78.40 | 497 |  | counter `CookieGet` |
 | `prerendering` | ro attr | prerendering-revamped | absent | 61.41 | 105 | a P1-Da | false: yonder never prerenders |
 | `scripts` | ro attr | html | absent | 40.68 | 127 | a P1-Db | live HTMLCollections over the tree, the machinery images and forms already use; applets is always empty |
-| `all` | ro attr | html | absent | 37.48 | 146 | b P3c | HTMLAllCollection with the engine's [IsHTMLDDA] slot (JS_SetIsHTMLDDA is in the pinned QuickJS); absent already reads falsy, as the real one does; counter `DocumentAll` |
+| `all` | ro attr | html | classic | 37.48 | 146 | b P3c | HTMLAllCollection with the engine's [IsHTMLDDA] slot (JS_SetIsHTMLDDA is in the pinned QuickJS); built 2026-12-22 in both profiles (§ P3c); counter `DocumentAll` |
 | `fonts` | ro attr | css-font-loading | absent | 31.48 | 52 | b P6b | FontFaceSet and FontFace over yonder's webfont jobs (fonts.ready is the common use); counter `DocumentFonts` |
 | `adoptedStyleSheets` | attr | cssom | absent | 13.25 | 12 | d | CSSOM style sheets (CSSStyleSheet, CSSRule, constructable sheets) over libgarb's sheets; counter `AdoptedStyleSheets` |
 | `elementFromPoint` | method | cssom-view | absent | 11.82 | 66 | b P4b | a hit-test hook into yonder's layout (the click path's); CaretPosition needs a text offset |

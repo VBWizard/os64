@@ -1499,7 +1499,8 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_CURRENT_SRC: return JS_NewString(ctx, m->current_src != NULL ? m->current_src : "");
     case M_CROSS_ORIGIN: {
         if (set) {
-            if (JS_IsNull(value)) {
+            // A DOMString?: undefined converts to null, which removes it.
+            if (JS_IsNull(value) || JS_IsUndefined(value)) {
                 int64_t status = d_set_attr(dom, m->node, "crossorigin", NULL, 0, true);
                 return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
             }
@@ -2078,13 +2079,6 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     }
     if (JS_DefinePropertyValueStr(ctx, global, "Audio", factory, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
-
-    /* The media events' handlers, where GlobalEventHandlers puts them.
-     * onerror, GlobalEventHandlers' too, is the report row's. */
-    JSValueConst holders[] = {global, dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value};
-    for (int kind = D_EVENT_LOADSTART; kind <= D_EVENT_VOLUMECHANGE; kind++)
-        for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-            if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
     d_mutation_register(dom, &s->mutations, src_changed);
     if (dom->options.media_source && d_mse_install(dom, ctx, global) < 0) return -1;
     return d_video_install(dom, ctx, global);

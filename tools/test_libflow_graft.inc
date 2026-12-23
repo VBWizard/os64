@@ -774,9 +774,70 @@ static void restyle_move_ink(void)
     sheeted_close(&p);
 }
 
+// A COLOUR WRITTEN ANOTHER WAY IS THE SAME COLOUR: libgarb keeps which
+// keyword a colour was written as, for the style writer alone, so `red`
+// and `#f00` are one value to the cascade and to a style. A class toggle
+// from one to the other, by a sheet and by an inline style, comes out with
+// no style different: nothing is written, no box moves, and so nothing a
+// transition is started from changed (the sheet's `transition` is there
+// for the day one is).
+static void restyle_colour_keyword_cases(void)
+{
+    static const char *const kSheets[] = {
+        "#m{color:red;transition:color 1s} #m.on{color:#f00}",
+        "#m{border:1px solid red;background:blue} #m.on{border-color:#ff0000;background:#00f}",
+        "#m{background-color:transparent} #m.on{background-color:rgba(0,0,0,0)}",
+    };
+    for (size_t i = 0; i < sizeof(kSheets) / sizeof(kSheets[0]); i++) {
+        char html[256];
+        snprintf(html, sizeof(html), "<!doctype html><style>%s</style><div id=m>m</div>", kSheets[i]);
+        Sheeted p;
+        sheeted_open(&p, html, 800, 600);
+        flow_tree_t *old = graft_layout(&p, NULL, NULL, NULL);
+        bool changed = !os64_html_set_attr(p.doc, graft_node(&p, "m"), "class", "on", 2);
+        graft_update(&p);
+        flow_restyle_t kept = restyle_keep(&p, old);
+        expect("restyle: a colour keyword toggled to the same colour written another way changes no style",
+               old != NULL && changed && kept.kind == FLOW_RESTYLE_NOTHING && kept.written == 0, kSheets[i]);
+        flow_free(old);
+        sheeted_close(&p);
+    }
+    Sheeted p;
+    sheeted_open(&p, "<!doctype html><div id=m style='color:red;background-color:blue'>m</div>", 800, 600);
+    flow_tree_t *old = graft_layout(&p, NULL, NULL, NULL);
+    const char *after = "color:#f00;background-color:rgb(0 0 255)";
+    os64_html_set_attr(p.doc, graft_node(&p, "m"), "style", after, strlen(after));
+    graft_update(&p);
+    flow_restyle_t kept = restyle_keep(&p, old);
+    expect("restyle: an inline colour keyword written again as hex and rgb() changes no style",
+           old != NULL && kept.kind == FLOW_RESTYLE_NOTHING && kept.written == 0, NULL);
+    flow_free(old);
+    sheeted_close(&p);
+}
+
+// A BACKGROUND'S ATTACHMENT IS PART OF ITS STYLE, drawn as `scroll` or not:
+// a class that changes it alone writes the new style, so what the
+// computed style reads is the attachment in force.
+static void restyle_attachment_cases(void)
+{
+    Sheeted p;
+    sheeted_open(&p, "<!doctype html><style>#m{background:linear-gradient(red,blue) fixed}"
+                 " #m.on{background-attachment:local}</style><div id=m>m</div>", 800, 600);
+    flow_tree_t *old = graft_layout(&p, NULL, NULL, NULL);
+    bool changed = !os64_html_set_attr(p.doc, graft_node(&p, "m"), "class", "on", 2);
+    graft_update(&p);
+    flow_restyle_t kept = restyle_keep(&p, old);
+    expect("restyle: an attachment changed alone is written in place",
+           old != NULL && changed && kept.kind == FLOW_RESTYLE_PAINT && kept.written == 1, NULL);
+    flow_free(old);
+    sheeted_close(&p);
+}
+
 static void restyle_in_place_cases(void)
 {
     restyle_offset_cases();
+    restyle_colour_keyword_cases();
+    restyle_attachment_cases();
     restyle_move_ink();
     restyle_move_by_a_class();
     restyle_move_marks();
@@ -843,6 +904,15 @@ static void restyle_in_place_cases(void)
         {"restyle: a button's background, which gives up the face's button, is declined as geometry",
          "<!doctype html><button id=b>Go</button>", "b", "background:#eee", FLOW_RESTYLE_DECLINED,
          FLOW_RESTYLE_GEOMETRY, 0},
+        // A value written in place would show its end with no transition
+        // (TRANSITIONS.md § 6, A read between writes): the written element,
+        // and an inheriting descendant that transitions it.
+        {"restyle: an element that transitions is declined as motion",
+         "<!doctype html><p id=t style='transition:opacity 1s'>fading</p>", "t", "transition:opacity 1s;opacity:.5",
+         FLOW_RESTYLE_DECLINED, FLOW_RESTYLE_MOTION, 0},
+        {"restyle: a descendant that transitions an inherited colour is declined as motion",
+         "<!doctype html><div id=a style='color:red'><span style='transition:color 1s'>child</span></div>", "a",
+         "color:blue", FLOW_RESTYLE_DECLINED, FLOW_RESTYLE_MOTION, 0},
     };
     // Laid out as a face lays out a page that animates: on a timeline, its
     // animations ticking, from time 0.
@@ -1244,6 +1314,50 @@ static void pending_cases(void)
                said.verdict==FLOW_PENDING_RESTYLE && !strcmp(said.why,"restyle: a style write: width"),said.why);
     }
     flow_free(t);sheeted_close(&p);
+    // A read between writes is a style change event (TRANSITIONS.md § 6):
+    // in a document that declares a transition anywhere, every write is
+    // the read's restyle to compare, the start value a later change may
+    // transition from (the forced-read idiom: a write, a read, a class).
+    const char *fades="<!doctype html><style>#f{transition:opacity 1s}#c{transition:color 1s}</style>"
+        "<p id=f>fades</p><p id=n style='color:red'>still</p><div><span id=c>colours</span></div>";
+    expect("pending: an opacity written where it transitions is RESTYLE",
+           pending_after(fades,"f","style","opacity:.5",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    expect("pending: an inherited colour written beside a transition is RESTYLE",
+           pending_after(fades,"n","style","color:blue",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    expect("pending: an opacity written beside a transition is RESTYLE",
+           pending_after(fades,"n","style","color:red;opacity:.5",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    const char *idiom="<!doctype html><style>.shown{opacity:1;transition:opacity 1s linear}</style>"
+        "<p id=n>still</p>";
+    expect("pending: a transition no element takes yet makes a write RESTYLE",
+           pending_after(idiom,"n","style","opacity:0",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    expect("pending: a transition in a style attribute makes a write elsewhere RESTYLE",
+           pending_after("<!doctype html><p id=n>still</p><p style='transition:color 1s'>there</p>","n","style",
+                         "opacity:0",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    expect("pending: a colour written on a page with no transition stays PAINT",
+           pending_after(page,"n","style","color:blue",NULL)==FLOW_PENDING_PAINT,NULL);
+    // The shape left out (§ 12): no transition declared until after the
+    // read, then one named inline.
+    expect("pending: a write in a document that declares no transition stays PAINT",
+           pending_after("<!doctype html><p id=n>still</p>","n","style","opacity:0",NULL)==FLOW_PENDING_PAINT,NULL);
+    // What a document that declares none pays: nothing. Of the pages in
+    // tools/pages, each that names no transition has a cascade that says
+    // none is declared, so N2's verdicts on it are what they were.
+    DIR *dir=opendir("tools/pages");
+    int pages=0,declared=0;
+    for(struct dirent *e=dir?readdir(dir):NULL;e!=NULL;e=readdir(dir)){
+        size_t len=strlen(e->d_name);
+        if(len<5||strcmp(e->d_name+len-5,".html")!=0) continue;
+        char path[512];snprintf(path,sizeof(path),"tools/pages/%s",e->d_name);
+        size_t n=0;char *html=slurp(path,&n);
+        if(html==NULL||strstr(html,"transition")!=NULL){free(html);continue;}
+        Sheeted p;sheeted_open(&p,html,800,600);
+        pages++;
+        declared+=garb_cascade_declares_transitions(p.cascade);
+        sheeted_close(&p);free(html);
+    }
+    if(dir) closedir(dir);
+    char said[64];snprintf(said,sizeof(said),"%d of %d pages",declared,pages);
+    expect("pending: no page that names no transition declares one",pages>200 && declared==0,said);
 }
 
 // THE INTRINSIC WIDTHS COPIED WHATEVER THE ROLE (RELAYOUT_GRAFT.md §

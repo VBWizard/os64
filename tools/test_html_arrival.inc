@@ -12,7 +12,7 @@
 //     the arrival's, the document left behind keeps its mode, the version
 //     and the placement stamp move, and every reader answers -1;
 //   - the promoted parser parses as the page parser does and finishes
-//     into the arena it does not own;
+//     into the arena it does not own, its declarative policy included;
 //   - each verb that says "the arena's document" means the current one,
 //     with both documents in the arena;
 //   - in an arena a verb disturbed before the arrival, the arrived document
@@ -519,11 +519,45 @@ static void t_arrival_out_of_memory(void)
     }
 }
 
+// An arrival takes its declarative policy from `options` as the page
+// parser does: a template with a mode makes its host's root.
+static void t_arrival_declarative(void)
+{
+    static const char markup[] = "<!doctype html><div id=h><template shadowrootmode=open><p>x</p></template></div>";
+    os64_html_declarative_t policy = {NULL, NULL};
+    for (int with = 0; with < 2; with++) {
+        os64_html_document_t *doc = parse("");
+        os64_html_options_t opt = os64_html_options_default();
+        opt.charset = "utf-8";
+        opt.declarative = with ? &policy : NULL;
+        int64_t status = -1;
+        os64_html_parser_t *p = os64_html_parser_for_arrival(doc, &opt, &status);
+        check(p && !os64_html_document_promote(doc, p), "declarative %d: arrival and promote", with);
+        check(!os64_html_parser_feed(p, markup, strlen(markup)), "declarative %d: fed", with);
+        os64_html_parser_finish(p);
+        HNode *host = doc->body ? doc->body->first_child : NULL;
+        if (with) {
+            check(host && host->shadow_root && !host->first_child && host->shadow_root->first_child &&
+                      !strcmp(host->shadow_root->first_child->name, "p"),
+                  "with the policy the arrival made the host's root, its p inside");
+            os64_html_census_t c;
+            os64_html_census(doc, &c);
+            check(c.templates_kept == 0 && c.nodes.unattached == 0, "and freed the template (%zu unattached)",
+                  c.nodes.unattached);
+        } else {
+            check(host && !host->shadow_root && host->first_child && !strcmp(host->first_child->name, "template"),
+                  "without it the template is an ordinary one");
+        }
+        os64_html_document_free(doc);
+    }
+}
+
 static void t_arrival(void)
 {
     t_arrival_construction();
     t_arrival_refused_promotes();
     t_arrival_promote();
+    t_arrival_declarative();
     t_arrival_two_documents();
     t_arrival_disturbed();
     t_arrival_out_of_memory();

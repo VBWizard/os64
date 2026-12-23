@@ -424,8 +424,26 @@ static void responsive_turn_check_cases(void)
     data_pool_close();probe_drop();
 }
 
+/* decode() on an image still loading settles after its load event, as its
+ * own task: the page's order is load, then the promise. */
+static void responsive_decode_case(void)
+{
+    probe_page("<!doctype html><p id=out>waiting</p><img id=i><script>"
+        "var seen=[],i=document.getElementById('i');i.onload=function(){seen.push('load '+i.complete)};"
+        "i.src='data:image/png,SIZED%2080x40';"
+        "i.decode().then(function(){seen.push('decoded '+i.naturalWidth);"
+        "document.getElementById('out').textContent=seen.join()},"
+        "function(e){document.getElementById('out').textContent='rejected '+e.name});"
+        "</script>",true);
+    data_pool_open();responsive_serial_pool();script_turn();
+    for(int t=0;t<8;t++){responsive_drain();script_turn();}
+    check(probe_text_is("out","load true,decoded 80"),"responsive: decode settles after the image's load event");
+    data_pool_close();probe_drop();
+}
+
 static void responsive_image_cases(void)
 {
+    responsive_decode_case();
     responsive_parser_cases();responsive_window_cases();responsive_mutation_cases();responsive_script_cases();
     responsive_turn_check_cases();
     responsive_gallery_case();responsive_cors_case();responsive_invalidation_cases();responsive_first_poll();

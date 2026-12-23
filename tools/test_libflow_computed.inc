@@ -17,13 +17,20 @@ static const char kComputedPage[] =
     "#flt{float:left;margin:auto;width:10px;height:10px;box-sizing:border-box;padding:1px}"
     "#shadow{box-shadow:2px 3px rgb(1,2,3);text-shadow:1px 1px 2px currentcolor;color:rgb(9,9,9)}"
     "#anim{animation:spin 2s linear infinite;will-change:transform}"
+    "#tr{transition:OPACITY 1.5s cubic-bezier(0.1,0.2,0.3,0.4) -500ms allow-discrete,"
+    "-WEBKIT-TRANSFORM linear,Foo 2s}"
+    "#trn{transition:none 1s}"
+    "#trunset{transition-property:unset}"
     "#mask{-webkit-mask:url(icon.svg) right 2px top 0/10px no-repeat content-box,"
     "linear-gradient(#000,transparent) exclude luminance no-clip}"
     "#mask>b{display:block;mask-image:inherit;mask-mode:inherit}"
+    "#att{background:url(a.png) local,blue fixed}#att>b{background-attachment:inherit}"
     "</style>"
     "<div id=box>box</div><div id=hidden><p id=inner>x<span id=deep>y</span></p></div>"
     "<div id=pos>p</div><div id=grid></div><span id=face>s</span><div id=flt></div>"
-    "<div id=shadow>t</div><div id=anim>a</div><div id=mask>m<b id=heir>h</b></div>";
+    "<div id=shadow>t</div><div id=anim>a</div><div id=tr>t<b id=trheir>h</b><i id=trunset>u</i></div>"
+    "<div id=trn>n</div><div id=mask>m<b id=heir>h</b></div>"
+    "<div id=att>a<b id=attheir>h</b><i id=attnone>n</i></div>";
 
 static const os64_html_node_t *computed_find(const os64_html_node_t *n, const char *id)
 {
@@ -99,6 +106,7 @@ static void computed_cases(void)
     computed_is(c, "computed: z-index auto", GARB_Z_INDEX, "auto");
     computed_is(c, "computed: transform none", GARB_TRANSFORM, "none");
     computed_is(c, "computed: background-image none", GARB_BACKGROUND_IMAGE, "none");
+    computed_is(c, "computed: background-attachment scroll", GARB_BACKGROUND_ATTACHMENT, "scroll");
     computed_is(c, "computed: max-width none", GARB_MAX_WIDTH, "none");
     computed_is(c, "computed: min-width auto", GARB_MIN_WIDTH, "auto");
     computed_is(c, "computed: font-variant, which libflow does not model, is its initial value",
@@ -177,6 +185,35 @@ static void computed_cases(void)
     computed_is(c, "computed: will-change", GARB_WILL_CHANGE, "transform");
     flow_computed_free(c);
 
+    // Transitions (TRANSITIONS.md), as Chrome 159 writes them: a name
+    // libgarb reads in its own spelling, another as written; each list as
+    // long as the shorthand made it.
+    c = flow_computed_new(tree, &p.env, computed_find(root, "tr"), NULL);
+    computed_is(c, "computed: transition-property", GARB_TRANSITION_PROPERTY,
+                "opacity, -webkit-transform, Foo");
+    computed_is(c, "computed: transition-duration", GARB_TRANSITION_DURATION, "1.5s, 0s, 2s");
+    computed_is(c, "computed: transition-timing-function", GARB_TRANSITION_TIMING_FUNCTION,
+                "cubic-bezier(0.1, 0.2, 0.3, 0.4), linear, ease");
+    computed_is(c, "computed: transition-delay", GARB_TRANSITION_DELAY, "-0.5s, 0s, 0s");
+    computed_is(c, "computed: transition-behavior", GARB_TRANSITION_BEHAVIOR,
+                "allow-discrete, normal, normal");
+    flow_computed_free(c);
+    c = flow_computed_new(tree, &p.env, computed_find(root, "trheir"), NULL);
+    computed_is(c, "computed: transition-property is not inherited", GARB_TRANSITION_PROPERTY, "all");
+    computed_is(c, "computed: nor its duration", GARB_TRANSITION_DURATION, "0s");
+    computed_is(c, "computed: the initial easing", GARB_TRANSITION_TIMING_FUNCTION, "ease");
+    computed_is(c, "computed: the initial delay", GARB_TRANSITION_DELAY, "0s");
+    computed_is(c, "computed: the initial behavior", GARB_TRANSITION_BEHAVIOR, "normal");
+    flow_computed_free(c);
+    // `unset` on a property that is not inherited is its initial value.
+    c = flow_computed_new(tree, &p.env, computed_find(root, "trunset"), NULL);
+    computed_is(c, "computed: transition-property unset is all", GARB_TRANSITION_PROPERTY, "all");
+    flow_computed_free(c);
+    c = flow_computed_new(tree, &p.env, computed_find(root, "trn"), NULL);
+    computed_is(c, "computed: transition-property none", GARB_TRANSITION_PROPERTY, "none");
+    computed_is(c, "computed: none's duration", GARB_TRANSITION_DURATION, "1s");
+    flow_computed_free(c);
+
     // A mask's longhands as its background twins are written, each list
     // a layer an item; its origin and clip start at the border box.
     c = flow_computed_new(tree, &p.env, computed_find(root, "box"), NULL);
@@ -204,6 +241,22 @@ static void computed_cases(void)
                 "url(\"icon.svg\"), linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0))");
     computed_is(c, "computed: mask-mode taken by inherit", GARB_MASK_MODE, "match-source, luminance");
     computed_is(c, "computed: what it does not inherit is initial", GARB_MASK_CLIP, "border-box");
+    flow_computed_free(c);
+    // An attachment is kept as written, a word a layer, though every layer
+    // is drawn as `scroll`; it is not inherited unless asked.
+    c = flow_computed_new(tree, &p.env, computed_find(root, "att"), NULL);
+    computed_is(c, "computed: background-attachment, a word a layer", GARB_BACKGROUND_ATTACHMENT,
+                "local, fixed");
+    computed_is(c, "computed: and the rest of the shorthand holding it", GARB_BACKGROUND_COLOR,
+                "rgb(0, 0, 255)");
+    flow_computed_free(c);
+    c = flow_computed_new(tree, &p.env, computed_find(root, "attheir"), NULL);
+    computed_is(c, "computed: background-attachment taken by inherit", GARB_BACKGROUND_ATTACHMENT,
+                "local, fixed");
+    flow_computed_free(c);
+    c = flow_computed_new(tree, &p.env, computed_find(root, "attnone"), NULL);
+    computed_is(c, "computed: background-attachment is not inherited", GARB_BACKGROUND_ATTACHMENT,
+                "scroll");
     flow_computed_free(c);
 
     // A node that is no element, and an element no layout of this document
@@ -449,6 +502,48 @@ static void conic_computed_cases(void)
     computed_is(c, "computed: a conic gradient's initial start and centre left out", GARB_BACKGROUND_IMAGE,
                 "conic-gradient(rgb(255, 0, 0), rgb(0, 0, 255))");
     flow_computed_free(c);
+    flow_free(tree);
+    sheeted_close(&p);
+}
+
+// Whether a style's transitions run (flow_transitions_t.runs): an item
+// naming a property with a combined duration above 0, each list repeated
+// to the names' length and no further; not inherited.
+static void transition_runs_cases(void)
+{
+    static const struct {
+        const char *id;
+        bool runs;
+    } kRuns[] = {
+        {"one", true}, {"zero", false}, {"delayed", true}, {"spent", false}, {"part", true},
+        {"none", false}, {"all", true}, {"cycled", true}, {"cut", false}, {"heir", false},
+        {"plain", false},
+    };
+    Sheeted p;
+    sheeted_open(&p, "<!doctype html><style>"
+                     "#one{transition:opacity 1s}"
+                     "#zero{transition:opacity 0s}"
+                     "#delayed{transition:opacity 0s 1s}"
+                     "#spent{transition:opacity 2s -2s}"
+                     "#part{transition:opacity 2s -1s}"
+                     "#none{transition:none 1s}"
+                     "#all{transition-duration:1s}"
+                     "#cycled{transition-property:a,b;transition-duration:0s,1s}"
+                     "#cut{transition-property:a;transition-duration:0s,1s}"
+                     "</style>"
+                     "<div id=one><div id=heir></div></div><div id=zero></div><div id=delayed></div>"
+                     "<div id=spent></div><div id=part></div><div id=none></div><div id=all></div>"
+                     "<div id=cycled></div><div id=cut></div><div id=plain></div>",
+                 800, 600);
+    flow_tree_t *tree = flow_layout(p.doc, p.page, 800, &p.env);
+    const os64_html_node_t *root = p.doc->document;
+    for (size_t i = 0; i < sizeof(kRuns) / sizeof(kRuns[0]); i++) {
+        const flow_box_t *b = tree != NULL ? flow_box_for(tree, computed_find(root, kRuns[i].id)) : NULL;
+        char what[96];
+        snprintf(what, sizeof(what), "transitions run: #%s %s", kRuns[i].id,
+                 kRuns[i].runs ? "runs" : "does not");
+        expect(what, b != NULL && b->style != NULL && b->style->transitions.runs == kRuns[i].runs, NULL);
+    }
     flow_free(tree);
     sheeted_close(&p);
 }

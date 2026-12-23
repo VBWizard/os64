@@ -302,8 +302,10 @@ mutants = [
      '                 ((visible == D_FOCUS_SCRIPT || visible == D_FOCUS_LABEL) && !dom->focus_pointer);\n',
      '                 (visible == D_FOCUS_SCRIPT || visible == D_FOCUS_LABEL);\n', CASES),
     ('focus-options-unread', WINDOW,
-     '    if (magic == A_FOCUS && argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {\n',
-     '    if (0) {\n', CASES),
+     '    if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {\n'
+     '        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
+     '    if (0) {\n        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
+     CASES),
     ('focus-options-any-value', WINDOW,
      '        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
      '', CASES),

@@ -172,8 +172,8 @@ is worked from the one frame outside it.
   new layout's range, and found again by `flow_scroller_for`: an
   inline-block's first box is the atom on its line, not the container.
 - **A fragment link reveals its target in every box it is in**
-  (`flow_scroll_reveal`, the door's because `scrollIntoView` will want it
-  too): innermost first, each box asked to show the TARGET where the boxes
+  (`flow_scroll_reveal`, the door's because `scrollIntoView` walks the same
+  way, `flow_scroll_reveal_aligned`): innermost first, each box asked to show the TARGET where the boxes
   inside have moved it — not the box inside it, which may be wider than
   its view (CSSOM View's walk; Quinn, #201) — its top at the box's top,
   and across as little as shows it, as Firefox and Chrome reveal a

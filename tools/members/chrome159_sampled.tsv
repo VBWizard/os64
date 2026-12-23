@@ -1,0 +1,452 @@
+# The sampled set as Chrome 159 has it (docs/design/pending/MEMBERS.md § The sampled set):
+# every own name of every prototype on the chain of an img element and of a MouseEvent
+# made by createEvent, Object.prototype excluded, from a capture of 2026-12-20.
+# chain	prototype	name	form
+img	HTMLImageElement	alt	A ec get="get alt"/0 set="set alt"/1
+img	HTMLImageElement	src	A ec get="get src"/0 set="set src"/1
+img	HTMLImageElement	srcset	A ec get="get srcset"/0 set="set srcset"/1
+img	HTMLImageElement	sizes	A ec get="get sizes"/0 set="set sizes"/1
+img	HTMLImageElement	crossOrigin	A ec get="get crossOrigin"/0 set="set crossOrigin"/1
+img	HTMLImageElement	useMap	A ec get="get useMap"/0 set="set useMap"/1
+img	HTMLImageElement	isMap	A ec get="get isMap"/0 set="set isMap"/1
+img	HTMLImageElement	width	A ec get="get width"/0 set="set width"/1
+img	HTMLImageElement	height	A ec get="get height"/0 set="set height"/1
+img	HTMLImageElement	naturalWidth	A ec get="get naturalWidth"/0 set=-
+img	HTMLImageElement	naturalHeight	A ec get="get naturalHeight"/0 set=-
+img	HTMLImageElement	complete	A ec get="get complete"/0 set=-
+img	HTMLImageElement	currentSrc	A ec get="get currentSrc"/0 set=-
+img	HTMLImageElement	referrerPolicy	A ec get="get referrerPolicy"/0 set="set referrerPolicy"/1
+img	HTMLImageElement	decoding	A ec get="get decoding"/0 set="set decoding"/1
+img	HTMLImageElement	fetchPriority	A ec get="get fetchPriority"/0 set="set fetchPriority"/1
+img	HTMLImageElement	loading	A ec get="get loading"/0 set="set loading"/1
+img	HTMLImageElement	name	A ec get="get name"/0 set="set name"/1
+img	HTMLImageElement	lowsrc	A ec get="get lowsrc"/0 set="set lowsrc"/1
+img	HTMLImageElement	align	A ec get="get align"/0 set="set align"/1
+img	HTMLImageElement	hspace	A ec get="get hspace"/0 set="set hspace"/1
+img	HTMLImageElement	vspace	A ec get="get vspace"/0 set="set vspace"/1
+img	HTMLImageElement	longDesc	A ec get="get longDesc"/0 set="set longDesc"/1
+img	HTMLImageElement	border	A ec get="get border"/0 set="set border"/1
+img	HTMLImageElement	x	A ec get="get x"/0 set=-
+img	HTMLImageElement	y	A ec get="get y"/0 set=-
+img	HTMLImageElement	decode	M ecw "decode"/0
+img	HTMLElement	title	A ec get="get title"/0 set="set title"/1
+img	HTMLElement	lang	A ec get="get lang"/0 set="set lang"/1
+img	HTMLElement	translate	A ec get="get translate"/0 set="set translate"/1
+img	HTMLElement	dir	A ec get="get dir"/0 set="set dir"/1
+img	HTMLElement	hidden	A ec get="get hidden"/0 set="set hidden"/1
+img	HTMLElement	inert	A ec get="get inert"/0 set="set inert"/1
+img	HTMLElement	accessKey	A ec get="get accessKey"/0 set="set accessKey"/1
+img	HTMLElement	draggable	A ec get="get draggable"/0 set="set draggable"/1
+img	HTMLElement	spellcheck	A ec get="get spellcheck"/0 set="set spellcheck"/1
+img	HTMLElement	autocapitalize	A ec get="get autocapitalize"/0 set="set autocapitalize"/1
+img	HTMLElement	editContext	A ec get="get editContext"/0 set="set editContext"/1
+img	HTMLElement	contentEditable	A ec get="get contentEditable"/0 set="set contentEditable"/1
+img	HTMLElement	enterKeyHint	A ec get="get enterKeyHint"/0 set="set enterKeyHint"/1
+img	HTMLElement	isContentEditable	A ec get="get isContentEditable"/0 set=-
+img	HTMLElement	inputMode	A ec get="get inputMode"/0 set="set inputMode"/1
+img	HTMLElement	virtualKeyboardPolicy	A ec get="get virtualKeyboardPolicy"/0 set="set virtualKeyboardPolicy"/1
+img	HTMLElement	offsetParent	A ec get="get offsetParent"/0 set=-
+img	HTMLElement	offsetTop	A ec get="get offsetTop"/0 set=-
+img	HTMLElement	offsetLeft	A ec get="get offsetLeft"/0 set=-
+img	HTMLElement	offsetWidth	A ec get="get offsetWidth"/0 set=-
+img	HTMLElement	offsetHeight	A ec get="get offsetHeight"/0 set=-
+img	HTMLElement	popover	A ec get="get popover"/0 set="set popover"/1
+img	HTMLElement	innerText	A ec get="get innerText"/0 set="set innerText"/1
+img	HTMLElement	outerText	A ec get="get outerText"/0 set="set outerText"/1
+img	HTMLElement	writingSuggestions	A ec get="get writingSuggestions"/0 set="set writingSuggestions"/1
+img	HTMLElement	onabort	A ec get="get onabort"/0 set="set onabort"/1
+img	HTMLElement	onbeforeinput	A ec get="get onbeforeinput"/0 set="set onbeforeinput"/1
+img	HTMLElement	onbeforematch	A ec get="get onbeforematch"/0 set="set onbeforematch"/1
+img	HTMLElement	onbeforetoggle	A ec get="get onbeforetoggle"/0 set="set onbeforetoggle"/1
+img	HTMLElement	onblur	A ec get="get onblur"/0 set="set onblur"/1
+img	HTMLElement	oncancel	A ec get="get oncancel"/0 set="set oncancel"/1
+img	HTMLElement	oncanplay	A ec get="get oncanplay"/0 set="set oncanplay"/1
+img	HTMLElement	oncanplaythrough	A ec get="get oncanplaythrough"/0 set="set oncanplaythrough"/1
+img	HTMLElement	onchange	A ec get="get onchange"/0 set="set onchange"/1
+img	HTMLElement	onclick	A ec get="get onclick"/0 set="set onclick"/1
+img	HTMLElement	onclose	A ec get="get onclose"/0 set="set onclose"/1
+img	HTMLElement	oncommand	A ec get="get oncommand"/0 set="set oncommand"/1
+img	HTMLElement	oncontentvisibilityautostatechange	A ec get="get oncontentvisibilityautostatechange"/0 set="set oncontentvisibilityautostatechange"/1
+img	HTMLElement	oncontextlost	A ec get="get oncontextlost"/0 set="set oncontextlost"/1
+img	HTMLElement	oncontextmenu	A ec get="get oncontextmenu"/0 set="set oncontextmenu"/1
+img	HTMLElement	oncontextrestored	A ec get="get oncontextrestored"/0 set="set oncontextrestored"/1
+img	HTMLElement	oncuechange	A ec get="get oncuechange"/0 set="set oncuechange"/1
+img	HTMLElement	ondblclick	A ec get="get ondblclick"/0 set="set ondblclick"/1
+img	HTMLElement	ondrag	A ec get="get ondrag"/0 set="set ondrag"/1
+img	HTMLElement	ondragend	A ec get="get ondragend"/0 set="set ondragend"/1
+img	HTMLElement	ondragenter	A ec get="get ondragenter"/0 set="set ondragenter"/1
+img	HTMLElement	ondragleave	A ec get="get ondragleave"/0 set="set ondragleave"/1
+img	HTMLElement	ondragover	A ec get="get ondragover"/0 set="set ondragover"/1
+img	HTMLElement	ondragstart	A ec get="get ondragstart"/0 set="set ondragstart"/1
+img	HTMLElement	ondrop	A ec get="get ondrop"/0 set="set ondrop"/1
+img	HTMLElement	ondurationchange	A ec get="get ondurationchange"/0 set="set ondurationchange"/1
+img	HTMLElement	onemptied	A ec get="get onemptied"/0 set="set onemptied"/1
+img	HTMLElement	onended	A ec get="get onended"/0 set="set onended"/1
+img	HTMLElement	onerror	A ec get="get onerror"/0 set="set onerror"/1
+img	HTMLElement	onfocus	A ec get="get onfocus"/0 set="set onfocus"/1
+img	HTMLElement	onformdata	A ec get="get onformdata"/0 set="set onformdata"/1
+img	HTMLElement	oninput	A ec get="get oninput"/0 set="set oninput"/1
+img	HTMLElement	oninvalid	A ec get="get oninvalid"/0 set="set oninvalid"/1
+img	HTMLElement	onkeydown	A ec get="get onkeydown"/0 set="set onkeydown"/1
+img	HTMLElement	onkeypress	A ec get="get onkeypress"/0 set="set onkeypress"/1
+img	HTMLElement	onkeyup	A ec get="get onkeyup"/0 set="set onkeyup"/1
+img	HTMLElement	onload	A ec get="get onload"/0 set="set onload"/1
+img	HTMLElement	onloadeddata	A ec get="get onloadeddata"/0 set="set onloadeddata"/1
+img	HTMLElement	onloadedmetadata	A ec get="get onloadedmetadata"/0 set="set onloadedmetadata"/1
+img	HTMLElement	onloadstart	A ec get="get onloadstart"/0 set="set onloadstart"/1
+img	HTMLElement	onmousedown	A ec get="get onmousedown"/0 set="set onmousedown"/1
+img	HTMLElement	onmouseenter	A ec get="get onmouseenter"/0 set="set onmouseenter"/1
+img	HTMLElement	onmouseleave	A ec get="get onmouseleave"/0 set="set onmouseleave"/1
+img	HTMLElement	onmousemove	A ec get="get onmousemove"/0 set="set onmousemove"/1
+img	HTMLElement	onmouseout	A ec get="get onmouseout"/0 set="set onmouseout"/1
+img	HTMLElement	onmouseover	A ec get="get onmouseover"/0 set="set onmouseover"/1
+img	HTMLElement	onmouseup	A ec get="get onmouseup"/0 set="set onmouseup"/1
+img	HTMLElement	onmousewheel	A ec get="get onmousewheel"/0 set="set onmousewheel"/1
+img	HTMLElement	onpause	A ec get="get onpause"/0 set="set onpause"/1
+img	HTMLElement	onplay	A ec get="get onplay"/0 set="set onplay"/1
+img	HTMLElement	onplaying	A ec get="get onplaying"/0 set="set onplaying"/1
+img	HTMLElement	onprogress	A ec get="get onprogress"/0 set="set onprogress"/1
+img	HTMLElement	onratechange	A ec get="get onratechange"/0 set="set onratechange"/1
+img	HTMLElement	onreset	A ec get="get onreset"/0 set="set onreset"/1
+img	HTMLElement	onresize	A ec get="get onresize"/0 set="set onresize"/1
+img	HTMLElement	onscroll	A ec get="get onscroll"/0 set="set onscroll"/1
+img	HTMLElement	onscrollend	A ec get="get onscrollend"/0 set="set onscrollend"/1
+img	HTMLElement	onsecuritypolicyviolation	A ec get="get onsecuritypolicyviolation"/0 set="set onsecuritypolicyviolation"/1
+img	HTMLElement	onseeked	A ec get="get onseeked"/0 set="set onseeked"/1
+img	HTMLElement	onseeking	A ec get="get onseeking"/0 set="set onseeking"/1
+img	HTMLElement	onselect	A ec get="get onselect"/0 set="set onselect"/1
+img	HTMLElement	onslotchange	A ec get="get onslotchange"/0 set="set onslotchange"/1
+img	HTMLElement	onstalled	A ec get="get onstalled"/0 set="set onstalled"/1
+img	HTMLElement	onsubmit	A ec get="get onsubmit"/0 set="set onsubmit"/1
+img	HTMLElement	onsuspend	A ec get="get onsuspend"/0 set="set onsuspend"/1
+img	HTMLElement	ontimeupdate	A ec get="get ontimeupdate"/0 set="set ontimeupdate"/1
+img	HTMLElement	ontoggle	A ec get="get ontoggle"/0 set="set ontoggle"/1
+img	HTMLElement	onvolumechange	A ec get="get onvolumechange"/0 set="set onvolumechange"/1
+img	HTMLElement	onwaiting	A ec get="get onwaiting"/0 set="set onwaiting"/1
+img	HTMLElement	onwebkitanimationend	A ec get="get onwebkitanimationend"/0 set="set onwebkitanimationend"/1
+img	HTMLElement	onwebkitanimationiteration	A ec get="get onwebkitanimationiteration"/0 set="set onwebkitanimationiteration"/1
+img	HTMLElement	onwebkitanimationstart	A ec get="get onwebkitanimationstart"/0 set="set onwebkitanimationstart"/1
+img	HTMLElement	onwebkittransitionend	A ec get="get onwebkittransitionend"/0 set="set onwebkittransitionend"/1
+img	HTMLElement	onwheel	A ec get="get onwheel"/0 set="set onwheel"/1
+img	HTMLElement	onauxclick	A ec get="get onauxclick"/0 set="set onauxclick"/1
+img	HTMLElement	ongotpointercapture	A ec get="get ongotpointercapture"/0 set="set ongotpointercapture"/1
+img	HTMLElement	onlostpointercapture	A ec get="get onlostpointercapture"/0 set="set onlostpointercapture"/1
+img	HTMLElement	onpointerdown	A ec get="get onpointerdown"/0 set="set onpointerdown"/1
+img	HTMLElement	onpointermove	A ec get="get onpointermove"/0 set="set onpointermove"/1
+img	HTMLElement	onpointerup	A ec get="get onpointerup"/0 set="set onpointerup"/1
+img	HTMLElement	onpointercancel	A ec get="get onpointercancel"/0 set="set onpointercancel"/1
+img	HTMLElement	onpointerover	A ec get="get onpointerover"/0 set="set onpointerover"/1
+img	HTMLElement	onpointerout	A ec get="get onpointerout"/0 set="set onpointerout"/1
+img	HTMLElement	onpointerenter	A ec get="get onpointerenter"/0 set="set onpointerenter"/1
+img	HTMLElement	onpointerleave	A ec get="get onpointerleave"/0 set="set onpointerleave"/1
+img	HTMLElement	onselectstart	A ec get="get onselectstart"/0 set="set onselectstart"/1
+img	HTMLElement	onselectionchange	A ec get="get onselectionchange"/0 set="set onselectionchange"/1
+img	HTMLElement	onanimationcancel	A ec get="get onanimationcancel"/0 set="set onanimationcancel"/1
+img	HTMLElement	onanimationend	A ec get="get onanimationend"/0 set="set onanimationend"/1
+img	HTMLElement	onanimationiteration	A ec get="get onanimationiteration"/0 set="set onanimationiteration"/1
+img	HTMLElement	onanimationstart	A ec get="get onanimationstart"/0 set="set onanimationstart"/1
+img	HTMLElement	ontransitionrun	A ec get="get ontransitionrun"/0 set="set ontransitionrun"/1
+img	HTMLElement	ontransitionstart	A ec get="get ontransitionstart"/0 set="set ontransitionstart"/1
+img	HTMLElement	ontransitionend	A ec get="get ontransitionend"/0 set="set ontransitionend"/1
+img	HTMLElement	ontransitioncancel	A ec get="get ontransitioncancel"/0 set="set ontransitioncancel"/1
+img	HTMLElement	onbeforexrselect	A ec get="get onbeforexrselect"/0 set="set onbeforexrselect"/1
+img	HTMLElement	oncopy	A ec get="get oncopy"/0 set="set oncopy"/1
+img	HTMLElement	oncut	A ec get="get oncut"/0 set="set oncut"/1
+img	HTMLElement	onpaste	A ec get="get onpaste"/0 set="set onpaste"/1
+img	HTMLElement	dataset	A ec get="get dataset"/0 set=-
+img	HTMLElement	nonce	A ec get="get nonce"/0 set="set nonce"/1
+img	HTMLElement	autofocus	A ec get="get autofocus"/0 set="set autofocus"/1
+img	HTMLElement	tabIndex	A ec get="get tabIndex"/0 set="set tabIndex"/1
+img	HTMLElement	style	A ec get="get style"/0 set="set style"/1
+img	HTMLElement	attributeStyleMap	A ec get="get attributeStyleMap"/0 set=-
+img	HTMLElement	attachInternals	M ecw "attachInternals"/0
+img	HTMLElement	blur	M ecw "blur"/0
+img	HTMLElement	click	M ecw "click"/0
+img	HTMLElement	focus	M ecw "focus"/0
+img	HTMLElement	hidePopover	M ecw "hidePopover"/0
+img	HTMLElement	showPopover	M ecw "showPopover"/0
+img	HTMLElement	togglePopover	M ecw "togglePopover"/0
+img	HTMLElement	autocorrect	A ec get="get autocorrect"/0 set="set autocorrect"/1
+img	HTMLElement	oninstallresult	A ec get="get oninstallresult"/0 set="set oninstallresult"/1
+img	HTMLElement	onscrollsnapchange	A ec get="get onscrollsnapchange"/0 set="set onscrollsnapchange"/1
+img	HTMLElement	onscrollsnapchanging	A ec get="get onscrollsnapchanging"/0 set="set onscrollsnapchanging"/1
+img	HTMLElement	focusGroup	A ec get="get focusGroup"/0 set="set focusGroup"/1
+img	HTMLElement	focusGroupStart	A ec get="get focusGroupStart"/0 set="set focusGroupStart"/1
+img	HTMLElement	onpointerrawupdate	A ec get="get onpointerrawupdate"/0 set="set onpointerrawupdate"/1
+img	Element	namespaceURI	A ec get="get namespaceURI"/0 set=-
+img	Element	prefix	A ec get="get prefix"/0 set=-
+img	Element	localName	A ec get="get localName"/0 set=-
+img	Element	tagName	A ec get="get tagName"/0 set=-
+img	Element	id	A ec get="get id"/0 set="set id"/1
+img	Element	className	A ec get="get className"/0 set="set className"/1
+img	Element	classList	A ec get="get classList"/0 set="set classList"/1
+img	Element	slot	A ec get="get slot"/0 set="set slot"/1
+img	Element	attributes	A ec get="get attributes"/0 set=-
+img	Element	shadowRoot	A ec get="get shadowRoot"/0 set=-
+img	Element	part	A ec get="get part"/0 set="set part"/1
+img	Element	assignedSlot	A ec get="get assignedSlot"/0 set=-
+img	Element	innerHTML	A ec get="get innerHTML"/0 set="set innerHTML"/1
+img	Element	outerHTML	A ec get="get outerHTML"/0 set="set outerHTML"/1
+img	Element	scrollTop	A ec get="get scrollTop"/0 set="set scrollTop"/1
+img	Element	scrollLeft	A ec get="get scrollLeft"/0 set="set scrollLeft"/1
+img	Element	scrollWidth	A ec get="get scrollWidth"/0 set=-
+img	Element	scrollHeight	A ec get="get scrollHeight"/0 set=-
+img	Element	clientTop	A ec get="get clientTop"/0 set=-
+img	Element	clientLeft	A ec get="get clientLeft"/0 set=-
+img	Element	clientWidth	A ec get="get clientWidth"/0 set=-
+img	Element	clientHeight	A ec get="get clientHeight"/0 set=-
+img	Element	onbeforecopy	A ec get="get onbeforecopy"/0 set="set onbeforecopy"/1
+img	Element	onbeforecut	A ec get="get onbeforecut"/0 set="set onbeforecut"/1
+img	Element	onbeforepaste	A ec get="get onbeforepaste"/0 set="set onbeforepaste"/1
+img	Element	onsearch	A ec get="get onsearch"/0 set="set onsearch"/1
+img	Element	elementTiming	A ec get="get elementTiming"/0 set="set elementTiming"/1
+img	Element	customElementRegistry	A ec get="get customElementRegistry"/0 set=-
+img	Element	onfullscreenchange	A ec get="get onfullscreenchange"/0 set="set onfullscreenchange"/1
+img	Element	onfullscreenerror	A ec get="get onfullscreenerror"/0 set="set onfullscreenerror"/1
+img	Element	onwebkitfullscreenchange	A ec get="get onwebkitfullscreenchange"/0 set="set onwebkitfullscreenchange"/1
+img	Element	onwebkitfullscreenerror	A ec get="get onwebkitfullscreenerror"/0 set="set onwebkitfullscreenerror"/1
+img	Element	activeViewTransition	A ec get="get activeViewTransition"/0 set=-
+img	Element	role	A ec get="get role"/0 set="set role"/1
+img	Element	ariaAtomic	A ec get="get ariaAtomic"/0 set="set ariaAtomic"/1
+img	Element	ariaAutoComplete	A ec get="get ariaAutoComplete"/0 set="set ariaAutoComplete"/1
+img	Element	ariaBusy	A ec get="get ariaBusy"/0 set="set ariaBusy"/1
+img	Element	ariaBrailleLabel	A ec get="get ariaBrailleLabel"/0 set="set ariaBrailleLabel"/1
+img	Element	ariaBrailleRoleDescription	A ec get="get ariaBrailleRoleDescription"/0 set="set ariaBrailleRoleDescription"/1
+img	Element	ariaChecked	A ec get="get ariaChecked"/0 set="set ariaChecked"/1
+img	Element	ariaColCount	A ec get="get ariaColCount"/0 set="set ariaColCount"/1
+img	Element	ariaColIndex	A ec get="get ariaColIndex"/0 set="set ariaColIndex"/1
+img	Element	ariaColSpan	A ec get="get ariaColSpan"/0 set="set ariaColSpan"/1
+img	Element	ariaCurrent	A ec get="get ariaCurrent"/0 set="set ariaCurrent"/1
+img	Element	ariaDescription	A ec get="get ariaDescription"/0 set="set ariaDescription"/1
+img	Element	ariaDisabled	A ec get="get ariaDisabled"/0 set="set ariaDisabled"/1
+img	Element	ariaExpanded	A ec get="get ariaExpanded"/0 set="set ariaExpanded"/1
+img	Element	ariaHasPopup	A ec get="get ariaHasPopup"/0 set="set ariaHasPopup"/1
+img	Element	ariaHidden	A ec get="get ariaHidden"/0 set="set ariaHidden"/1
+img	Element	ariaInvalid	A ec get="get ariaInvalid"/0 set="set ariaInvalid"/1
+img	Element	ariaKeyShortcuts	A ec get="get ariaKeyShortcuts"/0 set="set ariaKeyShortcuts"/1
+img	Element	ariaLabel	A ec get="get ariaLabel"/0 set="set ariaLabel"/1
+img	Element	ariaLevel	A ec get="get ariaLevel"/0 set="set ariaLevel"/1
+img	Element	ariaLive	A ec get="get ariaLive"/0 set="set ariaLive"/1
+img	Element	ariaModal	A ec get="get ariaModal"/0 set="set ariaModal"/1
+img	Element	ariaMultiLine	A ec get="get ariaMultiLine"/0 set="set ariaMultiLine"/1
+img	Element	ariaMultiSelectable	A ec get="get ariaMultiSelectable"/0 set="set ariaMultiSelectable"/1
+img	Element	ariaOrientation	A ec get="get ariaOrientation"/0 set="set ariaOrientation"/1
+img	Element	ariaPlaceholder	A ec get="get ariaPlaceholder"/0 set="set ariaPlaceholder"/1
+img	Element	ariaPosInSet	A ec get="get ariaPosInSet"/0 set="set ariaPosInSet"/1
+img	Element	ariaPressed	A ec get="get ariaPressed"/0 set="set ariaPressed"/1
+img	Element	ariaReadOnly	A ec get="get ariaReadOnly"/0 set="set ariaReadOnly"/1
+img	Element	ariaRelevant	A ec get="get ariaRelevant"/0 set="set ariaRelevant"/1
+img	Element	ariaRequired	A ec get="get ariaRequired"/0 set="set ariaRequired"/1
+img	Element	ariaRoleDescription	A ec get="get ariaRoleDescription"/0 set="set ariaRoleDescription"/1
+img	Element	ariaRowCount	A ec get="get ariaRowCount"/0 set="set ariaRowCount"/1
+img	Element	ariaRowIndex	A ec get="get ariaRowIndex"/0 set="set ariaRowIndex"/1
+img	Element	ariaRowSpan	A ec get="get ariaRowSpan"/0 set="set ariaRowSpan"/1
+img	Element	ariaSelected	A ec get="get ariaSelected"/0 set="set ariaSelected"/1
+img	Element	ariaSetSize	A ec get="get ariaSetSize"/0 set="set ariaSetSize"/1
+img	Element	ariaSort	A ec get="get ariaSort"/0 set="set ariaSort"/1
+img	Element	ariaValueMax	A ec get="get ariaValueMax"/0 set="set ariaValueMax"/1
+img	Element	ariaValueMin	A ec get="get ariaValueMin"/0 set="set ariaValueMin"/1
+img	Element	ariaValueNow	A ec get="get ariaValueNow"/0 set="set ariaValueNow"/1
+img	Element	ariaValueText	A ec get="get ariaValueText"/0 set="set ariaValueText"/1
+img	Element	children	A ec get="get children"/0 set=-
+img	Element	firstElementChild	A ec get="get firstElementChild"/0 set=-
+img	Element	lastElementChild	A ec get="get lastElementChild"/0 set=-
+img	Element	childElementCount	A ec get="get childElementCount"/0 set=-
+img	Element	previousElementSibling	A ec get="get previousElementSibling"/0 set=-
+img	Element	nextElementSibling	A ec get="get nextElementSibling"/0 set=-
+img	Element	after	M ecw "after"/0
+img	Element	animate	M ecw "animate"/1
+img	Element	append	M ecw "append"/0
+img	Element	attachShadow	M ecw "attachShadow"/1
+img	Element	before	M ecw "before"/0
+img	Element	checkVisibility	M ecw "checkVisibility"/0
+img	Element	closest	M ecw "closest"/1
+img	Element	computedStyleMap	M ecw "computedStyleMap"/0
+img	Element	getAnimations	M ecw "getAnimations"/0
+img	Element	getAttribute	M ecw "getAttribute"/1
+img	Element	getAttributeNS	M ecw "getAttributeNS"/2
+img	Element	getAttributeNames	M ecw "getAttributeNames"/0
+img	Element	getAttributeNode	M ecw "getAttributeNode"/1
+img	Element	getAttributeNodeNS	M ecw "getAttributeNodeNS"/2
+img	Element	getBoundingClientRect	M ecw "getBoundingClientRect"/0
+img	Element	getClientRects	M ecw "getClientRects"/0
+img	Element	getElementsByClassName	M ecw "getElementsByClassName"/1
+img	Element	getElementsByTagName	M ecw "getElementsByTagName"/1
+img	Element	getElementsByTagNameNS	M ecw "getElementsByTagNameNS"/2
+img	Element	getHTML	M ecw "getHTML"/0
+img	Element	hasAttribute	M ecw "hasAttribute"/1
+img	Element	hasAttributeNS	M ecw "hasAttributeNS"/2
+img	Element	hasAttributes	M ecw "hasAttributes"/0
+img	Element	hasPointerCapture	M ecw "hasPointerCapture"/1
+img	Element	insertAdjacentElement	M ecw "insertAdjacentElement"/2
+img	Element	insertAdjacentHTML	M ecw "insertAdjacentHTML"/2
+img	Element	insertAdjacentText	M ecw "insertAdjacentText"/2
+img	Element	matches	M ecw "matches"/1
+img	Element	moveBefore	M ecw "moveBefore"/2
+img	Element	prepend	M ecw "prepend"/0
+img	Element	querySelector	M ecw "querySelector"/1
+img	Element	querySelectorAll	M ecw "querySelectorAll"/1
+img	Element	releasePointerCapture	M ecw "releasePointerCapture"/1
+img	Element	remove	M ecw "remove"/0
+img	Element	removeAttribute	M ecw "removeAttribute"/1
+img	Element	removeAttributeNS	M ecw "removeAttributeNS"/2
+img	Element	removeAttributeNode	M ecw "removeAttributeNode"/1
+img	Element	replaceChildren	M ecw "replaceChildren"/0
+img	Element	replaceWith	M ecw "replaceWith"/0
+img	Element	requestFullscreen	M ecw "requestFullscreen"/0
+img	Element	requestPointerLock	M ecw "requestPointerLock"/0
+img	Element	scroll	M ecw "scroll"/0
+img	Element	scrollBy	M ecw "scrollBy"/0
+img	Element	scrollIntoView	M ecw "scrollIntoView"/0
+img	Element	scrollIntoViewIfNeeded	M ecw "scrollIntoViewIfNeeded"/0
+img	Element	scrollTo	M ecw "scrollTo"/0
+img	Element	setAttribute	M ecw "setAttribute"/2
+img	Element	setAttributeNS	M ecw "setAttributeNS"/3
+img	Element	setAttributeNode	M ecw "setAttributeNode"/1
+img	Element	setAttributeNodeNS	M ecw "setAttributeNodeNS"/1
+img	Element	setHTMLUnsafe	M ecw "setHTMLUnsafe"/1
+img	Element	setPointerCapture	M ecw "setPointerCapture"/1
+img	Element	startViewTransition	M ecw "startViewTransition"/0
+img	Element	toggleAttribute	M ecw "toggleAttribute"/1
+img	Element	webkitMatchesSelector	M ecw "webkitMatchesSelector"/1
+img	Element	webkitRequestFullScreen	M ecw "webkitRequestFullScreen"/0
+img	Element	webkitRequestFullscreen	M ecw "webkitRequestFullscreen"/0
+img	Element	currentCSSZoom	A ec get="get currentCSSZoom"/0 set=-
+img	Element	ariaColIndexText	A ec get="get ariaColIndexText"/0 set="set ariaColIndexText"/1
+img	Element	ariaRowIndexText	A ec get="get ariaRowIndexText"/0 set="set ariaRowIndexText"/1
+img	Element	ariaActionsElements	A ec get="get ariaActionsElements"/0 set="set ariaActionsElements"/1
+img	Element	ariaActiveDescendantElement	A ec get="get ariaActiveDescendantElement"/0 set="set ariaActiveDescendantElement"/1
+img	Element	ariaControlsElements	A ec get="get ariaControlsElements"/0 set="set ariaControlsElements"/1
+img	Element	ariaDescribedByElements	A ec get="get ariaDescribedByElements"/0 set="set ariaDescribedByElements"/1
+img	Element	ariaDetailsElements	A ec get="get ariaDetailsElements"/0 set="set ariaDetailsElements"/1
+img	Element	ariaErrorMessageElements	A ec get="get ariaErrorMessageElements"/0 set="set ariaErrorMessageElements"/1
+img	Element	ariaFlowToElements	A ec get="get ariaFlowToElements"/0 set="set ariaFlowToElements"/1
+img	Element	ariaLabelledByElements	A ec get="get ariaLabelledByElements"/0 set="set ariaLabelledByElements"/1
+img	Element	afterHTML	M ecw "afterHTML"/1
+img	Element	afterHTMLUnsafe	M ecw "afterHTMLUnsafe"/1
+img	Element	appendHTML	M ecw "appendHTML"/1
+img	Element	appendHTMLUnsafe	M ecw "appendHTMLUnsafe"/1
+img	Element	beforeHTML	M ecw "beforeHTML"/1
+img	Element	beforeHTMLUnsafe	M ecw "beforeHTMLUnsafe"/1
+img	Element	prependHTML	M ecw "prependHTML"/1
+img	Element	prependHTMLUnsafe	M ecw "prependHTMLUnsafe"/1
+img	Element	replaceWithHTML	M ecw "replaceWithHTML"/1
+img	Element	replaceWithHTMLUnsafe	M ecw "replaceWithHTMLUnsafe"/1
+img	Element	streamAfterHTML	M ecw "streamAfterHTML"/0
+img	Element	streamAfterHTMLUnsafe	M ecw "streamAfterHTMLUnsafe"/0
+img	Element	streamAppendHTML	M ecw "streamAppendHTML"/0
+img	Element	streamAppendHTMLUnsafe	M ecw "streamAppendHTMLUnsafe"/0
+img	Element	streamBeforeHTML	M ecw "streamBeforeHTML"/0
+img	Element	streamBeforeHTMLUnsafe	M ecw "streamBeforeHTMLUnsafe"/0
+img	Element	streamHTML	M ecw "streamHTML"/0
+img	Element	streamHTMLUnsafe	M ecw "streamHTMLUnsafe"/0
+img	Element	streamPrependHTML	M ecw "streamPrependHTML"/0
+img	Element	streamPrependHTMLUnsafe	M ecw "streamPrependHTMLUnsafe"/0
+img	Element	streamReplaceWithHTML	M ecw "streamReplaceWithHTML"/0
+img	Element	streamReplaceWithHTMLUnsafe	M ecw "streamReplaceWithHTMLUnsafe"/0
+img	Element	ariaNotify	M ecw "ariaNotify"/1
+img	Element	pseudo	M ecw "pseudo"/1
+img	Element	setHTML	M ecw "setHTML"/1
+img	Node	nodeType	A ec get="get nodeType"/0 set=-
+img	Node	nodeName	A ec get="get nodeName"/0 set=-
+img	Node	baseURI	A ec get="get baseURI"/0 set=-
+img	Node	isConnected	A ec get="get isConnected"/0 set=-
+img	Node	ownerDocument	A ec get="get ownerDocument"/0 set=-
+img	Node	parentNode	A ec get="get parentNode"/0 set=-
+img	Node	parentElement	A ec get="get parentElement"/0 set=-
+img	Node	childNodes	A ec get="get childNodes"/0 set=-
+img	Node	firstChild	A ec get="get firstChild"/0 set=-
+img	Node	lastChild	A ec get="get lastChild"/0 set=-
+img	Node	previousSibling	A ec get="get previousSibling"/0 set=-
+img	Node	nextSibling	A ec get="get nextSibling"/0 set=-
+img	Node	nodeValue	A ec get="get nodeValue"/0 set="set nodeValue"/1
+img	Node	textContent	A ec get="get textContent"/0 set="set textContent"/1
+img	Node	ELEMENT_NODE	V e-- number:"1"
+img	Node	ATTRIBUTE_NODE	V e-- number:"2"
+img	Node	TEXT_NODE	V e-- number:"3"
+img	Node	CDATA_SECTION_NODE	V e-- number:"4"
+img	Node	ENTITY_REFERENCE_NODE	V e-- number:"5"
+img	Node	ENTITY_NODE	V e-- number:"6"
+img	Node	PROCESSING_INSTRUCTION_NODE	V e-- number:"7"
+img	Node	COMMENT_NODE	V e-- number:"8"
+img	Node	DOCUMENT_NODE	V e-- number:"9"
+img	Node	DOCUMENT_TYPE_NODE	V e-- number:"10"
+img	Node	DOCUMENT_FRAGMENT_NODE	V e-- number:"11"
+img	Node	NOTATION_NODE	V e-- number:"12"
+img	Node	DOCUMENT_POSITION_DISCONNECTED	V e-- number:"1"
+img	Node	DOCUMENT_POSITION_PRECEDING	V e-- number:"2"
+img	Node	DOCUMENT_POSITION_FOLLOWING	V e-- number:"4"
+img	Node	DOCUMENT_POSITION_CONTAINS	V e-- number:"8"
+img	Node	DOCUMENT_POSITION_CONTAINED_BY	V e-- number:"16"
+img	Node	DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC	V e-- number:"32"
+img	Node	appendChild	M ecw "appendChild"/1
+img	Node	cloneNode	M ecw "cloneNode"/0
+img	Node	compareDocumentPosition	M ecw "compareDocumentPosition"/1
+img	Node	contains	M ecw "contains"/1
+img	Node	getRootNode	M ecw "getRootNode"/0
+img	Node	hasChildNodes	M ecw "hasChildNodes"/0
+img	Node	insertBefore	M ecw "insertBefore"/2
+img	Node	isDefaultNamespace	M ecw "isDefaultNamespace"/1
+img	Node	isEqualNode	M ecw "isEqualNode"/1
+img	Node	isSameNode	M ecw "isSameNode"/1
+img	Node	lookupNamespaceURI	M ecw "lookupNamespaceURI"/1
+img	Node	lookupPrefix	M ecw "lookupPrefix"/1
+img	Node	normalize	M ecw "normalize"/0
+img	Node	removeChild	M ecw "removeChild"/1
+img	Node	replaceChild	M ecw "replaceChild"/2
+img	EventTarget	addEventListener	M ecw "addEventListener"/2
+img	EventTarget	dispatchEvent	M ecw "dispatchEvent"/1
+img	EventTarget	removeEventListener	M ecw "removeEventListener"/2
+img	EventTarget	when	M ecw "when"/1
+MouseEvent	MouseEvent	screenX	A ec get="get screenX"/0 set=-
+MouseEvent	MouseEvent	screenY	A ec get="get screenY"/0 set=-
+MouseEvent	MouseEvent	clientX	A ec get="get clientX"/0 set=-
+MouseEvent	MouseEvent	clientY	A ec get="get clientY"/0 set=-
+MouseEvent	MouseEvent	ctrlKey	A ec get="get ctrlKey"/0 set=-
+MouseEvent	MouseEvent	shiftKey	A ec get="get shiftKey"/0 set=-
+MouseEvent	MouseEvent	altKey	A ec get="get altKey"/0 set=-
+MouseEvent	MouseEvent	metaKey	A ec get="get metaKey"/0 set=-
+MouseEvent	MouseEvent	button	A ec get="get button"/0 set=-
+MouseEvent	MouseEvent	buttons	A ec get="get buttons"/0 set=-
+MouseEvent	MouseEvent	relatedTarget	A ec get="get relatedTarget"/0 set=-
+MouseEvent	MouseEvent	pageX	A ec get="get pageX"/0 set=-
+MouseEvent	MouseEvent	pageY	A ec get="get pageY"/0 set=-
+MouseEvent	MouseEvent	x	A ec get="get x"/0 set=-
+MouseEvent	MouseEvent	y	A ec get="get y"/0 set=-
+MouseEvent	MouseEvent	offsetX	A ec get="get offsetX"/0 set=-
+MouseEvent	MouseEvent	offsetY	A ec get="get offsetY"/0 set=-
+MouseEvent	MouseEvent	movementX	A ec get="get movementX"/0 set=-
+MouseEvent	MouseEvent	movementY	A ec get="get movementY"/0 set=-
+MouseEvent	MouseEvent	fromElement	A ec get="get fromElement"/0 set=-
+MouseEvent	MouseEvent	toElement	A ec get="get toElement"/0 set=-
+MouseEvent	MouseEvent	layerX	A ec get="get layerX"/0 set=-
+MouseEvent	MouseEvent	layerY	A ec get="get layerY"/0 set=-
+MouseEvent	MouseEvent	getModifierState	M ecw "getModifierState"/1
+MouseEvent	MouseEvent	initMouseEvent	M ecw "initMouseEvent"/1
+MouseEvent	UIEvent	view	A ec get="get view"/0 set=-
+MouseEvent	UIEvent	detail	A ec get="get detail"/0 set=-
+MouseEvent	UIEvent	sourceCapabilities	A ec get="get sourceCapabilities"/0 set=-
+MouseEvent	UIEvent	which	A ec get="get which"/0 set=-
+MouseEvent	UIEvent	initUIEvent	M ecw "initUIEvent"/1
+MouseEvent	UIEvent	pseudoTarget	A ec get="get pseudoTarget"/0 set=-
+MouseEvent	Event	type	A ec get="get type"/0 set=-
+MouseEvent	Event	target	A ec get="get target"/0 set=-
+MouseEvent	Event	currentTarget	A ec get="get currentTarget"/0 set=-
+MouseEvent	Event	eventPhase	A ec get="get eventPhase"/0 set=-
+MouseEvent	Event	bubbles	A ec get="get bubbles"/0 set=-
+MouseEvent	Event	cancelable	A ec get="get cancelable"/0 set=-
+MouseEvent	Event	defaultPrevented	A ec get="get defaultPrevented"/0 set=-
+MouseEvent	Event	composed	A ec get="get composed"/0 set=-
+MouseEvent	Event	timeStamp	A ec get="get timeStamp"/0 set=-
+MouseEvent	Event	srcElement	A ec get="get srcElement"/0 set=-
+MouseEvent	Event	returnValue	A ec get="get returnValue"/0 set="set returnValue"/1
+MouseEvent	Event	cancelBubble	A ec get="get cancelBubble"/0 set="set cancelBubble"/1
+MouseEvent	Event	NONE	V e-- number:"0"
+MouseEvent	Event	CAPTURING_PHASE	V e-- number:"1"
+MouseEvent	Event	AT_TARGET	V e-- number:"2"
+MouseEvent	Event	BUBBLING_PHASE	V e-- number:"3"
+MouseEvent	Event	composedPath	M ecw "composedPath"/0
+MouseEvent	Event	initEvent	M ecw "initEvent"/1
+MouseEvent	Event	preventDefault	M ecw "preventDefault"/0
+MouseEvent	Event	stopImmediatePropagation	M ecw "stopImmediatePropagation"/0
+MouseEvent	Event	stopPropagation	M ecw "stopPropagation"/0

@@ -801,6 +801,9 @@ static bool s_paint_scrolls;
 static flow_point_t s_paint_scroll;
 // The page a paint_of lays out is laid out as scripting-enabled, when set.
 static bool s_paint_scripting;
+// The page a paint_of cascades is read with the Modern Web switch off,
+// when set.
+static bool s_paint_modern_off;
 
 static char *paint_of(const char *html, size_t len, int32_t width, os64_gui_rect_t view,
                       bool *escaped, bool css)
@@ -819,7 +822,8 @@ static char *paint_of(const char *html, size_t len, int32_t width, os64_gui_rect
         n++;
     }
     garb_cascade_t *c = css ? garb_cascade(in, n, doc, (garb_env_t){.width = width, .height = view.h,
-                                                               .dark = s_dark_paint != NULL})
+                                                               .dark = s_dark_paint != NULL,
+                                                               .modern_off = s_paint_modern_off})
                             : NULL;
     flow_env_t env = kEnv;
     env.cascade = c;
