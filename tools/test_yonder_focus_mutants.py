@@ -214,7 +214,7 @@ mutants = [
     # only by the focus cases a window runs, so they are this harness's.
     ('af-insert-not-taken', FOCUS_C,
      '    if (change->nadded != 0) autofocus_inserted(dom, change);\n',
-     '', CASES_F2B),
+     '    if (change->nadded != 0 && 0) autofocus_inserted(dom, change);\n', CASES_F2B),
     ('af-insert-first-node-only', FOCUS_C,
      '    for (size_t i = 0; i < change->nadded && n != NULL; i++, n = n->next) autofocus_take(dom, n);\n',
      '    if (n != NULL) autofocus_take(dom, n);\n', CASES_F2B),
@@ -314,7 +314,7 @@ mutants = [
      '    for (Page *p = c->parent; p != NULL; p = NULL) {\n        page_origin(p, &above);', CASES_F2B),
     ('af-refused-target-ignored', YONDER,
      '        if (p->targeted)\n            return true;\n    return false;',
-     '    return false;', CASES_F2B),
+     '        if (p->targeted && 0)\n            return true;\n    return false;', CASES_F2B),
     ('af-refused-target-own-only', YONDER,
      '    for (const Page *p = c; p->parent != NULL; p = p->parent)\n        if (p->targeted)',
      '    for (const Page *p = c; p != NULL; p = NULL)\n        if (p->targeted)', CASES_F2B),
@@ -400,14 +400,15 @@ mutants = [
     # The binding a page with no script is given for its candidates.
     ('af-bind-not-made', YONDER,
      '    autofocus_bind(g.stream.scripts, doc);\n',
-     '', CASES_F2B),
+     '    (void)autofocus_bind;\n    (void)doc;\n', CASES_F2B),
     ('af-bind-not-kept', YONDER,
      '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host) &&\n',
      '    if (host != NULL && yonder_scripts_binding(host) == NULL &&\n', CASES_F2B),
     ('af-bind-without-a-candidate', YONDER,
      '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host) &&\n'
      '        doc_has_autofocus(doc))\n',
-     '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host))\n',
+     '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host) &&\n'
+     '        (doc_has_autofocus(doc) || 1))\n',
      CASES_F2B),
     ('af-kept-modern-only', SCRIPTS,
      '    return s != NULL && (s->options.modern || s->options.frames);\n',
@@ -478,7 +479,8 @@ mutants = [
      '    if ((void)focus_asks_now, false) {\n', CASES_F2B),
     ('asks-now-report-not-waited', YONDER,
      '        if (g.asks[i].what == OS64_DOM_ACTIVATE_REPORT)\n            return false;\n    int32_t kept = 0;',
-     '    int32_t kept = 0;', CASES_F2B),
+     '        if (g.asks[i].what == OS64_DOM_ACTIVATE_REPORT && 0)\n            return false;\n    int32_t kept = 0;',
+     CASES_F2B),
     ('asks-now-any-kind', YONDER,
      '        bool focus = g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS || g.asks[i].what == OS64_DOM_ACTIVATE_BLUR;\n'
      '        Page *ap = focus ? shown_page_of_doc(g.asks[i].doc) : NULL;',
