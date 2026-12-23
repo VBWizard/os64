@@ -8,7 +8,8 @@
  * changing nothing, the written
  * inline script run inside the call, the end's events in Chrome's order and
  * in the realm that owns each target, what the host holds, the readiness
- * moved once, the ignored write, the muted element load, a table with no
+ * moved once, the ignored write, the muted element load, a reopen inside
+ * the end (one element load for one end), a table with no
  * prepare refusing before anything is readied, and the window whose host
  * has no table keeping the old refusal. Run after the
  * child-install fixture is known. */
@@ -453,16 +454,59 @@ static void dom_frame_write_cases(void)
         fw_close_fixture(&w);
     }
 
-    /* A listener of the end that reopens the document ends the sequence:
-     * what was left belongs to a document that is gone. */
-    if (fw_open(&w, &kFwReopen)) {
+    /* A listener of the end before the window's load that reopens the
+     * document ends the sequence: what was left belongs to a document
+     * that is gone. At readiness "interactive" Chrome 159 stops too; at
+     * DOMContentLoaded and "complete" it carries the old end on (DEBTS.md,
+     * a kept difference). */
+    static const struct {
+        const char *at, *listener, *log;
+    } fw_stops[] = {
+        {"interactive", "d.addEventListener('readystatechange',function(){if(d.readyState==='interactive')d.open()});",
+         "rs:interactive"},
+        {"DOMContentLoaded", "d.addEventListener('DOMContentLoaded',function(){d.open()});", "rs:interactive,dcl@kid"},
+        {"complete", "d.addEventListener('readystatechange',function(){if(d.readyState==='complete')d.open()});",
+         "rs:interactive,dcl@kid,rs:complete"},
+    };
+    for (size_t i = 0; i < sizeof fw_stops / sizeof fw_stops[0]; i++) {
+        if (!fw_open(&w, &kFwReopen))
+            continue;
         s_fw.element = w.box;
         snprintf(script, sizeof(script), FW_LISTEN
-                 "d.open();listen();d.addEventListener('DOMContentLoaded',function(){d.open()});"
+                 "d.open();listen();%s"
                  "d.write('<p>x</p>');d.close();"
-                 "assert(log.join()==='rs:interactive,dcl@kid'&&d.readyState==='loading','the sequence ended: '+log.join());"
-                 "d.close();");
-        realm_script(w.f.parent, script, "frame write: a reopen inside the end ends the sequence");
+                 "assert(log.join()==='%s'&&d.readyState==='loading','the sequence ended: '+log.join());"
+                 "d.close();",
+                 fw_stops[i].listener, fw_stops[i].log);
+        char name[128];
+        snprintf(name, sizeof(name), "frame write: a reopen at %s ends the sequence", fw_stops[i].at);
+        realm_script(w.f.parent, script, name);
+        fw_close_fixture(&w);
+    }
+
+    /* One end, one element load (Chrome 159): a listener of the window's
+     * load that reopens the document leaves the element its load, heard
+     * with the document "loading"; one that also writes and closes ends
+     * the new document inside the window's load, which fires its readiness
+     * and DOMContentLoaded but no load, and the element hears one load. */
+    for (int closes = 0; closes < 2; closes++) {
+        if (!fw_open(&w, &kFwReopen))
+            continue;
+        s_fw.element = w.box;
+        snprintf(script, sizeof(script), FW_LISTEN
+                 "d.open();listen();var at=[];"
+                 "document.getElementById('box').addEventListener('load',function(){at.push(d.readyState)});"
+                 "kid.addEventListener('load',function(){d.open();if(%d){listen();d.write('<p>new</p>');d.close();}});"
+                 "d.write('<p>x</p>');d.close();"
+                 "assert(log.join()===%s,log.join());"
+                 "assert(at.join()===%s,'the element heard: '+at.join());",
+                 closes,
+                 closes ? "'rs:interactive,dcl@kid,rs:complete,wload@kid,rs:interactive,dcl@kid,rs:complete,eload@top'"
+                        : "'rs:interactive,dcl@kid,rs:complete,wload@kid,eload@top'",
+                 closes ? "'complete'" : "'loading'");
+        realm_script(w.f.parent, script,
+                     closes ? "frame write: a document reopened and closed inside the window's load fires no load"
+                            : "frame write: a reopen inside the window's load leaves the element its load");
         fw_close_fixture(&w);
     }
 

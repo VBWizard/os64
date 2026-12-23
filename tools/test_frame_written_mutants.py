@@ -30,6 +30,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 WINDOW = 'userland/libdom/window.c'
 DOCUMENT = 'userland/libdom/document.c'
+EVENT = 'userland/libdom/event.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 DOM = 'bash tools/test_dom_host.sh --frame-write'
@@ -77,16 +78,44 @@ mutants = [
      '    if (written_fire(window, document, "DOMContentLoaded", true) < 0)', DOM),
     ('end-complete-whatever-is-held', WINDOW,
      '    if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;\n'
-     '    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || window->reopened != reopened || !d_delivery_active(window)) return 0;',
-     '    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || window->reopened != reopened || !d_delivery_active(window)) return 0;\n'
+     '    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || !written_goes_on(window, reopened) || window->window_loading) return 0;',
+     '    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || !written_goes_on(window, reopened) || window->window_loading) return 0;\n'
      '    if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;', DOM),
     ('end-load-unless-held', WINDOW,
-     '    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || window->reopened != reopened',
-     '    if (window->reopened != reopened', DOM),
+     '    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || !written_goes_on',
+     '    if (!written_goes_on', DOM),
+    # libdom: a reopen before the window's load ends the sequence, at each
+    # boundary (the DOMContentLoaded and "complete" ones a kept difference).
+    ('end-stops-at-a-reopen-at-interactive', WINDOW,
+     '    if (written_readiness(window, OS64_DOM_INTERACTIVE) < 0) return -1;\n'
+     '    if (!written_goes_on(window, reopened)) return 0;\n',
+     '    if (written_readiness(window, OS64_DOM_INTERACTIVE) < 0) return -1;\n', DOM),
     ('end-stops-at-a-reopen', WINDOW,
-     '        return -1;\n    if (window->reopened != reopened || !d_delivery_active(window)) return 0;\n'
+     '        return -1;\n    if (!written_goes_on(window, reopened)) return 0;\n'
      '    if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;',
      '        return -1;\n    if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;', DOM),
+    ('end-stops-at-a-reopen-at-complete', WINDOW,
+     ' || !written_goes_on(window, reopened) || window->window_loading) return 0;',
+     ' || window->window_loading) return 0;', DOM),
+    ('end-goes-on-asks-the-reopen', WINDOW,
+     '    return window->reopened == reopened && d_delivery_active(window);',
+     '    return d_delivery_active(window);', DOM),
+    # libdom: one end, one element load. A reopen inside the window's load
+    # leaves the element its load; a document reopened and ended inside
+    # the window's load, the end's own dispatch or the host's, fires none.
+    ('end-element-load-kept-after-a-reopen', WINDOW,
+     '    if (result == 0 && parent != NULL && d_in_window_tree(parent, w->element)) {',
+     '    if (result == 0 && written_goes_on(window, reopened) && parent != NULL &&\n'
+     '        d_in_window_tree(parent, w->element)) {', DOM),
+    ('end-inside-the-load-fires-no-load', WINDOW,
+     ' || !written_goes_on(window, reopened) || window->window_loading) return 0;',
+     ' || !written_goes_on(window, reopened)) return 0;', DOM),
+    ('end-marks-its-window-load', WINDOW,
+     '    window->window_loading = true;\n    int result = written_fire(window, NULL, "load", false);',
+     '    int result = written_fire(window, NULL, "load", false);', DOM),
+    ('host-dispatch-marks-the-window-load', EVENT,
+     '    dom->window_loading = loading || window_load;',
+     '    dom->window_loading = loading;', WRITTEN),
     ('commit-told-the-element-is-hearing', WINDOW,
      '        reopen->commit(window->options.host_opaque, page_url(window), window->written_muted);',
      '        reopen->commit(window->options.host_opaque, page_url(window), false);', DOM),

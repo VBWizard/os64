@@ -277,30 +277,51 @@ static int written_readiness(os64_dom_t *window, os64_dom_readiness_t to)
  * unless the host holds the load (a sheet, a picture, a frame), the
  * window's load and the frame element's. What the host holds it owes as
  * the frame's tasks, whose dispatches find the readiness already
- * "complete" and move nothing a second time (os64_dom_readiness_after). A
- * listener that reopens the document,
- * or ends its binding, ends the sequence: what is left belongs to a
- * document that is gone. The element is held across the window's load,
+ * "complete" and move nothing a second time (os64_dom_readiness_after).
+ *
+ * ONE END, ONE LOAD FOR THE ELEMENT, whatever the window's load listeners
+ * do (Chrome 159; the kit's chrome_f34_wload.txt). A listener that
+ * reopens the document before the window's load, or ends its binding,
+ * ends the sequence (written_goes_on): what is left belongs to a document
+ * that is gone, whose own end fires its own events. (Chrome carries the
+ * old end on over a document only opened by a DOMContentLoaded or
+ * "complete" listener: DEBTS.md.) A listener of the window's load that
+ * reopens the document does not take the element's load back: the element
+ * hears this end's load after the window's, as HTML's "completely finish
+ * loading" follows the window's load, though the document is "loading"
+ * again. And a document reopened and ended inside the window's load,
+ * dispatched here or by the host (`window_loading`), moves its readiness
+ * and fires DOMContentLoaded as any end does, but no load of its own, the
+ * window's or the element's, so the element hears one load and not two.
+ *
+ * The element is held across the window's load,
  * whose listeners may remove it, and hears its load only while still in
  * its window's tree. While it hears that load `written_muted` is up, HTML's
  * iframe load in progress: an open() inside its listener tells the host
  * (open_steps, the commit's `muted`), whose end then names no element, so
  * the reopened document's load never reaches it, inside a call or after
  * (HTML's mute iframe load flag, which is the host's to keep). */
+static bool written_goes_on(const os64_dom_t *window, uint32_t reopened)
+{
+    return window->reopened == reopened && d_delivery_active(window);
+}
+
 static int written_end(os64_dom_t *window, const os64_dom_written_t *w)
 {
     uint32_t reopened = window->reopened;
     const os64_html_node_t *document = window->document->document;
     if (written_readiness(window, OS64_DOM_INTERACTIVE) < 0) return -1;
-    if (window->reopened != reopened || !d_delivery_active(window)) return 0;
+    if (!written_goes_on(window, reopened)) return 0;
     if ((w->end & OS64_DOM_WRITTEN_DOM_LOADED) && written_fire(window, document, "DOMContentLoaded", true) < 0)
         return -1;
-    if (window->reopened != reopened || !d_delivery_active(window)) return 0;
+    if (!written_goes_on(window, reopened)) return 0;
     if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;
-    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || window->reopened != reopened || !d_delivery_active(window)) return 0;
+    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || !written_goes_on(window, reopened) || window->window_loading) return 0;
     os64_dom_t *parent = w->element != NULL ? d_owner(window, w->element) : NULL;
     if (parent != NULL) os64_html_hold(parent->document, w->element);
+    window->window_loading = true;
     int result = written_fire(window, NULL, "load", false);
+    window->window_loading = false;
     if (result == 0 && parent != NULL && d_in_window_tree(parent, w->element)) {
         bool muted = window->written_muted;
         window->written_muted = true;

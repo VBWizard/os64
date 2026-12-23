@@ -2155,10 +2155,20 @@ written iframe, whose Page is born at the frames' turn, or a written
 as the frame's tasks, whose dispatches find the readiness already
 `complete` and move nothing (an "already there" dispatch). An `open()` and
 `close()` inside the iframe's own `load` fires it no second load (the mute
-flag, above). A frame never closed stays `loading`, and its parent's
-load waits for it no longer than `FRAMES_WAIT_MS`, as for any frame still
-loading; what has been written to it is gathered and laid out as it grows,
-at the loop's steps between the calls that write it (a fetched parse is
+flag, above). ONE END, ONE IFRAME LOAD (Chrome 159, the kit's
+`chrome_f34_wload.txt`): an `open()` from a listener of the window's
+`load`, inside the call or at the frame's turn, does not take the iframe's
+`load` back, which follows with the document `loading` again; and a
+document reopened and closed inside the window's `load` fires its
+readiness and `DOMContentLoaded` but no load of its own (libdom's
+`window_loading`, set by its own end and by the host's dispatch), so the
+iframe hears one load, never two. An `open()` from a listener earlier in
+the end ends the sequence; Chrome carries the old end on after one from a
+`DOMContentLoaded` or `complete` listener that writes nothing (DEBTS.md).
+A frame never closed stays `loading`, and its parent's load waits for it
+no longer than `FRAMES_WAIT_MS`, as for any frame still loading; what
+has been written to it is gathered and laid out as it grows, at the
+loop's steps between the calls that write it (a fetched parse is
 modelled at its end, which a written one may never reach).
 
 **The WRITTEN load against the rest of yonder.** It ends with its frame (a

@@ -1252,10 +1252,14 @@ struct os64_dom {
      * so a step that dispatched can tell that a listener reopened it;
      * `written_muted` is set while the frame element hears the load such
      * an end fires (written_end), HTML's iframe load in progress, which
-     * an open() meanwhile tells the host's commit (open_steps). */
+     * an open() meanwhile tells the host's commit (open_steps).
+     * `window_loading` is set while the window's `load` is dispatched,
+     * by the host (os64_dom_dispatch) or by such an end: a document
+     * reopened and ended inside it fires no load of its own (Chrome's
+     * load event in progress; written_end). */
     os64_dom_readiness_t readiness;
     uint32_t reopened;
-    bool written_muted;
+    bool written_muted, window_loading;
     char *referrer;
     const os64_html_node_t *current_script;
     DValue *custom_prototype;

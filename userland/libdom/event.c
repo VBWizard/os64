@@ -2173,12 +2173,18 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
     os64_dom_t *guard = submitting ? d_creation_owner(dom, node) : dom;
     struct DClicking self = {node, guard->submitting};
     if (submitting) guard->submitting = &self;
+    /* While the window's load is dispatched, a document reopened and ended
+     * inside it fires no load of its own (window.c, written_end). */
+    bool window_load = node == NULL && os64_strcmp(ev->type, "load") == 0;
+    bool loading = dom->window_loading;
+    dom->window_loading = loading || window_load;
     if (os64_dom_listens(dom, ev->type))
         d_host_dispatch(dom, node, NULL, ev->type, host_event, (void *)ev, prevented, outcome);
+    dom->window_loading = loading;
     if (submitting) guard->submitting = self.next;
     /* The window's load has run: the navigation timing entry is queued
      * (performance.c), unless the dispatch left the runtime stopping. */
-    if (node == NULL && os64_strcmp(ev->type, "load") == 0 && !sticky(outcome->status)) {
+    if (window_load && !sticky(outcome->status)) {
         os64_js_outcome_t queued;
         os64_memset(&queued, 0, sizeof(queued));
         d_performance_loaded(dom, &queued);

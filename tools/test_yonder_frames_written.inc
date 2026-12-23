@@ -650,4 +650,57 @@ static void frames_written_cases(void) {
                "frames written: the script landing after its frame left runs nothing");
     check(frames_children(&g.page)==0,"frames written: the removed frame's Page is gone");
     frames_load_drop();
+
+    /* ONE END, ONE IFRAME LOAD (chrome_f34_wload.txt): the written
+     * document's window load listener reopens it, (a) open() alone, (b)
+     * open(), write() and close(). The end inside close() (in-call) and the
+     * end a written style holds past close() for the frame's turn (held).
+     * (a): the iframe still hears the end's load, the child "loading";
+     * (b): the reopened document's end inside the window's load fires its
+     * readiness and DOMContentLoaded but no load, and the iframe hears the
+     * first end's load once, after close() has returned. */
+    static const struct {
+        const char *name, *body, *owc, *closed, *settled;
+    } wloads[] = {
+        {"in-call (a)","<p>x</p>","",
+         "wload:complete,opened:loading,eload:loading,after close:loading",
+         "wload:complete,opened:loading,eload:loading,after close:loading|1|loading"},
+        {"in-call (b)","<p>x</p>","1",
+         "wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,closed:complete,eload:complete,"
+         "after close:complete",
+         "wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,closed:complete,eload:complete,"
+         "after close:complete|1|complete"},
+        {"held (a)","<style>p{color:red}</style><p>x</p>","",
+         "after close:complete",
+         "after close:complete,wload:complete,opened:loading,eload:loading|1|loading"},
+        {"held (b)","<style>p{color:red}</style><p>x</p>","1",
+         "after close:complete",
+         "after close:complete,wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,"
+         "closed:complete,eload:complete|1|complete"},
+    };
+    for (size_t i=0;i<sizeof wloads/sizeof wloads[0];i++) {
+        char code[4096], name[160];
+        snprintf(code,sizeof(code),
+                 "window.log=[];d.open();"
+                 "f.addEventListener('load',function(){log.push('eload:'+f.contentDocument.readyState)});"
+                 "w.addEventListener('load',function(){log.push('wload:'+d.readyState);d.open();"
+                 "log.push('opened:'+d.readyState);if('%s'){"
+                 "d.addEventListener('readystatechange',function(){log.push('n-rs:'+d.readyState)});"
+                 "d.addEventListener('DOMContentLoaded',function(){log.push('n-dcl')});"
+                 "w.addEventListener('load',function(){log.push('n-wload')});"
+                 "d.write('<p>new</p>');d.close();log.push('closed:'+d.readyState);}});"
+                 "d.write('%s');d.close();log.push('after close:'+d.readyState);r=log.join();",
+                 wloads[i].owc,wloads[i].body);
+        (void)written_page("");
+        snprintf(name,sizeof(name),"frames written: a window load listener reopens, %s, by close()'s return",
+                 wloads[i].name);
+        written_is(written_run(code),wloads[i].closed,name);
+        frames_scripts_settle();
+        snprintf(name,sizeof(name),"frames written: a window load listener reopens, %s, one iframe load",
+                 wloads[i].name);
+        written_is(written_run("r=log.join()+'|'+log.filter(function(x){return x.indexOf('eload')==0}).length+"
+                               "'|'+d.readyState"),
+                   wloads[i].settled,name);
+        frames_load_drop();
+    }
 }
