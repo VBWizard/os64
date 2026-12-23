@@ -664,7 +664,7 @@ request log beside it):
 | The cache's key | absent: keyed by the fetched (bare) address | `libway/load.c` reads the trip's URL |
 | The cookie jar's path and domain match | absent: the jar takes the parsed URL | `way_jar_cookies(…, const os64_url_t *to, …)` |
 | A navigation's same-document test | addresses equal apart from their fragments | `page_go_url` compares `before_fragment` of each |
-| Reload | reloads the address with its fragment; fetched bare, joined back, the scroll kept | case |
+| Reload | reloads the address with its fragment; fetched bare, joined back, the scroll kept; a form sent again arrives with the reply's address's | cases |
 | Back-skip and Back/Forward | the entry's address with its fragment; fetched bare, joined back, the entry's scroll | case: Back to a `#b` entry made by a link after the page was left |
 | History's "is this the entry I am on" | by position in the session (`g.way.depth`), never by address, so the fragment changes nothing | libway `session.c` compares no address |
 | Favorites | the address as shown, fragment included; the star lights for that exact address | yonder's favorites compare `g.page.way.url` whole |

@@ -971,6 +971,14 @@ static void family_g(void)
                 .check_anchor = true,
                 .want_anchor = false});
     run((PCase){.steps = "G4",
+                .name = "G: the top is the decoded fragment's name",
+                .html = "<a href='#%74op'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "%74op",
+                .check_anchor = true,
+                .want_anchor = false});
+    run((PCase){.steps = "G4",
                 .name = "G: ...unless something does",
                 .html = "<div id=top>t</div><a href='#top'>x</a>",
                 .link = true,

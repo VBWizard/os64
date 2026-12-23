@@ -5385,6 +5385,7 @@ static void stream_keeps_the_form(void) {
     char *url=os64_malloc(32); strcpy(url,"http://fixture.test/send"); request.url=url;
     char *type=os64_malloc(40); strcpy(type,"application/x-www-form-urlencoded"); request.content_type=type;
     char *body=os64_malloc(4); memcpy(body,"q=1",4); request.body=body; request.body_len=3;
+    char *named=os64_malloc(8); strcpy(named,"done"); request.fragment=named; request.has_fragment=true;
     start_trip(request.url,&request,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     yonder_trip_t *trip=pool_work.job;
     check(g.stream.has_sent && os64_streq(g.stream.sent.url,"http://fixture.test/send") &&
@@ -5397,6 +5398,8 @@ static void stream_keeps_the_form(void) {
     check(stream_turn()==false && g.page.way.posted && g.page.sent.url!=NULL &&
         os64_streq(g.page.sent.url,"http://fixture.test/send") && g.page.sent.body_len==3,
         "stream: the reply to a form keeps the form");
+    check(os64_streq(g.page.way.url,"http://fixture.test/final#done") && g.page.sent.fragment==NULL,
+        "stream: the reply's address has the action's fragment, which the kept form does not");
     /* The page's own location.reload() of it asks first, then sends it
      * again as the page's: its origin, nobody's activation. */
     os64_strcopy(g.page.sent.scheme,sizeof(g.page.sent.scheme),"http");   /* as libpage spells a sent form's */
@@ -5407,6 +5410,8 @@ static void stream_keeps_the_form(void) {
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && !again->metadata.activation &&
           again->metadata.site==WAY_SITE_SAME_ORIGIN && os64_streq(again->metadata.origin.host,"fixture.test"),
         "who: a page's reload of a form's reply resends as the page's");
+    check(g.stream.joins && os64_streq(g.stream.join,"done") && !g.stream.has_fragment,
+        "stream: a form sent again arrives at the reply's address with its fragment, and is not scrolled to it");
     /* The browser's Reload of it replays the entry's own asking (here an
      * address given), as a reload. */
     click_reload(NULL,NULL);

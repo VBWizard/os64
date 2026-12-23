@@ -1579,7 +1579,8 @@ os64_page_reason_t os64_page_resolve_fragment(const os64_page_t *page,
     if (decoded == NULL)
         return OS64_PAGE_REASON_NO_MEMORY;
     os64_memcpy(decoded, fragment, length + 1);
-    bool whole = p_percent_decode(decoded, length) == os64_strlen(decoded);
+    size_t written = p_percent_decode(decoded, length);
+    bool whole = written == os64_strlen(decoded);
     if (whole)
         *node = os64_page_anchor(page, decoded);
     bool top = whole && *node == NULL && os64_streq_nocase(decoded, "top");

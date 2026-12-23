@@ -12381,7 +12381,8 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     os64_strcopy(query, sizeof(query), path + file_name_end(path));
     path[file_name_end(path)] = '\0';
     char line[512];
-    os64_snprintf(line, sizeof(line), "file://%s%s", path, query);
+    os64_snprintf(line, sizeof(line), "file://%s%s%s%s", path, query, fragment != NULL ? "#" : "",
+                  fragment != NULL ? fragment : "");
     yonder_diag_t *diag = diag_begin(line);
     // A file's response is its read: the navigation begins before it, the
     // fetch and the response start as the read does (one instant) and the
@@ -12771,7 +12772,8 @@ static void stream_fragment(const char *fragment, NavKind kind)
 }
 
 // The arriving page's head taken: its address is the document's, so it takes
-// the trip's fragment. One the address cannot hold is not scrolled to either.
+// the trip's fragment. One the address did not take (it cannot hold it, or
+// has a fragment of its own) is not scrolled to either.
 static void stream_join(void)
 {
     if (g.stream.joins && !fragment_join(g.stream.head.url, sizeof(g.stream.head.url), g.stream.join))
@@ -12930,8 +12932,7 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // and what a new way's arrival scrolls to. A link's, a form's and a
     // refresh's come beside a bare address in the request; any other
     // door's is the text after the address's '#', written as the URL
-    // parser writes a fragment. Taken now: `url` may be the request's own,
-    // or text the stop below lets go.
+    // parser writes a fragment.
     char bare[OS64_FETCH_URL_MAX];
     char spelled[OS64_FETCH_URL_MAX];
     os64_strcopy(bare, sizeof(bare), url);
@@ -13096,7 +13097,9 @@ static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask
 }
 
 // A copy of a request, owning its own storage as libpage's do, so that
-// os64_page_request_free takes it apart. False when memory ran out.
+// os64_page_request_free takes it apart: what is sent, so without the
+// fragment, which is the document's address's and not the request's. False
+// when memory ran out.
 static bool request_copy(const os64_page_request_t *from, os64_page_request_t *to)
 {
     *to = *from;
@@ -13140,6 +13143,21 @@ static void resend_form(way_initiator_t by, const way_metadata_t *replay)
     if (!request_copy(&g.page.sent, &again)) {
         status_rest("Out of memory sending that form again.");
         return;
+    }
+    // The reply's address keeps its fragment across the reload, as any
+    // page's does: the copy is of what was sent, which has none.
+    const char *named = g.page.way.url + before_fragment(g.page.way.url);
+    if (*named == '#') {
+        size_t n = os64_strlen(named + 1) + 1;
+        char *fragment = os64_malloc(n);
+        if (fragment == NULL) {
+            os64_page_request_free(&again);
+            status_rest("Out of memory sending that form again.");
+            return;
+        }
+        os64_memcpy(fragment, named + 1, n);
+        again.fragment = fragment;
+        again.has_fragment = true;
     }
     way_judgement_t j = way_judge(&g.way, &again, WAY_ASK_SEND);
     if (j.kind == WAY_REFUSE) {
