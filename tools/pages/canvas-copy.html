@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas / Evening crossing</title>
+<style>
+body{margin:0;background:#101829;color:#f6eedf;font:16px sans-serif}
+main{max-width:800px;margin:20px auto;padding:0 14px}
+h1{font-size:30px;margin:5px 0 8px}
+small{font-size:13px;color:#89d9d3;letter-spacing:2px}
+p{margin:8px 0 14px;line-height:1.4;color:#cbdaeb}
+#meter{color:#ffd990;font:bold 18px monospace;min-height:24px}
+button{border:1px solid #6085a0;background:#233854;color:white;border-radius:5px;padding:8px 12px;margin:0 4px 10px 0;font:15px sans-serif}
+button.active{background:#89d9d3;color:#101829}
+canvas{display:block;width:100%;height:auto;background:#11192c}
+</style>
+<main>
+<small>CANVAS 2D / TWO LAYERS</small>
+<h1>Evening crossing</h1>
+<p id="meter">Enable Scripts and Modern Web to start the crossing.</p>
+<button id="smooth">Smoothing on</button>
+<button id="scale">Scale 1x</button>
+<button id="alpha">Alpha 1</button>
+<button id="shift">Whole pixel</button>
+<button id="visitor">Do not press</button>
+<canvas id="view" width="800" height="600"></canvas>
+<p>Watch the sails, their reflections and the thin lines on the water. At 2x the view crops to the boats. A half-pixel shift softens edges when smoothing is on. The timer averages the two drawImage calls per frame.</p>
+</main>
+<script>
+(function () {
+  function layer(w) {
+    var c=document.createElement('canvas');
+    c.width=w; c.height=600;
+    return c.getContext('2d');
+  }
+  var sky=layer(800), fleet=layer(1000), view=document.getElementById('view').getContext('2d');
+  function shape(ctx,color,points) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.moveTo(points[0],points[1]);
+    for(var i=2;i<points.length;i+=2) ctx.lineTo(points[i],points[i+1]);
+    ctx.closePath(); ctx.fill();
+  }
+  var dusk=sky.createLinearGradient(0,0,0,600);
+  dusk.addColorStop(0,'#253465'); dusk.addColorStop(.35,'#d47c81');
+  dusk.addColorStop(.52,'#ffd596'); dusk.addColorStop(.53,'#72879b');
+  dusk.addColorStop(1,'#132c49');
+  sky.fillStyle=dusk; sky.fillRect(0,0,800,600);
+  sky.fillStyle='#fff0b3'; sky.beginPath(); sky.arc(530,220,68,0,Math.PI*2); sky.fill();
+  shape(sky,'#956285',[0,315,0,206,137,242,253,158,340,231,393,198,530,290,700,164,800,218,800,315]);
+  shape(sky,'#49446a',[0,316,0,151,230,271,290,255,420,316]);
+  shape(sky,'#32365a',[800,316,800,185,655,278,618,269,520,316]);
+  var seed=47;
+  function random() {seed=(seed*16807)%2147483647;return seed/2147483647;}
+  for(var i=0;i<360;i++) {
+    sky.fillStyle=i%3?'#86a3b3':'#415879';
+    sky.fillRect(Math.floor(random()*800),318+Math.floor(random()*282),4+Math.floor(random()*60),1);
+    if(i<100) {
+      sky.fillStyle='#ffce91';
+      sky.fillRect(500+Math.floor((random()-.5)*(65+i)),318+i*2,5+Math.floor(random()*55),2);
+    }
+  }
+  function boat(x,y,s,sail) {
+    fleet.save(); fleet.translate(x,y); fleet.scale(s,s);
+    shape(fleet,'#152344',[-54,0,61,0,38,15,-36,15]);
+    fleet.fillStyle='#152344'; fleet.fillRect(-3,-128,3,132);
+    shape(fleet,sail,[-8,-117,-8,-7,-50,-7]);
+    shape(fleet,'rgba(255,241,203,0.83)',[5,-102,52,-7,5,-7]);
+    shape(fleet,'#f97158',[0,-128,29,-120,0,-112]);
+    fleet.fillStyle='rgba(20,33,67,0.48)';
+    for(var j=0;j<10;j++) fleet.fillRect(-38+j*3,19+6*j,76-j*6,3);
+    fleet.restore();
+  }
+  boat(318,364,.48,'#ffce94'); boat(500,444,1.14,'#f66b55'); boat(661,392,.72,'#90e2d1');
+  var nearest=false,zoom=false,half=false,shift=false;
+  var since=null,frames=0,cost=0,meter=document.getElementById('meter');
+  function toggle(id,off,on,set) {
+    var button=document.getElementById(id), enabled=false;
+    button.onclick=function(){
+      enabled=!enabled; set(enabled);
+      button.textContent=enabled?on:off; button.className=enabled?'active':'';
+      since=null; frames=cost=0; meter.textContent='Measuring...';
+    };
+  }
+  toggle('smooth','Smoothing on','Smoothing off',function(v){nearest=v;});
+  toggle('scale','Scale 1x','Scale 2x',function(v){zoom=v;});
+  toggle('alpha','Alpha 1','Alpha 0.5',function(v){half=v;});
+  toggle('shift','Whole pixel','Half pixel',function(v){shift=v;});
+  var visitor=false,arrival=null;
+  toggle('visitor','Do not press','Send it back',function(v){visitor=v; arrival=null;});
+  function oval(x,y,w,h,color) {
+    view.fillStyle=color; view.beginPath(); view.ellipse(x,y,w,h,0,0,Math.PI*2); view.fill();
+  }
+  function stowaway(t) {
+    if(arrival===null) arrival=t;
+    var age=(t-arrival)/1000, rise=Math.min(1,age*1.5), wave=Math.sin(age*5);
+    view.save(); view.globalAlpha=1;
+    view.translate(400+95*Math.sin(age*1.1),496+250*(1-rise)*(1-rise)+7*wave);
+    oval(0,51,169,13,'rgba(10,23,58,0.45)');
+    for(var i=0;i<8;i++) {
+      var dir=i<4?-1:1, k=i<4?3-i:i-4;
+      var x=dir*(17+k*39), y=k===3?-62+32*Math.sin(age*5+dir):43+6*Math.sin(age*5+i);
+      view.beginPath(); view.moveTo(dir*(8+k*12),17);
+      view.bezierCurveTo(x,77,x+dir*42,y+16,x,y);
+      view.lineCap='round'; view.lineWidth=27; view.strokeStyle=k===3?'#e75d72':'#fa8081'; view.stroke();
+      oval(x,y,6,5,'#ffc69c');
+    }
+    oval(0,-17,83,69,'#fa8081');
+    oval(-33,-18,22,23,'#fff5d5'); oval(-30+5*wave,-19,12,15,'#172944');
+    oval(-34+5*wave,-25,4,4,'white'); oval(-55,7,12,5,'#df4964');
+    shape(view,'#172944',[-63,-62,79,-18,78,-9,-64,-54]);
+    oval(32,-19,25,24,'#172944');
+    shape(view,'#78dded',[18,-22,25,-29,32,-24,39,-29,46,-22,32,-8]);
+    oval(0,17,13,10,'#662a52'); oval(0,21,9,5,'#ffba95');
+    view.translate(-11,-74); view.rotate(-.14);
+    shape(view,'#13263e',[-73,-36,-36,-30,-17,-60,17,-60,36,-30,73,-36,54,5,-54,5]);
+    view.fillStyle='#ffce86'; view.fillRect(-55,-4,110,8);
+    oval(0,-31,12,11,'#fff5d5'); oval(-5,-31,3,4,'#13263e'); oval(5,-31,3,4,'#13263e');
+    view.fillStyle='#fff5d5'; view.fillRect(-7,-25,14,8);
+    view.restore();
+  }
+  function frame(t) {
+    var first=since===null;
+    if(first) since=t;
+    var sw=zoom?400:800, sh=zoom?300:600, x=zoom?200:0, y=zoom?192:0, dx=shift ? .5 : 0;
+    var drift=Math.round(100-92*Math.sin(t*.00048));
+    if(half||shift) view.clearRect(0,0,800,600);
+    view.imageSmoothingEnabled=!nearest; view.globalAlpha=half ? .5 : 1;
+    var start=performance.now();
+    view.drawImage(sky.canvas,x,y,sw,sh,dx,0,800,600);
+    view.drawImage(fleet.canvas,x+drift,y,sw,sh,dx,0,800,600);
+    if(!first) { cost+=performance.now()-start; frames++; }
+    if(visitor) stowaway(t);
+    if(t-since>=1000) {
+      meter.textContent=(frames*1000/(t-since)).toFixed(1)+' fps  /  '+(cost/(frames*2)).toFixed(2)+' ms per drawImage';
+      since=t; frames=0; cost=0;
+    }
+    requestAnimationFrame(frame);
+  }
+  meter.textContent='Measuring...';
+  requestAnimationFrame(frame);
+})();
+</script>

@@ -661,7 +661,13 @@ was shown, or since its record was last written on asking:
   A mask shared across a row still counts the painted width.
   Each group gives calls, summed box pixels and milliseconds for source
   acquisition, outline creation, coverage-mask allocation/clear/rasterization,
-  and pixel sampling/compositing. The remaining time includes bounds, clip
+  and pixel sampling/compositing. Groups that reach foreground painting
+  give call counts by [image route](CANVAS.md#single-texel-image-painting).
+  `texel stored` includes mixed spans that need blending, `texel blended`
+  uses general composition with one sample, `scaled` uses the straight-image
+  bilinear path and `general` uses the full sampler. Calls that stop before
+  painting or use the shadow renderer contribute no route count.
+  The remaining time includes bounds, clip
   preparation, cleanup and source release. Shadow draws use their own path
   and group. Unavailable sources and draws with no coverage box are counted
   separately. Timing starts after argument validation and conversion. The

@@ -9480,6 +9480,7 @@ static forced_phases_t s_task_phases;
 
 typedef struct {
     uint64_t calls, pixels, untimed, total, source, outline, mask, paint;
+    uint64_t routes[DRAW2D_IMAGE_ROUTE_COUNT];
 } ImageDrawCost;
 
 enum { IMAGE_UNAVAILABLE, IMAGE_NO_BOX, IMAGE_SMALL, IMAGE_MEDIUM, IMAGE_LARGE, IMAGE_SHADOW, IMAGE_GROUPS };
@@ -16425,6 +16426,7 @@ static void count_image_draw(void *document, const os64_dom_image_draw_t *draw)
     ImageDrawCost *cost = &s_cost.image_draws[group];
     cost->calls++;
     cost->pixels += trace->pixels;
+    cost->routes[trace->route]++;
     // Skipped stages have no timestamp. A counter that reversed anywhere
     // along this draw cannot give disjoint durations for it.
     uint64_t outline_start = trace->outline_start ? trace->outline_start : draw->acquired;
@@ -16466,6 +16468,12 @@ static void diag_image_draw_reading(Page *p, uint32_t n)
                LEDGER_MS(ledger_tenths(c->total, rate)), LEDGER_MS(ledger_tenths(c->source, rate)),
                LEDGER_MS(ledger_tenths(c->outline, rate)), LEDGER_MS(ledger_tenths(c->mask, rate)), LEDGER_MS(ledger_tenths(c->paint, rate)),
                LEDGER_MS(ledger_tenths(other, rate)));
+        if (c->calls != c->routes[DRAW2D_IMAGE_NONE])
+            dt_put(&t, ", texel stored %lu, texel blended %lu, scaled %lu, general %lu",
+                   (unsigned long)c->routes[DRAW2D_IMAGE_TEXEL_STORE],
+                   (unsigned long)c->routes[DRAW2D_IMAGE_TEXEL_BLEND],
+                   (unsigned long)c->routes[DRAW2D_IMAGE_SCALED],
+                   (unsigned long)c->routes[DRAW2D_IMAGE_GENERAL]);
         if (c->untimed)
             dt_put(&t, ", %lu draws untimed (clock reversed)", (unsigned long)c->untimed);
     }

@@ -740,3 +740,69 @@ review recommends merging; the dispositions and subsequent Streams S3 merge
 are tracked in [the review response](CANVAS_INTEGRATION_RESPONSE.md).
 Chris accepted the combined S3/Canvas P5 check on 2026-11-04 at `94c1c55d`.
 The integration remains unmerged to userland pending final Codex review.
+
+## Single-texel image painting
+
+A game that builds a frame from off-screen canvases can spend more time
+sampling those layers than running its scripts. On the P5, two 800×600
+copies per frame took 38.2 s over 640 frames, about 29.9 ms a call. The
+interpreter took 0.94 s over that span. Outline and coverage preparation
+together took about 0.06 ms a call. The optimization is in libdraw2d,
+shared by canvas and picture sources. A canvas supplies premultiplied
+pixels and a decoded picture can supply straight pixels.
+
+### Admission and sampling
+
+After surface, map, mask and work-limit checks, `draw2d_image_route`
+classifies a nonempty paint. A single-texel draw requires an axis-aligned
+device-to-source map (`b == c == 0` in mathematical notation) and either
+nearest sampling or an aligned map. Aligned means unit scale on both axes
+and integral translations of magnitude at most 2³¹. A smoothed reflection
+or fractional translation keeps bilinear filtering.
+
+For a device pixel at X, Y the source column is
+`clamp(floor(a * (X + .5) + tx), 0, width - 1)`. The row uses Y, d, ty
+and height. The arithmetic includes the sub-surface origin in double
+precision before scaling. Clamping precedes integer conversion, which
+floors a nonnegative value. A stack table holds up to 256 columns across
+rows. Each row in the span needs one row lookup. Neither route allocates.
+
+| Route | Conditions and work |
+| --- | --- |
+| TEXEL_STORE | Single texel, 8-bit source and premultiplied 8-bit destination, unclipped source-over at full opacity. Store a fully covered opaque pixel directly. Skip a zero premultiplied pixel or a straight pixel with zero alpha. Blend the rest in wide channels. |
+| TEXEL_BLEND | Other single-texel draws, including clips, global opacity, other operators and wide surfaces. Read one source pixel and use the general compositing rules. |
+| SCALED | Remaining axis-aligned, smoothed straight 8-bit sources over premultiplied 8-bit destinations with full opacity and no clip. Reuse bilinear tap positions and exploit flat spans. |
+| GENERAL | Other draws use the full map and sampler per pixel. |
+
+### Pixel and damage contract
+
+Both single-texel routes match the general loop byte for byte. At unit
+scale within the translation bound, adding the origin, pixel coordinate,
+half pixel and translation preserves the half pixel exactly. Subtracting
+.5 gives integral tap coordinates, so both interpolation fractions are
+zero. Nearest sampling uses the general loop's floor directly.
+
+An opaque 8-bit pixel expands by 257 per channel, leaves no destination
+contribution under full source-over, and packs to its original bytes.
+A zero source leaves the destination unchanged. A premultiplied pixel
+with alpha zero and nonzero channels goes through the blend. Opacity and
+coverage round separately before composition. Clip interpolation follows
+composition. CLEAR uses coverage independently of the source.
+
+Damage stays local to the destination view and includes transparent skips.
+Operators such as COPY process zero coverage inside the clip. Full masks
+and the unclipped one-byte-per-row representation use the same routes.
+Canvas retains its overlap snapshot, coverage preparation and separate
+shadow renderer. The [profile reading](YONDER_DIAGNOSTICS.md) counts
+foreground calls by route and destination area using the same classifier.
+
+### Verification
+
+`tools/test_draw2d_texels.inc` compares the public entry points to the
+internal general loop in the Canvas core and path suites. It checks route,
+bytes including padding, and damage across formats, maps, operators,
+opacity, coverage and clips. `tools/test_canvas_texel_mutants.py` exercises
+the guards, sampling and damage rules. `tools/test_yonder_canvas.inc`
+runs the [two-layer page](../../../tools/pages/canvas-copy.html) in
+Yonder's script host. On hardware, compare milliseconds per draw and
+frames per second over the same gameplay interval with `ledger = profile`.

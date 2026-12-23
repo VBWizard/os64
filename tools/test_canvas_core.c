@@ -331,14 +331,13 @@ static void sparse_paint(void)
             CHECK(!calls && !damage.x1 && !damage.y1);
         }
 }
-/* A fully open clip takes the general sampler and preserves its result.
- * Compare both pixels and damage, including untouched destination padding. */
+#include "test_draw2d_texels.inc"
+/* Compare pixels, row padding and damage against the general sampler. */
 static void scaled_image_oracle(void)
 {
     enum { W = 101, H = 15, STRIDE = W + 3, SHEET_W = 90 };
     uint32_t sheet[9][SHEET_W + 2], fast[H][STRIDE], reference[H][STRIDE];
-    uint8_t coverage[H * W], clip[H * W];
-    memset(clip, 255, sizeof(clip));
+    uint8_t coverage[H * W];
     uint32_t seed = 311;
     for (unsigned y = 0; y < 9; y++) {
         for (unsigned x = 0; x < SHEET_W + 2; x++) {
@@ -385,8 +384,8 @@ static void scaled_image_oracle(void)
                 CHECK(draw2d_paint_image_at(&dest,coverage,NULL,sizeof(coverage),&image,
                     cases[k].ox,cases[k].oy,over,W*H,&got)==DRAW2D_OK);
                 dest.pixels = reference;
-                CHECK(draw2d_paint_image_at(&dest,coverage,clip,sizeof(coverage),&image,
-                    cases[k].ox,cases[k].oy,over,W*H,&want)==DRAW2D_OK);
+                want = draw2d_paint_general(&dest,coverage,NULL,(draw2d_solid_t){0},over,&image,
+                                             NULL,cases[k].ox,cases[k].oy,false);
                 CHECK(!memcmp(fast,reference,sizeof(fast)));
                 CHECK(got.x0==want.x0 && got.x1==want.x1 && got.y0==want.y0 && got.y1==want.y1);
             }
@@ -428,7 +427,7 @@ static void revisions(void)
 
 int main(void)
 {
-    basics(); surfaces(); repeated_blends(); failures(); shared_owner(); pixels(); sparse_paint(); scaled_image_oracle(); shared_blur(); rectangle_spans(); rectangle_blend_table(); revisions();
+    basics(); surfaces(); repeated_blends(); failures(); shared_owner(); pixels(); sparse_paint(); scaled_image_oracle(); texel_oracle(); shared_blur(); rectangle_spans(); rectangle_blend_table(); revisions();
     printf("Canvas core: %zu assertions passed (pixels, rounding, bounds, state, reset, refusal, ownership)\n", checks);
     return 0;
 }
