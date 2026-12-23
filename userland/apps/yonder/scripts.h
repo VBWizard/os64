@@ -422,10 +422,12 @@ typedef struct {
     // scripts and its binding resolve relative references against before
     // its own `<base href>`, as the host read it now. NULL: its address.
     const char *base;
-    // Its cookies are of the address its holder's are of, though its
-    // origin is not its holder's: an about:blank a script asked for, of
-    // the asker's origin. The host's cookie door gives such a document
-    // none while its origin is not that address's.
+    // Its cookies are of the address its holder's are of, though it is
+    // bound with an origin of its own rather than inheriting its holder's:
+    // an about:blank a script asked for, of the asker's origin, which may
+    // be the holder's (the holder's own ask) or another. The host's cookie
+    // door gives such a document none while its origin is not that
+    // address's.
     bool cookies_of_holder;
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"

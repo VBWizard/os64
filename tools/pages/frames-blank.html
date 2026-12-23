@@ -18,12 +18,16 @@ its <code>location</code>, and moves this page's <code>&lt;base&gt;</code>
 in the same task. Other browsers make the grandchild a new document, in a
 new window, of the asker's: its base this page's as it was at the ask, its
 referrer this page's origin alone, its cookies the child's address's. A
-reload of it keeps that base and has no referrer. With <code>frames =
-on</code> and <code>scripts = on</code> in <code>yonder.conf</code>, served
-over http, every line should read <code>pass</code>; with frames off no
-frame has a document and the lines read <code>FAIL</code>. Each line goes
-to the console too.</p>
-<iframe id="c" src="frames-blank-child.html"></iframe>
+reload of it keeps that base and has no referrer. The empty frame beside
+it was born here; this page sends it to about:blank and then reloads it,
+and each time it stays this page's, reachable from here, as a local file
+too, whose origin is opaque. With <code>frames = on</code> and
+<code>scripts = on</code> in <code>yonder.conf</code> every line should
+read <code>pass</code>; with frames off no frame has a document and the
+lines read <code>FAIL</code>. Opened as a local file only the empty
+frame's lines run: a file: child is an origin of its own, which this page
+may not read. Each line goes to the console too.</p>
+<iframe id="c" src="frames-blank-child.html"></iframe><iframe id="n"></iframe>
 <ol id="out"></ol>
 <script>
 var results = [];
@@ -44,7 +48,36 @@ function leaf() {
     var c = document.getElementById('c').contentWindow;
     return c !== null && c.frames.length > 0 ? c.frames[0] : null;
 }
+function reaches(n) {
+    try { return n.document.URL === 'about:blank' && n.origin === self.origin; } catch (e) { return false; }
+}
+// The empty frame: sent to about:blank, then reloaded; each time this
+// page's, reachable from here. Then `then`.
+function own(then) {
+    var n = document.getElementById('n').contentWindow;
+    if (n === null) {
+        line('the empty frame is there', false);
+        then();
+        return;
+    }
+    n.location = 'about:blank';
+    setTimeout(function () {
+        line('the empty frame, sent to about:blank by this page, is this page\'s', reaches(n));
+        n.location.reload();
+        setTimeout(function () {
+            line('and reloaded, it is still this page\'s', reaches(n));
+            then();
+        }, 1500);
+    }, 1500);
+}
 window.addEventListener('load', function () {
+    own(child);
+});
+function child() {
+    if (location.protocol === 'file:') {
+        finish();
+        return;
+    }
     var w = leaf();
     if (w === null) {
         line('the child and its frame are there', false);
@@ -62,10 +95,9 @@ window.addEventListener('load', function () {
         var d = w.document;
         line('then a new document, in a new window', d !== born && w.mark === undefined);
         line('its base is this page\'s as it was at the ask', d.baseURI === asked);
-        line('its referrer is this page\'s origin alone',
-             d.referrer === (location.protocol === 'file:' ? '' : location.origin + '/'));
-        line('its cookies are the child\'s address\'s', location.protocol === 'file:' ||
-             (d.cookie.indexOf('frames_blank_child=1') >= 0 && document.cookie.indexOf('frames_blank_child=1') < 0));
+        line('its referrer is this page\'s origin alone', d.referrer === location.origin + '/');
+        line('its cookies are the child\'s address\'s',
+             d.cookie.indexOf('frames_blank_child=1') >= 0 && document.cookie.indexOf('frames_blank_child=1') < 0);
         w.location.reload();
         setTimeout(function () {
             var r = w.document;
@@ -73,6 +105,6 @@ window.addEventListener('load', function () {
             finish();
         }, 1500);
     }, 1500);
-});
+}
 </script>
 </main>

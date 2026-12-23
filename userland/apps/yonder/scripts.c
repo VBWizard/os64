@@ -2078,12 +2078,14 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
     return false;
 }
 
-// The origin a frame's document is bound with: `origin` when it is a tuple;
-// a new opaque token of the cluster's when it is opaque (a refused or
-// failed load's empty document, a file:, whose mark it keeps); and with no
-// `origin`, the one an
-// about:blank document inherits, its holder's (the root's for a frame of
-// the root's document). False when the cluster gives no token.
+// The origin a frame's document is bound with: `origin` when it is a tuple,
+// or an opaque one that already carries the cluster's token (an
+// about:blank a script asked for is its asker's origin as bound, the same
+// identity: yonder.c navigation_source); a new opaque token of the
+// cluster's when it is opaque with none (a refused or failed load's empty
+// document, a file:, whose mark it keeps); and with no `origin`, the one
+// an about:blank document inherits, its holder's (the root's for a frame
+// of the root's document). False when the cluster gives no token.
 static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, const way_origin_t *origin,
                          way_origin_t *out)
 {
@@ -2092,7 +2094,7 @@ static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, cons
         return true;
     }
     *out = *origin;
-    return !out->opaque || os64_dom_cluster_opaque_origin_for(s->kept->cluster, out, out);
+    return !out->opaque || out->id != 0 || os64_dom_cluster_opaque_origin_for(s->kept->cluster, out, out);
 }
 
 // The address a host's document.cookie is of: a member's whose cookies are

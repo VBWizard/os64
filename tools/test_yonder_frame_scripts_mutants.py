@@ -570,7 +570,7 @@ mutants = [
      '           sizeof(out->source_url);',
      NAV),
     ('nav-source-origin-recorded-at-ask', YONDER,
-     '    page_origin(p, &out->source_origin);\n',
+     '    if (!yonder_scripts_origin(source, &out->source_origin))\n        page_origin(p, &out->source_origin);\n',
      '    page_origin(page_root(p), &out->source_origin);\n', NAV),
     # A frame's replace() of the page's fragment pushes no entry.
     ('nav-fragment-replace-asked', YONDER,
@@ -754,6 +754,14 @@ mutants = [
     ('blank-base-read-live', YONDER,
      '    const char *own = top->frame_base != NULL ? top->frame_base : page_address(top, &have);\n',
      '    const char *own = page_address(top, &have);\n', BLANK),
+    # An opaque asker's blank is its origin as bound: the snapshot records
+    # the binding's token, and the commit binds a tokened origin as it is.
+    ('blank-asker-origin-untokened', YONDER,
+     '    if (!yonder_scripts_origin(source, &out->source_origin))\n        page_origin(p, &out->source_origin);\n',
+     '    page_origin(p, &out->source_origin);\n', BLANK),
+    ('blank-opaque-reminted', SCRIPTS,
+     '    return !out->opaque || out->id != 0 || os64_dom_cluster_opaque_origin_for(',
+     '    return !out->opaque || os64_dom_cluster_opaque_origin_for(', BLANK),
 ]
 
 caught, missed, unbuilt = [], [], []
