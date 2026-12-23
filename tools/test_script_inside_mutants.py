@@ -74,8 +74,8 @@ mutants = [
      '    if (at < 0 || s->items[at].node != script || s->items[at].mode != MODE_INSIDE) {',
      '    (void)script;\n    if (at < 0) {', YONDER),
     ('host-stack-not-popped', SCRIPTS,
-     '    s->inside_top = it->inside_below;\n    int64_t us',
-     '    int64_t us', YONDER),
+     '    s->inside_top = it->inside_below;\n    if (it->written)',
+     '    if (it->written)', YONDER),
     ('host-says-ran-for-a-failure', SCRIPTS,
      '    else if (ran->status == OS64_JS_EXCEPTION || sticky(ran->status))',
      '    else if (false)', YONDER),
@@ -84,8 +84,8 @@ mutants = [
     # in whose turn the refusal is reported, and no case holds a script past
     # SCRIPT_SOURCE_MAX (DEBTS.md, booked with SCRIPT_INSIDE.md).
     ('host-answers-taken', SCRIPTS,
-     '    s->inside_top = (int32_t)(it - s->items);\n    return OS64_DOM_SCRIPT_RUN;',
-     '    s->inside_top = (int32_t)(it - s->items);\n    return OS64_DOM_SCRIPT_TAKEN;', YONDER),
+     '        s->writing = true;\n    }\n    return OS64_DOM_SCRIPT_RUN;',
+     '        s->writing = true;\n    }\n    return OS64_DOM_SCRIPT_TAKEN;', YONDER),
 ]
 
 
