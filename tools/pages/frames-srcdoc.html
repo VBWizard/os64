@@ -15,10 +15,10 @@ iframe{width:260px;height:110px;border:2px solid #b9ae98;margin:0 12px 12px 0;ve
 The first also has a <code>src</code>, which must not load: it should show
 a green card saying <b>srcdoc</b>. The second has a quirks doctype and
 still lays out in standards mode, and holds a third, nested srcdoc frame
-saying <b>deep</b>. The last starts with one card and is changed by the
-script to a blue one saying <b>changed</b>. The fourth, beside it, is
-touched by a script before its document arrives, and shows it in the
-window it was born with: it says <b>kept</b>. With <code>frames = on</code>
+saying <b>deep</b>. The one below the first starts with one card and is
+changed by the script to a blue one saying <b>changed</b>. The last,
+beside it, is touched by a script before its document arrives, and shows
+it in the window it was born with: it says <b>kept</b>. With <code>frames = on</code>
 and <code>scripts = on</code> in <code>yonder.conf</code> every line should
 read <code>pass</code>; with frames off no frame has a document and the
 lines read <code>FAIL</code>. Each line goes to the console too.</p>
