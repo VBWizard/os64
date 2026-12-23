@@ -511,9 +511,18 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * where a fed chunk ends does. `max_bytes` cuts appended and written text
  * alike, on a character, and the end of the input is met at the cut;
  * later text is ignored whole. A refusal ends its parsing, as a page's.
- * An append or an end made while an element it may link under next is
- * owned by ANOTHER arena of the group is refused whole with
- * OS64_HTML_NOT_SUPPORTED, as a document of its own's. `end`, `finish`
+ * While an element it may link under next is owned by ANOTHER arena of
+ * the group (the elements a document of its own's parser asks about), it
+ * parses nothing more: the call that would parse text, given or waiting,
+ * or the end of the input answers OS64_HTML_NOT_SUPPORTED instead (a
+ * `finish` records it in the status). A script it stopped at may adopt
+ * such an element while text waits behind the stop, so `resume`, `end`
+ * and `finish` ask as `append` and `write` do. An `append` or a
+ * `write` so refused takes none of its text; whatever waits (appended
+ * behind the stop, or written) is dropped unparsed; what was parsed
+ * before stays where it is, the adopted element in the other arena's
+ * tree; and the document's status (the arena's, after the promote)
+ * records the refusal, which every later call answers. `end`, `finish`
  * and `abandon` are the page parser's (finish and abandon seat its own
  * `html` element if the parse made none), and destroying it is abandoning
  * it. */

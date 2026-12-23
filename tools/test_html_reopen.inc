@@ -609,28 +609,62 @@ static void t_reopen_cuts(void)
 }
 
 // An element the reopen may link under next, adopted into another arena of
-// the group: the append is refused whole, and so is the end.
+// the group, by a verb between two calls or by the script the parse stopped
+// at: every call that would parse text or the end is refused before it
+// parses anything, and takes none of the text it is given. The stopped
+// rows leave text waiting behind the script, which is never parsed.
 static void t_reopen_foreign(void)
 {
-    for (int ending = 0; ending < 2; ending++) {
+    enum { BY_APPEND, BY_WRITE, BY_RESUME, BY_END, BY_FINISH };
+    static const char stopped[] = "<div id=x><script>s</script><iframe></iframe><p>tail";
+    static const struct {
+        const char *name, *markup;
+        bool stops;
+    } rows[] = {
+        [BY_APPEND] = {"append", "<div id=x>", false},
+        [BY_WRITE] = {"write", stopped, true},
+        [BY_RESUME] = {"resume", stopped, true},
+        [BY_END] = {"end", "<table id=x>abc", false},
+        [BY_FINISH] = {"finish", stopped, true},
+    };
+    for (size_t row = 0; row < sizeof rows / sizeof rows[0]; row++) {
+        const char *name = rows[row].name;
         os64_html_document_t *a = parse("<body>"), *b = parse("<body>pre");
         os64_html_group_t *g = os64_html_group_create(16u * 1024u * 1024u);
-        check(!os64_html_group_add(g, a, 1) && !os64_html_group_add(g, b, 2), "two arenas in a group");
-        os64_html_parser_t *p = reopened(a, false);
-        check(reopen_append(p, ending ? "<table id=t>abc" : "<div id=d>") == OS64_HTML_OK, "an open element in A");
-        HNode *open = id_in(a, ending ? "t" : "d");
-        check(open && !os64_html_insert(b, b->body, open, NULL), "a verb adopts it into B");
-        char *b_before = spelled(b->document);
-        if (ending)
-            check(os64_html_parser_end(p) == OS64_HTML_NOT_SUPPORTED, "the end is refused");
-        else
-            check(reopen_append(p, "<i>x</i>") == OS64_HTML_NOT_SUPPORTED, "the append is refused whole");
-        os64_html_parser_finish(p);
-        char *b_after = spelled(b->document);
-        check(!strcmp(b_before, b_after), "nothing was linked in B (%s): %s", ending ? "by the end" : "by an append",
-              b_after);
+        check(!os64_html_group_add(g, a, 1) && !os64_html_group_add(g, b, 2), "%s: two arenas in a group", name);
+        os64_html_parser_t *p = reopened(a, rows[row].stops);
+        check(reopen_append(p, rows[row].markup) == (rows[row].stops ? OS64_HTML_SCRIPT : OS64_HTML_OK),
+              "%s: an open element in A%s", name, rows[row].stops ? ", stopped at the script inside it" : "");
+        HNode *open = id_in(a, "x");
+        check(open && !os64_html_insert(b, b->body, open, NULL), "%s: a verb adopts it into B", name);
+        char *b_before = spelled(b->document), *a_before = spelled(a->document);
+        uint64_t work = a->work, version = os64_html_version(a);
+        size_t input = a->input_bytes;
+        int64_t answer = OS64_HTML_OK;
+        switch (row) {
+        case BY_APPEND: answer = reopen_append(p, "<i>x</i>"); break;
+        case BY_WRITE: answer = os64_html_parser_write(p, "<i>w</i>", 8); break;
+        case BY_RESUME: answer = os64_html_parser_resume(p); break;
+        case BY_END: answer = os64_html_parser_end(p); break;
+        case BY_FINISH: os64_html_parser_finish(p); answer = a->refusal; p = NULL; break;
+        }
+        check(answer == OS64_HTML_NOT_SUPPORTED && a->refusal == OS64_HTML_NOT_SUPPORTED,
+              "%s: refused (%lld, status %lld)", name, (long long)answer, (long long)a->refusal);
+        check(a->work == work && a->input_bytes == input,
+              "%s: nothing parsed and nothing taken (work %llu/%llu, input %zu/%zu)", name,
+              (unsigned long long)a->work, (unsigned long long)work, a->input_bytes, input);
+        if (p) {
+            check(os64_html_version(a) == version, "%s: the version did not move", name);
+            check(os64_html_parser_end(p) == OS64_HTML_NOT_SUPPORTED, "%s: a later call answers the refusal", name);
+            os64_html_parser_finish(p);
+        }
+        char *b_after = spelled(b->document), *a_after = spelled(a->document);
+        check(!strcmp(b_before, b_after), "%s: nothing was linked in B: %s", name, b_after);
+        check(!strcmp(a_before, a_after), "%s: what A held stays as it was: %s", name, a_after);
         free(b_before);
         free(b_after);
+        free(a_before);
+        free(a_after);
         os64_html_group_free(g);
     }
 }
