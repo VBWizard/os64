@@ -11273,17 +11273,39 @@ static int32_t device_px(double v)
     return v >= (double)INT32_MAX ? INT32_MAX : v <= (double)INT32_MIN ? INT32_MIN : (int32_t)v;
 }
 
-static void scroll_to(int32_t x, int32_t y)
+static bool root_scroll_set(int32_t x, int32_t y)
 {
+    flow_point_t was = scroll_now();
     g.sx = x;
     g.sy = y;
     clamp_scroll();
+    return g.sx != was.x || g.sy != was.y;
+}
+
+static void scroll_refresh(void)
+{
     sync_bars();
     mark_whole(WHOLE_SCROLL, false);
     forms_place_scrolled();
     pictures_schedule();
     // The page moved under a pointer that did not: what it rests on now.
     hover(g.pointer_x, g.pointer_y);
+}
+
+// A history traversal can already have restored the coordinates, and a
+// fragment can have moved a nested box without moving the root view.
+static void scroll_to(int32_t x, int32_t y)
+{
+    (void)root_scroll_set(x, y);
+    scroll_refresh();
+}
+
+// Keys and wheels that reach the root view have just its scroll to move.
+// At an edge, a held key can otherwise force a whole paint on each repeat.
+static void scroll_input(int32_t x, int32_t y)
+{
+    if (root_scroll_set(x, y))
+        scroll_refresh();
 }
 
 // Where the person is, as libway keeps it for the history: the scroll, in
@@ -35406,7 +35428,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         // never the document beneath it (the design state's B.5), unless
         // the element is the root, which is the document.
         if (!wheel_box(ev->mouse.x, ev->mouse.y, dx, dy) && !fs_layer())
-            scroll_to(g.sx + dx, g.sy + dy);
+            scroll_input(g.sx + dx, g.sy + dy);
         return true;
     }
     case OS64_GUI_EVENT_MOUSE_BUTTON_DOWN:
@@ -35475,15 +35497,15 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
             return key != KEY_NONE || g.seq != 0;
         }
         switch (key) {
-        case KEY_UP: scroll_to(g.sx, g.sy - line_step()); return true;
-        case KEY_DOWN: scroll_to(g.sx, g.sy + line_step()); return true;
-        case KEY_LEFT: scroll_to(g.sx - line_step(), g.sy); return true;
-        case KEY_RIGHT: scroll_to(g.sx + line_step(), g.sy); return true;
-        case KEY_PGUP: scroll_to(g.sx, g.sy - page); return true;
+        case KEY_UP: scroll_input(g.sx, g.sy - line_step()); return true;
+        case KEY_DOWN: scroll_input(g.sx, g.sy + line_step()); return true;
+        case KEY_LEFT: scroll_input(g.sx - line_step(), g.sy); return true;
+        case KEY_RIGHT: scroll_input(g.sx + line_step(), g.sy); return true;
+        case KEY_PGUP: scroll_input(g.sx, g.sy - page); return true;
         case KEY_PGDN:
-        case KEY_SPACE: scroll_to(g.sx, g.sy + page); return true;
-        case KEY_HOME: scroll_to(0, 0); return true;
-        case KEY_END: scroll_to(g.sx, page_height()); return true;
+        case KEY_SPACE: scroll_input(g.sx, g.sy + page); return true;
+        case KEY_HOME: scroll_input(0, 0); return true;
+        case KEY_END: scroll_input(g.sx, page_height()); return true;
         case KEY_POSITIONING: toggle_positioning(); return true;
         default: return g.seq != 0;
         }

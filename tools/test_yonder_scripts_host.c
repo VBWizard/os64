@@ -4448,6 +4448,46 @@ static void input_hid_arrows(void)
     probe_drop();
 }
 
+/* An uncanceled arrow reaches the view on each repeat. The listener keeps
+ * the count in JS so the page itself needs no paint during the hold. */
+static void input_scroll_edges(void)
+{
+    probe_page("<body style='margin:0'><div id=log style='height:605px'>-</div><script>"
+        "var rights=0;document.addEventListener('keydown',function(e){if(e.key==='ArrowRight')rights++});"
+        "document.addEventListener('keyup',function(e){if(e.key==='ArrowRight')"
+        "document.getElementById('log').textContent='released '+rights});</script>", true);
+    script_turn();
+    g.running = true;
+    g.root.bounds = g.view.bounds;
+    g.view.cls = &kViewClass;
+    os64_ui_set_focus(&g.ui, &g.view);
+    inputs_run();
+    uint32_t marks = s_damage_since.whole[WHOLE_SCROLL];
+    for (int i = 0; i < 16; i++)
+        hid_arrow_press(0x4f, 'C');
+    check(g.sx == 0 && g.sy == 0 && s_damage_since.whole[WHOLE_SCROLL] == marks,
+          "HID arrows: holding right on a page that fits across requests no scroll paints");
+    hid_arrow_release(0x4f);
+    check(probe_text_is("log","released 16") && g.seq == 0,
+          "HID arrows: the page sees the repeats and release at the scroll limit");
+    marks = s_damage_since.whole[WHOLE_SCROLL];
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_release(0x51);
+    check(g.sy == 5 && s_damage_since.whole[WHOLE_SCROLL] == marks + 1,
+          "HID arrows: the short step to the bottom repaints once, the repeat stays put");
+    os64_gui_event_t wheel = {.type=OS64_GUI_EVENT_MOUSE_WHEEL, .mouse={.x=10,.y=10,.dy=1}};
+    window_event(NULL, &wheel);
+    check(g.sy == 5 && s_damage_since.whole[WHOLE_SCROLL] == marks + 1,
+          "wheel: the bottom edge needs no further scroll paint");
+    wheel.mouse.dy = -1;
+    window_event(NULL, &wheel);
+    check(g.sy == 0 && s_damage_since.whole[WHOLE_SCROLL] == marks + 2,
+          "wheel: the first step away from the edge repaints");
+    g.running = false;
+    probe_drop();
+}
+
 static void input_forms(void) {
     probe_page("<form id=f action=/send><input id=field name=q><input id=tick type=checkbox name=t>"
         "<button id=send>send</button><button id=undo type=reset>undo</button></form><p id=log>-</p>"
@@ -4892,6 +4932,7 @@ static void input_cases(void) {
     input_forms();
     input_window_keys();
     input_hid_arrows();
+    input_scroll_edges();
     input_ui_events();
     focus_cases();
     input_script_buttons();
