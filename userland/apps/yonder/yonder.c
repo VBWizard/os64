@@ -6141,7 +6141,7 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
         modified = OS64_DOM_NO_DATE;
     // A document frame_open commits came from its address, which is its
     // fallback base: the born about:blank's inherited base goes with it.
-    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, NULL};
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, NULL, 0};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;

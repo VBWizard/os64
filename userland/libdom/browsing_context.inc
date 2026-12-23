@@ -461,13 +461,6 @@ int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
     return 0;
 }
 
-/* Every check a replacement or discard makes, changing nothing, so the door
- * can make a candidate's window identity after it and publish with nothing
- * left that could refuse. `unprepared` is the door's: its candidate's
- * identity is made after this check, so an unprepared candidate passes here
- * (the door itself refuses one with any identity, d_window_identity_fit).
- * The hidden replace takes a candidate prepared already (a context whose
- * outgoing Window has its identity needs one). */
 /* Invariant 1's binding half (IFRAME.md § Sandbox): a frame's document is
  * refused at least what the document holding the frame is refused now. */
 static bool sandbox_fits(const DBrowsingContext *parent, uint32_t word)
@@ -476,6 +469,13 @@ static bool sandbox_fits(const DBrowsingContext *parent, uint32_t word)
     return (held & ~word) == 0;
 }
 
+/* Every check a replacement or discard makes, changing nothing, so the door
+ * can make a candidate's window identity after it and publish with nothing
+ * left that could refuse. `unprepared` is the door's: its candidate's
+ * identity is made after this check, so an unprepared candidate passes here
+ * (the door itself refuses one with any identity, d_window_identity_fit).
+ * The hidden replace takes a candidate prepared already (a context whose
+ * outgoing Window has its identity needs one). */
 static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t expected,
     os64_dom_t *candidate, bool discard, bool unprepared, os64_js_outcome_t *outcome)
 {

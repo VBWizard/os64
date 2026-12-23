@@ -25,7 +25,13 @@ And the document's origin (url.c d_document_origin): each check that asks
 it put back on the address's origin, the refusal of storage and cookies to
 an opaque origin and its exception for a file's, the file mark libway sets
 and a re-tokening keeps, the HTMLDocument and XMLDocument prototypes, and
-object's and embed's members.
+object's and embed's members. And the sandbox word (IFRAME.md § Sandbox):
+a frame's word holding its parent's and a word refusing an origin refused
+a tuple one, at each door that makes a binding or gives a window a
+document; the doors it shuts (scripts by a verb and by the parser, import
+maps, handler attributes, timers, noscript's parse, dialogs, forms,
+document.domain), the navigation request's restrictions, and the one line
+per door per document.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -72,8 +78,11 @@ CONTROLS = 'userland/libdom/controls.c'
 SHEETS = 'userland/libdom/sheets.c'
 AUTHORITY = 'userland/libdom/navigation_authority.inc'
 OPEN = 'userland/libdom/window_open.inc'
+TIMER = 'userland/libdom/timer.c'
+EVENT = 'userland/libdom/event.c'
+IMPORTMAP = 'userland/libdom/importmap.c'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
-           '        !os64_dom_context_keeps(context, expected, arrival->origin)) {\n')
+           '        !os64_dom_context_keeps(context, expected, arrival->origin) ||\n')
 COMMIT = ('    if (!arrival || !keep_context_fit(context, keep->expected) || context->active != dom ||\n'
           '        os64_html_document_may_promote(dom->document, arrival) != OS64_HTML_OK ||\n'
           '        os64_dom_fetches_pending(dom) > keep->failure_count)\n')
@@ -338,6 +347,45 @@ mutants = [
      '    char *url = dom->url, *referrer = dom->referrer, *base_url = dom->base_url;\n',
      '    char *url = dom->url, *referrer = dom->referrer, *base_url = keep->base_url;\n'
      '    keep->base_url = dom->base_url;\n'),
+    # The sandbox word (IFRAME.md § Sandbox, as built in F3.3a): its two
+    # invariants at each door that makes a binding or gives a window a
+    # document, each door it shuts, and the one line per door per document.
+    ('sandbox-child-lacks-parent-bit', CONTEXTS,
+     '                      !sandbox_fits(parent, binding->options.sandbox)\n', '                      false\n'),
+    ('sandbox-replace-lacks-parent-bit', CONTEXTS,
+     '        (!discard && !sandbox_fits(context->parent, candidate->options.sandbox)))\n', '        false)\n'),
+    ('sandbox-fits-ignores-parent', CONTEXTS, '    return (held & ~word) == 0;\n', '    (void)held; (void)word;\n    return true;\n'),
+    ('sandbox-keep-lacks-parent-bit', KEEP, '        !sandbox_fits(context->parent, arrival->sandbox) ||\n', ''),
+    ('sandbox-keep-tuple-origin', KEEP,
+     '        ((arrival->sandbox & WAY_SANDBOX_ORIGIN) && !arrival->origin->opaque)) {\n', '        false) {\n'),
+    ('sandbox-keep-word-not-taken', KEEP, '    dom->options.sandbox = keep->sandbox;\n', ''),
+    ('sandbox-keep-doors-stay-told', KEEP, '    dom->sandbox_told = 0;\n', ''),
+    ('sandbox-tuple-origin-allowed', CORE, '    if ((sandbox & WAY_SANDBOX_ORIGIN) && !origin->opaque) return false;\n', ''),
+    ('sandbox-child-without-origin', CORE, '        (!origin && (sandbox & WAY_SANDBOX_ORIGIN))) {\n', '        false) {\n'),
+    ('sandbox-own-binding-origin', CORE,
+     '    if ((selected.sandbox & WAY_SANDBOX_ORIGIN) && (!origin || !origin->opaque)) {\n', '    if (false) {\n'),
+    ('sandbox-told-every-time', CORE, '    if (dom->sandbox_told & flag) return;\n', ''),
+    ('sandbox-verb-script-offered', WINDOW,
+     '        if (d_in_window_tree(owner, script) && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {\n',
+     '        if (false) {\n'),
+    ('sandbox-parser-script-runs', WINDOW,
+     '    if (marked != 1 || !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return marked;\n', '    return marked;\n'),
+    ('sandbox-import-map-parsed', IMPORTMAP,
+     '    if (text[length] != \'\\0\' || walk->entry == NULL || d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))\n',
+     '    if (text[length] != \'\\0\' || walk->entry == NULL)\n'),
+    ('sandbox-handler-compiled', EVENT,
+     '    if (slot->handler == D_SLOT_UNCOMPILED && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return JS_NULL;\n', ''),
+    ('sandbox-timer-queued', TIMER, '    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {\n', '    if (false) {\n'),
+    ('sandbox-old-timer-runs', TIMER,
+     '    if (dom != NULL && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))\n        for (',
+     '    if (false)\n        for ('),
+    ('sandbox-noscript-scripting', IMPLEMENTATION,
+     '    return dom->options.scripting && !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS) && d_window_document(dom, node);',
+     '    return dom->options.scripting && d_window_document(dom, node);'),
+    ('sandbox-dialog-shown', CORE, '    if (d_sandboxed(dom, WAY_SANDBOX_MODALS))\n', '    if (false)\n'),
+    ('sandbox-form-submits', WINDOW, '    if (d_sandboxed(document, WAY_SANDBOX_FORMS)) {\n', '    if (false) {\n'),
+    ('sandbox-domain-set', DOCUMENT, '    if (window && d_sandboxed(dom, WAY_SANDBOX_DOMAIN)) {\n', '    if (false) {\n'),
+    ('sandbox-restrictions-from-snapshot', AUTHORITY, '    request.snapshot.restrictions = source->options.sandbox;\n', ''),
 ]
 
 caught, missed, unbuilt = [], [], []

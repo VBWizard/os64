@@ -2941,8 +2941,9 @@ const os64_html_node_t *d_node_document(os64_dom_t *dom, const os64_html_node_t 
  * handler, and as a document reads no cookies. */
 bool d_window_document(os64_dom_t *dom, const os64_html_node_t *node);
 /* Whether scripting is enabled for a node (HTML § 8.1.3.2): the page's
- * scripting, for a node of the window's document. What a fragment parse and
- * a serialization read `noscript` by. */
+ * scripting, for a node of the window's document whose sandbox does not
+ * refuse it scripts. What a fragment parse and a serialization read
+ * `noscript` by. */
 bool d_scripting(os64_dom_t *dom, const os64_html_node_t *node);
 /* Initialize a new detached node's native Document before exposure. */
 int64_t d_made_in(os64_dom_t *dom, const os64_html_node_t *node, const os64_html_node_t *document);

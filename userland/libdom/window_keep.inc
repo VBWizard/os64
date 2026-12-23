@@ -33,6 +33,7 @@ struct os64_dom_keep {
     /* The arrival's until the commit, the old document's after it. */
     char *url, *referrer, *base_url;
     int64_t last_modified;
+    uint32_t sandbox;
     DValue *selection, *holder, *entry;
     /* The census's room (d_census_room); taken by the settle's mark. */
     struct DCensus *census;
@@ -115,7 +116,9 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     os64_dom_cluster_t *cluster = context ? context->cluster : NULL;
     if (d_browsing_quiescent(cluster, outcome) != OS64_JS_OK) return NULL;
     if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||
-        !os64_dom_context_keeps(context, expected, arrival->origin)) {
+        !os64_dom_context_keeps(context, expected, arrival->origin) ||
+        !sandbox_fits(context->parent, arrival->sandbox) ||
+        ((arrival->sandbox & WAY_SANDBOX_ORIGIN) && !arrival->origin->opaque)) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return NULL;
     }
@@ -142,7 +145,7 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
         return NULL;
     }
     *keep = (os64_dom_keep_t){.context = context, .binding = binding, .expected = expected,
-                              .last_modified = arrival->last_modified};
+                              .last_modified = arrival->last_modified, .sandbox = arrival->sandbox};
     size_t requests = os64_dom_fetches_pending(binding);
     bool made = (keep->url = keep_copy(binding, arrival->url)) != NULL &&
         (!arrival->referrer || !arrival->referrer[0] || (keep->referrer = keep_copy(binding, arrival->referrer))) &&
@@ -178,6 +181,13 @@ static void keep_swap(os64_dom_keep_t *keep)
     keep->referrer = referrer;
     keep->base_url = base_url;
     dom->options.last_modified = keep->last_modified;
+    /* The arrival's sandbox, and none of its doors heard from yet: a page
+     * timer the old document set meets the new word at the next fire
+     * (timer.c), which drops it unrun if the word refuses scripts. */
+    uint32_t sandbox = dom->options.sandbox;
+    dom->options.sandbox = keep->sandbox;
+    keep->sandbox = sandbox;
+    dom->sandbox_told = 0;
     dom->readiness = OS64_DOM_LOADING;
     /* A navigation the old document asked for is void: one is under way. */
     d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);

@@ -813,7 +813,11 @@ static JSValue dialog(JSContext *ctx, JSValueConst self, int argc,
         }
         d_string_free(dom, &initial);
     }
-    if (magic == 0 && dom->options.alert != NULL) {
+    /* HTML's simple dialogs return at once, showing nothing, in a document
+     * whose sandbox refuses it modals: confirm answers false, prompt null. */
+    if (d_sandboxed(dom, WAY_SANDBOX_MODALS))
+        d_sandbox_refused(dom, WAY_SANDBOX_MODALS, "a modal dialog (the sandbox has no allow-modals)");
+    else if (magic == 0 && dom->options.alert != NULL) {
         if (!d_provider_begin(dom, ctx)) { d_string_free(dom, &message); return JS_EXCEPTION; }
         dom->options.alert(dom->options.alert_opaque, message.data != NULL ? message.data : "", message.length);
         d_provider_leave(dom);
@@ -1033,9 +1037,9 @@ static os64_dom_options_t worker_options(const os64_dom_options_t *page)
     selected.base_url = NULL;
     selected.last_modified = 0;
     selected.focus = NULL;
-    /* A worker's own sandbox is no part of this slice: HTML gives a
-     * dedicated worker its owner's origin (opaque for a sandboxed one,
-     * which the worker's settings carry) and Chrome runs its script. */
+    /* A worker has no sandbox word of its own: what a sandboxed owner may
+     * start is decided when it makes one, by the owner's origin (worker.c
+     * script_allowed), and the worker takes that origin. */
     selected.sandbox = 0;
     selected.sandbox_refused = NULL;
     return selected;

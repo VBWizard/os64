@@ -1097,7 +1097,7 @@ static int slot_compile(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListene
  * reference, JS_NULL when there is none, JS_EXCEPTION when compiling threw.
  * An attribute on an element of a document with no window is not compiled
  * (scripting is disabled for it) and reads as none, until the element is
- * the window's. */
+ * the window's; so is one in a document whose sandbox refuses it scripts. */
 static JSValue slot_value(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListener *slot)
 {
     /* Refresh can replace a callback from another realm with native text.
@@ -1110,6 +1110,10 @@ static JSValue slot_value(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
     if (slot->handler == D_SLOT_UNCOMPILED && entry != dom->window && entry->node != NULL &&
         !d_window_document(dom, entry->node))
         return JS_NULL;
+    /* A sandbox without allow-scripts disables scripting for the document:
+     * its handler attributes read as none and are never compiled. A
+     * function stored as a handler is someone's code and still runs. */
+    if (slot->handler == D_SLOT_UNCOMPILED && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return JS_NULL;
     if (slot->handler == D_SLOT_UNCOMPILED && slot_compile(dom, ctx, entry, slot) < 0)
         return JS_EXCEPTION;
     return slot->handler == D_SLOT_FUNCTION ? JS_DupValue(ctx, slot->callback) : JS_NULL;
