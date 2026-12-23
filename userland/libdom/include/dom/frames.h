@@ -424,10 +424,10 @@ bool os64_dom_context_navigation_dispatch(os64_dom_context_t *,
 /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door it
  * came through. An accepted ask lets go of what waited at the context's
  * other doors: a root's own ask in its binding's queue
- * (os64_dom_take_navigation), or an iframe's `src` mark
- * (os64_html_iframe_src_marked). A root's own ask, and a link or form of
- * its own, let go of the context's request. A host that follows a `src`
- * mark asks this call to let go of the frame's request: a mark still set
+ * (os64_dom_take_navigation), or an iframe's navigate mark
+ * (os64_html_iframe_navigate_marked: a `srcdoc` or `src` set). A root's own
+ * ask, and a link or form of its own, let go of the context's request. A
+ * host that follows a navigate mark asks this call to let go of the frame's request: a mark still set
  * was made after it, or the request's ask would have cleared it. NULL
  * does nothing. */
 void os64_dom_context_navigation_cancel(os64_dom_context_t *);
