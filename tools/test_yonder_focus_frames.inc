@@ -367,8 +367,8 @@ static void ff_flagged_new_frame(bool modern, const char *how, const char *gone)
 /* A frame's focus step asks for the window's frame (focus_frame_due): the
  * frame's field its script focused is let go when its timer disables it,
  * in every frame of the display and (`asked`) with frames opened only when
- * the window asked for one. The Modern Web's DOM alone: with the classic
- * one the frame keeps its disabled field focused. */
+ * the window asked for one. The timer sets the attribute, which both DOMs
+ * have: the classic DOM does not reflect a control's `disabled`. */
 static void ff_step_asked(bool modern, bool asked)
 {
     char name[200], what[200], child[600];
@@ -377,7 +377,7 @@ static void ff_step_asked(bool modern, bool asked)
     snprintf(child, sizeof(child),
              "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style><input id=f><script>"
              "document.getElementById('f').focus();"
-             "setTimeout(function(){document.getElementById('f').disabled=true;},1200);</script>");
+             "setTimeout(function(){document.getElementById('f').setAttribute('disabled','');},1200);</script>");
     Page *a = fi_page("", "https://fixture.test/ff-step", child, modern);
     g.running = true;
     g.view.cls = &kViewClass;
@@ -431,9 +431,9 @@ static void focus_frames_cases(void)
     focus_frames_round(false);
     focus_frames_autofocus_round(true);
     focus_frames_autofocus_round(false);
-    ff_step_asked(true, true);
-    ff_step_asked(true, false);
     for (int modern = 1; modern >= 0; modern--) {
+        ff_step_asked(modern, true);
+        ff_step_asked(modern, false);
         ff_flagged_new_frame(modern, "blurred", "document.getElementById('pa').blur();");
         ff_flagged_new_frame(modern, "removed", "document.getElementById('pa').remove();");
     }
