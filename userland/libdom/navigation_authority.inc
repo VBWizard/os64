@@ -155,12 +155,12 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
      * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
      * at its ask and the start aborts the one under way, so an ask replaces
      * the one before it at once: a root's own ask, waiting in its binding's
-     * queue, goes, and a frame's `src` set and not yet followed is
-     * unmarked. What replaced them is not given back if this request is
+     * queue, goes, and a frame's `srcdoc` or `src` set and not yet followed
+     * is unmarked. What replaced them is not given back if this request is
      * later refused or goes stale, as HTML does not restart an aborted
      * navigation. */
     if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
-    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);
+    else if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);
     return JS_UNDEFINED;
 }
 

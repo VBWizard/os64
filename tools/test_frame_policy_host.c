@@ -383,7 +383,18 @@ static const row_t kRows[] = {
     {"N2 the scheme in any case", ADDRESS, .chain = {A}, .url = "ABOUT:blank", .want = WAY_FRAME_BLANK},
     {"N2 a longer path is not blank", ADDRESS, .chain = {A}, .url = "about:blanket", .want = WAY_FRAME_UNSUPPORTED},
     {"N2 the path's case counts", ADDRESS, .chain = {A}, .url = "about:BLANK", .want = WAY_FRAME_UNSUPPORTED},
-    {"N2 about:srcdoc by address", ADDRESS, .chain = {A}, .url = "about:srcdoc", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 about:srcdoc by address", ADDRESS, .chain = {A}, .url = "about:srcdoc", .want = WAY_FRAME_SRCDOC},
+    {"N2 about:srcdoc with a query", ADDRESS, .chain = {A}, .url = "about:srcdoc?q", .want = WAY_FRAME_SRCDOC},
+    {"N2 about:srcdoc with a fragment", ADDRESS, .chain = {A}, .url = "about:srcdoc#z", .want = WAY_FRAME_SRCDOC},
+    {"N2 about:srcdoc, the scheme in any case", ADDRESS, .chain = {A}, .url = "About:srcdoc",
+     .want = WAY_FRAME_SRCDOC},
+    {"N2 a longer path is not srcdoc", ADDRESS, .chain = {A}, .url = "about:srcdocx", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 a shorter path is not srcdoc", ADDRESS, .chain = {A}, .url = "about:srcdo", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 the srcdoc path's case counts", ADDRESS, .chain = {A}, .url = "about:SRCDOC", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 about:srcdoc in a srcdoc document does not recurse", ADDRESS, .chain = {"about:srcdoc", A},
+     .url = "about:srcdoc", .want = WAY_FRAME_SRCDOC, .origins = {A}},
+    {"N2 about:srcdoc in a srcdoc document, its fragment", ADDRESS, .chain = {"about:srcdoc#x", A},
+     .url = "about:srcdoc#x", .want = WAY_FRAME_SRCDOC, .origins = {A}},
     {"N2 about:blank in about:blank does not recurse", ADDRESS, .chain = {"about:blank", A}, .url = "about:blank",
      .want = WAY_FRAME_BLANK, .origins = {A}},
     {"N3 the page itself (src=\"#\")", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/p#",
@@ -515,6 +526,7 @@ static void names(void)
         seen[count++] = name;
     }
     expect("names: too-many", strcmp(way_frame_verdict_name(WAY_FRAME_TOO_MANY), "too-many") == 0, NULL);
+    expect("names: about-srcdoc", strcmp(way_frame_verdict_name(WAY_FRAME_SRCDOC), "about-srcdoc") == 0, NULL);
     expect("names: unknown", strcmp(way_frame_verdict_name((way_frame_verdict_t)99), "unknown") == 0, NULL);
 }
 

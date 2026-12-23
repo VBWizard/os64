@@ -206,18 +206,19 @@ struct yonder_scripts {
     // made with it. And the options' referrer, the host's own copy.
     os64_dom_readiness_t readiness;
     char *referrer;
-    // A member whose document inherits its creator's base (about:blank):
+    // A member whose document inherits its creator's base (about:blank or
+    // about:srcdoc):
     // that fallback base, a copy (yonder_frame_document_t.base), which its
     // scripts' addresses and its binding resolve against (fallback_base);
     // NULL for any other host, whose fallback base is its own address, and
     // for an inheriting member whose creator's base could not be read or
     // kept, which then resolves only absolute references.
     char *base;
-    // A member whose document inherits its origin (about:blank): the
-    // address of the document it inherits from, its holder's or the root's,
-    // a copy, which
-    // its document.cookie is of (requester_address); NULL for any other
-    // host, whose cookies are its own address's.
+    // A member whose document inherits its origin (about:blank or
+    // about:srcdoc): the address of the document it inherits from, its
+    // holder's or the root's, a copy, which its document.cookie is of
+    // (requester_address); NULL for any other host, whose cookies are its
+    // own address's.
     char *requester;
     // The document's module map when the Modern Web surface is on, its
     // realm's loader (modules.h): a root's made with its runtime, a
@@ -2101,9 +2102,9 @@ static const char *requester_address(const yonder_scripts_t *s)
 
 // Member `m` of root `s`'s page asks as its frame's origin `bound`
 // (frame_origin's): its requests are made from it, and a document that
-// `inherits` its origin (about:blank) has its cookies of the address of
-// the document it inherits from, `holder`'s or the root's. False on no
-// memory for that address.
+// `inherits` its origin (about:blank or about:srcdoc) has its cookies of
+// the address of the document it inherits from, `holder`'s or the root's.
+// False on no memory for that address.
 static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const yonder_frame_t *holder,
                            bool inherits, const way_origin_t *bound)
 {
@@ -2443,13 +2444,14 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
 // map is that document's, and the next document's is made at once, as
 // member_bound makes one, while the engine is idle (the keep's commit asks
 // it to be). The document's own facts are `url`'s and `document`'s, its
-// cookies of its own address (an inheriting about:blank's were its
-// holder's) and its navigation timing, the document's (whose origin the
-// window took at the commit when it was not the window's own: frames.h,
-// the keep's arrival), else begun again on the origin the window keeps.
-// A module map that cannot be made leaves the
-// document's modules failing, as one member_bound could not make does.
-static void member_renew(yonder_scripts_t *m, const char *url, const yonder_frame_document_t *document)
+// cookies of its own address, or, for a document that `inherits` (a srcdoc
+// document), still of the address the born about:blank's were of, its
+// holder's (Scripts.requester), and its navigation timing, the document's
+// (whose origin the window took at the commit when it was not the window's
+// own: frames.h, the keep's arrival), else begun again on the origin the
+// window keeps. A module map that cannot be made leaves the document's
+// modules failing, as one member_bound could not make does.
+static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, const yonder_frame_document_t *document)
 {
     m->blocking = -1;
     m->inside_top = -1;
@@ -2477,8 +2479,10 @@ static void member_renew(yonder_scripts_t *m, const char *url, const yonder_fram
     m->note[0] = '\0';
     os64_free(m->entry_state);
     m->entry_state = NULL;
-    os64_free(m->requester);
-    m->requester = NULL;
+    if (!inherits) {
+        os64_free(m->requester);
+        m->requester = NULL;
+    }
     char *referrer = keep(document != NULL ? document->referrer : NULL);
     os64_free(m->referrer);
     m->referrer = referrer;
@@ -2500,18 +2504,30 @@ static void member_renew(yonder_scripts_t *m, const char *url, const yonder_fram
     m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
 }
 
+// The origin an arrival in frame `f`'s kept window is of: `origin`, or
+// with none, for a document that inherits (a srcdoc document), the one its
+// born about:blank was bound with, which is its holder's as frame_origin
+// gives it, a cluster's token when that is opaque (a file: page's), so the
+// two compare equal however opaque origins are tokened.
+static const way_origin_t *keep_origin(const yonder_frame_t *f, const way_origin_t *origin)
+{
+    return origin != NULL ? origin : &f->origin;
+}
+
 bool yonder_frame_keeps(const yonder_frame_t *f, const way_origin_t *origin)
 {
     return f != NULL && f->state == FRAME_LIVE && f->root != NULL && !f->root->dead && f->own != NULL &&
-           !f->own->dead && origin != NULL && os64_dom_context_keeps(f->context, f->generation, origin);
+           !f->own->dead && os64_dom_context_keeps(f->context, f->generation, keep_origin(f, origin));
 }
 
 os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *f, const os64_dom_keep_arrival_t *arrival)
 {
-    if (!yonder_frame_keeps(f, arrival != NULL ? arrival->origin : NULL))
+    if (arrival == NULL || !yonder_frame_keeps(f, arrival->origin))
         return NULL;
+    os64_dom_keep_arrival_t own = *arrival;
+    own.origin = keep_origin(f, arrival->origin);
     os64_js_outcome_t out;
-    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(f->context, f->generation, f->binding, arrival, &out);
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(f->context, f->generation, f->binding, &own, &out);
     if (keep == NULL && out.status == OS64_JS_FAILED_RUNTIME)
         f->root->frames_failed = true;
     return keep;
@@ -2531,10 +2547,10 @@ bool yonder_frame_keep(yonder_frame_t *f, os64_dom_keep_t *keep, os64_html_parse
     return true;
 }
 
-void yonder_frame_renew(yonder_frame_t *f, const char *url, const yonder_frame_document_t *document)
+void yonder_frame_renew(yonder_frame_t *f, const char *url, bool inherits, const yonder_frame_document_t *document)
 {
     if (f != NULL && f->own != NULL)
-        member_renew(f->own, url, document);
+        member_renew(f->own, url, inherits, document);
 }
 
 bool yonder_frame_removed(const yonder_frame_t *f)
