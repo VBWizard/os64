@@ -2101,6 +2101,10 @@ static void copy_prop(garb_prop_t p, flow_style_t *d, const flow_style_t *s)
         d->backgrounds.clip = s->backgrounds.clip;
         d->backgrounds.nclip = s->backgrounds.nclip;
         break;
+    case GARB_BACKGROUND_ATTACHMENT:
+        d->backgrounds.attachment = s->backgrounds.attachment;
+        d->backgrounds.nattachment = s->backgrounds.nattachment;
+        break;
     case GARB_MARGIN_TOP: case GARB_MARGIN_RIGHT: case GARB_MARGIN_BOTTOM: case GARB_MARGIN_LEFT:
         i = p - GARB_MARGIN_TOP;
         d->margin[i] = s->margin[i];
@@ -2493,14 +2497,12 @@ static bool same_value(garb_prop_t p, const flow_style_t *a, const flow_style_t 
     }
 }
 
-// Whether an animation may set `p`: `display` builds and unbuilds boxes
-// (PILE3.md § Animations, Booked), and the animations' and transitions'
-// own longhands and `will-change` are not animatable (Animations 1 § 3,
-// Transitions 1 § 2, Will Change 1).
+// Whether an animation may set `p`: a longhand libgarb calls animatable
+// (garb_prop_animatable), but not `display`, which builds and unbuilds
+// boxes (PILE3.md § Animations, Booked).
 static bool animatable(garb_prop_t p)
 {
-    return p != GARB_DISPLAY && p != GARB_WILL_CHANGE &&
-           !(p >= GARB_ANIMATION_NAME && p <= GARB_TRANSITION_BEHAVIOR);
+    return p != GARB_DISPLAY && garb_prop_animatable(p);
 }
 
 // Property `p` at `t` between keyframe styles `a` and `b`, into `d`. False

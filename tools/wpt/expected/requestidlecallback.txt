@@ -46,10 +46,14 @@ callback-idle-periods.html	Check that if an idle callback calls requestIdleCallb
 callback-invoked.html	requestIdleCallback callback is invoked at least once before the timeout
 callback-multiple-calls.html	requestIdleCallback callbacks should be invoked in order (called iteratively)
 callback-multiple-calls.html	requestIdleCallback callbacks should be invoked in order (called recursively)
+callback-timeout-when-busy.html	requestIdleCallback not scheduled when event loop is busy.
+callback-timeout-when-busy.html	requestIdleCallback scheduled with timeout when event loop is busy.
 callback-xhr-sync.html	re-schedule idle callbacks after sync xhr
 cancel-invoked.html	A cancelled callback is never invoked
 cancel-invoked.html	Cancelling the currently executing idle callback should be allowed
 cancel-invoked.html	cancelIdleCallback does nothing if there is no callback with the given handle
 deadline-after-expired-timer.html	The deadline after an expired timer must not be negative
+deadline-max-rAF-dynamic.html	Check that the deadline is changed if there is a new requestAnimationFrame from within requestIdleCallback.
+deadline-max-rAF.html	Check that the deadline is less than 16ms when there is a pending animation frame.
 deadline-max-timeout-dynamic.html	Check that the deadline is changed if there is a new timeout from within requestIdleCallback.
 deadline-max.html	Check that the deadline is less than 50ms.

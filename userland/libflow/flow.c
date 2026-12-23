@@ -4879,29 +4879,66 @@ static int64_t reveal_axis(int64_t at, int64_t view, int64_t b0, int64_t b1, boo
     return b1 > at + view ? b1 - view : at;
 }
 
-// Each container is asked to show the TARGET, never the container inside
-// it (CSSOM View's walk): the target's rect taken into the container's
-// content coordinates as it stands now, after the containers inside have
-// moved — its own frame offset less the one the container's content is
-// drawn moved by, at the page unscrolled — then measured from the padding
-// edge.
-void flow_scroll_reveal(flow_tree_t *tree, const flow_box_t *box)
+// NEAREST's four cases (flow.h): an edge before the view and none after
+// it goes to the start when the span fits and the end when it does not;
+// an edge after it and none before, the other way about.
+int64_t flow_reveal_axis(int64_t at, int64_t view, int64_t b0, int64_t b1, flow_reveal_align_t how)
 {
-    if (box == NULL)
-        return;
+    int64_t w = b1 - b0;
+    switch (how) {
+    case FLOW_REVEAL_START: return b0;
+    case FLOW_REVEAL_END: return b1 - view;
+    case FLOW_REVEAL_CENTER: return b0 + (w - view) / 2;
+    default: break;
+    }
+    bool before = b0 < at, after = b1 > at + view;
+    if (before == after)
+        return at;
+    return before == (w <= view) ? b0 : b1 - view;
+}
+
+// Each container is asked to show the TARGET, never the container inside
+// it (CSSOM View's walk): the target's rect (`within` it) taken into the
+// container's content coordinates as it stands now, after the containers
+// inside have moved — its own frame offset less the one the container's
+// content is drawn moved by, at the page unscrolled — then measured from
+// the padding edge. `aligned` false is a fragment's rule (reveal_axis),
+// true scrollIntoView's (flow_reveal_axis); `nearest` stops after the
+// first container. The bounds aligned are the box's untransformed ones, so
+// a scaled or rotated target can be left partly outside (DEBTS.md).
+static void reveal_walk(flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t within, bool aligned,
+                        flow_reveal_align_t block, flow_reveal_align_t inline_axis, bool nearest)
+{
     flow_point_t still = {0, 0};
     for (int32_t i = flow_box_scroller(box); scroller_at(tree, i) != NULL;
-         i = flow_box_scroller(tree->scrollers[i]->box)) {
+         i = nearest ? -1 : flow_box_scroller(tree->scrollers[i]->box)) {
         flow_frame_t *f = tree->scrollers[i];
         Frames m = {.n = 0}, mc = {.n = 0};
         flow_point_t ot = frame_of(&m, box->frame, box->fixed, still);
         flow_point_t oc = frame_of(&mc, f, box->fixed, still);
-        int64_t x0 = (int64_t)box->rect.x + ot.x - oc.x - f->pad.x;
-        int64_t y0 = (int64_t)box->rect.y + ot.y - oc.y - f->pad.y;
-        int64_t x = reveal_axis(f->at.x, f->pad.w, x0, x0 + box->rect.w, false);
-        int64_t y = reveal_axis(f->at.y, f->pad.h, y0, y0 + box->rect.h, true);
+        int64_t x0 = (int64_t)box->rect.x + within.x + ot.x - oc.x - f->pad.x;
+        int64_t y0 = (int64_t)box->rect.y + within.y + ot.y - oc.y - f->pad.y;
+        int64_t x = aligned ? flow_reveal_axis(f->at.x, f->pad.w, x0, x0 + within.w, inline_axis)
+                            : reveal_axis(f->at.x, f->pad.w, x0, x0 + within.w, false);
+        int64_t y = aligned ? flow_reveal_axis(f->at.y, f->pad.h, y0, y0 + within.h, block)
+                            : reveal_axis(f->at.y, f->pad.h, y0, y0 + within.h, true);
         flow_scroll_set(tree, i, (flow_point_t){edge32(x), edge32(y)});
     }
+}
+
+void flow_scroll_reveal(flow_tree_t *tree, const flow_box_t *box)
+{
+    if (box != NULL)
+        reveal_walk(tree, box, (os64_gui_rect_t){0, 0, box->rect.w, box->rect.h}, false, FLOW_REVEAL_START,
+                    FLOW_REVEAL_NEAREST, false);
+}
+
+void flow_scroll_reveal_aligned(flow_tree_t *tree, const flow_box_t *box, const os64_gui_rect_t *within,
+                                flow_reveal_align_t block, flow_reveal_align_t inline_axis, bool nearest)
+{
+    if (box != NULL)
+        reveal_walk(tree, box, within != NULL ? *within : (os64_gui_rect_t){0, 0, box->rect.w, box->rect.h},
+                    true, block, inline_axis, nearest);
 }
 
 int32_t flow_nimages(const flow_tree_t *tree)

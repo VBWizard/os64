@@ -124,6 +124,12 @@ static bool matches(const DQuery *query, const os64_html_node_t *node)
     }
     if (query->kind == D_QUERY_LABELS) return d_label_control(node) == query->owner;
     if (query->kind == D_QUERY_SHEETS) return os64_page_names_sheet(node);
+    if (query->kind == D_QUERY_TAG_NS) {
+        const char *ns = os64_html_namespace_uri(node);
+        bool in = query->named == NULL ? ns == NULL :
+                  os64_strcmp(query->named, "*") == 0 || (ns != NULL && os64_strcmp(ns, query->named) == 0);
+        return in && node->name != NULL && (os64_strcmp(query->name, "*") == 0 || os64_strcmp(node->name, query->name) == 0);
+    }
     if (query->kind != D_QUERY_GENERIC && !d_classic_match(query->owner != NULL ? query->owner : query->root, node, query->kind)) return false;
     if (query->named != NULL && !d_named_match(node, query->named)) return false;
     if (query->name == NULL || os64_strcmp(query->name, "*") == 0) return true;
@@ -874,6 +880,24 @@ JSValue d_special_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_no
     if (JS_IsException(result)) { d_free(dom, copy); return result; }
     DQuery *query = JS_GetOpaque(result, dom->collection_class);
     query->kind = kind;
+    query->named = copy;
+    return result;
+}
+
+JSValue d_collection_ns(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, const char *ns,
+                        const char *local)
+{
+    char *copy = NULL;
+    if (ns != NULL) {
+        size_t len = os64_strlen(ns) + 1;
+        copy = d_alloc_kind(dom, len, OS64_DOM_MEM_COLLECTION);
+        if (copy == NULL) return d_error(ctx, "QuotaExceededError", "DOM named collection quota exceeded");
+        os64_memcpy(copy, ns, len);
+    }
+    JSValue result = d_collection(dom, ctx, root, true, true, local, NULL);
+    if (JS_IsException(result)) { d_free(dom, copy); return result; }
+    DQuery *query = JS_GetOpaque(result, dom->collection_class);
+    query->kind = D_QUERY_TAG_NS;
     query->named = copy;
     return result;
 }

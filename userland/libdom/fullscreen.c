@@ -585,14 +585,13 @@ int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (size_t i = 0; i < sizeof(kDocumentReads) / sizeof(kDocumentReads[0]); i++)
         if (d_accessor(dom, ctx, document, kDocumentReads[i].name, fs_member, kDocumentReads[i].magic, false) < 0)
             return -1;
-    /* onfullscreenchange and onfullscreenerror: on Element (an HTML
-     * element's content attribute too) and on Document, as the standard
-     * puts them. */
-    JSValueConst holders[] = {element, document};
-    for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-        if (d_event_handler(dom, ctx, holders[i], D_EVENT_FULLSCREENCHANGE) < 0 ||
-            d_event_handler(dom, ctx, holders[i], D_EVENT_FULLSCREENERROR) < 0)
-            return -1;
+    /* onfullscreenchange and onfullscreenerror: on Element (the content
+     * attribute an HTML, SVG or MathML element's alone, event.c's
+     * handler_element) and on Document, as the standard puts them;
+     * Document's are event.c's, in Chrome's place among its handlers. */
+    if (d_event_handler(dom, ctx, element, D_EVENT_FULLSCREENCHANGE) < 0 ||
+        d_event_handler(dom, ctx, element, D_EVENT_FULLSCREENERROR) < 0)
+        return -1;
     d_mutation_register(dom, &f->mutations, removed);
     return 0;
 }

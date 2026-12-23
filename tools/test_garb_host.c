@@ -2118,6 +2118,9 @@ static int modern_marks(void)
         {"background: url(a.png) content-box padding-box", GARB_DECL_INVALID},
         {"background: content-box", 6}, {"background: 0 0 / 10px", GARB_DECL_INVALID},
         {"background: 0 0 red", 6},
+        // The engine without `background-attachment` took the word in
+        // `background` and dropped it.
+        {"background: red fixed", 6}, {"background: url(a.png) local, red", 6},
     };
     for (size_t k = 0; k < sizeof(kParts) / sizeof(kParts[0]); k++) {
         int32_t got = modern_reads(kParts[k].decl, off, p, GARB_SETS_MAX);
@@ -2271,6 +2274,7 @@ static int media_depth(void)
 #include "test_garb_shadow.inc"
 #include "test_garb_oracle.inc"
 #include "test_garb_writers.inc"
+#include "test_garb_val_write.inc"
 
 // CSS.supports's doors (garb_supports, garb_supports_property): the same
 // judgment as a sheet's @supports, in both of CSSOM's forms, the second
@@ -2303,6 +2307,12 @@ static int supports_doors(void)
         // hold.
         {"--x", "foo(url(a b))", 0}, {"--x", "foo(])", 0}, {"--x", "foo(a;b)", 1}, {"--x", "[a;b]", 1},
         {"--x", "a ! b", 0}, {"--x", "a !ie", 0}, {"--x", "foo(a ! b)", 1}, {"--x", "{a ! b}", 1},
+        // An attachment drawn as `scroll` is read and not supported, in
+        // the shorthand too.
+        {"background-attachment", "scroll", 1}, {"background-attachment", "fixed", 0},
+        {"background-attachment", "local", 0}, {"background-attachment", "scroll, fixed", 0},
+        {"background", "red scroll", 1}, {"background", "red fixed", 0},
+        {"background", "url(a.png) local", 0},
     };
     garb_reading_t how = {0};
     int failed = 0;
@@ -2332,6 +2342,21 @@ static int supports_doors(void)
         garb_supports_property(marked, strlen(marked), "inherit", 7, off) != 0) {
         printf("libgarb supports: the Modern Web mark not honoured (%s)\n", marked != NULL ? marked : "no marked property");
         failed = 1;
+    }
+    // With modern_off `background-attachment` is unknown, and `background`
+    // takes the word and drops it, so nothing in it is approximated.
+    static const struct { const char *property, *value; int32_t want; } kOff[] = {
+        {"background-attachment", "scroll", 0}, {"background-attachment", "fixed", 0},
+        {"background", "red fixed", 1}, {"background", "red local", 1}, {"background", "url(a.png) scroll", 1},
+    };
+    for (size_t i = 0; i < sizeof(kOff) / sizeof(kOff[0]); i++) {
+        int32_t got = garb_supports_property(kOff[i].property, strlen(kOff[i].property), kOff[i].value,
+                                             strlen(kOff[i].value), off);
+        if (got != kOff[i].want) {
+            printf("libgarb supports: (%s, %s) with modern_off answered %d, not %d\n", kOff[i].property,
+                   kOff[i].value, got, kOff[i].want);
+            failed = 1;
+        }
     }
     printf("libgarb supports: %s\n", failed ? "FAILED" : "both forms answer as @supports does");
     return failed;
@@ -2376,6 +2401,8 @@ int main(int argc, char **argv)
         return sweep(argv[2]);
     if (argc == 2 && strcmp(argv[1], "--writers") == 0)
         return writers();
+    if (argc == 2 && strcmp(argv[1], "--val-write") == 0)
+        return val_write_walk();
     if (argc != 2) {
         fprintf(stderr, "usage: garb_driver MODE < records | --sweep FILE\n");
         return 2;

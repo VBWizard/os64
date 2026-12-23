@@ -741,13 +741,20 @@ static void page_memory_set(yonder_page_memory_t ceilings)
     s_env.max_arena_bytes = ceilings.layout;
 }
 
+static bool page_declarative_refused(void *opaque, const os64_html_node_t *host);
+// A navigation's document allows declarative shadow roots, with shadow trees
+// on (`shadow_dom`, whether or not scripts run).
+static const os64_html_declarative_t kPageDeclarative = {page_declarative_refused, NULL};
+
 // The options a page's document is parsed with: libhtml's, its arena held
-// to the tree's share of page_memory_mb. What a script inserts later is
-// charged to the same arena (a fragment parses into what is left of it).
+// to the tree's share of page_memory_mb, and its declarative shadow roots.
+// What a script inserts later is charged to the same arena (a fragment
+// parses into what is left of it).
 static os64_html_options_t page_html_options(void)
 {
     os64_html_options_t opt = os64_html_options_default();
     if (s_page_memory.tree != 0) opt.max_arena_bytes = s_page_memory.tree;
+    opt.declarative = s_shadow_dom ? &kPageDeclarative : NULL;
     return opt;
 }
 
@@ -1395,8 +1402,9 @@ typedef struct Page {
     uint64_t frames_version;
     // A FRAME'S VIEW STEP (frame_view_owe): set when something its scripts
     // hear through its view may have moved (its laid size, zoom or
-    // settings, its scroll), cleared once its binding's view step has no
-    // event left; at its root, `frames_view_owed` counts the frames set.
+    // settings, its scroll) or a scrollIntoView promise waits on it,
+    // cleared once its binding's view step has no event left; at its
+    // root, `frames_view_owed` counts the frames set.
     bool frame_view_owed;
     int32_t frames_view_owed;
     // The fragment of the address it committed or its fragment navigation
@@ -4648,7 +4656,8 @@ static uint64_t s_frames_view_reads, s_frames_view_steps;
 
 // Something frame `c`'s scripts hear through its view may have moved: its
 // laid size, zoom or settings (frame_lay_out), or its scroll
-// (frame_scroll_set). Marked here and counted at its root, so its view
+// (frame_scroll_set); or a scrollIntoView promise waits on its view step
+// (view_step_owed). Marked here and counted at its root, so its view
 // step runs in a turn of its once due (frame_view_due, frame_view_turn),
 // and a tree with nothing marked asks no frame's view. A frame whose host
 // cannot take a turn (none, or ended with its root's retire) is never
@@ -17647,6 +17656,10 @@ static void pictures_schedule(void)
     // delay runs out, whether or not anything moves (intersections_turn).
     if (!g.covered)
         deadline_offer(&d, yonder_scripts_intersections_next(g.page.scripts), PAST_FRAMES);
+    // The root's view step when one is owed whatever the view does (a
+    // scrollIntoView promise), which the script turn takes once it is due.
+    if (yonder_scripts_view_owed(g.page.scripts))
+        deadline_offer(&d, yonder_scripts_view_due_at(g.page.scripts), PAST_FRAMES);
     if (g.coming.active)
         deadline_offer(&d, g.coming.due, PAST_ARRIVAL);
     if (g.stream.active && g.stream.sheets_due != 0)
@@ -23838,6 +23851,9 @@ static void view_position(void *opaque, int32_t *x, int32_t *y);
 static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stats_t *cost);
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost);
+static bool view_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
+                        os64_dom_geometry_stats_t *cost);
+static void view_step_owed(void *opaque);
 static size_t script_hit(void *, double, double, const os64_html_node_t **, size_t, os64_dom_geometry_stats_t *);
 static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
                                           const os64_html_node_t **link, const os64_html_node_t **boxed);
@@ -24284,7 +24300,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .kept_module = script_kept_module,
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
-        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position}, .computed = script_computed, .text_style = script_text_style,
+        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed}, .computed = script_computed, .text_style = script_text_style,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
@@ -26557,7 +26573,9 @@ static void read_difference(const os64_dom_geometry_t *a, const os64_dom_geometr
         read_member_differs(out, cap, "clientTop", a->client_top, b->client_top) ||
         read_member_differs(out, cap, "clientWidth", a->client_width, b->client_width) ||
         read_member_differs(out, cap, "clientHeight", a->client_height, b->client_height) ||
-        read_member_differs(out, cap, "a box", a->boxed, b->boxed))
+        read_member_differs(out, cap, "a box", a->boxed, b->boxed) ||
+        read_member_differs(out, cap, "the first box's x", a->layout_x, b->layout_x) ||
+        read_member_differs(out, cap, "the first box's y", a->layout_y, b->layout_y))
         return;
     if (a->offset_parent != b->offset_parent) {
         os64_snprintf(out, cap, "offsetParent");
@@ -26568,6 +26586,10 @@ static void read_difference(const os64_dom_geometry_t *a, const os64_dom_geometr
          read_member_differs(out, cap, "scrollTop", a->scroll_top, b->scroll_top) ||
          read_member_differs(out, cap, "scrollWidth", a->scroll_width, b->scroll_width) ||
          read_member_differs(out, cap, "scrollHeight", a->scroll_height, b->scroll_height)))
+        return;
+    if (need == OS64_DOM_NEED_LAYER &&
+        (read_member_differs(out, cap, "the layer's x", a->layer_x, b->layer_x) ||
+         read_member_differs(out, cap, "the layer's y", a->layer_y, b->layer_y)))
         return;
 }
 
@@ -26644,15 +26666,16 @@ static bool script_geometry(void *opaque, const os64_html_node_t *node,
             ready = yonder_geometry_snapshot(doc, s_measured.tree, node, width, height, g.zoom,
                                              (flow_point_t){0, 0}, out);
     } else {
-        // An offset or client read, or a scroll read with no transform
-        // pending, whose page has only paint-only writes pending: the tree
-        // on screen answers (N2, shown_pending), and the writes wait for
-        // the next asker that needs styles.
+        // An offset, client or layer read, or a scroll read with no
+        // transform pending, whose page has only paint-only writes pending:
+        // the tree on screen answers (N2, shown_pending), and the writes
+        // wait for the next asker that needs styles.
         os64_dom_geometry_need_t need = out->need;
         flow_pending_t pending = need != OS64_DOM_NEED_ALL || s_layout_profile
                                      ? shown_pending() : (flow_pending_t){.verdict = FLOW_PENDING_RESTYLE, .transforms = true};
         bool kept = ready && pending.verdict != FLOW_PENDING_RESTYLE &&
-                    (need == OS64_DOM_NEED_BOXES || (need == OS64_DOM_NEED_REACH && !pending.transforms));
+                    (need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||
+                     (need == OS64_DOM_NEED_REACH && !pending.transforms));
         if (kept) {
             ready = yonder_geometry_snapshot(doc, g.page.tree, node, width, height, g.zoom,
                                              (flow_point_t){g.sx, g.sy}, out);
@@ -27095,6 +27118,21 @@ static yonder_scripts_t *page_scripts(const Page *p)
 static yonder_scripts_t *page_host(const Page *p)
 {
     return p->frame_host != NULL ? yonder_frame_member(p->frame_host) : page_scripts(p);
+}
+
+// A document parse's declarative policy (kPageDeclarative): whether the
+// custom element definition `host`'s name has disables shadow roots, asked
+// as the parse meets the template, of the binding whose document `host` is
+// in, the one a script of that document defined it in. A document with no
+// binding yet has run no script and so has no definition.
+static bool page_declarative_refused(void *opaque, const os64_html_node_t *host)
+{
+    (void)opaque;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (os64_dom_disables_shadow(yonder_scripts_binding(page_host(p)), host))
+            return true;
+    return false;
 }
 
 static Page *page_of_host(const yonder_scripts_t *host)
@@ -28012,6 +28050,134 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
     return true;
 }
 
+// A view step owed to the binding of the document `opaque` (the view
+// provider's step_owed; dom.h): a scrollIntoView promise waits on it,
+// whatever its target. A frame's is marked for its turn (frame_view_owe);
+// the root's the loop asks for itself (os64_dom_view_owed).
+static void view_step_owed(void *opaque)
+{
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    if (frame != NULL)
+        frame_view_owe(frame);
+}
+
+// scrollIntoView's door (the view provider's reveal; dom.h): the page on
+// screen's layout made current, or a frame's (frame_current), then in each
+// Page from the element's up to its root: libflow's walk asks every box the
+// target is scrolled inside to show it as `how` aligns it (in the
+// element's own Page the target is all its fragments,
+// yonder_fragments_next), each position kept as a script's scroll is
+// (page_keep_box_scroll), then the Page's own
+// view is moved by the same rule unless the target is fixed; the target in
+// the Page above is the frame's box, the rectangle the element's, where it
+// now shows in the frame's view. yonder holds the whole Page tree, so the
+// climb crosses origins as the standard's walk does without libdom seeing
+// the parent. `how->nearest` moves the innermost container alone, the view
+// when there is none, and climbs no further. A page not yet shown, a frame
+// with nothing laid out, and an element with no box move nothing and answer
+// true; the page on screen with no layout to be had answers false, as its
+// other reads do (read_unlaid_answers). The view step the promise waits on
+// is asked for by its keeping (view_step_owed), whatever moved.
+static bool view_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
+                        os64_dom_geometry_stats_t *cost)
+{
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    Page *p = frame != NULL ? frame : page_of_doc(opaque);
+    if (p == NULL)
+        return false;
+    if (p != &g.page && frame == NULL)
+        return true;
+    flow_env_t env;
+    if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
+        return read_unlaid_answers(opaque);
+    const os64_html_node_t *node = element;
+    os64_gui_rect_t within = {0, 0, 0, 0};
+    bool whole = true, moved = false;
+    for (Page *at = p; at != NULL && at->tree != NULL; at = at->parent) {
+        const flow_box_t *b;
+        if (whole) {
+            // The element's own Page: all its fragments, a line each for
+            // an inline that wraps, united as getBoundingClientRect unites
+            // them, in the first's coordinates, as the snapshot's own
+            // union of their rects takes them.
+            yonder_fragments_t walk;
+            yonder_fragments_begin(&walk, at->tree, node);
+            b = yonder_fragments_next(&walk);
+            if (b == NULL)
+                break;
+            int64_t left = b->rect.x, top = b->rect.y;
+            int64_t right = left + b->rect.w, bottom = top + b->rect.h;
+            for (const flow_box_t *f; (f = yonder_fragments_next(&walk)) != NULL;) {
+                left = f->rect.x < left ? f->rect.x : left;
+                top = f->rect.y < top ? f->rect.y : top;
+                right = (int64_t)f->rect.x + f->rect.w > right ? (int64_t)f->rect.x + f->rect.w : right;
+                bottom = (int64_t)f->rect.y + f->rect.h > bottom ? (int64_t)f->rect.y + f->rect.h : bottom;
+            }
+            within = (os64_gui_rect_t){(int32_t)(left - b->rect.x), (int32_t)(top - b->rect.y),
+                                       (int32_t)(right - left), (int32_t)(bottom - top)};
+        } else if ((b = flow_box_for(at->tree, node)) == NULL) {
+            break;
+        }
+        bool contained = flow_box_scroller(b) >= 0;
+        flow_scroll_reveal_aligned(at->tree, b, &within, how->block, how->inline_axis, how->nearest);
+        s_scrolls_moved++;
+        // A scroller a pseudo-element made is not kept: it names its
+        // element, whose own scroller the position belongs to.
+        for (int32_t i = flow_box_scroller(b); i >= 0; i = how->nearest ? -1 : flow_box_scroller(flow_scroller(at->tree, i)))
+            if (flow_scroller(at->tree, i)->pseudo == 0)
+                page_keep_box_scroll(at, flow_scroller(at->tree, i)->node, flow_scroll_at(at->tree, i));
+        if (at == &g.page)
+            mark_whole(WHOLE_SCROLL, false);
+        else
+            frames_mark(at, NULL);
+        moved = true;
+        if (how->nearest && contained)
+            break;
+        // The Page's own view, which moves no fixed box: where its boxes'
+        // scrolls now put the target on the page unscrolled.
+        bool shown = at == &g.page || at->parent != NULL;
+        if (!shown)
+            break;
+        os64_gui_rect_t local = {b->rect.x + within.x, b->rect.y + within.y, within.w, within.h};
+        if (!b->fixed) {
+            flow_point_t was = page_scroll(at);
+            os64_gui_rect_t r = flow_box_doc_rect_of(b, local, (flow_point_t){0, 0});
+            int32_t view_w = at == &g.page ? g.view.bounds.w : at->laid_width;
+            int32_t view_h = at == &g.page ? g.view.bounds.h : at->laid_height;
+            int64_t x = flow_reveal_axis(was.x, view_w, r.x, (int64_t)r.x + r.w, how->inline_axis);
+            int64_t y = flow_reveal_axis(was.y, view_h, r.y, (int64_t)r.y + r.h, how->block);
+            flow_point_t to = {(int32_t)(x < INT32_MIN ? INT32_MIN : x > INT32_MAX ? INT32_MAX : x),
+                               (int32_t)(y < INT32_MIN ? INT32_MIN : y > INT32_MAX ? INT32_MAX : y)};
+            if (at == &g.page)
+                scroll_to(to.x, to.y);
+            else
+                (void)frame_scroll_set(at, to);
+        }
+        // The climb crosses origins as Chrome 159's does: a cross-origin
+        // frame's target moves its embedder's view too, where CSSOM View
+        // stops at a document not same origin with the target's.
+        if (how->nearest || at->parent == NULL || at->frame_going || at->parent->tree == NULL)
+            break;
+        // Where the target now shows in the frame's view, taken into the
+        // frame's box in its parent: its content box is where the view is.
+        flow_point_t s = page_scroll(at);
+        os64_gui_rect_t r = flow_box_doc_rect_of(b, local, s);
+        const flow_box_t *fb = flow_box_for(at->parent->tree, at->frame);
+        if (fb == NULL)
+            break;
+        os64_gui_rect_t content = yonder_content_rect(fb);
+        within = (os64_gui_rect_t){content.x - fb->rect.x + r.x - s.x, content.y - fb->rect.y + r.y - s.y, r.w, r.h};
+        whole = false;
+        node = at->frame;
+    }
+    if (moved) {
+        forms_place();
+        pictures_schedule();
+        hover(g.pointer_x, g.pointer_y);
+    }
+    return true;
+}
+
 // A background url() a sheet wrote, resolved as the page on screen's
 // painter fetches it (css_url).
 static bool computed_url(void *ctx, const char *written, uint32_t len, int32_t sheet, char *out, size_t cap)
@@ -28090,8 +28256,9 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
     return kept;
 }
 
-// innerText's provider (os64_dom_set_text_style): four facts read from
-// the style pass 1 gave the element in the page's current layout, with no
+// innerText's and checkVisibility's provider (os64_dom_set_text_style): the
+// facts read from the style pass 1 gave the element in the page's current
+// layout, with no
 // serialising (getComputedStyle's provider writes every property as text).
 // A read asks first with no element, and that call makes the layout
 // current, as getComputedStyle's does when the page changed since the last
@@ -28122,6 +28289,7 @@ static bool script_text_style(void *opaque, const os64_html_node_t *element, os6
         return true;
     out->rendered = true;
     out->visible = s->visibility == FLOW_VISIBLE;
+    out->transparent = s->opacity == 0;
     switch (s->display) {
     case FLOW_DISPLAY_BLOCK: case FLOW_DISPLAY_LIST_ITEM: case FLOW_DISPLAY_FLEX: case FLOW_DISPLAY_GRID:
         out->display = OS64_DOM_TEXT_BLOCK;

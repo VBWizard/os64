@@ -314,8 +314,10 @@ most of them.
   announces nothing: `HTMLDivElement`, the lists, headings, `HTMLMetaElement`
   (`name`, `content`, `httpEquiv`, `media`, `scheme`), `HTMLTemplateElement`
   (`content` is the template contents libhtml already keeps; its
-  `shadowRoot*` members are declarative shadow DOM, absent, which is how
-  pages detect that), the table elements. They are (p): P6.
+  `shadowRoot*` members are declarative shadow DOM's, reflected;
+  `shadowRootMode`, which pages test to learn whether the document parser
+  builds declarative roots, only with shadow trees on), the table
+  elements. They are (p): P6.
 - **`HTMLCanvasElement`** is (p) in P6 although canvas is absent: pages
   detect canvas by `getContext`, not by the interface, and the corpus's
   failures on it are a `toBlob` polyfill reading `HTMLCanvasElement.prototype`

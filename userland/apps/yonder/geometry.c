@@ -58,6 +58,17 @@ static void offset_position(const flow_tree_t *tree, const flow_box_t *box,
     }
 }
 
+// Where layout puts `box`'s border edge in page coordinates, ignoring
+// transforms but keeping every container's scroll and sticky push (a
+// fixed box's place in the view plus the view's scroll): as Chrome places
+// an img's x and y and a mouse event's layer.
+static void scrolled_position(const flow_box_t *box, flow_point_t scroll, int64_t *x, int64_t *y)
+{
+    flow_point_t o = flow_box_layout_offset(box, scroll);
+    *x = (int64_t)box->rect.x + o.x;
+    *y = (int64_t)box->rect.y + o.y;
+}
+
 static bool named(const os64_html_node_t *node, const char *name)
 {
     return node != NULL && node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
@@ -162,29 +173,48 @@ size_t yonder_text_rects(const os64_html_document_t *document, const flow_tree_t
     return count;
 }
 
+void yonder_fragments_begin(yonder_fragments_t *walk, const flow_tree_t *tree, const os64_html_node_t *node)
+{
+    *walk = (yonder_fragments_t){node, flow_box_for(tree, node), flow_root(tree)};
+}
+
+const flow_box_t *yonder_fragments_next(yonder_fragments_t *walk)
+{
+    for (const flow_box_t *box = walk->at; box != NULL; box = next_box(box)) {
+        // Text and marker boxes may name an element (generated text/alt).
+        // They are content, not another border-box fragment of that element,
+        // and neither is a box its ::before or ::after made, which names it
+        // too (GENERATED_CONTENT.md § 4).
+        bool caption = walk->principal != NULL && walk->principal->kind == FLOW_BOX_TABLE &&
+                       box->kind == FLOW_BOX_CAPTION && box->parent == walk->principal;
+        if ((box->node != walk->node && !caption) || box->pseudo != 0 || box->kind == FLOW_BOX_TEXT ||
+            box->kind == FLOW_BOX_MARKER || box->kind == FLOW_BOX_LINE) continue;
+        walk->at = next_box(box);
+        return box;
+    }
+    walk->at = NULL;
+    return NULL;
+}
+
 bool yonder_geometry_snapshot(const os64_html_document_t *document,
     const flow_tree_t *tree, const os64_html_node_t *node, int32_t width,
     int32_t height, uint32_t zoom, flow_point_t scroll, os64_dom_geometry_t *out)
 {
     if (out == NULL) return false;
+    os64_dom_geometry_need_t need = out->need;
     os64_memset(out, 0, sizeof(*out));
+    out->need = need;
     if (document == NULL || node == NULL || tree == NULL ||
         flow_incomplete(tree) || !os64_html_owns_node(document, node)) return false;
     zoom = zoom != 0 ? zoom : 1000;
     if (os64_html_shadow_including_root(node) != document->document) return true;
     const flow_box_t *first = NULL;
-    const flow_box_t *principal = flow_box_for(tree, node);
+    yonder_fragments_t walk;
+    yonder_fragments_begin(&walk, tree, node);
+    const flow_box_t *principal = walk.principal;
     Bounds raw = {0}, visual = {0};
     os64_gui_rect_t first_visual = {0};
-    for (const flow_box_t *box = flow_root(tree); box != NULL; box = next_box(box)) {
-        // Text and marker boxes may name an element (generated text/alt).
-        // They are content, not another border-box fragment of that element,
-        // and neither is a box its ::before or ::after made, which names it
-        // too (GENERATED_CONTENT.md § 4).
-        bool caption = principal != NULL && principal->kind == FLOW_BOX_TABLE &&
-                       box->kind == FLOW_BOX_CAPTION && box->parent == principal;
-        if ((box->node != node && !caption) || box->pseudo != 0 || box->kind == FLOW_BOX_TEXT ||
-            box->kind == FLOW_BOX_MARKER || box->kind == FLOW_BOX_LINE) continue;
+    for (const flow_box_t *box; (box = yonder_fragments_next(&walk)) != NULL;) {
         os64_gui_rect_t rect = flow_box_doc_rect(box, scroll);
         if (first == NULL) { first = box; first_visual = rect; }
         include(&raw, box->rect);
@@ -273,6 +303,29 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     out->height = (visual.bottom - visual.top) * scale;
     out->offset_width = css_integer(raw.right - raw.left, zoom);
     out->offset_height = css_integer(raw.bottom - raw.top, zoom);
+    out->border_left = css_integer(border(first, FLOW_LEFT), zoom);
+    out->border_top = css_integer(border(first, FLOW_TOP), zoom);
+    int64_t first_x, first_y;
+    scrolled_position(first, scroll, &first_x, &first_y);
+    out->layout_x = css_integer(first_x - scroll.x, zoom);
+    out->layout_y = css_integer(first_y - scroll.y, zoom);
+    // The layer origin, asked for alone (a mouse event's layerX): the
+    // first positioned box of the element and its flat ancestors, in page
+    // coordinates past any transform, where its containers' scrolls have
+    // moved it.
+    if (need == OS64_DOM_NEED_LAYER) {
+        const flow_box_t *layer = NULL;
+        for (const os64_html_node_t *at = node; at != NULL && layer == NULL; at = os64_html_flat_parent(document, at)) {
+            const flow_box_t *box = at == node ? first : flow_box_for(tree, at);
+            if (box != NULL && box->style != NULL && box->style->position != FLOW_POSITION_STATIC) layer = box;
+        }
+        if (layer != NULL) {
+            int64_t lx, ly;
+            scrolled_position(layer, scroll, &lx, &ly);
+            out->layer_x = css_integer(lx, zoom);
+            out->layer_y = css_integer(ly, zoom);
+        }
+    }
 
     bool fixed = first->style != NULL && first->style->position == FLOW_POSITION_FIXED;
     const flow_box_t *parent = NULL;

@@ -56,6 +56,19 @@ typedef struct {
     /* Parse as a browser that runs scripts does (THE PARSE THAT STOPS,
      * below). Off, a script is text like any other and no call stops. */
     bool scripting;
+    /* The document's "allow declarative shadow roots" (HTML § 13.2.6.4.4,
+     * a `template` start tag): a document a navigation makes and
+     * Document.parseHTMLUnsafe's have it; DOMParser's, an XHR's and
+     * createHTMLDocument's do not. Not
+     * NULL, a `template` start tag with `shadowrootmode` attaches a root as
+     * os64_html_parse_fragment_declarative's does (below), with this
+     * policy, and a script in that root stops the parse as any other does.
+     * The root's birth goes into the change log as `attach_shadow`'s does
+     * (a CHILDREN entry on the host, nothing added) and is told to no
+     * listener; its children arrive as any the parser inserts. NULL,
+     * every template is an ordinary one. The policy is borrowed: it
+     * is asked during any call that parses, so it outlives the parser. */
+    const struct os64_html_declarative *declarative;
 } os64_html_options_t;
 
 typedef struct os64_html_attr {
@@ -186,7 +199,9 @@ int64_t os64_html_document_keep(os64_html_document_t *doc, os64_html_node_t *doc
 /* Associate a pre-created inert template Document with a Document in this
  * arena. The association is fixed; nested templates reuse the inert record.
  * Call before exposing template document identity. Existing contents are
- * retagged; creation realms and physical allocation owners are unchanged.
+ * retagged, but not an open declarative template's: its contents are its
+ * host's shadow root, in the host's document. Creation realms and physical
+ * allocation owners are unchanged.
  * The host retains these Document records while nodes or associations name them. */
 int64_t os64_html_document_templates(os64_html_document_t *doc,
                                     os64_html_node_t *document, os64_html_node_t *inert);
@@ -358,6 +373,15 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * nothing. */
 os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
                                                   uint8_t created_binding, int64_t *status);
+/* As os64_html_parser_for_document, with declarative shadow roots allowed
+ * under `declarative`'s policy, as os64_html_options_t.declarative gives
+ * a page parser (borrowed the same way: it outlives the parser):
+ * Document.parseHTMLUnsafe's parse, and a later open() of the document it
+ * made. A NULL `declarative` is os64_html_parser_for_document. */
+os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document_t *doc, os64_html_node_t *document,
+                                                              uint8_t created_binding,
+                                                              const struct os64_html_declarative *declarative,
+                                                              int64_t *status);
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
 /* AN ARRIVAL, AND THE PROMOTE: an arena that already holds a document takes
  * another as its own (a frame's first window keeping its about:blank's
@@ -365,7 +389,8 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  *
  * `os64_html_parser_for_arrival` makes a new DOCUMENT node in `doc`'s
  * arena and a parser that builds it with the page parser's behaviour:
- * `options`' charset label (copied) and scripting, the sniff, the prescan
+ * `options`' charset label (copied), scripting and declarative policy
+ * (borrowed, as the page parser's is), the sniff, the prescan
  * and a late meta, and stops at a script; its limits are the arena's own
  * parser's, counted from zero, and its nodes are charged to the arena's
  * budget. OS64_HTML_BAD_ARGUMENT for an XML arena, a fragment's staging
@@ -518,14 +543,19 @@ void os64_html_set_binding(const os64_html_node_t *node, uint8_t bits);
  * be collected (`pinned`: a snapshot pin keeps it, or the next collection has
  * not come); or in a subtree never inserted (`unattached`: made, or taken
  * out by the parser, and charged until teardown). And the freed node slots
- * `doc`'s own arena keeps for reuse (`free_slots`). A walk of every live
- * node, for a record: not a call to make per frame. */
+ * `doc`'s own arena keeps for reuse (`free_slots`), and the declarative
+ * templates (os64_html_options_t.declarative) that something still
+ * referred to as they left the parser's open stack (`templates_kept`): a
+ * declarative template is in no tree, and unless something referred to it
+ * as it left, it is freed at the end of the token that took it off the
+ * stack, so each kept one is also an `unattached` element. A walk
+ * of every live node, for a record: not a call to make per frame. */
 typedef struct {
     size_t connected, hosted, documents, held, pinned, unattached;
 } os64_html_census_part_t;
 typedef struct {
     os64_html_census_part_t nodes, elements;
-    size_t free_slots;
+    size_t free_slots, templates_kept;
 } os64_html_census_t;
 void os64_html_census(const os64_html_document_t *doc, os64_html_census_t *out);
 /* WHO HOLDS THE DETACHED: the census's `held` units, each counted (units,
@@ -965,7 +995,8 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * renders changed; like `set_ce` it tells no listener, as DOM queues no
  * mutation record for it.
  *
- * `shadow_host` is a shadow root's host, and NULL for any other node.
+ * `shadow_host` is a shadow root's host, and NULL for any other node;
+ * `template_host` is the same for a template's contents and its template.
  * `shadow_including_parent` is a node's parent, or for a shadow root its
  * host: one step of the climb a question about inheritance through hosts
  * (directionality, language) takes. `shadow_including_root` climbs it to
@@ -974,18 +1005,31 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * descendants, a host's shadow root (and its tree) before the host's
  * children, NULL after the last: the standard's shadow-including tree
  * order. A template's contents are no part of it, as they are no part of
- * the tree. */
+ * the tree.
+ *
+ * OS64_HTML_SHADOW_DECLARATIVE marks a root a declarative template made
+ * (os64_html_parse_fragment_declarative); `attach_shadow` refuses it as
+ * an option, so the parser sets it, and a clone of a clonable declarative
+ * root keeps it (DOM's clone sets the copy's root's declarative to the
+ * original's). `shadow_declarative` reads it and
+ * `shadow_undeclare` clears it, which DOM's attachShadow does when it hands
+ * the root back; nothing drawn depends on it, so neither moves the
+ * version. */
 enum {
     OS64_HTML_SHADOW_OPEN = 1,
     OS64_HTML_SHADOW_CLOSED = 2,
     OS64_HTML_SHADOW_DELEGATES_FOCUS = 4,
     OS64_HTML_SHADOW_CLONABLE = 8,
-    OS64_HTML_SHADOW_SERIALIZABLE = 16
+    OS64_HTML_SHADOW_SERIALIZABLE = 16,
+    OS64_HTML_SHADOW_DECLARATIVE = 32
 };
 bool os64_html_valid_shadow_host(const os64_html_node_t *element);
 os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_node_t *host,
                                           uint8_t options, int64_t *status);
+bool os64_html_shadow_declarative(const os64_html_node_t *root);
+void os64_html_shadow_undeclare(os64_html_document_t *doc, os64_html_node_t *root);
 const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *node);
+const os64_html_node_t *os64_html_template_host(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_parent(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_root(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_next(const os64_html_node_t *root,
@@ -1082,6 +1126,37 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
                                                 const os64_html_node_t *context,
                                                 const char *utf8, size_t len,
                                                 bool scripting, int64_t *status);
+/* As os64_html_parse_fragment, with declarative shadow roots allowed: the
+ * HTML standard's fragment parse with "allow declarative shadow roots"
+ * true, which setHTMLUnsafe and its partials ask for. A `template` start
+ * tag whose `shadowrootmode` is `open` or `closed` (ASCII case-insensitive)
+ * attaches a root to the current node instead of inserting the template,
+ * and what the template holds becomes the root's children, when the
+ * current node is not the parse's own root (a template at the fragment's
+ * top level would make the context element, a node outside the parse, the
+ * host, which other browsers never do), has no root yet, is a valid shadow
+ * host, belongs to the parse's own arena (a document parse's script can
+ * move it into another frame's document, as attach_shadow refuses), and
+ * `declarative->refused` (when not NULL) answers false for it.
+ * The root's mode, and DELEGATES_FOCUS, CLONABLE and SERIALIZABLE, come
+ * from `shadowrootmode` and the presence of `shadowrootdelegatesfocus`,
+ * `shadowrootclonable` and `shadowrootserializable`; it is marked
+ * OS64_HTML_SHADOW_DECLARATIVE. Any other template is an ordinary one.
+ * The roots come back attached to their hosts in the fragment, and the
+ * document counts as having shadow roots from then. A NULL `declarative`
+ * is os64_html_parse_fragment. */
+typedef struct os64_html_declarative {
+    /* True when `host`'s custom element definition disables shadow roots,
+     * which only the caller can know: asked once per template that passed
+     * every other test, and the template is then an ordinary one. */
+    bool (*refused)(void *opaque, const os64_html_node_t *host);
+    void *opaque;
+} os64_html_declarative_t;
+os64_html_node_t *os64_html_parse_fragment_declarative(os64_html_document_t *doc,
+                                                       const os64_html_node_t *context,
+                                                       const char *utf8, size_t len, bool scripting,
+                                                       const os64_html_declarative_t *declarative,
+                                                       int64_t *status);
 /* innerHTML when children_only, outerHTML otherwise; document and fragment
  * nodes have no wrapper. HTML template contents are traversed and HTML void
  * elements have no children/end tag in output. Text escapes &, NBSP, <, >
@@ -1093,6 +1168,24 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
  * Do not run this concurrently with a mutation of the node's document. */
 size_t os64_html_serialize(const os64_html_node_t *node, bool children_only,
                            bool scripting, char *out, size_t cap);
+/* getHTML: os64_html_serialize with the shadow roots `pick` asks for
+ * written, each after its host's start tag (or first, when `node` is the
+ * host and children_only) as the declarative template that would make it
+ * again: `<template shadowrootmode="open|closed"`, then
+ * ` shadowrootdelegatesfocus=""`, ` shadowrootserializable=""` and
+ * ` shadowrootclonable=""` as the root has them, `>`, its children,
+ * `</template>`. A root is written when `serializable` is true and the
+ * root is SERIALIZABLE, or it is one of `roots`, which the caller sorts by
+ * address (an unsorted array is the caller's fault: a root it holds may be
+ * missed). A NULL pick is os64_html_serialize: innerHTML, outerHTML and
+ * XMLSerializer write no roots. */
+typedef struct {
+    bool serializable;
+    const os64_html_node_t *const *roots;
+    size_t count;
+} os64_html_shadow_pick_t;
+size_t os64_html_serialize_with(const os64_html_node_t *node, bool children_only, bool scripting,
+                                const os64_html_shadow_pick_t *pick, char *out, size_t cap);
 
 /* XML serialization (DOM Parsing § 3.2.1 with require well-formed false):
  * what XMLSerializer.serializeToString makes of `node` and its subtree, a

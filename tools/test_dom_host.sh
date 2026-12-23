@@ -164,11 +164,19 @@ for line in sys.stdin:
     if line.startswith("MATH_OBJS="):
         print("\n".join(shlex.split(line.split("=",1)[1])[0].split()))
 ')
+# Which profile a probe is, for a case whose check depends on it: under the
+# target engine's allocator an engine allocation reaches the count only when
+# that allocator's heap grows; under the sanitized engine every one does.
+for profile in target:false sanitized:true; do
+    echo "#include <stdbool.h>
+const bool dom_host_engine_counts_every_allocation = ${profile#*:};" > "$work/profile-${profile%%:*}.c"
+    compile cc -c "$work/profile-${profile%%:*}.c" -o "$work/profile-${profile%%:*}.o"
+done
 compiled
 compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype userland/obj/js/core.o \
-    "${maths[@]}" "${objects[@]}" -o "$work/target-core-probe"
+    "${maths[@]}" "${objects[@]}" "$work/profile-target.o" -o "$work/target-core-probe"
 compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype "${engine[@]}" \
-    "${maths[@]}" "${objects[@]}" -o "$work/sanitized-core-probe"
+    "${maths[@]}" "${objects[@]}" "$work/profile-sanitized.o" -o "$work/sanitized-core-probe"
 compiled
 if [ "${DOM_HOST_BUILD_ONLY:-0}" = 1 ]; then exit 0; fi
 for probe in target-core-probe sanitized-core-probe; do

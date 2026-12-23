@@ -1,0 +1,521 @@
+# Where the sampled set differs from Chrome 159 (docs/design/pending/MEMBERS.md § The sampled set),
+# under yonder's agent and under Chrome's, each with its reason; the DOM host suite's members part
+# fails on a difference not listed here and on a listed one that no longer differs.
+# agent	chain	side	name	reason
+yonder	img	absent	inert	left out until its feature is built (R3)
+yonder	img	absent	editContext	slice 5: null
+yonder	img	absent	popover	left out until its feature is built (R3)
+yonder	img	absent	onmousewheel	slice 5: H: an uncounted handler
+yonder	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
+yonder	img	absent	attributeStyleMap	slice 5: null (question 1)
+yonder	img	absent	attachInternals	slice 5: throws NotSupportedError
+yonder	img	absent	hidePopover	left out until its feature is built (R3)
+yonder	img	absent	showPopover	left out until its feature is built (R3)
+yonder	img	absent	togglePopover	left out until its feature is built (R3)
+yonder	img	absent	oninstallresult	slice 5: H: an uncounted handler
+yonder	img	absent	onscrollsnapchange	slice 5: H: an uncounted handler
+yonder	img	absent	onscrollsnapchanging	slice 5: H: an uncounted handler
+yonder	img	absent	focusGroup	slice 5: R:custom focusgroup (a DOMTokenList)
+yonder	img	absent	focusGroupStart	slice 5: R:boolean focusgroupstart
+yonder	img	absent	onbeforecopy	slice 5: H: an uncounted handler
+yonder	img	absent	onbeforecut	slice 5: H: an uncounted handler
+yonder	img	absent	onbeforepaste	slice 5: H: an uncounted handler
+yonder	img	absent	onsearch	slice 5: H: an uncounted handler
+yonder	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
+yonder	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
+yonder	img	absent	activeViewTransition	slice 5: null
+yonder	img	absent	computedStyleMap	slice 5: throws NotSupportedError
+yonder	img	absent	moveBefore	slice 4: M
+yonder	img	absent	requestPointerLock	slice 6: F:U
+yonder	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
+yonder	img	absent	startViewTransition	slice 5: throws NotSupportedError
+yonder	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
+yonder	img	absent	afterHTML	slice 5: throws NotSupportedError
+yonder	img	absent	appendHTML	slice 5: throws NotSupportedError
+yonder	img	absent	beforeHTML	slice 5: throws NotSupportedError
+yonder	img	absent	prependHTML	slice 5: throws NotSupportedError
+yonder	img	absent	replaceWithHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamAfterHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamAfterHTMLUnsafe	slice 5: throws NotSupportedError
+yonder	img	absent	streamAppendHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamAppendHTMLUnsafe	slice 5: throws NotSupportedError
+yonder	img	absent	streamBeforeHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamBeforeHTMLUnsafe	slice 5: throws NotSupportedError
+yonder	img	absent	streamHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamHTMLUnsafe	slice 5: throws NotSupportedError
+yonder	img	absent	streamPrependHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamPrependHTMLUnsafe	slice 5: throws NotSupportedError
+yonder	img	absent	streamReplaceWithHTML	slice 5: throws NotSupportedError
+yonder	img	absent	streamReplaceWithHTMLUnsafe	slice 5: throws NotSupportedError
+yonder	img	absent	ariaNotify	slice 5: M: does nothing
+yonder	img	absent	pseudo	slice 5: null
+yonder	img	absent	setHTML	slice 5: throws NotSupportedError
+yonder	img	absent	when	slice 5: throws NotSupportedError
+yonder	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
+yonder	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
+yonder	MouseEvent	absent	sourceCapabilities	slice 5: A: null
+yonder	MouseEvent	absent	pseudoTarget	slice 5: A: null
+yonder	style	absent	accentColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	additiveSymbols	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	alignmentBaseline	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	all	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	anchorName	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	anchorScope	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	animationComposition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	animationRange	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	animationRangeEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	animationRangeStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	animationTimeline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	animationTrigger	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	appRegion	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	appearance	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ascentOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	backfaceVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	backgroundBlendMode	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	basePalette	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	baselineShift	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	baselineSource	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderImage	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderImageOutset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderImageRepeat	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderImageSlice	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderImageSource	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderImageWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	borderShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	boxDecorationBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	breakAfter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	breakBefore	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	breakInside	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	bufferedRendering	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	caretAnimation	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	caretColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	caretShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	colorInterpolationFilters	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	colorRendering	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	colorScheme	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnCount	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnFill	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnHeight	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRule	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetCap	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetCapEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetCapStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetJunction	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetJunctionEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetJunctionStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleInsetStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleVisibilityItems	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnRuleWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnSpan	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columnWrap	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	columns	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	contain	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	containIntrinsicBlockSize	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	containIntrinsicHeight	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	containIntrinsicInlineSize	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	containIntrinsicSize	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	containIntrinsicWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	container	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	containerName	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	containerType	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	contentVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	cornerBlockEndShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerBlockStartShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerBottomLeftShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerBottomRightShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerBottomShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerEndEndShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerEndStartShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerInlineEndShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerInlineStartShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerLeftShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerRightShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerStartEndShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerStartStartShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerTopLeftShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerTopRightShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	cornerTopShape	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	d	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	descentOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	direction	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	dominantBaseline	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	dynamicRangeLimit	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	emptyCells	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	epubCaptionSide	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubTextCombine	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubTextEmphasis	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubTextEmphasisColor	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubTextEmphasisStyle	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubTextOrientation	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubTextTransform	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubWordBreak	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	epubWritingMode	difference 17: an -epub- spelling, which no page sets
+yonder	style	absent	fallback	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	fieldSizing	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	flexLineCount	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	floodColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	floodOpacity	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontDisplay	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	fontFeatureSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontKerning	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontLanguageOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontOpticalSizing	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontPalette	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontSizeAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontStretch	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontSynthesis	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontSynthesisSmallCaps	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontSynthesisStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontSynthesisWeight	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantAlternates	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantCaps	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantEastAsian	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantEmoji	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantLigatures	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantNumeric	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariantPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	fontVariationSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	forcedColorAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	frameSizing	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	grid	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	gridTemplate	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	hyphenateCharacter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	hyphenateLimitChars	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	hyphens	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	imageOrientation	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	inherits	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	initialLetter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	initialValue	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	interactivity	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	interestDelay	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	interestDelayEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	interestDelayStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	interpolateSize	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	lightingColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	lineBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	lineGapOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	marginTrim	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	marker	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	markerEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	markerMid	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	markerStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	maskType	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	mathDepth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	mathShift	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	mathStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	navigation	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	negative	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	objectViewBox	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	offset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	offsetAnchor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	offsetDistance	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	offsetPath	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	offsetPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	offsetRotate	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	orphans	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	overflowAnchor	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	overflowClipMargin	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	overlay	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	overrideColors	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	overscrollBehavior	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	overscrollBehaviorBlock	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	overscrollBehaviorInline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	overscrollBehaviorX	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	overscrollBehaviorY	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	pad	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	page	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	pageBreakAfter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	pageBreakBefore	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	pageBreakInside	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	pageMarginSafety	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	pageOrientation	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	paintOrder	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	perspective	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	perspectiveOrigin	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	positionAnchor	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	positionArea	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	positionTry	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	positionTryFallbacks	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	positionTryOrder	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	positionVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	prefix	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	printColorAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	range	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	readingFlow	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	readingOrder	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	resize	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	result	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	rowRule	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetCap	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetCapEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetCapStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetJunction	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetJunctionEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetJunctionStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleInsetStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleVisibilityItems	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rowRuleWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rubyAlign	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rubyOverhang	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rubyPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	rule	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleInset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleInsetCap	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleInsetEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleInsetJunction	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleInsetStart	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleOverlap	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleVisibilityItems	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	ruleWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	scrollAxisLock	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollBehavior	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollInitialTarget	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMargin	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginBlock	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginBlockEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginBlockStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginBottom	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginInline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginInlineEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginInlineStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginLeft	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginRight	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarginTop	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollMarkerGroup	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPadding	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingBlock	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingBlockEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingBlockStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingBottom	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingInline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingInlineEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingInlineStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingLeft	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingRight	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollPaddingTop	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollSnapAlign	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollSnapStop	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollSnapType	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollTargetGroup	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollTimeline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollTimelineAxis	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollTimelineName	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	scrollbarColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	scrollbarGutter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	scrollbarWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	shapeImageThreshold	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	shapeMargin	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	shapeOutside	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	shapeRendering	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	size	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	sizeAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	speak	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	speakAs	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	src	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	suffix	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	symbols	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	syntax	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	system	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	tabSize	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textAlignLast	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textAnchor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textAutospace	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textBox	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textBoxEdge	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textBoxTrim	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textCombineUpright	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textDecorationColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textDecorationInset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textDecorationSkipInk	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textDecorationStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textDecorationThickness	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textEmphasis	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textEmphasisColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textEmphasisPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textEmphasisStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textFit	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textJustify	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textOrientation	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textRendering	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textSizeAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textSpacingTrim	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textUnderlineOffset	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textUnderlinePosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textWrap	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textWrapMode	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	textWrapStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	timelineScope	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTrigger	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerActivationRange	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerActivationRangeEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerActivationRangeStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerActiveRange	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerActiveRangeEnd	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerActiveRangeStart	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerName	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	timelineTriggerSource	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	touchAction	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	transformBox	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	transformStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	triggerScope	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	types	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	unicodeBidi	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	unicodeRange	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	viewTimeline	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	viewTimelineAxis	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	viewTimelineInset	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	viewTimelineName	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	viewTransitionClass	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	viewTransitionGroup	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	viewTransitionName	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	viewTransitionScope	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitAppRegion	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	webkitAppearance	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitBackfaceVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitBackgroundSize	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	webkitBorderHorizontalSpacing	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	webkitBorderImage	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitBorderVerticalSpacing	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	webkitBoxDecorationBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitBoxReflect	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitClipPath	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitColumnBreakAfter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnBreakBefore	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnBreakInside	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnCount	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnRule	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnRuleColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnRuleStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnRuleWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnSpan	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumnWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitColumns	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitFontFeatureSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitFontSmoothing	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	webkitHyphenateCharacter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitLineBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitLocale	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitMaskBoxImage	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitMaskBoxImageOutset	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitMaskBoxImageRepeat	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitMaskBoxImageSlice	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitMaskBoxImageSource	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitMaskBoxImageWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitPerspective	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitPerspectiveOrigin	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitPerspectiveOriginX	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitPerspectiveOriginY	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitPrintColorAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitRtlOrdering	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitRubyPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitShapeImageThreshold	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitShapeMargin	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitShapeOutside	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTapHighlightColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextCombine	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextDecorationsInEffect	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	webkitTextEmphasis	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextEmphasisColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextEmphasisPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextEmphasisStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextOrientation	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextSecurity	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitTextSizeAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextStroke	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextStrokeColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTextStrokeWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitTransformOriginX	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	webkitTransformOriginY	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	webkitTransformOriginZ	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
+yonder	style	absent	webkitTransformStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	webkitUserDrag	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitUserModify	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	webkitUserSelect	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
+yonder	style	absent	webkitWritingMode	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	whiteSpaceCollapse	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	widows	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	windowDrag	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
+yonder	style	absent	wordSpacing	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
+yonder	style	absent	writingMode	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	absent	zoom	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
+yonder	style	extra	maskPositionX	difference 18: longhands libgarb reads that Chrome names otherwise
+yonder	style	extra	maskPositionY	difference 18: longhands libgarb reads that Chrome names otherwise
+chrome	img	absent	inert	left out until its feature is built (R3)
+chrome	img	absent	editContext	slice 5: null
+chrome	img	absent	popover	left out until its feature is built (R3)
+chrome	img	absent	onmousewheel	slice 5: H: an uncounted handler
+chrome	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
+chrome	img	absent	attributeStyleMap	slice 5: null (question 1)
+chrome	img	absent	attachInternals	slice 5: throws NotSupportedError
+chrome	img	absent	hidePopover	left out until its feature is built (R3)
+chrome	img	absent	showPopover	left out until its feature is built (R3)
+chrome	img	absent	togglePopover	left out until its feature is built (R3)
+chrome	img	absent	oninstallresult	slice 5: H: an uncounted handler
+chrome	img	absent	onscrollsnapchange	slice 5: H: an uncounted handler
+chrome	img	absent	onscrollsnapchanging	slice 5: H: an uncounted handler
+chrome	img	absent	focusGroup	slice 5: R:custom focusgroup (a DOMTokenList)
+chrome	img	absent	focusGroupStart	slice 5: R:boolean focusgroupstart
+chrome	img	absent	onbeforecopy	slice 5: H: an uncounted handler
+chrome	img	absent	onbeforecut	slice 5: H: an uncounted handler
+chrome	img	absent	onbeforepaste	slice 5: H: an uncounted handler
+chrome	img	absent	onsearch	slice 5: H: an uncounted handler
+chrome	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
+chrome	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
+chrome	img	absent	activeViewTransition	slice 5: null
+chrome	img	absent	computedStyleMap	slice 5: throws NotSupportedError
+chrome	img	absent	moveBefore	slice 4: M
+chrome	img	absent	requestPointerLock	slice 6: F:U
+chrome	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
+chrome	img	absent	startViewTransition	slice 5: throws NotSupportedError
+chrome	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
+chrome	img	absent	afterHTML	slice 5: throws NotSupportedError
+chrome	img	absent	appendHTML	slice 5: throws NotSupportedError
+chrome	img	absent	beforeHTML	slice 5: throws NotSupportedError
+chrome	img	absent	prependHTML	slice 5: throws NotSupportedError
+chrome	img	absent	replaceWithHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamAfterHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamAfterHTMLUnsafe	slice 5: throws NotSupportedError
+chrome	img	absent	streamAppendHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamAppendHTMLUnsafe	slice 5: throws NotSupportedError
+chrome	img	absent	streamBeforeHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamBeforeHTMLUnsafe	slice 5: throws NotSupportedError
+chrome	img	absent	streamHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamHTMLUnsafe	slice 5: throws NotSupportedError
+chrome	img	absent	streamPrependHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamPrependHTMLUnsafe	slice 5: throws NotSupportedError
+chrome	img	absent	streamReplaceWithHTML	slice 5: throws NotSupportedError
+chrome	img	absent	streamReplaceWithHTMLUnsafe	slice 5: throws NotSupportedError
+chrome	img	absent	ariaNotify	slice 5: M: does nothing
+chrome	img	absent	pseudo	slice 5: null
+chrome	img	absent	setHTML	slice 5: throws NotSupportedError
+chrome	img	absent	when	slice 5: throws NotSupportedError
+chrome	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
+chrome	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
+chrome	MouseEvent	absent	sourceCapabilities	slice 5: A: null
+chrome	MouseEvent	absent	pseudoTarget	slice 5: A: null
+chrome	style	absent	epubCaptionSide	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubTextCombine	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubTextEmphasis	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubTextEmphasisColor	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubTextEmphasisStyle	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubTextOrientation	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubTextTransform	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubWordBreak	difference 17: an -epub- spelling, which no page sets
+chrome	style	absent	epubWritingMode	difference 17: an -epub- spelling, which no page sets
+chrome	style	extra	maskPositionX	difference 18: longhands libgarb reads that Chrome names otherwise
+chrome	style	extra	maskPositionY	difference 18: longhands libgarb reads that Chrome names otherwise

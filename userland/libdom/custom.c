@@ -211,6 +211,14 @@ bool d_custom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element)
     return d != NULL && d->disable_shadow;
 }
 
+bool d_custom_name_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element)
+{
+    if (dom->custom == NULL || element->kind != OS64_HTML_ELEMENT || element->ns != OS64_HTML_NS_HTML ||
+        element->tag != OS64_HTML_TAG_UNKNOWN) return false;
+    const DDefinition *d = definition_named(dom->custom, element->name);
+    return d != NULL && d->disable_shadow;
+}
+
 static DDefinition *definition_constructed_by(const struct DCustomState *s, JSValueConst constructor)
 {
     for (DDefinition *d = s->definitions; d != NULL; d = d->next)
@@ -1754,6 +1762,12 @@ bool os64_dom_custom_failure(const os64_dom_t *dom, const char *name, char *out,
     if (d == NULL || d->failure == NULL || out == NULL || cap == 0) return false;
     os64_strcopy(out, cap, d->failure);
     return true;
+}
+
+bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host)
+{
+    return dom != NULL && host != NULL && os64_html_node_document(host) == dom->document->document &&
+           d_custom_name_disables_shadow(dom, host);
 }
 
 uint64_t os64_dom_custom_visits(const os64_dom_t *dom)

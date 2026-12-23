@@ -2885,6 +2885,83 @@ static void door_keep_image_cases(door_settled_fn settled)
     door_check(settled(), "frames door keep images: teardown returns every allocation");
 }
 
+/* decode() across same-origin documents: an img made in one window's
+ * document and adopted into the other's is decoded there, and its kept
+ * promise settles at the report of the provider that took the request,
+ * which is the document's binding and not the wrapper's maker. Both
+ * directions are given a provider here; yonder's answers pending for a
+ * frame's document (DEBTS.md, "A frame's images are painted but never told
+ * to its scripts"), so the frame's half waits there. */
+static os64_dom_image_status_t door_decode_answer = OS64_DOM_IMAGE_PENDING;
+static os64_dom_image_status_t door_decode_acquire(void *opaque, const os64_html_node_t *node, bool pixels,
+    os64_dom_image_view_t *view)
+{
+    (void)opaque;
+    (void)node;
+    (void)pixels;
+    static uint32_t pixel = 0xff00ff00;
+    memset(view, 0, sizeof(*view));
+    if (door_decode_answer == OS64_DOM_IMAGE_READY) {
+        view->surface = (draw2d_surface_t){&pixel, 1, 1, 4, sizeof(pixel), DRAW2D_ARGB8_STRAIGHT};
+        view->generation = 1;
+    }
+    return door_decode_answer;
+}
+
+/* The host's report for each finished img of `binding`'s: the event, not
+ * dispatched, then the settle. How many settled. */
+static unsigned door_decode_report(os64_dom_t *binding)
+{
+    unsigned settled = 0;
+    const os64_html_node_t *node;
+    bool failed;
+    while (os64_dom_image_event(binding, &node, &failed, true)) {
+        os64_js_outcome_t out;
+        if (os64_dom_image_settle(binding, node, failed, &out)) {
+            settled++;
+            door_check(out.status == OS64_JS_OK, "frames door decode: a settle's task completes");
+        }
+    }
+    return settled;
+}
+
+static void door_decode_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door decode: parent");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding,
+        door_find(page.document->document, "one"), "first", &out).context;
+    door_check(c1 != NULL, "frames door decode: a same-origin child");
+    os64_dom_image_provider_t images = {.acquire = door_decode_acquire, .release = door_image_release};
+    os64_dom_set_images(page.binding, &images);
+    os64_dom_set_images(first.binding, &images);
+    door_decode_answer = OS64_DOM_IMAGE_PENDING;
+    door_run(first.realm, "globalThis.fi=document.createElement('img');fi.src='https://a.test/f.png';",
+        "frames door decode: an img made in the frame");
+    door_run(page.realm,
+        "globalThis.got={};const f=frames[0].fi;document.adoptNode(f);document.body.appendChild(f);"
+        "f.decode().then(()=>got.adopted='resolved',e=>got.adopted=e.name);"
+        "globalThis.ti=document.createElement('img');ti.src='https://a.test/t.png';",
+        "frames door decode: adopted into the top document and decoded there");
+    door_run(first.realm,
+        "globalThis.got={};const t=parent.ti;document.adoptNode(t);document.body.appendChild(t);"
+        "t.decode().then(()=>got.mirror='resolved',e=>got.mirror=e.name);",
+        "frames door decode: the mirror, made in the top document and decoded in the frame");
+    door_run(page.realm, "assert(!('adopted' in got),'kept: '+got.adopted);", "frames door decode: kept");
+    door_decode_answer = OS64_DOM_IMAGE_READY;
+    unsigned top = door_decode_report(page.binding), frame = door_decode_report(first.binding);
+    door_check(top == 1 && frame == 1, "frames door decode: each binding's report settles its own document's decode");
+    door_run(page.realm, "assert(got.adopted==='resolved','adopted: '+got.adopted);",
+        "frames door decode: the adopted img's decode resolves at the load");
+    door_run(first.realm, "assert(got.mirror==='resolved','mirror: '+got.mirror);",
+        "frames door decode: the mirror's decode resolves at the load");
+    door_decode_answer = OS64_DOM_IMAGE_PENDING;
+    door_close(&page);
+    door_check(settled(), "frames door decode: teardown returns every allocation");
+}
+
 /* With the modern switch off the window has no Selection and no timing
  * entry, and the engine may never have met their classes: the keep makes
  * neither and commits all the same. */
@@ -3087,7 +3164,7 @@ static void door_transition_names_cases(door_settled_fn settled)
         "for(const n of ['ontransitionrun','ontransitionstart','ontransitionend','ontransitioncancel',"
         "'onwebkitanimationstart','onwebkitanimationend','onwebkitanimationiteration','onwebkittransitionend']){"
         "assert(Object.getOwnPropertyDescriptor(window,n)&&Object.getOwnPropertyDescriptor(Document.prototype,n)&&"
-        "Object.getOwnPropertyDescriptor(Element.prototype,n),n+' in the frame');"
+        "Object.getOwnPropertyDescriptor(HTMLElement.prototype,n),n+' in the frame');"
         "assert(window[n]===null&&document[n]===null&&document.body[n]===null,n+' reads null');}",
         "frames door transition names fr01: the frame's handler properties");
     door_run(page.realm,
@@ -3225,6 +3302,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_keep_refusals(settled);
     door_keep_cases(settled, cut, cut_end);
     door_keep_image_cases(settled);
+    door_decode_cases(settled);
     door_keep_timeout_cases(settled);
     door_keep_commit_refusals(settled);
     door_tree_cases(settled);

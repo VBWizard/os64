@@ -48,6 +48,35 @@ typedef struct {
 #define H_NODE_WAIT 64u    /* queued for an older snapshot to leave */
 #define H_NODE_FRESH 32u   /* detachment completed at the storage epoch */
 static inline HMeta *h_meta(const HNode *n) { return (HMeta *)(n + 1); }
+/* A node slot on its arena's free list (HDoc.free_nodes) is POISONED in a
+ * build with AddressSanitizer, all of it but the `next` that links the list.
+ * A freed slot is zeroed, then reused by the next node made, so a pointer
+ * kept to a freed node reads zeros or a stranger and nothing else says it
+ * was ever freed; poisoned, the first read through it is a report. Slots are
+ * sixteen-byte aligned and `next` is a pointer, so both poisoned spans
+ * begin and end on ASan's eight-byte granules. A build without the
+ * sanitizer compiles both to nothing. */
+#if defined(__SANITIZE_ADDRESS__)
+#define H_POISON_SLOTS 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define H_POISON_SLOTS 1
+#endif
+#endif
+#ifdef H_POISON_SLOTS
+void __asan_poison_memory_region(void const volatile *addr, size_t size);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
+static inline void h_slot_poison(HNode *n)
+{
+    size_t link = offsetof(HNode, next), after = link + sizeof(n->next);
+    __asan_poison_memory_region(n, link);
+    __asan_poison_memory_region((char *)n + after, sizeof(*n) + sizeof(HMeta) - after);
+}
+static inline void h_slot_unpoison(HNode *n) { __asan_unpoison_memory_region(n, sizeof(*n) + sizeof(HMeta)); }
+#else
+static inline void h_slot_poison(HNode *n) { (void)n; }
+static inline void h_slot_unpoison(HNode *n) { (void)n; }
+#endif
 /* Snapshot slots record storage epochs; document revisions stay local. */
 #define H_PINS 16
 struct HDoc {
@@ -91,6 +120,11 @@ struct HDoc {
      * detached nodes and template contents. Zero rules out explicit owners;
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
+    /* Declarative templates whose document is this one that something
+     * still referred to as they left an open stack, and so were left
+     * charged rather than freed (h_stack_leave, the census's
+     * `templates_kept`). */
+    size_t templates_kept;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
     /* The input and work limits the arena's own parser was given, which a
      * parser of a document of its own in this arena takes per open: what
@@ -374,6 +408,24 @@ struct os64_html_parser {
     size_t templates_n, templates_cap;
     HNode *form, *head;
     const HNode *fragment_context; /* borrowed read-only for this isolated parse */
+    /* A parse that allows declarative shadow roots: its caller's policy,
+     * borrowed for the parse (a fragment parse's argument, or a document
+     * parse's os64_html_options_t.declarative). NULL for every other parse.
+     * A declarative template is on the open stack and in no tree, and its
+     * `template_contents` is the root it made (its host's, not the
+     * template's: the root's word names the host). h_stack_leave clears it
+     * as the template leaves the stack, and in a document parse frees the
+     * template at the end of the token (`left_templates`) unless something
+     * still refers to it as it leaves, when it is kept charged and counted
+     * (HDoc.templates_kept). */
+    const os64_html_declarative_t *declarative;
+    /* Declarative templates that have left the open stack in the token
+     * being processed and that nothing else refers to, linked through
+     * `next` (a template in no tree has no sibling to name there). h_tree
+     * frees them once the token's handler has returned, and the parser's
+     * release frees what its own trim left: a handler may still read the
+     * node it has just popped, as the pop-until-a-template loops do. */
+    HNode *left_templates;
     bool started, eof_sent, previous_cr, form_borrowed;
     unsigned char prescan[1024];
     size_t prescan_len;
@@ -432,6 +484,15 @@ void h_slots_forget(HDoc *d, const HNode *root);
 /* Marks the shadow roots a change may have reassigned (shadow.c). */
 void h_slots_note(HDoc *d, const os64_html_change_t *c);
 void h_slots_mark(HDoc *d, const HNode *root);
+void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options);
+/* A root has just been attached to `host` in a document a reader may be
+ * reading: the change log gets one CHILDREN entry on the host, nothing
+ * added or removed, at the version as it stands. The listener is told
+ * nothing: DOM queues no mutation record for attaching a root. */
+void d_shadow_attached(HDoc *d, HNode *host);
+void d_shadows_arrived(HDoc *d, HNode *root);
+/* Frees a node that is in no tree, no unit and no list, alone. */
+void d_node_free(HDoc *d, HNode *n);
 void *d_node_alloc(HDoc *d, size_t size, int64_t *why);
 void d_transfer_blocks(HDoc *to, HDoc *from);
 HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why);
@@ -477,6 +538,10 @@ static inline bool d_iframe(const HNode *node)
 HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
                        const char *utf8, size_t len, bool scripting, bool keep_root,
                        uint64_t max_work, uint64_t *work, int64_t *status);
+/* os64_html_parse_fragment_declarative with its work budget chosen. */
+HNode *h_parse_fragment_declarative(os64_html_document_t *doc, const HNode *context, const char *utf8,
+                                   size_t len, bool scripting, const os64_html_declarative_t *declarative,
+                                   uint64_t max_work, uint64_t *work, int64_t *status);
 void h_fragment_start(os64_html_parser_t *p);
 /* Give up a ledger block something may have borrowed: freed at once when no
  * pinned snapshot is older than the change that replaced it, else kept
@@ -557,6 +622,29 @@ bool h_nodes_push(os64_html_parser_t *p, HNodes *list, HNode *n);
 /* These helpers balance the parser-owned references without collecting
  * transient token-algorithm pointers. */
 void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length);
+/* A template element a declarative template made: its contents are a
+ * shadow root, whose word names the host, where an ordinary template's
+ * contents name the template. */
+static inline bool h_declarative_template(const HNode *n)
+{
+    return n->template_contents && (const HNode *)*h_word(n->template_contents) != n;
+}
+/* `n` leaving the open stack of a parse that allows declarative roots, in
+ * place of the stack dropping its reference (the callers test
+ * os64_html_parser.declarative first, so any other parse pays one pointer
+ * test a pop). A declarative template lets go of its contents, its host's
+ * root, before the stack's reference goes: a walk or a collection starting
+ * at the template would enter the root, climb from it to the host and free
+ * the host's tree. Then, in a document parse, the template is freed alone
+ * if the stack's reference was the last, at the end of the token
+ * (`left_templates`), and otherwise kept charged and counted
+ * (HDoc.templates_kept). A fragment parse keeps it: its temporary
+ * document is freed whole, and its copy indexes nodes by their count at
+ * birth (fragment.c), which a free would make collide. */
+void h_stack_leave(os64_html_parser_t *p, HNode *n);
+/* Frees `left_templates` (h_stack_leave): no handler is running that may
+ * still hold one. */
+void h_templates_free(os64_html_parser_t *p);
 void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *node);
 HNode *h_current(os64_html_parser_t *p);
 /* Keep the ordinary document dispatch to one current-node call. */

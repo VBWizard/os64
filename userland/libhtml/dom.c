@@ -356,6 +356,7 @@ void os64_html_census(const os64_html_document_t *doc, os64_html_census_t *out)
     if (doc == NULL)
         return;
     HDoc *d = (HDoc *)doc;
+    out->templates_kept = d->templates_kept;
     for (HDoc *arena = d->group ? d->group->first : d; arena; arena = d->group ? arena->group_next : NULL) {
         for (HNode *n = arena->live_nodes; n; n = h_meta(n)->live_next) {
             if (d_node_document_owner(n) != d)
@@ -394,7 +395,12 @@ static void node_free(HDoc *d, HNode *n)
 {
     d = h_meta(n)->allocation_owner;
     HMeta *m = h_meta(n);
-    HDoc *document = d_node_document_owner(n);
+    /* The owner of the node's document keeps three counts, and is found
+     * through the document node, which is read only for a node one of them
+     * counts. A node can be freed after its document node: an abandoned
+     * arrival's html element, never linked, is a unit of its own beside
+     * its document's (core.c, release), and counts in none of them. */
+    HDoc *document = n->form_owner || d_form_input(n) || d_iframe(n) ? d_node_document_owner(n) : NULL;
     if (n->form_owner) {
         if (!document->records)
             d_fatal("libhtml: form-owner record count underflow\n");
@@ -432,8 +438,10 @@ static void node_free(HDoc *d, HNode *n)
             bytes[i] = 0;
         n->next = d->free_nodes;
         d->free_nodes = n;
+        h_slot_poison(n);
     }
 }
+void d_node_free(HDoc *d, HNode *n) { node_free(d, n); }
 static void subtree_free(HDoc *d, HNode *root)
 {
     for (HDoc *member = d->group ? d->group->first : d; member;
@@ -1466,7 +1474,9 @@ int64_t os64_html_document_templates(os64_html_document_t *doc, HNode *document,
     for (HDoc *arena = d->group ? d->group->first : d; arena;
          arena = d->group ? arena->group_next : NULL)
         for (HNode *n = arena->live_nodes; n; n = h_meta(n)->live_next)
-            if (n->template_contents && os64_html_node_document(n) == document)
+            /* An open declarative template's contents are its host's
+             * shadow root, which is in the host's document, not inert. */
+            if (n->template_contents && !h_declarative_template(n) && os64_html_node_document(n) == document)
                 d_document_walk(n->template_contents, inert);
     /* Installing this ownership association changes no rendered tree, style
      * or control state. Do not invalidate a model built before DOM binding. */
@@ -1515,8 +1525,7 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
         if (from != to) d_ranges_adopted(from, to);
         /* Existing node serials belong to their allocation arenas. Slot
          * caches also key by node identity, so no serial is reassigned. */
-        for (HNode *n = node; n; n = lifetime_next(node, n))
-            if (n->shadow_root) { to->shadows = true; h_slots_mark(to, n->shadow_root); }
+        d_shadows_arrived(to, node);
         moved(from);
         if (from != to) moved(to);
     }
@@ -1695,21 +1704,41 @@ static HNode *contents_new(HDoc *d, HNode *template, int64_t *why)
     }
     return fragment;
 }
-/* A root for `host`, however it is made (attached, or a clonable host's
- * copy): from now every change to the document is described, for slot
- * marking, and the root's first assignment is one to report. */
+/* `root`, a FRAGMENT nobody owns, becomes `host`'s shadow root, however it
+ * was made (attached, a clonable host's copy, a declarative template's):
+ * from now every change to the document is described, for slot marking,
+ * and the root's first assignment is one to report. */
+void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options)
+{
+    *h_word(root) = (size_t)host;
+    root->shadow = options;
+    host->shadow_root = root;
+    h_meta(root)->document = (HNode *)os64_html_node_document(host);
+    root->xml_document = host->xml_document;
+    d->shadows = true;
+    h_slots_mark(d, root);
+}
+void d_shadow_attached(HDoc *d, HNode *host)
+{
+    os64_html_change_t change = {.kind = OS64_HTML_CHANGE_CHILDREN, .target = host, .version = d->version};
+    log_change(d, &change);
+}
+/* The shadow roots in `root`'s subtree have just become `d`'s (adopted, or
+ * a fragment parse's copy handed over): `d` has shadow roots, and each
+ * root's first assignment is one to report. */
+void d_shadows_arrived(HDoc *d, HNode *root)
+{
+    for (HNode *n = root; n; n = lifetime_next(root, n))
+        if (n->shadow_root) {
+            d->shadows = true;
+            h_slots_mark(d, n->shadow_root);
+        }
+}
 static HNode *shadow_new(HDoc *d, HNode *host, uint8_t options, int64_t *why)
 {
     HNode *root = node_new(d, FRAGMENT, why);
-    if (root) {
-        *h_word(root) = (size_t)host;
-        root->shadow = options;
-        host->shadow_root = root;
-        h_meta(root)->document = (HNode *)os64_html_node_document(host);
-        root->xml_document = host->xml_document;
-        d->shadows = true;
-        h_slots_mark(d, root);
-    }
+    if (root)
+        d_shadow_link(d, host, root, options);
     return root;
 }
 
@@ -2667,18 +2696,33 @@ os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_n
     HNode *root = shadow_new(d, host, options, &why);
     if (root) {
         d_version_advance(d);
-        os64_html_change_t change = {.kind = OS64_HTML_CHANGE_CHILDREN, .target = host,
-                                     .version = d->version};
-        log_change(d, &change);
+        d_shadow_attached(d, host);
     }
     say(status, why);
     return root;
+}
+
+bool os64_html_shadow_declarative(const os64_html_node_t *root)
+{
+    return os64_html_shadow_host(root) && (root->shadow & OS64_HTML_SHADOW_DECLARATIVE);
+}
+
+void os64_html_shadow_undeclare(os64_html_document_t *doc, os64_html_node_t *root)
+{
+    if (doc && os64_html_shadow_host(root) && ours((HDoc *)doc, root))
+        root->shadow &= (uint8_t)~OS64_HTML_SHADOW_DECLARATIVE;
 }
 
 const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *n)
 {
     const HNode *owner = n && n->kind == FRAGMENT ? host(n) : NULL;
     return owner && owner->shadow_root == n ? owner : NULL;
+}
+
+const os64_html_node_t *os64_html_template_host(const os64_html_node_t *n)
+{
+    const HNode *owner = n && n->kind == FRAGMENT ? host(n) : NULL;
+    return owner && owner->template_contents == n ? owner : NULL;
 }
 
 const os64_html_node_t *os64_html_shadow_including_parent(const os64_html_node_t *n)

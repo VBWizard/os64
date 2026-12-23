@@ -5382,6 +5382,8 @@ const char *garb_mark_name(garb_mark_t mark)
 
 // Whether two values say the same, by content: a winner read through
 // var(), or from a style attribute parsed again, is a new copy each time.
+// A colour is its channels, not the keyword it was written as, which is
+// the style writer's alone: `red` and `#f00` say the same.
 static bool val_same(const garb_val_t *a, const garb_val_t *b);
 static bool calc_same(const garb_calc_t *a, const garb_calc_t *b)
 {

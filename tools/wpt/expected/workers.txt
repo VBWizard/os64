@@ -377,6 +377,7 @@ WorkerGlobalScope-close.html	Test errors are delivered after close.
 WorkerGlobalScope-close.html	Test sending a message after closing.
 WorkerGlobalScope-close.html	Test terminating a worker after close.
 WorkerGlobalScope-close.html	Test type of close function.
+WorkerGlobalScope-close.html	Test workers do not deliver pending events.
 WorkerGlobalScope_ErrorEvent_colno.htm	 WorkerGlobalScope onerror event handler argument: col 
 WorkerGlobalScope_ErrorEvent_filename.htm	 WorkerGlobalScope onerror event handler argument: location 
 WorkerGlobalScope_ErrorEvent_lineno.htm	 WorkerGlobalScope onerror event handler argument: line 

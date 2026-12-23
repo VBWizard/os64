@@ -210,10 +210,12 @@ otherwise stated; function names are search anchors.
   DEBTS.md's frames row) are where 10/23 left them; `opener` and
   `window.open` are WINDOW_OPEN.md's since.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
-  `stop`) and P3c (window named access) have not landed; their DEBTS
-  rows stand ("`window.name` and `Node.baseURI` are absent"; "Window
-  named access is absent"). The sentences § What the open slices do now
-  gives them still bind whoever builds them, before or after F1.
+  `stop`) has not landed; its DEBTS row stands ("`window.name` and
+  `Node.baseURI` are absent"). P3c (window named access) has: the Window's
+  named properties are every binding's since 2026-12-21, and its DEBTS
+  row ("Window named access is absent") is paid. The sentences § What the
+  open slices do now gives P3a still bind whoever builds it, before or
+  after F1.
 
 - **Runtime state is more than a context.** `libjs/runtime/runtime.c`
   keeps one context, script host, module loader, rejection registry,
@@ -349,13 +351,13 @@ P5 (its RESULT lines go to yonder's standard output, so `yonder
 --exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
 keeps them). A record made with frames on replays with the switch off
 (DEBTS.md, the replay corpus).
-With frames on the window has named properties (an element's id, or a
-form's, image's, embed's or object's name, read as `window.x`, which the
-standalone binding does not offer), so a
-name the window lacks is asked of the window's name index however it is
-read, and twice read as `window.x` when the page has a record (the miss
-census); with frames off a miss asks nothing (js-bench's misses parts
-price it).
+The window has named properties (an element's id, or a form's, image's,
+embed's or object's name, read as `window.x`), with frames on or off: they
+are the Window's, not the switch's (since 2026-12-21; until then only a
+frames-on binding offered them). So a name the window lacks is asked of the
+window's name index however it is read, and twice read as `window.x` when
+the page has a record (the miss census); js-bench's misses parts price it.
+With frames off no frame is ever found, and the elements alone answer.
 
 **As built, F.7.10 (#842): a binding asks its hot questions through a
 pass.** The questions a binding asks on every call (which realm a context
@@ -1105,7 +1107,7 @@ allocates nothing (8.0, 8.1 and 19 to 20 µs). Not built, each a DEBTS.md
 row: the one measured slot a frame still being parsed shares with its
 root under a root not on screen, a frame's forced layouts on the status line, the paint-only
 shortcut for a frame's box reads, and a scroll into view carried to the
-parent. `scrollIntoView` is built in no document. Cases:
+parent (`scrollIntoView`'s does carry: MEMBERS.md § scrollIntoView's seam). Cases:
 `tools/test_yonder_frames_geometry.inc` (`YONDER_FRAMES_ONLY=geometry`):
 a frame's canvas drawn by its own script, by its parent's and by its own
 task, each marked where it shows, a frame's marked in each of 100 passes
@@ -2068,11 +2070,11 @@ not a claim that the remaining changes are one-line extensions.
   context's name, and `open` with `_self`/`_parent`/`_top`
   is a navigation ask that takes a stable target context. DEBTS: "`window.name`
   and `Node.baseURI` are absent".
-- **0e P3c — NOT LANDED.** When it is: named access on the window
-  resolves frames by name first (the standard's order: the child
-  contexts, then the tree's named elements), so the global-miss hook
-  (patch 0008, `os64_dom_set_global_miss`) takes the context, not the
-  global. DEBTS: "Window named access is absent".
+- **0e P3c — LANDED** (F.4's WindowProperties, every binding's since
+  2026-12-21): named access on the window resolves frames by name first
+  (the standard's order: the child contexts, then the tree's named
+  elements); a binding with no origin has no child contexts, and its
+  elements alone answer. DEBTS: "Window named access is absent", paid.
 - **Slice 3 (modules) — LANDED, map per host.** `struct yonder_modules`
   hangs off the page's script host with the runtime, the import map and
   the record's compile totals. Since F.7.20 a frame's member host has a
