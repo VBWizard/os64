@@ -661,19 +661,32 @@ declarative-shadow-dom-attachment.html	Declarative Shadow DOM as a child of <wbr
 declarative-shadow-dom-attachment.html	Declarative Shadow DOM as a child of <wbr>, with mode=invalid, delegatesFocus=true. Should be disallowed.
 declarative-shadow-dom-attachment.html	Declarative Shadow DOM as a child of <wbr>, with mode=open, delegatesFocus=false. Should be disallowed.
 declarative-shadow-dom-attachment.html	Declarative Shadow DOM as a child of <wbr>, with mode=open, delegatesFocus=true. Should be disallowed.
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: Basic test
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: Closed shadow root attribute
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: Feature detection
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: Fragment parser basic test
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: Invalid shadow root attribute
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: Missing closing tag
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: Multiple roots
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: clonable attribute
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: declarative shadow roots are not supported by the template element
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: delegates focus attribute
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: explicit test that exceptions are not thrown
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: template containing (deeply nested) declarative shadow root
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: template containing a template containing declarative shadow root
 declarative-shadow-dom-basic.html	Declarative Shadow DOM: template containing closed declarative shadow root and UA shadow root
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: template containing declarative shadow root (with shadowrootclonable)
+declarative-shadow-dom-basic.html	Declarative Shadow DOM: template containing declarative shadow root and UA shadow root
 declarative-shadow-dom-basic.html	Shadowrootclonable reflection
 declarative-shadow-dom-basic.html	Shadowrootclonable reflection, setter
 declarative-shadow-dom-basic.html	Shadowrootdelegatesfocus reflection
 declarative-shadow-dom-basic.html	Shadowrootdelegatesfocus reflection, setter
+declarative-shadow-dom-basic.html	Shadowrootmode reflection
+declarative-shadow-dom-basic.html	Shadowrootmode reflection, setter
+declarative-shadow-dom-repeats-2.html	Repeated declarative shadow roots keep only the first
+declarative-shadow-dom-repeats.html	Calling attachShadow() on declarative shadow root must match all parameters
+declarative-shadow-dom-repeats.html	Calling attachShadow() on declarative shadow root must match mode
+declarative-shadow-dom-repeats.html	Repeated declarative shadow roots keep only the first
 declarative-shadow-dom-serialization.html	nested elements inside shadow root are serialized
 declarative-shadow-dom-serialization.html	shadow root children are serialized inside template
 declarative-shadow-dom-slot-assignment-serialization.html	shadowrootslotassignment=named is not serialized as it's the default
@@ -683,6 +696,9 @@ declarative-shadow-dom-slot-assignment.html	Declarative Shadow DOM: shadowrootsl
 declarative-shadow-dom-slot-assignment.html	shadowrootslotassignment reflection
 declarative-shadow-dom-slot-assignment.html	shadowrootslotassignment reflection, setter
 declarative-with-disabled-shadow.html	Declarative Shadow DOM: declarative shadow should fail if attachShadow() already called
+gethtml-ordering.html	attribute position
+gethtml-ordering.html	both template and attribute position
+gethtml-ordering.html	template position
 gethtml.html	Element.getHTML() on <a> with shadow tree contents.
 gethtml.html	Element.getHTML() on <a><span>light</span> with shadow tree contents.
 gethtml.html	Element.getHTML() on <abbr> with shadow tree contents.
@@ -7591,7 +7607,14 @@ gethtml.html	ShadowRoot.getHTML() on <video> with shadow tree contents.
 gethtml.html	ShadowRoot.getHTML() on <video><span>light</span> with shadow tree contents.
 gethtml.html	ShadowRoot.getHTML() on <wbr> with shadow tree contents.
 gethtml.html	ShadowRoot.getHTML() on <wbr><span>light</span> with shadow tree contents.
+innerhtml-before-closing-tag.html	Declarative Shadow DOM: innerHTML should work while parsing streaming declarative shadow root <template>
 innerhtml-on-ordinary-template.html	Declarative Shadow DOM: innerHTML should work on <template shadowroot> that is left over
+move-template-before-closing-tag.html	Moving the template node during parsing should attach to initial parent (content after observer)
+move-template-before-closing-tag.html	Moving the template node during parsing should attach to initial parent (content before observer)
 move-template-before-closing-tag.html	Moving the template node from invalid parent to valid parent should still not attach
+script-access.html	Streaming Declarative Shadow DOM: template .content() should be null
+script-access.html	Synchronous mutation events should not be fired during streaming declarative shadow DOM parsing
+tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-idl-absent-and-empty.html	Declarative shadow roots with absent or empty shadowrootadoptedstylesheets adopt no stylesheets.
 tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-invalid-specifier.html	Unresolvable bare specifier produces no entry and applies no styles.
-tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-serialization.html	Element.getHTML() round-trips shadowrootadoptedstylesheets across absent, empty, basic, and whitespace values.
+tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-same-document.html	adoptedStyleSheets is populated from a <template> element's shadowrootadoptedstylesheets attribute via Document.parseHTMLUnsafe.
+tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-serialization.html	ShadowRoot.getHTML() returns children-only markup (no wrapping template).

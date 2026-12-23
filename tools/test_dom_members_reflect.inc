@@ -13,8 +13,6 @@
 
 static const struct { const char *interface, *member, *reason; } kReflectDiffer[] = {
     {"HTMLImageElement", "loading", "HTML's default, eager, where Chrome reads auto (MEMBERS.md difference 16)"},
-    {"HTMLTemplateElement", "shadowRootMode", "absent until the document parser makes declarative roots "
-                                              "(MEMBERS.md difference 19)"},
 };
 
 static void dom_members_reflect_cases(void)
@@ -66,6 +64,8 @@ static void dom_members_reflect_cases(void)
         "var o=document.createElement('div');o.id='members-out';o.setAttribute('data-out',out.join('\\n'));"
         "document.body.appendChild(o);");
     os64_dom_options_t options = p2b_options(MEMBERS_CAPTURE_URL);
+    /* yonder's own switches: shadowRootMode exists with shadow trees. */
+    options.shadow_trees = true;
     DomFixture f = fixture_new(&options);
     char *ours = NULL;
     if (fixture_ready(&f)) {

@@ -169,6 +169,7 @@ insert_adjacent_html.html	beforeBegin content without next sibling
 insert_adjacent_html.html	beforeBegin content2 test again, now that there's a next sibling
 insert_adjacent_html.html	beforeBegin content2 without next sibling
 parsed-document-origin.window.html	DOMParser's parseFromString() with text/html
+parsed-document-origin.window.html	Document.parseHTMLUnsafe()
 parsed-document-origin.window.html	This document has a tuple origin (prerequisite for the tests below)
 parsed-document-origin.window.html	createDocument()
 parsed-document-origin.window.html	createHTMLDocument()

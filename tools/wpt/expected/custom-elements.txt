@@ -198,18 +198,28 @@ reactions/Element.html	toggleAttribute (force false) on Element must not enqueue
 reactions/Element.html	toggleAttribute (only removes) on Element must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/Element.html	toggleAttribute (only removes) on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/Element.html	toggleAttribute (only removes) on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/ElementContentEditable.html	contentEditable on ElementContentEditable must enqueue an attributeChanged reaction when adding contenteditable content attribute
+reactions/ElementContentEditable.html	contentEditable on ElementContentEditable must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	accessKey on HTMLElement must enqueue an attributeChanged reaction when adding accesskey content attribute
+reactions/HTMLElement.html	accessKey on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/HTMLElement.html	dir on HTMLElement must enqueue an attributeChanged reaction when adding dir content attribute
 reactions/HTMLElement.html	dir on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	draggable on HTMLElement must enqueue an attributeChanged reaction when adding draggable content attribute
+reactions/HTMLElement.html	draggable on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/HTMLElement.html	hidden on HTMLElement must enqueue an attributeChanged reaction when adding hidden content attribute
 reactions/HTMLElement.html	hidden on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/HTMLElement.html	innerText on HTMLElement must enqueue a disconnected reaction
 reactions/HTMLElement.html	lang on HTMLElement must enqueue an attributeChanged reaction when adding lang content attribute
 reactions/HTMLElement.html	lang on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/HTMLElement.html	outerText on HTMLElement must enqueue a disconnected reaction
+reactions/HTMLElement.html	spellcheck on HTMLElement must enqueue an attributeChanged reaction when adding spellcheck content attribute
+reactions/HTMLElement.html	spellcheck on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/HTMLElement.html	tabIndex on HTMLElement must enqueue an attributeChanged reaction when adding tabindex content attribute
 reactions/HTMLElement.html	tabIndex on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/HTMLElement.html	title on HTMLElement must enqueue an attributeChanged reaction when adding title content attribute
 reactions/HTMLElement.html	title on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	translate on HTMLElement must enqueue an attributeChanged reaction when adding translate content attribute
+reactions/HTMLElement.html	translate on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/NamedNodeMap.html	removeNamedItem on NamedNodeMap must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/NamedNodeMap.html	removeNamedItem on NamedNodeMap must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/NamedNodeMap.html	removeNamedItem on NamedNodeMap must not enqueue an attributeChanged reaction when removing an unobserved attribute
@@ -255,6 +265,7 @@ reactions/customized-builtins/HTMLInputElement.html	No tests if HTMLInputEement 
 registries/Document-customElementRegistry.html	customElementRegistry on a document should return window.customElements by default
 registries/Document-customElementRegistry.html	customElementRegistry on a document without a browsing context should return null
 registries/Element-customElementRegistry.html	customElementRegistry on a newly constrcuted element should return window.customElements by default
+registries/Element-customElementRegistry.html	customElementRegistry on an element inside a declarative shadow DOM should return window.customElements by default
 registries/ShadowRoot-init-customElementRegistry.html	A newly attached connected ShadowRoot should use the global registry by default
 registries/ShadowRoot-init-customElementRegistry.html	A newly attached disconnected ShadowRoot should use the global registry by default
 registries/scoped-registry-append.html	Inserting a node from another document with null registry results in the custom element registry to be set and upgraded.
@@ -263,6 +274,7 @@ registries/scoped-registry-define-upgrade-criteria.html	Adding definition to glo
 registries/template.window.html	Custom element upgrades inside a declarative shadow root parsed via template.setHTMLUnsafe()
 registries/template.window.html	Serializing a global registry ShadowRoot with a global registry host (document)
 registries/template.window.html	Serializing a null registry ShadowRoot with a null registry host (document)
+registries/template.window.html	shadowRootCustomElementRegistry reflects as string
 registries/upgrade.html	Elements inside a template contents DocumentFragment node
 registries/upgrade.html	Two elements as children of the upgraded node
 registries/upgrade.html	Two elements as descendants of the upgraded node

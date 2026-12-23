@@ -1,6 +1,8 @@
 /* THE HTML FAMILY (MEMBERS.md's HTML family slice): getHTML, setHTMLUnsafe
  * and the Unsafe partial updates on Element, CharacterData and ShadowRoot,
- * with the fragment parser's declarative shadow roots. The capture pages
+ * with the fragment parser's declarative shadow roots, and
+ * Document.parseHTMLUnsafe (MEMBERS.md § Declarative shadow roots in the
+ * document, as built). The capture pages
  * (tools/members/html_dsd.js) run page by page, each on a fixture of its
  * own with shadow trees on, and their lines are compared with Chrome 159's
  * (tools/members/chrome159_html_dsd.txt) line for line. A thrown exception
@@ -9,14 +11,11 @@
  * name, each with its reason; a listed line that agrees fails, so the list
  * cannot go stale. MEMBERS_PRINT=1 prints yonder's lines. */
 
-#define HTML_PARSE_UNSAFE "Document.parseHTMLUnsafe is left out (MEMBERS.md's HTML family slice)"
 #define HTML_SANITIZER "a sanitizer other than undefined throws NotSupportedError: yonder has no Sanitizer (DEBTS.md)"
 #define HTML_MANUAL "manual slot assignment is not built: attachShadow refuses it and a declarative template makes a named root (DEBTS.md)"
 #define HTML_RECORDS "a replace all is several mutation records, not one (DEBTS.md)"
 #define HTML_UPGRADE "a defined custom element a fragment parse makes is upgraded only when connected (DEBTS.md)"
 static const struct { const char *test, *reason; } kHtmlDiffer[] = {
-    {"lengths", HTML_PARSE_UNSAFE},
-    {"F5 parseHTMLUnsafe", HTML_PARSE_UNSAFE},
     {"F6 outerHTML set", "outerHTML has no setter (MEMBERS.md difference 9)"},
     {"I1 records", HTML_RECORDS},
     {"U7 records for template setHTMLUnsafe", HTML_RECORDS},
@@ -29,7 +28,6 @@ static const struct { const char *test, *reason; } kHtmlDiffer[] = {
     {"E6b slotassignment manual", HTML_MANUAL},
     {"J19 all attributes order", "getHTML writes no shadowrootslotassignment and no shadowrootcustomelementregistry (DEBTS.md)"},
     {"E7b registry", "shadowrootcustomelementregistry is ignored: a declarative root takes its document's registry (DEBTS.md)"},
-    {"Q1 reflections", "shadowRootMode is held back (MEMBERS.md difference 19)"},
     {"L3 detached context: upgrade?", HTML_UPGRADE},
     {"L5 innerHTML detached upgrade", HTML_UPGRADE},
 };
@@ -192,8 +190,8 @@ static void members_html_own_cases(void)
           "members: innerHTML costs what it did before the HTML family");
     fixture_free(&f);
 
-    /* With shadow trees off: no ShadowRoot members, and setHTMLUnsafe
-     * parses as innerHTML does, the template kept. */
+    /* With shadow trees off: no ShadowRoot members and no shadowRootMode,
+     * and setHTMLUnsafe parses as innerHTML does, the template kept. */
     options.shadow_trees = false;
     f = fixture_new(&options);
     check(f.binding != NULL, "members: a fixture with shadow trees off");
@@ -204,7 +202,8 @@ static void members_html_own_cases(void)
         "var t=h.firstChild.firstChild;"
         "assert(t.localName==='template'&&t.content.firstChild.localName==='b'&&!('shadowRoot' in h.firstChild),"
         "'the template kept');"
-        "assert(h.getHTML()===h.innerHTML&&typeof ShadowRoot==='undefined','getHTML is innerHTML');",
+        "assert(h.getHTML()===h.innerHTML&&typeof ShadowRoot==='undefined','getHTML is innerHTML');"
+        "assert(!('shadowRootMode' in t)&&'shadowRootClonable' in t,'no shadowRootMode');",
         "members: the HTML family with shadow trees off");
     fixture_free(&f);
 
@@ -244,8 +243,99 @@ static void members_html_own_cases(void)
     child_install_close(&cf, OS64_JS_TEARDOWN_FATAL);
 }
 
+/* Document.parseHTMLUnsafe: the document parser's parse, with scripting
+ * off and declarative roots allowed, and a later open() of its document
+ * allowing them too. Each answer is Chrome 159's for the same step. */
+static void members_parse_html_unsafe_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.shadow_trees = true;
+    DomFixture f = fixture_new(&options);
+    check(f.binding != NULL, "members: a fixture for parseHTMLUnsafe");
+    if (f.binding == NULL) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var P=Document.parseHTMLUnsafe;"
+        "assert(P.length===1&&P.name==='parseHTMLUnsafe','length and name');"
+        "assert(P('<p>x').compatMode==='BackCompat'&&P('<!DOCTYPE html><p>x').compatMode==='CSS1Compat',"
+        "'a doctype decides the mode, as a whole document parse does');"
+        "var d=P('<p>x');"
+        "assert(d.URL==='about:blank'&&d.contentType==='text/html'&&d.defaultView===null&&"
+        "Object.getPrototypeOf(d)===Object.getPrototypeOf(new DOMParser().parseFromString('','text/html')),"
+        "'an HTML document of its own, DOMParser\\'s kind: '+d.URL+' '+d.contentType);"
+        "window.ran=0;d=P('<script>window.ran=1<\\/script>');"
+        "assert(window.ran===0&&d.scripts.length===1,'a script is kept and never runs');"
+        "d=P('<noscript><p>n</p></noscript>');"
+        "assert(d.body.innerHTML==='<p>n</p>'&&d.head.innerHTML==='<noscript></noscript>','noscript is markup');"
+        "d=P('<head><template shadowrootmode=open><b>h</b></template></head>');"
+        "assert(d.head.innerHTML==='<template shadowrootmode=\"open\"><b>h</b></template>',"
+        "'a template whose host could not be one stays a template');"
+        "d=P('<div id=h><template shadowrootmode=closed shadowrootclonable><i>c</i></template><b>l</b></div>');"
+        "assert(d.getElementById('h').shadowRoot===null&&d.getElementById('h').innerHTML==='<b>l</b>',"
+        "'a closed root, the template gone');"
+        "d=P('<div id=h><template shadowrootmode=open shadowrootserializable><i>c</i></template></div>');"
+        "assert(d.body.getHTML({serializableShadowRoots:true})==="
+        "'<div id=\"h\"><template shadowrootmode=\"open\" shadowrootserializable=\"\"><i>c</i></template></div>',"
+        "'getHTML writes the root back');"
+        "d=P('<div id=h><template shadowrootmode=open><div id=k><template shadowrootmode=open>in</template></div>"
+        "</template></div>');"
+        "assert(d.getElementById('h').shadowRoot.getElementById('k').shadowRoot.innerHTML==='in','a root in a root');"
+        "d=P('<div id=h><template shadowrootmode=open>1</template><template shadowrootmode=open>2</template></div>');"
+        "assert(d.getElementById('h').shadowRoot.innerHTML==='1'&&"
+        "d.getElementById('h').innerHTML==='<template shadowrootmode=\"open\">2</template>','a second template stays one');"
+        "throws('TypeError',()=>P());"
+        "assert(P(null).body.innerHTML==='null'&&P(5).body.innerHTML==='5'&&P({toString(){return '<b>s</b>'}})"
+        ".body.innerHTML==='<b>s</b>','the argument is a string');"
+        "assert(P.call(null,'<p>y').body.innerHTML==='<p>y</p>','this is not read');"
+        "assert(P('<p>x',{}).body.innerHTML==='<p>x</p>'&&P('<p>x',{sanitizer:undefined}).body.innerHTML==='<p>x</p>',"
+        "'options with no sanitizer');"
+        "throws('NotSupportedError',()=>P('<p>x',{sanitizer:{}}));"
+        "d=P('<div id=h><template shadowrootmode=open>a</template></div>');"
+        "var h=document.adoptNode(d.getElementById('h'));"
+        "assert(h.shadowRoot!==null&&h.ownerDocument===document,'an adopted host keeps its root');",
+        "members: Document.parseHTMLUnsafe");
+    /* Its document allows declarative roots for a later open(); a
+     * DOMParser document's write keeps its templates. */
+    dom_script(&f, MEMBERS_ASSERT
+        "function w(d){d.open();d.write('<div id=h><template shadowrootmode=open>w</template></div>');d.close();"
+        "var h=d.getElementById('h');return h?(h.shadowRoot?'root:'+h.shadowRoot.innerHTML:'none:'+h.innerHTML):'nohost';}"
+        "var a=w(Document.parseHTMLUnsafe('<p>x')),b=w(new DOMParser().parseFromString('<p>x','text/html'));"
+        "assert(a==='root:w','parseHTMLUnsafe document written: '+a);"
+        "assert(b==='none:<template shadowrootmode=\"open\">w</template>','DOMParser document written: '+b);",
+        "members: a parseHTMLUnsafe document's writes make roots, a DOMParser document's do not");
+    /* The same after the document's wrapper is gone, reached again through
+     * a node it holds. */
+    dom_script(&f, "globalThis.kept=Document.parseHTMLUnsafe('<p>x').body;", "members: a parseHTMLUnsafe document left");
+    JS_RunGC(f.binding->engine);
+    dom_script(&f, MEMBERS_ASSERT
+        "var d=kept.ownerDocument;d.open();d.write('<div id=h><template shadowrootmode=open>w</template></div>');"
+        "d.close();var h=d.getElementById('h');"
+        "assert(h&&h.shadowRoot&&h.shadowRoot.innerHTML==='w','written after its wrapper was collected: '+(h&&h.innerHTML));",
+        "members: a parseHTMLUnsafe document's writes make roots after its wrapper is collected");
+    /* A definition disabling shadow roots refuses no root in its document,
+     * which has no registry. */
+    dom_script(&f, MEMBERS_ASSERT
+        "customElements.define('x-n',class extends HTMLElement{static disabledFeatures=['shadow']});"
+        "var h=Document.parseHTMLUnsafe('<x-n id=h><template shadowrootmode=open>r</template></x-n>').getElementById('h');"
+        "assert(h.shadowRoot!==null&&h.innerHTML==='','a definition does not reach it');",
+        "members: parseHTMLUnsafe's document has no registry");
+    fixture_free(&f);
+
+    /* With shadow trees off it parses and keeps every template. */
+    options.shadow_trees = false;
+    f = fixture_new(&options);
+    check(f.binding != NULL, "members: a parseHTMLUnsafe fixture with shadow trees off");
+    if (f.binding == NULL) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var d=Document.parseHTMLUnsafe('<div id=h><template shadowrootmode=open>r</template></div>');"
+        "assert(d.getElementById('h').firstChild.localName==='template'&&!('shadowRoot' in d.getElementById('h')),"
+        "'the template kept');",
+        "members: parseHTMLUnsafe with shadow trees off");
+    fixture_free(&f);
+}
+
 static void members_html_cases(void)
 {
     members_html_capture_cases();
     members_html_own_cases();
+    members_parse_html_unsafe_cases();
 }

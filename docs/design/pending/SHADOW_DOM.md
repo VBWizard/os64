@@ -529,7 +529,7 @@ booked. The record in § 1 alone carries about 57 `::part`.
 | `slotchange` at a slot removed from its shadow tree, at a slot with nothing assigned whose fallback children change, and at a slot whose assignment changed and changed back before the checkpoint | — | a DEBTS row with this slice (§ 4): each compares more than the assigned lists at the report |
 | `delegatesFocus` | 3 | DEBTS; needs the focus navigation yonder has (Tab order) to learn shadow trees |
 | Tab order by the flat tree | — | a DEBTS row with this slice (A.2's `collect_node` row): the first cut tabs in shadow-including order |
-| Declarative shadow roots (`<template shadowrootmode>`) | 1 | built for the fragment parser (`setHTMLUnsafe` and its partials, MEMBERS.md § The HTML family); the document parser's are DEBTS' row "The document parser makes no declarative shadow roots, and there is no `Document.parseHTMLUnsafe`" |
+| Declarative shadow roots (`<template shadowrootmode>`) | 1 | built for the fragment parser (`setHTMLUnsafe` and its partials, MEMBERS.md § The HTML family) and for the document parser, with `Document.parseHTMLUnsafe` (MEMBERS.md § Declarative shadow roots in the document, as built) |
 | Manual slot assignment | 0 | DEBTS |
 | `getHTML`, `serializable` serialization | — | built (MEMBERS.md § The HTML family) |
 | Form-associated custom elements | 0 | DEBTS' ElementInternals row |
