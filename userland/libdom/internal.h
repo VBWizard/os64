@@ -137,6 +137,9 @@ enum {
     /* HTMLMediaElement's and HTMLAudioElement's (media.c), and
      * HTMLVideoElement's (video.c), the media row's. */
     D_PROTO_MEDIA, D_PROTO_AUDIO, D_PROTO_VIDEO,
+    /* HTMLObjectElement's and HTMLEmbedElement's, the embedded content
+     * row's (frames.c). */
+    D_PROTO_OBJECT, D_PROTO_EMBED,
     /* MathMLElement's, under Element as SVGElement's is. */
     D_PROTO_MATHML, D_PROTO_COUNT
 };
@@ -810,6 +813,9 @@ struct os64_dom {
     /* CDATASection's and ProcessingInstruction's prototypes, refining a
      * CDATA section's Text kind and a PI's (data_nodes.c). */
     DValue *cdata_proto, *pi_proto;
+    /* HTMLDocument's and XMLDocument's prototypes, refining a document's
+     * Document kind (implementation.c). */
+    DValue *html_document_proto, *xml_document_proto;
     os64_dom_geometry_stats_t geometry_stats;
     /* Native work charged since the script budget was last checked, in the
      * units § The work counter names (d_work). */
@@ -1953,7 +1959,9 @@ JSValueConst d_svg_prototype(os64_dom_t *, const os64_html_node_t *);
 /* Shadow trees' surface (shadow.c, SHADOW_DOM.md § 7): the two prototypes,
  * made at creation when the surface is on (NULL otherwise); the prototype
  * a node's wrapper takes, refined for a CDATA section and a processing
- * instruction (data_nodes.c), then a shadow root and a slot, before SVG's;
+ * instruction (data_nodes.c), a document (HTMLDocument's: implementation.c
+ * passes XMLDocument's for an XML one), then a shadow root and a slot,
+ * before SVG's;
  * the members and interfaces, which
  * d_modern_install puts on with options.shadow_trees; the names it puts on
  * window, by index, NULL past the last. */
@@ -1967,6 +1975,10 @@ int d_data_prototypes(os64_dom_t *dom, JSContext *ctx);
 int d_data_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* new Document() (implementation.c): Document's constructor. */
 JSValue d_document_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+/* HTMLDocument and XMLDocument (implementation.c): their prototypes, made
+ * with the binding's own, and the Modern Web row that names them. */
+int d_document_prototypes(os64_dom_t *dom, JSContext *ctx);
+int d_document_kinds_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 const char *d_shadow_name(size_t index);
 /* Whether a custom element definition lists "shadow" in disabledFeatures
  * (custom.c). */
@@ -2547,6 +2559,10 @@ int d_image_data_view(os64_dom_t *, JSContext *, JSValueConst, canvas_rgba8_t *)
 /* The frames row (frames.c; IFRAME.md § The cluster and the window proxy):
  * the HTMLIFrameElement interface over D_PROTO_IFRAME, and its members. */
 int d_frames_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* The embedded content row (frames.c): HTMLObjectElement and
+ * HTMLEmbedElement over D_PROTO_OBJECT and D_PROTO_EMBED, and their
+ * members. */
+int d_embedded_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The media row (media.c): HTMLMediaElement, HTMLAudioElement, MediaError,
  * TimeRanges, Audio, and the media events' handlers, then, with the
  * media_source switch, Media Source Extensions (d_mse_install), then
@@ -2938,6 +2954,20 @@ bool d_string_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString 
  * (http, https, ws, wss, ftp; a blob: address its inner http(s) address's),
  * else "null", an opaque origin. False when it does not fit in cap. */
 bool d_origin(const char *url, char *out, size_t cap);
+/* The origin a binding's document HAS (HTML § origin is a document's, not
+ * its address's): the origin it was bound with, which an about:blank
+ * document inherits from its creator and which a host may make opaque
+ * whatever the address says; for a binding made without one (a standalone
+ * binding), its address's, read without its query and fragment, opaque
+ * without a token. location.origin and a
+ * URL's origin are an ADDRESS's and do not ask here. */
+void d_document_origin(const os64_dom_t *dom, way_origin_t *out);
+/* d_document_origin serialized as d_origin serializes. */
+bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap);
+/* Whether the document's origin refuses it storage and cookies: an opaque
+ * origin that is not a file document's (way_origin_t's `file`). Other
+ * browsers throw SecurityError there and give a file document both. */
+bool d_document_storage_refused(const os64_dom_t *dom);
 /* An address's components (the URL Standard § 6.1), read and set as a URL
  * object's members read and set them (url.c), for URL and for the links'
  * HTMLHyperlinkElementUtils (mixin.c), so the two cannot differ. */

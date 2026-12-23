@@ -423,10 +423,14 @@ static os64_html_node_t *document_made(os64_dom_t *dom, JSContext *ctx)
     return d_document_templates(dom, ctx, document) == 0 ? document : NULL;
 }
 
-/* The new document's wrapper, which records what kind of document it is. */
+/* The new document's wrapper, which records what kind of document it is:
+ * an HTML document's prototype is HTMLDocument's, any other's (every kind
+ * createDocument makes, XHTML's and SVG's too) XMLDocument's, as other
+ * browsers answer. */
 static JSValue document_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, int type)
 {
-    JSValue value = d_wrap(dom, ctx, document);
+    JSValue value = d_wrap_constructed(dom, ctx, document, type == D_DOCUMENT_HTML ? dom->html_document_proto->value
+                                                                                   : dom->xml_document_proto->value);
     if (JS_IsException(value)) return value;
     d_find(dom, document)->document_type = (uint8_t)type;
     return value;
@@ -638,6 +642,46 @@ JSValue d_document_constructor(JSContext *ctx, JSValueConst new_target, int argc
     JS_FreeValue(ctx, prototype);
     if (!JS_IsException(value)) d_find(dom, document)->document_type = D_DOCUMENT_XML;
     return value;
+}
+
+/* HTMLDocument AND XMLDocument (HTML § 3.1.1, DOM § 4.5): two levels over
+ * Document's prototype, which refine a document's wrapper as CDATASection's
+ * refines a Text's (d_node_prototype), so every Document member and
+ * receiver check applies to them unchanged and neither has a member of its
+ * own. A document's wrapper takes HTMLDocument's (the window's, a frame's,
+ * a template's contents owner, any HTML document a script makes) or, made
+ * by createDocument, XMLDocument's; new Document() takes new.target's. The
+ * levels are the binding's structure and exist whatever the Modern Web's
+ * switch says; its row takes away the two names on window. */
+int d_document_prototypes(os64_dom_t *dom, JSContext *ctx)
+{
+    JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
+    dom->html_document_proto = d_retain(dom, ctx, JS_NewObjectProto(ctx, document));
+    if (dom->html_document_proto == NULL) return -1;
+    dom->xml_document_proto = d_retain(dom, ctx, JS_NewObjectProto(ctx, document));
+    return dom->xml_document_proto == NULL ? -1 : 0;
+}
+
+/* The row (modern.c): the two interface objects, Illegal constructors
+ * whose parent is Document. After the interfaces row, whose object it
+ * inherits. */
+int d_document_kinds_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSValue parent = JS_GetPropertyStr(ctx, global, "Document");
+    if (JS_IsException(parent)) return -1;
+    const struct { const char *name; JSValueConst prototype; } kKinds[] = {
+        {"HTMLDocument", dom->html_document_proto->value}, {"XMLDocument", dom->xml_document_proto->value},
+    };
+    for (size_t i = 0; i < sizeof(kKinds) / sizeof(kKinds[0]); i++) {
+        JSValue f = d_interface_new(ctx, kKinds[i].name, 0, NULL, kKinds[i].prototype, parent);
+        if (JS_IsException(f) ||
+            JS_DefinePropertyValueStr(ctx, global, kKinds[i].name, f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+            JS_FreeValue(ctx, parent);
+            return -1;
+        }
+    }
+    JS_FreeValue(ctx, parent);
+    return 0;
 }
 
 enum { I_HTML_DOCUMENT, I_DOCUMENT, I_DOCUMENT_TYPE, I_HAS_FEATURE };

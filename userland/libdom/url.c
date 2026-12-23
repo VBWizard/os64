@@ -79,6 +79,39 @@ bool d_origin(const char *url, char *out, size_t cap)
     return way_origin_serialize(&origin, out, cap);
 }
 
+void d_document_origin(const os64_dom_t *dom, way_origin_t *out)
+{
+    if (dom->binding_origin != NULL) {
+        *out = *dom->binding_origin;
+        return;
+    }
+    /* The query and the fragment name no part of an origin, and the
+     * address parser may refuse one (a space the host left unescaped). */
+    const char *address = dom->url != NULL ? dom->url : "about:blank";
+    char head[OS64_DOM_URL_MAX];
+    size_t n = 0;
+    while (address[n] != '\0' && address[n] != '?' && address[n] != '#' && n + 1 < sizeof(head)) {
+        head[n] = address[n];
+        n++;
+    }
+    head[n] = '\0';
+    way_origin_of(head, 0, out);
+}
+
+bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap)
+{
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    return way_origin_serialize(&origin, out, cap);
+}
+
+bool d_document_storage_refused(const os64_dom_t *dom)
+{
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    return origin.opaque && !origin.file;
+}
+
 /* An address taken apart: each component's span in the href. The
  * authority's spans are empty for an address without one (an opaque path,
  * `mailto:`, `data:`). The query and fragment spans include their `?` and

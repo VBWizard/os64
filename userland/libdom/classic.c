@@ -355,9 +355,14 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         if (node == NULL) return JS_EXCEPTION;
         dom = d_owner(dom, node);
         if (node->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "cookie requires a document");
-        /* A document with no window is cookie-averse (HTML § 3.1.3), as
-         * every document is when the host gives no provider. */
+        /* A document with no window is cookie-averse (HTML § 3.1.3). */
         if (!d_window_document(dom, node)) return set ? JS_UNDEFINED : JS_NewString(ctx, "");
+        /* Then an opaque origin throws, both ways (HTML § 3.1.3), except a
+         * file document's, which other browsers answer without throwing
+         * (d_document_storage_refused). Past it, a host that gives no
+         * provider reads "" and drops an assignment. */
+        if (d_document_storage_refused(dom))
+            return d_error(ctx, "SecurityError", "Access is denied for this document");
         if (set) {
             DString text = {0};
             if (!d_string(dom, ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &text)) return JS_EXCEPTION;
@@ -1390,11 +1395,12 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"HTMLSourceElement", D_PROTO_SOURCE},
     };
     /* HTMLIFrameElement's is the frames row's (frames.c), with its members:
-     * IFRAME.md's HTMLIFrameElement is one row. HTMLMediaElement's,
-     * HTMLAudioElement's and HTMLVideoElement's are the media row's
-     * (media.c, video.c), for the same reason. */
-    _Static_assert(sizeof(kInterfaces) / sizeof(kInterfaces[0]) == D_PROTO_COUNT - 4,
-                   "an interface object for each of the binding's prototypes but the frames and media rows'");
+     * IFRAME.md's HTMLIFrameElement is one row. HTMLObjectElement's and
+     * HTMLEmbedElement's are the embedded content row's (frames.c), and
+     * HTMLMediaElement's, HTMLAudioElement's and HTMLVideoElement's the
+     * media row's (media.c, video.c), for the same reason. */
+    _Static_assert(sizeof(kInterfaces) / sizeof(kInterfaces[0]) == D_PROTO_COUNT - 6,
+                   "an interface object for each of the binding's prototypes but the frames, embedded and media rows'");
     /* Each interface object made so far, by prototype kind, borrowed from
      * the global that holds it; the table names a parent before its
      * children. */

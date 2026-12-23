@@ -79,7 +79,7 @@ typedef struct DStorageArea {
     DValue *object;
     char origin[OS64_URL_SCHEME_MAX + OS64_URL_HOST_MAX + 16];
     /* `memory`: the area keeps its map for the page's life and asks no
-     * provider (an opaque origin, or a store that failed). `loaded`: the map
+     * provider (a file document's opaque origin, or a store that failed). `loaded`: the map
      * holds what the store held at `identity`. `asked`: this task has asked
      * the provider already. */
     bool memory, loaded, asked, committed, committing;
@@ -429,8 +429,11 @@ static bool kept(const os64_dom_t *dom, const DStorageArea *area)
     return !area->memory && dom->storage_providers[area->which].load != NULL;
 }
 
-/* The area, made at its first touch: an opaque origin keeps its map in
- * memory alone. NULL on no memory. */
+/* The area, made at its first touch and keyed by the document's origin
+ * (d_document_origin, which no later document of this binding changes: a
+ * kept window is kept only for the same origin): an opaque origin, which
+ * only a file document's reaches here (d_document_storage_refused), keeps
+ * its map in memory alone. NULL on no memory. */
 static DStorageArea *area_of(os64_dom_t *dom, os64_dom_storage_area_t which)
 {
     if (dom->storage[which] != NULL) return dom->storage[which];
@@ -438,7 +441,7 @@ static DStorageArea *area_of(os64_dom_t *dom, os64_dom_storage_area_t which)
     if (area == NULL) return NULL;
     area->dom = dom;
     area->which = which;
-    if (!d_origin(dom->url != NULL ? dom->url : "about:blank", area->origin, sizeof(area->origin)))
+    if (!d_document_origin_text(dom, area->origin, sizeof(area->origin)))
         os64_strcopy(area->origin, sizeof(area->origin), "null");
     area->memory = os64_streq(area->origin, "null");
     dom->storage[which] = area;
@@ -1027,6 +1030,10 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
     magic &= ~D_SET;
     if (magic == S_LOCAL || magic == S_SESSION) {
         if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        /* HTML § 12.2.2 and 12.2.3: an opaque origin is refused storage
+         * (a file document's excepted, as other browsers do). */
+        if (d_document_storage_refused(dom))
+            return d_error(ctx, "SecurityError", "Access is denied for this document");
         os64_dom_storage_area_t which = magic == S_LOCAL ? OS64_DOM_STORAGE_LOCAL : OS64_DOM_STORAGE_SESSION;
         DStorageArea *area = area_of(dom, which);
         if (area == NULL) return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");

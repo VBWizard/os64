@@ -19035,6 +19035,22 @@ static void frames_script_cases(void) {
     frames_scripts_settle();
     frames_load_drop();
 
+    /* Its origin is the one it inherited, whatever its address says, and so
+     * is its storage: what the page keeps, the frame reads. */
+    s_storage=yonder_storage_new("/tmp/profile");
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("localStorage.setItem('k','kept')"),"frame scripts: the page keeps a value");
+    yonder_scripts_storage_settle(g.page.scripts);
+    check(frames_js("var w=document.getElementById('a').contentWindow;"
+                    "out.textContent=[w.origin,w.location.origin,w.localStorage.getItem('k')].join()") &&
+          probe_text_is("out","https://fixture.test,null,kept"),
+          "frame scripts: an about:blank frame's origin and storage are the page's");
+    frames_scripts_settle();
+    frames_load_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+
     /* (The heap is counted from here: a landed request leaves what the
      * fetch path keeps past its page, which is not this case's subject.) */
     size_t before_asks=live;

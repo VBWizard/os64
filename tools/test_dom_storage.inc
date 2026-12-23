@@ -335,21 +335,27 @@ static void dom_storage_provider_cases(void)
 {
     FakeStore store = {0};
     storage_clock = 1000;
-    /* An opaque origin keeps its map for the page's life and asks nothing. */
+    /* An opaque origin is refused both areas, as other browsers refuse it,
+     * and asks nothing. */
     DomFixture f = storage_fixture("about:blank", &store);
     if (!fixture_ready(&f)) { fake_store_free(&store); return; }
-    dom_script(&f, STORAGE_ASSERT "localStorage.setItem('a','1');sessionStorage.setItem('b','2');"
-               "assert(localStorage.getItem('a')==='1');", "storage: an opaque origin's areas work");
-    os64_dom_storage_settle(f.binding);
+    dom_script(&f, STORAGE_ASSERT "throws('SecurityError',()=>localStorage);throws('SecurityError',()=>sessionStorage);",
+               "storage: an opaque origin is refused its areas");
     check(store.identities == 0 && store.loads == 0 && store.commits == 0 &&
           os64_dom_storage_due(f.binding) == UINT64_MAX,
-          "storage: an opaque origin's areas are never kept by the provider");
+          "storage: an opaque origin asks the provider nothing");
     fixture_free(&f);
+    /* But a file document's opaque origin keeps its map for the page's
+     * life, and asks nothing either. */
     f = storage_fixture("file:///home/page.html", &store);
     if (fixture_ready(&f)) {
-        dom_script(&f, "localStorage.setItem('a','1')", "storage: a file page's storage");
+        dom_script(&f, STORAGE_ASSERT "localStorage.setItem('a','1');sessionStorage.setItem('b','2');"
+                   "assert(localStorage.getItem('a')==='1');", "storage: a file page's areas work");
+        os64_dom_storage_settle(f.binding);
         os64_dom_drain(f.binding);
-        check(store.commits == 0, "storage: a file page's origin is opaque, and kept nowhere");
+        check(store.identities == 0 && store.loads == 0 && store.commits == 0 &&
+              os64_dom_storage_due(f.binding) == UINT64_MAX,
+              "storage: a file page's origin is opaque, and kept nowhere");
         fixture_free(&f);
     }
 

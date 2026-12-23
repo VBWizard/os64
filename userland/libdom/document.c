@@ -238,7 +238,7 @@ static JSValue domain_set(os64_dom_t *dom, JSContext *ctx, bool window, JSValueC
     for (size_t i = 0; i < given.length; i++)
         if (given.data[i] >= 'A' && given.data[i] <= 'Z') given.data[i] += 'a' - 'A';
     way_origin_t origin;
-    way_origin_of(dom->url != NULL ? dom->url : "about:blank", 0, &origin);
+    d_document_origin(dom, &origin);
     bool allowed = false;
     if (window && !origin.opaque) {
         size_t host = os64_strlen(origin.host);
@@ -317,7 +317,7 @@ static JSValue document_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         /* A document of its own has its maker's origin (DOM § 4.5), which
          * is the window's. */
         way_origin_t origin;
-        way_origin_of(dom->url != NULL ? dom->url : "about:blank", 0, &origin);
+        d_document_origin(dom, &origin);
         return JS_NewString(ctx, origin.opaque ? "" : origin.host);
     }
     case P_URL: return JS_NewString(ctx, window && dom->url != NULL ? dom->url : "about:blank");

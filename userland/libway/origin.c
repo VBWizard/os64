@@ -106,7 +106,8 @@ static bool is_token(const char *s, size_t len)
 // ── Origins ─────────────────────────────────────────────────────────────
 
 // The URL Standard's special schemes with a host, and their ports. file is
-// special too, and its origin is opaque: os64 treats every file as its own.
+// special too, and its origin is opaque: os64 treats every file as its own
+// (way_origin_t's `file` mark says it was a file's).
 uint16_t way_scheme_default_port(const char *scheme)
 {
     static const struct { const char *scheme; uint16_t port; } kSpecial[] = {
@@ -131,10 +132,18 @@ void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
         opaque(out, opaque_id);
         return;
     }
+    char scheme[OS64_URL_SCHEME_MAX];
+    bool schemed = os64_url_scheme_of(url, scheme, sizeof(scheme));
+    // A file's origin is opaque whatever follows the scheme, and the URL
+    // parser refuses the usual spelling, file:/// with no host.
+    if (schemed && os64_streq(scheme, "file")) {
+        opaque(out, opaque_id);
+        out->file = true;
+        return;
+    }
     // URL § origin: a blob: URL has its inner URL's origin when that is
     // http or https, and an opaque one otherwise.
-    char scheme[OS64_URL_SCHEME_MAX];
-    if (os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "blob")) {
+    if (schemed && os64_streq(scheme, "blob")) {
         const char *inner = url + 5;
         char inner_scheme[OS64_URL_SCHEME_MAX];
         if (os64_url_scheme_of(inner, inner_scheme, sizeof(inner_scheme)) &&
@@ -159,6 +168,7 @@ void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *
 {
     if (way_scheme_default_port(url->scheme) == 0) {
         opaque(out, opaque_id);
+        out->file = os64_streq(url->scheme, "file");
         return;
     }
     os64_memset(out, 0, sizeof(*out));

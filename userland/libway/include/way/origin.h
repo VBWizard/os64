@@ -36,8 +36,15 @@
 // origin as itself and nothing else, so it carries an identity: two opaque
 // origins are the same when both have the same NON-ZERO `id`. Zero is an
 // origin equal to nothing at all, the answer for a URL that is not a page's.
+// `file` marks an opaque origin made from a file: URL, and an origin copied
+// from one: other browsers give a file document's opaque origin storage
+// that they refuse every other opaque origin, and an about:blank frame of a
+// file document inherits the origin, so the mark travels with the value
+// rather than with an address. It decides no comparison and no
+// serialization: two opaque origins are still the same by `id` alone.
 typedef struct {
     bool opaque;
+    bool file;                              // opaque only: made from a file: URL
     uint64_t id;
     char scheme[OS64_URL_SCHEME_MAX];       // lowercased
     char host[OS64_URL_HOST_MAX];           // lowercased
@@ -46,8 +53,8 @@ typedef struct {
 
 // The origin of `url`: a tuple for the special schemes but file (ftp, http,
 // https, ws, wss), a blob: URL's inner http(s) origin, else opaque with
-// identity `opaque_id` (0 for "equal to nothing"). Out of memory reads as
-// opaque, the answer that grants nothing.
+// identity `opaque_id` (0 for "equal to nothing"), marked `file` for a
+// file: URL. Out of memory reads as opaque, the answer that grants nothing.
 void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out);
 // The same, for an address already parsed (libfetch hands a hop's so).
 void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *out);

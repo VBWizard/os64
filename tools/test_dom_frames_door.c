@@ -93,12 +93,31 @@ static uint64_t door_clock_ms;
 static uint64_t door_ms(void *opaque) { (void)opaque; return 2000 + door_clock_ms; }
 static uint64_t door_us(void *opaque) { (void)opaque; return 2000000 + door_clock_ms * 1000; }
 
+/* A blob URL store (with randomness for its names) and the MediaSource
+ * switch every binding made while they are set is given; a case that sets
+ * them puts them back before it ends. */
+static os64_dom_blob_store_t *door_blobs;
+static bool door_media_source;
+
+/* A blob URL's UUID wants randomness: bytes that never repeat, so no two
+ * names are one. */
+static bool door_entropy(void *opaque, uint8_t *out, size_t length)
+{
+    (void)opaque;
+    static uint8_t next;
+    for (size_t i = 0; i < length; i++) out[i] = next++;
+    return true;
+}
+
 static os64_dom_options_t door_options(const char *url, bool modern)
 {
     os64_dom_options_t options = os64_dom_default_options();
     options.url = url;
     options.modern = modern;
     options.shadow_trees = modern;
+    options.blobs = door_blobs;
+    options.media_source = door_media_source;
+    if (door_blobs) options.entropy = door_entropy;
     options.now_ms = door_ms;
     options.now_us = door_us;
     return options;
@@ -143,6 +162,7 @@ typedef struct {
     os64_html_document_t *document;
     os64_dom_context_t *context;
     way_origin_t a, b;
+    way_origin_t root;          /* the origin the root was bound with */
     bool modern;
 } DoorPage;
 
@@ -165,10 +185,21 @@ static bool door_open_showing(DoorPage *page, bool modern, bool settings, const 
  * fills the cluster's 65 contexts needs more than one page's worth. */
 static size_t door_memory_scale = 1;
 
-/* With a provider or a live table, the binding is made by the audio
- * constructor; with neither, by the plain one. */
+static bool door_open_at(DoorPage *page, bool modern, bool settings, const char *html,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live, const char *url);
+
 static bool door_open_audio(DoorPage *page, bool modern, bool settings, const char *html,
     const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live)
+{
+    return door_open_at(page, modern, settings, html, provider, live, NULL);
+}
+
+/* With a provider or a live table, the binding is made by the audio
+ * constructor; with neither, by the plain one. The root is at `url` and of
+ * its origin (an opaque one a token of the cluster's naming it), or, with
+ * no `url`, https://a.test/parent of a.test. */
+static bool door_open_at(DoorPage *page, bool modern, bool settings, const char *html,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live, const char *url)
 {
     memset(page, 0, sizeof(*page));
     page->modern = modern;
@@ -185,13 +216,19 @@ static bool door_open_audio(DoorPage *page, bool modern, bool settings, const ch
     if (!page->cluster || !page->realm) return false;
     way_origin_of("https://a.test/", 0, &page->a);
     way_origin_of("https://b.test/", 0, &page->b);
+    way_origin_t origin = page->a;
+    if (url) {
+        way_origin_of(url, 0, &origin);
+        if (origin.opaque && !os64_dom_cluster_opaque_origin_for(page->cluster, &origin, &origin)) return false;
+    }
+    page->root = origin;
     DoorDocument d = door_parse(html);
-    os64_dom_options_t options = door_options("https://a.test/parent", modern);
+    os64_dom_options_t options = door_options(url ? url : "https://a.test/parent", modern);
     os64_dom_admission_t admission = provider || live
         ? os64_dom_create_in_realm_with_origin_and_audio(page->cluster, page->realm,
-            d.document, d.state, &options, &page->a, provider, live, &out)
+            d.document, d.state, &options, &origin, provider, live, &out)
         : os64_dom_create_in_realm_with_origin(page->cluster, page->realm,
-            d.document, d.state, &options, &page->a, &out);
+            d.document, d.state, &options, &origin, &out);
     page->document = d.document;
     door_unconsumed(&d, admission.consumed);
     page->binding = admission.binding;
@@ -3293,6 +3330,306 @@ static void door_keep_transition_cases(door_settled_fn settled)
     door_check(settled(), "frames door keep transition: teardown returns every allocation");
 }
 
+/* A storage provider that records the origin each area was asked as, and
+ * a cookie jar that counts what it was asked. */
+typedef struct {
+    char origin[64];
+    unsigned asked;
+} DoorStore;
+
+static void door_store_heard(DoorStore *s, const char *origin)
+{
+    snprintf(s->origin, sizeof(s->origin), "%s", origin);
+    s->asked++;
+}
+
+static uint64_t door_store_identity(void *opaque, const char *origin)
+{
+    door_store_heard(opaque, origin);
+    return 1;
+}
+
+static int64_t door_store_load(void *opaque, const char *origin, void *out, size_t cap)
+{
+    (void)out;
+    (void)cap;
+    door_store_heard(opaque, origin);
+    return 0;
+}
+
+static os64_dom_storage_status_t door_store_commit(void *opaque, const char *origin, const void *changes,
+    size_t length)
+{
+    (void)changes;
+    (void)length;
+    door_store_heard(opaque, origin);
+    return OS64_DOM_STORAGE_OK;
+}
+
+typedef struct {
+    unsigned gets, sets;
+} DoorJar;
+
+static size_t door_jar_get(void *opaque, char *out, size_t cap, bool *whole)
+{
+    ((DoorJar *)opaque)->gets++;
+    *whole = true;
+    snprintf(out, cap, "k=v");
+    return 3;
+}
+
+static void door_jar_set(void *opaque, const char *text, size_t length)
+{
+    (void)text;
+    (void)length;
+    ((DoorJar *)opaque)->sets++;
+}
+
+static void door_providers(os64_dom_t *binding, DoorStore *store, DoorJar *jar)
+{
+    const os64_dom_storage_t provider = {door_store_identity, door_store_load, door_store_commit, store};
+    os64_dom_set_storage(binding, OS64_DOM_STORAGE_LOCAL, &provider);
+    os64_dom_set_storage(binding, OS64_DOM_STORAGE_SESSION, &provider);
+    const os64_dom_cookies_t cookies = {door_jar_get, door_jar_set, jar, NULL};
+    os64_dom_set_cookies(binding, &cookies);
+}
+
+/* A script named by `address`, as a host names one it fetched, that
+ * throws: what onerror heard of it must satisfy `heard` (a JS expression
+ * over `heardError`). */
+static void door_thrown(os64_dom_t *binding, os64_js_realm_t *realm, const char *address, const char *heard,
+    const char *what)
+{
+    door_run(realm, "globalThis.heardError='';onerror=m=>{heardError=String(m)};", what);
+    char name[64];
+    door_check(os64_dom_script_name(binding, address, name, sizeof(name)), what);
+    static const char thrower[] = "throw new Error('t31')";
+    os64_js_outcome_t out;
+    os64_js_realm_run(realm, thrower, strlen(thrower), name, &out);
+    door_check(os64_dom_script_ended(binding, address, &out), what);
+    char body[256];
+    snprintf(body, sizeof(body), "assert(%s,heardError);", heard);
+    door_run(realm, body, what);
+}
+
+/* F3.1: what a document says of its own origin, and every check judged by
+ * it, is the origin it was bound with, whatever its address says. An
+ * about:blank of the parent's origin answers as the parent; a document of
+ * an opaque origin at a tuple address answers as an opaque one, and is
+ * refused storage and cookies; the parent, a root, is unchanged. */
+static void door_origin_cases(door_settled_fn settled)
+{
+    static const char blank_html[] = "<html><head></head><body></body></html>";
+    door_blobs = os64_dom_blob_store_new(OS64_DOM_BLOB_STORE_MAX);
+    door_media_source = true;
+    DoorPage page;
+    door_check(door_blobs && door_open(&page, true, true) && door_root(&page), "frames door origin: parent");
+    way_origin_t opaque;
+    door_check(os64_dom_cluster_opaque_origin(page.cluster, &opaque), "frames door origin: an opaque origin");
+    os64_dom_child_t blank = door_child_showing(&page, &page.a, "about:blank", blank_html, NULL);
+    os64_dom_child_t sandboxed = door_child_showing(&page, &opaque, "https://a.test/child", blank_html, NULL);
+    door_check(blank.state == OS64_DOM_CHILD_ACTIVE && sandboxed.state == OS64_DOM_CHILD_ACTIVE,
+        "frames door origin: two children");
+    os64_js_outcome_t out;
+    os64_dom_context_result_t c1 = os64_dom_context_create(page.cluster, page.context, blank.binding,
+        door_find(page.document->document, "one"), "", &out);
+    os64_dom_context_result_t c2 = os64_dom_context_create(page.cluster, page.context, sandboxed.binding,
+        door_find(page.document->document, "two"), "", &out);
+    door_check(c1.context && c2.context, "frames door origin: two contexts");
+    DoorStore parent_store = {0}, blank_store = {0}, sandboxed_store = {0};
+    DoorJar parent_jar = {0}, blank_jar = {0}, sandboxed_jar = {0};
+    door_providers(page.binding, &parent_store, &parent_jar);
+    door_providers(blank.binding, &blank_store, &blank_jar);
+    door_providers(sandboxed.binding, &sandboxed_store, &sandboxed_jar);
+
+    door_run(page.realm,
+        "assert(self.origin==='https://a.test',self.origin);assert(document.domain==='a.test',document.domain);"
+        "localStorage.setItem('p','1');"
+        "assert(URL.createObjectURL(new Blob(['x'])).startsWith('blob:https://a.test/'),'blob');"
+        "assert(URL.createObjectURL(new MediaSource()).startsWith('blob:https://a.test/'),'media source');"
+        "assert(document.cookie==='k=v','cookie');"
+        "assert(Object.prototype.toString.call(document.getElementById('one').contentDocument)==="
+        "'[object HTMLDocument]','a frame\\'s document');",
+        "frames door origin: the root answers as before");
+    door_check(!strcmp(parent_store.origin, "https://a.test"), "frames door origin: the root's storage key");
+
+    door_run(blank.realm,
+        "assert(self.origin==='https://a.test',self.origin);assert(location.origin==='null','its address');"
+        "assert(document.domain==='a.test',document.domain);document.domain='a.test';"
+        "localStorage.setItem('k','1');sessionStorage.setItem('k','1');"
+        "assert(URL.createObjectURL(new Blob(['x'])).startsWith('blob:https://a.test/'),'blob');"
+        "assert(URL.createObjectURL(new MediaSource()).startsWith('blob:https://a.test/'),'media source');"
+        "assert(new Request('https://a.test/r',{referrer:'https://a.test/from'}).referrer==="
+        "'https://a.test/from','same origin referrer');"
+        "assert(new Request('https://a.test/r',{referrer:'https://b.test/from'}).referrer==='about:client',"
+        "'another origin\\'s');"
+        "assert(document.cookie==='k=v','cookie');document.cookie='x=1';",
+        "frames door origin: an about:blank answers with its parent's origin");
+    door_check(!strcmp(blank_store.origin, "https://a.test") && blank_jar.gets == 1 && blank_jar.sets == 1,
+        "frames door origin: an about:blank's storage key and cookies are its parent's origin's");
+    door_thrown(blank.binding, blank.realm, "https://a.test/s.js", "heardError.indexOf('t31')>=0",
+        "frames door origin: an about:blank hears its parent origin's script unmuted");
+
+    door_run(sandboxed.realm,
+        "assert(self.origin==='null',self.origin);assert(location.origin==='https://a.test','its address');"
+        "assert(document.domain==='',document.domain);denied(()=>{document.domain='a.test'});"
+        "denied(()=>localStorage);denied(()=>sessionStorage);"
+        "assert(URL.createObjectURL(new Blob(['x'])).startsWith('blob:null/'),'blob');"
+        "assert(URL.createObjectURL(new MediaSource()).startsWith('blob:null/'),'media source');"
+        "assert(new Request('https://a.test/r',{referrer:'https://a.test/from'}).referrer==='about:client',"
+        "'its address\\'s origin is another');"
+        "denied(()=>document.cookie);denied(()=>{document.cookie='x=1'});"
+        "assert(document.implementation.createHTMLDocument('').cookie==='','a document with no window first');",
+        "frames door origin: a document of an opaque origin at a tuple address answers as opaque");
+    door_check(sandboxed_store.asked == 0 && sandboxed_jar.gets == 0 && sandboxed_jar.sets == 0,
+        "frames door origin: an opaque origin asks no store and no jar");
+    door_thrown(sandboxed.binding, sandboxed.realm, "https://a.test/s.js", "heardError==='Script error.'",
+        "frames door origin: an opaque origin hears its address origin's script muted");
+    door_run(page.realm, "globalThis.heardFrom=[];addEventListener('message',e=>heardFrom.push(e.origin));",
+        "frames door origin: the root listens");
+    door_run(blank.realm, "parent.postMessage('b','*');", "frames door origin: the about:blank posts");
+    door_run(sandboxed.realm, "parent.postMessage('s','*');", "frames door origin: the opaque document posts");
+    for (unsigned fired = 0; fired < 8 && os64_dom_message_fire(page.binding, &out); fired++) {}
+    door_run(page.realm, "assert(heardFrom.join()==='https://a.test,null',heardFrom.join());",
+        "frames door origin: a message carries its document's origin");
+    door_close(&page);
+    door_media_source = false;
+    os64_dom_blob_store_free(door_blobs);
+    door_blobs = NULL;
+    door_check(settled(), "frames door origin: teardown returns every allocation");
+}
+
+/* The opaque origins that keep storage: a file document's, as other
+ * browsers give it, and an about:blank's that inherits one; and those that
+ * do not, a data: document's and one with no file mark. */
+static void door_file_origin_cases(door_settled_fn settled)
+{
+    static const char blank_html[] = "<html><head></head><body></body></html>";
+    DoorPage page;
+    door_check(door_open_at(&page, true, true, door_parent_html, NULL, NULL, "file:///root.html") && door_root(&page),
+        "frames door file origin: a file root");
+    door_check(page.root.opaque && page.root.file, "frames door file origin: its token keeps the file mark");
+    way_origin_t data;
+    way_origin_of("data:text/html,x", 0, &data);
+    door_check(data.opaque && !data.file && os64_dom_cluster_opaque_origin_for(page.cluster, &data, &data) &&
+        !data.file, "frames door file origin: a data: token has no file mark");
+    os64_dom_child_t blank = door_child_showing(&page, &page.root, "about:blank", blank_html, NULL);
+    os64_dom_child_t of_data = door_child_showing(&page, &data, "data:text/html,x", blank_html, NULL);
+    door_check(blank.state == OS64_DOM_CHILD_ACTIVE && of_data.state == OS64_DOM_CHILD_ACTIVE,
+        "frames door file origin: two children");
+    DoorStore root_store = {0}, blank_store = {0}, data_store = {0};
+    DoorJar root_jar = {0}, blank_jar = {0}, data_jar = {0};
+    door_providers(page.binding, &root_store, &root_jar);
+    door_providers(blank.binding, &blank_store, &blank_jar);
+    door_providers(of_data.binding, &data_store, &data_jar);
+    static const char keeps[] =
+        "assert(self.origin==='null',self.origin);"
+        "localStorage.setItem('f','1');assert(localStorage.getItem('f')==='1','kept');"
+        "sessionStorage.setItem('f','1');document.cookie;document.cookie='a=1';";
+    door_run(page.realm, keeps, "frames door file origin: a file root keeps storage and cookies");
+    door_run(blank.realm, keeps, "frames door file origin: and so does its about:blank");
+    door_check(root_store.asked == 0 && blank_store.asked == 0,
+        "frames door file origin: in memory alone, asking no store");
+    door_run(of_data.realm, "denied(()=>localStorage);denied(()=>document.cookie);",
+        "frames door file origin: a data: document is refused both");
+    door_check(data_store.asked == 0 && data_jar.gets == 0, "frames door file origin: a data: document asks nothing");
+    door_close(&page);
+    door_check(settled(), "frames door file origin: teardown returns every allocation");
+}
+
+/* A born about:blank that touched storage, kept for its parent origin's
+ * first document: the area, which a keep does not remake, is keyed by the
+ * origin both documents are bound with from the first touch, so the kept
+ * window reads its origin's store and not a map of an opaque key's. */
+static void door_origin_keep_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door origin keep: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door origin keep: an initial context");
+    DoorStore store = {0};
+    DoorJar jar = {0};
+    door_providers(blank.child.binding, &store, &jar);
+    door_run(blank.child.realm, "localStorage.setItem('born','1');",
+        "frames door origin keep: the born about:blank touches storage");
+    door_check(!strcmp(store.origin, "https://a.test"), "frames door origin keep: as its parent's origin");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door origin keep: the keep");
+    door_arrival_feed(parser, door_arrived_html);
+    door_run(blank.child.realm,
+        "assert(self.origin==='https://a.test','its origin');"
+        "assert(localStorage.getItem('born')==='1','the same area');",
+        "frames door origin keep: the kept window reads the same area, its origin's");
+    door_close(&page);
+    door_check(settled(), "frames door origin keep: teardown returns every allocation");
+}
+
+/* HTMLDocument and XMLDocument, and object's and embed's members (probe
+ * 2's first block and its kinds rows, as Chrome 159 answers them). */
+static void door_kinds_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_open(&page, true, true), "frames door kinds: a page");
+    door_run(page.realm,
+        "const t=o=>Object.prototype.toString.call(o).slice(8,-1);"
+        "assert(t(document)==='HTMLDocument'&&document instanceof HTMLDocument&&!(document instanceof XMLDocument),"
+        "'the window\\'s');"
+        "assert(document.constructor.name==='HTMLDocument','constructor');"
+        "const chain=[];for(let p=Object.getPrototypeOf(document);p!==Node.prototype;p=Object.getPrototypeOf(p))"
+        "chain.push(p.constructor.name);assert(chain.join('>')==='HTMLDocument>Document',chain.join('>'));"
+        "assert(Object.getOwnPropertyNames(HTMLDocument.prototype).join()==='constructor','HTMLDocument own');"
+        "assert(Object.getOwnPropertyNames(XMLDocument.prototype).join()==='constructor','XMLDocument own');"
+        "assert(Object.getPrototypeOf(XMLDocument.prototype)===Document.prototype&&"
+        "Object.getPrototypeOf(HTMLDocument)===Document&&HTMLDocument.length===0,'levels');"
+        "for(const I of [HTMLDocument,XMLDocument]){let e;try{new I()}catch(x){e=x}"
+        "assert(e instanceof TypeError,'illegal '+I.name)}"
+        "assert(t(document.implementation.createHTMLDocument(''))==='HTMLDocument','createHTMLDocument');"
+        "assert(t(new DOMParser().parseFromString('<p>','text/html'))==='HTMLDocument','DOMParser');"
+        "assert(t(Document.parseHTMLUnsafe('<p>'))==='HTMLDocument','parseHTMLUnsafe');"
+        "assert(t(document.createElement('template').content.ownerDocument)==='HTMLDocument','template');"
+        "assert(t(document.implementation.createDocument(null,''))==='XMLDocument','createDocument');"
+        "assert(t(document.implementation.createDocument('http://www.w3.org/1999/xhtml','html'))==='XMLDocument',"
+        "'createDocument xhtml');"
+        "assert(t(new Document())==='Document','new Document');",
+        "frames door kinds: HTMLDocument and XMLDocument");
+    door_run(page.realm,
+        "const t=o=>Object.prototype.toString.call(o).slice(8,-1);"
+        "const o=document.createElement('object'),m=document.createElement('embed');"
+        "assert(t(o)==='HTMLObjectElement'&&t(m)==='HTMLEmbedElement'&&o instanceof HTMLElement,'kinds');"
+        "assert(o.contentDocument===null&&o.contentWindow===null&&o.getSVGDocument()===null&&"
+        "m.getSVGDocument()===null,'nothing held');"
+        "o.data='x.svg';assert(o.data==='https://a.test/x.svg'&&o.getAttribute('data')==='x.svg','data');"
+        "o.type='image/svg+xml';o.name='n';o.useMap='#m';o.width='10';o.height='20';"
+        "assert(o.getAttribute('usemap')==='#m'&&o.type==='image/svg+xml'&&o.name==='n'&&o.width==='10'&&"
+        "o.height==='20','object reflections');"
+        "m.src='p.bin';assert(m.src==='https://a.test/p.bin','src');m.type='t';m.width='1';m.height='2';"
+        "assert(m.getAttribute('type')==='t'&&m.width==='1'&&m.height==='2','embed reflections');"
+        "const get=(I,n)=>Object.getOwnPropertyDescriptor(I.prototype,n).get;"
+        "for(const f of [()=>get(HTMLObjectElement,'contentDocument').call(m),"
+        "()=>HTMLEmbedElement.prototype.getSVGDocument.call(document.body),"
+        "()=>get(HTMLEmbedElement,'src').call(o),()=>get(HTMLObjectElement,'data').call(m)]){"
+        "let e;try{f()}catch(x){e=x}assert(e instanceof TypeError,'brand '+f)}",
+        "frames door kinds: object and embed");
+    door_close(&page);
+    door_check(door_open(&page, false, true), "frames door kinds: a page with the switch off");
+    door_run(page.realm,
+        "for(const n of ['HTMLDocument','XMLDocument','HTMLObjectElement','HTMLEmbedElement'])"
+        "assert(!(n in window),n);"
+        "const d=Object.getPrototypeOf(document);"
+        "assert(Object.getOwnPropertyNames(d).length===0&&'createElement' in Object.getPrototypeOf(d),"
+        "'the level is still there');"
+        "const o=document.createElement('object');"
+        "assert(!('contentDocument' in o)&&!('data' in o)&&!('getSVGDocument' in document.createElement('embed')),"
+        "'no members');",
+        "frames door kinds: the switch takes the names and members, not the levels");
+    door_close(&page);
+    door_check(settled(), "frames door kinds: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -3331,4 +3668,8 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_observer_member_cases(settled, cut);
     door_transition_names_cases(settled);
     door_keep_transition_cases(settled);
+    door_kinds_cases(settled);
+    door_origin_keep_cases(settled);
+    door_file_origin_cases(settled);
+    door_origin_cases(settled);
 }
