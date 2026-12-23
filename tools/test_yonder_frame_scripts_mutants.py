@@ -643,7 +643,7 @@ mutants = [
     # resolves against that address once its member is renewed.
     ('base-not-handed', YONDER,
      '    document->base = based && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;\n',
-     '    document->base = NULL;\n', MODS),
+     '    document->base = based ? NULL : NULL;\n', MODS),
     ('base-member-fallback-is-address', SCRIPTS,
      '    return s->base != NULL ? s->base : s->url;\n', '    return s->url;\n', MODS),
     ('base-binding-not-handed', SCRIPTS, '    options->base_url = s->base;\n', '', LOAD),
@@ -705,7 +705,7 @@ mutants = [
      '    bool based = false && parent_doc != NULL', SRCDOC),
     ('srcdoc-kept-renew-drops-requester', SCRIPTS,
      '    if (!inherits) {\n        os64_free(m->requester);',
-     '    if (true) {\n        os64_free(m->requester);', SRCDOC),
+     '    if (inherits || !inherits) {\n        os64_free(m->requester);', SRCDOC),
     # A srcdoc load's step spends no turn of the frames' loads, and the
     # born about:blank reads "complete" whatever load is queued behind it.
     ('srcdoc-step-spends-the-turn', YONDER,
