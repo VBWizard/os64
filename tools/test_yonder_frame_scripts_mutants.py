@@ -3,9 +3,10 @@
 navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
 F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
 a frame's document.all read from its parent, the fallback base an
-about:blank frame inherits, and F.12.3's srcdoc frames), against the
-scripted-page host's frame script, load event, navigation, module,
-document.all, frame load, kept-window and srcdoc cases:
+about:blank frame inherits, F.12.3's srcdoc frames and F.12.6's
+about:blank a script asks for), against the scripted-page host's frame
+script, load event, navigation, module, document.all, frame load,
+kept-window, srcdoc, events and asked-blank cases:
 a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
@@ -15,7 +16,8 @@ worktree's copy of its file, the cases are run with the frames switch on
 (YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
 navigation cases, =modules the module cases, =all the document.all
 cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
-the srcdoc cases), and the
+the srcdoc cases, =events the frame event cases, =blank the asked
+about:blank cases), and the
 file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
@@ -48,6 +50,7 @@ LOAD = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=load bash tools/test_yonder_scripts_
 KEPT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=keep bash tools/test_yonder_scripts_host.sh'
 SRCDOC = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=srcdoc bash tools/test_yonder_scripts_host.sh'
 EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scripts_host.sh'
+BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -108,8 +111,8 @@ mutants = [
      '    if (s == NULL || s->frame == NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
      '    if (s == NULL || s != NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;', CASES),
     ('frame-blank-cookies-inherited', SCRIPTS,
-     '    m->origin = *bound;\n    if (!inherits)\n        return true;',
-     '    m->origin = *bound;\n    if (inherits || !inherits)\n        return true;', CASES),
+     '    m->origin = *bound;\n    if (!holders)\n        return true;',
+     '    m->origin = *bound;\n    if (holders || !holders)\n        return true;', CASES),
     # A page's arrival keeps whether it came encrypted, which an
     # about:blank frame made after it inherits.
     ('frame-blank-inherits-encryption-after-parse', YONDER,
@@ -360,8 +363,8 @@ mutants = [
      '            c->loaded = c->load_begun = true;\n            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);',
      '            c->loaded = c->load_begun = true;', CASES),
     ('frame-blank-commit-owes-load', YONDER,
-     '        } else if (frame_blank(c, NULL)) {\n            frame_owe(c, FRAME_OWES_LOAD);',
-     '        } else if (frame_blank(c, NULL)) {\n            frame_owe(c, 0);', CASES),
+     '        } else if (frame_blank(c, NULL, NULL)) {\n            frame_owe(c, FRAME_OWES_LOAD);',
+     '        } else if (frame_blank(c, NULL, NULL)) {\n            frame_owe(c, 0);', CASES),
     # WHAT IS OWED IS OWED ONCE PER EVENT: two element loads owed before
     # the first is heard are heard twice.
     ('frame-element-loads-one-bit', YONDER,
@@ -536,8 +539,8 @@ mutants = [
      '    if (ask != NULL && ask->from != NULL) {\n        os64_strcopy(l->referrer',
      '    if (0) {\n        os64_strcopy(l->referrer', NAV),
     ('nav-commit-keeps-asker', YONDER,
-     '    if (head != NULL && c->load != NULL && c->load->asker) {',
-     '    if (head == NULL && c->load != NULL && c->load->asker) {', NAV),
+     '        : head != NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;',
+     '        : head == NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;', NAV),
     ('nav-referrer-from-asker', YONDER,
      '? c->frame_asker : parent;',
      '? parent : parent;', NAV),
@@ -562,13 +565,17 @@ mutants = [
      '    out->origin = r->snapshot.source_origin;',
      '    out->origin = (way_origin_t){.opaque = true};', NAV),
     ('nav-source-recorded-at-ask', YONDER,
-     '    page_origin(p, origin);\n    return os64_strcopy(url, cap, page_address(p, &have)) < cap;',
-     '    page_origin(page_root(p), origin);\n    return os64_strcopy(url, cap, page_address(page_root(p), &have)) < cap;',
+     '    return os64_strcopy(out->source_url, sizeof(out->source_url), page_address(p, &have)) < sizeof(out->source_url);',
+     '    return os64_strcopy(out->source_url, sizeof(out->source_url), page_address(page_root(p), &have)) <\n'
+     '           sizeof(out->source_url);',
      NAV),
+    ('nav-source-origin-recorded-at-ask', YONDER,
+     '    if (!yonder_scripts_origin(source, &out->source_origin))\n        page_origin(p, &out->source_origin);\n',
+     '    page_origin(page_root(p), &out->source_origin);\n', NAV),
     # A frame's replace() of the page's fragment pushes no entry.
     ('nav-fragment-replace-asked', YONDER,
-     'nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};',
-     'nav->replace, false};', NAV),
+     'nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,\n',
+     'nav->replace, false,\n', NAV),
     # The initiator is the asker's origin, handed down.
     ('nav-initiator-handed-down', YONDER,
      '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer, 0, &from);',
@@ -635,8 +642,8 @@ mutants = [
     # addresses resolve against; a document at an address of its own
     # resolves against that address once its member is renewed.
     ('base-not-handed', YONDER,
-     '    document->base = c->frame_inherits && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;\n',
-     '    document->base = NULL;\n', MODS),
+     '    document->base = based && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;\n',
+     '    document->base = based ? NULL : NULL;\n', MODS),
     ('base-member-fallback-is-address', SCRIPTS,
      '    return s->base != NULL ? s->base : s->url;\n', '    return s->url;\n', MODS),
     ('base-binding-not-handed', SCRIPTS, '    options->base_url = s->base;\n', '', LOAD),
@@ -677,12 +684,13 @@ mutants = [
      '    if (l->srcdoc || l->local) {', '    if (l->local) {', SRCDOC),
     ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
     ('srcdoc-commit-not-inheriting', YONDER,
-     "l->head.url, l->srcdoc ? NULL : &origin, &l->head)", "l->head.url, &origin, &l->head)", SRCDOC),
+     "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL)", "l->head.url, &origin, &l->head, NULL)", SRCDOC),
     ('srcdoc-commit-facts-forget', YONDER,
      '    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;', '    c->frame_srcdoc = false;',
      SRCDOC),
     ('srcdoc-referrer-whole', YONDER,
-     '    out[0] = \'\\0\';\n    if (srcdoc) {', '    out[0] = \'\\0\';\n    if (false) {', SRCDOC),
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;\n',
+     '    const char *about = c->frame_asked ? "about:blank" : NULL;\n', SRCDOC),
     ('srcdoc-reload-by-address', YONDER,
      '        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {',
      '        if (false && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {', SRCDOC),
@@ -697,7 +705,7 @@ mutants = [
      '    bool based = false && parent_doc != NULL', SRCDOC),
     ('srcdoc-kept-renew-drops-requester', SCRIPTS,
      '    if (!inherits) {\n        os64_free(m->requester);',
-     '    if (true) {\n        os64_free(m->requester);', SRCDOC),
+     '    if (inherits || !inherits) {\n        os64_free(m->requester);', SRCDOC),
     # A srcdoc load's step spends no turn of the frames' loads, and the
     # born about:blank reads "complete" whatever load is queued behind it.
     ('srcdoc-step-spends-the-turn', YONDER,
@@ -706,6 +714,57 @@ mutants = [
     ('born-blank-reads-interactive', YONDER,
      '    document->loaded = c->load_begun || !c->frame_navigated;\n',
      '    document->loaded = c->load_begun;\n', EVENTS),
+    # An about:blank a script asks a frame for is the asker's document, in
+    # a new window: its origin, its encryption, its base at the ask, its
+    # referrer the asker's origin, its cookies its parent's address's and
+    # none while its origin is not that address's.
+    ('blank-asked-keeps-the-born', YONDER,
+     '        if (address != NULL && ask != NULL && ask->from != NULL) {\n',
+     '        if (false && address != NULL && ask != NULL && ask->from != NULL) {\n', BLANK),
+    ('blank-asked-of-parents-origin', YONDER,
+     '    if (asked != NULL)\n        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n',
+     '    if (false)\n        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n', BLANK),
+    ('blank-asked-base-dropped', YONDER,
+     '    if (asked != NULL && asked->base != NULL)\n        c->frame_base = text_copy(asked->base);\n',
+     '    if (false)\n        c->frame_base = text_copy(asked->base);\n', BLANK),
+    ('blank-asked-not-based', YONDER,
+     '    bool based = c->frame_inherits || c->frame_asked;\n',
+     '    bool based = c->frame_inherits;\n', BLANK),
+    ('blank-referrer-whole-address', YONDER,
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;\n',
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : NULL;\n', BLANK),
+    ('blank-cookies-of-own-address', YONDER,
+     '    document->cookies_of_holder = c->frame_asked;\n',
+     '    document->cookies_of_holder = false;\n', BLANK),
+    ('blank-cookies-across-origins', YONDER,
+     '    return way_origin_same(&origin, &own) ? address : NULL;\n',
+     '    return address;\n', BLANK),
+    ('blank-encryption-of-head', YONDER,
+     '    c->encrypted = asked != NULL ? asked->encrypted : head != NULL && head->encrypted;\n',
+     '    c->encrypted = head != NULL && head->encrypted;\n', BLANK),
+    ('blank-source-encryption-unread', YONDER,
+     '    out->source_encrypted = page_encrypted(p);\n',
+     '    out->source_encrypted = false;\n', BLANK),
+    ('blank-snapshot-base-dropped', SCRIPTS,
+     '    os64_strcopy(out->base, sizeof(out->base), r->snapshot.source_base);\n',
+     '    out->base[0] = \'\\0\';\n', BLANK),
+    ('blank-snapshot-encryption-dropped', SCRIPTS,
+     '    out->encrypted = r->snapshot.source_encrypted;\n',
+     '    out->encrypted = false;\n', BLANK),
+    ('blank-base-read-live', YONDER,
+     '    const char *own = top->frame_base != NULL ? top->frame_base : page_address(top, &have);\n',
+     '    const char *own = page_address(top, &have);\n', BLANK),
+    # An opaque asker's blank is its origin as bound: the snapshot records
+    # the binding's token, and the commit binds a tokened origin as it is.
+    ('blank-asker-origin-untokened', YONDER,
+     '    if (!yonder_scripts_origin(source, &out->source_origin))\n        page_origin(p, &out->source_origin);\n',
+     '    page_origin(p, &out->source_origin);\n', BLANK),
+    ('blank-opaque-reminted', SCRIPTS,
+     '    return !out->opaque || out->id != 0 || os64_dom_cluster_opaque_origin_for(',
+     '    return !out->opaque || os64_dom_cluster_opaque_origin_for(', BLANK),
+    ('blank-file-ask-keeps-asker', YONDER,
+     '        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n',
+     '        origin = asked->origin != NULL ? asked->origin : &fresh;\n', BLANK),
 ]
 
 caught, missed, unbuilt = [], [], []
