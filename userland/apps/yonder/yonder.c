@@ -4560,7 +4560,13 @@ typedef enum { FRAME_LEAVES_LOADED, FRAME_LEAVES_DEPARTED, FRAME_LEAVES_WAIT_RAN
 static void frame_count_leave(Page *c, frame_leaves_t why);
 static void frame_count_join(Page *c);
 static uint64_t page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
-static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
+// The text a yonder_frame_document_t points into, the caller's: its
+// referrer and its fallback base.
+typedef struct {
+    char referrer[OS64_FETCH_URL_MAX];
+    char base[OS64_FETCH_URL_MAX];
+} frame_document_text_t;
+static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
 static uint64_t counter_us(uint64_t ticks);
@@ -5132,8 +5138,8 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
     // The document the frame shows now, of its own origin: the one being
     // parsed joins mid-parse, and one still fetching is the document it had.
     yonder_frame_document_t document;
-    char referrer[OS64_FETCH_URL_MAX];
-    frame_document_of(c, &document, referrer, sizeof(referrer));
+    frame_document_text_t text;
+    frame_document_of(c, &document, &text);
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
                                                     c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
                                                     &document);
@@ -5310,26 +5316,31 @@ static bool page_encrypted(Page *p)
 // a parser: a load's parser is made with the document it commits, so a
 // load still waiting for its head, or for a text body's first bytes, is
 // parsing nothing, and the document shown is the one before), whether its
-// load has begun (frame_load_task), and its
-// referrer in `referrer` (`cap` bytes), the Referer
+// load has begun (frame_load_task), and in `text` its
+// referrer, the Referer
 // the address of the document that asked for it gives a request for it by
 // the default policy (way_referrer): its parent's, or that of the document
 // whose script navigated it (Page.frame_asker); an inheriting document is its
-// parent's own address. So none when that is no http or https page.
-static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap)
+// parent's own address. So none when that is no http or https page. And
+// an inheriting document's fallback base, its creator's document base as
+// page_base_address reads it now (none when that cannot be read: its
+// scripts then resolve only absolute references, as about:blank does).
+static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text)
 {
     size_t have;
+    char *referrer = text->referrer;
     const char *parent = page_address(c->parent, &have);
     const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
     os64_url_t *to = os64_malloc(sizeof(*to));
     referrer[0] = '\0';
     if (to == NULL || os64_url_parse(c->frame_inherits ? from : c->way.url, to) != OS64_URL_OK ||
-        !way_referrer(from, to, referrer, cap))
+        !way_referrer(from, to, referrer, sizeof(text->referrer)))
         referrer[0] = '\0';
     os64_free(to);
     document->serial = c->serial;
     document->initial = !c->frame_navigated && c->frame_keepable;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
+    document->base = c->frame_inherits && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
     document->loaded = c->load_begun;
@@ -5578,8 +5589,8 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     c->touched_us = -1;
     if (yonder_frame_binding(c->frame_host) != NULL) {
         yonder_frame_document_t document;
-        char referrer[OS64_FETCH_URL_MAX];
-        frame_document_of(c, &document, referrer, sizeof(referrer));
+        frame_document_text_t text;
+        frame_document_of(c, &document, &text);
         yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin,
                                                            &document);
         c->frame_doc_cluster = a.consumed;
@@ -5628,8 +5639,8 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
     c->way.model = NULL;
     frame_commit_facts(c, url, origin, head);
     yonder_frame_document_t document;
-    char referrer[OS64_FETCH_URL_MAX];
-    frame_document_of(c, &document, referrer, sizeof(referrer));
+    frame_document_text_t text;
+    frame_document_of(c, &document, &text);
     yonder_frame_renew(c->frame_host, url, &document);
     return FRAME_KEPT;
 }
@@ -6015,8 +6026,8 @@ static yonder_scripts_t *frame_join(Page *c)
     if (host == NULL)
         return NULL;
     yonder_frame_document_t document;
-    char referrer[OS64_FETCH_URL_MAX];
-    frame_document_of(c, &document, referrer, sizeof(referrer));
+    frame_document_text_t text;
+    frame_document_of(c, &document, &text);
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, c->frame,
                                                     c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
                                                     &document);
@@ -6114,7 +6125,9 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
     int64_t modified;
     if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
         modified = OS64_DOM_NO_DATE;
-    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified};
+    // A document frame_open commits came from its address, which is its
+    // fallback base: the born about:blank's inherited base goes with it.
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, NULL};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;

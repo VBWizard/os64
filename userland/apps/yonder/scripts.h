@@ -414,6 +414,11 @@ typedef struct {
     // same-origin document (os64_dom_context_create_initial).
     bool initial;
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
+    // HTML's fallback base URL when the document inherits its creator's
+    // (an about:blank document of its parent's origin), copied: what its
+    // scripts and its binding resolve relative references against before
+    // its own `<base href>`, as the host read it now. NULL: its address.
+    const char *base;
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     bool loaded;            // its load has begun as well: its readiness starts "complete"

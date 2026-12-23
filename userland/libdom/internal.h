@@ -1026,7 +1026,9 @@ struct os64_dom {
      * chains belong to the nodes' creation binding so adoption cannot
      * bypass an active flag. */
     const struct DClicking *clicking, *submitting;
-    char *url;
+    /* The document's address, and its fallback base when that is not the
+     * address (options.base_url): the binding's own copies, NULL for none. */
+    char *url, *base_url;
     DNavigation navigation;
     os64_js_outcome_t report;
     /* THE VIEW (view.c): the host's provider, and the view as the last
@@ -2028,6 +2030,11 @@ void d_timer_cancel(os64_dom_t *dom, uint32_t id);
  * with an exception pending. */
 int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
+/* What the window's document resolves a relative reference against before
+ * its own `<base href>`: HTML's fallback base URL, `base_url` when the host
+ * gave one (an inheriting document's), else its address, else NULL. The
+ * address is still what location, the document's URL and an origin read. */
+const char *d_fallback_base(const os64_dom_t *dom);
 int d_event_kind(const char *type);
 /* os64_dom_listens for a kind (dom.h), read by index: a listener or a
  * handler for it anywhere in the cluster, since its count stays with the

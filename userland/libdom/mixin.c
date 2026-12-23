@@ -528,7 +528,8 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
             if (attr == NULL) return JS_NewString(ctx, "");
             char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
             if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
-            JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX)
+            JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,
+                                              OS64_DOM_URL_MAX)
                 ? JS_NewString(ctx, absolute) : JS_NewString(ctx, attr->value);
             d_free(dom, absolute);
             return result;
@@ -591,7 +592,7 @@ static JSValue hyperlink_member(JSContext *ctx, JSValueConst this_value, int arg
         result = d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
     } else {
         bool resolved = attr != NULL &&
-                        os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX);
+                        os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute, OS64_DOM_URL_MAX);
         if (!set) {
             result = resolved ? d_url_component(ctx, absolute, os64_strlen(absolute), magic)
                      : JS_NewString(ctx, magic == D_URL_PROTOCOL ? ":"
@@ -1461,13 +1462,15 @@ static JSValue element_names(JSContext *ctx, JSValueConst this_value, int argc, 
 
 /* Node's `baseURI` (DOM § 4.4): its node document's base URL, the `<base
  * href>` as that document's tree stands now, its fragment kept (libpage's
- * os64_page_base_url_in). A document with no window has no URL of its
- * own, so about:blank is its fallback, and a base in it still counts. */
+ * os64_page_base_url_in), resolved against the window's document's
+ * fallback base (d_fallback_base). A document with no window has no URL of
+ * its own, so about:blank is its fallback, and a base in it still counts. */
 JSValue d_base_uri(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self)
 {
     dom = d_owner(dom, self);
     bool window = d_window_document(dom, self);
-    const char *url = window && dom->url != NULL ? dom->url : "about:blank";
+    const char *fallback = d_fallback_base(dom);
+    const char *url = window && fallback != NULL ? fallback : "about:blank";
     char *base = d_alloc(dom, OS64_DOM_URL_MAX);
     if (base == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
     JSValue result = os64_page_base_url_in(dom->document, window ? NULL : d_node_document(dom, self), url, base,

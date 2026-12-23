@@ -50,7 +50,7 @@ reset at the commit to describe the new document.
 
 | kept (the window's) | begins again (the document's) |
 |---|---|
-| the global, the window proxy, every object script took from them (`location`, `history`, `navigator`, `performance`, `customElements` and its definitions, constructors) | `document` (the arrival's), its address, referrer, Last-Modified, `readyState` "loading" |
+| the global, the window proxy, every object script took from them (`location`, `history`, `navigator`, `performance`, `customElements` and its definitions, constructors) | `document` (the arrival's), its address, referrer, fallback base, Last-Modified, `readyState` "loading" |
 | expandos and top-level `var`s, `window.name` | a new Selection (the left document's `getSelection()` answers null) |
 | timers and intervals, window listeners (`load`, `DOMContentLoaded`, `message`) and `on*` properties: they fire for the new document | a new navigation timing entry, on the same `performance.timeOrigin` |
 | user activation, sticky and transient (the member's, and yonder's `touched`) | `history.state` null, the session entries of the about:blank |
@@ -105,7 +105,8 @@ and tells the mutation listener nothing (no node moved).
 `os64_dom_context_keeps` is the pure question. The keep is three calls,
 because the host's fallible step (the arrival parser) comes between
 libdom's checks and its commit: the PREPARE checks and makes everything
-the commit will use (the address and referrer copies, the Selection, the
+the commit will use (the address, referrer and fallback base copies, the
+Selection, the
 navigation entry, one message per request in flight), the COMMIT is
 allocation-free and promotes the parser, swaps the per-document fields,
 discards descendant contexts and settles (the left document's media, the
@@ -141,7 +142,8 @@ animation step saw.
   activation, storage and trees; it releases and drops the items (the new
   document's begin at 1), lets go of owed events, ends the module map and
   makes the new document's at once (the engine idle), and takes the new
-  document's address, referrer, encryption, Last-Modified and serial.
+  document's address, referrer, fallback base, encryption, Last-Modified
+  and serial.
 - **Input keyed on a frame** (`frame_input_still`, `PointerDefault`)
   compares the Page's commit count (`frame_commits`) as well as its
   identity and arena pointer: a kept commit leaves both of those
@@ -215,10 +217,6 @@ Rows in `DEBTS.md`:
   records are per realm;
 - an image in a document with no window still fires its `load` and
   `error` events;
-- a relative address used from script inside the born about:blank
-  (`fetch`, XMLHttpRequest, an anchor's `href`, an image's `src`)
-  resolves against about:blank, where other browsers resolve it against
-  the creator's base address;
 - a media element a script carries from the about:blank into the new
   document plays nothing until a `load()`;
 - an XMLHttpRequest the keep cut, opened again by a script before its

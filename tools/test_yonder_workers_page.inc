@@ -176,15 +176,15 @@ static void workers_close_case(void) {
 /* A frame's departure ends the workers its document made (the binding's
  * owner_gone) and leaves its parent's running: the page's worker answers
  * after the frame has gone. A frame has a document only with the frames
- * switch on. The frame's worker is named by its whole address: an
- * about:blank frame's scripts resolve against "about:blank" (DEBTS.md). */
+ * switch on. The frame's worker is named by a relative address, which an
+ * about:blank frame resolves against its parent's base. */
 static void workers_frame_case(void) {
     if(!s_frames_switch) return;
     workers_page("<p id=out>before</p><iframe id=a></iframe><script>var w=new Worker('page.js');"
         "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
     frames_scripts_settle();
     check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
-                    "s.text=\"window.fw=new Worker('https://fixture.test/frame.js')\";(d.body||d.documentElement).appendChild(s)"),
+                    "s.text=\"window.fw=new Worker('frame.js')\";(d.body||d.documentElement).appendChild(s)"),
         "workers frame: the frame's document makes a worker");
     check(nscript_jobs==2,"workers frame: each worker asks for its script");
     check(script_land("/page.js","onmessage=function(e){postMessage('page:'+e.data)}"),
