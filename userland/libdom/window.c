@@ -1008,6 +1008,13 @@ static int submit(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *form,
                   const os64_html_node_t *submitter, bool event, bool native)
 {
     if (!d_delivery_active(dom) || !d_window_document(dom, form) || !d_connected(form)) return 1;
+    /* A sandbox without allow-forms: HTML's form submission returns before
+     * validating or firing anything. */
+    os64_dom_t *document = d_owner(dom, form);
+    if (d_sandboxed(document, WAY_SANDBOX_FORMS)) {
+        d_sandbox_refused(document, WAY_SANDBOX_FORMS, "a form's submission (the sandbox has no allow-forms)");
+        return 1;
+    }
     if (!event) {
         d_navigate(dom, OS64_DOM_NAVIGATE_SUBMIT, form, submitter, NULL, 0);
         return 1;
@@ -2297,7 +2304,10 @@ int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node)
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 {
     if (dom == NULL || node == NULL || !os64_html_owns_node(dom->document, node)) return -1;
-    return d_script_mark(dom, node);
+    int marked = d_script_mark(dom, node);
+    if (marked != 1 || !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return marked;
+    d_sandbox_refused(dom, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");
+    return 0;
 }
 
 /* Shadow-including preorder over `root`'s subtree, a script in a shadow
@@ -2553,7 +2563,13 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
         bool src = os64_html_attr(script, "src") != NULL;
         if (script_empty(script, src)) continue;
         os64_dom_t *owner = d_owner(dom, script);
-        if (d_in_window_tree(owner, script)) {
+        if (d_in_window_tree(owner, script) && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
+            /* Started and never offered: HTML's "prepare the script
+             * element" returns when scripting is disabled for the
+             * document. */
+            if (d_script_mark(owner, script) == 1)
+                d_sandbox_refused(owner, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");
+        } else if (d_in_window_tree(owner, script)) {
             os64_dom_script_answer_t answer = OS64_DOM_SCRIPT_TAKEN;
             if (owner->options.script_connected != NULL && d_provider_enter(owner)) {
                 if (d_script_mark(owner, script) == 1)

@@ -602,6 +602,7 @@ static void slot_state(os64_dom_t *dom, DListener *slot, uint8_t state)
     if (state != D_SLOT_FUNCTION) {
         set_callback(dom, slot, JS_UNDEFINED);
         slot->script = D_SCRIPT_PAGE;
+        slot->compiled = false;
     }
 }
 
@@ -814,6 +815,24 @@ static int slot_refresh(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListene
     return 0;
 }
 
+void d_window_handlers_forget(os64_dom_t *dom)
+{
+    DValue *window = dom->window;
+    if (window == NULL) return;
+    bool changed = false;
+    for (DListener *slot = window->listeners; slot != NULL; slot = slot->next) {
+        if (slot->handler == D_LISTENER || slot->removed) continue;
+        if (slot->handler == D_SLOT_UNCOMPILED || slot->handler == D_SLOT_ERROR ||
+            (slot->handler == D_SLOT_FUNCTION && slot->compiled)) {
+            slot_state(dom, slot, D_SLOT_EMPTY);
+            changed = true;
+        }
+        d_free(dom, slot->seen);
+        slot->seen = NULL;
+    }
+    if (changed) listeners_changed(dom, window);
+}
+
 /* A slot for an attribute nobody has looked at yet goes to the head of an
  * ELEMENT's list: the parser and innerHTML give an element its attributes
  * before any script can reach it, and a script's own setAttribute makes its
@@ -934,6 +953,7 @@ static JSValue handler_assign(os64_dom_t *dom, JSContext *ctx, DValue *entry,
         else set_callback(dom, slot, JS_DupValue(ctx, value));
         slot->script = script;
         slot->callback_owner = owner;
+        slot->compiled = false;
     } else slot_state(dom, slot, D_SLOT_EMPTY);
     listeners_changed(dom, entry);
     result = JS_UNDEFINED;
@@ -1053,6 +1073,7 @@ static int slot_compile_body(os64_dom_t *dom, JSContext *ctx, DValue *entry, DLi
         set_callback_record(dom, slot, captured.value, &captured, associated);
     } else set_callback(dom, slot, function);
     slot->script = D_SCRIPT_PAGE;
+    slot->compiled = true;
     slot->callback_owner = dom;
     return 0;
 }
@@ -1097,7 +1118,7 @@ static int slot_compile(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListene
  * reference, JS_NULL when there is none, JS_EXCEPTION when compiling threw.
  * An attribute on an element of a document with no window is not compiled
  * (scripting is disabled for it) and reads as none, until the element is
- * the window's. */
+ * the window's; so is one in a document whose sandbox refuses it scripts. */
 static JSValue slot_value(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListener *slot)
 {
     /* Refresh can replace a callback from another realm with native text.
@@ -1110,6 +1131,10 @@ static JSValue slot_value(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
     if (slot->handler == D_SLOT_UNCOMPILED && entry != dom->window && entry->node != NULL &&
         !d_window_document(dom, entry->node))
         return JS_NULL;
+    /* A sandbox without allow-scripts disables scripting for the document:
+     * its handler attributes read as none and are never compiled. A
+     * function stored as a handler is someone's code and still runs. */
+    if (slot->handler == D_SLOT_UNCOMPILED && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return JS_NULL;
     if (slot->handler == D_SLOT_UNCOMPILED && slot_compile(dom, ctx, entry, slot) < 0)
         return JS_EXCEPTION;
     return slot->handler == D_SLOT_FUNCTION ? JS_DupValue(ctx, slot->callback) : JS_NULL;

@@ -1476,7 +1476,8 @@ storage), for `media`; `matches` is judged at every read, against the
 view (its size, the person's scheme and motion), the screen (the device-*
 features and `resolution`, from `options.screen` and the zoom, as `screen`
 and devicePixelRatio report them) and the document's scripting
-(`options.scripting`). A list libgarb could not read whole (nested past
+(`options.scripting`, off too when the document's sandbox refuses it
+scripts). A list libgarb could not read whole (nested past
 its depth, or no memory) is `not all`. A list nothing holds is freed by
 the next matchMedia or view step; one listened to (`addEventListener`,
 `addListener`, `onchange`) is held while a listener or a handler is left
@@ -2028,8 +2029,10 @@ reflected as `script.src` is (read resolved against the document's base,
 set as written); `srcdoc`, `name`, `allow`, `width` and `height` as
 strings, `allowFullscreen` as a boolean, `referrerPolicy` and `loading` as
 enumerations (`""` and `"eager"` for a missing or invalid value), and
-`sandbox` is a DOMTokenList whose `supports()` knows HTML's keywords. libdom
-gives none of them a meaning: setting `src` sets the attribute, which
+`sandbox` is a DOMTokenList whose `supports()` knows the fourteen keywords
+Chrome 159 knows (libway's `way_sandbox_token`; the word a frame's document
+is made with is the host's, IFRAME.md § Sandbox). libdom gives none of
+the attributes a meaning: setting `src` sets the attribute, which
 libpage lists as the frame's link, and loads nothing (loading is the
 host's, IFRAME.md). `getSVGDocument()` is null.
 `contentWindow` is the WindowProxy of the context a host made for the

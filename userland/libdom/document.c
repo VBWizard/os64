@@ -235,6 +235,13 @@ static JSValue domain_set(os64_dom_t *dom, JSContext *ctx, bool window, JSValueC
 {
     DString given = {0};
     if (!d_string(dom, ctx, value, &given)) return JS_EXCEPTION;
+    /* A sandboxed document may not set its domain, allow-same-origin or
+     * not: no token lifts the flag. */
+    if (window && d_sandboxed(dom, WAY_SANDBOX_DOMAIN)) {
+        d_string_free(dom, &given);
+        d_sandbox_refused(dom, WAY_SANDBOX_DOMAIN, "document.domain's setter (a sandboxed document)");
+        return d_error(ctx, "SecurityError", "A sandboxed document may not set its domain");
+    }
     for (size_t i = 0; i < given.length; i++)
         if (given.data[i] >= 'A' && given.data[i] <= 'Z') given.data[i] += 'a' - 'A';
     way_origin_t origin;

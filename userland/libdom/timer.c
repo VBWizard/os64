@@ -195,6 +195,19 @@ static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst
     if (argc > 1 && JS_ToInt32(ctx, &delay, argv[1]) < 0) goto fail;
     if (delay < 0) delay = 0;
     if (!d_require_active(dom, ctx) || !capture_live(ctx, &captured, entry)) goto fail;
+    /* A window whose sandbox refuses scripts answers a page's timer with an
+     * id and queues nothing: HTML's timer steps compile and call nothing
+     * there, so the timer would never run, and waiting for it costs
+     * nothing. */
+    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {
+        if (dom->timer_id == INT32_MAX) {
+            d_error(ctx, "QuotaExceededError", "Too many timers");
+            goto fail;
+        }
+        clear_capture(dom, &captured);
+        d_free(dom, source.data);
+        return JS_NewUint32(ctx, ++dom->timer_id);
+    }
     os64_dom_t *report_owner = dom;
     uint32_t script = function ? d_callback_record(dom, ctx, handler, &report_owner) : D_SCRIPT_PAGE;
     if (script == D_SCRIPT_FAILED) goto fail;
@@ -346,6 +359,19 @@ bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outco
     }
     if (os64_dom_reactions_run(dom, outcome)) return true;
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
+    /* A page's timers set before the window took a word refusing scripts
+     * (a keep's arrival) never run: they go unrun, a binding's stay. */
+    if (dom != NULL && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))
+        for (DTimer **link = &dom->timers; *link != NULL;) {
+            DTimer *timer = *link;
+            if (timer->binding) {
+                link = &timer->next;
+                continue;
+            }
+            *link = timer->next;
+            dom->timer_count--;
+            timer_free(dom, timer);
+        }
     if (outcome == NULL || dom == NULL || dom->closed || dom->timers == NULL || dom->timers->due > now)
         return false;
     DTimer *timer = dom->timers;
