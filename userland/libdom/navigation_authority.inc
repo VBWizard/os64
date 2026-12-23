@@ -127,6 +127,9 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     authority->busy = true;
     navigation_hold(&request);
     bool permitted = authority->policy.snapshot(authority->policy.opaque, source, target, &request.snapshot);
+    /* What the source's sandbox refuses is the source's own word, not the
+     * host's record, so the binding writes it after the snapshot. */
+    request.snapshot.restrictions = source->options.sandbox;
     if (permitted && navigation_current(&request)) {
         if (action != D_NAV_RELOAD && !request.snapshot.target_loaded && !request.snapshot.transient_activation)
             request.kind = OS64_DOM_NAVIGATE_REPLACE;

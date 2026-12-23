@@ -4,7 +4,7 @@
 # (the I/O half), libpage (what a page asks), libhtml (the tree a page
 # is) and libos64.
 LIBWAY_SRCS := libway/session.c libway/load.c libway/jar.c libway/cache.c libway/origin.c \
-               libway/frame_policy.c libway/opener_policy.c libway/suffix.c
+               libway/frame_policy.c libway/opener_policy.c libway/suffix.c libway/sandbox.c
 # The public-suffix table is generated from the pinned list at build time
 # (PUBLIC_SUFFIX.md) and never checked in, so it is an object of its own
 # beside the sources'.

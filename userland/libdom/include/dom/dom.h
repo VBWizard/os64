@@ -249,6 +249,16 @@ typedef struct {
      * task; the host records it and must not enter JS. NULL: the throw is
      * all anyone is told. */
     void (*refused)(void *opaque, const char *sentence);
+    /* The document's sandbox refused something it asked, `sentence`
+     * (static text) naming the door: a form's submission, a modal dialog,
+     * document.domain's setter, a script of its own. Told at most once per
+     * door per document, so a sandboxed page that asks a thousand times
+     * costs one line, and asking again after the first allocates and
+     * formats nothing. On the owner thread; the host records it and must
+     * not enter JS, and a call back into the binding from it is refused as
+     * re-entrant (BUSY); a retired binding tells nothing. NULL: the refusal
+     * is all anyone is told. */
+    void (*sandbox_refused)(void *opaque, const char *sentence);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or
      * an error the binding caught and reported itself (a listener's), of a
@@ -309,6 +319,14 @@ typedef struct {
      * and an entry outlives its store. NULL: URL.createObjectURL refuses,
      * as a page with no store has nowhere to name a Blob. */
     struct os64_dom_blob_store *blobs;
+    /* The document's sandboxing flag set (way/sandbox.h; IFRAME.md
+     * § Sandbox): 0, the default, is a document no sandbox touches. A set
+     * bit is a thing it is refused, and what libdom refuses is the doors
+     * IFRAME.md's as-built text lists. A frame's word may not lack a bit
+     * its parent's has (os64_dom_context_create and its siblings refuse
+     * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
+     * with a tuple origin or none (BAD_ARGUMENT). A worker is made with 0. */
+    uint32_t sandbox;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
@@ -2151,7 +2169,12 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * it reads attributes only and works without a binding. start marks a script
  * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
  * node not of its document. A script parsed by innerHTML, or copied from a started
- * one, is born started; a started script never runs again wherever it moves. */
+ * one, is born started; a started script never runs again wherever it moves.
+ * In a document whose sandbox refuses it scripts (options.sandbox has
+ * WAY_SANDBOX_SCRIPTS) start marks the script, answers 0 and tells the
+ * host's sandbox_refused once. A host MUST NOT run a script it was answered
+ * 0 for, classic, module or import map: the script is over, and a parser
+ * it would have blocked goes on with the parse at once. */
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
@@ -2176,7 +2199,9 @@ bool os64_dom_javascript_mime(const char *value, size_t length);
  * walked. The visitor table is copied for the walk. Retirement stops later
  * entries and returns REALM_RETIRED, including when the last visited entry
  * was accepted; the host must discard that partial result. Provider-reentrant
- * entry is refused. Owner thread, between tasks. */
+ * entry is refused, and so is a document whose sandbox refuses it scripts
+ * (BAD_ARGUMENT: os64_dom_script_start answered 0 for the element). Owner
+ * thread, between tasks. */
 typedef struct {
     void *opaque;
     bool (*entry)(void *opaque, const char *scope, const char *key, const char *value);

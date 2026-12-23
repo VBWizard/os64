@@ -6285,7 +6285,7 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
     os64_html_document_t *parent_doc = frames_doc(c->parent);
     bool based = l->srcdoc && parent_doc != NULL && page_base_address(c->parent, fallback, sizeof(fallback)) &&
                  os64_page_base_in(parent_doc, fallback, inherited, sizeof(inherited));
-    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL};
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL, 0};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;

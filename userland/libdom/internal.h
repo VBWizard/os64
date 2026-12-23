@@ -9,6 +9,7 @@
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
 #include "way/origin.h"
+#include "way/sandbox.h"
 #include "os64/mem.h"
 #include "os64/str.h"
 #include "quickjs.h"
@@ -505,13 +506,16 @@ struct DListener {
      * `uncounted`: on a plain target the host never dispatches to, so it
      * is left out of listen_counts. */
     bool engine, uncounted;
+    /* Handler slots only: the FUNCTION was compiled from the content
+     * attribute, not assigned (d_window_handlers_forget tells them apart). */
+    bool compiled;
     /* The script the callback is (d_callback_script); a handler compiled
      * from its attribute is the page's. */
     uint32_t script;
 };
 /* DListener.handler: zero for a listener, else the state of a handler slot.
  * An ERROR slot failed to compile its attribute and stays absent until the
- * attribute changes. */
+ * attribute changes, or a keep gives the window another document. */
 enum { D_LISTENER = 0, D_SLOT_EMPTY, D_SLOT_FUNCTION, D_SLOT_UNCOMPILED, D_SLOT_ERROR };
 struct DTimer {
     DTimer *next;
@@ -744,6 +748,10 @@ struct os64_dom {
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
+    /* The sandbox doors that have told the host of a refusal already
+     * (d_sandbox_refused), by the word's bit for the door; cleared with the
+     * word at a keep's commit, since the arrival is another document. */
+    uint32_t sandbox_told;
     /* The origin of the address the binding was made at (url.c
      * d_address_origin), worked out once at creation and never again. It is
      * the document's origin when `binding_origin` is NULL (d_document_origin):
@@ -2092,6 +2100,14 @@ int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
  * window included, is touched. */
 int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
 void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document);
+/* A keep's commit gave the window another document, whose body's and
+ * frameset's attributes are not the old one's: each window handler slot
+ * forgets the text it saw, and one that came from an attribute (not yet
+ * compiled, failed, or compiled from it) is emptied, so the new document's
+ * attribute, if it has one, is taken as a new set and compiled, or not,
+ * under the new document's sandbox. A function assigned to a window handler
+ * stays, as the kept window's own properties do. Allocates nothing. */
+void d_window_handlers_forget(os64_dom_t *dom);
 /* Script-mode dispatch from inside a script: listeners run as nested calls,
  * their exceptions are reported and the next one runs. Answers 1 when the
  * default was not prevented, 0 when it was, -1 with an exception pending
@@ -2936,8 +2952,9 @@ const os64_html_node_t *d_node_document(os64_dom_t *dom, const os64_html_node_t 
  * handler, and as a document reads no cookies. */
 bool d_window_document(os64_dom_t *dom, const os64_html_node_t *node);
 /* Whether scripting is enabled for a node (HTML § 8.1.3.2): the page's
- * scripting, for a node of the window's document. What a fragment parse and
- * a serialization read `noscript` by. */
+ * scripting, for a node of the window's document whose sandbox does not
+ * refuse it scripts. What a fragment parse and a serialization read
+ * `noscript` by. */
 bool d_scripting(os64_dom_t *dom, const os64_html_node_t *node);
 /* Initialize a new detached node's native Document before exposure. */
 int64_t d_made_in(os64_dom_t *dom, const os64_html_node_t *node, const os64_html_node_t *document);
@@ -2996,6 +3013,15 @@ bool d_origin(const char *url, char *out, size_t cap);
  * when there was no memory for the parse, which refuses the binding, since
  * the opaque origin it would otherwise keep is a wrong answer forever. */
 bool d_address_origin(const char *url, way_origin_t *out);
+/* Whether `dom`'s document is refused what `flag` (way/sandbox.h) names. */
+static inline bool d_sandboxed(const os64_dom_t *dom, uint32_t flag)
+{
+    return (dom->options.sandbox & flag) != 0;
+}
+/* The sandbox refused `dom`'s document the door `flag` names: the host's
+ * sandbox_refused hook hears `sentence` the first time for that door and
+ * document, and never again (dom.h). */
+void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence);
 /* The origin a binding's document HAS (HTML § origin is a document's, not
  * its address's): the origin it was bound with, which an about:blank
  * document inherits from its creator and which a host may make opaque

@@ -718,25 +718,11 @@ static bool rel_supported(const os64_dom_t *dom, const os64_html_node_t *link, c
     return false;
 }
 
-/* An iframe's sandbox: HTML's sandboxing keywords (§ 4.8.5), ASCII case
- * folded. What each would allow is the host's to enforce; the list says
- * which keywords exist. */
+/* An iframe's sandbox: the keywords libway's sandbox word knows, ASCII case
+ * folded, which are the ones a frame's word is parsed by. */
 static bool sandbox_supported(const char *token, size_t length)
 {
-    static const char *const kKeywords[] = {
-        "allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
-        "allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin",
-        "allow-scripts", "allow-top-navigation", "allow-top-navigation-by-user-activation",
-        "allow-top-navigation-to-custom-protocols",
-    };
-    for (size_t k = 0; k < sizeof(kKeywords) / sizeof(kKeywords[0]); k++) {
-        size_t n = 0;
-        while (n < length && kKeywords[k][n] != '\0' &&
-               (token[n] >= 'A' && token[n] <= 'Z' ? token[n] - 'A' + 'a' : token[n]) == kKeywords[k][n])
-            n++;
-        if (n == length && kKeywords[k][n] == '\0') return true;
-    }
-    return false;
+    return way_sandbox_token(token, length) != 0;
 }
 
 static JSValue token_method(JSContext *ctx, JSValueConst this_value, int argc,

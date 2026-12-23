@@ -461,6 +461,14 @@ int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
     return 0;
 }
 
+/* Invariant 1's binding half (IFRAME.md § Sandbox): a frame's document is
+ * refused at least what the document holding the frame is refused now. */
+static bool sandbox_fits(const DBrowsingContext *parent, uint32_t word)
+{
+    uint32_t held = parent && parent->active ? parent->active->options.sandbox : 0;
+    return (held & ~word) == 0;
+}
+
 /* Every check a replacement or discard makes, changing nothing, so the door
  * can make a candidate's window identity after it and publish with nothing
  * left that could refuse. `unprepared` is the door's: its candidate's
@@ -475,7 +483,8 @@ static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t
     os64_js_status_t status = d_browsing_quiescent(cluster, outcome);
     if (status != OS64_JS_OK) return status;
     if (!context_member(cluster, context) || context->discarded ||
-        expected != context->generation || (!discard && !context_candidate(cluster, candidate)))
+        expected != context->generation || (!discard && !context_candidate(cluster, candidate)) ||
+        (!discard && !sandbox_fits(context->parent, candidate->options.sandbox)))
         return outcome->status = OS64_JS_BAD_ARGUMENT;
     /* Identity preparation is fallible and precedes the commit. Refuse an
      * unprepared replacement, or one prepared for a different context,
@@ -727,7 +736,8 @@ static os64_dom_context_result_t door_create(os64_dom_cluster_t *cluster, os64_d
             OS64_JS_OK)
         return result;
     if (!door_cluster_fit(cluster) || !context_candidate(cluster, binding) || !d_window_identity_fit(binding) ||
-        (parent ? !context_member(cluster, parent) || !door_frame_element(parent, frame_element)
+        (parent ? !context_member(cluster, parent) || !door_frame_element(parent, frame_element) ||
+                      !sandbox_fits(parent, binding->options.sandbox)
                 : frame_element != NULL || born_blank)) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return result;

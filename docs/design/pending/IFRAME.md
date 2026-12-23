@@ -1507,6 +1507,64 @@ frame-only steps once the head arrives:
   implementation checks HTML's flag propagation and navigation rules.
   Before F3, F2 refuses sandboxed frame loads rather than loading their
   content with the restrictions ignored.
+
+  **As built, F3.3a (F.13.2 to F.13.6): the word and libdom's doors.**
+  libway's `way/sandbox.h` is HTML's sandboxing flag set as a word, one
+  bit a flag (`WAY_SANDBOX_ALL` is all nineteen); `way_sandbox_parse`
+  turns an attribute into one (no attribute is 0; any value, the empty
+  one included, is every flag less what its tokens lift) and
+  `way_sandbox_token` says what a token lifts, 0 for one it does not know,
+  which is how an iframe's `sandbox.supports()` answers Chrome 159's
+  fourteen. A binding is made with a word (`os64_dom_options_t.sandbox`, 0
+  for none), and a keep's arrival carries the word the window takes at the
+  commit. A worker's binding is made with 0; whether a sandboxed document's
+  `new Worker` starts one goes by the document's origin, which the worker
+  takes (`script_allowed`): with `allow-same-origin` a script of that
+  origin starts, as Chrome 159 starts it, and an opaque origin is refused
+  any script but a data: one. Two rules hold at every door that makes a binding or
+  gives a window a document: a frame's word holds every bit of the word of
+  the document holding it (birth, the initial about:blank, a replace and
+  the keep's prepare refuse one that does not, BAD_ARGUMENT), and a word
+  refusing an origin is refused a tuple origin and a binding with no
+  origin, which would answer its address's. libdom shuts the doors that go
+  by the document or its window and need no record of whose code asked.
+  Without `allow-scripts`: a script a verb connects is marked started and
+  never offered; `os64_dom_script_start`, the parser's handover, marks one
+  and answers 0, which the host must honour by running nothing for it,
+  classic, module or import map, and going on with the parse;
+  `os64_dom_import_map` refuses; a handler attribute reads as none and is
+  never compiled, and at a keep's commit the window's handler slots forget
+  the old document's attributes (one compiled from an attribute is
+  emptied, so the arrival's attribute is a new set under the new word,
+  while a function assigned to a window handler stays and runs, as the
+  kept window's own properties do); a page's `setTimeout` and `setInterval` answer a fresh id
+  and queue nothing (clearing one is harmless), and a page timer set before
+  a keep gave the window such a word is dropped unrun at the next fire; scripting
+  is disabled for the document, so `<noscript>` parses as markup and
+  `(scripting)` reads `none`. Without `allow-forms` a submission returns
+  before validation and before `submit` fires; without `allow-modals`
+  `alert` shows nothing, `confirm` answers false and `prompt` null; and
+  `document.domain`'s setter throws a SecurityError in any sandboxed
+  document, `allow-same-origin` or not, as Chrome does. Each refusal of
+  these tells the host's `sandbox_refused` one sentence, at most once a door
+  for each document (the binding's `sandbox_told` mask, cleared with the
+  word at a keep), so a page asking a thousand times costs one line and
+  nothing allocates after it; the hook is called as every host hook is, so
+  a retired binding tells nothing and a host calling back in from it is
+  refused as re-entrant. A frame's navigation request carries its
+  source's word as `restrictions`, which the binding writes after the
+  policy's snapshot; judging a `_top` navigation by it is yonder's, as are
+  the frame's word itself, its opaque origin, autofocus and popups
+  (F3.3b). The automatic-features flag (`WAY_SANDBOX_AUTOMATIC`) is set and
+  lifted as HTML says and nothing reads it: Chrome 159 plays a sandboxed
+  frame's media without a gesture whatever its tokens, so no gate is to be
+  added from the spec. Code another realm hands the flagged realm still
+  runs: Chrome lets a callback run by the realm that registered it, a
+  parent's listener on a sandboxed frame's node runs and so does a call of
+  the frame's `eval` from outside; callbacks the flagged realm's own code
+  registers are not gated by that rule either (DEBTS.md, "A sandboxed
+  frame's own callbacks run"). Cases: `--frames-door`'s sandbox cases;
+  `tools/test_way_sandbox_host.sh`.
 - **`srcdoc`** is a document from a string: a stream fed from memory, no
   request, with the parent's origin unless the sandbox makes it opaque,
   and the inherited base URL used for relative references. That mechanism

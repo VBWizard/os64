@@ -76,10 +76,14 @@ static void dom_navigation_authority_cases(void)
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_ADMISSION_REFUSED&&f.cluster->bytes==before,
             "navigation: policy allocation refusal preserves charge");cut_disarm(&binding_cut);
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_OK,"navigation: host policy installed");
+        /* The request's restrictions are the source's sandbox word, written
+         * over whatever the host's snapshot put there. */
+        f.bindings[0]->options.sandbox=WAY_SANDBOX_DOWNLOADS;
         realm_script(ce_realms[0],"B.loc.href={toString(){base.href='https://converted.test/base/';return 'next'}}",
             "navigation: conversion updates entry base before resolution");
+        f.bindings[0]->options.sandbox=0;
         check(n.seen.source==f.bindings[0]&&n.seen.entry==f.bindings[0]&&n.seen.target==f.bindings[1]&&
-              !strcmp(n.seen.url,"https://converted.test/base/next")&&n.seen.snapshot.restrictions==0x1234,
+              !strcmp(n.seen.url,"https://converted.test/base/next")&&n.seen.snapshot.restrictions==WAY_SANDBOX_DOWNLOADS,
               "navigation: source/base/target and snapshot recorded independently");
         os64_dom_navigation_t old;
         d_navigate(f.bindings[1],OS64_DOM_NAVIGATE_URL,NULL,NULL,"https://unattributed.test/",0);
