@@ -1031,6 +1031,11 @@ static os64_dom_options_t worker_options(const os64_dom_options_t *page)
     selected.referrer = NULL;
     selected.last_modified = 0;
     selected.focus = NULL;
+    /* A worker's own sandbox is no part of this slice: HTML gives a
+     * dedicated worker its owner's origin (opaque for a sandboxed one,
+     * which the worker's settings carry) and Chrome runs its script. */
+    selected.sandbox = 0;
+    selected.sandbox_refused = NULL;
     return selected;
 }
 
@@ -1077,9 +1082,20 @@ bool d_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
         d_next_opaque_origin(&cluster->opaque_origin_serial, out);
 }
 
-static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_origin_t *origin)
+void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence)
+{
+    if (dom->sandbox_told & flag) return;
+    dom->sandbox_told |= flag;
+    if (dom->options.sandbox_refused) dom->options.sandbox_refused(dom->options.host_opaque, sentence);
+}
+
+/* Whether `origin` may be a binding's, made with sandbox word `sandbox`. A
+ * document whose word refuses it an origin (WAY_SANDBOX_ORIGIN) has an
+ * opaque one, whichever path makes it (IFRAME.md § Sandbox, invariant 2). */
+static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_origin_t *origin, uint32_t sandbox)
 {
     if (!origin) return false;
+    if ((sandbox & WAY_SANDBOX_ORIGIN) && !origin->opaque) return false;
     if (origin->opaque)
         return origin->id && origin->id <= cluster->opaque_origin_serial &&
             !origin->scheme[0] && !origin->host[0] && !origin->port;
@@ -1102,7 +1118,8 @@ static os64_dom_admission_t create_in_realm_with_origin(os64_dom_cluster_t *clus
 {
     os64_dom_admission_t admission = {0};
     if (!outcome) return admission;
-    if (!cluster || !binding_origin_valid(cluster, origin) || !audio_tables_valid(provider, live)) {
+    if (!cluster || !binding_origin_valid(cluster, origin, options ? options->sandbox : 0) ||
+        !audio_tables_valid(provider, live)) {
         /* The engine is asked first, as create_binding would: an outcome a
          * running call is using is refused and never written. */
         os64_js_status_t status = os64_js_quiescent(cluster ? cluster->runtime : NULL, OS64_JS_ABI_ID, outcome);
@@ -1598,6 +1615,12 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
         outcome->status = OS64_JS_HOST_FAILURE;
         return NULL;
     }
+    /* A document refused an origin is given an opaque one; with none given
+     * it would answer its address's tuple. */
+    if ((selected.sandbox & WAY_SANDBOX_ORIGIN) && (!origin || !origin->opaque)) {
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return NULL;
+    }
     os64_dom_t *dom = allocate_binding(runtime, realm, ctx, document, state, selected, cluster, outcome);
     if (!dom) return NULL;
     dom->kind = worker != NULL ? D_KIND_WORKER : D_KIND_WINDOW;
@@ -1724,6 +1747,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.zoom = NULL;
     dom->options.broken = NULL;
     dom->options.refused = NULL;
+    dom->options.sandbox_refused = NULL;
     dom->options.failed = NULL;
     dom->options.entropy = NULL;
     dom->options.focus = NULL;
@@ -1840,7 +1864,9 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return child;
     }
-    if ((door && !origin) || (origin && !binding_origin_valid(cluster, origin))) {
+    uint32_t sandbox = options ? options->sandbox : 0;
+    if ((door && !origin) || (origin && !binding_origin_valid(cluster, origin, sandbox)) ||
+        (!origin && (sandbox & WAY_SANDBOX_ORIGIN))) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return child;
     }

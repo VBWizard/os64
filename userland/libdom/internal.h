@@ -9,6 +9,7 @@
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
 #include "way/origin.h"
+#include "way/sandbox.h"
 #include "os64/mem.h"
 #include "os64/str.h"
 #include "quickjs.h"
@@ -739,6 +740,10 @@ struct os64_dom {
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
+    /* The sandbox doors that have told the host of a refusal already
+     * (d_sandbox_refused), by the word's bit for the door; cleared with the
+     * word at a keep's commit, since the arrival is another document. */
+    uint32_t sandbox_told;
     /* The origin of the address the binding was made at (url.c
      * d_address_origin), worked out once at creation and never again. It is
      * the document's origin when `binding_origin` is NULL (d_document_origin):
@@ -2971,6 +2976,15 @@ bool d_origin(const char *url, char *out, size_t cap);
  * when there was no memory for the parse, which refuses the binding, since
  * the opaque origin it would otherwise keep is a wrong answer forever. */
 bool d_address_origin(const char *url, way_origin_t *out);
+/* Whether `dom`'s document is refused what `flag` (way/sandbox.h) names. */
+static inline bool d_sandboxed(const os64_dom_t *dom, uint32_t flag)
+{
+    return (dom->options.sandbox & flag) != 0;
+}
+/* The sandbox refused `dom`'s document the door `flag` names: the host's
+ * sandbox_refused hook hears `sentence` the first time for that door and
+ * document, and never again (dom.h). */
+void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence);
 /* The origin a binding's document HAS (HTML § origin is a document's, not
  * its address's): the origin it was bound with, which an about:blank
  * document inherits from its creator and which a host may make opaque

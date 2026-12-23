@@ -199,13 +199,17 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
 
 /* What the arriving document carries that its window answers from: its
  * address (copied; required), its referrer (copied; NULL or "" for none),
- * its origin (required, read only to judge the keep) and its Last-Modified
- * (OS64_DOM_NO_DATE for none). */
+ * its origin (required, read only to judge the keep), its Last-Modified
+ * (OS64_DOM_NO_DATE for none) and its sandbox word (os64_dom_options_t's
+ * `sandbox`), which the window takes at the commit and never before. The
+ * prepare refuses a word lacking a bit of the parent document's, and a
+ * word refusing an origin with a tuple origin (BAD_ARGUMENT). */
 typedef struct {
     const char *url;
     const char *referrer;
     const way_origin_t *origin;
     int64_t last_modified;
+    uint32_t sandbox;
 } os64_dom_keep_arrival_t;
 
 /* Whether `context` at generation `expected` would keep its window for a

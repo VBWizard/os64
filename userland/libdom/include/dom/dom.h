@@ -240,6 +240,14 @@ typedef struct {
      * task; the host records it and must not enter JS. NULL: the throw is
      * all anyone is told. */
     void (*refused)(void *opaque, const char *sentence);
+    /* The document's sandbox refused something it asked, `sentence`
+     * (static text) naming the door: a form's submission, a modal dialog,
+     * document.domain's setter, a script of its own. Told at most once per
+     * door per document, so a sandboxed page that asks a thousand times
+     * costs one line, and asking again after the first allocates and
+     * formats nothing. On the owner thread; the host records it and must
+     * not enter JS. NULL: the refusal is all anyone is told. */
+    void (*sandbox_refused)(void *opaque, const char *sentence);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or
      * an error the binding caught and reported itself (a listener's), of a
@@ -300,6 +308,14 @@ typedef struct {
      * and an entry outlives its store. NULL: URL.createObjectURL refuses,
      * as a page with no store has nowhere to name a Blob. */
     struct os64_dom_blob_store *blobs;
+    /* The document's sandboxing flag set (way/sandbox.h; IFRAME.md
+     * § Sandbox): 0, the default, is a document no sandbox touches. A set
+     * bit is a thing it is refused, and what libdom refuses is the doors
+     * IFRAME.md's as-built text lists. A frame's word may not lack a bit
+     * its parent's has (os64_dom_context_create and its siblings refuse
+     * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
+     * with a tuple origin. A worker is made with 0. */
+    uint32_t sandbox;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
