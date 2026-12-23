@@ -460,7 +460,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
             frame_act_stamp(dom, change->target, &now);
         return;
     }
-    if (change->kind != OS64_HTML_CHANGE_CHILDREN) return;
+    /* A record of what left alone (a fragment emptied, a subtree on its way
+     * to another place) comes before the record of the placing and after
+     * the stamp moved: the compare waits for the record that added. */
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nadded == 0) return;
     uint64_t placed = os64_html_iframe_placed(dom->document);
     if (placed == dom->frame_act_placed) return;
     dom->frame_act_placed = placed;

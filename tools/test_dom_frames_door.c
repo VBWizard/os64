@@ -871,6 +871,21 @@ static void door_act_cases(door_settled_fn settled)
     door_check(door_act(&page, "parsed") == 0, "frames door act: an iframe no wrapper stands for keeps none");
     door_check(os64_dom_frame_act_take(NULL, door_find(page.document->document, "nested")) == 0 &&
         os64_dom_frame_act_take(page.binding, NULL) == 0, "frames door act: NULL answers 0");
+    /* An iframe connected through a DocumentFragment, and a connected
+     * subtree holding iframes moved: the document tells what left before
+     * what was placed, and the placing is the act. */
+    door_clock_us = 4200000;
+    door_run(page.realm,
+        "const fr=document.createDocumentFragment();const v=document.createElement('iframe');v.id='viafragment';"
+        "fr.appendChild(v);document.body.appendChild(fr);",
+        "frames door act: an iframe appended through a fragment");
+    door_check(door_act(&page, "viafragment") == 4200000,
+        "frames door act: an iframe a fragment connects is stamped at the append");
+    door_clock_us = 4400000;
+    door_run(page.realm, "document.body.appendChild(g.parentNode);",
+        "frames door act: the subtree moved");
+    door_check(door_act(&page, "nested") == 4400000 && door_act(&page, "shadowed") == 4400000,
+        "frames door act: each iframe a moved subtree connects again is stamped at the move");
 
     /* A frame's navigation, asked of a child: accepted at the ask. */
     os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
