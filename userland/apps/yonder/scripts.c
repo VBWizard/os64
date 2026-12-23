@@ -12,6 +12,7 @@
 #include "os64/str.h"
 #include "os64/io.h"
 #include "tls/tls.h"
+#include "way/sandbox.h"
 
 /* Read on the window owner thread, including after a page owner is freed. */
 static size_t teardown_leaks;
@@ -1073,6 +1074,16 @@ static void refused(void *opaque, const char *sentence)
     yonder_diag_failed(s->options.diag, "page", sentence);
 }
 
+// A door the document's sandbox refused it (libdom's
+// options.sandbox_refused, told once a door a document): a FAILED line
+// under "sandbox" naming the door, so a sandboxed frame's missing form or
+// script shows in a reading.
+static void sandbox_refused(void *opaque, const char *sentence)
+{
+    yonder_scripts_t *s = opaque;
+    yonder_diag_failed(s->options.diag, "sandbox", sentence);
+}
+
 // A failure the task left beyond the one its outcome carries (libdom's
 // options.failed: a rejection, or an error the binding reported): a FAILED
 // line under the key the outcome's gets (yonder.c's task_said), the
@@ -1450,6 +1461,8 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->zoom = zoom;
     options->broken = broken;
     options->refused = refused;
+    options->sandbox_refused = sandbox_refused;
+    options->sandbox = s->options.sandbox;
     options->failed = failed;
     options->entropy = entropy;
     options->readiness = s->readiness;
@@ -1885,11 +1898,14 @@ bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 // target is such a document). Chromium and Firefox add one refusal: a
 // frame of another origin than the top page navigates it only with the
 // person's transient activation, which the snapshot carries from the
-// source. A refusal is a SecurityError at the call (libdom's) and one
-// counted FAILED line a kind on the root's record, never one a call: a
-// source or a target that is no live window of the page (the snapshot's),
-// a target the source is not familiar with, the top page without the
-// person's activation. The rule is applied at the ask and at no later
+// source, unless it is sandboxed with `allow-top-navigation`, which Chrome
+// takes as that permission. A sandboxed source is held to its sandbox first
+// (navigation_verdict's steps). A refusal is a SecurityError at the call
+// (libdom's) and one counted FAILED line a kind on the root's record, never
+// one a call: a source or a target that is no live window of the page (the
+// snapshot's), a target the source's sandbox forbids, a target the source
+// is not familiar with, the top page without the person's activation. The
+// rule is applied at the ask and at no later
 // point (A REQUEST OUTLIVES ITS SOURCE, frames.h § NAVIGATION). A request
 // the take drops (its target's document has changed since the ask) is one
 // counted line a kind too, so a lost ask is seen on the record.
@@ -1924,10 +1940,40 @@ bool yonder_scripts_said_no(const yonder_scripts_t *s)
     return s != NULL && s->said_no;
 }
 
-typedef enum { NAV_ALLOWED, NAV_NOT_FAMILIAR, NAV_TOP_UNACTIVATED, NAV_WINDOWLESS } NavVerdict;
+typedef enum { NAV_ALLOWED, NAV_NOT_FAMILIAR, NAV_TOP_UNACTIVATED, NAV_WINDOWLESS, NAV_SANDBOXED } NavVerdict;
 
+// THE SANDBOX'S GATE (IFRAME.md § Sandbox; HTML's "allowed to navigate"):
+// whether the source's sandbox word (the snapshot's `restrictions`, which
+// libdom writes) lets it navigate the target at all. A word without
+// WAY_SANDBOX_NAVIGATION lets everything through; one with it lets through
+// the source's own context and the contexts under it, and the top, when
+// WAY_SANDBOX_TOP is clear (`allow-top-navigation`), or when
+// WAY_SANDBOX_TOP_USER is clear (`allow-top-navigation-by-user-activation`)
+// and the person's activation is the source's. It only refuses: what it
+// lets through meets the rest of the verdict.
+static bool navigation_sandbox_allows(const os64_dom_frame_nav_request_t *r)
+{
+    uint64_t word = r->snapshot.restrictions;
+    if (!(word & WAY_SANDBOX_NAVIGATION))
+        return true;
+    for (os64_dom_context_t *c = r->target_context; c != NULL; c = os64_dom_context_parent(c))
+        if (c == r->source_context)
+            return true;
+    if (os64_dom_context_parent(r->target_context) != NULL)
+        return false;
+    return !(word & WAY_SANDBOX_TOP) || (!(word & WAY_SANDBOX_TOP_USER) && r->snapshot.transient_activation);
+}
+
+// THE VERDICT, in three steps: the sandbox's gate refuses what the source's
+// word forbids (navigation_sandbox_allows); a sandboxed source whose word
+// lets it navigate the top without the person's act (WAY_SANDBOX_TOP
+// clear) may do so whatever its origin, the token being that permission,
+// as Chrome 159 honours it; everything else meets THE RULE above.
 static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_nav_request_t *r)
 {
+    uint64_t word = r->snapshot.restrictions;
+    if (!navigation_sandbox_allows(r))
+        return NAV_SANDBOXED;
     if (r->source_context == r->target_context)
         return NAV_ALLOWED;
     const yonder_scripts_t *source = host_of_binding(s, r->source);
@@ -1939,13 +1985,15 @@ static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_n
             return NAV_ALLOWED;
     }
     if (os64_dom_context_parent(r->target_context) == NULL)
-        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;
+        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED
+                                                                                              : NAV_TOP_UNACTIVATED;
     return NAV_NOT_FAMILIAR;
 }
 
 // The snapshot, at the ask: the source's activation, whether the target
 // has loaded, and the source's address, origin, base and encryption (the
-// options' navigation_source), which the request carries to its perform,
+// options' navigation_source), which the request carries to its perform
+// (its `restrictions`, the source's sandbox word, libdom writes after),
 // so it is performed from the document that asked whatever becomes of
 // that document's window before its turn. The source's authority is judged here
 // and at no later point: a source allowed now and replaced, even by a
@@ -1991,7 +2039,6 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
     }
     out->transient_activation = yonder_scripts_activation_transient(from);
     out->target_loaded = s->options.navigation_loaded == NULL || s->options.navigation_loaded(s->options.opaque, to);
-    out->restrictions = 0;
     return true;
 }
 
@@ -2014,6 +2061,8 @@ static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r
     yonder_diag_failed(s->options.diag, "navigation",
         verdict == NAV_TOP_UNACTIVATED
             ? "refused: a frame of another origin asked the page to navigate without the person's activation"
+        : verdict == NAV_SANDBOXED
+            ? "refused: a sandboxed document asked to navigate a window its sandbox does not allow it to"
             : "refused: a document asked to navigate a frame neither of its origin nor under one of its origin");
     return false;
 }
@@ -2189,6 +2238,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.serial = document != NULL ? document->serial : 0;
     m->window_serial = m->options.serial;
     m->options.encrypted = document != NULL && document->encrypted;
+    m->options.sandbox = document != NULL ? document->sandbox : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = document == NULL  ? OS64_DOM_LOADING
                  : document->loaded  ? OS64_DOM_COMPLETE
@@ -2496,6 +2546,7 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     m->base = base;
     m->options.serial = document != NULL ? document->serial : 0;
     m->options.encrypted = document != NULL && document->encrypted;
+    m->options.sandbox = document != NULL ? document->sandbox : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = OS64_DOM_LOADING;
     for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
@@ -3337,13 +3388,28 @@ static bool nomodule(yonder_scripts_t *s, const os64_html_node_t *script)
     return true;
 }
 
+// Whether `s`'s document's sandbox refuses it scripts (IFRAME.md § Sandbox,
+// WAY_SANDBOX_SCRIPTS): then `script`, of any kind, is over before it is
+// prepared, marked started by os64_dom_script_start (whose answer for such
+// a document is 0, and which tells the sandbox_refused hook once), with no
+// item, nothing fetched and nothing run, and a parser it would have blocked
+// goes on at once.
+static bool sandbox_refuses_script(yonder_scripts_t *s, const os64_html_node_t *script)
+{
+    if (!(s->options.sandbox & WAY_SANDBOX_SCRIPTS))
+        return false;
+    if (s->dom != NULL)
+        (void)os64_dom_script_start(s->dom, script);
+    return true;
+}
+
 yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *script)
 {
     // A module never stops the parse: a parser-inserted one waits for it.
     // An import map does, until it is registered, as HTML executes one at
     // once, so the modules after it resolve through it.
     Item *map;
-    if (s == NULL || s->dead)
+    if (s == NULL || s->dead || sandbox_refuses_script(s, script))
         return YONDER_STOP_RESUME;
     if (not_classic(s, script, true, &map) || nomodule(s, script)) {
         if (map == NULL || s->dead)
@@ -3694,7 +3760,7 @@ bool yonder_scripts_step_connected(yonder_scripts_t *s, os64_js_outcome_t *out)
 
 void yonder_scripts_connected(yonder_scripts_t *s, const os64_html_node_t *script)
 {
-    if (s == NULL || s->dead)
+    if (s == NULL || s->dead || sandbox_refuses_script(s, script))
         return;
     // A module a script connected runs when its graph is ready, inline or
     // not: unlike a classic inline script, never inside the verb. An import
@@ -4848,7 +4914,7 @@ bool yonder_scripts_origin(const yonder_scripts_t *s, way_origin_t *origin)
 
 const char *yonder_scripts_referrer(const yonder_scripts_t *s)
 {
-    return s != NULL && !s->url_cut ? s->url : NULL;
+    return s != NULL && !s->url_cut && !(s->options.sandbox & WAY_SANDBOX_ORIGIN) ? s->url : NULL;
 }
 
 const char *yonder_scripts_document_referrer(const yonder_scripts_t *s)

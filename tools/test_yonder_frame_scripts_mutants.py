@@ -3,10 +3,11 @@
 navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
 F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
 a frame's document.all read from its parent, the fallback base an
-about:blank frame inherits, F.12.3's srcdoc frames and F.12.6's
-about:blank a script asks for), against the scripted-page host's frame
-script, load event, navigation, module, document.all, frame load,
-kept-window, srcdoc, events and asked-blank cases:
+about:blank frame inherits, F.12.3's srcdoc frames, F.12.6's
+about:blank a script asks for and F.13's sandbox), against the
+scripted-page host's frame script, load event, navigation, module,
+document.all, frame load, kept-window, srcdoc, events, asked-blank and
+sandbox cases:
 a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
@@ -17,7 +18,7 @@ worktree's copy of its file, the cases are run with the frames switch on
 navigation cases, =modules the module cases, =all the document.all
 cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
 the srcdoc cases, =events the frame event cases, =blank the asked
-about:blank cases), and the
+about:blank cases, =sandbox the sandbox cases), and the
 file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
@@ -51,6 +52,7 @@ KEPT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=keep bash tools/test_yonder_scripts_
 SRCDOC = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=srcdoc bash tools/test_yonder_scripts_host.sh'
 EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scripts_host.sh'
 BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
+SANDBOX = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=sandbox bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -100,10 +102,10 @@ mutants = [
      '    if (out.status == (os64_js_status_t)-99)\n        frame_bind_failed(host, c, &out);\n', CASES),
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
-     '    m->options.encrypted = document != NULL && document->encrypted;\n'
+     '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
      '    m->readiness = document == NULL',
-     '    m->options.encrypted = document != NULL && document->encrypted;\n'
+     '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
      '    m->readiness = document == NULL', CASES),
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
@@ -363,8 +365,8 @@ mutants = [
      '            c->loaded = c->load_begun = true;\n            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);',
      '            c->loaded = c->load_begun = true;', CASES),
     ('frame-blank-commit-owes-load', YONDER,
-     '        } else if (frame_blank(c, NULL, NULL)) {\n            frame_owe(c, FRAME_OWES_LOAD);',
-     '        } else if (frame_blank(c, NULL, NULL)) {\n            frame_owe(c, 0);', CASES),
+     '        } else if (frame_blank(c, NULL, NULL, word)) {\n            frame_owe(c, FRAME_OWES_LOAD);',
+     '        } else if (frame_blank(c, NULL, NULL, word)) {\n            frame_owe(c, 0);', CASES),
     # WHAT IS OWED IS OWED ONCE PER EVENT: two element loads owed before
     # the first is heard are heard twice.
     ('frame-element-loads-one-bit', YONDER,
@@ -488,11 +490,11 @@ mutants = [
      'c != NULL; c = NULL) {', NAV),
     # The top page, of another origin, only with the source's activation.
     ('nav-top-needs-activation', SCRIPTS,
-     '        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;',
-     '        return NAV_ALLOWED;', NAV),
+     '        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
+     '        return true ? NAV_ALLOWED', NAV),
     ('nav-top-allowed-with-activation', SCRIPTS,
-     '        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;',
-     '        return NAV_TOP_UNACTIVATED;', NAV),
+     '        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
+     '        return false ? NAV_ALLOWED', NAV),
     ('nav-unfamiliar-refused', SCRIPTS,
      '    return NAV_NOT_FAMILIAR;',
      '    return NAV_ALLOWED;', NAV),
@@ -667,8 +669,9 @@ mutants = [
     # cookie address and (judged against about:srcdoc) referrer, kept as
     # one that inherits, and reloaded from its attribute.
     ('srcdoc-refused-a-page', YONDER,
-     '           os64_html_attr(n, "sandbox") == NULL;',
-     '           os64_html_attr(n, "sandbox") == NULL && os64_html_attr(n, "srcdoc") == NULL;', SRCDOC),
+     '    return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME;',
+     '    return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&\n'
+     '           os64_html_attr(n, "srcdoc") == NULL;', SRCDOC),
     ('srcdoc-loses-to-src', YONDER,
      '    const os64_html_attr_t *srcdoc = address == NULL ? os64_html_attr_ns(c->frame, NULL, "srcdoc") : NULL;',
      '    const os64_html_attr_t *srcdoc = address == NULL && os64_html_attr(c->frame, "src") == NULL\n'
@@ -684,7 +687,8 @@ mutants = [
      '    if (l->srcdoc || l->local) {', '    if (l->local) {', SRCDOC),
     ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
     ('srcdoc-commit-not-inheriting', YONDER,
-     "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL)", "l->head.url, &origin, &l->head, NULL)", SRCDOC),
+     "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, l->sandbox)",
+     "l->head.url, &origin, &l->head, NULL, l->sandbox)", SRCDOC),
     ('srcdoc-commit-facts-forget', YONDER,
      '    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;', '    c->frame_srcdoc = false;',
      SRCDOC),
@@ -765,6 +769,79 @@ mutants = [
     ('blank-file-ask-keeps-asker', YONDER,
      '        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n',
      '        origin = asked->origin != NULL ? asked->origin : &fresh;\n', BLANK),
+    # An iframe's sandbox (F3.3b): the word is the attribute at the ask ORed
+    # with the parent's, taken once; the origin bit makes every commit and
+    # the binding opaque, keeps no born window and names no Referer; the
+    # scripts bit runs none of the document's own; the verdict, window.open
+    # and autofocus read it.
+    ('sandbox-snapshot-drops-parent', YONDER,
+     '    return way_sandbox_union(c->parent->sandbox,',
+     '    return way_sandbox_union(0,', SANDBOX),
+    ('sandbox-reread-at-commit', YONDER,
+     '    c->sandbox = word;\n    c->frame_inherits = origin == NULL;',
+     '    c->sandbox = frame_sandbox_snapshot(c);\n    c->frame_inherits = origin == NULL;', SANDBOX),
+    ('sandbox-commit-keeps-tuple', YONDER,
+     '    if (word & WAY_SANDBOX_ORIGIN)\n        c->frame_origin = (way_origin_t){.opaque = true};\n    else if',
+     '    if (word & 0)\n        c->frame_origin = (way_origin_t){.opaque = true};\n    else if', SANDBOX),
+    ('sandbox-birth-keeps-tuple', YONDER,
+     '    if (child->sandbox & WAY_SANDBOX_ORIGIN)\n        child->frame_origin',
+     '    if (child->sandbox & 0)\n        child->frame_origin', SANDBOX),
+    ('sandbox-bound-origin-inherits', YONDER,
+     '    return c->frame_inherits && !(c->sandbox & WAY_SANDBOX_ORIGIN) ? NULL : &c->frame_origin;',
+     '    return c->frame_inherits ? NULL : &c->frame_origin;', SANDBOX),
+    ('sandbox-keep-asked-opaque', YONDER,
+     '    if (!c->frame_keepable || !c->frame_doc_cluster || (l->sandbox & WAY_SANDBOX_ORIGIN) ||',
+     '    if (!c->frame_keepable || !c->frame_doc_cluster ||', SANDBOX),
+    ('sandbox-parse-runs-scripts', YONDER,
+     '    return c->scripting && !(word & WAY_SANDBOX_SCRIPTS);',
+     '    return c->scripting;', SANDBOX),
+    ('sandbox-stop-joins-scriptless', YONDER,
+     '    if (!frame_runs_own_scripts(c, c->sandbox))\n        return YONDER_STOP_RESUME;\n',
+     '', SANDBOX),
+    ('sandbox-host-runs-scripts', SCRIPTS,
+     '    if (!(s->options.sandbox & WAY_SANDBOX_SCRIPTS))\n        return false;',
+     '    if (s->options.sandbox != 0xFFFFFFFFu)\n        return false;', SANDBOX),
+    ('sandbox-member-word-dropped', SCRIPTS,
+     '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
+     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
+     '    m->readiness = document == NULL',
+     '    m->options.sandbox = 0;\n'
+     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
+     '    m->readiness = document == NULL', SANDBOX),
+    ('sandbox-verdict-ignores-gate', SCRIPTS,
+     '    if (!navigation_sandbox_allows(r))\n        return NAV_SANDBOXED;',
+     '    if (!navigation_sandbox_allows(r) && r == NULL)\n        return NAV_SANDBOXED;', SANDBOX),
+    ('sandbox-gate-lets-siblings', SCRIPTS,
+     '    if (os64_dom_context_parent(r->target_context) != NULL)\n        return false;',
+     '    if (os64_dom_context_parent(r->target_context) != NULL)\n        return true;', SANDBOX),
+    ('sandbox-top-token-ignored', SCRIPTS,
+     '(word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
+     '(word != 0 && !(word & WAY_SANDBOX_TOP) && false) ? NAV_ALLOWED', SANDBOX),
+    ('sandbox-popups-not-read', YONDER,
+     '    if (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)) {',
+     '    if (p->sandbox & WAY_SANDBOX_PROPAGATES) {', SANDBOX),
+    ('sandbox-popups-alone-open', YONDER,
+     '    if (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)) {',
+     '    if (p->sandbox & WAY_SANDBOX_AUXILIARY) {', SANDBOX),
+    ('sandbox-referrer-kept', SCRIPTS,
+     '    return s != NULL && !s->url_cut && !(s->options.sandbox & WAY_SANDBOX_ORIGIN) ? s->url : NULL;',
+     '    return s != NULL && !s->url_cut ? s->url : NULL;', SANDBOX),
+    ('sandbox-picture-referrer-kept', YONDER,
+     '    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : p->way.url;',
+     '    return p->way.url;', SANDBOX),
+    ('sandbox-autofocus-not-read', YONDER,
+     '    if (c->sandbox != 0)\n        return true;\n    way_origin_t own, above;',
+     '    way_origin_t own, above;', SANDBOX),
+    # A scripts-off document lays out out of scripting mode: its noscript
+    # is shown.
+    ('sandbox-layout-scripting', YONDER,
+     '    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS);',
+     '    return p->scripting;', SANDBOX),
+    # An opaque frame's requests carry its https ancestor's prohibition of
+    # mixed content.
+    ('sandbox-mixed-ancestors-ignored', YONDER,
+     '        if (way_origin_prohibits_mixed(&o))\n            return true;',
+     '        if (way_origin_prohibits_mixed(&o) && o.opaque)\n            return true;', SANDBOX),
 ]
 
 caught, missed, unbuilt = [], [], []

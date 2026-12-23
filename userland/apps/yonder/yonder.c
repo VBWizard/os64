@@ -19,6 +19,7 @@
 #include "flow/flow.h"
 #include "garb/cascade.h"
 #include "way/way.h"
+#include "way/sandbox.h"
 #include "image/icon_theme.h"
 #include "image/image.h"
 #include "os64/os64.h"
@@ -1264,7 +1265,9 @@ typedef struct Page {
     // cluster's token, as do the frames that inherit it; a new opaque one
     // when the asker's is a file's, frame_blank), its final
     // address's for any other load, opaque for the empty
-    // document of a refused or failed one;
+    // document of a refused or failed one, and opaque, with no identity,
+    // whatever else for a document whose sandbox refuses it an origin
+    // (`sandbox`, below; frame_bound_origin);
     // whether it has ever navigated (an about:blank `src` at birth asks
     // nothing of a frame that never has); `frame_keepable`, whether the
     // window of its born about:blank may be kept for its first document:
@@ -1284,7 +1287,15 @@ typedef struct Page {
     // does, its address about:srcdoc; a reload of it reads the iframe's
     // `srcdoc` again while it has one (frames_navigation_perform).
     // Written at each commit (frame_commit_facts).
+    // THE SANDBOX (IFRAME.md § Sandbox): `sandbox`, the document's word
+    // (way/sandbox.h), the snapshot its navigation took
+    // (frame_sandbox_snapshot), fixed at its commit and never changed while
+    // it is shown; a root's is 0. With WAY_SANDBOX_ORIGIN set its
+    // `frame_origin` is opaque, whatever its address or its inheriting says
+    // (frame_commit_facts, frames_birth), while `frame_inherits` keeps
+    // saying its base and encryption are its creator's.
     struct FrameLoad *load;
+    uint32_t sandbox;
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
     int32_t frames_count;
@@ -1740,6 +1751,15 @@ typedef struct Page {
     // targeted; a frame's Page leaves it unused (FOCUS.md § 4).
     bool autofocus_processed;
 } Page;
+
+// Whether `p`'s document is in scripting mode: its page runs scripts and
+// its sandbox does not refuse them (WAY_SANDBOX_SCRIPTS). What its layout
+// and its sheets' media queries read as `scripting` (a `<noscript>` hidden,
+// `(scripting)`), as its parser read it (frame_runs_own_scripts).
+static bool page_scripting(const Page *p)
+{
+    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS);
+}
 
 static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
@@ -3417,7 +3437,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     garb_cascade_t *cascade = p->cascade;
     garb_env_t view = css_view(width, height, zoom);
     view.modern_off = !p->modern;
-    view.scripting = p->scripting;
+    view.scripting = page_scripting(p);
     int64_t began = s_layout_profile && layout_profile_diag(p) ? os64_micros() : -1;
     int32_t n = 0;
     PageScopes ps = {0};
@@ -3607,7 +3627,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     s_laying.cascade = cascade;
     s_laying.entry = entry;
     s_laying.entries = n;
-    s_env.scripting = p->scripting;
+    s_env.scripting = page_scripting(p);
     // A page's sound lives in script's Modern Web runtime (libdom), so only
     // such a page has players to draw.
     s_env.media = p->scripting && p->modern;
@@ -4672,9 +4692,10 @@ static void page_children_free(Page *p)
 //
 // With `frames` on, every connected iframe of a Page's document has a child
 // Page by the end of the pass that connected it, whether or not anything is
-// laid out (all but a sandboxed one: frames_iframe): born (P) with an
-// about:blank document and state and no host, and navigating at once to
-// its `srcdoc` or its `src` (§ A frame's load, below).
+// laid out: born (P) with an about:blank document and state and no host,
+// and navigating at once to its `srcdoc` or its `src` (§ A frame's load,
+// below), its sandbox read then and at each navigation
+// (frame_sandbox_snapshot).
 // frames_turn, once a pass after the last step that can run script,
 // compares each Page's document's placement stamp (os64_html_iframe_placed)
 // with the one its frames were last matched at, and only when it moved
@@ -4692,7 +4713,7 @@ static void page_children_free(Page *p)
 // and settled at the end of the pass (frames_settle), its host and its
 // frames' hosts departed first (discard, then finish; a BUSY waits for a
 // later pass), then the Page freed. One whose element is still connected
-// (it moved) is born again, unless it has since gained a `sandbox`. A
+// (it moved) is born again, and reads its `sandbox` again. A
 // LIVE frame's timers, messages, animations' update step and animation
 // frames run in the window's turns (realms_task, frames_rendering_part).
 // With the switch off none of this runs.
@@ -4798,14 +4819,10 @@ static yonder_diag_t *frames_diag(Page *p)
     return p == &g.stream.page ? g.stream.diag : p->diag;
 }
 
-// An HTML iframe that gets a Page: not one with a `sandbox` attribute,
-// which is left without a frame until sandboxing is built (F.13), as the
-// attribute reads when the walk or the hook meets it: the hook refuses
-// one, which libdom remembers as it remembers any refusal.
+// An HTML iframe: every one gets a Page, a sandboxed one included.
 static bool frames_iframe(const os64_html_node_t *n)
 {
-    return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&
-           os64_html_attr(n, "sandbox") == NULL;
+    return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME;
 }
 
 // Whether `n` is connected (shadow-including) in `doc`.
@@ -4849,10 +4866,26 @@ typedef struct {
 static void frame_navigate(Page *c);
 static void page_origin(Page *p, way_origin_t *out);
 
+// THE SANDBOX SNAPSHOT (IFRAME.md § Sandbox): the word a document `c`'s
+// navigation commits, its iframe's `sandbox` attribute as it reads now
+// (way_sandbox_parse; none is 0) OR the word of the document holding the
+// iframe, so a frame inside a sandboxed document is refused all its parent
+// is, whatever its own attribute says. Taken at the birth and when each
+// navigation is asked, and handed down as a value from there, so a commit
+// never reads the attribute again.
+static uint32_t frame_sandbox_snapshot(const Page *c)
+{
+    const os64_html_attr_t *attr = os64_html_attr(c->frame, "sandbox");
+    return way_sandbox_union(c->parent->sandbox,
+                             way_sandbox_parse(attr != NULL ? attr->value : NULL,
+                                               attr != NULL ? os64_strlen(attr->value) : 0));
+}
+
 // A P frame of `p`'s for `element`, a node of `doc`, its about:blank
-// document of `p`'s origin, which then navigates to the element's `srcdoc`
-// or `src` as it reads now (frame_navigate): the birth is what reads it,
-// so the element's navigate mark is cleared. Its window may be kept for
+// document of `p`'s origin (an opaque one when its sandbox snapshot refuses
+// it an origin) and with that word, which then navigates to the element's
+// `srcdoc` or `src` as it reads now (frame_navigate): the birth is what
+// reads it, so the element's navigate mark is cleared. Its window may be kept for
 // that load's document when the element was inserted with an address (a
 // `srcdoc` counts) and the birth queued a load (Page.frame_keepable). NULL with no memory: the next walk,
 // or the next touch, tries again.
@@ -4872,7 +4905,10 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->modern = p->modern;
     os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
     child->frame_seen = true;
+    child->sandbox = frame_sandbox_snapshot(child);
     page_origin(p, &child->frame_origin);
+    if (child->sandbox & WAY_SANDBOX_ORIGIN)
+        child->frame_origin = (way_origin_t){.opaque = true};
     child->frame_inherits = true;
     os64_html_iframe_navigate_clear(element);
     frame_navigate(child);
@@ -5123,6 +5159,19 @@ static void frame_refusal_said(Page *parent, yonder_frame_why_t why)
     yonder_diag_failed(frames_diag(parent), "frame", said);
 }
 
+// The origin frame `c`'s document is bound with (scripts.h,
+// yonder_frame_admit's `origin`): NULL, its holder's, for a document that
+// inherits (Page.frame_inherits) and whose sandbox leaves it an origin;
+// else its own (Page.frame_origin), which is opaque with no identity when
+// the sandbox refuses it one, so the binding mints it a new token. Every
+// origin yonder hands a frame's binding comes from here, so a sandboxed
+// document is never bound with its holder's origin (libdom refuses a word
+// with WAY_SANDBOX_ORIGIN and a tuple origin or none).
+static const way_origin_t *frame_bound_origin(const Page *c)
+{
+    return c->frame_inherits && !(c->sandbox & WAY_SANDBOX_ORIGIN) ? NULL : &c->frame_origin;
+}
+
 // THE HOST'S HOOK (frames.h, os64_dom_frames_wanted): script read a frame
 // no context holds. `opaque` is the root's document (scripts_host's
 // options). The frame's Page is found, or born now, under the Page whose
@@ -5169,8 +5218,7 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
     frame_document_text_t text;
     frame_document_of(c, &document, &text);
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
-                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
-                                                    &document);
+                                                    c->way.url, frame_bound_origin(c), &document);
     c->frame_doc_cluster = a.consumed;
     c->frame_host = a.frame;
     c->frame_refused = a.frame == NULL;
@@ -5243,6 +5291,10 @@ typedef struct FrameLoad {
     char referrer[OS64_FETCH_URL_MAX];
     way_origin_t initiator;
     bool asker;
+    // The sandbox word its document commits with (Page.sandbox), the
+    // navigation's snapshot taken when it was asked (frame_sandbox_snapshot):
+    // a `sandbox` changed while it is out does not reach its document.
+    uint32_t sandbox;
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
     os64_html_parser_t *parser;         // from the commit to the parse's end
@@ -5400,7 +5452,8 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 // about:blank's the asker's at its ask (none when that cannot be read:
 // its scripts then resolve only absolute references, as about:blank
 // does). An asked about:blank's cookies are of the address its parent's
-// are of (Page.frame_asked; scripts.c member_asks_as).
+// are of (Page.frame_asked; scripts.c member_asks_as). Its sandbox word is
+// the one its commit fixed (Page.sandbox).
 static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text)
 {
     size_t have;
@@ -5419,6 +5472,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     document->parsed = c->load == NULL || c->load->parser == NULL;
     document->loaded = c->load_begun || !c->frame_navigated;
     document->last_modified = c->frame_modified;
+    document->sandbox = c->sandbox;
 }
 
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
@@ -5610,15 +5664,22 @@ static char *text_copy(const char *text)
 // hashchanges), as do its session entries, its load and its wait, and the
 // new document has loaded nothing yet. The frame has navigated, so its
 // window is kept for no later document (frame_keepable), and it has
-// committed one document more (frame_commits).
+// committed one document more (frame_commits). Its sandbox is `word`, the
+// navigation's snapshot (Page.sandbox): one that refuses it an origin
+// makes its origin opaque with no identity whatever `origin` said, the
+// binding minting it a new one (frame_bound_origin), while a document of
+// NULL `origin` still inherits its creator's base and encryption.
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head,
-                               const PageAsk *asked)
+                               const PageAsk *asked, uint32_t word)
 {
     c->frame_commits++;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    c->sandbox = word;
     c->frame_inherits = origin == NULL;
     c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;
-    if (origin != NULL)
+    if (word & WAY_SANDBOX_ORIGIN)
+        c->frame_origin = (way_origin_t){.opaque = true};
+    else if (origin != NULL)
         c->frame_origin = *origin;
     else
         page_origin(c->parent, &c->frame_origin);
@@ -5655,10 +5716,11 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
 // (frame_document_leave), then the old document, unless it is the
 // cluster's, and the person's touch on it. A frame with a window gets the
 // new document through yonder_frame_navigate, the same window object; one
-// refused that window goes on without one (frame_windowless). False,
-// nothing changed, while its frames cannot go.
+// refused that window goes on without one (frame_windowless), the origin
+// it is bound with frame_bound_origin's. False, nothing changed, while its
+// frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
-                         const way_origin_t *origin, const way_head_t *head, const PageAsk *asked)
+                         const way_origin_t *origin, const way_head_t *head, const PageAsk *asked, uint32_t word)
 {
     if (!frames_drop(c))
         return false;
@@ -5672,7 +5734,7 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     page_doc_set(c, doc);
     c->state = state;
     c->frame_doc_cluster = false;
-    frame_commit_facts(c, url, origin, head, asked);
+    frame_commit_facts(c, url, origin, head, asked, word);
     // A person's touch is the window's (HTML's activation is a Window's): a
     // commit that makes a new window starts it over, and a host made for it
     // later inherits only a touch made after now (frame_join); a commit that
@@ -5683,8 +5745,8 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
         yonder_frame_document_t document;
         frame_document_text_t text;
         frame_document_of(c, &document, &text);
-        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin,
-                                                           &document);
+        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url,
+                                                           frame_bound_origin(c), &document);
         c->frame_doc_cluster = a.consumed;
         if (a.frame == NULL) {
             if (yonder_frame_depart(c->frame_host)) {
@@ -5716,11 +5778,12 @@ typedef enum {
 // since the prepare; then what the Page gathered of the document left
 // behind goes (frame_document_leave, which moves the Page's serial), and
 // the member is renewed for the new document with that serial, as one
-// that inherits when `origin` is NULL (yonder_frame_renew). The
-// arena stays the cluster's (frame_doc_cluster), which frees it, both
+// that inherits when `origin` is NULL (yonder_frame_renew), with `word`
+// its sandbox (which never refuses it an origin: frame_keep asks no keep
+// then). The arena stays the cluster's (frame_doc_cluster), which frees it, both
 // documents in it, and the person's touch stays, since the window does.
 static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_parser_t *arrival, const char *url,
-                                      const way_origin_t *origin, const way_head_t *head)
+                                      const way_origin_t *origin, const way_head_t *head, uint32_t word)
 {
     if (!frames_drop(c))
         return FRAME_KEEP_STAYS;
@@ -5729,7 +5792,7 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
     frame_document_leave(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
-    frame_commit_facts(c, url, origin, head, NULL);
+    frame_commit_facts(c, url, origin, head, NULL, word);
     yonder_frame_document_t document;
     frame_document_text_t text;
     frame_document_of(c, &document, &text);
@@ -5747,15 +5810,17 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
 // opaque origin, which the asker cannot reach. That new origin carries no
 // file mark, the answer that grants nothing (no storage): what Chrome gives
 // it there cannot be seen, since the blank runs no script and its asker
-// cannot reach it.
-static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked)
+// cannot reach it. Its sandbox is `word`, its navigation's snapshot; one
+// that refuses it an origin wins over the asker's (frame_commit_facts), so
+// an asker cannot reach a blank it asked a sandboxed frame for.
+static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked, uint32_t word)
 {
     static const way_origin_t fresh = {.opaque = true};
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     if (asked != NULL)
         origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;
-    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL, asked)) {
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL, asked, word)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
         return false;
@@ -5770,12 +5835,13 @@ static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *aske
 // either (no memory, or the frame's own frames cannot leave), the frame
 // goes on showing the document it had. Either way its iframe hears `load`,
 // never `error`, as HTML has it: a parent cannot tell a frame's failure
-// from its success.
-static void frame_fails(Page *c, const char *why, bool inherit)
+// from its success. The empty document is as sandboxed as the one asked
+// for would have been: `word`, the navigation's snapshot.
+static void frame_fails(Page *c, const char *why, bool inherit, uint32_t word)
 {
     static const way_origin_t opaque = {.opaque = true};
     yonder_diag_failed(frames_diag(c), "frame", why);
-    (void)frame_blank(c, inherit ? NULL : &opaque, NULL);
+    (void)frame_blank(c, inherit ? NULL : &opaque, NULL, word);
     c->frame_failed = true;
     frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
 }
@@ -5848,13 +5914,16 @@ static void frames_loads_end(Page *p)
 // that has departed (page_departs) it ends the load and does nothing more:
 // its scripts are retired, so nothing asks, but the pass's frames' turn can
 // still birth a frame of it before it goes, and that birth asks for
-// nothing.
+// nothing. Whatever document the navigation commits, an empty or a failed
+// one included, has the sandbox snapshot taken here, at the ask
+// (frame_sandbox_snapshot), never read again.
 static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
 {
     if (page_root(c)->frames_departed) {
         frame_load_end(c, true);
         return;
     }
+    uint32_t word = frame_sandbox_snapshot(c);
     const os64_html_attr_t *srcdoc = address == NULL ? os64_html_attr_ns(c->frame, NULL, "srcdoc") : NULL;
     const os64_html_attr_t *src = address == NULL && srcdoc == NULL ? os64_html_attr(c->frame, "src") : NULL;
     char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
@@ -5903,12 +5972,12 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
         // the frame showed, the document it was born with included, as
         // other browsers make it (Page.frame_asked).
         if (address != NULL && ask != NULL && ask->from != NULL) {
-            frame_owe(c, frame_blank(c, NULL, ask) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            frame_owe(c, frame_blank(c, NULL, ask, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
         } else if (!c->frame_navigated) {
             c->frame_keepable = false;
             c->loaded = c->load_begun = true;
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
-        } else if (frame_blank(c, NULL, NULL)) {
+        } else if (frame_blank(c, NULL, NULL, word)) {
             frame_owe(c, FRAME_OWES_LOAD);
         } else {
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
@@ -5920,7 +5989,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
         break;
     default:
         os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(verdict), asked);
-        frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY);
+        frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY, word);
         return;
     }
     // THE SUPERSEDE: the document shown until the load commits asks for no
@@ -5940,7 +6009,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     if (l == NULL || (srcdoc_len != 0 && bytes == NULL)) {
         os64_free(l);
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
-        frame_fails(c, line, false);
+        frame_fails(c, line, false, word);
         return;
     }
     if (bytes != NULL)
@@ -5950,6 +6019,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     l->state = FRAME_LOAD_QUEUED;
     l->local = verdict == WAY_FRAME_LOCAL;
     l->srcdoc = verdict == WAY_FRAME_SRCDOC;
+    l->sandbox = word;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), url);
     size_t cap;
@@ -5974,13 +6044,14 @@ static void frame_navigate(Page *c)
 }
 
 // The load in hand failed with `why`, an address after it: it ends, and
-// the frame fails (frame_fails).
+// the frame fails (frame_fails) with the load's sandbox.
 static void frame_load_fails(Page *c, const char *why)
 {
     char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
     os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->url);
+    uint32_t word = c->load->sandbox;
     frame_load_end(c, true);
-    frame_fails(c, line, false);
+    frame_fails(c, line, false, word);
 }
 
 // The load in hand stops part way with `why`: once its document is the
@@ -6181,8 +6252,7 @@ static yonder_scripts_t *frame_join(Page *c)
     frame_document_text_t text;
     frame_document_of(c, &document, &text);
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, c->frame,
-                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
-                                                    &document);
+                                                    c->way.url, frame_bound_origin(c), &document);
     c->frame_doc_cluster = a.consumed;
     c->frame_host = a.frame;
     c->frame_refused = a.frame == NULL;
@@ -6193,12 +6263,25 @@ static yonder_scripts_t *frame_join(Page *c)
     return yonder_frame_member(a.frame);
 }
 
+// Whether a document of frame `c` with sandbox `word` runs scripts of its
+// own: the frame's page runs scripts and the sandbox does not refuse them
+// (WAY_SANDBOX_SCRIPTS). What its parser's scripting option is
+// (frame_open), so a refused document parses `<noscript>` as markup. Calls
+// from outside it, and a touch that admits it, run all the same.
+static bool frame_runs_own_scripts(const Page *c, uint32_t word)
+{
+    return c->scripting && !(word & WAY_SANDBOX_SCRIPTS);
+}
+
 // The frame's parser stopped at `script`, decided by the root's rule
 // (stream_stop) with the settings the frame took from its page: scripts
-// off, or a module or an import map on a page without the Modern Web
+// off, its own or by its sandbox (frame_runs_own_scripts, with the word its
+// commit fixed, which is the parse's: the parser is made by that commit),
+// or a module or an import map on a page without the Modern Web
 // surface, resume at once (the latter two a MISSING line on the root's
-// record). Any other script joins the frame (frame_join), a module or an
-// import map as a classic script does, and a frame whose first script
+// record); a script refused by the sandbox fetches and runs nothing and
+// never joins the frame. Any other script joins the frame (frame_join), a
+// module or an import map as a classic script does, and a frame whose first script
 // finds no member parses the rest of its document without scripts
 // (FrameLoad.scriptless). Otherwise its member decides
 // (yonder_scripts_parser_stop), a module and an import map in the frame's
@@ -6208,11 +6291,13 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
     FrameLoad *l = c->load;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
     yonder_diag_t *diag = frames_diag(c);
-    if (c->scripting && kind == OS64_DOM_SCRIPT_MODULE && !c->modern)
+    if (!frame_runs_own_scripts(c, c->sandbox))
+        return YONDER_STOP_RESUME;
+    if (kind == OS64_DOM_SCRIPT_MODULE && !c->modern)
         yonder_diag_missing(diag, "script", "module", 1);
-    if (c->scripting && kind == OS64_DOM_SCRIPT_IMPORTMAP && !c->modern)
+    if (kind == OS64_DOM_SCRIPT_IMPORTMAP && !c->modern)
         yonder_diag_missing(diag, "script", "importmap", 1);
-    if (!c->scripting || l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
+    if (l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !c->modern))
         return YONDER_STOP_RESUME;
     yonder_scripts_t *m = frame_join(c);
@@ -6249,10 +6334,12 @@ static int64_t frame_parsed(Page *c, int64_t r)
 // (frame_open's; NULL for a srcdoc load, which inherits the origin the
 // born about:blank was bound with) (yonder_frame_keeps), whose
 // arena its admission gave the cluster (Page.frame_doc_cluster), which
-// then frees it with both documents in it. Then libdom prepares the keep
+// then frees it with both documents in it; never for a load whose sandbox
+// refuses it an origin, whose document is of a new opaque origin and so
+// never the born window's. Then libdom prepares the keep
 // for the document the load names (its address, its referrer as
-// frame_document_of will give it, its origin, its Last-Modified and, for a
-// srcdoc load, its inherited fallback base), an arrival parser is made in
+// frame_document_of will give it, its origin, its Last-Modified, for a
+// srcdoc load its inherited fallback base, and its sandbox), an arrival parser is made in
 // the frame's arena with `opt`, and frame_commit_kept commits both, a
 // srcdoc load's as a document that inherits (no origin of its own). The
 // answer is that parser, committed, the arena's from now on; or NULL with
@@ -6266,7 +6353,7 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
 {
     FrameLoad *l = c->load;
     *why = NULL;
-    if (!c->frame_keepable || !c->frame_doc_cluster ||
+    if (!c->frame_keepable || !c->frame_doc_cluster || (l->sandbox & WAY_SANDBOX_ORIGIN) ||
         (l->head.body != WAY_BODY_HTML && l->head.body != WAY_BODY_TEXT && l->head.body != WAY_BODY_IMAGE) ||
         !yonder_frame_keeps(c->frame_host, origin))
         return NULL;
@@ -6285,12 +6372,13 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
     os64_html_document_t *parent_doc = frames_doc(c->parent);
     bool based = l->srcdoc && parent_doc != NULL && page_base_address(c->parent, fallback, sizeof(fallback)) &&
                  os64_page_base_in(parent_doc, fallback, inherited, sizeof(inherited));
-    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL, 0};
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL,
+                                             l->sandbox};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;
     frame_kept_t kept = parser != NULL
-        ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)
+        ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head, l->sandbox)
         : FRAME_KEEP_REFUSED;
     if (kept == FRAME_KEPT)
         return parser;
@@ -6307,7 +6395,9 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
 // fed; an iframe srcdoc document's for a srcdoc load), whose document the
 // frame commits, of the final address's origin, or inheriting its
 // parent's for a srcdoc load: in the window it was born with when it
-// keeps that (frame_keep), else in a new arena (frame_commit). NULL when
+// keeps that (frame_keep), else in a new arena (frame_commit), with the
+// load's sandbox, which also decides whether the parser runs with
+// scripting (frame_runs_own_scripts). NULL when
 // it did; otherwise nothing is committed and the answer says why, for the
 // record: no memory, or the frame's own frames cannot leave (frames_drop:
 // a runtime that failed).
@@ -6316,7 +6406,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     FrameLoad *l = c->load;
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
-    os64_html_options_t opt = body_options(&l->head, c->scripting, first, n, &l->text_utf8);
+    os64_html_options_t opt = body_options(&l->head, frame_runs_own_scripts(c, l->sandbox), first, n, &l->text_utf8);
     opt.srcdoc = l->srcdoc;
     const char *why;
     os64_html_parser_t *parser = frame_keep(c, &opt, l->srcdoc ? NULL : &origin, &why);
@@ -6327,7 +6417,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
         os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
         why = state == NULL ? "no memory to read it"
-            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL)
+            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, l->sandbox)
             ? "the frames in its document could not leave"
             : NULL;
         if (why != NULL) {
@@ -6445,8 +6535,9 @@ static void frame_load_done(Page *c)
         // drew it), or libway's sentence for what came instead.
         if (l->verdict.frame != WAY_FRAME_ALLOWED) {
             os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(l->verdict.frame), l->verdict.frame_at);
+            uint32_t word = l->sandbox;
             frame_load_end(c, true);
-            frame_fails(c, line, false);
+            frame_fails(c, line, false, word);
         } else {
             frame_load_fails(c, trim(l->verdict.reason));
         }
@@ -6551,8 +6642,9 @@ static void frame_load_step(Page *c)
             yonder_diag_missing(frames_diag(c), "frame", line, 1);
             way_origin_t origin;
             way_origin_of(l->head.url, 0, &origin);
+            uint32_t word = l->sandbox;
             frame_load_end(c, true);
-            frame_owe(c, frame_blank(c, &origin, NULL) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            frame_owe(c, frame_blank(c, &origin, NULL, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
             return;
         }
         const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
@@ -9461,11 +9553,10 @@ static void diag_elements(yonder_diag_t *d, Page *p)
     bool scripting = p->scripting, modern = p->modern;
     // An iframe with a frame of its own (frames_child_of) has its document
     // drawn in its box, whatever became of the document's load (the
-    // record's frames line says that); one with none (frames off, a
-    // sandboxed one, frames_iframe) is a stand-in that offers its document
-    // as a link, and is counted as asked for and not
-    // shown. So is a frameset's frame, always, and an embed, which makes no
-    // box. An object shows
+    // record's frames line says that); one with none (frames off) is a
+    // stand-in that offers its document as a link, and is counted as asked
+    // for and not shown. So is a frameset's frame, always, and an embed,
+    // which makes no box. An object shows
     // its fallback, as a browser does for what it cannot play, and is not
     // counted. The Modern Web surface draws a canvas and an svg, and with
     // scripts on plays an audio and a video (its picture too, VIDEO.md § 5).
@@ -11259,7 +11350,7 @@ static void diag_motion_what(Page *p, int32_t entry, int32_t named, const os64_h
     env.cascade = p->cascade;
     env.zoom = p->laid_zoom;
     env.viewport_height = (int32_t)css_view(1, p->laid_height, p->laid_zoom).height;
-    env.scripting = p->scripting;
+    env.scripting = page_scripting(p);
     char key[32], v[320];
     flow_motion_anim_t a;
     for (int32_t k = 0; k < MOTION_DESCRIBED && flow_motion_describe(p->tree, &env, entry, k, &a); k++) {
@@ -13035,6 +13126,30 @@ static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
         way_origin_of(p->way.url, document, out);
 }
 
+// What `p`'s own subresources (pictures, fonts, sheets) name as their
+// Referer: its address, or none for a document whose sandbox refuses it an
+// origin, as its scripts' requests name none (yonder_scripts_referrer).
+static const char *request_referrer(const Page *p)
+{
+    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : p->way.url;
+}
+
+// Whether a document holding `p`'s is an https one, which prohibits `p`'s
+// requests mixed content whatever its own origin says (Mixed Content § 4.3):
+// an opaque origin, a sandboxed frame's, prohibits nothing by itself, and
+// Chrome 159 blocks such a frame's http fetch under an https page.
+// What its requests carry as way_request_t.ancestors_prohibit_mixed.
+static bool request_ancestors_prohibit_mixed(const Page *p)
+{
+    for (const Page *q = p != NULL ? p->parent : NULL; q != NULL; q = q->parent) {
+        way_origin_t o;
+        request_origin(q, 0, &o);
+        if (way_origin_prohibits_mixed(&o))
+            return true;
+    }
+    return false;
+}
+
 // WHO `host`'s DOCUMENT ASKS AS, for its scripts' requests (a src script's,
 // fetch's, XMLHttpRequest's): the address its cookies are of, the answer,
 // and the origin its requests are made from in `origin` unless that is
@@ -13115,7 +13230,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     }
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
+    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), request_referrer(p));
     way_origin_t from;
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_IMAGE);
@@ -13313,7 +13428,7 @@ static bool sheet_holds(const Page *p, const Sheet *sh)
     garb_env_t view = p->parent != NULL
         ? css_view(p->frame_view_w, p->frame_view_h, p->frame_view_zoom != 0 ? p->frame_view_zoom : 1000)
         : css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
-    view.scripting = p->scripting;
+    view.scripting = page_scripting(p);
     if (sh->importer >= 0) {
         const garb_import_t *im = &p->sheets[sh->importer]->imports[sh->import_index];
         return p->sheets[sh->importer]->holds && garb_media_matches(im->media, im->nmedia, view);
@@ -15648,7 +15763,8 @@ static void webfonts_unheld(Page *p, WebFonts *t, WebFontFile *w)
 // The request a font job of table `t` (the page `p`'s) makes. The shown
 // page's carries its address as the referrer and the origin; a frame's
 // carries its document's (request_origin: an about:blank document's is the
-// origin it inherited), so the server's CORS answer is judged for the
+// origin it inherited; request_referrer: no referrer from a document whose
+// sandbox refuses it an origin), so the server's CORS answer is judged for the
 // frame and a face the frame may not read fails in the frame's table
 // alone. A blob: address's entry comes from the store of the scripts the
 // page runs.
@@ -15659,7 +15775,7 @@ static void webfonts_request(Page *p, WebFonts *t, yonder_webfont_job_t *job, co
     os64_strcopy(job->url, sizeof(job->url), url);
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
+    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), request_referrer(p));
     job->tap = net_tap(t == &s_web ? g.page.diag : frames_diag(p), YONDER_NET_FONT, "a font's bytes are not kept");
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     // A blob: address's entry, taken at the face's first use: later
@@ -23941,7 +24057,7 @@ static bool rebuild_unchanged(Page *p)
         env.ctx = p;
         env.svg = p->modern;
         env.cascade = p->cascade;
-        env.scripting = p->scripting;
+        env.scripting = page_scripting(p);
         env.media = p->scripting && p->modern;
         env.viewport_height = (int32_t)css_view(1, p->laid_height, p->laid_zoom).height;
         env.zoom = p->laid_zoom;
@@ -25289,6 +25405,7 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
         os64_memcpy(job->body, q->body, q->body_length);
     job->body_len = q->body != NULL ? q->body_length : 0;
     job->request.origin = *origin;
+    job->request.ancestors_prohibit_mixed = request_ancestors_prohibit_mixed(page_of_host(host));
     job->request.mode = q->mode;
     job->request.credentials = q->credentials;
     job->request.redirect = q->redirect;
@@ -25330,8 +25447,9 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     // one is this page's own, named by its serial.
     way_origin_t origin;
     (void)script_requester(host, serial != 0 ? serial : 1, &origin);
-    // The page's own address goes as no referrer when the host kept only
-    // its start (yonder_scripts_referrer), which is the address the binding
+    // The page's own address goes as no referrer when the host names none
+    // (yonder_scripts_referrer: it kept only its start, or the document's
+    // sandbox refuses it an origin), which is the address the binding
     // names for "about:client".
     const char *referrer = q->referrer != NULL ? q->referrer : "";
     if (yonder_scripts_referrer(host) == NULL && os64_streq(referrer, yonder_scripts_url(host)))
@@ -28543,7 +28661,7 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
             env->cascade = fr.cascade;
             env->zoom = fr.zoom;
             env->viewport_height = (int32_t)css_view(1, fr.height, fr.zoom != 0 ? fr.zoom : 1000).height;
-            env->scripting = frame->scripting;
+            env->scripting = page_scripting(frame);
         }
     } else if (p == &g.page) {
         // Its answers are read from the tree's styles, made current whatever
@@ -28558,7 +28676,7 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
             env->cascade = g.page.cascade;
             env->zoom = g.page.laid_zoom;
             env->viewport_height = (int32_t)css_view(1, g.page.laid_height, g.page.laid_zoom).height;
-            env->scripting = g.page.scripting;
+            env->scripting = page_scripting(&g.page);
         }
     } else if (p != NULL && measured_for(doc, width, height)) {
         tree = s_measured.tree;
@@ -28566,7 +28684,7 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
         env->cascade = s_measured.cascade;
         env->zoom = s_measured.zoom;
         env->viewport_height = (int32_t)css_view(1, s_measured.height, s_measured.zoom).height;
-        env->scripting = p->scripting;
+        env->scripting = page_scripting(p);
     }
     int64_t ended = os64_micros();
     *layouts = geometry_layout_total - before;
@@ -29292,18 +29410,30 @@ static void autofocus_done(void)
         yonder_scripts_autofocus_close(frame_share(c));
 }
 
+// The origin `p`'s document is bound with (yonder_scripts_origin: an opaque
+// one the cluster's token), the Page's own (page_origin) while it has no
+// binding. Two documents are the same origin when these are.
+static void page_bound_origin(Page *p, way_origin_t *out)
+{
+    if (!yonder_scripts_origin(page_host(p), out))
+        page_origin(p, out);
+}
+
 // Whether frame `c`'s share may not join the tree's flush, which HTML asks
-// of each candidate (FOCUS.md § 4): a document above it of another origin
-// than its own (the insertion steps ask it of every ancestor document, so
-// a frame of the root's origin under one of another is refused), or a
-// frame document from it up to the root's child that is targeted (the
-// root's own target was asked first).
+// of each candidate (FOCUS.md § 4): a sandboxed document (Page.sandbox, as
+// Chrome 159 focuses nothing in one, `allow-scripts` or not); a document
+// above it of another origin than its own, as bound (the insertion steps
+// ask it of every ancestor document, so a frame of the root's origin under
+// one of another is refused); or a frame document from it up to the root's
+// child that is targeted (the root's own target was asked first).
 static bool autofocus_refused(Page *c)
 {
+    if (c->sandbox != 0)
+        return true;
     way_origin_t own, above;
-    page_origin(c, &own);
+    page_bound_origin(c, &own);
     for (Page *p = c->parent; p != NULL; p = p->parent) {
-        page_origin(p, &above);
+        page_bound_origin(p, &above);
         if (!way_origin_same(&own, &above))
             return true;
     }
@@ -36999,9 +37129,25 @@ static void windows_mirror_read(MirrorOrigin *o)
 // document's use and its No, and whether a question is up. An open that
 // starts a window, or asks the person for one, consumes the activation. A
 // question goes up on the bar, or waits there for a page not yet shown.
+// A SANDBOXED DOCUMENT (IFRAME.md § Sandbox) opens no window, by a name or
+// not, unless its sandbox allows popups (WAY_SANDBOX_AUXILIARY clear) and
+// lets them escape it (WAY_SANDBOX_PROPAGATES clear): yonder makes no
+// sandboxed window, so `allow-popups` alone is refused too, where Chrome
+// opens a window that carries the sandbox (DEBTS.md). Refused with a line
+// on the record and the status line, before anything else is asked.
 static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_token_t *token)
 {
     *token = LINKS_NO_TOKEN;
+    if (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)) {
+        yonder_diag_failed(frames_diag(p), "window",
+                           p->sandbox & WAY_SANDBOX_AUXILIARY
+                               ? "refused: a sandboxed frame without allow-popups asked to open a window"
+                               : "refused: a sandboxed frame asked to open a window its sandbox would follow "
+                                 "into (allow-popups without allow-popups-to-escape-sandbox), which yonder "
+                                 "does not make");
+        status_rest("A sandboxed frame asked to open a window; its sandbox does not allow it.");
+        return LINKS_REFUSED;
+    }
     if (windows_table() == NULL) {
         status_rest("No memory for another window.");
         return LINKS_REFUSED;
@@ -37016,8 +37162,11 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     size_t have;
     const char *document_address = page_address(p, &have);
     // A page with scripts has its host's referrer (NULL when its address
-    // was cut); one without, its address.
-    const char *referrer = host != NULL ? yonder_scripts_referrer(host) : document_address;
+    // was cut, or its sandbox refuses it an origin); one without, its
+    // address (none, for that sandbox).
+    const char *referrer = host != NULL                   ? yonder_scripts_referrer(host)
+                         : p->sandbox & WAY_SANDBOX_ORIGIN ? NULL
+                                                           : document_address;
     // The new window's initial blank starts from this window's policy when
     // the asking document is same origin with its top-level one (HTML's
     // creator rule); a window opened with no opener has no creator, and

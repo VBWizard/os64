@@ -488,8 +488,11 @@ name is navigated and returned. `window.close()` and `top.close()` from
 one of its frames end a window a script opened, and stay nothing for any
 other. `document.open(address, name, features)` with three arguments is
 `window.open` (DEBTS.md's row for it is paid). A nested frame's read of
-`top.opener` answers the top document's handle. yonder gives a sandboxed
-frame no page at all, so no sandboxed context calls `open`.
+`top.opener` answers the top document's handle. A sandboxed document is
+refused a new window unless its sandbox has both `allow-popups` and
+`allow-popups-to-escape-sandbox`, since yonder makes no sandboxed window
+(`windows_ask`, one line on the record, `null` to the page; IFRAME.md
+§ Sandbox, as built in F3.3b; DEBTS.md for `allow-popups` alone).
 
 ## 8. What yonder gains
 

@@ -244,6 +244,10 @@ typedef struct {
     // The page arrived encrypted (way_head_t.encrypted): what its scripts
     // may do with Secure cookies.
     bool encrypted;
+    // The document's sandbox word (os64_dom_options_t.sandbox): 0 for a
+    // root, which nothing sandboxes; a frame's member takes its document's
+    // (yonder_frame_document_t.sandbox).
+    uint32_t sandbox;
     // The Modern Web arc's surface (os64_dom_options_t.modern), as the
     // page's navigation found the switch.
     bool modern;
@@ -433,6 +437,10 @@ typedef struct {
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     bool loaded;            // its load has begun as well: its readiness starts "complete"
     int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
+    // Its sandbox word (way/sandbox.h; IFRAME.md § Sandbox), which the
+    // member's binding is made with (os64_dom_options_t.sandbox) and a
+    // kept window's arrival carries; 0 for none.
+    uint32_t sandbox;
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
@@ -1036,7 +1044,9 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 // What a request the page makes names as its Referer: that address, or
 // NULL when it was longer than the host keeps (OS64_DOM_URL_MAX) and so
 // holds only its start — a cut address would name a page that is not this
-// one, so such a request names none.
+// one, so such a request names none — and NULL for a document whose
+// sandbox refuses it an origin, whose requests name none (Fetch's
+// referrer for an opaque origin, as Chrome 159 sends).
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
 
 // Who a frame's document asks as, for a member host: its frame's origin as

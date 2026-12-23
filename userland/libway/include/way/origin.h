@@ -227,6 +227,10 @@ typedef struct {
     char *headers;                          // the author headers, a block the redirect
     size_t headers_len;                     //   steps edit in place
     bool body;                              // there is a request body
+    bool ancestors_prohibit_mixed;          // a document holding the page's is https
+                                            //   (Mixed Content § 4.3), which the
+                                            //   caller knows and an opaque origin
+                                            //   cannot say
 
     way_tainting_t tainting;
     way_rtaint_t rtaint;

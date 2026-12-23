@@ -121,9 +121,9 @@ static void pointer_disabled_fieldsets(void)
 }
 static void pointer_link_policy(void)
 {
-    /* Mode 3 is an iframe, mode 4 a sandboxed one, which is a stand-in in
-     * both modes: with frames on, mode 3 is a frame and opens nothing,
-     * and mode 4 keeps the stand-in's downgrade judged. */
+    /* Mode 3 is an iframe, mode 4 a sandboxed one: with frames off each
+     * is a stand-in whose downgrade is judged, and with frames on each is
+     * a frame and opens nothing. */
     for (int mode=0;mode<5;mode++) {
         loop_asked=loop_final="https://fixture.test/page";
         loop_encrypted=true;
@@ -138,7 +138,7 @@ static void pointer_link_policy(void)
         check(loop_settle() && g.page.tree!=NULL,"pointer: encrypted link fixture arrives");
         if(mode==1) { now_ms+=200;script_turn(); }
         if(mode!=1) input_click_at("link");
-        if(mode==3 && s_frames_switch) {
+        if(mode>=3 && s_frames_switch) {
             check(g.page.first_child!=NULL && g.asker!=ASK_REQUEST && !g.stream.active,
                   "pointer: a framed iframe's click asks nothing and opens nothing, frames on");
         } else if(mode==1 || mode==2) {

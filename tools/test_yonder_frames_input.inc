@@ -571,11 +571,13 @@ static void fi_doors(bool modern) {
           fi_name(name,sizeof(name),"the record's line counts again, never twice"));
     frames_load_drop();
 
-    /* A stand-in in a frame (a sandboxed frame, which has no Page) is a
-     * link in a frame: nothing opens, and the record says so. */
+    /* A stand-in in a frame (a frame element, a frameset's, here made by
+     * a script, which has no Page) is a link in a frame: nothing opens,
+     * and the record says so. */
     a=fi_page("","https://fixture.test/f.html",
-              "<style>html,body{margin:0}iframe{position:absolute;left:20px;top:10px;width:100px;height:50px}</style>"
-              "<iframe id=s sandbox src=x.html></iframe>",modern);
+              "<style>html,body{margin:0}frame{position:absolute;left:20px;top:10px;width:100px;height:50px}</style>"
+              "<div id=d></div><script>var f=document.createElement('frame');f.id='s';f.src='x.html';"
+              "document.getElementById('d').after(f)</script>",modern);
     fi_click(134,74);
     check(a!=NULL && a->first_child==NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
           frames_record_count("stand-in clicked in a frame")==1,
@@ -585,7 +587,9 @@ static void fi_doors(bool modern) {
     /* A stand-in at the top, frames on: its click opens its source, as
      * with frames off. */
     probe_modern_off=!modern;
-    frames_load_page(FI_PARENT "<iframe id=s sandbox src=x.html></iframe>","https://fixture.test/page",true);
+    frames_load_page(FI_PARENT "<style>frame{position:absolute;left:100px;top:50px;width:200px;height:100px;"
+                     "border:4px solid #000;padding:0}</style><script>var f=document.createElement('frame');"
+                     "f.id='s';f.src='x.html';document.body.appendChild(f)</script>","https://fixture.test/page",true);
     probe_modern_off=false;
     fi_settle();
     fi_click(150,80);
@@ -888,24 +892,6 @@ static void fi_going(bool modern) {
     check(a!=NULL && a->frame_going && fi_log_is(a,""),
           fi_name(name,sizeof(name),"an input queued for a frame then marked going is passed over"));
     if (a!=NULL && !fi_log_is(a,"")) fi_report("queued going",a);
-    frames_load_drop();
-
-    /* A frame whose element gains `sandbox` goes (frames_iframe) while
-     * its element stays connected, its context not removed and its host
-     * serving: inputs_run's own check is what passes its queued input
-     * over. */
-    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
-    check(a!=NULL && frames_js("document.getElementById('a').setAttribute('sandbox','')"),
-          fi_name(name,sizeof(name),"the queued input's frame is given a sandbox"));
-    if (a!=NULL) {
-        HitLevel at={a,NULL,46,26,46,26};
-        input_queue_in(a,IN_MOUSEDOWN,page_doc(a)->body,NULL,150,80,&at,0);
-        frames_match(&g.page,page_doc(&g.page));
-        inputs_run();
-    }
-    check(a!=NULL && a->frame_going && fi_log_is(a,""),
-          fi_name(name,sizeof(name),"an input queued for a frame whose element stays but is no longer framed is passed over"));
-    if (a!=NULL && !fi_log_is(a,"")) fi_report("queued sandboxed",a);
     frames_load_drop();
 }
 

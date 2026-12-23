@@ -11011,25 +11011,26 @@ static void diag_page_cases(void) {
     text=diag_file("/tmp/diag",name);
     check(!has(text,"MISSING element canvas"),"diag: supported canvases remain absent from missing elements at departure");
 
-    /* A frame that is a stand-in (frames off, and a sandboxed one whatever
-     * the switch) has its document offered as a link, and an embed makes
-     * no box: both are recorded. A frame showing its document in its box
-     * is not, and nor is an object, which shows its fallback. */
+    /* A frame that is a stand-in (frames off) has its document offered as
+     * a link, and an embed makes no box: both are recorded. A frame
+     * showing its document in its box is not, a sandboxed one included,
+     * and nor is an object, which shows its fallback. */
     loop_page("<p>x</p><iframe src=/poll></iframe><iframe></iframe><iframe sandbox src=/poll></iframe>"
         "<embed src=a.swf><object data=b.swf>fallback</object>");
     check(loop_settle() && g.page.tree!=NULL,"diag: a page with frames, an embed and an object arrives");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    const char *stand_ins = s_frames_switch ? "MISSING element iframe (1)\n" : "MISSING element iframe (3)\n";
-    check(has(text,stand_ins) && has(text,"MISSING element embed (1)\n") && !has(text,"MISSING element object"),
+    bool stand_ins = s_frames_switch ? !has(text,"MISSING element iframe") : has(text,"MISSING element iframe (3)\n");
+    check(stand_ins && has(text,"MISSING element embed (1)\n") && !has(text,"MISSING element object"),
         s_frames_switch
-        ? "diag: frames on, a sandboxed frame, a stand-in, and an embed are recorded as drawn as nothing; "
-          "the frames showing their documents and an object with its fallback are not"
+        ? "diag: frames on, an embed is recorded as drawn as nothing; the frames showing their documents, "
+          "a sandboxed one included, and an object with its fallback are not"
         : "diag: frames off, every frame, a stand-in, and an embed are recorded as drawn as nothing; an "
           "object with its fallback is not");
     check(!has(text,"unsupported"),"diag: a frame, whose stand-in takes a click to its document, is never unsupported");
     loop_drop();
     text=diag_file("/tmp/diag",name);
-    check(has(text,stand_ins) && has(text,"MISSING element embed (1)\n"),
+    stand_ins = s_frames_switch ? !has(text,"MISSING element iframe") : has(text,"MISSING element iframe (3)\n");
+    check(stand_ins && has(text,"MISSING element embed (1)\n"),
         "diag: looking again at departure counts the frames and the embed once");
 
     /* A page whose one wall would be its frame: with frames on the frame
@@ -16685,17 +16686,19 @@ static void frames_child_cases(void) {
         return;
     }
 
-    /* A sandboxed iframe gets no Page, and no window when touched; a srcdoc
-     * one is born as any other (the srcdoc cases, test_yonder_frames_srcdoc.inc). */
+    /* A sandboxed iframe and a srcdoc one are born as any other (the
+     * sandbox cases, test_yonder_frames_sandbox.inc; the srcdoc cases,
+     * test_yonder_frames_srcdoc.inc), and each has a window when touched. */
     probe_page("<p id=out>-</p><iframe id=sb sandbox></iframe><iframe id=sd srcdoc='<p>x</p>'></iframe>"
                "<iframe id=ok></iframe>",true);
     frames_turn();
-    check(frames_children(&g.page)==2 && frames_of(&g.page,"ok")!=NULL && frames_of(&g.page,"sd")!=NULL,
-          "frames child: a sandboxed iframe is born no Page, a srcdoc one is");
+    check(frames_children(&g.page)==3 && frames_of(&g.page,"ok")!=NULL && frames_of(&g.page,"sd")!=NULL &&
+          frames_of(&g.page,"sb")!=NULL,
+          "frames child: a sandboxed iframe is born a Page, as a srcdoc one is");
     check(frames_js("document.getElementById('out').textContent=[document.getElementById('sb').contentWindow===null,"
                     "document.getElementById('sd').contentWindow===null].join(',')") &&
-          probe_text_is("out","true,false") && frames_children(&g.page)==2,
-          "frames child: and touched, the sandboxed one is refused a window");
+          probe_text_is("out","false,false") && frames_children(&g.page)==3,
+          "frames child: and touched, each has a window");
     probe_drop();
 
     /* The agent changed in Settings reaches the page and its live frame at
@@ -16795,27 +16798,20 @@ static void frames_child_cases(void) {
     probe_drop();
     check(yonder_scripts_frames_left(NULL)==left,"frames child: no root retired with a frame unfinished");
 
-    /* A touched iframe that gains `sandbox` departs at the next placement
-     * and is not born again, then or at any later placement. */
+    /* A touched iframe that gains `sandbox` keeps its Page and its
+     * document through later placements: the attribute is read at its next
+     * navigation (test_yonder_frames_sandbox.inc). */
     probe_page("<p id=out>-</p><iframe id=x></iframe>",true);
     script_turn(); frames_turn();
+    Page *xp = frames_of(&g.page,"x");
     check(frames_js("var x=document.getElementById('x');x.contentWindow;x.setAttribute('sandbox','');"
                     "var p=document.createElement('iframe');p.id='p1';document.body.appendChild(p)") &&
-          frames_of(&g.page,"x")!=NULL && frames_of(&g.page,"x")->frame_host!=NULL,
+          xp!=NULL && xp->frame_host!=NULL,
           "frames child: a touched iframe gains sandbox, and something is placed");
-    Page *xp = frames_of(&g.page,"x");
-    const os64_html_node_t *sandboxed = xp!=NULL ? xp->frame : NULL;
     frames_turn();
-    bool x_page = false;
-    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
-    check(!x_page && frames_children(&g.page)==1 && frames_of(&g.page,"p1")!=NULL && s_frames_going==0,
-          "frames child: it departs at the end of the pass and is not born again");
-    check(frames_js("var p=document.createElement('iframe');p.id='p2';document.body.appendChild(p)"),
-          "frames child: something placed again");
-    frames_turn();
-    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
-    check(!x_page && frames_children(&g.page)==2 && frames_of(&g.page,"p2")!=NULL,
-          "frames child: and the next placement births only what it placed");
+    check(frames_of(&g.page,"x")==xp && xp->frame_host!=NULL && xp->sandbox==0 && frames_children(&g.page)==2 &&
+          frames_of(&g.page,"p1")!=NULL && s_frames_going==0,
+          "frames child: it stays, its document unsandboxed, beside what was placed");
     probe_drop();
 
     /* Going Pages freed by a teardown before their settle (page_clear's
@@ -21849,6 +21845,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_keep.inc"
 #include "test_yonder_frames_srcdoc.inc"
 #include "test_yonder_frames_blank.inc"
+#include "test_yonder_frames_sandbox.inc"
 #include "test_yonder_dsd_document.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -23190,8 +23187,8 @@ int main(void)
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
-         * load, its modules, its navigations, its srcdoc documents and the
-         * about:blank a script asks for alone;
+         * load, its modules, its navigations, its srcdoc documents, the
+         * about:blank a script asks for and its sandbox alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23200,7 +23197,7 @@ int main(void)
          * frame's request answered after its realm retired, =keep a
          * frame's first document in the window it was born with, =srcdoc a
          * frame's srcdoc document, =blank an about:blank a script asks a
-         * frame for, =events a frame's load and its
+         * frame for, =sandbox an iframe's sandbox, =events a frame's load and its
          * parent's, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
@@ -23221,6 +23218,8 @@ int main(void)
             frames_srcdoc_cases();
         } else if (os64_streq(only,"blank")) {
             frames_blank_cases();
+        } else if (os64_streq(only,"sandbox")) {
+            frames_sandbox_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
         } else if (os64_streq(only,"dsd")) {
@@ -23263,6 +23262,7 @@ int main(void)
             frames_navigation_review_cases();
             frames_srcdoc_cases();
             frames_blank_cases();
+            frames_sandbox_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -23684,6 +23684,7 @@ int main(void)
     frames_keep_cases();
     frames_srcdoc_cases();
     frames_blank_cases();
+    frames_sandbox_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

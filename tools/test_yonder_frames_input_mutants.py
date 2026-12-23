@@ -129,10 +129,8 @@ mutants = [
      ('            if (s_hover[j].told != NULL && (page_point_down(s_hover[j].page, x, y, &off) || true))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
       ' || (p != &g.page && at == NULL && mouse && false))'), CASES),
-    # A frame that goes is gone for input at its mark, not at its free: its
-    # element still connected and its host serving when it goes by gaining
-    # a sandbox; and the document after it owes nothing for the last one's
-    # pointer.
+    # A frame that goes is gone for input at its mark, not at its free; and
+    # the document after it owes nothing for the last one's pointer.
     ('frame-going-not-gone', YONDER,
      '        input_going(c);\n    }\n}', '        (void)input_going;\n    }\n}', CASES),
     ('frame-scrub-keeps-stale', FRAMES,
