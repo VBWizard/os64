@@ -135,10 +135,21 @@ typedef struct {
  * state it is in. OK, or a refusal that leaves everything as it was:
  * BAD_ARGUMENT for a document the host does not reopen (open() throws
  * InvalidStateError), another libhtml status for a limit (thrown as the
- * binding throws that status).
+ * binding throws that status). NULL, or commit NULL: the document is
+ * never reopened, so open() and a write that finds no insertion point
+ * throw InvalidStateError before anything is readied (a write the
+ * insertion answers NONE_IGNORED is still ignored).
  * commit: after the binding has erased the listeners and emptied the
  * document, its address `url` from now on (copied): the host promotes
- * the parse, which is the document's from then on. It cannot fail.
+ * the parse, which is the document's from then on. `muted`: the frame
+ * element is hearing a load the binding fires for this document's end
+ * (HTML's iframe load in progress), so the reopened document's loads must
+ * never reach it (HTML's mute iframe load flag, which the host keeps until
+ * the next document commits; the element names none of its ends). It
+ * answers nothing:
+ * an emptying that failed (no memory) is thrown by open() after it, and
+ * a host whose promote libhtml refuses (an element left) lets the parse
+ * go, so the document has none in hand and a later write opens again.
  *
  * append, resume and close: the parse made by prepare, its input text
  * appended (`length` bytes of UTF-8, borrowed for the call), going on
@@ -152,7 +163,8 @@ typedef struct {
  * what of it fires now (OS64_DOM_WRITTEN_*: the readiness moves to
  * interactive then complete in either case; DOMContentLoaded unless
  * deferred scripts hold it; the window's load, then `element`'s load in
- * the binding that owns it, unless something holds the load). What is
+ * the binding that owns it (NULL: no element hears one, as for a muted
+ * document), unless something holds the load). What is
  * held is the host's to fire later, as the frame's tasks; a later
  * dispatch that would move the readiness where it already is moves
  * nothing (os64_dom_readiness_after).
@@ -180,7 +192,7 @@ typedef struct {
 typedef struct {
     os64_dom_insertion_t (*insertion)(void *opaque);
     int64_t (*prepare)(void *opaque);
-    void (*commit)(void *opaque, const char *url);
+    void (*commit)(void *opaque, const char *url, bool muted);
     int64_t (*append)(void *opaque, const char *utf8, size_t length, os64_dom_written_t *out);
     int64_t (*resume)(void *opaque, os64_dom_written_t *out);
     int64_t (*close)(void *opaque, os64_dom_written_t *out);

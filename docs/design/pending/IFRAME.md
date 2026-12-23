@@ -2066,7 +2066,10 @@ Chrome 159's, captured, unless a sentence says HTML's text.*
 `document.open()`, `write()` and `close()` on a FRAME's window document
 after its parse build the document again in the same Document node, as
 HTML's document open steps do. The root's document is not reopened
-(DEBTS.md: `open()` after its parse throws `InvalidStateError`, as before).
+(DEBTS.md: `open()` after its parse throws `InvalidStateError`, as before;
+its member hands libdom a table that answers the insertion point alone,
+and libdom throws before it readies anything, so the refusal walks
+nothing of the document).
 
 **Who owns what.** libhtml gives the parse: a reopen parser over the arena's
 current document (html.h § A REOPEN), made before anything changes and
@@ -2101,13 +2104,29 @@ the frame owed of the old load, keeps its timers and session entries, takes
 the new address, which is its fallback base from then on (a base the born
 `about:blank` inherited from its creator goes, in the binding,
 `dom->base_url`, and in the member, its `base`; the born document is no
-longer keepable), and is back in its parent's count of loading frames. A removal
-that fails part way is thrown after the promote.
+longer keepable), asks for cookies as that address (the member's
+`requester`, its creator's address, goes), keeps the encryption it
+inherited so an `about:blank` frame inside it inherits the same, and is
+back in its parent's count of loading frames. An `open()` while the
+iframe hears a load (from the frame's turn, or the one libdom fires
+inside a call, which tells the commit) raises the document's MUTE FLAG
+(HTML's mute iframe load flag, `Page.frame_load_muted`), cleared only
+when another document commits: no load of that document reaches the
+iframe, inside a call or as a later task, so a listener that reopens
+the document with something holding its load is heard once. An `open()`
+while the iframe load owed for the frame's born `about:blank` is still
+owed drops that load (`Page.frame_birth_load`): Chrome fires it at the
+insertion, inside `appendChild`, so a listener set after the insertion
+never hears it; one set before hears one load fewer here (DEBTS.md). A
+removal that fails part way is thrown after the commit: with an element
+left the promote is refused, so no written parse is in hand and a later
+`write()` opens again.
 
 **write().** At the running script's insertion point when there is one.
 Otherwise, while a script from a file or a module of this document runs,
 it is ignored and answers `undefined` (HTML's ignore-destructive-writes
-counter, root and frame; the module half is HTML's text, not captured).
+counter, root and frame, lowered when the script has run and before its
+own `load` fires; the module half is HTML's text, not captured).
 Otherwise it goes to the WRITTEN parse in hand, or runs the open steps
 first (HTML's implicit open). A classic inline script the parse stops at
 runs inside the write that wrote it (the record says so: "inside the write
@@ -2128,15 +2147,20 @@ written iframe, whose Page is born at the frames' turn, or a written
 `style` element, which Chrome takes after the call). What is held is owed
 as the frame's tasks, whose dispatches find the readiness already
 `complete` and move nothing (an "already there" dispatch). An `open()` and
-`close()` inside the iframe's own `load` fires it no second load (HTML's
-muted iframe load). A frame never closed stays `loading`, and its parent's
+`close()` inside the iframe's own `load` fires it no second load (the mute
+flag, above). A frame never closed stays `loading`, and its parent's
 load waits for it no longer than `FRAMES_WAIT_MS`, as for any frame still
-loading.
+loading; what has been written to it is gathered and laid out as it grows,
+at the loop's steps between the calls that write it (a fetched parse is
+modelled at its end, which a written one may never reach).
 
 **The WRITTEN load against the rest of yonder.** It ends with its frame (a
-navigation, the element leaving, the page dropped). A failed written parse
-says so on the record (`frame_load_stops`: "failed (what was written is
-...)"). A write finds its parser through the document (`frame_of_doc`)
+navigation, the element leaving, the page dropped). A written parse
+libhtml refuses (past the depth limit, an open element moved into another
+document) says so on the record ("failed (what was written is ...)") and
+ends inside the call as the end does (`frame_written_over`), firing
+nothing there: what was read is shown, and its `DOMContentLoaded` and
+`load` are owed as the frame's tasks. A write finds its parser through the document (`frame_of_doc`)
 since it has no slot. Inside the call yonder births and departs no frames
 and touches no input (the binding is borrowed), so the document's frames
 wait for the frames' turn, and the emptying keeps the old document's input

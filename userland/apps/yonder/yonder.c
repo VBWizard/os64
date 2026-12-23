@@ -1299,6 +1299,18 @@ typedef struct Page {
     // do.
     uint8_t frame_events_owed, frame_element_loads;
     uint64_t frame_ended_ms;
+    // HTML's iframe load flags, for the frame's iframe: `frame_load_hearing`
+    // while it hears a load its turn owed (frame_element_load_task);
+    // `frame_load_muted`, its document's mute flag, set when the document is
+    // reopened while its iframe hears a load (frame_reopen_commit) and
+    // cleared by the next document's commit (frame_commit_facts): no load
+    // of that document's reaches its iframe, inside a call or after, so a
+    // listener that reopens it loops on nothing. `frame_birth_load`: the
+    // iframe load owed for the about:blank document the frame was born with
+    // is still owed (frame_navigate_to), which an open() drops
+    // (frame_reopen_commit), since other browsers fire it at the insertion
+    // (DEBTS.md).
+    bool frame_load_hearing, frame_load_muted, frame_birth_load;
     // THE LOAD'S COUNT (§ A frame's load, the count), the tree's whether or
     // not a host exists: at any Page, the frames it holds whose load it
     // waits for (`frames_loading`), the deadline its own conditions set
@@ -5508,8 +5520,9 @@ static void frame_owe(Page *c, uint8_t bits)
 // says (its encryption and its Last-Modified; NULL for an empty document,
 // neither), asked for by the load's asker (Page.frame_asker); the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, and its
-// hashchanges), as do its session entries, its load and its wait, and the
-// new document has loaded nothing yet. The frame has navigated, so its
+// hashchanges), as do its session entries, its load, its wait and its
+// mute flag, and the new document has loaded nothing yet. The frame has
+// navigated, so its
 // window is kept for no later document (frame_keepable), and it has
 // committed one document more (frame_commits).
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head)
@@ -5536,6 +5549,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
             os64_memcpy(c->frame_asker, c->load->referrer, n);
     }
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
+    c->frame_load_muted = false;
     page_session_free(c);
     c->loaded = c->load_begun = c->frame_failed = false;
     c->frames_wait_set = c->frames_wait_due = 0;
@@ -5792,6 +5806,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
             c->frame_keepable = false;
             c->loaded = c->load_begun = true;
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
+            c->frame_birth_load = true;
         } else if (frame_blank(c, NULL)) {
             frame_owe(c, FRAME_OWES_LOAD);
         } else {
@@ -6374,9 +6389,6 @@ static void frame_goes_on(Page *c)
 
 static bool frame_load_ready(const Page *c, uint64_t now);
 static Page *frame_of_doc(const os64_html_document_t *doc);
-// The iframe hearing its load from the frame's turn, if one is
-// (frame_element_load_task): an end its listeners write fires it none.
-static const os64_html_node_t *s_frame_load_muted;
 
 // The frame that shows `opaque`, with a WRITTEN load if `written`; NULL
 // for none (a root's document, a frame's that is going).
@@ -6389,11 +6401,9 @@ static Page *frame_reopened(void *opaque, bool written)
 }
 
 // The prepare: the reopen parser in the frame's arena, scripting as the
-// frame's own parses have it, then the load in hand ended. The new load is
-// made before the old one is freed, so a script of the old parse that
-// called open() and compares the load it ran under finds another
-// (frame_resume). OS64_HTML_BAD_ARGUMENT for a root's document or a frame
-// going; the parser's refusal (no memory) with nothing changed.
+// frame's own parses have it, then the load in hand ended. The parser is
+// made first, so a refusal (no memory) leaves the load in hand as it was.
+// OS64_HTML_BAD_ARGUMENT for a root's document or a frame going.
 static int64_t frame_reopen_prepare(void *opaque)
 {
     Page *c = frame_reopened(opaque, false);
@@ -6432,12 +6442,18 @@ static int64_t frame_reopen_prepare(void *opaque)
 // among them, while its session entries stay, as the window's; its model
 // is made again over the new address (frame_model), its fallback base is
 // that address (page_base_address, the frame no longer inheriting its
-// creator's; the member and the binding let theirs go too), and it is back
-// in its parent's count
-// when that load has not begun (frame_count_join). A promote refused is a
-// broken rule: the record says so and the load ends, so the document stays
-// as it is.
-static void frame_reopen_commit(void *opaque, const char *url)
+// creator's; the member and the binding let theirs go too), its encryption
+// what it inherited until now (page_encrypted), so a frame inheriting from
+// it reads the same, and it is back in its parent's count when that load
+// has not begun (frame_count_join). A reopen while its iframe hears a load
+// (`muted`, the binding's own end firing it, or the frame's turn,
+// Page.frame_load_hearing) raises the document's mute flag; one while the
+// load owed for the frame's born document is still owed drops that load,
+// which other browsers have fired already (Page.frame_birth_load). A
+// promote refused (an emptying that left an element: html.h, A REOPEN)
+// lets the parse go: the record says so, the load ends, and the document
+// stays as far as the emptying got, with no written parse in hand.
+static void frame_reopen_commit(void *opaque, const char *url, bool muted)
 {
     Page *c = frame_reopened(opaque, true);
     if (c == NULL)
@@ -6451,6 +6467,17 @@ static void frame_reopen_commit(void *opaque, const char *url)
     os64_page_free(c->way.model);
     c->way.model = NULL;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    c->encrypted = page_encrypted(c);
+    c->frame_load_muted |= muted || c->frame_load_hearing;
+    if (c->frame_birth_load) {
+        c->frame_birth_load = false;
+        if (c->frame_element_loads <= 1) {
+            c->frame_element_loads = 0;
+            c->frame_events_owed &= (uint8_t)~FRAME_OWES_ELEMENT_LOAD;
+        } else {
+            c->frame_element_loads--;
+        }
+    }
     c->frame_inherits = false;
     c->frame_keepable = false;
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
@@ -6494,13 +6521,27 @@ static bool frame_written_holds(const os64_html_document_t *doc)
 // whatever is held): DOMContentLoaded unless deferred scripts hold it,
 // then the load unless what frame_load_ready waits for holds it or
 // frame_written_holds keeps it for later, and the iframe's load with it
-// unless its iframe is hearing one now (s_frame_load_muted). What is held
-// is owed as the frame's tasks; what fires is the load step's and the
+// unless the document's mute flag is up (Page.frame_load_muted). What is
+// held is owed as the frame's tasks (an iframe load owed for a muted
+// document is taken and heard by nobody: frame_element_load_task); what
+// fires is the load step's and the
 // iframe load's state work done here first, as those tasks do it before
 // their dispatches.
-static void frame_written_over(Page *c, os64_dom_written_t *out)
+//
+// A parse libhtml refused (`refused`, its reason on the record) ends here
+// too, the same work done and nothing fired inside the call: what is
+// shown is what was read, and its DOMContentLoaded and load are owed as
+// the frame's tasks, as a fetched parse stopped part way owes them
+// (frame_load_stops, which the frame's turn runs; inside the call it
+// would follow the frames).
+static void frame_written_over(Page *c, os64_dom_written_t *out, const char *refused)
 {
     uint64_t now = yonder_now_ms();
+    if (refused != NULL) {
+        char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+        os64_snprintf(line, sizeof(line), "failed (what was written is %s): %s", refused, c->way.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    }
     c->frame_ended_ms = now;
     s_frames_owed = true;
     if (!c->frame_going && !page_root(c)->frames_departed)
@@ -6508,10 +6549,15 @@ static void frame_written_over(Page *c, os64_dom_written_t *out)
     c->parse_over = true;
     frames_wait_begin(c, now + FRAMES_WAIT_MS);
     frame_load_end(c, true);
-    out->end = OS64_DOM_WRITTEN_ENDED;
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
     yonder_scripts_parse_ended(m);
+    if (refused != NULL) {
+        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
+        frame_owe(c, FRAME_OWES_LOAD);
+        return;
+    }
+    out->end = OS64_DOM_WRITTEN_ENDED;
     if (yonder_scripts_deferring(m)) {
         c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
         frame_owe(c, FRAME_OWES_LOAD);
@@ -6532,7 +6578,7 @@ static void frame_written_over(Page *c, os64_dom_written_t *out)
     page_mark(m, OS64_DOM_TIMING_LOAD_END);
     if ((c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)
         frame_count_leave(c, FRAME_LEAVES_LOADED);
-    out->element = c->frame != s_frame_load_muted ? c->frame : NULL;
+    out->element = c->frame_load_muted ? NULL : c->frame;
 }
 
 // A written parse's answer acted on inside the call: a classic inline
@@ -6540,8 +6586,8 @@ static void frame_written_over(Page *c, os64_dom_written_t *out)
 // for the call to run; any other stop is frame_stop's, resumed at once or
 // left for the frame's turn (FrameLoad.stopped). At the end of its input
 // after close() (FrameLoad.ending) the end is reached here
-// (frame_written_over); a refusal stops the load as a fetched one's does
-// (frame_load_stops), owing the events as tasks.
+// (frame_written_over); a refusal ends the parse there too, nothing fired
+// inside the call and the events owed as tasks.
 static int64_t frame_written_parsed(Page *c, int64_t r, os64_dom_written_t *out)
 {
     FrameLoad *l = c->load;
@@ -6563,9 +6609,9 @@ static int64_t frame_written_parsed(Page *c, int64_t r, os64_dom_written_t *out)
         r = os64_html_parser_resume(l->parser);
     }
     if (r != OS64_HTML_OK)
-        frame_load_stops(c, "bigger or deeper than this browser reads; what was read is shown");
+        frame_written_over(c, out, "bigger or deeper than this browser reads; what was read is shown");
     else if (l->ending)
-        frame_written_over(c, out);
+        frame_written_over(c, out, NULL);
     return r;
 }
 
@@ -6964,8 +7010,10 @@ static void frames_restage_inside(Page *p)
 }
 
 // What `c`'s document names, gathered when it has changed since the last
-// look: during its parse and at its end (frame_parse_over), the sheets
-// revealed so far; once parsed, the
+// look: during a fetched parse and at its end (frame_parse_over), the
+// sheets revealed so far; once parsed, and from the first write of a
+// written parse (which grows only inside a script's call, and may never
+// be closed: what has been written is laid out as it grows), the
 // model, the sheets (the parse's table kept the first time and the
 // model's list added to it, as the page's are at its arrival, sheets_start;
 // restaged from the model after: at once while it has no cascade; with
@@ -6983,7 +7031,7 @@ static void frame_gather(Page *c)
         return;
     uint64_t version = os64_html_version(doc);
     char base[OS64_FETCH_URL_MAX];
-    if (c->load != NULL && c->load->parser != NULL) {
+    if (c->load != NULL && c->load->parser != NULL && c->load->state != FRAME_LOAD_WRITTEN) {
         if (version == c->frame_sheets_at || !page_base_address(c, base, sizeof(base)))
             return;
         c->frame_sheets_at = version;
@@ -26823,7 +26871,10 @@ static yonder_scripts_t *page_realm(const Page *p)
 // frame or navigates the page holds nothing this step reads after. A frame
 // already loading again (a handler of its window's load set its address,
 // or its next document owes its load) stays in the count: its parent's
-// load waits for that load too, whose iframe load lets it go.
+// load waits for that load too, whose iframe load lets it go. The birth's
+// load, owed first, is the first taken (Page.frame_birth_load). A document
+// whose mute flag is up (Page.frame_load_muted) has its loads taken and
+// heard by nobody.
 static bool frame_element_load_task(Page *c, const char **what, os64_js_outcome_t *out)
 {
     if (c->frame_element_loads <= 1) {
@@ -26832,6 +26883,7 @@ static bool frame_element_load_task(Page *c, const char **what, os64_js_outcome_
     } else {
         c->frame_element_loads--;
     }
+    c->frame_birth_load = false;
     *what = "load";
     Page *p = c->parent;
     const os64_html_node_t *element = c->frame;
@@ -26840,13 +26892,13 @@ static bool frame_element_load_task(Page *c, const char **what, os64_js_outcome_
     // A frame whose iframe left the document is going (frames_match marks
     // it at the next frames turn): its iframe hears nothing.
     if (c->frame_going || page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL ||
-        !frames_connected(c->frame_doc, element))
+        !frames_connected(c->frame_doc, element) || c->frame_load_muted)
         return false;
     os64_dom_event_t loaded = {.type = "load"};
-    // While its iframe hears this load, a document its listeners write to
-    // its end does not fire it another (frame_written_over).
-    const os64_html_node_t *muted = s_frame_load_muted;
-    s_frame_load_muted = element;
+    // While its iframe hears this load, a reopen of the document by its
+    // listeners raises the document's mute flag (frame_reopen_commit).
+    bool hearing = c->frame_load_hearing;
+    c->frame_load_hearing = true;
     bool ran = false;
     if (p->parent == NULL) {
         // A root that cannot hear a `load` runs no task, as a frame's
@@ -26859,7 +26911,7 @@ static bool frame_element_load_task(Page *c, const char **what, os64_js_outcome_
     } else {
         ran = yonder_frame_dispatch_fire(p->frame_host, element, &loaded, out);
     }
-    s_frame_load_muted = muted;
+    c->frame_load_hearing = hearing;
     return ran;
 }
 

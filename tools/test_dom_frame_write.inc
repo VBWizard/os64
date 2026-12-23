@@ -7,15 +7,16 @@
  * the address, a refusal before the erase changing nothing, the written
  * inline script run inside the call, the end's events in Chrome's order and
  * in the realm that owns each target, what the host holds, the readiness
- * moved once, the ignored write, the muted element load, and the window
- * whose host has no table keeping the old refusal. Run after the
+ * moved once, the ignored write, the muted element load, a table with no
+ * prepare refusing before anything is readied, and the window whose host
+ * has no table keeping the old refusal. Run after the
  * child-install fixture is known. */
 
 /* The host: one written parse at a time, for the child's document. */
 static struct {
     os64_html_document_t *doc;          /* the child's arena */
     os64_html_parser_t *parser;         /* the written parse, from prepare */
-    bool promoted, ending, inside, stopped;
+    bool promoted, ending, inside, stopped, muted;
     int64_t prepare_answer;             /* OK, or the refusal prepare gives */
     os64_dom_insertion_t ignored;       /* NONE, or NONE_IGNORED while a script "from a file" runs */
     uint8_t end;                        /* the end's verdict: OS64_DOM_WRITTEN_* */
@@ -51,22 +52,25 @@ static int64_t fw_prepare(void *opaque)
     return OS64_HTML_OK;
 }
 
-static void fw_commit(void *opaque, const char *url)
+/* The commit, keeping the mute flag as a host does: a document reopened
+ * while its element hears a load names no element at its end. */
+static void fw_commit(void *opaque, const char *url, bool muted)
 {
     (void)opaque;
     char line[600];
-    snprintf(line, sizeof(line), "commit %s", url);
+    snprintf(line, sizeof(line), "commit %s%s", url, muted ? " muted" : "");
     fw_log(line);
     check(s_fw.doc->document->first_child == NULL, "frame write: the binding emptied the document before the commit");
     s_fw.promoted = os64_html_document_promote(s_fw.doc, s_fw.parser) == OS64_HTML_OK;
     check(s_fw.promoted, "frame write: the reopen parser is promoted");
+    s_fw.muted |= muted;
 }
 
 /* The end reached: the case's verdict, and the parse closed. */
 static void fw_over(os64_dom_written_t *out)
 {
     out->end = s_fw.end;
-    out->element = s_fw.element;
+    out->element = s_fw.muted ? NULL : s_fw.element;
     (void)os64_html_parser_abandon(s_fw.parser);
     s_fw.parser = NULL;
     s_fw.promoted = false;
@@ -147,16 +151,20 @@ static const os64_html_node_t *fw_by_id(const os64_html_node_t *n, const char *i
     return NULL;
 }
 
+/* A host's table that answers the insertion point alone, as a page that
+ * reopens no document of its own hands one (yonder's root). */
+static const os64_dom_reopen_t kFwInsertionOnly = {fw_insertion, NULL, NULL, NULL, NULL, NULL};
+
 /* The parent page (child_install_open's, its document kept so the end can
  * name its #box as the frame element), and the child `kid`, its host the
- * one above when `table`; NULL when a step failed. */
+ * one above with `table` (NULL: none); false when a step failed. */
 typedef struct {
     ChildInstallFixture f;
     const os64_html_node_t *box;
     os64_dom_child_t child;
 } FrameWriteFixture;
 
-static bool fw_open(FrameWriteFixture *w, bool table)
+static bool fw_open(FrameWriteFixture *w, const os64_dom_reopen_t *table)
 {
     memset(&s_fw, 0, sizeof(s_fw));
     s_fw.prepare_answer = OS64_HTML_OK;
@@ -189,8 +197,8 @@ static bool fw_open(FrameWriteFixture *w, bool table)
     os64_dom_options_t options = p2b_options("https://write.example/kid.html");
     options.modern = true;
     options.readiness = OS64_DOM_COMPLETE;
-    if (table) {
-        options.reopen = &kFwReopen;
+    if (table != NULL) {
+        options.reopen = table;
         options.write = fw_write;
         options.script_connected = fw_connected;
         options.host_opaque = &s_fw;
@@ -235,7 +243,7 @@ static void dom_frame_write_cases(void)
      * the written script run inside the write that wrote it and changing
      * the written document, and close() reaching the end with Chrome's
      * order, each event in the realm that owns its target. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         s_fw.element = w.box;
         snprintf(script, sizeof(script), FW_LISTEN
                  "var same=d;d.open();listen();assert(d.readyState==='loading','loading after open');"
@@ -282,7 +290,7 @@ static void dom_frame_write_cases(void)
 
     /* open() erases the document's listeners and the window's, its handler
      * slots too; the parent's own are untouched. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         realm_script(w.f.parent, STORAGE_ASSERT
                      "var d=kid.document,heard=[];d.addEventListener('ping',function(){heard.push('doc')});"
                      "kid.addEventListener('ping',function(){heard.push('win')});kid.onresize=function(){heard.push('slot')};"
@@ -301,7 +309,7 @@ static void dom_frame_write_cases(void)
      * address and its readiness as they were: the host's prepare refusing
      * the reopen (InvalidStateError) or a limit (thrown as the binding
      * throws that status). */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         s_fw.prepare_answer = OS64_HTML_BAD_ARGUMENT;
         realm_script(w.f.parent, STORAGE_ASSERT
                      "var d=kid.document,heard=0;d.addEventListener('ping',function(){heard++});"
@@ -328,7 +336,7 @@ static void dom_frame_write_cases(void)
      * readiness reaches "complete" inside close() all the same (Chrome 159,
      * chrome_f34.txt's "kinds" and "img" rows), so the held events, fired
      * later, move it nowhere. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         os64_js_outcome_t out;
         os64_dom_event_t dcl = {.type = "DOMContentLoaded", .bubbles = true};
         os64_dom_event_t load = {.type = "load"};
@@ -364,7 +372,7 @@ static void dom_frame_write_cases(void)
     /* A written blocking script stops the parse: what is written behind it
      * waits, close() does not reach the end, and the end reached later is
      * the host's to fire. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         snprintf(script, sizeof(script), FW_LISTEN
                  "d.open();listen();d.write('<script src=slow.js><\\/script><p id=after>a</p>');"
                  "assert(!d.getElementById('after'),'behind the stop');d.write('<p id=more>m</p>');"
@@ -384,7 +392,7 @@ static void dom_frame_write_cases(void)
     /* A write while a script from a file runs is ignored (undefined, the
      * document unchanged), while open() takes the answer as none and
      * reopens. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         s_fw.ignored = OS64_DOM_INSERTION_NONE_IGNORED;
         realm_script(w.f.parent, STORAGE_ASSERT
                      "var d=kid.document;assert(d.write('<p id=no>no</p>')===undefined,'undefined');"
@@ -400,8 +408,10 @@ static void dom_frame_write_cases(void)
 
     /* The element hearing its load: a listener that opens and closes the
      * document again inside it ends that document with no second element
-     * load (HTML's muted iframe load), and the window's own load fires. */
-    if (fw_open(&w, true)) {
+     * load (HTML's muted iframe load: the binding tells the commit, the
+     * host keeps the flag), and the window's own load fires; a later
+     * open() of the same document stays muted. */
+    if (fw_open(&w, &kFwReopen)) {
         s_fw.element = w.box;
         snprintf(script, sizeof(script), FW_LISTEN
                  "var loads=0;document.getElementById('box').addEventListener('load',function(){if(++loads===1){"
@@ -409,14 +419,18 @@ static void dom_frame_write_cases(void)
                  "d.open();listen();d.write('<p>first</p>');d.close();"
                  "assert(loads===1&&d.getElementById('q'),'one element load: '+loads);"
                  "assert(log.join()==='rs:interactive,dcl@kid,rs:complete,wload@kid,eload@top,"
-                 "rs:interactive,dcl@kid,rs:complete,wload@kid',log.join());");
+                 "rs:interactive,dcl@kid,rs:complete,wload@kid',log.join());"
+                 "d.open();d.write('<p>later</p>');d.close();"
+                 "assert(loads===1,'the document stays muted: '+loads);");
         realm_script(w.f.parent, script, "frame write: open() and close() inside the element's load are muted");
+        check(strstr(s_fw.log, "commit https://write.example/page muted") != NULL,
+              "frame write: the binding told the host's commit the element was hearing a load");
         fw_close_fixture(&w);
     }
 
     /* A listener of the end that reopens the document ends the sequence:
      * what was left belongs to a document that is gone. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         s_fw.element = w.box;
         snprintf(script, sizeof(script), FW_LISTEN
                  "d.open();listen();d.addEventListener('DOMContentLoaded',function(){d.open()});"
@@ -429,7 +443,7 @@ static void dom_frame_write_cases(void)
 
     /* The parent's own methods applied to the child's document go to the
      * child's host, as the child's methods do. */
-    if (fw_open(&w, true)) {
+    if (fw_open(&w, &kFwReopen)) {
         realm_script(w.f.parent, STORAGE_ASSERT
                      "var d=kid.document;assert(document.open.call(d)===d,'open answers the document');"
                      "document.write.call(d,'<p id=q>q</p>');document.close.call(d);"
@@ -443,11 +457,39 @@ static void dom_frame_write_cases(void)
         fw_close_fixture(&w);
     }
 
+    /* A host whose table answers the insertion point alone reopens
+     * nothing, and readies nothing to find that out: a write after the
+     * parse, or open(), throws InvalidStateError before the open steps
+     * walk the document for its handlers (two hundred of them here), and
+     * a write the host says is ignored is ignored. */
+    if (fw_open(&w, &kFwInsertionOnly)) {
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;var b=d.getElementById('box')||d.body;"
+                     "for(var i=0;i<200;i++){var e=d.createElement('p');e.setAttribute('onclick','x');b.appendChild(e);}",
+                     "frame write: two hundred handler attributes in the child");
+        size_t before = dom_attempts;
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;throws('InvalidStateError',function(){d.write('x')});"
+                     "throws('InvalidStateError',function(){d.open()});",
+                     "frame write: no prepare, InvalidStateError");
+        size_t spent = dom_attempts - before;
+        check(spent < 40, "frame write: a table with no prepare walks and allocates nothing for the refusal");
+        if (spent >= 40) fprintf(stderr, "frame write: the refusal allocated %zu times\n", spent);
+        s_fw.ignored = OS64_DOM_INSERTION_NONE_IGNORED;
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;d.write('<p id=gone>');"
+                     "assert(!d.getElementById('gone')&&d.readyState==='complete','ignored, unchanged');",
+                     "frame write: an ignored write with no prepare");
+        check(strcmp(s_fw.log, "") == 0, "frame write: the insertion-only host was asked no verb");
+        if (strcmp(s_fw.log, "")) fprintf(stderr, "frame write: verbs %s\n", s_fw.log);
+        fw_close_fixture(&w);
+    }
+
     /* A window whose host has no table keeps the old rules: its own
      * open() and write() after the parse throw and its close() does
      * nothing, and another window's methods applied to its document are
      * refused. */
-    if (fw_open(&w, false)) {
+    if (fw_open(&w, NULL)) {
         realm_script(w.f.parent, STORAGE_ASSERT
                      "var d=kid.document;throws('InvalidStateError',function(){d.open()});"
                      "throws('InvalidStateError',function(){d.write('x')});d.close();"

@@ -285,6 +285,174 @@ static void frames_written_cases(void) {
                "frames written: open() and close() inside the iframe's load fire it no second load");
     frames_load_drop();
 
+    /* The mute flag is the reopened document's (HTML's mute iframe load
+     * flag), not the dispatch's: a listener that reopens the document with
+     * something holding its load (a style, a sheet still coming, a written
+     * iframe) is heard once, and the load the document owes later reaches
+     * nobody, so the turn goes quiet instead of looping. From the frame's
+     * turn (the iframe's src set) and from inside close() (libdom's own
+     * end, told to the commit). */
+    static const char *const held[]={"<style>p{color:#8a1c1c}</style><p>x</p>",
+                                     "<link rel=stylesheet href=held.css><p>x</p>",
+                                     "<iframe></iframe><p>x</p>"};
+    for (int from=0;from<2;from++)
+        for (size_t h=0;h<sizeof(held)/sizeof(held[0]);h++) {
+            char code[1024], name[160];
+            (void)written_page("");
+            snprintf(code,sizeof(code),
+                     "window.loads=0;f.onload=function(){if(++loads<5){var e=f.contentDocument;"
+                     "e.open();e.write('%s');e.close();}};%s",held[h],
+                     from==0 ? "f.src='about:blank';r='set'"
+                             : "d.open();d.write('<p>first</p>');d.close();r='closed'");
+            snprintf(name,sizeof(name),"frames written: the held reopen %zu %s is set",h,from==0 ? "turn" : "close");
+            written_is(written_run(code),from==0 ? "set" : "closed",name);
+            frames_scripts_settle();
+            if (h==1) {
+                (void)sheet_land("held.css","p{color:#8a1c1c}");
+                frames_scripts_settle();
+            }
+            Page *m=frames_of(&g.page,"a");
+            snprintf(name,sizeof(name),"frames written: a reopen while the iframe hears its load (%zu, %s) is heard once",
+                     h,from==0 ? "from the turn" : "inside close()");
+            written_is(written_run("r=String(loads)"),"1",name);
+            snprintf(name,sizeof(name),"frames written: and its document's own load reaches nobody (%zu, %s)",h,
+                     from==0 ? "turn" : "close");
+            check(m!=NULL && m->frame_load_muted && !frames_load_owed(&g.page) && m->loaded,name);
+            frames_load_drop();
+        }
+
+    /* The load owed for the document a frame is born with (Chrome 159
+     * fires it at the insertion, inside appendChild): an open() while it
+     * is still owed drops it, so a listener set after the insertion hears
+     * the written document's load alone, as in Chrome. A listener set
+     * before it hears one load fewer than Chrome's two (DEBTS.md, the
+     * birth's load at insertion). */
+    for (int first=0;first<2;first++) {
+        char code[1024], name[160];
+        (void)written_page("");
+        snprintf(code,sizeof(code),
+                 "var g=document.createElement('iframe');g.id='b';window.bl=0;%s"
+                 "document.body.appendChild(g);%s"
+                 "var e=g.contentDocument;e.open();e.write('<p id=w>w</p>');e.close();r=String(bl);",
+                 first ? "g.onload=function(){bl++};" : "",first ? "" : "g.onload=function(){bl++};");
+        snprintf(name,sizeof(name),"frames written: the born frame's document written, listener %s, load inside close()",
+                 first ? "first" : "after");
+        written_is(written_run(code),"1",name);
+        frames_scripts_settle();
+        Page *b=frames_of(&g.page,"b");
+        snprintf(name,sizeof(name),"frames written: the birth's load is dropped by open() (listener %s)",
+                 first ? "first" : "after");
+        written_is(written_run("r=String(bl)+'|'+document.getElementById('b').contentDocument.getElementById('w')"
+                               ".textContent"),"1|w",name);
+        check(b!=NULL && !b->frame_birth_load && b->frame_element_loads==0 && !frames_load_owed(&g.page),
+              "frames written: nothing of the birth's load is left owed");
+        frames_load_drop();
+    }
+
+    /* A written document never closed is laid out as it grows, between
+     * the calls that write it: its parse may never end (open() and write()
+     * with no close(), as other browsers show). */
+    (void)written_page("");
+    written_is(written_run("d.open();d.write('<p id=x>never closed</p>');r=d.readyState"),"loading",
+               "frames written: a document written and not closed");
+    frames_scripts_settle();
+    frames_resources();
+    relayout(true);
+    (void)frames_lay_all();
+    Page *open_a=frames_of(&g.page,"a");
+    check(open_a!=NULL && open_a->load!=NULL && open_a->load->state==FRAME_LOAD_WRITTEN && open_a->tree!=NULL &&
+              frames_box_in(open_a,"x")!=NULL,
+          "frames written: what was written is laid out while the parse is open");
+    written_is(written_run("d.write('<p id=y>and more</p>');r=String(!!d.getElementById('y'))"),"true",
+               "frames written: a second write to it");
+    frames_scripts_settle();
+    frames_resources();
+    relayout(true);
+    (void)frames_lay_all();
+    open_a=frames_of(&g.page,"a");
+    check(open_a!=NULL && open_a->load!=NULL && frames_box_in(open_a,"y")!=NULL &&
+              open_a->frame_laid_at==os64_html_version(open_a->way.doc),
+          "frames written: and laid out again as it grows");
+    frames_load_drop();
+
+    /* A written parse libhtml refuses inside the call (past the depth
+     * limit; an open element appended into another document) ends the load
+     * there with nothing born and nothing departed inside the call: the
+     * iframe it wrote is born at the frames' turn, which runs the events
+     * the refusal owes. */
+    for (int how=0;how<2;how++) {
+        (void)written_page("");
+        written_is(written_run(how==0 ? "d.open();d.write('<iframe></iframe>'+'<div>'.repeat(600));r=d.readyState"
+                                      : "d.open();d.write('<iframe></iframe><div id=x>');"
+                                        "document.body.appendChild(d.getElementById('x'));d.write('y');"
+                                        "r=d.readyState"),
+                   "loading",how==0 ? "frames written: a written parse past the depth limit"
+                                    : "frames written: a written parse whose open element left its document");
+        Page *ra=frames_of(&g.page,"a");
+        check(ra!=NULL && ra->load==NULL && frames_children(ra)==0,
+              "frames written: the refusal ends the load inside the call, and births nothing there");
+        check(frames_record_count("what was written is bigger or deeper")>=1,
+              "frames written: the record says the written parse was refused");
+        frames_scripts_settle();
+        ra=frames_of(&g.page,"a");
+        written_is(written_run("r=d.readyState+'|'+d.querySelectorAll('iframe').length"),"complete|1",
+                   "frames written: the frame's turn births its iframe and fires what the refusal owes");
+        check(ra!=NULL && frames_children(ra)==1 && ra->loaded,"frames written: the refused document's iframe is born");
+        frames_load_drop();
+    }
+
+    /* The ignore-destructive-writes counter is lowered before a script's
+     * own load fires (HTML: after it has run): a write from the load
+     * listener of an async script from a file opens the document. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>framed</p><script async src=a.js "
+                "onload=\"document.write('<p id=fresh>new</p>');document.close()\"></script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    frames_scripts_settle();
+    check(script_land("a.js","parent.aran=true;"),"frames written: the frame's async script lands");
+    frames_scripts_settle();
+    written_is(written_run("r=[window.aran,!!d.getElementById('fresh'),!!d.getElementById('x')].join('|')"),
+               "true|true|false","frames written: a write from a script's own load listener opens the document");
+    frames_load_drop();
+
+    /* A reopened document's cookies and encryption are its own: an
+     * about:blank frame inside it inherits the encryption it inherited
+     * (page_encrypted), and a document reopened by another's script asks
+     * for cookies as its new address, not as the creator it inherited
+     * from. */
+    (void)written_page("");
+    g.page.encrypted=true;
+    (void)written_run("d.open();d.write('<iframe id=n></iframe>');d.close();r='wrote'");
+    frames_scripts_settle();
+    fake_cookie_encrypted=-1;
+    written_is(written_run("r=typeof d.getElementById('n').contentDocument.cookie"),"string",
+               "frames written: a blank frame inside the reopened document reads its cookies");
+    check(fake_cookie_encrypted==1,"frames written: and is encrypted as the reopened document it inherits from");
+    fake_cookie_encrypted=-1;
+    written_is(written_run("r=typeof d.cookie"),"string","frames written: the reopened document reads its cookies");
+    check(fake_cookie_encrypted==1,"frames written: as encrypted as it was before the reopen");
+    g.page.encrypted=false;
+    frames_load_drop();
+
+    fake_answer(NULL,"https://fixture.test/dir/f.html",200,html_type,"<iframe id=b></iframe>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=dir/f.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    frames_scripts_settle();
+    fake_cookie_url[0]='\0';
+    (void)written_run("var e=d.getElementById('b').contentDocument;var was=e.cookie;r='read'");
+    written_is(fake_cookie_url,"https://fixture.test/dir/f.html",
+               "frames written: a blank frame asks for cookies as the document it inherits from");
+    fake_cookie_url[0]='\0';
+    written_is(written_run("var e=d.getElementById('b').contentDocument;e.open();e.write('<p>w</p>');e.close();"
+                           "var now=e.cookie;r=e.URL"),
+               "https://fixture.test/page","frames written: the root's script reopens it at the root's address");
+    written_is(fake_cookie_url,"https://fixture.test/page",
+               "frames written: and it asks for cookies as its new address");
+    frames_load_drop();
+
     /* A page dropped while a written parse waits at a blocking script
      * whose source never came: the WRITTEN load ends with its frame, and
      * what it held goes with the page. */

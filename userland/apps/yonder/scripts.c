@@ -235,7 +235,8 @@ struct yonder_scripts {
     // address of the document it inherits from, its holder's or the root's,
     // a copy, which
     // its document.cookie is of (requester_address); NULL for any other
-    // host, whose cookies are its own address's.
+    // host and for a member whose document was reopened (reopen_commit),
+    // whose cookies are its own address's.
     char *requester;
     // The document's module map when the Modern Web surface is on, its
     // realm's loader (modules.h): a root's made with its runtime, a
@@ -1042,17 +1043,21 @@ static int64_t reopen_prepare(void *opaque)
     return status;
 }
 
-static void reopen_commit(void *opaque, const char *url)
+static void reopen_commit(void *opaque, const char *url, bool muted)
 {
     yonder_scripts_t *s = opaque;
     if (s->dead || s->options.reopen == NULL || s->options.reopen->commit == NULL)
         return;
     s->readiness = OS64_DOM_LOADING;
     s->url_cut = os64_strcopy(s->url, sizeof(s->url), url) >= sizeof(s->url);
-    // The new document's fallback base is its address, as the binding's is.
+    // The new document's fallback base is its address, as the binding's
+    // is, and its cookies are its address's: what it inherited from its
+    // creator went with the document it was born as.
     os64_free(s->base);
     s->base = NULL;
-    s->options.reopen->commit(s->options.opaque, url);
+    os64_free(s->requester);
+    s->requester = NULL;
+    s->options.reopen->commit(s->options.opaque, url, muted);
 }
 
 // The written parse's verbs: the options' answer, and the script it says
@@ -1096,6 +1101,11 @@ static int64_t reopen_close(void *opaque, os64_dom_written_t *out)
 
 static const os64_dom_reopen_t kReopen = {insertion, reopen_prepare, reopen_commit, reopen_append, reopen_resume,
                                           reopen_close};
+// A root's document is never reopened (DEBTS.md): its table answers the
+// insertion point and the counter alone, so libdom refuses its open() and
+// its late write() before readying anything, and ignores a write the
+// counter covers.
+static const os64_dom_reopen_t kReopenRoot = {insertion, NULL, NULL, NULL, NULL, NULL};
 
 // A name the page's window did not have: the census's, with the answer
 // the page gets left as it is (YONDER_DIAGNOSTICS.md).
@@ -1579,7 +1589,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->script_ran = script_ran;
     options->activate = activate;
     options->write = write;
-    options->reopen = s->options.reopen != NULL ? &kReopen : NULL;
+    options->reopen = s->options.reopen == NULL ? NULL : s->frame != NULL ? &kReopen : &kReopenRoot;
     options->now_us = now_us;
     options->timing = timing;
     if (s->options.screen.width > 0 && s->options.screen.height > 0)
@@ -3566,6 +3576,17 @@ static bool script_event(yonder_scripts_t *s, const Item *it, bool failed, os64_
     return os64_dom_listener_calls(s->dom) != calls;
 }
 
+// The ignore-destructive-writes counter lowered for a script that raised
+// it (`holds`), once: HTML lowers it when the script has run, before its
+// `load` fires, so a write from that listener opens the document. False,
+// for the caller to keep as `holds`.
+static bool destructive_end(yonder_scripts_t *s, bool holds)
+{
+    if (holds)
+        s->destructive--;
+    return false;
+}
+
 // One script, as one task, its element's own event in it (script_event).
 // A script a mutation took out of the document before its turn is skipped,
 // and fires nothing; HTML runs a removed external script all the same
@@ -3603,8 +3624,9 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
             judged(s, out);
     }
     // HTML's ignore-destructive-writes counter for a script from an
-    // external file or a module, and the item kept through open() while it
-    // runs (reopen_release).
+    // external file or a module, raised while it runs and lowered before
+    // its `load` event fires (destructive_end), and the item kept through
+    // open() while it runs and its events fire (reopen_release).
     bool holds = runs && (it->external || it->module);
     int32_t running = s->running;
     s->running = (int32_t)index;
@@ -3612,6 +3634,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         s->destructive++;
     if (runs && it->module && ensure_runtime(s, out)) {
         run_module(s, it->entry, name, out);
+        holds = destructive_end(s, holds);
         script_event(s, &s->items[index], false, out);
         judged(s, out);
     } else if (runs && it->importmap) {
@@ -3687,6 +3710,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         // and an error a nested dispatch reported (libdom's report.c).
         os64_dom_script_ended(s->dom, name, out);
         os64_dom_set_current_script(s->dom, NULL);
+        holds = destructive_end(s, holds);
         script_event(s, &s->items[index], false, out);
         judged(s, out);
     } else if (runs) {
@@ -3694,8 +3718,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         retire(s);
     }
     s->running = running;
-    if (holds)
-        s->destructive--;
+    (void)destructive_end(s, holds);
     if (!s->dead)
         release_item(s, &s->items[index]);
     return true;

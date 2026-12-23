@@ -282,8 +282,11 @@ static int written_readiness(os64_dom_t *window, os64_dom_readiness_t to)
  * or ends its binding, ends the sequence: what is left belongs to a
  * document that is gone. The element is held across the window's load,
  * whose listeners may remove it, and hears its load only while still in
- * its window's tree, and not again while it is hearing one: an open() and
- * close() inside that listener is HTML's muted iframe load. */
+ * its window's tree. While it hears that load `written_muted` is up, HTML's
+ * iframe load in progress: an open() inside its listener tells the host
+ * (open_steps, the commit's `muted`), whose end then names no element, so
+ * the reopened document's load never reaches it, inside a call or after
+ * (HTML's mute iframe load flag, which is the host's to keep). */
 static int written_end(os64_dom_t *window, const os64_dom_written_t *w)
 {
     uint32_t reopened = window->reopened;
@@ -295,13 +298,14 @@ static int written_end(os64_dom_t *window, const os64_dom_written_t *w)
     if (window->reopened != reopened || !d_delivery_active(window)) return 0;
     if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;
     if (!(w->end & OS64_DOM_WRITTEN_LOAD) || window->reopened != reopened || !d_delivery_active(window)) return 0;
-    os64_dom_t *parent = w->element != NULL && !window->written_muted ? d_owner(window, w->element) : NULL;
+    os64_dom_t *parent = w->element != NULL ? d_owner(window, w->element) : NULL;
     if (parent != NULL) os64_html_hold(parent->document, w->element);
     int result = written_fire(window, NULL, "load", false);
     if (result == 0 && parent != NULL && d_in_window_tree(parent, w->element)) {
+        bool muted = window->written_muted;
         window->written_muted = true;
         result = written_fire(window, w->element, "load", false);
-        window->written_muted = false;
+        window->written_muted = muted;
     }
     if (parent != NULL) os64_html_release(parent->document, w->element);
     return result;
@@ -346,10 +350,16 @@ static os64_dom_t *entry_binding(os64_dom_t *caller)
  * of `window`'s document by a method of `caller`'s, the entry document
  * giving the address: 1 when the document was left as it is (a script of
  * its parser is running), 0 when it was reopened, -1 with an exception
- * thrown. A refusal before the erase (the origin, no memory, the host's
- * prepare) leaves the document, its listeners and its load as they were;
- * one while emptying it (no memory) is thrown after the parse is promoted
- * anyway, beside what could not be removed. */
+ * thrown. A table with no prepare reopens nothing: InvalidStateError at
+ * once, before anything is readied. A refusal before the erase (the
+ * origin, no memory, the host's prepare) leaves the document, its
+ * listeners and its load as they were. One while emptying it (no memory)
+ * is thrown after the commit, which the host is still given: the document
+ * is as far as the emptying got, its listeners erased and its address
+ * changed; with an element left the host's promote is refused, so no
+ * written parse is in hand and a later write() opens again, and with only
+ * children that are no element left the parse is promoted and builds
+ * after them (html.h, A REOPEN). */
 static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
 {
     os64_dom_t *entry = entry_binding(caller);
@@ -361,6 +371,11 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
     }
     if (entry == NULL) entry = window;
     if (reopen_insertion(window) == OS64_DOM_INSERTION_POINT) return 1;
+    const os64_dom_reopen_t *reopen = window->options.reopen;
+    if (reopen->prepare == NULL || reopen->commit == NULL) {
+        d_error(ctx, "InvalidStateError", WRITE_ENDED);
+        return -1;
+    }
     const os64_html_node_t *document = window->document->document;
     /* The entry document's address, its fragment dropped unless it is this
      * document's own. */
@@ -374,9 +389,8 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
         d_free(window, address);
         return -1;
     }
-    const os64_dom_reopen_t *reopen = window->options.reopen;
     int64_t status = OS64_HTML_BAD_ARGUMENT;
-    if (reopen->prepare != NULL && reopen->commit != NULL && d_provider_enter(window)) {
+    if (d_provider_enter(window)) {
         status = reopen->prepare(window->options.host_opaque);
         d_provider_leave(window);
     }
@@ -404,7 +418,7 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
     window->base_url = NULL;
     window->readiness = OS64_DOM_LOADING;
     if (d_provider_enter(window)) {
-        reopen->commit(window->options.host_opaque, page_url(window));
+        reopen->commit(window->options.host_opaque, page_url(window), window->written_muted);
         d_provider_leave(window);
     }
     if (d_reactions_pop(caller, ctx) < 0) failed = true;

@@ -1231,7 +1231,8 @@ struct os64_dom {
      * on the window's document (window.c, THE WINDOW'S DOCUMENT REOPENED),
      * so a step that dispatched can tell that a listener reopened it;
      * `written_muted` is set while the frame element hears the load such
-     * an end fires (written_end). */
+     * an end fires (written_end), HTML's iframe load in progress, which
+     * an open() meanwhile tells the host's commit (open_steps). */
     os64_dom_readiness_t readiness;
     uint32_t reopened;
     bool written_muted;
