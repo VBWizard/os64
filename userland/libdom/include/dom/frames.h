@@ -261,7 +261,8 @@ bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const
  *     read from the new document;
  *   - an arrival whose timing has an origin that is not the window's
  *     (CLOCKS.md § 5: a navigation begun after the window was made) gives
- *     the window that origin: window.performance is a new Performance,
+ *     the window that origin: window.performance, in a window that has
+ *     one, is a new Performance,
  *     with new `timing` and `navigation` objects and no marks or measures,
  *     every time a script reads from then on is on the new origin
  *     (document.timeline's among them, which starts again there), and an
@@ -329,7 +330,8 @@ os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wan
  * that asked for it. While the cluster has a hook, libdom keeps, on the
  * record of an iframe's wrapper in `holder`, the instant (the host's now_us
  * clock) a script last connected that iframe to `holder`'s document or set
- * or removed the `src` or `srcdoc` of it connected; this answers that
+ * or removed the `srcdoc` of it connected, or its `src` while it had no
+ * `srcdoc`; this answers that
  * instant and forgets it, and answers 0 when it heard none since it was last asked: an
  * iframe with no wrapper at the act (the parser's, markup's) or whose
  * wrapper has been collected since, an act made with no hook, a holder

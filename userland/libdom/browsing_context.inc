@@ -430,9 +430,9 @@ static void frame_watch(os64_dom_t *dom, const os64_html_change_t *change)
  * document stamps, on the record of the wrapper standing for each iframe it
  * connected (shadow-including, addressed or not: a src set later is a new
  * act) or whose src or srcdoc it set or removed while connected, the host's
- * now, one clock read a change. A src set under a srcdoc navigates nothing
- * and is stamped all the same: the act that does navigate, the srcdoc's
- * removal, stamps over it. Only while the cluster has a hook, since no
+ * now, one clock read a change. A src set or removed under a srcdoc
+ * navigates nothing and stamps nothing, so a srcdoc navigation the host has
+ * not followed keeps its own act. Only while the cluster has a hook, since no
  * frame is made otherwise, and only for an iframe a wrapper stands for, whose record
  * keeps the instant: one with no wrapper at the act (the parser's,
  * markup's), or whose wrapper was collected before the host asked, begins
@@ -453,9 +453,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
     if (!dom->cluster || !dom->cluster->frame_wanted) return;
     uint64_t now = 0;
     if (change->kind == OS64_HTML_CHANGE_ATTR) {
-        if (!change->attr_ns && change->attr_local &&
-            (!os64_strcmp(change->attr_local, "src") || !os64_strcmp(change->attr_local, "srcdoc")) &&
-            frame_iframe(change->target) && frame_connected(dom, change->target))
+        if (!change->attr_ns && change->attr_local && frame_iframe(change->target) &&
+            (!os64_strcmp(change->attr_local, "srcdoc") ||
+             (!os64_strcmp(change->attr_local, "src") && !os64_html_attr_ns(change->target, NULL, "srcdoc"))) &&
+            frame_connected(dom, change->target))
             frame_act_stamp(dom, change->target, &now);
         return;
     }

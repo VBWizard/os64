@@ -35,11 +35,12 @@ struct os64_dom_keep {
     char *url, *referrer, *base_url;
     int64_t last_modified;
     DValue *selection, *holder, *entry;
-    /* An arrival on a time origin not the window's: its origin and the
-     * Performance objects made for it (d_performance_fresh), the record's
-     * until the commit makes them the window's. The set the window had
-     * then stays held by the registry (d_performance_reorigin says why),
-     * so the record forgets it. */
+    /* An arrival on a time origin not the window's: its origin, which an
+     * event's time is read against in a window with no Performance too,
+     * and, in a window with one, the Performance objects made for it
+     * (d_performance_fresh), the record's until the commit makes them the
+     * window's. The set the window had then stays held by the registry
+     * (d_performance_reorigin says why), so the record forgets it. */
     bool reorigin;
     uint64_t origin_us;
     int64_t origin_epoch_us;
@@ -164,8 +165,7 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     /* The origin is compared on the host's monotonic clock; the wall-clock
      * reading beside it may differ by the time between two reads of one
      * origin. */
-    keep->reorigin = binding->navigation_entry && arrival->timing &&
-        arrival->timing->origin_us != binding->time_origin_us;
+    keep->reorigin = arrival->timing && arrival->timing->origin_us != binding->time_origin_us;
     if (keep->reorigin) {
         keep->origin_us = arrival->timing->origin_us;
         keep->origin_epoch_us = arrival->timing->origin_epoch_us;
@@ -177,7 +177,8 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
         (!binding->selection || (keep->selection = d_selection_fresh(binding, ctx))) &&
         d_ranges_holder_fresh(binding, ctx, &keep->holder) == 0 &&
         (!binding->navigation_entry || (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url))) &&
-        (!keep->reorigin || d_performance_fresh(binding, ctx, keep->performance) == 0) &&
+        (!keep->reorigin || !binding->performance ||
+         d_performance_fresh(binding, ctx, keep->performance) == 0) &&
         d_census_room(binding, &keep->census, &keep->census_name, &keep->census_count) == 0 &&
         (!requests || (keep->failures = d_alloc(binding, requests * sizeof(*keep->failures))));
     for (size_t i = 0; made && i < requests; i++) {
