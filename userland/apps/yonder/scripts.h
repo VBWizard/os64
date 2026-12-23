@@ -453,7 +453,10 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
                                                os64_page_state_t *state, const char *url, const way_origin_t *origin,
                                                const yonder_frame_document_t *document);
-// THE KEEP (frames.h): the admitted frame's next document, of `origin`, in
+// THE KEEP (frames.h): the admitted frame's next document, of `origin`
+// (NULL in yonder_frame_keeps and in the arrival's record: a document
+// that inherits, a srcdoc one, of the origin the born about:blank was
+// bound with, its holder's), in
 // the window its born about:blank was shown in, which `document->initial`
 // at its admission allowed. yonder_frame_keeps says whether the frame
 // would (live, its member serving, and os64_dom_context_keeps). The

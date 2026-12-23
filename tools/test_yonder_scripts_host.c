@@ -19487,6 +19487,59 @@ static void frames_load_event_cases(void) {
           "frame load: nested, the inner window, its iframe, the outer window, its iframe, then the page");
     load_drop();
 
+    /* SRCDOC (F.12.1): a srcdoc frame, in the markup and made by the
+     * page's script, holds the page's load like a fetched one: its
+     * document parsed, its script run and its window loaded first. */
+    load_open(FLOAD_LOG "<iframe id=s srcdoc=\"<p id=x>s</p>" FRAME_NOTES("S") "\"></iframe>"
+              "<script>hear('s');var d=document.createElement('iframe');d.id='d';"
+              "d.srcdoc=\"<p>d</p><script>addEventListener('load',function(){parent.note('D')})<\\/script>\";"
+              "document.body.appendChild(d);hear('d')</script>");
+    fload_settle();
+    check(os64_streq(load_log(),"S,D,s,d,page") && load_count_true(load_root()),
+          "frame load: srcdoc frames, in the markup and made by script, each load before the page's load");
+    load_drop();
+
+    /* A srcdoc load's step does not spend the loads' turn: eight srcdoc
+     * frames, four slots, so two turns load them all, where a turn a
+     * frame held the page's load eight. */
+    frames_load_page("<p id=out>-</p>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>",
+                     "http://fixture.test/page",true);
+    frames_turn();
+    int32_t queued=s_frame_queued, turns=0;
+    while (s_frame_loads>0 && turns<50) {
+        (void)frames_load_turn();
+        turns++;
+    }
+    int32_t shown=0;
+    for (Page *k=g.page.first_child;k!=NULL;k=k->next_sibling)
+        shown+=os64_streq(k->way.url,"about:srcdoc") && k->load==NULL;
+    check(queued==8 && turns==2 && shown==8 && nframe_jobs==0,
+          "frame load: eight srcdoc frames load in two of the loads' turns, four slots each, no trip");
+    if (turns!=2) printf("  %d turns, %d shown\n",(int)turns,(int)shown);
+    frames_load_drop();
+
+    /* The about:blank a frame is born with reads "complete" whatever load
+     * is queued behind it, a fetched one or a srcdoc one, as other
+     * browsers' initial about:blank does (chrome_f32_c2.txt), and so does
+     * the srcdoc document once loaded. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    load_open("<p id=out>-</p><script>var r=[];"
+              "function made(s){var f=document.createElement('iframe');s(f);document.body.appendChild(f);return f}"
+              "var p=made(function(f){f.src='f.html'}),s=made(function(f){f.srcdoc='<p>x</p>'});"
+              "function rs(f){try{return f.contentDocument.readyState+' '+f.contentDocument.URL}catch(e){return e.name}}"
+              "r.push(rs(p),rs(s));"
+              "addEventListener('load',function(){r.push(rs(p),rs(s));"
+              "document.getElementById('out').textContent=r.join('|')})</script>");
+    fload_settle();
+    check(probe_text_is("out","complete about:blank|complete about:blank|complete http://fixture.test/f.html|"
+                              "complete about:srcdoc"),
+          "frame load: the born about:blank reads complete with a fetched or a srcdoc load queued behind it");
+    load_drop();
+
     /* ABOUT:BLANK (Q1): an iframe with no src, or about:blank, hears one
      * load, a task of the page's; one with a src none for its starting
      * blank (the order case: "a" once). */
@@ -23144,7 +23197,8 @@ int main(void)
          * =fonts-cost what page_fonts and a text measure cost, =left a
          * frame's request answered after its realm retired, =keep a
          * frame's first document in the window it was born with, =srcdoc a
-         * frame's srcdoc document, =dsd the
+         * frame's srcdoc document, =events a frame's load and its
+         * parent's, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, and =all
@@ -23162,6 +23216,8 @@ int main(void)
             frames_keep_cases();
         } else if (os64_streq(only,"srcdoc")) {
             frames_srcdoc_cases();
+        } else if (os64_streq(only,"events")) {
+            frames_load_event_cases();
         } else if (os64_streq(only,"dsd")) {
             declarative_shadow_page_cases();
             dsd_document_cases();

@@ -47,6 +47,7 @@ ALLF = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=all bash tools/test_yonder_scripts_h
 LOAD = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=load bash tools/test_yonder_scripts_host.sh'
 KEPT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=keep bash tools/test_yonder_scripts_host.sh'
 SRCDOC = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=srcdoc bash tools/test_yonder_scripts_host.sh'
+EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -307,7 +308,7 @@ mutants = [
      '    options->url = s->frame != NULL ? s->root->url : s->url;', CASES),
     # C3a: A FRAME'S LOAD. Its parse's end owes its load step, which waits
     # for its DOMContentLoaded, its sheets and its own frames.
-    ('frame-parse-end-owes-load', YONDER,
+    ('frame-parse-end-owes-window-load', YONDER,
      '        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    }\n    frame_owe(c, FRAME_OWES_LOAD);',
      '        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    }', CASES),
     # THE COUNT IS TRUE BEFORE IT IS JUDGED: the iframes a frame's
@@ -674,9 +675,6 @@ mutants = [
      '    if (l == NULL || (verdict == WAY_FRAME_SRCDOC && bytes == NULL)) {', SRCDOC),
     ('srcdoc-load-takes-a-trip', YONDER,
      '    if (l->srcdoc || l->local) {', '    if (l->local) {', SRCDOC),
-    ('srcdoc-origin-from-address', YONDER,
-     '    if (l->srcdoc)\n        page_origin(c->parent, &origin);',
-     '    if (false)\n        page_origin(c->parent, &origin);', SRCDOC),
     ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
     ('srcdoc-commit-not-inheriting', YONDER,
      "l->head.url, l->srcdoc ? NULL : &origin, &l->head)", "l->head.url, &origin, &l->head)", SRCDOC),
@@ -689,14 +687,25 @@ mutants = [
      '        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {',
      '        if (false && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {', SRCDOC),
     ('srcdoc-kept-own-origin', YONDER,
-     'frame_commit_kept(c, keep, parser, l->head.url, l->srcdoc ? NULL : origin, &l->head)',
-     'frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)', SRCDOC),
+     'os64_html_parser_t *parser = frame_keep(c, &opt, l->srcdoc ? NULL : &origin, &why);',
+     'os64_html_parser_t *parser = frame_keep(c, &opt, &origin, &why);', SRCDOC),
+    ('srcdoc-keep-arrival-origin-unbound', SCRIPTS,
+     '    own.origin = keep_origin(f, arrival->origin);\n',
+     '    own.origin = arrival->origin;\n', SRCDOC),
     ('srcdoc-kept-base-not-inherited', YONDER,
      '    bool based = l->srcdoc && parent_doc != NULL',
      '    bool based = false && parent_doc != NULL', SRCDOC),
     ('srcdoc-kept-renew-drops-requester', SCRIPTS,
      '    if (!inherits) {\n        os64_free(m->requester);',
      '    if (true) {\n        os64_free(m->requester);', SRCDOC),
+    # A srcdoc load's step spends no turn of the frames' loads, and the
+    # born about:blank reads "complete" whatever load is queued behind it.
+    ('srcdoc-step-spends-the-turn', YONDER,
+     '        spent = !in_memory;\n',
+     '        spent = in_memory || true;\n', EVENTS),
+    ('born-blank-reads-interactive', YONDER,
+     '    document->loaded = c->load_begun || !c->frame_navigated;\n',
+     '    document->loaded = c->load_begun;\n', EVENTS),
 ]
 
 caught, missed, unbuilt = [], [], []

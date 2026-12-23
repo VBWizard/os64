@@ -2494,18 +2494,30 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
 }
 
+// The origin an arrival in frame `f`'s kept window is of: `origin`, or
+// with none, for a document that inherits (a srcdoc document), the one its
+// born about:blank was bound with, which is its holder's as frame_origin
+// gives it, a cluster's token when that is opaque (a file: page's), so the
+// two compare equal however opaque origins are tokened.
+static const way_origin_t *keep_origin(const yonder_frame_t *f, const way_origin_t *origin)
+{
+    return origin != NULL ? origin : &f->origin;
+}
+
 bool yonder_frame_keeps(const yonder_frame_t *f, const way_origin_t *origin)
 {
     return f != NULL && f->state == FRAME_LIVE && f->root != NULL && !f->root->dead && f->own != NULL &&
-           !f->own->dead && origin != NULL && os64_dom_context_keeps(f->context, f->generation, origin);
+           !f->own->dead && os64_dom_context_keeps(f->context, f->generation, keep_origin(f, origin));
 }
 
 os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *f, const os64_dom_keep_arrival_t *arrival)
 {
-    if (!yonder_frame_keeps(f, arrival != NULL ? arrival->origin : NULL))
+    if (arrival == NULL || !yonder_frame_keeps(f, arrival->origin))
         return NULL;
+    os64_dom_keep_arrival_t own = *arrival;
+    own.origin = keep_origin(f, arrival->origin);
     os64_js_outcome_t out;
-    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(f->context, f->generation, f->binding, arrival, &out);
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(f->context, f->generation, f->binding, &own, &out);
     if (keep == NULL && out.status == OS64_JS_FAILED_RUNTIME)
         f->root->frames_failed = true;
     return keep;

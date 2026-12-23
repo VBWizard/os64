@@ -1256,10 +1256,11 @@ typedef struct Page {
     uint64_t frames_placed, frames_navigate, frames_removed, turn_last;
     // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
     // for none (FrameLoad); the origin of the document it shows, its
-    // parent's when `frame_inherits` (an about:blank document, and the
-    // empty one of a frame past the bounds, whose relative references
-    // resolve against the parent's base: page_base_address), its final address's for a
-    // load, opaque for the empty document of a refused or failed one;
+    // parent's when `frame_inherits` (an about:blank document, a srcdoc
+    // one, and the empty one of a frame past the bounds, whose relative
+    // references resolve against the parent's base: page_base_address),
+    // its final address's for any other load, opaque for the empty
+    // document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
     // nothing of a frame that never has); `frame_keepable`, whether the
     // window of its born about:blank may be kept for its first document:
@@ -1286,9 +1287,11 @@ typedef struct Page {
     uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
     // loaded the document a frame shows (page_navigate), as it was at the
-    // ask, which its document.referrer is judged from; NULL when its
-    // parent's `src` loaded it, and for an about:blank document. The
-    // Page's, freed with it and replaced at each commit.
+    // ask, which its document.referrer is judged from while it does not
+    // inherit (frame_document_of; a srcdoc document's referrer is its
+    // parent's origin whoever asked, a reload of one included); NULL when
+    // its parent's attributes loaded it, and for an about:blank document.
+    // The Page's, freed with it and replaced at each commit.
     char *frame_asker;
     // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
     // bits, so a frame owed nothing costs the rotation one compare. A
@@ -5171,10 +5174,13 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // FRAMES_AT_ONCE of them run: a trip each (a worker and a mailbox, rung on
 // BELL_FRAMES), whose libway judges every hop and the final head on the
 // worker, so a refused frame reads no byte of its body, and asks nobody
-// anything. At the head the frame COMMITS (frame_commit): a new parser's
-// document is the frame's from then on, of the final address's origin, a
+// anything (a srcdoc load has no trip: its head is written at its start).
+// At the head the frame COMMITS (frame_commit): a new parser's
+// document is the frame's from then on, of the final address's origin, or
+// for a srcdoc load inheriting its parent's, a
 // frame with a window keeping its window object (yonder_frame_navigate).
-// The body is parsed a slice at a time, one frame's slice a pass
+// The body is parsed a slice at a time, one fetched frame's slice a pass
+// and every running srcdoc load's beside it
 // (frames_load_turn); at its end the load is done and its slot goes to the
 // next QUEUED. The parse stops at a classic script the frame runs
 // (frame_stop), the frame joining its root's cluster at its first
@@ -5353,7 +5359,9 @@ static void frame_referrer(const char *from, const char *to, bool inherits, bool
 // a parser: a load's parser is made with the document it commits, so a
 // load still waiting for its head, or for a text body's first bytes, is
 // parsing nothing, and the document shown is the one before), whether its
-// load has begun (frame_load_task), and in `text` its referrer
+// load has begun (frame_load_task), which the about:blank a frame is born
+// with counts as from its birth, whatever load is queued behind it, as
+// other browsers' initial about:blank reads "complete", and in `text` its referrer
 // (frame_referrer: from its parent, or from the document whose script
 // navigated it, Page.frame_asker, when it does not inherit). And
 // an inheriting document's fallback base, its creator's document base as
@@ -5372,7 +5380,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     document->base = c->frame_inherits && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
-    document->loaded = c->load_begun;
+    document->loaded = c->load_begun || !c->frame_navigated;
     document->last_modified = c->frame_modified;
 }
 
@@ -6168,8 +6176,9 @@ static int64_t frame_parsed(Page *c, int64_t r)
 // window the frame was born with, and if so the commit. Asked only of a
 // frame whose born about:blank may be kept (Page.frame_keepable) and whose
 // body the HTML parser reads (HTML, text, a picture's page: a sound's
-// never reaches frame_open), of a host that would keep for `origin` (the
-// parent's for a srcdoc load, frame_open's) (yonder_frame_keeps), whose
+// never reaches frame_open), of a host that would keep for `origin`
+// (frame_open's; NULL for a srcdoc load, which inherits the origin the
+// born about:blank was bound with) (yonder_frame_keeps), whose
 // arena its admission gave the cluster (Page.frame_doc_cluster), which
 // then frees it with both documents in it. Then libdom prepares the keep
 // for the document the load names (its address, its referrer as
@@ -6212,7 +6221,7 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;
     frame_kept_t kept = parser != NULL
-        ? frame_commit_kept(c, keep, parser, l->head.url, l->srcdoc ? NULL : origin, &l->head)
+        ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)
         : FRAME_KEEP_REFUSED;
     if (kept == FRAME_KEPT)
         return parser;
@@ -6237,14 +6246,11 @@ static const char *frame_open(Page *c, const void *first, size_t n)
 {
     FrameLoad *l = c->load;
     way_origin_t origin;
-    if (l->srcdoc)
-        page_origin(c->parent, &origin);
-    else
-        way_origin_of(l->head.url, 0, &origin);
+    way_origin_of(l->head.url, 0, &origin);
     os64_html_options_t opt = body_options(&l->head, c->scripting, first, n, &l->text_utf8);
     opt.srcdoc = l->srcdoc;
     const char *why;
-    os64_html_parser_t *parser = frame_keep(c, &opt, &origin, &why);
+    os64_html_parser_t *parser = frame_keep(c, &opt, l->srcdoc ? NULL : &origin, &why);
     if (why != NULL)
         return why;
     if (parser == NULL) {
@@ -6527,7 +6533,10 @@ static void frame_load_step(Page *c)
 // THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
 // QUEUED start while a slot is free, then one running frame, the next in
 // turn with something to take (a file's load always has, until it is
-// done), takes its step. With no frame loading it costs one compare; a
+// done), takes its step, and every running srcdoc load passed on the way
+// takes one too: its bytes are in memory, and a small document's one step
+// parses it whole and ends its load, so a page of many srcdoc frames is
+// not held a pass for each before its `load`. With no frame loading it costs one compare; a
 // QUEUED frame costs a pass nothing, a stopped one (its parse waits at a
 // script: frame_resume goes on with it) a compare and its member's alive
 // check, and an idle running one a look at its mailbox (a lock and three
@@ -6550,9 +6559,10 @@ static bool frames_load_turn(void)
         return false;
     }
     frames_admit();
-    bool stepped = false;
-    for (int32_t i = 0; i < FRAMES_AT_ONCE && !stepped; i++) {
-        int32_t at = (s_frame_turn + i) % FRAMES_AT_ONCE;
+    bool stepped = false, spent = false;
+    int32_t first = s_frame_turn;
+    for (int32_t i = 0; i < FRAMES_AT_ONCE && !spent; i++) {
+        int32_t at = (first + i) % FRAMES_AT_ONCE;
         Page *c = s_frame_running[at];
         if (c == NULL || c->frame_going)
             continue;
@@ -6562,16 +6572,18 @@ static bool frames_load_turn(void)
             frame_goes_on(c);
             s_frames_owed = true;
             frames_admit();
-            stepped = true;
+            stepped = spent = true;
             continue;
         }
         if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))
             continue;
+        bool in_memory = c->load->srcdoc;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
         s_frames_owed = true;
         frames_admit();
         stepped = true;
+        spent = !in_memory;
     }
     s_frame_loads_owed = false;
     return stepped;
@@ -26259,9 +26271,11 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
         // navigation, whatever fragment that address has. A srcdoc
         // document whose iframe has a `srcdoc` reloads that attribute as
         // it stands now (frame_navigate_to's decision), where HTML reloads
-        // the bytes the document was made from: they differ only for an
-        // attribute changed with the reload asked in the same task, and
-        // for a document an about:srcdoc address made (DEBTS.md).
+        // the bytes the document was made from: they differ for an
+        // attribute changed or removed with the reload asked in the same
+        // task (a removal's reload, finding no attribute, reloads the
+        // address, an empty about:srcdoc), and for a document an
+        // about:srcdoc address made (DEBTS.md).
         if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {
             frame_navigate_to(p, NULL, &ask);
             return;

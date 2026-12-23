@@ -11,12 +11,14 @@ iframe{width:260px;height:110px;border:2px solid #b9ae98;margin:0 12px 12px 0;ve
 <main>
 <p class="eyebrow">YONDER / FRAMES / SRCDOC</p>
 <h1>Documents from an attribute</h1>
-<p>Three iframes whose documents are their <code>srcdoc</code> attributes.
+<p>Four iframes whose documents are their <code>srcdoc</code> attributes.
 The first also has a <code>src</code>, which must not load: it should show
 a green card saying <b>srcdoc</b>. The second has a quirks doctype and
 still lays out in standards mode, and holds a third, nested srcdoc frame
 saying <b>deep</b>. The last starts with one card and is changed by the
-script to a blue one saying <b>changed</b>. With <code>frames = on</code>
+script to a blue one saying <b>changed</b>. The fourth, beside it, is
+touched by a script before its document arrives, and shows it in the
+window it was born with: it says <b>kept</b>. With <code>frames = on</code>
 and <code>scripts = on</code> in <code>yonder.conf</code> every line should
 read <code>pass</code>; with frames off no frame has a document and the
 lines read <code>FAIL</code>. Each line goes to the console too.</p>
@@ -25,6 +27,8 @@ lines read <code>FAIL</code>. Each line goes to the console too.</p>
 <iframe id="b"
   srcdoc="<!DOCTYPE HTML PUBLIC '-//W3C//DTD HTML 4.01 Transitional//EN'><body style='margin:0;background:#e8dcc0;font:16px sans-serif'><p style='margin:8px'>quirks doctype, no quirks</p><iframe id=deep style='width:200px;height:40px;border:1px solid #7a6f5c' srcdoc=&quot;<body style='margin:0;background:#7a6f5c;color:#fff'><p style='margin:6px'>deep</p>&quot;></iframe>"></iframe>
 <iframe id="c" srcdoc="<body style='margin:0;background:#b9ae98'><p style='margin:16px'>before</p>"></iframe>
+<iframe id="k" srcdoc="<body style='margin:0;background:#5c4a7a;color:#fff;font:22px sans-serif'><p style='margin:16px' id=said></p><script>document.getElementById('said').textContent=window.mark</script>"></iframe>
+<script>document.getElementById('k').contentWindow.mark = 'kept';</script>
 <ol id="out"></ol>
 <script>
 var results = [];
@@ -53,6 +57,8 @@ window.addEventListener('load', function () {
     var deep = db !== null ? db.getElementById('deep') : null;
     line('a srcdoc inside a srcdoc loads', deep !== null && deep.contentDocument !== null &&
          deep.contentDocument.URL === 'about:srcdoc' && deep.contentDocument.body.textContent === 'deep');
+    line('a srcdoc frame touched before its document keeps its window',
+         document.getElementById('k').contentWindow.mark === 'kept');
     var before = c.contentWindow;
     c.addEventListener('load', function () {
         line('a changed srcdoc navigates, to a new window', c.contentWindow.document.body.textContent === 'changed' &&

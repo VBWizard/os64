@@ -185,6 +185,17 @@ static void frames_srcdoc_cases(void) {
               "frames srcdoc: the kept member asks as the parent's origin, its cookies the parent's address's");
         frames_load_drop();
     }
+    /* Kept under a parent of an opaque origin too, a file: page's, whose
+     * born window was bound with the cluster's token for it: the srcdoc
+     * document inherits that window's origin, not a new opaque one. */
+    {
+        frames_load_page("<p id=out>-</p><iframe id=a srcdoc='<p id=x>kept</p>'></iframe>",
+                         "file:///home/page.html",true);
+        (void)frames_js("var w=document.getElementById('a').contentWindow; w.expando='e1'; window.kept=w;");
+        check(keep_is(keep_read(",w.document.getElementById('x').textContent"),"true|e1|about:srcdoc|kept"),
+              "frames srcdoc: under a file: page its document is shown in the window it was born with");
+        frames_load_drop();
+    }
 
     /* ABOUT:SRCDOC BY ADDRESS: by src and by a script's location, an empty
      * srcdoc document, inheriting, no request, no quirks; a fragment kept. */
