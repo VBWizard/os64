@@ -306,4 +306,59 @@ static void frames_blank_cases(void) {
               "frames blank: which its parent cannot reach, as it could not reach the frame");
         frames_load_drop();
     }
+
+    /* REOPENED (the kit's chrome_f34_ask.txt, Chrome 159): the top asks a
+     * leaf for about:blank, then reopens it (open, write, close). The
+     * reopened document's address is the top's, and so are its base (its
+     * own address: the asker's base at the ask goes, the top's <base>
+     * notwithstanding) and its cookies (its own address's, its holder's no
+     * more); its referrer, origin and encryption are what they were. A
+     * child of the top's origin, then one of another: there the asked
+     * blank had no cookies (its holder's address is of another origin) and
+     * the reopened one has the top's address's. Chrome reads only a
+     * SameSite=None cookie there, as a frame below a cross-site one: yonder
+     * has no site for cookies to judge SameSite against. */
+    for (int cross=0; cross<2; cross++) {
+        const char *child=cross ? "https://other.test/c.html" : "https://fixture.test/c.html";
+        const char *leaf_url=cross ? "https://other.test/leaf.html" : "https://fixture.test/leaf.html";
+        const char *name=cross ? "frames blank: reopened, the child of another origin" : "frames blank: reopened";
+        char what[160];
+        fake_answer(NULL,child,200,html_type,"<iframe id=leaf src=leaf.html></iframe>");
+        fake_answer(NULL,leaf_url,200,html_type,"<p id=x>leaf</p>");
+        char page[256];
+        snprintf(page,sizeof(page),"<base href='https://fixture.test/basedir/'><p id=out>-</p><iframe id=c src='%s'>"
+                 "</iframe>",child);
+        frames_load_page(page,"https://fixture.test/dir/page",true);
+        frames_scripts_settle();
+        g.page.encrypted=true;
+        Page *c=frames_of(&g.page,"c");
+        if (c!=NULL)
+            c->encrypted=false;
+        (void)frames_js("frames[0].frames[0].location='about:blank'");
+        frames_scripts_settle();
+        Page *leaf=c!=NULL ? frames_of(c,"leaf") : NULL;
+        snprintf(what,sizeof(what),"%s: first the asked blank, the top's base at the ask",name);
+        check(blank_facts(leaf,"fixture.test","https://fixture.test/basedir/","https://fixture.test/"),what);
+        char jar[64];
+        snprintf(what,sizeof(what),"%s: the asked blank's cookies are its holder's address's",name);
+        check(os64_streq(blank_cookie_read(blank_member(leaf),jar,sizeof(jar)),cross ? "-" : child),what);
+        snprintf(what,sizeof(what),"%s: the top opens, writes and closes it",name);
+        check(frames_js("var d=frames[0].frames[0].document;d.open();d.write('<p id=w>w</p>');d.close();"
+                        "document.getElementById('out').textContent=[d.URL,d.baseURI,d.referrer,"
+                        "frames[0].frames[0].origin,!!d.getElementById('w')].join('|')") &&
+              os64_streq(frames_text_in(&g.page,"out"),
+                         "https://fixture.test/dir/page|https://fixture.test/dir/page|https://fixture.test/|"
+                         "https://fixture.test|true"),what);
+        leaf=c!=NULL ? frames_of(c,"leaf") : NULL;
+        snprintf(what,sizeof(what),"%s: no asked blank now: no asker's base, its base its address",name);
+        char base[OS64_FETCH_URL_MAX];
+        check(leaf!=NULL && !leaf->frame_asked && leaf->frame_base==NULL && !leaf->frame_inherits &&
+              page_base_address(leaf,base,sizeof(base)) && os64_streq(base,"https://fixture.test/dir/page"),what);
+        snprintf(what,sizeof(what),"%s: its cookies are its new address's",name);
+        check(os64_streq(blank_cookie_read(blank_member(leaf),jar,sizeof(jar)),"https://fixture.test/dir/page"),what);
+        snprintf(what,sizeof(what),"%s: encrypted as its asker was, not as the child",name);
+        check(leaf!=NULL && page_encrypted(leaf) && yonder_scripts_encrypted(blank_member(leaf)),what);
+        g.page.encrypted=false;
+        frames_load_drop();
+    }
 }

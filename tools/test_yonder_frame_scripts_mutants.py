@@ -271,8 +271,10 @@ mutants = [
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));', CASES),
     ('frame-commit-drops-loaded-owed', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);',
-     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;', CASES),
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_load_muted = false;',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;\n'
+     '    c->frame_load_muted = false;', CASES),
     # A javascript: address loads nothing: on a frame that has loaded it
     # ends nothing and owes no load; at the birth it is the no-src case.
     ('frame-javascript-ends-nothing', YONDER,
@@ -322,7 +324,8 @@ mutants = [
     # EVERYTHING A FRAME'S LOAD WAITS FOR IS KNOWN BEFORE IT IS JUDGED: the
     # sheets a frame's document names are gathered at the end of its parse.
     ('frame-sheets-gathered-after-judgment', YONDER,
-     '    if (!c->frame_going && !page_root(c)->frames_departed)\n        frame_gather(c);\n', '', CASES),
+     '    frames_follow(c);\n    if (!c->frame_going && !page_root(c)->frames_departed)\n        frame_gather(c);\n',
+     '    frames_follow(c);\n', CASES),
     # A HOLDER WITH A DEADLINE OFFERS IT WHILE IT HOLDS, and not after.
     ('frame-load-sheets-wake-missing', YONDER,
      '        if (frame_load_waits_on_sheets(p))\n'
@@ -368,8 +371,8 @@ mutants = [
     # WHAT IS OWED IS OWED ONCE PER EVENT: two element loads owed before
     # the first is heard are heard twice.
     ('frame-element-loads-one-bit', YONDER,
-     '    if (c->frame_element_loads <= 1) {',
-     '    if (true) {', CASES),
+     '{\n    if (c->frame_element_loads <= 1) {',
+     '{\n    if (true) {', CASES),
     # The iframe's load is the parent's. (Its guard for a frame no longer
     # in the document has no mutant: a pass runs one task and then the
     # frames' turn, which marks such a frame going and frees it, so no
@@ -475,8 +478,8 @@ mutants = [
      '', CASES),
     # An iframe's load the root cannot hear runs no task.
     ('element-load-unheard-takes-a-turn', YONDER,
-     '        if (!yonder_scripts_alive(host) || !yonder_scripts_listens(host, "load"))',
-     '        if (!yonder_scripts_alive(host))', CASES),
+     '        if (yonder_scripts_alive(host) && yonder_scripts_listens(host, "load")) {',
+     '        if (yonder_scripts_alive(host)) {', CASES),
 
     # A FRAME'S NAVIGATIONS (F.7.22's as-built paragraph). The policy: a
     # target of the source's origin, or under a document of it, is allowed.
@@ -609,11 +612,15 @@ mutants = [
      '         c = os64_dom_context_parent(c)) {', NAV),
     # A commit lets an owed hashchange go: the mark, and the events.
     ('nav-commit-drops-hashchange', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
-     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n    page_session_free(c);', NAV),
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_load_muted = false;\n    page_session_free(c);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n'
+     '    c->frame_load_muted = false;\n    page_session_free(c);', NAV),
     ('nav-commit-drops-the-events', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
-     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;', NAV),
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_load_muted = false;\n    page_session_free(c);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n'
+     '    c->frame_load_muted = false;', NAV),
     # For one context one navigation waits, the last asked, whichever door
     # (#867's second review): a root's own ask lets the context's request
     # go; an accepted request lets the root's own ask and a frame's src
