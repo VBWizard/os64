@@ -84,8 +84,29 @@ canvas{display:block;width:100%;height:auto;background:#11192c}
   toggle('scale','Scale 1x','Scale 2x',function(v){zoom=v;});
   toggle('alpha','Alpha 1','Alpha 0.5',function(v){half=v;});
   toggle('shift','Whole pixel','Half pixel',function(v){shift=v;});
-  var visitor=false,arrival=null;
-  toggle('visitor','Do not press','Send it back',function(v){visitor=v; arrival=null;});
+  var visitor=false,arrival=null,pose=null,kiss=null;
+  toggle('visitor','Do not press','Send it back',function(v){
+    visitor=v; arrival=pose=kiss=null;
+  });
+  view.canvas.onclick=function(e) {
+    if(!pose) return;
+    // Hit the last painted pose, including when CSS resizes the canvas.
+    var r=view.canvas.getBoundingClientRect();
+    var x=(e.clientX-r.left)*800/r.width-pose.x, y=(e.clientY-r.top)*600/r.height-pose.y;
+    var head=(x/87)**2+((y+17)/73)**2<=1;
+    var hat=Math.abs(x+11)<73 && y>=-136 && y<=-64;
+    var feet=(x/134)**2+((y-41)/30)**2<=1;
+    var tip=-62+32*Math.sin(pose.age*5+(x<0?-1:1));
+    var arm=Math.abs(x)>=100 && Math.abs(x)<=175 && y>=tip-14 && y<=54;
+    if(head||hat||feet||arm) kiss=pose.age;
+  };
+  function heart(x,y,size,color) {
+    view.save(); view.translate(x,y); view.scale(size,size);
+    view.beginPath(); view.moveTo(0,1);
+    view.bezierCurveTo(-2,-.35,-.7,-1.45,0,-.58);
+    view.bezierCurveTo(.7,-1.45,2,-.35,0,1);
+    view.fillStyle=color; view.fill(); view.restore();
+  }
   function oval(x,y,w,h,color) {
     view.fillStyle=color; view.beginPath(); view.ellipse(x,y,w,h,0,0,Math.PI*2); view.fill();
   }
@@ -93,7 +114,10 @@ canvas{display:block;width:100%;height:auto;background:#11192c}
     if(arrival===null) arrival=t;
     var age=(t-arrival)/1000, rise=Math.min(1,age*1.5), wave=Math.sin(age*5);
     view.save(); view.globalAlpha=1;
-    view.translate(400+95*Math.sin(age*1.1),496+250*(1-rise)*(1-rise)+7*wave);
+    var elapsed=kiss===null?Infinity:age-kiss, happy=elapsed<.9;
+    var bounce=happy?18*Math.sin(elapsed*Math.PI/.9):0;
+    pose={x:400+95*Math.sin(age*1.1),y:496+250*(1-rise)*(1-rise)+7*wave-bounce,age:age};
+    view.translate(pose.x,pose.y);
     oval(0,51,169,13,'rgba(10,23,58,0.45)');
     for(var i=0;i<8;i++) {
       var dir=i<4?-1:1, k=i<4?3-i:i-4;
@@ -104,17 +128,37 @@ canvas{display:block;width:100%;height:auto;background:#11192c}
       oval(x,y,6,5,'#ffc69c');
     }
     oval(0,-17,83,69,'#fa8081');
-    oval(-33,-18,22,23,'#fff5d5'); oval(-30+5*wave,-19,12,15,'#172944');
-    oval(-34+5*wave,-25,4,4,'white'); oval(-55,7,12,5,'#df4964');
+    if(happy) {
+      view.beginPath(); view.moveTo(-49,-14); view.quadraticCurveTo(-34,-35,-19,-14);
+      view.strokeStyle='#172944'; view.lineWidth=6; view.stroke();
+      oval(-52,4,17,9,'#fb4765'); oval(52,8,15,8,'#fb4765');
+    } else {
+      oval(-33,-18,22,23,'#fff5d5'); oval(-30+5*wave,-19,12,15,'#172944');
+      oval(-34+5*wave,-25,4,4,'white'); oval(-55,7,12,5,'#df4964');
+    }
     shape(view,'#172944',[-63,-62,79,-18,78,-9,-64,-54]);
     oval(32,-19,25,24,'#172944');
     shape(view,'#78dded',[18,-22,25,-29,32,-24,39,-29,46,-22,32,-8]);
-    oval(0,17,13,10,'#662a52'); oval(0,21,9,5,'#ffba95');
+    if(happy) {
+      view.beginPath(); view.moveTo(-7,7); view.quadraticCurveTo(11,7,0,16);
+      view.quadraticCurveTo(11,25,-7,25); view.strokeStyle='#932448'; view.lineWidth=5; view.stroke();
+    } else {
+      oval(0,17,13,10,'#662a52'); oval(0,21,9,5,'#ffba95');
+    }
+    view.save();
     view.translate(-11,-74); view.rotate(-.14);
     shape(view,'#13263e',[-73,-36,-36,-30,-17,-60,17,-60,36,-30,73,-36,54,5,-54,5]);
     view.fillStyle='#ffce86'; view.fillRect(-55,-4,110,8);
     oval(0,-31,12,11,'#fff5d5'); oval(-5,-31,3,4,'#13263e'); oval(5,-31,3,4,'#13263e');
     view.fillStyle='#fff5d5'; view.fillRect(-7,-25,14,8);
+    view.restore();
+    for(var j=0;j<5 && elapsed<1.7;j++) {
+      var p=(elapsed-j*.09)/1.25;
+      if(p<=0 || p>=1) continue;
+      view.globalAlpha=Math.min(1,4*(1-p));
+      heart(8+Math.sin(p*Math.PI/2)*(110+j*26),16-p*(258-j*44),
+            (j===0?24:16)*Math.min(1,p*6),j%2?'#ff537d':'#65e6ff');
+    }
     view.restore();
   }
   function frame(t) {
