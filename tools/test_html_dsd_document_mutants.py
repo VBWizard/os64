@@ -102,8 +102,9 @@ mutants = [
      ': h_eq(mode->value, "open")   ? OS64_HTML_SHADOW_OPEN', HTML),
     ('closed-mode', TREE, ': ascii_ci_equal(mode->value, "closed") ? OS64_HTML_SHADOW_CLOSED',
      ': ascii_ci_equal(mode->value, "closed") ? OS64_HTML_SHADOW_OPEN', HTML),
-    ('host-below-the-root', TREE, 'if (!options || p->stack.n < 2 || host->shadow_root',
-     'if (!options || host->shadow_root', HTML),
+    # The stack's bottom is no host, and has no row: it is always an html
+    # element, which the valid-host test refuses next, so no parse can
+    # tell the bottom test gone.
     ('host-without-a-root', TREE, 'p->stack.n < 2 || host->shadow_root || !os64_html_valid_shadow_host(host)',
      'p->stack.n < 2 || !os64_html_valid_shadow_host(host)', HTML),
     ('host-valid', TREE, 'host->shadow_root || !os64_html_valid_shadow_host(host) ||\n',
@@ -118,7 +119,8 @@ mutants = [
     ('root-marked-declarative', TREE, 'd_shadow_link(p->d, host, root, options | OS64_HTML_SHADOW_DECLARATIVE);',
      'd_shadow_link(p->d, host, root, options);', HTML),
     # attachShadow on a declarative root takes the bit away.
-    ('undeclare-clears', DOMC, '        root->shadow &= (uint8_t)~OS64_HTML_SHADOW_DECLARATIVE;\n', '', HTML),
+    ('undeclare-clears', DOMC, '        root->shadow &= (uint8_t)~OS64_HTML_SHADOW_DECLARATIVE;\n',
+     '        (void)root;\n', HTML),
     # A fragment parse's copy keeps each root with its flags and tells the
     # owner its roots arrived.
     ('copy-keeps-root-flags', FRAGMENT, '                copy->shadow = shadow->shadow;\n',
@@ -134,8 +136,8 @@ mutants = [
     ('root-written-delegates-focus', SERIALIZE, '        literal(w, " shadowrootdelegatesfocus=\\"\\"");\n', '', HTML),
     ('root-written-serializable', SERIALIZE, '        literal(w, " shadowrootserializable=\\"\\"");\n', '', HTML),
     ('root-written-clonable', SERIALIZE, '        literal(w, " shadowrootclonable=\\"\\"");\n', '', HTML),
-    ('top-root-not-wrapped', SERIALIZE, 'return pick && n != top && n->kind == OS64_HTML_FRAGMENT',
-     'return pick && n->kind == OS64_HTML_FRAGMENT', HTML),
+    # The walk's own top is never written as a template, and has no row:
+    # getHTML writes children only, whose walk never asks it of the top.
 ]
 
 caught, missed, unbuilt = [], [], []
