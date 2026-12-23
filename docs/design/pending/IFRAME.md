@@ -2057,6 +2057,99 @@ No-op writes emit no event. The cross-window event half remains deferred.
 
 **As built, F.7.20 (PR C2c): a frame's modules and import maps run in its own realm.** THE MAP: every document has a module map of its own (modules.h), which is its realm's loader and compiles in that realm: the root's in the runtime's primary realm, made with its runtime; a member's in its binding's realm, made at `member_bound` when the Modern Web surface is on. It is made there and not at the first module because libjs lets a realm be given its loader only before it has evaluated script, so a map made later could never serve an `import()` made after the frame's first classic script. A module's task opens in its member's realm (`run_module`). The same URL in a parent and a frame is two modules, each fetched and compiled once in its realm, and the bytecode cache serves a blob either realm kept to the other, in both orders. THE REQUEST: a frame's module is fetched through its member's request path, so in cors mode as its document's origin (a cross-origin module's request carries the frame's `Origin`, and one without the server's allow is refused as the root's is), with same-origin credentials and the frame document's address as its referrer (HTML's is the importer's, root and frame alike: DEBTS.md). THE IMPORT MAP: a frame's import map merges into its own map: the parent's never applies to the frame, nor the frame's to the parent. A frame function the parent calls imports in the function's realm, through the frame's map; code the parent hands a frame's `eval` imports as the parent, an eval's code keeping its caller's active script (ECMA-262 PerformEval). THE LIFETIME: `member_end` ends the map (its fetches cancelled, the map refusing from then on, no call into the engine, since it may run with script on the stack); `frame_step` drops it once the binding is finished (its handles let go, the realm's loader released, the page's totals given back its count and bytes); the root's retire drops every member's map, an orphan's too, before the engine goes (`children_end`); `member_free` drops whatever is left. A removed frame stays live until the frames' turn after the task (F.7.6), so the removing task's checkpoint still runs the frame's jobs (DEBTS.md, "A frame removed by a script runs its jobs until that task ends"); from the next task they are dead entries, so a frame module's top-level `await` never resumes and its late throw surfaces nowhere, while the parent's own `await` goes on. An `import()` reached through a frame function the parent kept past the departure returns its promise, fetches nothing and never settles, the job that would load it being the retired realm's. Other browsers fetch nothing and REJECT that promise with a TypeError; yonder leaves it pending (DEBTS.md, "An `import()` through a departed frame's function never settles"). A parent navigating with a frame's graph half fetched takes the whole tree's fetches with it, and nothing of the old graph lands in the next page. THE RECORD: the page's compiles are one `modules compiled` line, its frames' counted in with an `of them N in frames` tail. The caps (2048 modules, 48 MiB of source) are the page's, counted on the root HOST's `yonder_modules_page_t` (never on a Page, which is struct-copied between roles), a module past either refused before its slot or its source is stored, all of them on one counted line, `FAILED modules: refused past the page's caps (...)`: a FAILED line, since a page that far along has filled the room plain lines share. A refused module, and an importer that fails because its import was refused, gets no line of its own from the map. When it is a module script's entry, its element still hears `error` and has the one line any failed module script has, its element's. THE COST: an idle pass asks each admitted frame's map whether it owes anything (`yonder_modules_owed`, a call and three loads, since the map keeps a count of its PENDING modules at every state write), and a settle with nothing pending walks nothing. A frame module's failed fetch or wrong type is a FAILED `script <url>` line on the root's record, as a frame's classic script's is, and `error` at its element; a syntax or evaluation error is the frame window's `error`, and the parent hears nothing. keep_pages keeps no frame module (DEBTS.md, a frame's sheets and pictures on no record). The two MISSING lines a frame's module and import map used to give are gone; with frames off, and on a page without the surface, nothing changed (the non-modern MISSING lines stay). Proved by the scripted host's module cases (`YONDER_FRAMES_ONLY=modules`, `tools/test_yonder_frames_modules.inc`), the `mod-*` mutants in `tools/test_yonder_frame_scripts_mutants.py`, and `tools/pages/frames-modules.html`, a game made of modules in a cross-origin frame. DEBTS.md also names: a dynamic `import()` holds the window's thread, a frame's as the root's; a frame's `modulepreload` is not preloaded.
 
+## A frame's document reopened
+
+*As built, F3.4 (tracker rows F.21.1 to F.21.5). The design record was
+the F3 design state's § 7 and builder C's gate-1 design; the answers are
+Chrome 159's, captured, unless a sentence says HTML's text.*
+
+`document.open()`, `write()` and `close()` on a FRAME's window document
+after its parse build the document again in the same Document node, as
+HTML's document open steps do. The root's document is not reopened
+(DEBTS.md: `open()` after its parse throws `InvalidStateError`, as before).
+
+**Who owns what.** libhtml gives the parse: a reopen parser over the arena's
+current document (html.h § A REOPEN), made before anything changes and
+promoted once the document is empty. libdom owns what a script sees: the
+origin check, the erase of the document's and the window's listeners and
+handlers, the emptying, the address, the readiness, the written inline
+script run inside the call, and the events of the end fired inside it
+(LIBDOM.md § `document.write`, dom.h § THE WINDOW'S DOCUMENT REOPENED).
+yonder owns the parser and the load: a frame's `FrameLoad` in the state
+WRITTEN, with no trip, no mail and no running slot, so it is in none of
+the loads' counts and never holds a place under `FRAMES_AT_ONCE`.
+
+**open(), in order.** (1) The entry settings' origin is compared with the
+document's (`binding_origin`): another origin is SecurityError. (2) A
+script the document's parser is stopped at, or one a written parse is
+running, is running: the document is answered unchanged. (3) The host
+constructs the reopen parser (`frame_reopen_prepare`; scripting is the
+frame's, `c->scripting`, set in that one place), and only then ends the
+load in hand, whatever its state (a fetching one never commits, a parsing
+one is abandoned, a WRITTEN one's parser too); at the same moment the
+member releases every item but the running ones, so a deferred script or
+one still being fetched of the old document never runs and an async script
+that called `open()` runs to its end. A refusal here throws and changes
+nothing: an `open()` refused before the erase leaves the document, its
+listeners and its load as they were. (4) libdom erases and empties the
+document, its address the entry document's (its fragment dropped unless it
+is this document), its readiness `loading`. (5) The host promotes the
+parse (`frame_reopen_commit`), drops what it gathered and laid out of the
+old document (its sheets and pictures still out are cancelled, and a new
+serial keeps one arriving anyway out of the new document's), forgets what
+the frame owed of the old load, keeps its timers and session entries, takes
+the new address, which is its fallback base from then on (a base the born
+`about:blank` inherited from its creator goes, in the binding,
+`dom->base_url`, and in the member, its `base`; the born document is no
+longer keepable), and is back in its parent's count of loading frames. A removal
+that fails part way is thrown after the promote.
+
+**write().** At the running script's insertion point when there is one.
+Otherwise, while a script from a file or a module of this document runs,
+it is ignored and answers `undefined` (HTML's ignore-destructive-writes
+counter, root and frame; the module half is HTML's text, not captured).
+Otherwise it goes to the WRITTEN parse in hand, or runs the open steps
+first (HTML's implicit open). A classic inline script the parse stops at
+runs inside the write that wrote it (the record says so: "inside the write
+that wrote it"), and the parse resumes; a blocking `src` script (and an
+import map) stops it for the frame's turn, which runs it and resumes, and
+text written meanwhile waits behind it; `defer`, `async` and a module do
+not stop it.
+
+**close(), and the end.** `close()` ends the input; inside a written
+script it ends the input behind that script, and the end comes in the
+outer write once the script returns. When a call reaches the end, the
+frame's parse is over (its sheets gathered, its frames' wait begun) and
+libdom fires, there and then: readiness `interactive`; `DOMContentLoaded`,
+unless deferred scripts hold it; readiness `complete`, whatever is held;
+then the window's `load` and the iframe's `load` in its parent's realm,
+unless something holds the load (a sheet or picture still coming, a
+written iframe, whose Page is born at the frames' turn, or a written
+`style` element, which Chrome takes after the call). What is held is owed
+as the frame's tasks, whose dispatches find the readiness already
+`complete` and move nothing (an "already there" dispatch). An `open()` and
+`close()` inside the iframe's own `load` fires it no second load (HTML's
+muted iframe load). A frame never closed stays `loading`, and its parent's
+load waits for it no longer than `FRAMES_WAIT_MS`, as for any frame still
+loading.
+
+**The WRITTEN load against the rest of yonder.** It ends with its frame (a
+navigation, the element leaving, the page dropped). A failed written parse
+says so on the record (`frame_load_stops`: "failed (what was written is
+...)"). A write finds its parser through the document (`frame_of_doc`)
+since it has no slot. Inside the call yonder births and departs no frames
+and touches no input (the binding is borrowed), so the document's frames
+wait for the frames' turn, and the emptying keeps the old document's input
+states as any script's removal does while `frame_document_drop` lets the
+rest of it go. When the root's scripts retire
+while a written parse waits at a blocking script, the parse stays stopped
+(DEBTS.md).
+
+Cases: libdom's half against a host of its own, `tools/test_dom_frame_write.inc`
+(`--frame-write`); yonder's, `tools/test_yonder_frames_written.inc`
+(`YONDER_FRAMES_ONLY=written`). Page read by eye:
+`tools/pages/frames-written.html`.
+
 ## What the open slices do now
 
 Source reconciliation at `91ad9413`; these are integration obligations,
