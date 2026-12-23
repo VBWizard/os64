@@ -5,6 +5,7 @@
 #include <os64/js_engine.h>
 #include "quickjs.h"
 #include <dom/dom.h>
+#include <dom/workers.h>
 #include <dom/media.h>
 #include <dom/fullscreen.h>
 #include <html/html.h>
@@ -387,6 +388,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_recovery_host.inc"
 #include "test_dom_retention.inc"
 #include "test_dom_browser_jobs.inc"
+#include "test_dom_worker.inc"
 #include "test_dom_binding_authority.inc"
 #include "test_dom_window_authority.inc"
 #include "test_dom_browsing_context.inc"
@@ -1290,6 +1292,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--inner-text")){dom_inner_text_cases();printf("DOM inner text probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--blob")){dom_blob_cases();printf("DOM blob probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--file-reader")){dom_file_reader_cases();printf("DOM file reader probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();printf("DOM worker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if (argc == 2 && !strcmp(argv[1], "--web-audio")) {
         dom_audio_buffer_cases();
         printf("DOM Web Audio probe: %u checks, %u failed\n", checks, failures);
@@ -1471,6 +1474,7 @@ int main(int argc, char **argv)
     if(dom_part("own-realm")){dom_own_realm_cases();}
     if(dom_part("blob")){dom_blob_cases();}
     if(dom_part("file-reader")){dom_file_reader_cases();}
+    if(dom_part("worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();}
     if(dom_part("walker")){dom_walker_cases();}
     if(dom_part("importmap")){dom_import_map_cases();}
     if(dom_part("geometry")){dom_geometry_cases();}

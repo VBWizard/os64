@@ -273,7 +273,10 @@ static int64_t never_runs(void *arg)
 
 // Only the addresses at or above the ceiling: one below it is a legal user
 // address the kernel rightly accepts, and a thread started there would fault
-// in ring 3 and take this program with it.
+// in ring 3 and take this program with it. Every call writes the stack's
+// size (0, the default), since every register the call reads means
+// something: in the name's case a stale one would be refused as a size
+// before the name under test was read.
 static void group_thread(void)
 {
     // An ENTRY the CPU cannot return to: on hardware IRETQ checks the new
@@ -287,8 +290,8 @@ static void group_thread(void)
             continue;
         beacon("thread entry", b);
         expect_refused(0x40, "thread entry", b,
-                       (int64_t)os64_syscall4(SYSCALL_THREAD, b->addr, 0,
-                                              (uint64_t)(uintptr_t)&os64_thread_trampoline, 0));
+                       (int64_t)os64_syscall6(SYSCALL_THREAD, b->addr, 0,
+                                              (uint64_t)(uintptr_t)&os64_thread_trampoline, 0, 0, 0));
     }
 
     // A NAME the kernel would copy: a string read through a bad pointer
@@ -302,8 +305,8 @@ static void group_thread(void)
             continue;
         beacon("thread name", b);
         expect_refused(0x42, "thread name", b,
-                       (int64_t)os64_syscall4(SYSCALL_THREAD, (uint64_t)(uintptr_t)&never_runs, 0,
-                                              (uint64_t)(uintptr_t)&os64_thread_trampoline, b->addr));
+                       (int64_t)os64_syscall6(SYSCALL_THREAD, (uint64_t)(uintptr_t)&never_runs, 0,
+                                              (uint64_t)(uintptr_t)&os64_thread_trampoline, b->addr, 0, 0));
     }
 
     // An EXIT STUB the thread would `ret` into. That one would only kill this
@@ -316,8 +319,8 @@ static void group_thread(void)
             continue;
         beacon("thread exit_stub", b);
         expect_refused(0x41, "thread exit_stub", b,
-                       (int64_t)os64_syscall4(SYSCALL_THREAD,
-                                              (uint64_t)(uintptr_t)&never_runs, 0, b->addr, 0));
+                       (int64_t)os64_syscall6(SYSCALL_THREAD,
+                                              (uint64_t)(uintptr_t)&never_runs, 0, b->addr, 0, 0, 0));
     }
 }
 

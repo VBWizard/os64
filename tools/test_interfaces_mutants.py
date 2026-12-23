@@ -247,9 +247,9 @@ mutants = [
      '    JSValue event_target = d_interface_new(ctx, "EventTarget", 0, false ? target_construct : NULL, target,\n'
      '                                           JS_UNDEFINED);', (DOM,)),
     ('window-constructible', EVENT_C,
-     '    JSValue window = d_interface_new(ctx, "Window", 0, NULL, dom->window_prototype->value, event_target);',
-     '    JSValue window = d_interface_new(ctx, "Window", 0, target_construct, dom->window_prototype->value,\n'
-     '                                     event_target);', (DOM,)),
+     '        : d_interface_new(ctx, "Window", 0, NULL, dom->window_prototype->value, event_target);',
+     '        : d_interface_new(ctx, "Window", 0, target_construct, dom->window_prototype->value, event_target);',
+     (DOM,)),
     ('interfaces-not-adopted', EVENT_C,
      '                     JS_VALUE_GET_PTR(own) == JS_VALUE_GET_PTR(function) && JS_SetPrototype(ctx, value, parent) < 0)',
      '                     JS_VALUE_GET_PTR(own) == JS_VALUE_GET_PTR(function) && false)', (DOM,)),

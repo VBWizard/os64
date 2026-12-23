@@ -83,13 +83,14 @@ the header with a MemSiz of 0 (`-z noexecstack`), so the rule is: absent or
   whose bounds hold the address of one of its locals. One reader, no new
   ABI. The engine runs on yonder's MAIN thread (yonder spawns only the
   ticker and libos64's work pool, neither of which runs a script), which is
-  why declaring the main thread's size reaches it; moving the engine to a
-  spawned thread would need § 8's spawned-thread size. And
+  why declaring the main thread's size reaches it; an engine on a spawned
+  thread asks that thread's size (`os64_thread_sized`, WORKERS.md § The
+  thread's stack). And
   `JS_UpdateStackTop` (libjs `runtime.c`) re-reads the top at each run, so
   the engine's limit is measured from where that run starts, which is what
   § 5's sum assumes.
-- Spawned threads keep 1 MiB, and every program that declares nothing is
-  unchanged.
+- Spawned threads keep 1 MiB unless they ask for a size (WORKERS.md § The
+  thread's stack), and every program that declares nothing is unchanged.
 - RAM cost: 3 MiB more for yonder's window thread, one per yonder process:
   one contiguous run of frames, which the allocator zeroes.
 
@@ -128,7 +129,8 @@ gives today's 128 KiB, never more than fits.
 | exec of a program with no `PT_GNU_STACK` size | 1 MiB, as today | (not yonder) |
 | exec of yonder (declares 4 MiB) | 4 MiB, allocated at exec | read once at start: 2 MiB |
 | the declared allocation is refused (`task_stack_frames` answers 0) | the default 1 MiB, logged with both sizes | read at start: the clamp's 128 KiB |
-| a thread yonder spawns (workers) | 1 MiB, as today | workers run no scripts |
+| a thread yonder spawns that runs no script (the ticker, the work pool) | 1 MiB, the default | (none) |
+| a thread that will run an engine (WORKERS.md § The thread's stack) | the size it asks with `os64_thread_sized`, or no thread | its own arithmetic over its own row |
 | a script recurses past 2 MiB | the engine's own check | `InternalError: stack overflow`, as today, said on the console |
 
 ## 7. Proof
@@ -151,7 +153,8 @@ gives today's 128 KiB, never more than fits.
 ## 8. Not in this
 
 - Option B, demand-paged stacks.
-- Spawned threads' sizes (`os64_thread` with a size): no caller needs one yet.
+- Spawned threads' sizes: WORKERS.md's W1.0 built them (the `thread`
+  syscall's fifth argument, `os64_thread_sized`) for the workers' engines.
 - The parser's own recursion limit, which is the engine's and follows its
   stack limit.
 
@@ -175,12 +178,14 @@ gives today's 128 KiB, never more than fits.
   `task_initialize` into `createThread(task, kernel, userStack, mayRefuse)`,
   whose `user_stack_frames` keeps a size from `THREAD_USER_STACK_SIZE` up to
   `THREAD_USER_STACK_MAX`, asks it of `task_stack_frames` with `mayRefuse`
-  (the allocator that may refuse), falls back to the default
-  when the frames are not there, logs each, and records what it gave in
-  `esp3Size`. The pre-boot test `stack_try_refuses` proves a refusal is
+  (the allocator that may refuse), falls back to the default for a main
+  thread when the frames are not there, logs each, and records what it
+  gave in `esp3Size`. The pre-boot test `stack_try_refuses` proves a refusal is
   clean: 0, nothing reserved, the books unchanged, the refusal counted. The RSP seed, `stack_guard_side` with the forensics
   line, and `/proc/<pid>/maps` read `esp3Size`. Spawned threads
-  (`thread_join.c`) ask 0, the default.
+  (`thread_join.c`) ask what their `thread` syscall asked, 0 for the
+  default, and get it exactly or are refused (WORKERS.md § The thread's
+  stack).
 - **Build.** `BIG_STACK_PROGRAMS` (`userland/GNUmakefile`, yonder and
   `stacktest`) link with `BIG_STACK_LDFLAGS`, `-z stack-size=4194304`; so
   does libdom's geometry probe.

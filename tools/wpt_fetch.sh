@@ -132,6 +132,7 @@ WPT_DIRS=(
     images
     shadow-dom/declarative
     html/resources
+    workers
 )
 
 top=$(git rev-parse --show-toplevel)

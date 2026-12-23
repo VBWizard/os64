@@ -451,6 +451,9 @@ bool way_load(way_leg_t *leg, const char *url, const os64_page_request_t *reques
 // cancellation goes in the hooks instead, and the hooks must live until the
 // fetch is closed.
 typedef struct {
+    // NULL: no cookie is sent or stored, and way_fetch_whole keeps and finds
+    // the reply under an anonymous request's key (a worker's script whose
+    // credentials are omitted).
     way_jar_t *jar;
     way_cache_t *cache;                     // NULL keeps nothing
     char referrer[OS64_FETCH_URL_MAX];      // "" for none
@@ -496,12 +499,13 @@ typedef struct {
 // A GET of `url` read whole, of at most `cap` bytes, through the hooks'
 // cache when it has one (CACHE.md): served from it while fresh, asked
 // again with its validator when stale (fetched whole, when it came through
-// redirects), kept when the reply allows. `opt`
-// carries the rest of the request — agent, accept, extra headers — and is
-// the caller's; the hooks are set on it here. True when there is a body
-// whole, whatever its status: a 404's page is a body. False with
-// `out->fetch` saying why when there is none, or when it was longer than
-// `cap`; `out` holds no bytes then.
+// redirects), kept when the reply allows. A request whose metadata is mode
+// same-origin follows no redirect off its origin: that 3xx is the answer
+// (Fetch § 4.1). `opt` carries the rest of the request — agent, accept,
+// extra headers — and is the caller's; the hooks are set on it here. True
+// when there is a body whole, whatever its status: a 404's page is a
+// body. False with `out->fetch` saying why when there is none, or when it
+// was longer than `cap`; `out` holds no bytes then.
 bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *opt,
                      size_t cap, way_whole_t *out);
 

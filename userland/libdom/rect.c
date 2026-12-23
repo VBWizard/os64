@@ -234,7 +234,8 @@ static int list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 }
 
 /* The DOMRect row (modern.c): DOMRectReadOnly, DOMRect inheriting it,
- * whose four numbers are writable, then DOMRectList and getClientRects. */
+ * whose four numbers are writable, then DOMRectList and getClientRects,
+ * which are an element's answer and so a window's alone. */
 int d_rect_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSValue parent = JS_UNDEFINED, parent_proto = JS_UNDEFINED;
@@ -264,5 +265,5 @@ int d_rect_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         parent = constructor;
         parent_proto = proto;
     }
-    return list_install(dom, ctx, global);
+    return d_is_worker(dom) ? 0 : list_install(dom, ctx, global);
 }
