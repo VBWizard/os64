@@ -4,10 +4,15 @@
 moves it hands to their documents, Tab's reach, reconciling the keyboard
 with the document's word, and the commit that judges `change`; scripts.c's
 door to os64_dom_focus_at; the focus parts of frames_input.inc and
-pointer_input.inc), against the scripted-page host's focus cases and its
-frames input cases: a mutant is CAUGHT when they fail, MISSED when they
-pass, which means a test is missing and gets written. A build failure is
-neither. Each verdict names the first case that failed.
+pointer_input.inc) and its F2b half (FOCUS.md § 4: libdom's autofocus
+candidates and their flush, the window's autofocus steps, the target
+element page_target judges, the focus a turn asked for, carried before the
+update steps, and the load-time widget hand-off), against the scripted-page
+host's focus cases and its frames input cases: a mutant is CAUGHT when they
+fail, MISSED when they pass, which means a test is missing and gets
+written. A build failure is neither. Each verdict names the first case that
+failed. The F2b rows run the focus cases alone, in both frames modes, which
+is where autofocus, the target and the asks are heard.
 
 The shape is test_yonder_frames_input_mutants.py's: each mutant is applied
 to the tree's copy of its file, the focus cases are run in both frames
@@ -45,8 +50,13 @@ YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 FRAMES = 'userland/apps/yonder/frames_input.inc'
 POINTER = 'userland/apps/yonder/pointer_input.inc'
+FOCUS_C = 'userland/libdom/focus.c'
+CORE = 'userland/libdom/core.c'
 CASES = ('YONDER_FOCUS_ONLY=1 bash tools/test_yonder_scripts_host.sh && '
          'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh')
+# Autofocus, the target and the focus a turn asked for (F2b) are judged by
+# the focus cases alone, in both frames modes.
+CASES_F2B = 'YONDER_FOCUS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule the window's focus
 # keeps; none supplies a replacement expectation.
@@ -197,6 +207,240 @@ mutants = [
     ('frame-going-keeps-the-commit', FRAMES,
      '    if (g.commit_node != NULL && g.commit_doc == page_doc(c)) {',
      '    if (false) {', CASES),
+
+    # F2b (FOCUS.md § 4): autofocus's candidates, kept by libdom and heard
+    # only by the focus cases a window runs, so they are this harness's.
+    ('af-insert-not-taken', FOCUS_C,
+     '    if (change->nadded != 0) autofocus_inserted(dom, change);\n',
+     '', CASES_F2B),
+    ('af-insert-first-node-only', FOCUS_C,
+     '    for (size_t i = 0; i < change->nadded && n != NULL; i++, n = n->next) autofocus_take(dom, n);\n',
+     '    if (n != NULL) autofocus_take(dom, n);\n', CASES_F2B),
+    ('af-insert-outside-window-tree', FOCUS_C,
+     '    if (dom->autofocus_closed || !d_in_window_tree(dom, change->target)) return;\n',
+     '    if (dom->autofocus_closed) return;\n', CASES_F2B),
+    ('af-insert-after-close', FOCUS_C,
+     '    if (dom->autofocus_closed || !d_in_window_tree(dom, change->target)) return;\n',
+     '    if (!d_in_window_tree(dom, change->target)) return;\n', CASES_F2B),
+    ('af-take-root-only', FOCUS_C,
+     '    for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at)) {\n'
+     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;\n'
+     '        size_t k = 0;',
+     '    for (const os64_html_node_t *at = root; at != NULL; at = NULL) {\n'
+     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;\n'
+     '        size_t k = 0;', CASES_F2B),
+    ('af-take-no-move-to-end', FOCUS_C,
+     '        if (k < dom->nautofocus) {\n            os64_memmove(&dom->autofocus[k]',
+     '        if (k < dom->nautofocus && 0) {\n            os64_memmove(&dom->autofocus[k]', CASES_F2B),
+    ('af-take-no-cap', FOCUS_C,
+     '        } else if (dom->nautofocus < D_AUTOFOCUS) {\n',
+     '        } else {\n', CASES_F2B),
+    ('af-take-no-hold', FOCUS_C,
+     '            os64_html_hold(dom->document, at);\n            dom->autofocus[dom->nautofocus++] = at;\n',
+     '            dom->autofocus[dom->nautofocus++] = at;\n', CASES_F2B),
+    ('af-empty-no-release', FOCUS_C,
+     '    for (uint8_t k = 0; k < dom->nautofocus; k++) os64_html_release(dom->document, dom->autofocus[k]);\n',
+     '', CASES_F2B),
+    ('af-drop-closes', FOCUS_C,
+     '    if (dom != NULL) autofocus_empty(dom);\n',
+     '    if (dom != NULL) os64_dom_autofocus_close(dom);\n', CASES_F2B),
+    ('af-close-stays-open', FOCUS_C,
+     '    autofocus_empty(dom);\n    dom->autofocus_closed = true;\n',
+     '    autofocus_empty(dom);\n', CASES_F2B),
+    ('af-owed-when-closed', FOCUS_C,
+     '    return dom != NULL && !dom->closed && !dom->autofocus_closed && dom->nautofocus > 0;\n',
+     '    return dom != NULL && !dom->closed && dom->nautofocus > 0;\n', CASES_F2B),
+    ('af-task-ring-after-press', FOCUS_C,
+     '    return steps(dom, ctx, arg, !dom->focus_pointer, outcome);\n',
+     '    return steps(dom, ctx, arg, true, outcome);\n', CASES_F2B),
+    ('af-flush-gone-candidate', FOCUS_C,
+     '        target = d_in_window_tree(dom, at) ? focus_target(dom, at, false) : NULL;\n',
+     '        target = focus_target(dom, at, false);\n', CASES_F2B),
+    ('af-flush-no-pass-over', FOCUS_C,
+     '    while (dom->nautofocus > 0 && target == NULL) {\n',
+     '    if (dom->nautofocus > 0 && target == NULL) {\n', CASES_F2B),
+    ('af-flush-target-unheld', FOCUS_C,
+     '        if (target != NULL) os64_html_hold(dom->document, target);\n',
+     '', CASES_F2B),
+    ('af-flush-took-unsaid', FOCUS_C,
+     '    if (target == NULL) return outcome->status;\n    if (took != NULL) *took = true;\n',
+     '    if (target == NULL) return outcome->status;\n', CASES_F2B),
+    ('af-flush-share-kept', FOCUS_C,
+     '    if (took != NULL) *took = true;\n    autofocus_empty(dom);\n',
+     '    if (took != NULL) *took = true;\n', CASES_F2B),
+    ('af-drain-share-open', FOCUS_C,
+     '    dom->focus_removed = false;\n    os64_dom_autofocus_close(dom);\n',
+     '    dom->focus_removed = false;\n', CASES_F2B),
+    ('af-binding-no-gather', CORE,
+     '        d_mutation_start(dom);\n        d_focus_gather(dom);\n',
+     '        d_mutation_start(dom);\n', CASES_F2B),
+    # The window's flush (autofocus_steps) and its processed flag.
+    ('af-steps-flag-ignored', YONDER,
+     '    if (g.page.autofocus_processed || focus_page() != &g.page || g.page.targeted ||\n',
+     '    if (focus_page() != &g.page || g.page.targeted ||\n', CASES_F2B),
+    ('af-steps-focus-in-frame-ignored', YONDER,
+     '    if (g.page.autofocus_processed || focus_page() != &g.page || g.page.targeted ||\n',
+     '    if (g.page.autofocus_processed || g.page.targeted ||\n', CASES_F2B),
+    ('af-steps-root-target-ignored', YONDER,
+     '    if (g.page.autofocus_processed || focus_page() != &g.page || g.page.targeted ||\n',
+     '    if (g.page.autofocus_processed || focus_page() != &g.page ||\n', CASES_F2B),
+    ('af-steps-root-focus-ignored', YONDER,
+     '        (yonder_scripts_focused(root, &focused) && focused != NULL)) {\n        autofocus_done();',
+     '        (false && focused != NULL)) {\n        autofocus_done();', CASES_F2B),
+    ('af-steps-asked-with-nothing-owed', YONDER,
+     '    if (!autofocus_owed())\n        return false;\n    const os64_html_node_t *focused = NULL;',
+     '    const os64_html_node_t *focused = NULL;', CASES_F2B),
+    ('af-steps-refused-not-dropped', YONDER,
+     '        if (autofocus_refused(c)) {\n            yonder_scripts_autofocus_drop(share);',
+     '        if (autofocus_refused(c)) {\n            yonder_scripts_autofocus_close(share);', CASES_F2B),
+    ('af-steps-refusal-ignored', YONDER,
+     '        if (autofocus_refused(c)) {\n',
+     '        if (false && autofocus_refused(c)) {\n', CASES_F2B),
+    ('af-steps-took-no-flag', YONDER,
+     '    if (took && g.page.scripts == root)\n        autofocus_done();',
+     '    if (false && took && g.page.scripts == root)\n        autofocus_done();', CASES_F2B),
+    ('af-refused-origin-ignored', YONDER,
+     '        if (!way_origin_same(&own, &above))\n            return true;\n',
+     '        (void)way_origin_same;\n', CASES_F2B),
+    ('af-refused-origin-parent-only', YONDER,
+     '    for (Page *p = c->parent; p != NULL; p = p->parent) {\n        page_origin(p, &above);',
+     '    for (Page *p = c->parent; p != NULL; p = NULL) {\n        page_origin(p, &above);', CASES_F2B),
+    ('af-refused-target-ignored', YONDER,
+     '        if (p->targeted)\n            return true;\n    return false;',
+     '    return false;', CASES_F2B),
+    ('af-refused-target-own-only', YONDER,
+     '    for (const Page *p = c; p->parent != NULL; p = p->parent)\n        if (p->targeted)',
+     '    for (const Page *p = c; p != NULL; p = NULL)\n        if (p->targeted)', CASES_F2B),
+    ('af-done-no-flag', YONDER,
+     '    g.page.autofocus_processed = true;\n    yonder_scripts_autofocus_close(g.page.scripts);',
+     '    yonder_scripts_autofocus_close(g.page.scripts);', CASES_F2B),
+    ('af-done-root-open', YONDER,
+     '    g.page.autofocus_processed = true;\n    yonder_scripts_autofocus_close(g.page.scripts);',
+     '    g.page.autofocus_processed = true;', CASES_F2B),
+    ('af-done-frames-open', YONDER,
+     '        yonder_scripts_autofocus_close(autofocus_share(c));\n}',
+     '        (void)autofocus_share(c);\n}', CASES_F2B),
+    ('af-owed-root-alone', YONDER,
+     '        if (yonder_scripts_autofocus_owed(autofocus_share(c)))\n            return true;\n    return false;',
+     '        (void)autofocus_share(c);\n    return false;', CASES_F2B),
+    ('af-share-of-another-root', YONDER,
+     '    return f != NULL && yonder_frame_serves(f) && yonder_frame_root(f) == g.page.scripts ? yonder_frame_member(f)\n',
+     '    return f != NULL && yonder_frame_serves(f) ? yonder_frame_member(f)\n', CASES_F2B),
+    # The binding a page with no script is given for its candidates.
+    ('af-bind-not-made', YONDER,
+     '    autofocus_bind(g.stream.scripts, doc);\n',
+     '', CASES_F2B),
+    ('af-bind-not-kept', YONDER,
+     '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host) &&\n',
+     '    if (host != NULL && yonder_scripts_binding(host) == NULL &&\n', CASES_F2B),
+    ('af-bind-without-a-candidate', YONDER,
+     '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host) &&\n'
+     '        doc_has_autofocus(doc))\n',
+     '    if (host != NULL && yonder_scripts_binding(host) == NULL && yonder_scripts_autofocus_kept(host))\n',
+     CASES_F2B),
+    ('af-kept-modern-only', SCRIPTS,
+     '    return s != NULL && (s->options.modern || s->options.frames);\n',
+     '    return s != NULL && s->options.modern;\n', CASES_F2B),
+    ('af-has-autofocus-root-only', YONDER,
+     '    for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at))\n'
+     '        if (at->kind == OS64_HTML_ELEMENT && os64_html_attr_ns(at, NULL, "autofocus") != NULL)',
+     '    for (const os64_html_node_t *at = root; at != NULL; at = NULL)\n'
+     '        if (at->kind == OS64_HTML_ELEMENT && os64_html_attr_ns(at, NULL, "autofocus") != NULL)', CASES_F2B),
+    ('af-frame-no-join', YONDER,
+     '        !page_root(c)->frames_departed && doc_has_autofocus(page_doc(c)))\n        (void)frame_join(c);',
+     '        !page_root(c)->frames_departed && doc_has_autofocus(page_doc(c)))\n        (void)c;', CASES_F2B),
+    ('af-stream-finished-unnamed', YONDER,
+     '    g.stream.finished = doc;\n',
+     '', CASES_F2B),
+    ('af-arriving-not-finished', FRAMES,
+     '    if (g.stream.active && g.stream.finished != NULL)\n        return g.stream.finished;\n',
+     '', CASES_F2B),
+    # The target element (page_target) and each way a fragment changes.
+    ('target-not-set', YONDER,
+     '    p->targeted = *node != NULL;\n    return reason;',
+     '    return reason;', CASES_F2B),
+    ('target-node-kept-on-failure', YONDER,
+     '    if (reason != OS64_PAGE_REASON_OK)\n        *node = NULL;\n    p->targeted',
+     '    p->targeted', CASES_F2B),
+    ('target-frame-model-unmade', YONDER,
+     '    os64_page_reason_t reason = p->parent != NULL && !frame_model(p)\n'
+     '                                    ? OS64_PAGE_REASON_NO_MEMORY\n'
+     '                                    : os64_page_resolve_fragment(page_model(p), name, node);',
+     '    os64_page_reason_t reason = os64_page_resolve_fragment(page_model(p), name, node);', CASES_F2B),
+    ('target-frame-unowed-asked', YONDER,
+     '    const os64_html_node_t *node;\n    if (c->frame_fragment_owed)\n        (void)page_target(c, c->frame_fragment, &node);',
+     '    const os64_html_node_t *node;\n    (void)page_target(c, c->frame_fragment, &node);', CASES_F2B),
+    ('target-frame-parse-end', YONDER,
+     '    if (c->frame_fragment_owed)\n        frame_targeted(c);\n    if (c->frame_host == NULL',
+     '    if (c->frame_host == NULL', CASES_F2B),
+    ('target-frame-fragment-go', YONDER,
+     '    if (c->frame_fragment_owed)\n        frame_targeted(c);\n    else\n        c->targeted = false;\n',
+     '', CASES_F2B),
+    ('target-frame-fragment-too-long-kept', YONDER,
+     '    if (c->frame_fragment_owed)\n        frame_targeted(c);\n    else\n        c->targeted = false;\n',
+     '    if (c->frame_fragment_owed)\n        frame_targeted(c);\n', CASES_F2B),
+    ('target-frame-leave-kept', YONDER,
+     '    c->frame_fragment_owed = false;\n    c->targeted = false;\n    sheets_free(c);',
+     '    c->frame_fragment_owed = false;\n    sheets_free(c);', CASES_F2B),
+    ('target-frame-scroll-unjudged', YONDER,
+     '    if (page_target(c, c->frame_fragment, &node) == OS64_PAGE_REASON_OK && page_reveal(c, node, c->laid_width, &to))',
+     '    if (os64_page_resolve_fragment(page_model(c), c->frame_fragment, &node) == OS64_PAGE_REASON_OK &&\n'
+     '        page_reveal(c, node, c->laid_width, &to))', CASES_F2B),
+    ('target-arrival-unjudged', YONDER,
+     '    os64_page_reason_t reason = page_target(&g.page, name, &node);\n    if (reason != OS64_PAGE_REASON_OK) {',
+     '    os64_page_reason_t reason = os64_page_resolve_fragment(page_model(&g.page), name, &node);\n'
+     '    if (reason != OS64_PAGE_REASON_OK) {', CASES_F2B),
+    ('target-fragment-navigation-unjudged', YONDER,
+     '    if (page_target(&g.page, name, &node) == OS64_PAGE_REASON_OK)\n        scroll_to_node(node);',
+     '    if (os64_page_resolve_fragment(page_model(&g.page), name, &node) == OS64_PAGE_REASON_OK)\n'
+     '        scroll_to_node(node);', CASES_F2B),
+    ('target-traversal-unjudged', YONDER,
+     '    (void)page_target(&g.page, g.page.way.url + hash + (g.page.way.url[hash] == \'#\'), &named);\n',
+     '    (void)named, (void)hash;\n', CASES_F2B),
+    ('target-traversal-hash-kept', YONDER,
+     '    (void)page_target(&g.page, g.page.way.url + hash + (g.page.way.url[hash] == \'#\'), &named);\n',
+     '    (void)page_target(&g.page, g.page.way.url + hash, &named);\n', CASES_F2B),
+    # The focus a turn asked for, carried to the window before its update
+    # steps (focus_asks_now).
+    ('asks-now-not-run', YONDER,
+     '    if (focus_asks_now(clock)) {\n',
+     '    if ((void)focus_asks_now, false) {\n', CASES_F2B),
+    ('asks-now-report-not-waited', YONDER,
+     '        if (g.asks[i].what == OS64_DOM_ACTIVATE_REPORT)\n            return false;\n    int32_t kept = 0;',
+     '    int32_t kept = 0;', CASES_F2B),
+    ('asks-now-any-kind', YONDER,
+     '        bool focus = g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS || g.asks[i].what == OS64_DOM_ACTIVATE_BLUR;\n'
+     '        Page *ap = focus ? shown_page_of_doc(g.asks[i].doc) : NULL;',
+     '        Page *ap = shown_page_of_doc(g.asks[i].doc);', CASES_F2B),
+    ('asks-now-root-page', YONDER,
+     '        Page *ap = focus ? shown_page_of_doc(g.asks[i].doc) : NULL;',
+     '        Page *ap = focus ? &g.page : NULL;', CASES_F2B),
+    ('asks-now-unreleased', YONDER,
+     '        focus_to_dom(ap, g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS);\n        os64_html_release(g.asks[i].doc, g.asks[i].node);\n    }\n    g.nasks = kept;',
+     '        focus_to_dom(ap, g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS);\n    }\n    g.nasks = kept;', CASES_F2B),
+    ('asks-now-inputs-wait', YONDER,
+     '    if (g.ninputs == 0)\n        return false;\n    inputs_run();\n    pass_after_task(clock);',
+     '    return false;', CASES_F2B),
+    ('asks-now-page-taken-unasked', YONDER,
+     '        ran = true;\n        if (page_doc(&g.page) != doc || g.page.scripts == NULL)\n            return true;\n    }\n'
+     '    if (framing && yonder_scripts_web_animations_next',
+     '        ran = true;\n    }\n    if (framing && yonder_scripts_web_animations_next', CASES_F2B),
+    # The widget a focus at load waited for takes the keyboard (34fa1999c).
+    ('handoff-none', YONDER,
+     '        yonder_scripts_focused(page_host(fw->page), &focused) && focused == fw->node)\n        focus_to_dom(fw->page, false);',
+     '        yonder_scripts_focused(page_host(fw->page), &focused) && focused == fw->node)\n        (void)0;', CASES_F2B),
+    ('handoff-while-hidden', YONDER,
+     '    if (!hidden && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&\n',
+     '    if (g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&\n', CASES_F2B),
+    ('handoff-another-page', YONDER,
+     '    if (!hidden && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&\n',
+     '    if (!hidden && g.ui.focus != fw->w && scripts_live() &&\n', CASES_F2B),
+    ('handoff-any-node', YONDER,
+     '        yonder_scripts_focused(page_host(fw->page), &focused) && focused == fw->node)\n        focus_to_dom(fw->page, false);',
+     '        yonder_scripts_focused(page_host(fw->page), &focused) && focused != NULL)\n        focus_to_dom(fw->page, false);', CASES_F2B),
+    ('handoff-already-focused', YONDER,
+     '    if (!hidden && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&\n',
+     '    if (!hidden && scripts_live() && fw->page == focus_page() &&\n', CASES_F2B),
 ]
 
 caught, missed, unbuilt = [], [], []
