@@ -190,6 +190,7 @@ form-elements-nameditem-01.html	elements collection should include fieldsets
 form-elements-nameditem-01.html	elements collection should return elements or RadioNodeLists
 form-elements-nameditem-02.html	form.elements should work correctly in the face of table syntax errors
 form-elements-sameobject.html	[SameObject] should apply to 'elements' attr on <form>
+form-indexed-element-shadow.html	form.elements: indexed access reflects DOM order, not flat tree
 form-indexed-element.html	Trying to delete an indexed property name should never work
 form-indexed-element.html	form.elements should be accessed correctly by index
 form-indexed-property-names.html	form indexed property names

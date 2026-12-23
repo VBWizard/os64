@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus: autofocus</title>
+<!--
+  FOCUS.md's F2b, judged by eye, with scripts = on in yonder.conf (with
+  scripts off there are no autofocus candidates). This page runs no script
+  of its own. Other browsers (Chrome 159) show:
+
+  1 Open this page: the second field ("autofocus") is focused as the page
+    appears, with its ring and caret, and typing goes into it with no click
+    first. The button after it also says autofocus and is not focused: the
+    first candidate wins.
+  2 Open it again as focus-autofocus.html#tail: the page scrolls to the
+    last line and nothing is focused (an address that names an element
+    turns autofocus off). Typing goes nowhere.
+  3 Follow the link to focus-autofocus-script.html: its own script focuses
+    a field while the page loads, and typing goes into that field at once,
+    with no click and no window switch first.
+-->
+<style>
+body{margin:12px;font:16px sans-serif}
+p{margin:0 0 12px}
+#tail{margin-top:1400px}
+</style>
+<p><input id=a value="first"></p>
+<p><input id=b autofocus placeholder="autofocus"> <button id=c autofocus type=button>also autofocus</button></p>
+<p><input id=d value="third"></p>
+<p><a href="focus-autofocus-script.html">the page whose script focuses a field</a></p>
+<p id=tail>The last line (#tail).</p>
