@@ -106,6 +106,23 @@ static void focus_asked_case(const char *how, const char *page, int updates, con
 
 static void focus_asked_cases(void)
 {
+    // A covered window runs no step, so a page arriving covered asks for no
+    // frame for its candidate until it is shown.
+    loop_page("<input id=a><input id=b autofocus>");
+    g.covered = true;
+    bool covered_arrived = loop_settle() && g.page.tree != NULL;
+    now_ms += 500;
+    (void)script_turn();
+    (void)loop_settle();
+    bool covered_asked = host_frame_asked();
+    g.covered = false;
+    const char *uncovered = covered_arrived ? focus_load_focused_asked() : "";
+    check(covered_arrived && !covered_asked && os64_streq(uncovered, "b"),
+          "frame asked for (a page arriving covered, its candidate): none while covered, then the element is focused");
+    if (!covered_arrived || covered_asked || !os64_streq(uncovered, "b"))
+        printf("  arrived %d, asked while covered %d, then focused '%s'\n", (int)covered_arrived, (int)covered_asked,
+               uncovered);
+    loop_drop();
     focus_asked_case("a page with no script, its candidate", "<input id=a><input id=b autofocus>", 1, "b");
     focus_asked_case("a timer and no animation frame, its candidate",
                      "<input id=a autofocus><script>setTimeout(function(){},3000);</script>", 1, "a");
