@@ -1,4 +1,5 @@
 #include "clone.h"
+#include "os64/lock.h"
 
 /* STRUCTURED CLONE (HTML § 2.7, "Safe passing of structured data"): the
  * StructuredSerializeWithTransfer and StructuredDeserializeWithTransfer
@@ -96,9 +97,14 @@
 static JSClassID collector_slot;
 
 /* The engine's own classes, read off instances it makes at setup (the
- * same in every runtime, since the engine numbers its own classes). */
+ * same in every runtime, since the engine numbers its own classes).
+ * Bindings learn them on several threads (a worker's), so they are
+ * written once, under `s_classes_lock`, and read only by a binding that
+ * has taken the lock to learn them (learn_classes). */
 static JSClassID s_object, s_array, s_error, s_date, s_regexp, s_map, s_set, s_boolean, s_number, s_string,
     s_bigint, s_buffer, s_shared;
+static bool s_classes_known;
+static os64_lock_t s_classes_lock = OS64_LOCK_INIT;
 
 /* RegExp's flags in the order its `flags` getter spells them, each read
  * through its own getter, which reads the compiled expression and runs no
@@ -215,12 +221,17 @@ static int learn_classes(os64_dom_t *dom, JSContext *ctx)
     bool failed = false;
     for (int i = 0; i < 13; i++) failed |= JS_IsException(made[i]);
     if (!failed) {
-        s_object = class_of(made[0]); s_array = class_of(made[1]); s_error = class_of(made[2]);
-        s_date = class_of(made[3]); s_regexp = class_of(made[4]); s_map = class_of(made[5]);
-        s_set = class_of(made[6]); s_boolean = class_of(made[7]); s_number = class_of(made[8]);
-        s_string = class_of(made[9]); s_bigint = class_of(made[10]); s_buffer = class_of(made[11]);
-        /* No SharedArrayBuffer: no object can have its class. */
-        s_shared = JS_IsObject(made[12]) ? class_of(made[12]) : 0;
+        os64_lock_acquire(&s_classes_lock);
+        if (!s_classes_known) {
+            s_object = class_of(made[0]); s_array = class_of(made[1]); s_error = class_of(made[2]);
+            s_date = class_of(made[3]); s_regexp = class_of(made[4]); s_map = class_of(made[5]);
+            s_set = class_of(made[6]); s_boolean = class_of(made[7]); s_number = class_of(made[8]);
+            s_string = class_of(made[9]); s_bigint = class_of(made[10]); s_buffer = class_of(made[11]);
+            /* No SharedArrayBuffer: no object can have its class. */
+            s_shared = JS_IsObject(made[12]) ? class_of(made[12]) : 0;
+            s_classes_known = true;
+        }
+        os64_lock_release(&s_classes_lock);
         dom->clone_classes = true;
     }
     for (int i = 0; i < 13; i++) JS_FreeValue(ctx, made[i]);

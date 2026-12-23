@@ -1,0 +1,19 @@
+<!doctype html>
+<title>The runner's own: performance.now()</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script>
+// Read in the page's first task, the window's clock has moved since the
+// document began, and a spin on it ends: a runner whose clock stands still
+// through a task reads 0 and spins until the task's deadline stops it.
+var first = performance.now();
+test(function() {
+  assert_greater_than(first, 0);
+}, "performance.now() is positive in the page's first task");
+
+test(function() {
+  var start = performance.now();
+  while (performance.now() - start < 20) { }
+  assert_greater_than_equal(performance.now() - start, 20);
+}, "performance.now() advances across a spin on it");
+</script>

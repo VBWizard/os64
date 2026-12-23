@@ -9,7 +9,8 @@
  * puts it (GlobalEventHandlers and ShadowRoot, its content attribute too),
  * Event's composed, the two interfaces on window, and constructed sheets
  * with both adoptedStyleSheets (adopted.c). The event path is
- * event.c's and slotchange's firing observer.c's. All of it is installed
+ * event.c's, and so are onslotchange's GlobalEventHandlers properties;
+ * slotchange's firing is observer.c's. All of it is installed
  * only with options.shadow_trees (and the
  * Modern Web's switch), as one switch: a page decides once from several
  * of these names together (Lit's test reads ShadowRoot, adoptedStyleSheets
@@ -107,10 +108,14 @@ static int enum_member(os64_dom_t *dom, JSContext *ctx, JSValueConst init, const
 }
 
 /* attachShadow(init) (DOM's "attach a shadow root"): ShadowRootInit's
- * members in WebIDL's order, mode required. A definition that disables
- * shadows, a host that is not a valid one or already has a root, and a
- * manual slotAssignment (manual slots are not built, DEBTS.md) are
- * NotSupportedError. */
+ * members in WebIDL's order, mode required, then the standard's steps in
+ * its order. A host that is not a valid one, a definition that disables
+ * shadows, and a host that already has a root are NotSupportedError, but
+ * a declarative root (setHTMLUnsafe's) of the mode asked for is emptied
+ * and handed back, keeping its own flags, and is declarative no more. A
+ * manual slotAssignment (manual slots are not built, DEBTS.md) is
+ * NotSupportedError after all of those, so that root comes back whatever
+ * slotAssignment asked for. */
 static JSValue attach_shadow(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
                              JSValueConst *argv)
 {
@@ -129,14 +134,26 @@ static JSValue attach_shadow(os64_dom_t *dom, JSContext *ctx, const os64_html_no
     if (serializable < 0) return JS_EXCEPTION;
     int assignment = enum_member(dom, ctx, argv[0], "slotAssignment", kAssignments, 0);
     if (assignment < 0) return JS_EXCEPTION;
-    if (assignment == 1) return d_error(ctx, "NotSupportedError", "Manual slot assignment is not supported");
+    if (!os64_html_valid_shadow_host(node))
+        return d_error(ctx, "NotSupportedError", "This element cannot host a shadow root");
     if (d_custom_disables_shadow(dom, node))
         return d_error(ctx, "NotSupportedError", "This element's definition disables shadow roots");
+    dom = d_owner(dom, node);
+    os64_html_node_t *current = node->shadow_root;
+    if (current != NULL) {
+        bool same = (current->shadow & OS64_HTML_SHADOW_OPEN) == (mode == 0 ? OS64_HTML_SHADOW_OPEN : 0);
+        if (!os64_html_shadow_declarative(current) || !same)
+            return d_error(ctx, "NotSupportedError", "This element already hosts a shadow root");
+        int64_t emptied = d_replace_content(dom, current, NULL);
+        if (emptied < 0) return d_html_error(ctx, emptied);
+        os64_html_shadow_undeclare(dom->document, current);
+        return d_wrap(dom, ctx, current);
+    }
+    if (assignment == 1) return d_error(ctx, "NotSupportedError", "Manual slot assignment is not supported");
     uint8_t options = (mode == 0 ? OS64_HTML_SHADOW_OPEN : OS64_HTML_SHADOW_CLOSED) |
                       (delegates ? OS64_HTML_SHADOW_DELEGATES_FOCUS : 0) | (clonable ? OS64_HTML_SHADOW_CLONABLE : 0) |
                       (serializable ? OS64_HTML_SHADOW_SERIALIZABLE : 0);
     int64_t status = OS64_HTML_OK;
-    dom = d_owner(dom, node);
     os64_html_node_t *root = os64_html_attach_shadow(dom->document, (os64_html_node_t *)node, options, &status);
     return root != NULL ? d_wrap(dom, ctx, root) : d_html_error(ctx, status);
 }
@@ -256,12 +273,9 @@ int d_shadow_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_accessor(dom, ctx, root, "serializable", shadow_member, S_SERIALIZABLE, false) < 0 ||
         d_accessor(dom, ctx, root, "slotAssignment", shadow_member, S_SLOT_ASSIGNMENT, false) < 0 ||
         d_accessor(dom, ctx, root, "activeElement", shadow_member, S_ACTIVE_ELEMENT, false) < 0 ||
-        /* onslotchange: GlobalEventHandlers' (window, elements, the
-         * document) and ShadowRoot's own. */
-        d_event_handler(dom, ctx, root, D_EVENT_SLOTCHANGE) < 0 ||
-        d_event_handler(dom, ctx, element, D_EVENT_SLOTCHANGE) < 0 ||
-        d_event_handler(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, D_EVENT_SLOTCHANGE) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_SLOTCHANGE) < 0 || d_event_composed_install(dom, ctx) < 0 ||
+        /* onslotchange: ShadowRoot's own here; GlobalEventHandlers' with
+         * the rest of them (event.c), under this switch too. */
+        d_event_handler(dom, ctx, root, D_EVENT_SLOTCHANGE) < 0 || d_event_composed_install(dom, ctx) < 0 ||
         d_accessor(dom, ctx, root, "innerHTML", shadow_member, S_INNER_HTML, true) < 0 ||
         d_accessor(dom, ctx, slot, "name", shadow_member, S_NAME, true) < 0 ||
         d_method(dom, ctx, slot, "assignedNodes", shadow_member, 0, S_ASSIGNED_NODES) < 0 ||

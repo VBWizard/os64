@@ -299,9 +299,10 @@ typedef enum {
     WAY_DEST_FONT,
     WAY_DEST_AUDIO,         // a media element's resource
     WAY_DEST_IFRAME,        // a frame's navigation: its mode is navigate, as a page's
+    WAY_DEST_WORKER,        // a dedicated worker's script: its mode is same-origin
 } way_dest_t;
 // How many destinations there are: what a table indexed by one holds.
-#define WAY_DESTS (WAY_DEST_IFRAME + 1)
+#define WAY_DESTS (WAY_DEST_WORKER + 1)
 // Whether `dest` is a navigation's: a page's or a frame's. Each is mode
 // navigate, written in the navigation's order, and asks for an upgrade
 // (Upgrade-Insecure-Requests).
@@ -381,13 +382,15 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
 
 // The kinds of request a browser writes its lines in a different order for
 // (WIRE.md § 2, as built): Chrome orders a navigation's one way and every
-// request a page makes another, its preflight a third; Firefox orders a
-// navigation, a no-cors request, a cors one and a preflight each its own.
+// request a page makes another, its preflight a third and a worker's
+// script a fourth; Firefox orders a navigation, a no-cors request, a cors
+// one and a preflight each its own.
 typedef enum {
     WAY_ORDER_NAVIGATE = 0,     // a navigation: a page's or a frame's
     WAY_ORDER_NO_CORS,          // a picture, a sheet, a script, a font, a no-cors fetch
     WAY_ORDER_CORS,             // a cors or same-origin fetch
     WAY_ORDER_PREFLIGHT,        // a CORS preflight
+    WAY_ORDER_WORKER,           // a worker's script
     WAY_ORDERS
 } way_order_t;
 
@@ -402,7 +405,7 @@ struct os64_fetch_h2;
 typedef struct {
     // The client hints, as whole "Name: value\r\n" lines in the browser's
     // order, sent only to a potentially trustworthy URL and never with a
-    // preflight, as Chrome sends them.
+    // preflight or a worker's script, as Chrome sends them.
     const char *hints;
     const char *language;   // Accept-Language's value, on every request
     // Priority's value (RFC 9218) for a request of each destination, NULL
@@ -421,7 +424,8 @@ typedef struct {
     const char *accept[WAY_DESTS];
     // The order of the request's lines after Host for each kind of request
     // (way_order_of), as libfetch takes one (os64_fetch_options_t.order):
-    // the browser's, as captured. NULL: libfetch's own order.
+    // the browser's, as captured. NULL: libfetch's own order, except that a
+    // worker's script with no row of its own takes the cors row.
     const char *order[WAY_ORDERS];
     // `Connection: keep-alive` on every request, as the browser says it.
     bool keep_alive;

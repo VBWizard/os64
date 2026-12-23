@@ -13,7 +13,7 @@ LIBDOM_SRCS += libdom/attr.c
 # document.all, the HTMLAllCollection.
 LIBDOM_SRCS += libdom/all.c
 # The Modern Web's slice 2: fetch and its objects, XMLHttpRequest, DOMException.
-LIBDOM_SRCS += libdom/fetch.c libdom/abort.c libdom/blob.c libdom/blob_url.c libdom/file_reader.c libdom/xhr.c libdom/exception.c
+LIBDOM_SRCS += libdom/fetch.c libdom/abort.c libdom/blob.c libdom/blob_url.c libdom/file_reader.c libdom/worker.c libdom/xhr.c libdom/exception.c
 # P1-W: window as a browsing context, its BarProps and external; crypto.
 LIBDOM_SRCS += libdom/browsing.c libdom/crypto.c
 # crypto.subtle (WEB_CRYPTO.md): the binding and its pure core, over the
@@ -67,6 +67,8 @@ LIBDOM_SRCS += libdom/selection.c
 LIBDOM_SRCS += libdom/controls.c
 # 0f P6a: the element kinds whose members are reflections.
 LIBDOM_SRCS += libdom/elements.c
+# The members other browsers have, from one table (MEMBERS.md).
+LIBDOM_SRCS += libdom/members.c
 # 0f P6b: the tables' tree verbs and collections.
 LIBDOM_SRCS += libdom/tables.c
 # 0f P3b: the form's, label's, fieldset's, legend's and output's own members.

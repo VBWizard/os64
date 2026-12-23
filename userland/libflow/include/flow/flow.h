@@ -294,6 +294,9 @@ typedef enum { FLOW_TABLE_AUTO = 0, FLOW_TABLE_FIXED } flow_table_layout_t;
 typedef enum { FLOW_FLOAT_NONE = 0, FLOW_FLOAT_LEFT, FLOW_FLOAT_RIGHT } flow_float_t;
 typedef enum { FLOW_CONTENT_BOX = 0, FLOW_BORDER_BOX } flow_box_sizing_t;
 typedef enum { FLOW_REPEAT = 0, FLOW_REPEAT_X, FLOW_REPEAT_Y, FLOW_NO_REPEAT } flow_repeat_t;
+// What a background picture is placed against (Backgrounds 3 § 3.5). Kept
+// to be read back; every layer is drawn as SCROLL (DEBTS.md).
+typedef enum { FLOW_ATTACH_SCROLL = 0, FLOW_ATTACH_FIXED, FLOW_ATTACH_LOCAL } flow_attachment_t;
 typedef enum { FLOW_FIT_LENGTHS = 0, FLOW_FIT_COVER, FLOW_FIT_CONTAIN } flow_bg_fit_t;
 // A box a layer is placed in or cut to; NO_CLIP is a mask's clip that cuts
 // to nothing (Masking 1 § 7.5), never a background's.
@@ -707,14 +710,16 @@ typedef struct {
 } flow_bg_size_t;
 
 // Each background property's list (§ 3.1). The images say how many layers
-// there are; a shorter list is repeated to fill them, a longer one cut.
+// there are; a shorter list is repeated to fill them, a longer one cut. A
+// mask's lists have no attachment (NULL, 0).
 typedef struct {
     const flow_bg_image_t *image;
     const flow_repeat_t *repeat;
     const flow_length_t *x, *y;
     const flow_bg_size_t *size;
     const flow_edge_t *origin, *clip;
-    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip;
+    const flow_attachment_t *attachment;
+    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip, nattachment;
 } flow_backgrounds_t;
 
 // How a mask layer is laid onto the layers below it (Masking 1 § 7.8):
@@ -2297,6 +2302,27 @@ int32_t flow_scroller_for(const flow_tree_t *tree, const os64_html_node_t *node)
 // wider than the view — as Firefox and Chrome reveal a fragment. Each is
 // held to its range; the page's own scroll is the face's.
 void flow_scroll_reveal(flow_tree_t *tree, const flow_box_t *box);
+// Where an edge of what is revealed goes in what holds it, on one axis
+// (CSSOM View's ScrollLogicalPosition; the block axis is y and the inline
+// axis x, as libflow lays out horizontal-tb left to right).
+typedef enum { FLOW_REVEAL_START, FLOW_REVEAL_CENTER, FLOW_REVEAL_END, FLOW_REVEAL_NEAREST } flow_reveal_align_t;
+// The scroll position, on one axis, that shows the span b0..b1 of a
+// container's content in its view of `view` from `at`, aligned by `how`
+// (CSSOM View's "determine the scroll-into-view position"): START puts b0
+// at the view's start, END b1 at its end, CENTER the span's middle at the
+// view's; NEAREST leaves a span that shows, or that covers the whole view,
+// where it is, and otherwise aligns the edge that is out when the span
+// fits and the other edge when it does not. Not held to any range.
+int64_t flow_reveal_axis(int64_t at, int64_t view, int64_t b0, int64_t b1, flow_reveal_align_t how);
+// flow_scroll_reveal's walk with an alignment on each axis
+// (Element.scrollIntoView), showing `within` (a rectangle in `box`'s border
+// box, from its top left; NULL for the whole box): every scroll container
+// `box` is in, innermost first, each asked to show it where the ones inside
+// have moved it, each held to its range; with `nearest`, the innermost
+// alone (scrollIntoView's `container: "nearest"`). The page's own scroll
+// is the face's, by flow_reveal_axis over where the walk left the box.
+void flow_scroll_reveal_aligned(flow_tree_t *tree, const flow_box_t *box, const os64_gui_rect_t *within,
+                                flow_reveal_align_t block, flow_reveal_align_t inline_axis, bool nearest);
 // The innermost scroll container whose scrolling moves `box`, or -1: its
 // containing blocks', which a scroll container's own box is not — asked of
 // one, this answers the container it is in. A wheel goes here when it is

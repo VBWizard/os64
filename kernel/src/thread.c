@@ -88,14 +88,19 @@ uint64_t get_thread_id()
 	return tid;
 }
 
-// The frames for the ring-3 stack a thread is given (SCRIPT_STACK.md § 4):
-// what its program asked for, when that is from the default up to
-// THREAD_USER_STACK_MAX, rounded up to a page; otherwise the default. A
-// declared stack the frame table cannot give degrades to the default rather
-// than failing, so it is asked of the allocator that may refuse; the
-// default is asked as the caller says (`mayRefuse`). `*size` is what it got.
-// The lines name the thread: its task has no ID yet, and a main thread's ID
-// becomes the task's.
+// The frames for the ring-3 stack a thread is given: what was asked for,
+// when that is from the default up to THREAD_USER_STACK_MAX, rounded up to
+// a page; otherwise the default. A size the frame table cannot give is
+// answered by the kind of thread (`mayRefuse`):
+// - a thread a program asked for (WORKERS.md § The thread's stack) gets the
+//   size exactly, the default included, or is not made: its caller sizes
+//   what runs on it by what it asked, and a spawned thread need not exist;
+// - a task's first thread (SCRIPT_STACK.md § 4) falls back to the default,
+//   because a task must have one and nothing unwinds a half-built task. Its
+//   default is asked of the allocator that panics, as every first stack's
+//   has been.
+// `*size` is what it got. The lines name the thread: its task has no ID
+// yet, and a main thread's ID becomes the task's.
 static uintptr_t user_stack_frames(thread_t *thread, uint64_t asked, bool mayRefuse, uint64_t *size)
 {
 	unsigned long tid = (unsigned long)thread->threadID;
@@ -110,6 +115,11 @@ static uintptr_t user_stack_frames(thread_t *thread, uint64_t asked, bool mayRef
 		if (phys != 0) {
 			*size = declared;
 			return phys;
+		}
+		if (mayRefuse) {
+			printd(DEBUG_THREAD, "createThread: thread %lu's %lu-byte stack could not be had; refused\n",
+			       tid, declared);
+			return 0;
 		}
 		printd(DEBUG_TASK, "createThread: thread %lu's %lu-byte stack could not be had; it gets %u\n",
 		       tid, declared, THREAD_USER_STACK_SIZE);

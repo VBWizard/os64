@@ -101,7 +101,10 @@ are yonder's.
   3.2's sibling for scripts): both forms, property-indexed and an
   array of keyframe objects; offsets (missing ones spaced evenly),
   `easing` per keyframe; property names from camelCase
-  (`backgroundColor`, `cssFloat`). A custom property (`--custom`) is
+  (`backgroundColor`, `cssFloat`), only those libgarb calls animatable
+  (`garb_prop_animatable_named`), so a non-animatable property's name
+  (`transition`, `animationName`, `willChange`) and `float` are never
+  read from the object, as in Chrome 159. A custom property (`--custom`) is
   not animated in A, and `composite` is checked but not kept: every
   effect replaces (§ 4). Both are DEBTS rows. Each value is parsed by libgarb as the declaration
   `name: value` would be (a value that does not parse drops that

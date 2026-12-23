@@ -28,6 +28,7 @@
 #include <dom/media.h>
 #include <dom/pointer.h>
 #include <dom/windows.h>
+#include <dom/workers.h>
 
 /* The handles for windows a script opened that one holder keeps
  * (window_open.inc): a browsing context's, or a binding's that has none.
@@ -73,6 +74,12 @@ canvas_status_t d_canvas_prepare(DValue *);
 os64_geometry_status_t d_canvas_allocate(void *,size_t,void **);
 void d_canvas_release(void *,void *,size_t);
 void d_image_changed(os64_dom_t *,const os64_html_change_t *);
+/* An img wrapper's source changed: its decode() promises are rejected
+ * (canvas_image.c). */
+void d_image_decodes_changed(DValue *e);
+/* `root`'s tree, `from`'s, is moving to another document: the decode()
+ * promises its imgs keep are rejected, as a change of source rejects them. */
+void d_image_decodes_adopted(os64_dom_t *from, const os64_html_node_t *root);
 JSValue d_image_dimension(os64_dom_t *, JSContext *, const os64_html_node_t *, bool height);
 int d_canvas_images_install(os64_dom_t *,JSContext *,JSValueConst);
 JSValue d_canvas_result(JSContext *,canvas_status_t);
@@ -106,7 +113,8 @@ typedef struct DActiveEvent { struct DActiveEvent *previous; JSValue value; } DA
  * HTML_ELEMENT, or one of the HTML kinds when it has one of its own; an
  * element in the SVG namespace is an SVG, its wrapper's prototype refined
  * to its tag's interface by svg_geometry.c from the name-only table's
- * (name_only.c); an element of another namespace is an ELEMENT. A text
+ * (name_only.c); an element in the MathML namespace is a MATHML, whatever
+ * its name; an element of another namespace is an ELEMENT. A text
  * node is a TEXT and a comment a COMMENT, each under CHARACTER_DATA,
  * which no node is itself. ATTR is Attr's, which is a Node
  * and no tree node: no Node member is installed on it, and it shadows
@@ -128,7 +136,9 @@ enum {
     D_PROTO_SOURCE,
     /* HTMLMediaElement's and HTMLAudioElement's (media.c), and
      * HTMLVideoElement's (video.c), the media row's. */
-    D_PROTO_MEDIA, D_PROTO_AUDIO, D_PROTO_VIDEO, D_PROTO_COUNT
+    D_PROTO_MEDIA, D_PROTO_AUDIO, D_PROTO_VIDEO,
+    /* MathMLElement's, under Element as SVGElement's is. */
+    D_PROTO_MATHML, D_PROTO_COUNT
 };
 /* A set of kinds is a d_kinds_t, bit `kind` for each (D_KIND): the tables
  * that put a member on some kinds' prototypes. GCC's 128-bit integer, so a
@@ -157,9 +167,15 @@ int d_node_type(const os64_html_node_t *node);
  * answer to a value out of range — a non-negative long, a long, the
  * unsigned kinds, and a span's and a row span's clamps. A row is a member
  * on the kinds `on` names; d_reflection_get and d_reflection_set
- * (controls.c) read every rule. */
+ * (controls.c) read every rule. K_STRING_NULLABLE is WebIDL's DOMString?:
+ * null while the attribute is absent, and a set of null or undefined
+ * removes it; a
+ * K_ENUM whose `missing` is NULL is nullable the same way. K_STEPS is a
+ * member with HTML's own steps over its attribute, which members.c runs
+ * itself (`number` names the steps); d_reflection_get never sees one. */
 enum { K_STRING, K_STRING_NULL_EMPTY, K_URL, K_BASE_URL, K_FORM_ACTION, K_BOOLEAN, K_ENUM, K_LIMITED_LONG,
-       K_LONG, K_UNSIGNED, K_LIMITED_UNSIGNED, K_UNSIGNED_FALLBACK, K_SPAN, K_ROW_SPAN };
+       K_LONG, K_UNSIGNED, K_LIMITED_UNSIGNED, K_UNSIGNED_FALLBACK, K_SPAN, K_ROW_SPAN, K_STRING_NULLABLE,
+       K_STEPS };
 typedef struct {
     const char *property, *attribute;
     uint8_t kind;
@@ -184,8 +200,10 @@ JSValue d_reflection_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
  * HTMLElement and SVG, HTMLElement's for the HTML kinds; -1 for Node, which
  * inherits Object's. */
 int d_proto_parent(int kind);
-/* The event types the binding names, which are the ones on<type> names and
- * os64_dom_listens count: the ones the host dispatches; the three the
+/* The counted event types, the ones os64_dom_listens counts and the
+ * handler-attribute mask has a bit for (event.c names the uncounted
+ * handler types, kUncounted, past D_EVENT_COUNT): the ones the host
+ * dispatches; the three the
  * binding fires at window for a script's failures (report.c);
  * readystatechange, which the binding fires itself (document.c); message
  * and messageerror, which a posted message's task fires at window
@@ -194,17 +212,20 @@ int d_proto_parent(int kind);
  * prerenderingchange, whose handlers exist though nothing here ever fires
  * them (browsing.c and document.c say why). A script may listen for any
  * other type. The handler
- * properties of the ones from SCROLL on are the Modern Web arc's, installed
- * by its table's rows (d_event_handler), not with the rest; SLOTCHANGE's
- * by shadow trees' install, with that switch (shadow.c, observer.c fires
- * it); the CSS animation events' by Web Animations' install, whose update
- * step fires them (webanimation.c); a media element's by the media row,
- * whose media turn fires them, with ERROR's (media.c); fullscreenchange's
- * and fullscreenerror's by the Fullscreen API's row, whose view-step turn
- * fires them (fullscreen.c); the CSS transition events' and the four
- * legacy webkit types' by Web Animations' install too (webanimation.c;
- * whether anything makes a transition event is DEBTS.md's CSS
- * transitions row's to say).
+ * properties of the ones from SCROLL on are the Modern Web arc's, there
+ * only with its switch on. GlobalEventHandlers', WindowEventHandlers',
+ * the body's, Document's own and the media elements' are installed
+ * together by event.c on all their holders, in Chrome's order (§ THE
+ * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires
+ * it). A handler defined by a standard that has an install of its own
+ * here, on an interface of its own or in a partial one, is installed by
+ * that install with the rest of its members, so it exists exactly when
+ * they do; one whose standard has none is event.c's.
+ * Fullscreen's view-step turn fires its two events (fullscreen.c).
+ * Web Animations' update step fires the CSS animation events
+ * (webanimation.c), and a media element's turn fires its media events
+ * (media.c); whether anything makes a transition event is DEBTS.md's CSS
+ * transitions row's to say.
  * A legacy webkit type is never made: a trusted event of its standard
  * twin is offered by that name where nothing heard it by its own
  * (event.c § THE LEGACY TYPES).
@@ -309,6 +330,38 @@ typedef struct DValueMore {
     DValue *implementation;
     /* Stable definition, even after adoption into another registry. */
     struct DDefinition *custom_definition;
+    /* An HTML or SVG element's [[CryptographicNonce]] (members.c): its
+     * text when `nonce_set`, d_alloc'd, `nonce_length` bytes that may hold
+     * a NUL; else the slot follows the nonce attribute, which every change
+     * of it through libdom's door restores. */
+    char *nonce;
+    size_t nonce_length;
+    bool nonce_set;
+    /* An element's `part` DOMTokenList, made once ([SameObject], mixin.c). */
+    DValue *part_list;
+    /* An element's aria element reflections (members.c): an object with
+     * no prototype, made at the first read or set of one, holding by
+     * index the explicitly set elements' weak references and the cached
+     * frozen arrays. A bit of
+     * `aria_cleared` per slot says what was set there is cleared: its
+     * attribute changed, or the reflection was set to null, since an
+     * element was set there. */
+    DValue *aria;
+    uint8_t aria_cleared;
+    /* An img's decode() promises waiting on its request (canvas_image.c):
+     * an engine array of resolve and reject functions in pairs, made at the
+     * first such call; `decodes_owed` is how many pairs. `image_changes`
+     * counts the changes to its source, which a decode of an image already
+     * complete compares at its microtask. `decodes_doomed`: a change came
+     * with no script running to reject them, so the next report does.
+     * `report_changes` is `image_changes` when the request's load or error
+     * was taken for dispatch, and `report_armed` says decodes were kept
+     * then: the settle that follows the event settles only those, so a
+     * handler that changes the source and decodes again leaves its new
+     * promise for its own request's report. */
+    DValue *decodes;
+    uint32_t decodes_owed, image_changes, report_changes;
+    bool decodes_doomed, report_armed;
 } DValueMore;
 /* A wrapper, or another engine value the binding holds strongly: the
  * members an entry of any kind is likely to use, among them a node's
@@ -342,6 +395,9 @@ struct DValue {
     /* An element's record that some Attr has been attached to (attr.c), so
      * its mark looks for them; never cleared. */
     bool attrs_attached;
+    /* A style object's own entry: its D_STYLE_SHADOWED and
+     * D_STYLE_LISTING bits (d_style_names). */
+    uint8_t style_shadow;
     /* A plain target's entry IN THE OBJECT (d_event_target_init): this
      * record is the first member of the object's own state, outside the
      * registry; `value` is the object itself, not a reference; its
@@ -426,6 +482,8 @@ struct DListener {
     /* Handler slots only: the content attribute's text when last looked at
      * (NULL: absent), so a changed or removed attribute is noticed. */
     char *seen;
+    /* Its type's handler kind (event.c's type_kind): a counted D_EVENT_*,
+     * an uncounted type's past D_EVENT_COUNT, or -1. */
     int kind;
     uint8_t handler;
     bool capture, once, removed;
@@ -480,9 +538,14 @@ struct DTimer {
  * `link` whose sheet object is on a binding's owned list (rules.c), so the
  * sheets' listener tells a record about it by one load; cleared when the
  * object Detaches. SHEET_RUN: SHEET's FRAME_RUN, a node of a removed run
- * the sheets' listener is reading. */
+ * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
+ * (HTML § 4.12.1), set on a script libdom makes for a script and cleared
+ * when its async attribute is set or removed through libdom's door (a
+ * removal that finds no attribute changes nothing); a parser's script
+ * never has it (HTML sets it when one is prepared: DEBTS, "A parsed
+ * script reads `async` false"). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
-       D_BINDING_SHEET_RUN = 16 };
+       D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -520,6 +583,12 @@ typedef struct {
 typedef struct {
     const os64_html_node_t *physical, *effective, *legacy, *pending, *capture, *down[3];
     os64_dom_event_t last;
+    /* The screen position of the last sample this binding was given and
+     * whether there was one (`seen`, from the binding's birth on), and the
+     * current sample's distance from it: a move's movementX and movementY,
+     * 0 for the first sample. */
+    double seen_x, seen_y, movement_x, movement_y;
+    bool seen;
     uint16_t buttons;
     bool available, running, cancel_owed, canceling, draining, suppress, over_owed, mouse_over_owed;
     DMutationConsumer mutations;
@@ -637,6 +706,13 @@ struct os64_dom_cluster {
     uint64_t frames_removed;
 };
 
+/* Whose global a binding is (WORKERS.md § The binding). A window's has a
+ * document. A dedicated worker's has none (`document` and `state` are
+ * NULL): its global is built from the worker floor and the modern rows
+ * exposed to workers, and a row installed in both kinds never reads the
+ * document. */
+enum { D_KIND_WINDOW, D_KIND_WORKER };
+
 struct os64_dom {
     os64_js_runtime_t *runtime;
     os64_js_realm_t *realm;
@@ -657,6 +733,21 @@ struct os64_dom {
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
+    uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
+    /* A worker's binding (worker.c): its name, `worker_name_length` bytes
+     * of the binding's memory (NULL for ""); its WorkerLocation;
+     * WorkerGlobalScope.prototype (NULL until the modern rows make it);
+     * and whether its script called close(). */
+    char *worker_name;
+    size_t worker_name_length;
+    DValue *worker_location, *worker_scope;
+    bool worker_closing;
+    /* The workers' provider (dom/workers.h), copied; in a worker, its own
+     * link to its owner. The Worker objects whose workers live, each held
+     * until its end is taken (worker.c). */
+    os64_dom_workers_t workers;
+    os64_dom_link_t worker_link;
+    struct DWorkerObject *workers_live;
     bool closed;
     bool departure_finishing, departure_finished;
     bool installing;
@@ -716,6 +807,9 @@ struct os64_dom {
      * CDATA section's Text kind and a PI's (data_nodes.c). */
     DValue *cdata_proto, *pi_proto;
     os64_dom_geometry_stats_t geometry_stats;
+    /* Native work charged since the script budget was last checked, in the
+     * units § The work counter names (d_work). */
+    uint32_t work;
     JSClassID anchor_class, node_class, collection_class, event_class, style_class, token_class, map_class;
     /* Attr and NamedNodeMap (attr.c), and the map's prototype. The
      * attached Attrs, found by element and name (a table of chains that
@@ -838,7 +932,8 @@ struct os64_dom {
     unsigned ua_brands_major;
     /* Function.prototype.toString under the Chrome agent (chrome.c):
      * Function.prototype, the engine's toString, bind and Proxy, taken at
-     * the binding's install (d_chrome_install), before any page ran, and
+     * the binding's install (d_chrome_install, a worker's
+     * d_chrome_worker_install), before any page ran, and
      * Chrome's own toString, made the first time it is put in place; NULL
      * without the Modern Web's switch. A bound function's class and a
      * proxy's are learned at Chrome's toString's first call (fn_classes),
@@ -939,6 +1034,21 @@ struct os64_dom {
     os64_dom_view_provider_t view;
     os64_dom_view_t view_seen;
     bool view_stepped;
+    /* The resolving functions of the scrollIntoView promises the next view
+     * step settles, each promise's resolve then reject, in call order: an
+     * engine array, made at the first call and held by the registry, so a
+     * binding's close lets them go unsettled with its other held values
+     * (view.c). `reveals_owed` is how many promises it holds; a step takes
+     * the array and leaves the entry holding undefined until the next
+     * call. */
+    DValue *reveals;
+    uint32_t reveals_owed;
+    /* How many img wrappers made in this window keep decode() promises
+     * (canvas_image.c), whatever document their img is in now: a wrapper's
+     * decodes are counted on the binding that made it. A move of a tree
+     * to another document looks for them only while there are some, which
+     * misses a wrapper adopted from another window (DEBTS.md). */
+    uint32_t image_decoders;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
@@ -950,7 +1060,7 @@ struct os64_dom {
     void *text_style_opaque;
     struct os64_dom_computed *snapshot;
     JSClassID computed_class, media_class;
-    DValue *computed_prototype, *media_prototype, *media_event_prototype;
+    DValue *media_prototype, *media_event_prototype;
     /* The page's MediaQueryLists, in the order they were made (view.c's
      * DMedia): a list is the binding's while its object lives, and while a
      * listener holds it. */
@@ -1053,12 +1163,15 @@ struct os64_dom {
      * values the two hold (the registry's fifth list); the promise whose
      * unhandledrejection is being fired and whether a handler reached it
      * meanwhile; and whether an error event is being fired, when a second
-     * error is reported to no page (HTML's error reporting mode). */
+     * error is dispatched at no global (HTML's error reporting mode): a
+     * window's goes no further, and a worker's is held in the firing
+     * frame's slot (`nested_error`, report.c's DNested) for its Worker. */
     DValue *error_event_prototype, *rejection_event_prototype, *report_fire, *error_constructor;
     struct DPending *errors, *errors_last, *handled, *handled_last;
     size_t pending_held;
     const void *rejection_firing;
     bool rejection_handled, reporting_error;
+    struct DNested *nested_error;
     /* The rejections past the task's first failure told to the host one by
      * one so far, and those only counted (report.c's D_REJECTIONS_TOLD). */
     uint32_t rejections_told;
@@ -1083,8 +1196,23 @@ struct os64_dom {
     struct DScriptName *script_names;
     uint32_t script_name_count, script_name_cap;
     uint32_t running_script, calling_script, task_script, thrown_script;
+    /* An error that left an imported script (a worker's importScripts) and
+     * that script, held until the error is heard or the task closes: told
+     * uncaught, it is the import's, as Chrome names its file (report.c's
+     * d_script_import_escaped). `escape_held` says whether one is. */
+    JSValue escape_error;
+    uint32_t escape_script;
+    bool escape_held;
     DValue *filename_getter, *weak_set[3], *muted_promises;
     bool muted_forgotten;
+    /* The engine's WeakRef and WeakRef.prototype.deref, taken before any
+     * page ran: an aria element reflection's weak references (members.c). */
+    DValue *weak_ref[2];
+    /* How many times a script filled the empty nonce slot of a wrapper
+     * this binding made; never lowered, so zero in every binding of a
+     * cluster says no slot holds a script's text and a clone has none to
+     * carry (members.c). */
+    uint32_t nonce_slots;
     /* P1-Da, the document's state (document.c): its readiness, moved by
      * the host's DOMContentLoaded and load dispatches; the referrer the
      * host gave, the binding's own copy (NULL for none); the script
@@ -1398,8 +1526,11 @@ JSValueConst d_window_this(os64_dom_t *);
 int d_window_identity_prepare(JSContext *, os64_dom_t *, DBrowsingContext *);
 bool d_window_identity_fit(os64_dom_t *);
 bool d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
-/* Bootstrap prototypes for private origin-bearing Windows; undefined selects
- * Object.prototype for the EventTarget prototype's parent. */
+/* The global's bootstrap prototypes: the immutable-prototype object a private
+ * origin-bearing Window's chain uses (an ordinary one without an origin;
+ * undefined selects Object.prototype for the EventTarget prototype's
+ * parent), and WindowProperties, the object between Window.prototype and
+ * `parent`, which every Window has. */
 JSValue d_global_prototype(os64_dom_t *, JSContext *, JSValueConst);
 JSValue d_window_named_prototype(os64_dom_t *, JSContext *, JSValueConst);
 JSValue d_binding_global(os64_dom_t *, JSContext *);
@@ -1446,6 +1577,9 @@ void d_navigation_authority_free(os64_dom_cluster_t *);
  * d_context refuses first, for a member that answers without it. */
 bool d_closed(const os64_dom_t *dom);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
+/* d_context's answer for libdom's own ABI, with nothing thrown: for a hook
+ * whose refusal is an answer of its own rather than an error. */
+bool d_context_usable(os64_dom_t *dom, JSContext *ctx);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
 bool d_delivery_active(const os64_dom_t *dom);
@@ -1483,6 +1617,67 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
     return asking == target->own_context && target->browsing_context &&
         target->browsing_context->active == target;
 }
+/* THE WORK COUNTER. Native work cannot be preempted, so a call checks the
+ * script budget after it (os64_js_check_budget), and the check reads the
+ * clock: a system call on os64, and a millisecond of page time on the WPT
+ * runner's clock, which is more than a short style read costs. So a call
+ * charges `dom->work` for what it did (d_work), and the budget is checked
+ * when the count reaches D_WORK_CHECK, the count then starting over.
+ * - A call checks before it works (an entry charge of nothing, which
+ *   checks when the count is at the threshold) and charges its work when
+ *   it is done, by whatever path it ends, refused or failed included: the
+ *   charge sits where the walk ends, not on the path that succeeds.
+ * - The charge and the check are on ONE binding, so the count a call
+ *   raises is the count its own next check reads: a style call's is the
+ *   binding it came in through (the member's own, or the style object's
+ *   for its exotic methods), a geometry or view call's the binding whose
+ *   provider it asks (an element's owner). Each is one of the running
+ *   script's cluster, and every binding of a cluster checks the same
+ *   budget: they share the cluster's runtime, which os64_js_check_budget
+ *   reads.
+ * - A failed check throws at the call that made it and leaves the count at
+ *   the threshold, so every later call on that binding checks before it
+ *   works. A call ending with an exception already pending counts its work
+ *   without a check (d_work_count), the exception standing, and the next
+ *   call checks.
+ * - So work done past the budget's end is at most a threshold and one
+ *   call's own work for each binding the script calls through; a style
+ *   call's own work is bounded by its text, STYLE_MAX (style.c).
+ * - The unit is a byte of declaration text a style walk passes: the walk
+ *   parses every declaration it passes, which is most of a style call's
+ *   cost.
+ * - D_WORK_CHECK is 16384 bytes: about 500 reads of a three-declaration
+ *   style, under 3 ms of host time at frames_cost's styleRead (5.4 us a
+ *   read of 33 bytes). The clock is read once in hundreds of such calls,
+ *   and a loop of short style calls overruns the budget by milliseconds.
+ * - D_WORK_ANSWERED is what a geometry, view or computed-style call
+ *   answered from a layout already made charges: about a short
+ *   declaration's walk. It is not measured; it only has to be small next
+ *   to the threshold and more than nothing, so a loop of such calls still
+ *   reaches a check.
+ * - A call that made a layout or a restyle checks at once (d_work_check):
+ *   its work has no bound worth counting. */
+#define D_WORK_CHECK ((uint32_t)16384)
+#define D_WORK_ANSWERED ((uint32_t)64)
+/* `units` charged to `dom`, then the budget checked if the count reached
+ * D_WORK_CHECK; false with InvalidStateError (`message`) thrown when the
+ * check fails, the count left at the threshold so the next call checks
+ * too. */
+bool d_work(os64_dom_t *dom, JSContext *ctx, size_t units, const char *message);
+/* `units` counted and nothing checked, the count stopping at D_WORK_CHECK:
+ * for a call that ends with an exception already pending, which a failed
+ * check must not replace. A count at the threshold makes the binding's
+ * next d_work check, so that call throws the budget's error. */
+void d_work_count(os64_dom_t *dom, size_t units);
+/* The budget checked now, the count starting over: false with
+ * InvalidStateError (`message`) thrown when it fails. */
+bool d_work_check(os64_dom_t *dom, JSContext *ctx, const char *message);
+/* After a provider call that reported `layouts`: the budget checked now
+ * when it made a layout or a restyle, D_WORK_ANSWERED charged when it
+ * answered from one already made. */
+bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, const char *message);
+
+static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KIND_WORKER; }
 /* Service-creating methods refuse inactive owners after argument conversion. */
 bool d_require_active(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.
@@ -1495,6 +1690,13 @@ bool d_provider_begin(os64_dom_t *dom, JSContext *ctx);
 void d_provider_hold(os64_dom_t *dom);
 void d_provider_leave(os64_dom_t *dom);
 bool d_provider_busy(const os64_dom_t *dom);
+/* The stop a host's synchronous run asks between its waits (a synchronous
+ * XMLHttpRequest, importScripts), `ctx` the binding: true once the binding
+ * is inactive or the script task is out of budget. libjs's check answers
+ * no once the task's deadline has passed or the runtime was cancelled, and
+ * latches it, so a run that outlives the task ends the task the way any
+ * script out of time ends: one mechanism, not two. */
+bool d_task_stop(void *ctx);
 /* Read-only host queries borrow mutable provider state. Inactive documents
  * return their saved samples without calling the host. Service creators
  * must recheck activity after a clock callback before publishing work. */
@@ -1644,8 +1846,20 @@ JSValue d_canvas_method(JSContext *ctx, JSValueConst self, JSValue *data, d_canv
 void d_images_moved(os64_dom_t *dom);
 /* Before `node` goes under `parent` (dom, the parent's owner): when it
  * comes from another document, d_images_moved for the binding it leaves and
- * the one it enters. */
-void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node);
+ * the one it enters, and in *moved what d_documents_committed needs to
+ * reject the decodes its images' old binding kept, once the move is made:
+ * `node`, or a fragment's children, which end up before `stop`. A move
+ * refused (NotFoundError, HierarchyRequestError, memory) leaves them
+ * pending. */
+typedef struct DMoved {
+    const os64_html_node_t *first, *stop;
+    bool one;
+    os64_dom_t *from;
+} DMoved;
+void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node,
+                       const os64_html_node_t *stop, DMoved *moved);
+/* After the verb: its status, and the decodes rejected when it moved. */
+void d_documents_committed(const DMoved *moved, int64_t status);
 /* The record of the node's wrapper, the wrapper made when it has none, and
  * the wrapper itself in *held, which the caller frees when it is done with
  * the record. NULL with an exception pending when it could not be made. */
@@ -1712,6 +1926,10 @@ const char *d_shadow_name(size_t index);
 /* Whether a custom element definition lists "shadow" in disabledFeatures
  * (custom.c). */
 bool d_custom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element);
+/* The same question for an element no binding has seen, in a parse's own
+ * document (content.c's declarative templates): its definition by name in
+ * `dom`'s registry. */
+bool d_custom_name_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element);
 /* The interfaces that are a name and no more (name_only.c, LIBDOM.md
  * § The name-only interfaces): every row's prototype, made with the
  * binding's node prototypes, switch on or off, so a wrapper's chain is
@@ -1738,6 +1956,10 @@ bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *el
 int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_node_install(os64_dom_t *dom, JSContext *ctx);
 int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* Document.prototype's handlers, its own, then GlobalEventHandlers' and
+ * DocumentAndElementEventHandlers', as Chrome lists them, after every row
+ * has given it its other members (event.c). */
+int d_event_document_install(os64_dom_t *dom, JSContext *ctx);
 int d_timer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_event_drain(os64_dom_t *dom);
@@ -1840,6 +2062,11 @@ int d_event_composed_install(os64_dom_t *dom, JSContext *ctx);
 int d_event_target(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSClassID class_id,
                    int (*resolve)(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool make,
                                   DValue **entry));
+/* on<kind> on `prototype`, an accessor pair of its own. Its getter and
+ * setter answer only for a receiver of the holder's interface when the
+ * holder is window, Document's, Element's, an element interface's that
+ * holds handlers (event.c's kHolderKinds) or ShadowRoot's; on any other
+ * prototype, for any event target of the binding. */
 int d_event_handler(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, int kind);
 int d_dispatch_plain(os64_dom_t *dom, JSContext *ctx, JSValueConst event, DValue *target);
 JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubbles,
@@ -1911,6 +2138,10 @@ void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
+/* The node after `at` among everything a deep clone of `root` copies: tree
+ * order, entering a clonable shadow root or a template's contents before
+ * the owner's children; NULL past the last (window.c). */
+const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 /* -1 with an exception pending when a script run inside the verb was
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
@@ -1925,6 +2156,9 @@ size_t d_script_collect(const os64_html_node_t *node,
 bool d_connected(const os64_html_node_t *node);
 bool d_in_window_tree(const os64_dom_t *dom, const os64_html_node_t *node);
 const os64_html_node_t *d_form_owner(const os64_html_node_t *node);
+/* An element's action (window.c), by A_*: a click, focus and blur, and a
+ * form's submit, requestSubmit with no submitter, and reset. */
+enum { A_CLICK, A_FOCUS, A_BLUR, A_SUBMIT, A_REQUEST_SUBMIT, A_RESET };
 JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int action);
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta);
@@ -2036,12 +2270,14 @@ enum {
  * (thead, tbody, tfoot children of it), the thead's first and the tfoot's
  * last, each group in tree order (HTML § 4.9.1); SECTION_ROWS a section's
  * tr children; CELLS a row's td and th children; AREAS a map's area
- * descendants. */
+ * descendants. TAG_NS is getElementsByTagNameNS's: elements whose local
+ * name is the query's `name` and whose namespace is its `named`; either
+ * may be "*" for any, and a NULL `named` is no namespace (d_collection_ns). */
 enum { D_QUERY_GENERIC, D_QUERY_IMAGES, D_QUERY_FORMS, D_QUERY_LINKS, D_QUERY_SCRIPTS, D_QUERY_CONTROLS,
        D_QUERY_DOCUMENT_NAMES,
        D_QUERY_CLASSES, D_QUERY_NAME, D_QUERY_OPTIONS, D_QUERY_SELECTED_OPTIONS, D_QUERY_LABELS,
-       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_DOCUMENT_ALL, D_QUERY_ALL_NAMED,
-       D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
+       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TAG_NS, D_QUERY_DOCUMENT_ALL,
+       D_QUERY_ALL_NAMED, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
        D_QUERY_CELLS, D_QUERY_AREAS };
 /* The live HTMLCollection of a table kind (above) that `owner` has,
  * made once ([SameObject]) and kept on its entry; NULL with an exception
@@ -2099,6 +2335,21 @@ const os64_html_node_t *d_form_control(const os64_html_node_t *form, uint32_t in
 /* `keeper` as d_collection's. */
 JSValue d_special_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, unsigned kind,
                              const char *named, const DValue *keeper);
+/* getElementsByTagNameNS (DOM § 4.2.6): a new live collection of `root`'s
+ * descendant elements named `local` in namespace `ns` (NULL for none, "*"
+ * for any; `local` "*" for any). */
+JSValue d_collection_ns(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, const char *ns,
+                        const char *local);
+/* DOM § 4.4's namespace lookups from `start`, the element the node's
+ * steps begin at (an element itself, a document's document element, an
+ * Attr's element, another node's parent element; NULL for none):
+ * lookupPrefix, lookupNamespaceURI and isDefaultNamespace by `magic`, a
+ * D_NS_* below, argv[0] their argument. node.c's. */
+JSValue d_namespace_lookup(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *start, int magic, int argc,
+                           JSValueConst *argv);
+/* The element a node's namespace lookups begin at (d_namespace_lookup). */
+const os64_html_node_t *d_namespace_start(const os64_html_node_t *node);
+enum { D_NS_LOOKUP_PREFIX, D_NS_LOOKUP_URI, D_NS_IS_DEFAULT };
 JSValue d_classic_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, unsigned kind);
 int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* document.all (all.c, HTML § 2.6.2.1): the HTMLAllCollection class, its
@@ -2141,11 +2392,14 @@ bool d_exception_catchable(JSContext *ctx);
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
-/* The Modern Web arc's surface (modern.c): the table's rows installed when
- * options.modern is set, and each name a row declares, by index across the
- * table, NULL past the last, for the harness that holds the rows to it. */
+/* The Modern Web arc's surface (modern.c): the table's rows for the
+ * binding's kind installed when options.modern is set, and each name a row
+ * declares for window (d_modern_name) or for a worker's global
+ * (d_modern_worker_name), by index across the table, NULL past the last,
+ * for the harness that holds the rows to it. */
 int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 const char *d_modern_name(size_t index);
+const char *d_modern_worker_name(size_t index);
 /* The table's rows' installers, each in the file its slice owns. */
 int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2206,6 +2460,9 @@ void d_chrome_agent(os64_dom_t *dom);
  * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
  * and the intrinsics Chrome's toString uses, taken before any page runs. */
 int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* d_chrome_install's for a dedicated worker's global (chrome.c): the
+ * intrinsics alone. */
+int d_chrome_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* A member's receiver refused (chrome.c): Blink's "Illegal invocation"
  * while the realm's error dialect is V8's, `own` otherwise. Throws and
  * returns JS_EXCEPTION. */
@@ -2375,7 +2632,9 @@ void d_report_free(os64_dom_t *dom);
  * fired now when a script is running, which is HTML's timing, or else left
  * for the task's next turn between calls. `script` is the script whose
  * failure it is, which decides whether it is muted. Nothing with the switch off, while an
- * error event is being fired, or after a sticky failure. */
+ * error event is being fired, or after a sticky failure. In a worker, an
+ * error nothing cancelled (nothing listening included) goes to the
+ * provider's `report` (dom/workers.h). */
 void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
 /* d_report for `script`'s failure (event.c): a nested dispatch's listener's,
  * or reportError's, whose script is the one that called it. d_report
@@ -2390,6 +2649,17 @@ void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
  * runs itself; os64_dom_script_name writes it too, but also makes it the
  * running script. False when `cap` is too small. */
 bool d_script_page_name(char *out, size_t cap);
+/* A worker's imported script's name, written to `out` as
+ * os64_dom_script_name writes one, for its own address: muted as the host
+ * judged its response, not by the address. It does not make it the running
+ * script. Its number, which is the page's or the foreign placeholder's
+ * when the binding's budget refused a record. */
+uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char *out, size_t cap);
+/* `error` left the imported script `script` uncaught there: held, so that
+ * if it is heard uncaught it is that script's. An error already held is
+ * kept, the innermost import's, as it passes out through the scripts that
+ * imported it. */
+void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
 /* The script a callback handed to the binding belongs to, asked as it is
  * handed over: the name it was compiled under when that is one of the
  * binding's (read through Function.prototype's own fileName getter), else
@@ -2647,6 +2917,25 @@ int d_fetch_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_xhr_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* FileReader (file_reader.c; BLOB_URLS.md decision 10). */
 int d_file_reader_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A dedicated worker's global (worker.c; WORKERS.md § The worker's own
+ * members): the scopes, WorkerLocation, WorkerNavigator and the global's
+ * own members, a row of workers alone; the name and nothing else of the
+ * worker's freed with its binding. */
+int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* After every row: WorkerGlobalScope's members moved from the global to
+ * its prototype (worker.c). */
+int d_worker_scope_settle(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_worker_free(os64_dom_t *dom);
+/* The Worker interface (worker.c), a row of windows and workers both; and
+ * the Worker objects a binding holds, let go, each worker's host told its
+ * owner is gone, at the binding's departure or its drain, whichever is
+ * first. */
+int d_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_workers_drain(os64_dom_t *dom);
+/* WorkerNavigator.prototype's members (classic.c), answered as the
+ * window's Navigator answers each, and navigator.languages (window.c). */
+int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
+int d_languages_install(os64_dom_t *dom, JSContext *ctx);
 /* ProgressEvent (event.c): the interface, and one made for a dispatch. */
 int d_progress_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_progress_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool computable, double loaded,
@@ -2662,6 +2951,12 @@ JSValue d_dom_exception(os64_dom_t *dom, JSContext *ctx, const char *name, const
  * -1 with an exception pending. */
 #define D_SEQUENCE_MAX 65536
 int d_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out, size_t *count);
+/* WebIDL's sequence<Element>: the same, each value checked as it is
+ * yielded, so a value that is no Element of this binding cluster is a
+ * TypeError before the iterator is asked again; the iterator is not
+ * closed, as WebIDL's conversion does not close it (blob.c). */
+int d_element_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out,
+                       size_t *count);
 void d_sequence_free(JSContext *ctx, JSValue *items, size_t count);
 /* encoding.c's buffer sources for the other rows: 1 with the bytes a
  * BufferSource holds now (borrowed), 0 for a value that is not one, -1
@@ -2923,8 +3218,9 @@ int d_custom_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 int d_event_path_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* ── The node row (0f's P1a and after; INTERFACES_FORMS.md): Node's
  * getRootNode, baseURI and normalize, Text's own members and Element's
- * names (mixin.c), and Attr's answers to Node's three beside them
- * (attr.c), whose shadow covers Node.prototype whole. ── */
+ * names (mixin.c), and Attr's answers to Node's three beside them, and to
+ * the members table's namespace lookups on Node (attr.c), whose shadow
+ * covers Node.prototype whole. ── */
 int d_nodes_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_attr_nodes_install(os64_dom_t *dom, JSContext *ctx);
 /* Node's `baseURI` for a node of a document (mixin.c): that document's base
@@ -2949,6 +3245,42 @@ JSValue d_child_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
 /* The element kinds whose members are reflections, and a title's text and
  * a body's window-reflecting handlers (elements.c, 0f's P6a). */
 int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* THE MEMBERS OTHER BROWSERS HAVE (members.c, MEMBERS.md § One table):
+ * the Modern Web row that puts the table's members on their interfaces'
+ * prototypes. The hooks its slots need: d_members_attr_changed, from
+ * libdom's one door for attributes (attr.c) after an attribute in no
+ * namespace, `name`, is set or removed, which returns a nonce, an async
+ * attribute or an aria element
+ * reflection to following its attribute; d_members_made, for an element
+ * or subtree libdom makes at a script's asking, since HTML gives every
+ * script so made FORCE ASYNC, where the parser makes its own without;
+ * d_members_cloned, after a clone, which carries each nonce slot a script
+ * set from `from`'s tree to `to`'s (the two have one shape, what
+ * d_clone_walk_next visits). */
+int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A row's place that is no node kind's prototype: MouseEvent's (with the
+ * UI event row) and ShadowRoot's (with shadow trees). */
+enum { D_PLACE_MOUSE_EVENT = D_PROTO_COUNT, D_PLACE_SHADOW_ROOT };
+/* The behaviour of a members.c row of the state or method form, a family
+ * file's: called after the row's brand check, with the receiver's own
+ * binding, `node` the receiver (NULL at a place no node is), `magic` the
+ * row's own with D_SET for a set, and the call's arguments. */
+typedef JSValue DMemberFamily(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node,
+                              int magic, int argc, JSValueConst *argv);
+/* Element's scrollIntoView, view.c's (members.c's F_VIEW rows), by magic. */
+enum { D_VIEW_SCROLL_INTO_VIEW };
+DMemberFamily d_view_member;
+/* Element's checkVisibility, content.c's (members.c's F_VISIBILITY row). */
+DMemberFamily d_visibility_member;
+/* HTMLImageElement's decode, canvas_image.c's (members.c's F_IMAGE row). */
+DMemberFamily d_image_decode_member;
+/* setHTMLUnsafe, getHTML and the HTMLUnsafe partials, content.c's
+ * (members.c's F_HTML rows), by magic. */
+enum { D_HTML_SET, D_HTML_GET, D_HTML_APPEND, D_HTML_PREPEND, D_HTML_BEFORE, D_HTML_AFTER, D_HTML_REPLACE_WITH };
+DMemberFamily d_html_member;
+void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
+void d_members_made(const os64_html_node_t *made);
+int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The tables' tree verbs and collections, and a map's areas (tables.c,
  * 0f's P6b). */
 int d_tables_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -3097,8 +3429,12 @@ int d_validity_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * (forms.c, 0f's P3b). */
 int d_forms_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* What a DOMTokenList is over: `class` (a classList), `rel` (a relList),
- * `for` (an output's htmlFor), `sandbox` (an iframe's sandbox). */
-enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR, D_TOKENS_SANDBOX };
+ * `for` (an output's htmlFor), `sandbox` (an iframe's sandbox), `part`
+ * (an element's part). */
+enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR, D_TOKENS_SANDBOX, D_TOKENS_PART };
+/* An element's part (mixin.c): a DOMTokenList over `part`, made once, with
+ * no supported tokens. */
+JSValue d_part_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* An output's htmlFor (mixin.c): a DOMTokenList over `for`, made once. */
 JSValue d_for_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* An iframe's sandbox (mixin.c): a DOMTokenList over `sandbox`, made once,
@@ -3242,11 +3578,13 @@ typedef struct {
  * leaves the transfer list as it was. */
 uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length);
 void d_clone_pack_free(uint8_t *bytes);
-/* Where a pack came from, for the ports it carries: the link, and the low
- * bit of every lane the sender gives (dom/windows.h). */
+/* Where a pack came from, for the ports it carries: the link, the low bit
+ * of every lane the sender gives (dom/windows.h), and whether the link is a
+ * worker's (its lanes told through the workers provider). */
 typedef struct {
     os64_dom_link_t link;
     uint8_t introducer;
+    bool worker;
 } DLaneSource;
 /* Bytes a pack, as a record of `dom`'s engine that d_clone_read takes; or
  * NULL with `refusal` naming the rule the bytes broke and no exception
@@ -3260,6 +3598,25 @@ typedef struct {
  * slot (D_UNPACK_LANE). */
 DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
                        const DLaneSource *source, DUnpackRefusal *refusal);
+/* A message that crossed to `dom` as a pack (window_open.inc): from
+ * another window, or between a worker and its owner. */
+typedef struct {
+    const uint8_t *pack;
+    size_t pack_length;
+    const char *origin;            /* event.origin */
+    const DLaneSource *lanes;      /* where its ports came from; NULL refuses a port */
+    os64_dom_arrival_refusal_t *refusal;
+    bool refused;                  /* it became a messageerror */
+    bool unpacked;                 /* the pack became a record: the lanes it names opened here */
+} DArrival;
+/* The event a message's task fires, made in the task: `source` its source
+ * (held by the event), its data the pack read in the target's realm and
+ * its ports those the pack carried (each lane opened by the unpack, and
+ * landed once the event exists), or messageerror with the rule broken
+ * when the bytes are no pack (or, rule 0, when the read threw something a
+ * page may catch). A pack that breaks a lane's rule sets the refusal's
+ * `lane`. JS_EXCEPTION when the engine failed. */
+JSValue d_arrival_event(os64_dom_t *dom, JSContext *ctx, DArrival *a, JSValueConst source);
 /* The lanes a pack's transfer slots name, from its bytes alone, each given
  * to `each` in slot order (os64_dom_pack_lanes is the host's face of it). */
 os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, uint8_t introducer,
@@ -3296,6 +3653,16 @@ void d_lanes_free(DLanes *lanes);
 /* A lane an unpack opened, ended without a word: its pack made no record,
  * and the host closes every lane such a pack names. */
 void d_lane_forget(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane);
+/* Every lane of `link` in `dom`'s runtime ended without a word: the link
+ * delivers nothing more (os64_dom_link_ended), or its worker is going. */
+void d_lanes_link_end(os64_dom_t *dom, os64_dom_link_t link);
+/* A message to the worker at the other end of `link` (worker.c's post,
+ * from a Worker object or a worker's global): each port in the transfer
+ * list given a lane of that link, as a post to another window's are. 1
+ * when posted, 0 for a post that answers nothing (the link is gone), -1
+ * with the exception pending. */
+int d_worker_post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, DClone *clone, const JSValue *transfer,
+                  size_t count);
 /* A new frozen array of `count` values, each duplicated (event.c): what
  * WebIDL's FrozenArray is. */
 JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count);
@@ -3309,6 +3676,13 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_clone_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int at, JSValue **list,
                      size_t *count);
 int d_clone_objects(JSContext *ctx, const JSValue *list, size_t count);
+/* postMessage(message, transfer) and postMessage(message, {transfer})
+ * (message.c): argv[1] told apart as WebIDL's overload resolution tells a
+ * sequence from a dictionary, the list each an object, freed by the
+ * caller with d_sequence_free whatever this answers. 0, or -1 with an
+ * exception pending. */
+int d_post_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, JSValue **transfer,
+                    size_t *count);
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);
@@ -3381,6 +3755,12 @@ JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, J
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* Whether `value` is a MouseEvent, or one of its heirs', of this runtime:
+ * the brand check of members.c's rows at MouseEvent's place. */
+bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value);
+/* MouseEvent's numbers members.c's rows carry (event.c), by magic. */
+enum { D_MOUSE_OFFSET_X, D_MOUSE_OFFSET_Y, D_MOUSE_LAYER_X, D_MOUSE_LAYER_Y, D_MOUSE_MOVEMENT_X, D_MOUSE_MOVEMENT_Y };
+DMemberFamily d_mouse_member;
 /* The events an element's action fires (window.c), as HTML makes them:
  * a click at `node`, a PointerEvent whose view is the window when `node`
  * is in the window's document, untrusted (element.click()'s) unless it
@@ -3482,10 +3862,79 @@ bool d_prefix_valid(const char *text, size_t length);
 JSValue d_style(os64_dom_t *dom, JSContext *ctx, JSValueConst self);
 int d_style_install(os64_dom_t *dom, JSContext *ctx);
 /* Sets `name: value` in the element's style attribute, as
- * style.setProperty(name, value) does; an empty value removes it. */
+ * style.setProperty(name, value) does; an empty value removes it. The work
+ * is charged to and checked on `dom`, the calling binding (§ The work
+ * counter). */
 JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *name,
                       const char *value);
 extern JSClassExoticMethods d_node_exotic, d_style_exotic;
+/* What a property key is to a CSSStyleDeclaration (style.c; MEMBERS.md
+ * § The style object): one of its indices, a name libgarb reads (`at` is
+ * its garb_prop_name_at index), a name yonder does not draw, which only a
+ * binding under a Chrome agent answers to (`at` indexes style.c's undrawn
+ * table), or nothing of the declaration's, which its prototype answers. A
+ * key is read without allocating for an ASCII name; no spelling of a name
+ * is D_STYLE_NAME_CAP bytes long. `spelled` says the key spells a name of
+ * either table whatever this binding answers to (an agent's or switch's
+ * change can make it one). */
+typedef enum { D_STYLE_NONE, D_STYLE_INDEX, D_STYLE_DRAWN, D_STYLE_UNDRAWN } DStyleKind;
+#define D_STYLE_NAME_CAP 64
+typedef struct {
+    DStyleKind kind;
+    uint32_t index;
+    int32_t at;
+    bool spelled;
+} DStyleKey;
+/* -1 with an exception pending, else 0 with *key filled. */
+int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key);
+/* A declaration's shadow bits (DValue.style_shadow, a computed
+ * declaration's own): D_STYLE_SHADOWED from a define that let an ordinary
+ * property over a name (a page's accessor) until a listing finds none
+ * there; D_STYLE_LISTING while d_style_names reads the object's ordinary
+ * keys, when the object's own-names hook answers none. */
+enum { D_STYLE_SHADOWED = 1, D_STYLE_LISTING = 2 };
+/* A declaration's own keys: `indices` indices, then every name `dom`
+ * answers to in its listed spelling (camel case, `webkitFoo` for a
+ * `-webkit-` name), less a name an ordinary property of `object` stands
+ * over: the engine lists that one with the object's ordinary keys, and a
+ * key is listed once. Only a declaration with D_STYLE_SHADOWED in
+ * `*shadow` reads its ordinary keys to learn which. */
+int d_style_names(os64_dom_t *dom, JSContext *ctx, JSValueConst object, uint8_t *shadow, uint32_t indices,
+                  JSPropertyEnum **table, uint32_t *length);
+/* The flags a define over `key` takes to the object's ordinary property,
+ * the exotic methods passed by: over a name, which is enumerable and
+ * configurable, an attribute the define leaves out stays true, as
+ * ECMAScript keeps an existing property's when a define turns its data
+ * into an accessor (Chrome: an accessor defined over `color` with only
+ * `configurable` lists). */
+int d_style_over_name(const DStyleKey *key, int flags);
+/* A declaration's set that ends in assignment onto `receiver`, as Chrome
+ * 159 answers it (the kit's setrecv and nullproto captures): a present
+ * index through another receiver, which stands as a writable data property
+ * would, so the prototype chain is not asked; and any key on a declaration
+ * a page gave a null prototype. The value is defined on `receiver` by
+ * ECMAScript's OrdinarySetWithOwnDescriptor: refused (`guard`'s refusal,
+ * or one of its own when `guard` is no object; a TypeError when `flags`
+ * throw) for a primitive receiver or one whose own property of the key is
+ * an accessor or read-only, the value replaced on one whose own is
+ * writable data, its other attributes kept, else a new enumerable,
+ * configurable, writable data property. Another declaration as the
+ * receiver answers through its own hooks: an index refuses, a name is
+ * written or, computed, throws. */
+int d_style_set_on_receiver(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValueConst value,
+                            JSValueConst receiver, int flags);
+/* The exotic prevent_extensions of both declarations: 0, a refusal. */
+int d_style_prevent_extensions(JSContext *ctx, JSValueConst object);
+/* The CSSStyleDeclaration members a computed declaration answers (view.c),
+ * asked by the prototype the two share (style.c): `name_at` for D_DECL_NAME,
+ * the garb_prop_name_at index of the name asked. */
+typedef enum {
+    D_DECL_TEXT, D_DECL_LENGTH, D_DECL_ITEM, D_DECL_GET, D_DECL_PRIORITY, D_DECL_SET, D_DECL_REMOVE,
+    D_DECL_PARENT, D_DECL_NAME
+} DDeclMember;
+JSValue d_computed_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
+                          DDeclMember what, int32_t name_at, bool set);
+extern JSClassExoticMethods d_computed_exotic;
 /* The longhands (libgarb's garb_prop_t indices) the property `name` stands
  * for, its `length` bytes compared ASCII case folded, into `props` (at
  * least D_LONGHANDS_MAX): a longhand stands for itself, a shorthand, alias
@@ -3494,6 +3943,12 @@ extern JSClassExoticMethods d_node_exotic, d_style_exotic;
  * read, or one that sets more than D_LONGHANDS_MAX; -1 on no memory. */
 #define D_LONGHANDS_MAX 16
 int32_t d_longhands(os64_dom_t *dom, const char *name, size_t length, int32_t *props);
+/* The longhand the name at `name_at` (garb_prop_name_at's index) stands for
+ * alone: a longhand itself, or an alias or flow-relative name of one, from
+ * the same table. -1 for a shorthand, even one that sets a single longhand
+ * (garb_prop_shorthand_at), and for a name that stands for several
+ * longhands or none; -2 on no memory. */
+int32_t d_name_longhand(os64_dom_t *dom, int32_t name_at);
 /* ── Custom elements (custom.c; docs/design/pending/CUSTOM_ELEMENTS.md) ──
  * The row: CustomElementRegistry, window.customElements and the document's
  * listener. HTMLElement's constructor, which the interfaces row makes and

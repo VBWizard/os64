@@ -420,6 +420,276 @@ defaultSelection.html	selectionStart and selectionEnd change when value changed 
 defaultSelection.html	selectionStart and selectionEnd change when value changed to upper case for [object HTMLTextAreaElement]
 defaultSelection.html	selectionStart and selectionEnd do not change when same value set again for [object HTMLInputElement]
 defaultSelection.html	selectionStart and selectionEnd do not change when same value set again for [object HTMLTextAreaElement]
+select-event.html	input type password: select()
+select-event.html	input type password: select() a second time (must not fire select)
+select-event.html	input type password: select() disconnected node
+select-event.html	input type password: select() event queue
+select-event.html	input type password: select() twice in disconnected node (must fire select only once)
+select-event.html	input type password: selectionDirection
+select-event.html	input type password: selectionDirection a second time (must not fire select)
+select-event.html	input type password: selectionDirection disconnected node
+select-event.html	input type password: selectionDirection event queue
+select-event.html	input type password: selectionDirection twice in disconnected node (must fire select only once)
+select-event.html	input type password: selectionEnd
+select-event.html	input type password: selectionEnd a second time (must not fire select)
+select-event.html	input type password: selectionEnd disconnected node
+select-event.html	input type password: selectionEnd event queue
+select-event.html	input type password: selectionEnd out of range
+select-event.html	input type password: selectionEnd out of range a second time (must not fire select)
+select-event.html	input type password: selectionEnd out of range disconnected node
+select-event.html	input type password: selectionEnd out of range event queue
+select-event.html	input type password: selectionEnd out of range twice in disconnected node (must fire select only once)
+select-event.html	input type password: selectionEnd twice in disconnected node (must fire select only once)
+select-event.html	input type password: selectionStart
+select-event.html	input type password: selectionStart a second time (must not fire select)
+select-event.html	input type password: selectionStart disconnected node
+select-event.html	input type password: selectionStart event queue
+select-event.html	input type password: selectionStart out of range
+select-event.html	input type password: selectionStart out of range a second time (must not fire select)
+select-event.html	input type password: selectionStart out of range disconnected node
+select-event.html	input type password: selectionStart out of range event queue
+select-event.html	input type password: selectionStart out of range twice in disconnected node (must fire select only once)
+select-event.html	input type password: selectionStart twice in disconnected node (must fire select only once)
+select-event.html	input type password: setRangeText()
+select-event.html	input type password: setRangeText() a second time (must not fire select)
+select-event.html	input type password: setRangeText() disconnected node
+select-event.html	input type password: setRangeText() event queue
+select-event.html	input type password: setRangeText() twice in disconnected node (must fire select only once)
+select-event.html	input type password: setSelectionRange out of range
+select-event.html	input type password: setSelectionRange out of range a second time (must not fire select)
+select-event.html	input type password: setSelectionRange out of range disconnected node
+select-event.html	input type password: setSelectionRange out of range event queue
+select-event.html	input type password: setSelectionRange out of range twice in disconnected node (must fire select only once)
+select-event.html	input type password: setSelectionRange()
+select-event.html	input type password: setSelectionRange() a second time (must not fire select)
+select-event.html	input type password: setSelectionRange() disconnected node
+select-event.html	input type password: setSelectionRange() event queue
+select-event.html	input type password: setSelectionRange() twice in disconnected node (must fire select only once)
+select-event.html	input type search: select()
+select-event.html	input type search: select() a second time (must not fire select)
+select-event.html	input type search: select() disconnected node
+select-event.html	input type search: select() event queue
+select-event.html	input type search: select() twice in disconnected node (must fire select only once)
+select-event.html	input type search: selectionDirection
+select-event.html	input type search: selectionDirection a second time (must not fire select)
+select-event.html	input type search: selectionDirection disconnected node
+select-event.html	input type search: selectionDirection event queue
+select-event.html	input type search: selectionDirection twice in disconnected node (must fire select only once)
+select-event.html	input type search: selectionEnd
+select-event.html	input type search: selectionEnd a second time (must not fire select)
+select-event.html	input type search: selectionEnd disconnected node
+select-event.html	input type search: selectionEnd event queue
+select-event.html	input type search: selectionEnd out of range
+select-event.html	input type search: selectionEnd out of range a second time (must not fire select)
+select-event.html	input type search: selectionEnd out of range disconnected node
+select-event.html	input type search: selectionEnd out of range event queue
+select-event.html	input type search: selectionEnd out of range twice in disconnected node (must fire select only once)
+select-event.html	input type search: selectionEnd twice in disconnected node (must fire select only once)
+select-event.html	input type search: selectionStart
+select-event.html	input type search: selectionStart a second time (must not fire select)
+select-event.html	input type search: selectionStart disconnected node
+select-event.html	input type search: selectionStart event queue
+select-event.html	input type search: selectionStart out of range
+select-event.html	input type search: selectionStart out of range a second time (must not fire select)
+select-event.html	input type search: selectionStart out of range disconnected node
+select-event.html	input type search: selectionStart out of range event queue
+select-event.html	input type search: selectionStart out of range twice in disconnected node (must fire select only once)
+select-event.html	input type search: selectionStart twice in disconnected node (must fire select only once)
+select-event.html	input type search: setRangeText()
+select-event.html	input type search: setRangeText() a second time (must not fire select)
+select-event.html	input type search: setRangeText() disconnected node
+select-event.html	input type search: setRangeText() event queue
+select-event.html	input type search: setRangeText() twice in disconnected node (must fire select only once)
+select-event.html	input type search: setSelectionRange out of range
+select-event.html	input type search: setSelectionRange out of range a second time (must not fire select)
+select-event.html	input type search: setSelectionRange out of range disconnected node
+select-event.html	input type search: setSelectionRange out of range event queue
+select-event.html	input type search: setSelectionRange out of range twice in disconnected node (must fire select only once)
+select-event.html	input type search: setSelectionRange()
+select-event.html	input type search: setSelectionRange() a second time (must not fire select)
+select-event.html	input type search: setSelectionRange() disconnected node
+select-event.html	input type search: setSelectionRange() event queue
+select-event.html	input type search: setSelectionRange() twice in disconnected node (must fire select only once)
+select-event.html	input type tel: select()
+select-event.html	input type tel: select() a second time (must not fire select)
+select-event.html	input type tel: select() disconnected node
+select-event.html	input type tel: select() event queue
+select-event.html	input type tel: select() twice in disconnected node (must fire select only once)
+select-event.html	input type tel: selectionDirection
+select-event.html	input type tel: selectionDirection a second time (must not fire select)
+select-event.html	input type tel: selectionDirection disconnected node
+select-event.html	input type tel: selectionDirection event queue
+select-event.html	input type tel: selectionDirection twice in disconnected node (must fire select only once)
+select-event.html	input type tel: selectionEnd
+select-event.html	input type tel: selectionEnd a second time (must not fire select)
+select-event.html	input type tel: selectionEnd disconnected node
+select-event.html	input type tel: selectionEnd event queue
+select-event.html	input type tel: selectionEnd out of range
+select-event.html	input type tel: selectionEnd out of range a second time (must not fire select)
+select-event.html	input type tel: selectionEnd out of range disconnected node
+select-event.html	input type tel: selectionEnd out of range event queue
+select-event.html	input type tel: selectionEnd out of range twice in disconnected node (must fire select only once)
+select-event.html	input type tel: selectionEnd twice in disconnected node (must fire select only once)
+select-event.html	input type tel: selectionStart
+select-event.html	input type tel: selectionStart a second time (must not fire select)
+select-event.html	input type tel: selectionStart disconnected node
+select-event.html	input type tel: selectionStart event queue
+select-event.html	input type tel: selectionStart out of range
+select-event.html	input type tel: selectionStart out of range a second time (must not fire select)
+select-event.html	input type tel: selectionStart out of range disconnected node
+select-event.html	input type tel: selectionStart out of range event queue
+select-event.html	input type tel: selectionStart out of range twice in disconnected node (must fire select only once)
+select-event.html	input type tel: selectionStart twice in disconnected node (must fire select only once)
+select-event.html	input type tel: setRangeText()
+select-event.html	input type tel: setRangeText() a second time (must not fire select)
+select-event.html	input type tel: setRangeText() disconnected node
+select-event.html	input type tel: setRangeText() event queue
+select-event.html	input type tel: setRangeText() twice in disconnected node (must fire select only once)
+select-event.html	input type tel: setSelectionRange out of range
+select-event.html	input type tel: setSelectionRange out of range a second time (must not fire select)
+select-event.html	input type tel: setSelectionRange out of range disconnected node
+select-event.html	input type tel: setSelectionRange out of range event queue
+select-event.html	input type tel: setSelectionRange out of range twice in disconnected node (must fire select only once)
+select-event.html	input type tel: setSelectionRange()
+select-event.html	input type tel: setSelectionRange() a second time (must not fire select)
+select-event.html	input type tel: setSelectionRange() disconnected node
+select-event.html	input type tel: setSelectionRange() event queue
+select-event.html	input type tel: setSelectionRange() twice in disconnected node (must fire select only once)
+select-event.html	input type text: select()
+select-event.html	input type text: select() a second time (must not fire select)
+select-event.html	input type text: select() disconnected node
+select-event.html	input type text: select() event queue
+select-event.html	input type text: select() twice in disconnected node (must fire select only once)
+select-event.html	input type text: selectionDirection
+select-event.html	input type text: selectionDirection a second time (must not fire select)
+select-event.html	input type text: selectionDirection disconnected node
+select-event.html	input type text: selectionDirection event queue
+select-event.html	input type text: selectionDirection twice in disconnected node (must fire select only once)
+select-event.html	input type text: selectionEnd
+select-event.html	input type text: selectionEnd a second time (must not fire select)
+select-event.html	input type text: selectionEnd disconnected node
+select-event.html	input type text: selectionEnd event queue
+select-event.html	input type text: selectionEnd out of range
+select-event.html	input type text: selectionEnd out of range a second time (must not fire select)
+select-event.html	input type text: selectionEnd out of range disconnected node
+select-event.html	input type text: selectionEnd out of range event queue
+select-event.html	input type text: selectionEnd out of range twice in disconnected node (must fire select only once)
+select-event.html	input type text: selectionEnd twice in disconnected node (must fire select only once)
+select-event.html	input type text: selectionStart
+select-event.html	input type text: selectionStart a second time (must not fire select)
+select-event.html	input type text: selectionStart disconnected node
+select-event.html	input type text: selectionStart event queue
+select-event.html	input type text: selectionStart out of range
+select-event.html	input type text: selectionStart out of range a second time (must not fire select)
+select-event.html	input type text: selectionStart out of range disconnected node
+select-event.html	input type text: selectionStart out of range event queue
+select-event.html	input type text: selectionStart out of range twice in disconnected node (must fire select only once)
+select-event.html	input type text: selectionStart twice in disconnected node (must fire select only once)
+select-event.html	input type text: setRangeText()
+select-event.html	input type text: setRangeText() a second time (must not fire select)
+select-event.html	input type text: setRangeText() disconnected node
+select-event.html	input type text: setRangeText() event queue
+select-event.html	input type text: setRangeText() twice in disconnected node (must fire select only once)
+select-event.html	input type text: setSelectionRange out of range
+select-event.html	input type text: setSelectionRange out of range a second time (must not fire select)
+select-event.html	input type text: setSelectionRange out of range disconnected node
+select-event.html	input type text: setSelectionRange out of range event queue
+select-event.html	input type text: setSelectionRange out of range twice in disconnected node (must fire select only once)
+select-event.html	input type text: setSelectionRange()
+select-event.html	input type text: setSelectionRange() a second time (must not fire select)
+select-event.html	input type text: setSelectionRange() disconnected node
+select-event.html	input type text: setSelectionRange() event queue
+select-event.html	input type text: setSelectionRange() twice in disconnected node (must fire select only once)
+select-event.html	input type url: select()
+select-event.html	input type url: select() a second time (must not fire select)
+select-event.html	input type url: select() disconnected node
+select-event.html	input type url: select() event queue
+select-event.html	input type url: select() twice in disconnected node (must fire select only once)
+select-event.html	input type url: selectionDirection
+select-event.html	input type url: selectionDirection a second time (must not fire select)
+select-event.html	input type url: selectionDirection disconnected node
+select-event.html	input type url: selectionDirection event queue
+select-event.html	input type url: selectionDirection twice in disconnected node (must fire select only once)
+select-event.html	input type url: selectionEnd
+select-event.html	input type url: selectionEnd a second time (must not fire select)
+select-event.html	input type url: selectionEnd disconnected node
+select-event.html	input type url: selectionEnd event queue
+select-event.html	input type url: selectionEnd out of range
+select-event.html	input type url: selectionEnd out of range a second time (must not fire select)
+select-event.html	input type url: selectionEnd out of range disconnected node
+select-event.html	input type url: selectionEnd out of range event queue
+select-event.html	input type url: selectionEnd out of range twice in disconnected node (must fire select only once)
+select-event.html	input type url: selectionEnd twice in disconnected node (must fire select only once)
+select-event.html	input type url: selectionStart
+select-event.html	input type url: selectionStart a second time (must not fire select)
+select-event.html	input type url: selectionStart disconnected node
+select-event.html	input type url: selectionStart event queue
+select-event.html	input type url: selectionStart out of range
+select-event.html	input type url: selectionStart out of range a second time (must not fire select)
+select-event.html	input type url: selectionStart out of range disconnected node
+select-event.html	input type url: selectionStart out of range event queue
+select-event.html	input type url: selectionStart out of range twice in disconnected node (must fire select only once)
+select-event.html	input type url: selectionStart twice in disconnected node (must fire select only once)
+select-event.html	input type url: setRangeText()
+select-event.html	input type url: setRangeText() a second time (must not fire select)
+select-event.html	input type url: setRangeText() disconnected node
+select-event.html	input type url: setRangeText() event queue
+select-event.html	input type url: setRangeText() twice in disconnected node (must fire select only once)
+select-event.html	input type url: setSelectionRange out of range
+select-event.html	input type url: setSelectionRange out of range a second time (must not fire select)
+select-event.html	input type url: setSelectionRange out of range disconnected node
+select-event.html	input type url: setSelectionRange out of range event queue
+select-event.html	input type url: setSelectionRange out of range twice in disconnected node (must fire select only once)
+select-event.html	input type url: setSelectionRange()
+select-event.html	input type url: setSelectionRange() a second time (must not fire select)
+select-event.html	input type url: setSelectionRange() disconnected node
+select-event.html	input type url: setSelectionRange() event queue
+select-event.html	input type url: setSelectionRange() twice in disconnected node (must fire select only once)
+select-event.html	textarea: select()
+select-event.html	textarea: select() a second time (must not fire select)
+select-event.html	textarea: select() disconnected node
+select-event.html	textarea: select() event queue
+select-event.html	textarea: select() twice in disconnected node (must fire select only once)
+select-event.html	textarea: selectionDirection
+select-event.html	textarea: selectionDirection a second time (must not fire select)
+select-event.html	textarea: selectionDirection disconnected node
+select-event.html	textarea: selectionDirection event queue
+select-event.html	textarea: selectionDirection twice in disconnected node (must fire select only once)
+select-event.html	textarea: selectionEnd
+select-event.html	textarea: selectionEnd a second time (must not fire select)
+select-event.html	textarea: selectionEnd disconnected node
+select-event.html	textarea: selectionEnd event queue
+select-event.html	textarea: selectionEnd out of range
+select-event.html	textarea: selectionEnd out of range a second time (must not fire select)
+select-event.html	textarea: selectionEnd out of range disconnected node
+select-event.html	textarea: selectionEnd out of range event queue
+select-event.html	textarea: selectionEnd out of range twice in disconnected node (must fire select only once)
+select-event.html	textarea: selectionEnd twice in disconnected node (must fire select only once)
+select-event.html	textarea: selectionStart
+select-event.html	textarea: selectionStart a second time (must not fire select)
+select-event.html	textarea: selectionStart disconnected node
+select-event.html	textarea: selectionStart event queue
+select-event.html	textarea: selectionStart out of range
+select-event.html	textarea: selectionStart out of range a second time (must not fire select)
+select-event.html	textarea: selectionStart out of range disconnected node
+select-event.html	textarea: selectionStart out of range event queue
+select-event.html	textarea: selectionStart out of range twice in disconnected node (must fire select only once)
+select-event.html	textarea: selectionStart twice in disconnected node (must fire select only once)
+select-event.html	textarea: setRangeText()
+select-event.html	textarea: setRangeText() a second time (must not fire select)
+select-event.html	textarea: setRangeText() disconnected node
+select-event.html	textarea: setRangeText() event queue
+select-event.html	textarea: setRangeText() twice in disconnected node (must fire select only once)
+select-event.html	textarea: setSelectionRange out of range
+select-event.html	textarea: setSelectionRange out of range a second time (must not fire select)
+select-event.html	textarea: setSelectionRange out of range disconnected node
+select-event.html	textarea: setSelectionRange out of range event queue
+select-event.html	textarea: setSelectionRange out of range twice in disconnected node (must fire select only once)
+select-event.html	textarea: setSelectionRange()
+select-event.html	textarea: setSelectionRange() a second time (must not fire select)
+select-event.html	textarea: setSelectionRange() disconnected node
+select-event.html	textarea: setSelectionRange() event queue
+select-event.html	textarea: setSelectionRange() twice in disconnected node (must fire select only once)
 selection-after-content-change.html	input in document, with focus: selection must change when setting a different value
 selection-after-content-change.html	input in document, with focus: selection must not change when setting a value that becomes the same after the value sanitization algorithm
 selection-after-content-change.html	input in document, with focus: selection must not change when setting the same value
@@ -709,6 +979,51 @@ selection-start-end-extra.html	Setting textContent in a textarea should NOT move
 selection-start-end-extra.html	Setting the same value (with different newlines) in a textarea should NOT update selection{Start,End}
 selection-start-end-extra.html	Setting value to a shorter string than defaultValue should correct the cursor position
 selection-start-end-extra.html	Shortening value by turning the input type into 'url' should correct selection{Start,End}
+selection-start-end.html	Initial .value set on input-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on input-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Initial .value set on input-not-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-not-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on input-not-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-not-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Sanity check for testValue length; if this fails, variou absolute offsets in the test below need to be adjusted to be less than testValue.length
+selection-start-end.html	Setting selectionEnd to a value smaller than selectionStart should decrease selectionStart
+selection-start-end.html	Setting selectionStart to a value larger than selectionEnd should increase selectionEnd
+selection-start-end.html	onselect should fire when selectionEnd is changed
+selection-start-end.html	onselect should fire when selectionEnd is changed on 
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-appended-prefocused
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-not-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-not-appended-prefocused
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-appended-prefocused
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-not-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-not-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed
+selection-start-end.html	onselect should fire when selectionStart is changed on 
+selection-start-end.html	onselect should fire when selectionStart is changed on input-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on input-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed on input-not-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on input-not-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-not-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-not-appended-prefocused
+selection-start-end.html	selectionEnd edge-case values
+selection-start-end.html	selectionEnd should be clamped by the current value length
+selection-start-end.html	selectionStart and selectionEnd should remain the same when selectionDirection is changed
+selection-start-end.html	selectionStart edge-case values
+selection-start-end.html	selectionStart should be clamped by the current value length
+selection-start-end.html	setSelectionRange should be clamped by the current value length
 selection-value-interactions.html	selection is collapsed to the end after changing values on input
 selection-value-interactions.html	selection is collapsed to the end after changing values on textarea
 selection-value-interactions.html	selection is not collapsed to the end when value is set to its existing value on input
@@ -733,10 +1048,13 @@ selection.html	test SelectionStart offset for input that is  not appended
 selection.html	test SelectionStart offset for input that is appended
 selection.html	test SelectionStart offset for textarea that is  not appended
 selection.html	test SelectionStart offset for textarea that is appended
+selection.html	test container.scrollTop for input
+selection.html	test container.scrollTop for textarea
 selection.html	test if non-ascii selection text is correct for input
 selection.html	test if non-ascii selection text is correct for textarea
 selection.html	test if selection text is correct for input
 selection.html	test if selection text is correct for textarea
+selection.html	test scrollLeft for input
 setSelectionRange.html	setSelectionRange on line boundaries
 textfieldselection-setRangeText.html	display_none selectionMode 'end'
 textfieldselection-setRangeText.html	display_none selectionMode 'preserve'

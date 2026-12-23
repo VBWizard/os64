@@ -117,7 +117,7 @@ static const fixture_t kFixtures[] = {
     { "/tests/stat_test",       NULL, 0x57A7600D,  0x57A70007, "stat is readdir for exactly one name" },
     { "/tests/sleep_test",      NULL, 0x51EE600D,  0,          "sleep parks at least as long as asked" },
     { "/tests/memory_test",     NULL, 0xF3EE600D,  0,          "the memory syscall's snapshot" },
-    { "/tests/threadtest",      NULL, 0x1B2EAD00,  0,          "threads: create, argument, join, shared address space" },
+    { "/tests/threadtest",      NULL, 0x1B2EAD00,  0,          "threads: create, argument, join, shared address space, sized stacks" },
     { "/tests/maprace",         NULL, 0x3A9E0000,  0,          "threads mapping at once each get a range of their own, and the list of mappings holds while they map, fault, read it and unmap" },
     { "/tests/stackchurn",      NULL, 0x57AC0000,  0,          "thousands of threads made and joined, each stack its own while live and given back when the thread ends" },
     { "/tests/rangecheck",      NULL, 0x3C4E0000,  0,          "a syscall's buffer: the stack and a fresh mapping taken; a kernel stack, text, the exit window, a wild address and NULL refused, each kept in /sys/memory/usercopy" },

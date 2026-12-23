@@ -5,6 +5,7 @@
 #include <os64/js_engine.h>
 #include "quickjs.h"
 #include <dom/dom.h>
+#include <dom/workers.h>
 #include <dom/media.h>
 #include <dom/fullscreen.h>
 #include <html/html.h>
@@ -18,6 +19,10 @@ void d_free(os64_dom_t *, void *);
 
 void dom_frames_door_cases(void (*check)(int, const char *), bool (*settled)(void), void (*cut)(size_t),
                            bool (*cut_end)(void));
+
+/* Which profile this probe is (tools/test_dom_host.sh links one answer into
+ * each): true where every engine allocation reaches the count. */
+extern const bool dom_host_engine_counts_every_allocation;
 
 /* Internal installation seam, exercised without exposing child bindings in Yonder. */
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
@@ -377,11 +382,13 @@ static void dom_warm_process(const char *family)
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_chrome_frame.inc"
+#include "test_dom_members.inc"
 #include "test_dom_name_only.inc"
 #include "test_dom_recovery.inc"
 #include "test_dom_recovery_host.inc"
 #include "test_dom_retention.inc"
 #include "test_dom_browser_jobs.inc"
+#include "test_dom_worker.inc"
 #include "test_dom_binding_authority.inc"
 #include "test_dom_window_authority.inc"
 #include "test_dom_browsing_context.inc"
@@ -621,7 +628,7 @@ static void dom_element_scroll_cases(void)
     scroll_fake = &s;
     os64_dom_set_geometry(f.binding, fake_scroll_geometry, &s);
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box, false, NULL};
+    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &view);
     dom_script(&f, GEOMETRY_ASSERT
         "var box=document.getElementById('box');"
@@ -1111,8 +1118,64 @@ static void dom_census_asks_cases(void)
     os64_dom_set_member_asked(f.binding,NULL,NULL);
     fixture_free(&f);
 }
+/* The global's misses with the Window's named properties object in the
+ * global's chain (window_names.inc), frames off (a binding with no origin)
+ * and on (an origin-bearing one): a miss is heard as the global's, with its
+ * name, however the page reads it (libjs patch 0064 hears a walk that
+ * resumed at that object), a question is heard as a question, a name named
+ * access answers is no miss, and a bare name nothing answers still throws. */
+static const struct { const char *source, *heard, *what; } kNamedMissForms[] = {
+    {"assert(window.noSuchGlobal===undefined);", "noSuchGlobal|", "window.x"},
+    {"assert(window['noSuchGlobal']===undefined);", "noSuchGlobal|", "window['x']"},
+    {"assert(globalThis.noSuchGlobal===undefined);", "noSuchGlobal|", "globalThis.x"},
+    {"assert(window.noSuchGlobal?.('x')===undefined);", "noSuchGlobal|", "window.x?.()"},
+    {"var r;try{noSuchGlobal}catch(e){r=e.name}assert(r==='ReferenceError');", "noSuchGlobal|",
+     "a bare name, which still throws ReferenceError"},
+    {"assert(typeof noSuchGlobal==='undefined');", "noSuchGlobal|", "typeof a bare name"},
+    {"assert(!('noSuchGlobal' in window));", "?noSuchGlobal|", "'x' in window is a question"},
+    {"document.body.insertAdjacentHTML('beforeend','<div id=namedHere></div>');"
+     "const el=document.getElementById('namedHere');"
+     "assert(window.namedHere===el&&window['namedHere']===el&&globalThis.namedHere===el&&namedHere===el);"
+     "assert('namedHere' in window&&typeof namedHere==='object'&&window.namedHere?.nodeName==='DIV');el.remove();",
+     "", "a name named access answers is no miss"},
+};
+static void named_miss_forms(const char *profile, DomFixture *f, os64_js_realm_t *realm, os64_dom_t *binding)
+{
+    MissFixture m={0};
+    os64_dom_set_global_miss(binding,heard_miss,&m);
+    os64_dom_set_global_asked(binding,heard_asked,&m);
+    for(size_t i=0;i<sizeof(kNamedMissForms)/sizeof(kNamedMissForms[0]);i++){
+        char what[160], script[1024];
+        snprintf(what,sizeof(what),"global miss, named access %s: %s",profile,kNamedMissForms[i].what);
+        snprintf(script,sizeof(script),"{function assert(x,m){if(!x)throw Error(m||'assertion')}%s}",kNamedMissForms[i].source);
+        m=(MissFixture){0};
+        if(f) dom_script(f,script,what); else realm_script(realm,script,what);
+        if(strcmp(m.names,kNamedMissForms[i].heard))
+            fprintf(stderr,"%s: heard '%s', wanted '%s'\n",what,m.names,kNamedMissForms[i].heard);
+        check(!strcmp(m.names,kNamedMissForms[i].heard),what);
+    }
+    os64_dom_set_global_asked(binding,NULL,NULL);
+    os64_dom_set_global_miss(binding,NULL,NULL);
+}
+static void dom_global_miss_named_cases(void)
+{
+    DomFixture f=fixture_new(NULL);
+    if(fixture_ready(&f)){
+        check(f.binding->binding_origin==NULL,"global miss, named access frames off: the binding has no origin");
+        named_miss_forms("frames off",&f,NULL,f.binding);
+    }
+    fixture_free(&f);
+    for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++){
+        CeFixture ce;
+        if(!authority_bindings_open(&ce,policy,0)){check(false,"global miss, named access frames on: fixture");ce_close(&ce);continue;}
+        check(ce.bindings[0]->binding_origin!=NULL,"global miss, named access frames on: the binding has an origin");
+        named_miss_forms("frames on",NULL,ce_realms[0],ce.bindings[0]);
+        ce_close(&ce);
+    }
+}
 static void dom_global_miss_cases(void)
 {
+    dom_global_miss_named_cases();
     DomFixture f=fixture_new(NULL);
     if(!fixture_ready(&f)) return;
     os64_js_outcome_t outcome;
@@ -1229,6 +1292,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--inner-text")){dom_inner_text_cases();printf("DOM inner text probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--blob")){dom_blob_cases();printf("DOM blob probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--file-reader")){dom_file_reader_cases();printf("DOM file reader probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();printf("DOM worker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if (argc == 2 && !strcmp(argv[1], "--web-audio")) {
         dom_audio_buffer_cases();
         printf("DOM Web Audio probe: %u checks, %u failed\n", checks, failures);
@@ -1240,6 +1304,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--clone-pack")){dom_clone_pack_cases();dom_clone_pack_sweep_cases();printf("DOM clone pack probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--name-only")){dom_name_only_cases();dom_member_miss_cases();dom_census_asks_cases();printf("DOM name-only probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--document-all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);printf("DOM document.all probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--members")){dom_members_cases();printf("DOM members probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom")){dom_custom_cases();printf("DOM custom probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1277,7 +1342,7 @@ int main(int argc, char **argv)
     if(argc==2&&(!strcmp(argv[1],"--c3-lifetimes")||!strcmp(argv[1],"--c3-lifetimes-controls"))){lifetime_controls=!strcmp(argv[1],"--c3-lifetimes-controls");dom_lifetime_cases();printf("DOM C3 lifetimes: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-authority")){dom_window_authority_cases();printf("DOM Window authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--binding-authority")){dom_binding_authority_cases();printf("DOM binding authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--browser-jobs")){dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_finalization_settings_cases();printf("DOM browser jobs: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--browser-jobs")){dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_style_work_case();dom_finalization_settings_cases();printf("DOM browser jobs: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--finalization-settings")){dom_finalization_settings_cases();printf("DOM finalization settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--promise-settings")){dom_promise_settings_cases();printf("DOM Promise settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom-settings")){dom_custom_settings_cases();printf("DOM custom settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1314,7 +1379,7 @@ int main(int argc, char **argv)
     if(dom_part("observer-settings")){dom_observer_settings_cases();}
     if(dom_part("custom-settings")){dom_custom_settings_cases();}
     if(dom_part("promise-settings")){dom_promise_settings_cases();}
-    if(dom_part("browser-jobs")){dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();}
+    if(dom_part("browser-jobs")){dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_style_work_case();}
     if(dom_part("binding-authority")){dom_binding_authority_cases();}
     if(dom_part("window-authority")){dom_window_authority_cases();}
     if(dom_part("browsing-context")){dom_browsing_context_cases();}
@@ -1365,6 +1430,7 @@ int main(int argc, char **argv)
     if(dom_part("classic")){dom_classic_cases();dom_classic_statics_sweep();}
     if(dom_part("modern")){dom_modern_cases();}
     if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
+    if(dom_part("members")){dom_members_cases();}
     if(dom_part("name-only")){dom_name_only_cases();}
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}
@@ -1409,6 +1475,7 @@ int main(int argc, char **argv)
     if(dom_part("own-realm")){dom_own_realm_cases();}
     if(dom_part("blob")){dom_blob_cases();}
     if(dom_part("file-reader")){dom_file_reader_cases();}
+    if(dom_part("worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();}
     if(dom_part("walker")){dom_walker_cases();}
     if(dom_part("importmap")){dom_import_map_cases();}
     if(dom_part("geometry")){dom_geometry_cases();}

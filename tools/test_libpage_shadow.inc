@@ -1,6 +1,7 @@
-// SHADOW_DOM.md: the page model over shadow trees. A shadow tree cannot
-// come from markup (declarative roots are booked), so these cases make
-// their trees with libhtml's verbs and then build the model.
+// SHADOW_DOM.md: the page model over shadow trees. A page's own markup
+// makes no shadow tree (the document parser's declarative roots are a
+// DEBTS row), so these cases make their trees with libhtml's verbs and then
+// build the model.
 
 static os64_html_node_t *shadow_input(os64_html_document_t *doc, os64_html_node_t *parent, const char *type,
                                       const char *name, bool checked)

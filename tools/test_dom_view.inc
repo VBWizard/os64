@@ -2,8 +2,9 @@
  * § Slice 1b; dom.h § THE VIEW, GETCOMPUTEDSTYLE, HISTORY), on fake
  * providers, a case per sentence of the contract: the scroll and size
  * members, scrollingElement, the view's events, matchMedia and its lists,
- * getComputedStyle's declaration, and the history's state updates,
- * fragment navigations and traversal events; each name absent and nothing
+ * getComputedStyle's declaration, the history's state updates, fragment
+ * navigations and traversal events, and the inline style's split of a
+ * shorthand; each name absent and nothing
  * dispatched with the switch off; and every binding allocation the new
  * operations make failed in turn. */
 
@@ -160,7 +161,7 @@ static void dom_view_scroll_cases(void)
         "view: without a provider");
     ViewFake v = {.view = {.width = 800, .height = 600, .outer_width = 820, .outer_height = 700,
                            .scroll_x = 3, .scroll_y = 40.5}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, VIEW_ASSERT
         "assert(scrollX===3&&pageXOffset===3&&scrollY===40.5&&pageYOffset===40.5,'the scroll');"
@@ -276,7 +277,7 @@ static void dom_view_event_cases(void)
     os64_js_outcome_t outcome;
     check(!os64_dom_view_step(f.binding, &outcome), "view step: nothing owed without a view");
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     check(!view_step(&f, "view step: unmoved"), "view step: a view that has not moved owes nothing");
     v.view.scroll_y = 10;
@@ -406,7 +407,9 @@ static void dom_view_computed_cases(void)
         "assert(typeof CSSStyleDeclaration==='function'&&cs instanceof CSSStyleDeclaration&&b.style instanceof CSSStyleDeclaration,"
         "'one interface, both declarations');throws('TypeError',()=>new CSSStyleDeclaration());"
         "assert(Object.prototype.toString.call(cs)==='[object CSSStyleDeclaration]'&&CSSStyleDeclaration.prototype.constructor===CSSStyleDeclaration);"
-        "assert(cs.setProperty!==b.style.setProperty&&cs.color!==undefined,'the computed members shadow the style object\\'s');"
+        "assert(Object.getPrototypeOf(cs)===CSSStyleDeclaration.prototype&&cs.setProperty===b.style.setProperty,'one prototype');"
+        "var own=Object.getOwnPropertyDescriptor(cs,'color');"
+        "assert(own&&own.value==='rgb(1, 2, 3)'&&own.writable&&own.enumerable&&own.configurable&&!own.get,'a name is own data');"
         "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'defaultView').get.call(b));"
         "assert(cs.color==='rgb(1, 2, 3)'&&cs.getPropertyValue('COLOR')==='rgb(1, 2, 3)','camel case, any case');"
         "assert(cs.backgroundColor===cs['background-color']&&cs.backgroundColor==='p2','dashed attributes');"
@@ -430,7 +433,9 @@ static void dom_view_computed_cases(void)
         "assert(getComputedStyle(b,null).color==='rgb(1, 2, 3)'&&getComputedStyle(b,'').color==='rgb(1, 2, 3)');"
         "throws('TypeError',()=>getComputedStyle());throws('TypeError',()=>getComputedStyle(document));"
         "throws('TypeError',()=>getComputedStyle({}));throws('TypeError',()=>getComputedStyle(document.createTextNode('t')));"
-        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(cs),'color').get.call(b.style));"
+        "var fl=Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype,'cssFloat');"
+        "assert(fl.get.call(cs)===cs.getPropertyValue('float')&&fl.get.call(b.style)==='','cssFloat answers for either');"
+        "throws('TypeError',()=>fl.get.call({}));"
         "var loose=document.createElement('div'),lcs=getComputedStyle(loose);"
         "assert(lcs.color===''&&lcs.length===0&&lcs.item(0)===''&&[...lcs].length===0,'a detached element has no style');"
         "document.body.appendChild(loose);assert(lcs.color==='rgb(1, 2, 3)'&&lcs.length>0,'connected, it has');"
@@ -441,10 +446,9 @@ static void dom_view_computed_cases(void)
      * "Expected an inline style object" at a page's `.overflow`). */
     dom_script(&f, VIEW_ASSERT
         "var b=document.body,cs=getComputedStyle(b),bad=[];"
-        "for(var k of Object.getOwnPropertyNames(CSSStyleDeclaration.prototype)){"
-        "var d=Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype,k);"
-        "if(d&&d.get){try{var v=cs[k];if(typeof v!=='string'&&k!=='length'&&k!=='parentRule')bad.push(k+':'+typeof v)}"
-        "catch(e){bad.push(k+':'+e.name+':'+e.message)}}}"
+        "for(var k of Object.getOwnPropertyNames(b.style)){"
+        "try{var v=cs[k];if(typeof v!=='string')bad.push(k+':'+typeof v)}"
+        "catch(e){bad.push(k+':'+e.name+':'+e.message)}}"
         "assert(bad.length===0,'every name a style answers, a computed declaration answers: '+bad.slice(0,5).join('|'));"
         "assert(cs.overflow==='visible'&&cs.getPropertyValue('overflow')==='visible'&&cs.getPropertyValue('OVERFLOW')==='visible',"
         "'every longhand the same: that value');"
@@ -714,7 +718,7 @@ static void dom_view_off_cases(void)
     DomFixture f = view_fixture(false, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     HistoryFake h = {.length = 3};
     os64_dom_history_t host = {fake_history_update, fake_history_fragment, fake_history_length, &h};
@@ -887,7 +891,7 @@ static DomFixture host_op_fixture(int op, ViewFake *v, os64_dom_view_provider_t 
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return f;
     *v = (ViewFake){.view = {.width = 400, .height = 300}};
-    *provider = (os64_dom_view_provider_t){fake_view_read, fake_view_scroll, v, NULL, false, NULL};
+    *provider = (os64_dom_view_provider_t){fake_view_read, fake_view_scroll, v, NULL, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, provider);
     dom_script(&f, "globalThis.heard=[];"
         "addEventListener('popstate',e=>heard.push('pop:'+JSON.stringify(e.state)));"
@@ -995,7 +999,7 @@ static void dom_view_edge_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     ComputedFake c = {.document = f.document};
     os64_dom_set_computed(f.binding, fake_computed, &c);
@@ -1033,7 +1037,7 @@ static void dom_view_told_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 200, .height = 100}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, "var heard=[];addEventListener('resize',()=>heard.push(innerWidth));var w0=innerWidth;",
                "told: a read before the first step");
@@ -1066,7 +1070,7 @@ static void dom_view_position_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600, .outer_width = 820, .outer_height = 700}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, VIEW_ASSERT "assert(screenX===0&&screenY===0&&screenLeft===0&&screenTop===0,'no door reads 0');",
                "view: the window's place without a door");
@@ -1095,6 +1099,272 @@ static void dom_view_position_cases(void)
     fixture_free(&f);
 }
 
+/* THE STYLE SPLIT (DOM_D11.md, the inline style): a longhand inside a
+ * shorthand declaration is read from it, and setting or removing it
+ * writes the shorthand, in its place, as the rest of its longhands, each
+ * keeping its !important, by libgarb's writer (garb_val_write); a
+ * declaration the writer refuses stays whole. Each case was compared with
+ * Chrome 159, whose answer is named where ours differs. */
+static void dom_view_style_split_cases(void)
+{
+    DomFixture f = view_fixture(true, "http://view.test/split.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='color:red; margin:1px 2px; width:3px';"
+        "assert(s.marginTop==='1px'&&s.marginRight==='2px'&&s.getPropertyValue('margin-left')==='2px','read inside');"
+        "s.marginTop='5px';"
+        "assert(attr()==='color:red;margin-right:2px;margin-bottom:1px;margin-left:2px; width:3px;margin-top:5px;',attr());"
+        "assert([...s].join()==='color,margin-right,margin-bottom,margin-left,width,margin-top',[...s].join());"
+        "s.cssText='color:red; margin:1px 2px; width:3px';"
+        "assert(s.removeProperty('margin-left')==='2px','the removed value');"
+        "assert([...s].join()==='color,margin-top,margin-right,margin-bottom,width',[...s].join());"
+        "s.cssText='outline:1px solid red';assert(s.length===3);"
+        "s.outlineColor='';assert(s.length===2,'2: '+attr());s.outlineStyle='';assert(s.length===1);"
+        "s.outlineWidth='';assert(s.length===0,attr());",
+        "split: in place, a removal, one longhand at a time");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin:1px !important; color:red';assert(s.getPropertyPriority('margin-top')==='important');"
+        "s.marginTop='5px';"
+        "assert(attr()==='margin-right:1px!important;margin-bottom:1px!important;margin-left:1px!important; color:red;margin-top:5px;',attr());"
+        "assert(s.getPropertyPriority('margin-right')==='important'&&s.getPropertyPriority('margin-top')==='');"
+        "s.cssText='margin:1px !important; color:red';s.setProperty('margin-top','5px','important');"
+        "assert(['top','right','bottom','left'].every(e=>s.getPropertyPriority('margin-'+e)==='important')&&s.marginTop==='5px');"
+        "s.cssText='margin:1px !important; color:red';"
+        "assert(s.removeProperty('margin-top')==='1px'&&s.length===4&&s.getPropertyPriority('margin-left')==='important');",
+        "split: !important kept");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin-top:9px; margin:1px; margin-top:7px';"
+        "assert(s.marginTop==='7px'&&s.margin==='1px','a longhand after; Chrome reads margin 7px 1px 1px');"
+        "assert(s.removeProperty('margin-top')==='7px'&&attr()==='margin-right:1px;margin-bottom:1px;margin-left:1px;',attr());"
+        "s.cssText='margin-top:9px; margin:1px';"
+        "assert(s.marginTop==='1px'&&s.removeProperty('margin-top')==='1px'&&s.length===3,'a longhand before');"
+        "s.cssText='margin:1px !important; margin-top:7px';assert(s.marginTop==='1px','the important declaration wins');",
+        "split: a longhand before and after its shorthand");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='border:1px solid red';s.borderTopColor='blue';"
+        "assert(s.length===12&&s.borderTopColor==='blue'&&s.borderTopWidth==='1px'&&s.borderBottomColor==='red',attr());"
+        "assert(s.borderTop===''&&s.borderColor===''&&s.border==='','a shorthand built from longhands is owed');"
+        "s.cssText='border-top:1px solid red';s.borderColor='blue';"
+        "assert(attr()==='border-top-width:1px;border-top-style:solid;border-color:blue;',attr());"
+        "s.cssText='border:1px solid red';s.removeProperty('border-top');assert(s.length===9&&s.borderColor==='');"
+        "s.cssText='border:1px solid red; border-top:2px dashed blue';"
+        "assert(s.borderTopColor==='blue'&&s.removeProperty('border-top-color')==='blue');"
+        "assert(s.length===11&&s.borderTopWidth==='2px'&&s.borderTopStyle==='dashed',attr());"
+        "s.cssText='border-color:red green';s.removeProperty('border-left-color');"
+        "assert(s.length===3&&s.borderTopColor==='red'&&s.borderRightColor==='green'"
+        "&&s.borderBottomColor==='red'&&s.borderLeftColor==='',attr());",
+        "split: two shorthands reach one longhand");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin:var(--x) 2px';assert(s.marginTop===''&&s.margin==='var(--x) 2px');"
+        "s.marginTop='5px';assert(attr()==='margin:var(--x) 2px;margin-top:5px;'&&s.marginTop==='5px',attr());"
+        "s.cssText='margin:var(--x)';s.removeProperty('margin-left');assert(s.margin==='var(--x)','a held value is refused');"
+        "s.cssText='margin:inherit';assert(s.marginTop==='inherit');s.marginTop='1px';"
+        "assert(attr()==='margin-right:inherit;margin-bottom:inherit;margin-left:inherit;margin-top:1px;',attr());"
+        "s.cssText='margin:initial';s.removeProperty('margin-top');assert(s.length===3&&s.marginLeft==='initial');"
+        "s.cssText='margin:revert !important';s.removeProperty('margin-left');"
+        "assert(s.length===3&&s.marginTop==='revert'&&s.getPropertyPriority('margin-top')==='important');"
+        "s.cssText='border-top:unset';s.removeProperty('border-top-style');assert(s.length===2&&s.borderTopColor==='unset');",
+        "split: var() and the CSS-wide keywords");
+    /* A shorthand that sets the longhand and cannot answer for it answers
+     * "", with its own importance, over an earlier declaration; Chrome 159
+     * reads the same for var(), and the value where ours refuses `font`
+     * (DEBTS.md). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function both(p){return s.getPropertyValue(p)+'|'+s.getPropertyPriority(p)}"
+        "s.cssText='margin-left: 5px; margin: var(--x)';assert(both('margin-left')==='|',both('margin-left'));"
+        "s.cssText='margin: var(--x) !important; margin-left: 5px';"
+        "assert(both('margin-left')==='|important',both('margin-left'));"
+        "s.cssText='margin: var(--x); margin-left: 5px';assert(both('margin-left')==='5px|',both('margin-left'));"
+        "s.cssText='font-weight: 700; font: 12px serif';"
+        "assert(both('font-weight')==='|',both('font-weight'));"
+        "s.cssText='font: 12px serif !important; font-weight: 700';"
+        "assert(both('font-weight')==='|important',both('font-weight'));"
+        "s.cssText='font: 12px serif; font-weight: 700';"
+        "assert(both('font-weight')==='700|',both('font-weight'));",
+        "split: a shorthand that cannot answer is in force");
+    /* One that can answer answers, with its own importance, over an earlier
+     * declaration, as Chrome 159 does. */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function both(p){return s.getPropertyValue(p)+'|'+s.getPropertyPriority(p)}"
+        "s.cssText='background-color: red; background: blue';"
+        "assert(both('background-color')==='blue|',both('background-color'));"
+        "s.cssText='background: blue !important; background-color: red';"
+        "assert(both('background-color')==='blue|important',both('background-color'));",
+        "split: a shorthand that can answer is in force");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin:1px 2px 3px 4px';s.marginTop='5px';var t=s.cssText;"
+        "assert(t==='margin-right:2px;margin-bottom:3px;margin-left:4px;margin-top:5px;',t);s.cssText=s.cssText;"
+        "assert(s.cssText===t,'kept as written; Chrome writes margin: 5px 2px 3px 4px;');"
+        "s.cssText='margin:1px; color:red';s.marginTop='5px';"
+        "assert(s.removeProperty('margin')===''&&attr()===' color:red;',attr());"
+        "s.cssText='margin:1px; color:red';s.removeProperty('margin-top');s.margin='3px';"
+        "assert(attr()===' color:red;margin:3px;'&&[...s].join()==='color,margin-top,margin-right,margin-bottom,margin-left',attr());",
+        "split: cssText, and the shorthand over its split");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin-block:1px 2px';s.marginBlockStart='5px';"
+        "assert(attr()==='margin-bottom:2px;margin-block-start:5px;'&&[...s].join()==='margin-bottom,margin-top',attr());"
+        "s.cssText='inset-inline:30%';s.insetInlineStart='';assert(attr()==='right:30%;'&&s.length===1,attr());"
+        "s.insetInlineEnd='';assert(s.length===0);"
+        "s.cssText='margin:1px';s.marginInlineStart='5px';"
+        "assert(attr()==='margin-top:1px;margin-right:1px;margin-bottom:1px;margin-inline-start:5px;'&&s.length===4,attr());"
+        "s.cssText='margin-left:3px';assert(s.marginInlineStart==='3px');s.removeProperty('margin-inline-start');"
+        "assert(s.length===0);"
+        "s.cssText='margin:1px';assert(s.marginInlineStart==='1px');"
+        "s.cssText='margin-block:1px 2px';assert(s.marginTop==='1px'&&s.marginBottom==='2px');",
+        "split: flow-relative names are their physical longhands");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='text-decoration:underline dotted red';"
+        "assert(s.textDecorationLine===''&&s.textDecoration==='underline dotted red','a refused read; the shorthand by name');"
+        /* libgarb reads text-decoration as its line alone, so removing the
+         * line covers it whole, as it did before the split (DEBTS.md). */
+        "s.removeProperty('text-decoration-line');assert(s.length===0,attr());"
+        "s.cssText='font:bold 12px serif';s.fontWeight='400';"
+        "assert(attr()==='font:bold 12px serif;font-weight:400;'&&s.fontWeight==='400',attr());"
+        "s.cssText='font:inherit';s.fontWeight='400';assert(s.fontFamily==='inherit'&&attr().indexOf('font:')<0,attr());"
+        /* A refusal met partway through a split keeps the declaration
+         * whole, with nothing of the split left in front of it. */
+        "s.cssText='mask:linear-gradient(red, blue) no-repeat';s.maskRepeat='repeat-x';"
+        "assert(attr()==='mask:linear-gradient(red, blue) no-repeat;mask-repeat:repeat-x;'&&s.maskRepeat==='repeat-x'"
+        "&&s.maskClip==='border-box'&&s.maskImage==='','a read refuses only the value it would write');",
+        "split: the refused families stay whole, but for a CSS-wide keyword");
+    /* `background` splits, its attachment with it: libgarb reads it, and a
+     * `fixed` or `local` it draws as `scroll` is kept as written (DEBTS.md). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='background:red';s.backgroundColor='blue';"
+        "assert(attr()==='background-image:none;background-repeat:repeat;background-position-x:0%;"
+        "background-position-y:0%;background-size:auto auto;background-attachment:scroll;"
+        "background-origin:padding-box;background-clip:border-box;background-color:blue;',attr());"
+        "s.cssText='background:url(a.png) fixed red';"
+        "assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='red'"
+        "&&s.backgroundImage==='url(\"a.png\")'&&s.length===9,'a fixed attachment reads back');"
+        "assert(s.removeProperty('background-attachment')==='fixed'&&s.length===8"
+        "&&s.backgroundColor==='red',attr());"
+        "s.cssText='background:url(a.png) local, blue';"
+        "assert(s.backgroundAttachment==='local, scroll',s.backgroundAttachment);"
+        "s.backgroundAttachment='fixed';assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='blue',attr());"
+        /* The colour is written before the gradient the writer refuses,
+         * and is taken back with the rest of the split. */
+        "s.cssText='background:linear-gradient(red, blue) red';s.backgroundRepeat='no-repeat';"
+        "assert(attr()==='background:linear-gradient(red, blue) red;background-repeat:no-repeat;',attr());",
+        "split: a background splits, its attachment kept");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='padding:calc(1px + 2em) min(10%, 3px)';s.removeProperty('padding-top');"
+        "assert(s.paddingRight==='min(10%, 3px)'&&s.paddingBottom==='calc(1px + 2em)',attr());"
+        "s.cssText='margin:1.0000001px 2.5e-7px';s.removeProperty('margin-top');"
+        "assert(s.marginRight==='2.5e-7px'&&s.marginBottom==='1.0000001px','exact; Chrome writes six digits');"
+        "s.cssText='list-style:url(\"a b.png\") inside';s.listStyleType='circle';"
+        "assert(s.listStyleImage==='url(\"a b.png\")'&&s.listStylePosition==='inside'&&s.listStyleType==='circle',attr());"
+        "s.cssText='grid-area:span 2 / a';s.gridRowEnd='3';"
+        "assert(s.gridRowStart==='span 2'&&s.gridColumnStart==='a'&&s.gridColumnEnd==='a'&&s.gridRowEnd==='3',attr());"
+        "s.cssText='animation:1s \"quoted name\", 2s plain';s.animationDelay='';"
+        "assert(s.animationName==='quoted\\\\ name, plain'&&s.length===7,attr());"
+        "s.cssText='border-color:#0f08 hsl(120 50% 50%) red blue';s.removeProperty('border-top-color');"
+        "assert(s.borderRightColor==='rgb(63.75, 191.25, 63.75)'&&s.borderLeftColor==='blue',attr());"
+        "s.cssText='border-color:#0f08 red';assert(s.borderTopColor==='rgba(0, 255, 0, 0.5333333333333333)',s.borderTopColor);"
+        "var long='n'.repeat(600);s.cssText='animation:1s '+long;assert(s.animationName===long,'a value past the stack buffer');"
+        "s.cssText='animation:1s '+long+'; animation:2s short';assert(s.animationName==='short');"
+        "s.cssText='animation:1s short; animation:2s '+long;assert(s.animationName===long);",
+        "split: the kinds the writer writes");
+    /* A colour written as a keyword is given back as that keyword,
+     * lowercase, and one written any other way as rgb(), as Chrome 159
+     * gives them; an omitted background colour is `transparent`. */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "function bg(t){s.cssText='background:'+t;return s.backgroundColor}"
+        "assert(bg('blue')==='blue'&&bg('BLUE')==='blue'&&bg('RebeccaPurple')==='rebeccapurple','a named colour');"
+        "assert(bg('transparent')==='transparent'&&bg('url(a.png)')==='transparent',bg('url(a.png)'));"
+        "assert(bg('currentColor')==='currentcolor',bg('currentColor'));"
+        "assert(bg('#00f')==='rgb(0, 0, 255)'&&bg('rgb(0 0 255)')==='rgb(0, 0, 255)'"
+        "&&bg('hsl(240 100% 50%)')==='rgb(0, 0, 255)','not a keyword: '+bg('hsl(240 100% 50%)'));"
+        "assert(bg('#0000ff80')==='rgba(0, 0, 255, 0.5019607843137255)','every digit; Chrome writes 0.5: '+bg('#0000ff80'));"
+        "s.cssText='border:1px solid Red';assert(s.borderTopColor==='red',s.borderTopColor);"
+        "s.cssText='outline:1px solid red';assert(s.outlineColor==='red',s.outlineColor);"
+        "s.cssText='border:1px solid red';s.borderTopWidth='2px';"
+        "assert(attr().indexOf('border-right-color:red;')>=0,attr());",
+        "split: a colour keyword is given back as written");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "s.cssText='--a:'+'x'.repeat(65490)+';margin:1px';"
+        "throws('QuotaExceededError',()=>s.removeProperty('margin-top'));assert(s.margin==='1px','unchanged');"
+        "s.cssText='--a:'+'x'.repeat(65400)+';border:1px solid red';"
+        "throws('QuotaExceededError',()=>{s.borderTopColor='blue'});"
+        "assert(b.getAttribute('style').length===65425,'a split that grew its room first is held to the quota too');",
+        "split: a split past the style's quota throws, and changes nothing");
+    /* CSSOM's removeProperty updates the style attribute only when it
+     * removed something (cssom mutationrecord-003 and -004). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "var mo=new MutationObserver(()=>{});mo.observe(b,{attributes:true});"
+        "s.removeProperty('color');assert(!b.hasAttribute('style')&&mo.takeRecords().length===0,'no style attribute made');"
+        "b.setAttribute('style','margin:1px  ');mo.takeRecords();"
+        "s.removeProperty('color');s.color='';s.setProperty('color','');s.removeProperty('--a');"
+        "assert(attr()==='margin:1px  '&&mo.takeRecords().length===0,attr());"
+        "s.cssText='font:bold 12px serif';mo.takeRecords();s.removeProperty('font-weight');"
+        "assert(attr()==='font:bold 12px serif'&&mo.takeRecords().length===0,'a refused family is not split: '+attr());"
+        "s.cssText='margin:1px';mo.takeRecords();s.removeProperty('margin-top');"
+        "assert(mo.takeRecords().length===1&&s.length===3,'a removal that split');"
+        "s.removeProperty('margin-left');assert(mo.takeRecords().length===1&&s.length===2,'a removal');",
+        "split: a removal that matches nothing writes nothing and queues no record");
+    /* A set to the value the declaration already has rewrites the
+     * attribute and queues a record; Chrome 159 queues none (DEBTS.md). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "var mo=new MutationObserver(()=>{});mo.observe(b,{attributes:true});"
+        "s.cssText='color: red';mo.takeRecords();s.color='red';var n=mo.takeRecords().length;"
+        "assert(n===1&&b.getAttribute('style')==='color:red;',n+' '+b.getAttribute('style'));",
+        "split: a set to the value already there is written again");
+    fixture_free(&f);
+}
+
+/* With the Modern Web switch off, `background-attachment` is a name the
+ * reading does not know, and `background` reads as it did before libgarb
+ * read the longhand: the word is taken and dropped, so the shorthand cannot
+ * answer for a longhand in it and a set inside it leaves it whole. */
+static void dom_view_style_split_off_cases(void)
+{
+    DomFixture f = view_fixture(false, "http://view.test/split.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "assert(!('backgroundAttachment' in s),'the longhand is unknown');"
+        "s.cssText='background:url(a.png) fixed red';"
+        "assert(s.length===8&&s.backgroundColor===''&&s.getPropertyValue('background-attachment')==='',"
+        "'the word is taken and dropped: '+s.length+' '+s.backgroundColor);"
+        "s.backgroundColor='blue';"
+        "assert(attr()==='background:url(a.png) fixed red;background-color:blue;',attr());"
+        "s.cssText='background:red';s.backgroundColor='blue';"
+        "assert(attr()==='background:red;background-color:blue;',attr());"
+        "s.cssText='background-attachment:fixed';"
+        "assert(s.length===0&&s.getPropertyValue('background-attachment')==='',s.length);",
+        "split, modern off: a background keeps its attachment word and does not split");
+    fixture_free(&f);
+}
+
 static void dom_view_cases(void)
 {
     dom_view_scroll_cases();
@@ -1108,5 +1378,7 @@ static void dom_view_cases(void)
     dom_view_edge_cases();
     dom_view_owed_cases();
     dom_view_attribute_cases();
+    dom_view_style_split_cases();
+    dom_view_style_split_off_cases();
 }
 #undef VIEW_ASSERT

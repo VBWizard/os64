@@ -24,11 +24,13 @@ static const char kComputedPage[] =
     "#mask{-webkit-mask:url(icon.svg) right 2px top 0/10px no-repeat content-box,"
     "linear-gradient(#000,transparent) exclude luminance no-clip}"
     "#mask>b{display:block;mask-image:inherit;mask-mode:inherit}"
+    "#att{background:url(a.png) local,blue fixed}#att>b{background-attachment:inherit}"
     "</style>"
     "<div id=box>box</div><div id=hidden><p id=inner>x<span id=deep>y</span></p></div>"
     "<div id=pos>p</div><div id=grid></div><span id=face>s</span><div id=flt></div>"
     "<div id=shadow>t</div><div id=anim>a</div><div id=tr>t<b id=trheir>h</b><i id=trunset>u</i></div>"
-    "<div id=trn>n</div><div id=mask>m<b id=heir>h</b></div>";
+    "<div id=trn>n</div><div id=mask>m<b id=heir>h</b></div>"
+    "<div id=att>a<b id=attheir>h</b><i id=attnone>n</i></div>";
 
 static const os64_html_node_t *computed_find(const os64_html_node_t *n, const char *id)
 {
@@ -104,6 +106,7 @@ static void computed_cases(void)
     computed_is(c, "computed: z-index auto", GARB_Z_INDEX, "auto");
     computed_is(c, "computed: transform none", GARB_TRANSFORM, "none");
     computed_is(c, "computed: background-image none", GARB_BACKGROUND_IMAGE, "none");
+    computed_is(c, "computed: background-attachment scroll", GARB_BACKGROUND_ATTACHMENT, "scroll");
     computed_is(c, "computed: max-width none", GARB_MAX_WIDTH, "none");
     computed_is(c, "computed: min-width auto", GARB_MIN_WIDTH, "auto");
     computed_is(c, "computed: font-variant, which libflow does not model, is its initial value",
@@ -238,6 +241,22 @@ static void computed_cases(void)
                 "url(\"icon.svg\"), linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0))");
     computed_is(c, "computed: mask-mode taken by inherit", GARB_MASK_MODE, "match-source, luminance");
     computed_is(c, "computed: what it does not inherit is initial", GARB_MASK_CLIP, "border-box");
+    flow_computed_free(c);
+    // An attachment is kept as written, a word a layer, though every layer
+    // is drawn as `scroll`; it is not inherited unless asked.
+    c = flow_computed_new(tree, &p.env, computed_find(root, "att"), NULL);
+    computed_is(c, "computed: background-attachment, a word a layer", GARB_BACKGROUND_ATTACHMENT,
+                "local, fixed");
+    computed_is(c, "computed: and the rest of the shorthand holding it", GARB_BACKGROUND_COLOR,
+                "rgb(0, 0, 255)");
+    flow_computed_free(c);
+    c = flow_computed_new(tree, &p.env, computed_find(root, "attheir"), NULL);
+    computed_is(c, "computed: background-attachment taken by inherit", GARB_BACKGROUND_ATTACHMENT,
+                "local, fixed");
+    flow_computed_free(c);
+    c = flow_computed_new(tree, &p.env, computed_find(root, "attnone"), NULL);
+    computed_is(c, "computed: background-attachment is not inherited", GARB_BACKGROUND_ATTACHMENT,
+                "scroll");
     flow_computed_free(c);
 
     // A node that is no element, and an element no layout of this document

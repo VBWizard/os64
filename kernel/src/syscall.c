@@ -5419,18 +5419,22 @@ static uint64_t syscall_klog_read(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	return ok ? (uint64_t)got : SYSCALL_RESULT_BAD_USER_DATA;
 }
 
-// thread(entry, arg, exit_stub, name) — os64's first ring-3 threads.
+// thread(entry, arg, exit_stub, name, stack_bytes) — os64's first ring-3
+// threads.
 //
 // Everything the new thread needs already existed: createThread gives it
 // its own guarded user and kernel stacks at unique task-local addresses,
 // and the scheduler has always scheduled THREADS. All that was missing
 // was a way to ask. See os64/syscall_numbers.h for the API argument and
 // thread_join.h for why the handle points at a join object. `name` (arg3)
-// is os64/thread_name.h's, NULL for unnamed.
+// is os64/thread_name.h's, NULL for unnamed. `stack_bytes` (arg4) is the
+// ring-3 stack's size: 0 for THREAD_USER_STACK_SIZE, or from that up to
+// THREAD_USER_STACK_MAX, which the thread gets exactly (rounded up to a
+// page) or no thread is made (WORKERS.md § The thread's stack).
 static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5)
 {
-	(void)arg4; (void)arg5;
+	(void)arg5;
 
 	core_local_storage_t *cls = get_core_local_storage();
 	task_t *task = cls ? cls->task : NULL;
@@ -5460,12 +5464,25 @@ static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		return SYSCALL_RESULT_BAD_USER_DATA;
 	}
 
-	// THE NAME FIRST, so a refusal leaves nothing behind: no park, no
-	// handle, no thread. It is copied once into the kernel and checked
-	// there, so what is checked is what the thread keeps whatever ring 3
-	// does to its buffer meanwhile. The length scan only tells "too long"
-	// (INVALID, a rule) from "cannot be read" (BAD_USER_DATA); the copy
-	// checks its own terminator, because the buffer may change between them.
+	// THE STACK'S SIZE, a rule like the name's, so it is refused before
+	// anything is made. A caller sizes what it runs on the thread by what it
+	// asked, so a size outside the rule is refused rather than given the
+	// default: a thread with less stack than its caller believes is a guard
+	// fault far from the cause.
+	if (arg4 != 0 && (arg4 < THREAD_USER_STACK_SIZE || arg4 > THREAD_USER_STACK_MAX))
+	{
+		printd(DEBUG_THREAD, "syscall_thread: %s asked for a %lu-byte stack, outside %u..%u — refused\n",
+		       task->exename, arg4, THREAD_USER_STACK_SIZE, THREAD_USER_STACK_MAX);
+		return SYSCALL_RESULT_INVALID;
+	}
+
+	// THE NAME, before anything is made, so a refusal leaves nothing behind:
+	// no park, no handle, no thread. It is copied once into the kernel and
+	// checked there, so what is checked is what the thread keeps whatever
+	// ring 3 does to its buffer meanwhile. The length scan only tells "too
+	// long" (INVALID, a rule) from "cannot be read" (BAD_USER_DATA); the
+	// copy checks its own terminator, because the buffer may change between
+	// them.
 	char name[OS64_THREAD_NAME_MAX];
 	name[0] = '\0';
 	if (arg3 != 0)
@@ -5537,7 +5554,7 @@ static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		printd(DEBUG_THREAD, "syscall_thread: %s out of handles; no thread made\n", task->exename);
 		return SYSCALL_RESULT_INVALID;
 	}
-	thread_join_t *j = thread_join_create(task, arg0, arg1, arg2, name[0] ? name : NULL);
+	thread_join_t *j = thread_join_create(task, arg0, arg1, arg2, name[0] ? name : NULL, arg4);
 	if (j == NULL)
 	{
 		(void)handle_cancel_reserved(task, h);

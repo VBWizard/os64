@@ -151,10 +151,12 @@ int64_t d_replace_content(os64_dom_t *dom, os64_html_node_t *parent,
                            os64_html_node_t *replacement)
 {
     dom = d_owner(dom, parent);
-    d_documents_moved(dom, parent, replacement);
+    DMoved moved;
+    d_documents_moved(dom, parent, replacement, NULL, &moved);
     DAdopting scope;
     d_adopting_begin(dom, &scope, replacement, parent);
     int64_t status = os64_page_node_replace_children(dom->state, parent, replacement);
+    d_documents_committed(&moved, status);
     d_adopting_end(dom, &scope);
     return status;
 }
@@ -210,9 +212,203 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
     return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
 }
 
+/* ── setHTMLUnsafe, its partials, and getHTML (HTML § 8.5) ──────────────
+ * members.c's F_HTML rows, on Element, CharacterData and ShadowRoot, after
+ * their brand checks. Markup is parsed as innerHTML's is, with a context
+ * the member names, except that with shadow trees on a declarative
+ * template makes its host's root (libhtml's declarative door); a script in
+ * it never runs, and the parsed fragment goes in by the verb innerHTML,
+ * append, prepend, before, after or replaceWith already is, which makes
+ * the records. */
+
+/* libhtml asks this for each host a declarative template would give a
+ * root: a definition that disables shadows leaves the template as it is.
+ * The host is in the parse's own document, so the definition is found by
+ * name in the binding's registry, as an autonomous element's is. */
+static bool html_refused(void *opaque, const os64_html_node_t *host)
+{
+    return d_custom_name_disables_shadow(opaque, host);
+}
+
+/* SetHTMLUnsafeOptions: undefined, null or a dictionary. yonder has no
+ * Sanitizer, and handing markup a page asked to have filtered back
+ * unfiltered would be worse than refusing it, so a sanitizer of any value
+ * is NotSupportedError (DEBTS.md). 0, or -1 thrown. */
+static int html_options(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
+    if (JS_IsUndefined(options) || JS_IsNull(options)) return 0;
+    if (!JS_IsObject(options)) {
+        JS_ThrowTypeError(ctx, "The options are not a SetHTMLUnsafeOptions dictionary");
+        return -1;
+    }
+    JSValue sanitizer = JS_GetPropertyStr(ctx, options, "sanitizer");
+    if (JS_IsException(sanitizer)) return -1;
+    bool given = !JS_IsUndefined(sanitizer);
+    JS_FreeValue(ctx, sanitizer);
+    if (given) {
+        d_error(ctx, "NotSupportedError", "This browser has no Sanitizer to filter the markup with");
+        return -1;
+    }
+    return 0;
+}
+
+/* A node's place for a partial that goes beside it: its parent, and the
+ * context its markup is parsed in, the parent element or a root's host.
+ * 0 with no parent, 1 with one, -1 thrown: a document, a fragment that is
+ * no root, and an html element take no markup beside a child. */
+static int html_beside(JSContext *ctx, const os64_html_node_t *node, const os64_html_node_t **parent,
+                       const os64_html_node_t **context)
+{
+    *parent = node->parent;
+    if (*parent == NULL) return 0;
+    *context = (*parent)->kind == OS64_HTML_FRAGMENT ? os64_html_shadow_host(*parent) : *parent;
+    if (*context == NULL || (*context)->kind != OS64_HTML_ELEMENT ||
+        ((*context)->ns == OS64_HTML_NS_HTML && (*context)->tag == OS64_HTML_TAG_HTML)) {
+        d_error(ctx, "HierarchyRequestError", "Markup cannot be inserted here");
+        return -1;
+    }
+    return 1;
+}
+
+/* Sorted by address, for os64_html_serialize_with's search. */
+static void roots_sort(const os64_html_node_t **v, size_t n)
+{
+    for (size_t gap = n / 2; gap > 0; gap /= 2)
+        for (size_t i = gap; i < n; i++)
+            for (size_t j = i; j >= gap && (uintptr_t)v[j - gap] > (uintptr_t)v[j]; j -= gap) {
+                const os64_html_node_t *t = v[j];
+                v[j] = v[j - gap];
+                v[j - gap] = t;
+            }
+}
+
+/* getHTML(options): GetHTMLOptions' members in WebIDL's order,
+ * serializableShadowRoots then shadowRoots, a sequence of ShadowRoot. */
+static JSValue get_html(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc, JSValueConst *argv)
+{
+    JSValueConst options = argc > 0 ? argv[0] : JS_UNDEFINED;
+    os64_html_shadow_pick_t pick = {false, NULL, 0};
+    const os64_html_node_t **roots = NULL;
+    if (!JS_IsUndefined(options) && !JS_IsNull(options)) {
+        if (!JS_IsObject(options)) return JS_ThrowTypeError(ctx, "The options are not a GetHTMLOptions dictionary");
+        JSValue v = JS_GetPropertyStr(ctx, options, "serializableShadowRoots");
+        int serializable = JS_IsException(v) ? -1 : JS_ToBool(ctx, v);
+        JS_FreeValue(ctx, v);
+        if (serializable < 0) return JS_EXCEPTION;
+        pick.serializable = serializable != 0;
+        v = JS_GetPropertyStr(ctx, options, "shadowRoots");
+        if (JS_IsException(v)) return JS_EXCEPTION;
+        if (!JS_IsUndefined(v)) {
+            JSValue *items = NULL;
+            size_t count = 0;
+            int got = JS_IsObject(v) ? d_sequence(dom, ctx, v, D_SEQUENCE_MAX, &items, &count)
+                                     : (JS_ThrowTypeError(ctx, "shadowRoots is not a sequence"), -1);
+            JS_FreeValue(ctx, v);
+            if (got < 0) return JS_EXCEPTION;
+            roots = count != 0 ? d_alloc(dom, count * sizeof(*roots)) : NULL;
+            if (count != 0 && roots == NULL) {
+                d_sequence_free(ctx, items, count);
+                return d_error(ctx, "QuotaExceededError", "DOM serialization quota exceeded");
+            }
+            for (size_t i = 0; i < count; i++) {
+                const os64_html_node_t *root =
+                    JS_GetOpaque(items[i], dom->node_class) != NULL ? d_node(dom, ctx, items[i]) : NULL;
+                if (root == NULL || os64_html_shadow_host(root) == NULL) {
+                    d_sequence_free(ctx, items, count);
+                    d_free(dom, roots);
+                    return JS_HasException(ctx) ? JS_EXCEPTION
+                                                : JS_ThrowTypeError(ctx, "shadowRoots holds something that is no ShadowRoot");
+                }
+                roots[i] = root;
+            }
+            d_sequence_free(ctx, items, count);
+            roots_sort(roots, count);
+            pick.roots = roots;
+            pick.count = count;
+        }
+    }
+    bool scripting = d_scripting(dom, node);
+    size_t length = os64_html_serialize_with(node, true, scripting, &pick, NULL, 0);
+    char *buffer = length == SIZE_MAX ? NULL : d_alloc_kind(dom, length + 1, OS64_DOM_MEM_TEXT);
+    if (buffer == NULL) {
+        d_free(dom, roots);
+        return d_error(ctx, "QuotaExceededError", "DOM serialization quota exceeded");
+    }
+    os64_html_serialize_with(node, true, scripting, &pick, buffer, length + 1);
+    d_free(dom, roots);
+    JSValue result = JS_NewStringLen(ctx, buffer, length);
+    d_free(dom, buffer);
+    return result;
+}
+
+JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
+                      int argc, JSValueConst *argv)
+{
+    (void)self;
+    if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;
+    if (magic == D_HTML_GET) return get_html(dom, ctx, node, argc, argv);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "1 argument required, but only 0 present.");
+    /* The arguments first: converting them runs script, which may move the
+     * node, so its parent is read after. */
+    DString markup = {0};
+    if (!d_string(dom, ctx, argv[0], &markup)) return JS_EXCEPTION;
+    if (html_options(ctx, argc, argv) < 0) {
+        d_string_free(dom, &markup);
+        return JS_EXCEPTION;
+    }
+    const os64_html_node_t *host = os64_html_shadow_host(node);
+    const os64_html_node_t *parent = node, *context = host != NULL ? host : node;
+    int place = 1;
+    if (magic == D_HTML_BEFORE || magic == D_HTML_AFTER || magic == D_HTML_REPLACE_WITH)
+        place = html_beside(ctx, node, &parent, &context);
+    else if (magic != D_HTML_SET && host == NULL && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_HTML) {
+        d_error(ctx, "HierarchyRequestError", "Markup cannot be inserted here");
+        place = -1;
+    }
+    if (place <= 0) {
+        d_string_free(dom, &markup);
+        return place < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    /* A template's markup is its contents'. */
+    if (parent == node && node->template_contents != NULL) parent = node->template_contents;
+    dom = d_owner(dom, node);
+    int64_t status = OS64_HTML_OK;
+    const os64_html_node_t *parse_context = d_fragment_context(dom, context, &status);
+    os64_html_declarative_t declarative = {html_refused, dom};
+    os64_html_node_t *fragment = parse_context == NULL ? NULL
+        : dom->options.shadow_trees
+        ? os64_html_parse_fragment_declarative(dom->document, parse_context, markup.data, markup.length,
+                                               d_scripting(dom, context), &declarative, &status)
+        : os64_html_parse_fragment(dom->document, parse_context, markup.data, markup.length,
+                                   d_scripting(dom, context), &status);
+    d_string_free(dom, &markup);
+    if (fragment == NULL) return d_html_error(ctx, status);
+    os64_html_hold(dom->document, fragment);
+    int placed = -1;
+    /* A script these members insert never runs, inside a root too: it is
+     * born started. */
+    if (d_script_mark_tree(dom, fragment) < 0)
+        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");
+    else
+        switch (magic) {
+        case D_HTML_SET:
+            status = d_replace_content(dom, (os64_html_node_t *)parent, fragment);
+            placed = status < 0 ? (d_html_error(ctx, status), -1) : 0;
+            break;
+        case D_HTML_APPEND: placed = d_tree_change(dom, ctx, D_APPEND, parent, fragment, NULL); break;
+        case D_HTML_PREPEND: placed = d_tree_change(dom, ctx, D_INSERT, parent, fragment, parent->first_child); break;
+        case D_HTML_BEFORE: placed = d_tree_change(dom, ctx, D_INSERT, parent, fragment, node); break;
+        case D_HTML_AFTER: placed = d_tree_change(dom, ctx, D_INSERT, parent, fragment, node->next); break;
+        default: placed = d_tree_change(dom, ctx, D_REPLACE, parent, fragment, node); break;
+        }
+    os64_html_release(dom->document, fragment);
+    return placed == 0 ? JS_UNDEFINED : JS_EXCEPTION;
+}
+
 /* ── innerText and outerText (HTML § 3.2.7) ─────────────────────────────
  * The getter is the element's text as rendered: inner_text.c's walk over
- * the host's four facts per element (os64_dom_set_text_style). With no
+ * the host's facts per element (os64_dom_set_text_style). With no
  * host to ask, an element outside a window's document, or one the walk
  * finds is not being rendered, the answer is its textContent, which is the
  * standard's for an element not rendered and for a browser without CSS.
@@ -265,6 +461,82 @@ static JSValue rendered_text(os64_dom_t *dom, JSContext *ctx, const os64_html_no
         }
     }
     return d_content_get(dom, ctx, node, D_TEXT_CONTENT);
+}
+
+/* ── checkVisibility (CSSOM View § 6.1; MEMBERS.md slice 4a) ──────────────
+ * Over the same facts as innerText, one call to make the style current and
+ * one an element after it: false for an element not being rendered (its
+ * own or an ancestor's `display: none`, a closed details, a host's child
+ * no slot takes, detached), for `display: contents` itself, and in a
+ * frame whose frame element is not rendered in its parent; with the
+ * visibility option for its own `visibility` (inherited, so the element's
+ * value is the answer); with the opacity option for an `opacity` of 0 on
+ * it or a flat-tree ancestor. `content-visibility` is not read (DEBTS.md),
+ * so contentVisibilityAuto changes nothing. */
+
+static const char *const kVisibilityOptions[] = {
+    "checkOpacity", "checkVisibilityCSS", "contentVisibilityAuto", "opacityProperty", "visibilityProperty",
+};
+
+// The CheckVisibilityOptions dictionary (d_dictionary), its members read in
+// order. 0, or -1 with the exception pending.
+static int visibility_options(JSContext *ctx, int argc, JSValueConst *argv, bool *opacity, bool *visibility)
+{
+    *opacity = *visibility = false;
+    int given = d_dictionary(ctx, argc, argv, 0);
+    if (given <= 0) return given;
+    JSValueConst arg = argv[0];
+    bool on[sizeof(kVisibilityOptions) / sizeof(kVisibilityOptions[0])];
+    for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++) {
+        JSValue value = JS_GetPropertyStr(ctx, arg, kVisibilityOptions[i]);
+        if (JS_IsException(value)) return -1;
+        int b = JS_ToBool(ctx, value);
+        JS_FreeValue(ctx, value);
+        if (b < 0) return -1;
+        on[i] = b != 0;
+    }
+    *opacity = on[0] || on[3];
+    *visibility = on[1] || on[4];
+    return 0;
+}
+
+// A frame's document: whether its frame element is rendered in the
+// document holding it (that element alone, through the holder's own
+// provider). A document no frame holds is.
+static bool frame_rendered(os64_dom_t *dom)
+{
+    const DBrowsingContext *context = dom->browsing_context;
+    if (context == NULL || context->frame_holder == NULL) return true;
+    if (!d_frame_link_live(context)) return false;
+    os64_dom_text_style_t s;
+    return rendered_facts(context->frame_holder, NULL, &s) &&
+        rendered_facts(context->frame_holder, context->frame_element, &s) && s.rendered &&
+        s.display != OS64_DOM_TEXT_CONTENTS;
+}
+
+JSValue d_visibility_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node,
+                            int magic, int argc, JSValueConst *argv)
+{
+    (void)self, (void)magic;
+    bool opacity, visibility;
+    if (visibility_options(ctx, argc, argv, &opacity, &visibility) < 0) return JS_EXCEPTION;
+    if (dom->text_style == NULL || !d_in_window_tree(dom, node) || !frame_rendered(dom)) return JS_FALSE;
+    os64_dom_text_style_t s;
+    if (!rendered_facts(dom, NULL, &s) || !rendered_facts(dom, node, &s) || !s.rendered ||
+        s.display == OS64_DOM_TEXT_CONTENTS)
+        return JS_FALSE;
+    if (visibility && !s.visible) return JS_FALSE;
+    // A shadow root's child goes on to its host.
+    for (const os64_html_node_t *at = node; opacity && at != NULL;) {
+        if (at->kind != OS64_HTML_ELEMENT) {
+            at = os64_html_shadow_host(at);
+            continue;
+        }
+        os64_dom_text_style_t a;
+        if (!rendered_facts(dom, at, &a) || a.transparent) return JS_FALSE;
+        at = os64_html_flat_parent(dom->document, at);
+    }
+    return JS_TRUE;
 }
 
 /* The standard's "rendered text fragment": a Text node for each run

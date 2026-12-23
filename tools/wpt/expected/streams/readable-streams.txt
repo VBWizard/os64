@@ -46,6 +46,47 @@ async-iterator.any.html	return(); next() with delayed cancel() [no awaiting]
 async-iterator.any.html	return(); return()
 async-iterator.any.html	return(); return() [no awaiting]
 async-iterator.any.html	values() throws if there's already a lock
+async-iterator.any.worker.html	Acquiring a reader after exhaustively async-iterating a stream
+async-iterator.any.worker.html	Acquiring a reader after partially async-iterating a stream
+async-iterator.any.worker.html	Acquiring a reader after return()ing from a stream that errors
+async-iterator.any.worker.html	Acquiring a reader and reading the remaining chunks after partially async-iterating a stream with preventCancel = true
+async-iterator.any.worker.html	Async iterator instances should have the correct list of properties
+async-iterator.any.worker.html	Async-iterating a closed stream never executes the loop body, but works fine
+async-iterator.any.worker.html	Async-iterating a partially consumed stream
+async-iterator.any.worker.html	Async-iterating a pull source
+async-iterator.any.worker.html	Async-iterating a pull source manually
+async-iterator.any.worker.html	Async-iterating a pull source with undefined values
+async-iterator.any.worker.html	Async-iterating a push source
+async-iterator.any.worker.html	Async-iterating a push source with undefined values
+async-iterator.any.worker.html	Async-iterating an empty but not closed/errored stream never executes the loop body and stalls the async function
+async-iterator.any.worker.html	Async-iterating an errored stream throws
+async-iterator.any.worker.html	Cancellation behavior when breaking inside loop body; preventCancel = false
+async-iterator.any.worker.html	Cancellation behavior when breaking inside loop body; preventCancel = true
+async-iterator.any.worker.html	Cancellation behavior when manually calling return(); preventCancel = false
+async-iterator.any.worker.html	Cancellation behavior when manually calling return(); preventCancel = true
+async-iterator.any.worker.html	Cancellation behavior when returning inside loop body; preventCancel = false
+async-iterator.any.worker.html	Cancellation behavior when returning inside loop body; preventCancel = true
+async-iterator.any.worker.html	Cancellation behavior when throwing inside loop body; preventCancel = false
+async-iterator.any.worker.html	Cancellation behavior when throwing inside loop body; preventCancel = true
+async-iterator.any.worker.html	close() while next() is pending
+async-iterator.any.worker.html	next() rejects if the stream errors
+async-iterator.any.worker.html	next() that succeeds; next() that reports an error(); next() [no awaiting]
+async-iterator.any.worker.html	next() that succeeds; next() that reports an error(); return()
+async-iterator.any.worker.html	next() that succeeds; next() that reports an error(); return() [no awaiting]
+async-iterator.any.worker.html	next() that succeeds; next() that reports an error; next()
+async-iterator.any.worker.html	next() that succeeds; return()
+async-iterator.any.worker.html	next() that succeeds; return() [no awaiting]
+async-iterator.any.worker.html	return() does not rejects if the stream has not errored yet
+async-iterator.any.worker.html	return() rejects if the stream has errored
+async-iterator.any.worker.html	return() should unlock the stream synchronously when preventCancel = false
+async-iterator.any.worker.html	return() should unlock the stream synchronously when preventCancel = true
+async-iterator.any.worker.html	return(); next()
+async-iterator.any.worker.html	return(); next() [no awaiting]
+async-iterator.any.worker.html	return(); next() with delayed cancel()
+async-iterator.any.worker.html	return(); next() with delayed cancel() [no awaiting]
+async-iterator.any.worker.html	return(); return()
+async-iterator.any.worker.html	return(); return() [no awaiting]
+async-iterator.any.worker.html	values() throws if there's already a lock
 bad-strategies.any.html	Readable stream: invalid strategy.highWaterMark
 bad-strategies.any.html	Readable stream: invalid strategy.size return value
 bad-strategies.any.html	Readable stream: invalid strategy.size return value when pulling
@@ -54,6 +95,14 @@ bad-strategies.any.html	Readable stream: strategy.size errors the stream and the
 bad-strategies.any.html	Readable stream: throwing strategy.highWaterMark getter
 bad-strategies.any.html	Readable stream: throwing strategy.size getter
 bad-strategies.any.html	Readable stream: throwing strategy.size method
+bad-strategies.any.worker.html	Readable stream: invalid strategy.highWaterMark
+bad-strategies.any.worker.html	Readable stream: invalid strategy.size return value
+bad-strategies.any.worker.html	Readable stream: invalid strategy.size return value when pulling
+bad-strategies.any.worker.html	Readable stream: strategy.size errors the stream and then returns Infinity
+bad-strategies.any.worker.html	Readable stream: strategy.size errors the stream and then throws
+bad-strategies.any.worker.html	Readable stream: throwing strategy.highWaterMark getter
+bad-strategies.any.worker.html	Readable stream: throwing strategy.size getter
+bad-strategies.any.worker.html	Readable stream: throwing strategy.size method
 bad-underlying-sources.any.html	Underlying source cancel: throwing getter
 bad-underlying-sources.any.html	Underlying source cancel: throwing method
 bad-underlying-sources.any.html	Underlying source pull: throwing getter (second pull does not result in a second get)
@@ -76,6 +125,28 @@ bad-underlying-sources.any.html	Underlying source: calling error twice should no
 bad-underlying-sources.any.html	Underlying source: throwing pull getter (initial pull)
 bad-underlying-sources.any.html	Underlying source: throwing pull method (initial pull)
 bad-underlying-sources.any.html	read should not error if it dequeues and pull() throws
+bad-underlying-sources.any.worker.html	Underlying source cancel: throwing getter
+bad-underlying-sources.any.worker.html	Underlying source cancel: throwing method
+bad-underlying-sources.any.worker.html	Underlying source pull: throwing getter (second pull does not result in a second get)
+bad-underlying-sources.any.worker.html	Underlying source pull: throwing method (second pull)
+bad-underlying-sources.any.worker.html	Underlying source start: throwing getter
+bad-underlying-sources.any.worker.html	Underlying source start: throwing method
+bad-underlying-sources.any.worker.html	Underlying source: calling close after error should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling close on a non-empty canceled stream should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling close on an empty canceled stream should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling close twice on a non-empty stream should throw the second time
+bad-underlying-sources.any.worker.html	Underlying source: calling close twice on an empty stream should throw the second time
+bad-underlying-sources.any.worker.html	Underlying source: calling enqueue on a closed stream should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling enqueue on a non-empty canceled stream should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling enqueue on an empty canceled stream should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling enqueue on an errored stream should throw
+bad-underlying-sources.any.worker.html	Underlying source: calling error after close should not throw
+bad-underlying-sources.any.worker.html	Underlying source: calling error and returning a rejected promise from pull should cause the stream to error with the first error
+bad-underlying-sources.any.worker.html	Underlying source: calling error and returning a rejected promise from start should cause the stream to error with the first error
+bad-underlying-sources.any.worker.html	Underlying source: calling error twice should not throw
+bad-underlying-sources.any.worker.html	Underlying source: throwing pull getter (initial pull)
+bad-underlying-sources.any.worker.html	Underlying source: throwing pull method (initial pull)
+bad-underlying-sources.any.worker.html	read should not error if it dequeues and pull() throws
 cancel.any.html	ReadableStream cancellation: cancel() on a locked stream should fail and not call the underlying source cancel
 cancel.any.html	ReadableStream cancellation: cancel(reason) should pass through the given reason to the underlying source
 cancel.any.html	ReadableStream cancellation: cancelling before start finishes should prevent pull() from being called
@@ -87,14 +158,33 @@ cancel.any.html	ReadableStream cancellation: returning a value from the underlyi
 cancel.any.html	ReadableStream cancellation: should fulfill promise when cancel callback went fine
 cancel.any.html	ReadableStream cancellation: should reject promise when cancel callback raises an exception
 cancel.any.html	ReadableStream cancellation: underlyingSource.cancel() should called, even with pending pull
+cancel.any.worker.html	ReadableStream cancellation: cancel() on a locked stream should fail and not call the underlying source cancel
+cancel.any.worker.html	ReadableStream cancellation: cancel(reason) should pass through the given reason to the underlying source
+cancel.any.worker.html	ReadableStream cancellation: cancelling before start finishes should prevent pull() from being called
+cancel.any.worker.html	ReadableStream cancellation: if the underlying source's cancel method returns a promise, the promise returned by the stream's cancel should fulfill when that one does (1)
+cancel.any.worker.html	ReadableStream cancellation: if the underlying source's cancel method returns a promise, the promise returned by the stream's cancel should fulfill when that one does (2)
+cancel.any.worker.html	ReadableStream cancellation: if the underlying source's cancel method returns a promise, the promise returned by the stream's cancel should reject when that one does
+cancel.any.worker.html	ReadableStream cancellation: integration test on an infinite stream derived from a random push source
+cancel.any.worker.html	ReadableStream cancellation: returning a value from the underlying source's cancel should not affect the fulfillment value of the promise returned by the stream's cancel
+cancel.any.worker.html	ReadableStream cancellation: should fulfill promise when cancel callback went fine
+cancel.any.worker.html	ReadableStream cancellation: should reject promise when cancel callback raises an exception
+cancel.any.worker.html	ReadableStream cancellation: underlyingSource.cancel() should called, even with pending pull
 constructor.any.html	underlyingSource argument should be converted after queuingStrategy argument
+constructor.any.worker.html	underlyingSource argument should be converted after queuingStrategy argument
 count-queuing-strategy-integration.any.html	Can construct a readable stream with a valid CountQueuingStrategy
 count-queuing-strategy-integration.any.html	Correctly governs a ReadableStreamController's desiredSize property (HWM = 0)
 count-queuing-strategy-integration.any.html	Correctly governs a ReadableStreamController's desiredSize property (HWM = 1)
 count-queuing-strategy-integration.any.html	Correctly governs a ReadableStreamController's desiredSize property (HWM = 4)
+count-queuing-strategy-integration.any.worker.html	Can construct a readable stream with a valid CountQueuingStrategy
+count-queuing-strategy-integration.any.worker.html	Correctly governs a ReadableStreamController's desiredSize property (HWM = 0)
+count-queuing-strategy-integration.any.worker.html	Correctly governs a ReadableStreamController's desiredSize property (HWM = 1)
+count-queuing-strategy-integration.any.worker.html	Correctly governs a ReadableStreamController's desiredSize property (HWM = 4)
 crashtests/garbage-collection.any.html	Garbage-collecting a stream along with its reader should not crash
 crashtests/garbage-collection.any.html	Garbage-collecting a stream with a pending BYOB read should not crash
 crashtests/garbage-collection.any.html	Garbage-collecting a stream with a pending read should not crash
+crashtests/garbage-collection.any.worker.html	Garbage-collecting a stream along with its reader should not crash
+crashtests/garbage-collection.any.worker.html	Garbage-collecting a stream with a pending BYOB read should not crash
+crashtests/garbage-collection.any.worker.html	Garbage-collecting a stream with a pending read should not crash
 default-reader.any.html	Cannot use an already-released reader to unlock a stream again
 default-reader.any.html	Constructing a ReadableStreamDefaultReader directly should be OK if the stream is closed
 default-reader.any.html	Constructing a ReadableStreamDefaultReader directly should be OK if the stream is errored
@@ -124,10 +214,43 @@ default-reader.any.html	closed should be fulfilled after stream is closed (.clos
 default-reader.any.html	closed should be rejected after reader releases its lock (multiple stream locks)
 default-reader.any.html	controller.close() should clear the list of pending read requests
 default-reader.any.html	getReader() should call ToString() on mode
+default-reader.any.worker.html	Cannot use an already-released reader to unlock a stream again
+default-reader.any.worker.html	Constructing a ReadableStreamDefaultReader directly should be OK if the stream is closed
+default-reader.any.worker.html	Constructing a ReadableStreamDefaultReader directly should be OK if the stream is errored
+default-reader.any.worker.html	Constructing a ReadableStreamDefaultReader directly should fail if the stream is already locked (via direct construction)
+default-reader.any.worker.html	Constructing a ReadableStreamDefaultReader directly should fail if the stream is already locked (via getReader)
+default-reader.any.worker.html	Erroring a ReadableStream after checking closed should reject ReadableStreamDefaultReader closed promise
+default-reader.any.worker.html	Erroring a ReadableStream before checking closed should reject ReadableStreamDefaultReader closed promise
+default-reader.any.worker.html	Getting a ReadableStreamDefaultReader via getReader should fail if the stream is already locked (via direct construction)
+default-reader.any.worker.html	Getting a ReadableStreamDefaultReader via getReader should fail if the stream is already locked (via getReader)
+default-reader.any.worker.html	Getting a second reader after erroring the stream and releasing the reader should succeed
+default-reader.any.worker.html	Multiple readers can access the stream in sequence
+default-reader.any.worker.html	ReadableStreamDefaultReader closed promise should be rejected with undefined if that is the error
+default-reader.any.worker.html	ReadableStreamDefaultReader closed should always return the same promise object
+default-reader.any.worker.html	ReadableStreamDefaultReader constructor should get a ReadableStream object as argument
+default-reader.any.worker.html	ReadableStreamDefaultReader: if start rejects with no parameter, it should error the stream with an undefined error
+default-reader.any.worker.html	Reading from a reader for an empty stream will wait until a chunk is available
+default-reader.any.worker.html	Reading twice on a closed stream
+default-reader.any.worker.html	Reading twice on a stream that gets closed
+default-reader.any.worker.html	Reading twice on a stream that gets errored
+default-reader.any.worker.html	Reading twice on an errored stream
+default-reader.any.worker.html	Second reader can read chunks after first reader was released with pending read requests
+default-reader.any.worker.html	cancel() on a reader does not release the reader
+default-reader.any.worker.html	cancel() on a released reader is a no-op and does not pass through
+default-reader.any.worker.html	closed is replaced when stream closes and reader releases its lock
+default-reader.any.worker.html	closed is replaced when stream errors and reader releases its lock
+default-reader.any.worker.html	closed should be fulfilled after stream is closed (.closed access before acquiring)
+default-reader.any.worker.html	closed should be rejected after reader releases its lock (multiple stream locks)
+default-reader.any.worker.html	controller.close() should clear the list of pending read requests
+default-reader.any.worker.html	getReader() should call ToString() on mode
 floating-point-total-queue-size.any.html	Floating point arithmetic must manifest near 0 (total ends up positive, and not clamped)
 floating-point-total-queue-size.any.html	Floating point arithmetic must manifest near 0 (total ends up positive, but clamped)
 floating-point-total-queue-size.any.html	Floating point arithmetic must manifest near 0 (total ends up zero)
 floating-point-total-queue-size.any.html	Floating point arithmetic must manifest near NUMBER.MAX_SAFE_INTEGER (total ends up positive)
+floating-point-total-queue-size.any.worker.html	Floating point arithmetic must manifest near 0 (total ends up positive, and not clamped)
+floating-point-total-queue-size.any.worker.html	Floating point arithmetic must manifest near 0 (total ends up positive, but clamped)
+floating-point-total-queue-size.any.worker.html	Floating point arithmetic must manifest near 0 (total ends up zero)
+floating-point-total-queue-size.any.worker.html	Floating point arithmetic must manifest near NUMBER.MAX_SAFE_INTEGER (total ends up positive)
 from.any.html	ReadableStream.from accepts a ReadableStream
 from.any.html	ReadableStream.from accepts a ReadableStream async iterator
 from.any.html	ReadableStream.from accepts a Set
@@ -183,6 +306,11 @@ garbage-collection.any.html	Garbage-collecting a ReadableStreamDefaultReader sho
 garbage-collection.any.html	ReadableStream closed promise should fulfill even if the stream and reader JS references are lost
 garbage-collection.any.html	ReadableStream closed promise should reject even if stream and reader JS references are lost
 garbage-collection.any.html	ReadableStreamController methods should continue working properly when scripts lose their reference to the readable stream
+garbage-collection.any.worker.html	A ReadableStream and its reader should not be garbage collected while there is a read promise pending
+garbage-collection.any.worker.html	Garbage-collecting a ReadableStreamDefaultReader should not unlock its stream
+garbage-collection.any.worker.html	ReadableStream closed promise should fulfill even if the stream and reader JS references are lost
+garbage-collection.any.worker.html	ReadableStream closed promise should reject even if stream and reader JS references are lost
+garbage-collection.any.worker.html	ReadableStreamController methods should continue working properly when scripts lose their reference to the readable stream
 general.any.html	ReadableStream can be constructed with no errors
 general.any.html	ReadableStream can't be constructed with an invalid type
 general.any.html	ReadableStream can't be constructed with garbage
@@ -221,11 +349,54 @@ general.any.html	ReadableStream: should only call pull once upon starting the st
 general.any.html	ReadableStream: should pull after start, and after every read
 general.any.html	Subclassing ReadableStream should work
 general.any.html	default ReadableStream getReader() should only accept mode:undefined
+general.any.worker.html	ReadableStream can be constructed with no errors
+general.any.worker.html	ReadableStream can't be constructed with an invalid type
+general.any.worker.html	ReadableStream can't be constructed with garbage
+general.any.worker.html	ReadableStream constructor should throw for non-function start arguments
+general.any.worker.html	ReadableStream constructor will not tolerate initial garbage as cancel argument
+general.any.worker.html	ReadableStream constructor will not tolerate initial garbage as pull argument
+general.any.worker.html	ReadableStream integration test: adapting a random push source
+general.any.worker.html	ReadableStream integration test: adapting a sync pull source
+general.any.worker.html	ReadableStream integration test: adapting an async pull source
+general.any.worker.html	ReadableStream pull should be able to close a stream.
+general.any.worker.html	ReadableStream pull should be able to error a stream and throw.
+general.any.worker.html	ReadableStream pull should be able to error a stream.
+general.any.worker.html	ReadableStream should be able to call start method within prototype chain of its source
+general.any.worker.html	ReadableStream should be able to enqueue different objects.
+general.any.worker.html	ReadableStream start controller parameter should be extensible
+general.any.worker.html	ReadableStream start should be able to return a promise
+general.any.worker.html	ReadableStream start should be able to return a promise and reject it
+general.any.worker.html	ReadableStream start should be called with the proper thisArg
+general.any.worker.html	ReadableStream strategies: the default strategy should continue giving desiredSize of 1 if the chunks are read immediately
+general.any.worker.html	ReadableStream strategies: the default strategy should give desiredSize of 1 to start, decreasing by 1 per enqueue
+general.any.worker.html	ReadableStream: desiredSize when closed
+general.any.worker.html	ReadableStream: desiredSize when errored
+general.any.worker.html	ReadableStream: enqueue should throw when the stream is closed
+general.any.worker.html	ReadableStream: enqueue should throw when the stream is readable but draining
+general.any.worker.html	ReadableStream: if pull rejects, it should error the stream
+general.any.worker.html	ReadableStream: should call pull after enqueueing from inside pull (with no read requests), if strategy allows
+general.any.worker.html	ReadableStream: should call pull in reaction to read()ing the last chunk, if not draining
+general.any.worker.html	ReadableStream: should call pull when trying to read from a started, empty stream
+general.any.worker.html	ReadableStream: should call underlying source methods as methods
+general.any.worker.html	ReadableStream: should not call pull after start if the stream is now closed
+general.any.worker.html	ReadableStream: should not call pull until the previous pull call's promise fulfills
+general.any.worker.html	ReadableStream: should not call pull() in reaction to read()ing the last chunk, if draining
+general.any.worker.html	ReadableStream: should only call pull once on a non-empty stream read from after start fulfills
+general.any.worker.html	ReadableStream: should only call pull once on a non-empty stream read from before start fulfills
+general.any.worker.html	ReadableStream: should only call pull once upon starting the stream
+general.any.worker.html	ReadableStream: should pull after start, and after every read
+general.any.worker.html	Subclassing ReadableStream should work
+general.any.worker.html	default ReadableStream getReader() should only accept mode:undefined
 patched-global.any.html	ReadableStream async iterator should use the original values of getReader() and ReadableStreamDefaultReader methods
 patched-global.any.html	ReadableStream tee() should not call the global ReadableStream
 patched-global.any.html	ReadableStream tee() should not touch Object.prototype properties
 patched-global.any.html	pipeTo() should not call Promise.prototype.then()
 patched-global.any.html	tee() should not call Promise.prototype.then()
+patched-global.any.worker.html	ReadableStream async iterator should use the original values of getReader() and ReadableStreamDefaultReader methods
+patched-global.any.worker.html	ReadableStream tee() should not call the global ReadableStream
+patched-global.any.worker.html	ReadableStream tee() should not touch Object.prototype properties
+patched-global.any.worker.html	pipeTo() should not call Promise.prototype.then()
+patched-global.any.worker.html	tee() should not call Promise.prototype.then()
 read-task-handling.window.html	reading from a stream should occur in a microtask scope
 reentrant-strategies.any.html	cancel() inside size() should work
 reentrant-strategies.any.html	close request inside size() should work
@@ -237,6 +408,16 @@ reentrant-strategies.any.html	getReader() inside size() should work
 reentrant-strategies.any.html	pipeTo() inside size() should behave as expected
 reentrant-strategies.any.html	read() inside of size() should behave as expected
 reentrant-strategies.any.html	tee() inside size() should work
+reentrant-strategies.any.worker.html	cancel() inside size() should work
+reentrant-strategies.any.worker.html	close request inside size() should work
+reentrant-strategies.any.worker.html	close() inside size() should not crash
+reentrant-strategies.any.worker.html	desiredSize inside size() should work
+reentrant-strategies.any.worker.html	enqueue() inside size() should work
+reentrant-strategies.any.worker.html	error() inside size() should work
+reentrant-strategies.any.worker.html	getReader() inside size() should work
+reentrant-strategies.any.worker.html	pipeTo() inside size() should behave as expected
+reentrant-strategies.any.worker.html	read() inside of size() should behave as expected
+reentrant-strategies.any.worker.html	tee() inside size() should work
 tee.any.html	ReadableStream teeing: canceling both branches in reverse order should aggregate the cancel reasons into an array
 tee.any.html	ReadableStream teeing: canceling both branches in sequence with delay
 tee.any.html	ReadableStream teeing: canceling both branches should aggregate the cancel reasons into an array
@@ -263,6 +444,31 @@ tee.any.html	ReadableStreamTee stops pulling when original stream errors while b
 tee.any.html	ReadableStreamTee stops pulling when original stream errors while branch 1 is reading
 tee.any.html	ReadableStreamTee stops pulling when original stream errors while branch 2 is reading
 tee.any.html	Running templatedRSTeeCancel with ReadableStream teeing
+tee.any.worker.html	ReadableStream teeing: canceling both branches in reverse order should aggregate the cancel reasons into an array
+tee.any.worker.html	ReadableStream teeing: canceling both branches in sequence with delay
+tee.any.worker.html	ReadableStream teeing: canceling both branches should aggregate the cancel reasons into an array
+tee.any.worker.html	ReadableStream teeing: canceling branch1 should finish when branch2 reads until end of stream
+tee.any.worker.html	ReadableStream teeing: canceling branch1 should finish when original stream errors
+tee.any.worker.html	ReadableStream teeing: canceling branch1 should not impact branch2
+tee.any.worker.html	ReadableStream teeing: canceling branch2 should not impact branch1
+tee.any.worker.html	ReadableStream teeing: closing the original should immediately close the branches
+tee.any.worker.html	ReadableStream teeing: enqueue() and close() while both branches are pulling
+tee.any.worker.html	ReadableStream teeing: erroring a teed stream should error both branches
+tee.any.worker.html	ReadableStream teeing: erroring a teed stream should properly handle canceled branches
+tee.any.worker.html	ReadableStream teeing: erroring the original should immediately error the branches
+tee.any.worker.html	ReadableStream teeing: failing to cancel the original stream should cause cancel() to reject on branches
+tee.any.worker.html	ReadableStream teeing: failing to cancel when canceling both branches in sequence with delay
+tee.any.worker.html	ReadableStream teeing: rs.tee() returns an array of two ReadableStreams
+tee.any.worker.html	ReadableStream teeing: should be able to read one branch to the end without affecting the other
+tee.any.worker.html	ReadableStream teeing: values should be equal across each branch
+tee.any.worker.html	ReadableStreamTee should not pull more chunks than can fit in the branch queue
+tee.any.worker.html	ReadableStreamTee should not pull when original is already errored
+tee.any.worker.html	ReadableStreamTee should not use a modified ReadableStream constructor from the global object
+tee.any.worker.html	ReadableStreamTee should only pull enough to fill the emptiest queue
+tee.any.worker.html	ReadableStreamTee stops pulling when original stream errors while both branches are reading
+tee.any.worker.html	ReadableStreamTee stops pulling when original stream errors while branch 1 is reading
+tee.any.worker.html	ReadableStreamTee stops pulling when original stream errors while branch 2 is reading
+tee.any.worker.html	Running templatedRSTeeCancel with ReadableStream teeing
 templated.any.html	ReadableStream (closed via call in start): cancel() should return a distinct fulfilled promise each time
 templated.any.html	ReadableStream (closed via call in start): getReader() should be OK
 templated.any.html	ReadableStream (closed via call in start): locked should be false
@@ -354,3 +560,94 @@ templated.any.html	Running templatedRSErroredSyncOnly with ReadableStream (error
 templated.any.html	Running templatedRSThrowAfterCloseOrError with ReadableStream
 templated.any.html	Running templatedRSTwoChunksClosedReader with ReadableStream (two chunks enqueued, then closed) reader
 templated.any.html	Running templatedRSTwoChunksOpenReader with ReadableStream (two chunks enqueued, still open) reader
+templated.any.worker.html	ReadableStream (closed via call in start): cancel() should return a distinct fulfilled promise each time
+templated.any.worker.html	ReadableStream (closed via call in start): getReader() should be OK
+templated.any.worker.html	ReadableStream (closed via call in start): locked should be false
+templated.any.worker.html	ReadableStream (closed via call in start): should be able to acquire multiple readers if they are released in succession
+templated.any.worker.html	ReadableStream (closed via call in start): should not be able to acquire a second reader if we don't release the first one
+templated.any.worker.html	ReadableStream (closed via cancel): cancel() should return a distinct fulfilled promise each time
+templated.any.worker.html	ReadableStream (closed via cancel): getReader() should be OK
+templated.any.worker.html	ReadableStream (closed via cancel): locked should be false
+templated.any.worker.html	ReadableStream (closed via cancel): should be able to acquire multiple readers if they are released in succession
+templated.any.worker.html	ReadableStream (closed via cancel): should not be able to acquire a second reader if we don't release the first one
+templated.any.worker.html	ReadableStream (empty) reader: canceling via the reader should cause the reader to act closed
+templated.any.worker.html	ReadableStream (empty) reader: canceling via the stream should fail
+templated.any.worker.html	ReadableStream (empty) reader: getReader() again on the stream should fail
+templated.any.worker.html	ReadableStream (empty) reader: instances have the correct methods and properties
+templated.any.worker.html	ReadableStream (empty) reader: locked should be true
+templated.any.worker.html	ReadableStream (empty) reader: read() should never settle
+templated.any.worker.html	ReadableStream (empty) reader: read() should return distinct promises each time
+templated.any.worker.html	ReadableStream (empty) reader: releasing the lock should cause closed calls to reject with a TypeError
+templated.any.worker.html	ReadableStream (empty) reader: releasing the lock should cause further read() calls to reject with a TypeError
+templated.any.worker.html	ReadableStream (empty) reader: releasing the lock should cause locked to become false
+templated.any.worker.html	ReadableStream (empty) reader: releasing the lock should reject all pending read requests
+templated.any.worker.html	ReadableStream (empty) reader: two read()s should both never settle
+templated.any.worker.html	ReadableStream (empty): calling getReader with invalid arguments should throw appropriate errors
+templated.any.worker.html	ReadableStream (empty): instances have the correct methods and properties
+templated.any.worker.html	ReadableStream (errored via call in start): cancel() should return a distinct rejected promise each time
+templated.any.worker.html	ReadableStream (errored via call in start): getReader() should return a reader that acts errored
+templated.any.worker.html	ReadableStream (errored via call in start): locked should be false
+templated.any.worker.html	ReadableStream (errored via call in start): read() twice should give the error each time
+templated.any.worker.html	ReadableStream (errored via call in start): reader cancel() should return a distinct rejected promise each time
+templated.any.worker.html	ReadableStream (errored via call in start): should be able to obtain a second reader, with the correct closed promise
+templated.any.worker.html	ReadableStream (errored via call in start): should not be able to obtain additional readers if we don't release the first lock
+templated.any.worker.html	ReadableStream (errored via returning a rejected promise in start) reader: closed should reject with the error
+templated.any.worker.html	ReadableStream (errored via returning a rejected promise in start) reader: read() should reject with the error
+templated.any.worker.html	ReadableStream (errored via returning a rejected promise in start) reader: releasing the lock should cause closed to reject and change identity
+templated.any.worker.html	ReadableStream (errored via returning a rejected promise in start): getReader() should return a reader that acts errored
+templated.any.worker.html	ReadableStream (errored via returning a rejected promise in start): locked should be false
+templated.any.worker.html	ReadableStream (errored via returning a rejected promise in start): read() twice should give the error each time
+templated.any.worker.html	ReadableStream (two chunks enqueued, still open) reader: calling read() twice without waiting will eventually give both chunks (nested)
+templated.any.worker.html	ReadableStream (two chunks enqueued, still open) reader: calling read() twice without waiting will eventually give both chunks (sequential)
+templated.any.worker.html	ReadableStream (two chunks enqueued, still open) reader: cancel() after a read() should still give that single read result
+templated.any.worker.html	ReadableStream (two chunks enqueued, still open) reader: read() should return distinct promises each time
+templated.any.worker.html	ReadableStream (two chunks enqueued, then closed) reader: draining the stream via read() should cause the reader closed promise to fulfill, but locked stays true
+templated.any.worker.html	ReadableStream (two chunks enqueued, then closed) reader: reader's closed property always returns the same promise
+templated.any.worker.html	ReadableStream (two chunks enqueued, then closed) reader: releasing the lock after the stream is closed should cause locked to become false
+templated.any.worker.html	ReadableStream (two chunks enqueued, then closed) reader: releasing the lock should cause further read() calls to reject with a TypeError
+templated.any.worker.html	ReadableStream (two chunks enqueued, then closed) reader: third read(), without waiting, should give { value: undefined, done: true } (nested)
+templated.any.worker.html	ReadableStream (two chunks enqueued, then closed) reader: third read(), without waiting, should give { value: undefined, done: true } (sequential)
+templated.any.worker.html	ReadableStream reader (closed after getting reader): cancel() should return a distinct fulfilled promise each time
+templated.any.worker.html	ReadableStream reader (closed after getting reader): closed should fulfill with undefined
+templated.any.worker.html	ReadableStream reader (closed after getting reader): read() multiple times should fulfill with { value: undefined, done: true }
+templated.any.worker.html	ReadableStream reader (closed after getting reader): read() should fulfill with { value: undefined, done: true }
+templated.any.worker.html	ReadableStream reader (closed after getting reader): read() should work when used within another read() fulfill callback
+templated.any.worker.html	ReadableStream reader (closed after getting reader): releasing the lock should cause closed to reject and change identity
+templated.any.worker.html	ReadableStream reader (closed before getting reader): cancel() should return a distinct fulfilled promise each time
+templated.any.worker.html	ReadableStream reader (closed before getting reader): closed should fulfill with undefined
+templated.any.worker.html	ReadableStream reader (closed before getting reader): read() multiple times should fulfill with { value: undefined, done: true }
+templated.any.worker.html	ReadableStream reader (closed before getting reader): read() should fulfill with { value: undefined, done: true }
+templated.any.worker.html	ReadableStream reader (closed before getting reader): read() should work when used within another read() fulfill callback
+templated.any.worker.html	ReadableStream reader (closed before getting reader): releasing the lock should cause closed to reject and change identity
+templated.any.worker.html	ReadableStream reader (closed via cancel after getting reader): cancel() should return a distinct fulfilled promise each time
+templated.any.worker.html	ReadableStream reader (closed via cancel after getting reader): closed should fulfill with undefined
+templated.any.worker.html	ReadableStream reader (closed via cancel after getting reader): read() multiple times should fulfill with { value: undefined, done: true }
+templated.any.worker.html	ReadableStream reader (closed via cancel after getting reader): read() should fulfill with { value: undefined, done: true }
+templated.any.worker.html	ReadableStream reader (closed via cancel after getting reader): read() should work when used within another read() fulfill callback
+templated.any.worker.html	ReadableStream reader (closed via cancel after getting reader): releasing the lock should cause closed to reject and change identity
+templated.any.worker.html	ReadableStream reader (errored after getting reader): closed should reject with the error
+templated.any.worker.html	ReadableStream reader (errored after getting reader): read() should reject with the error
+templated.any.worker.html	ReadableStream reader (errored after getting reader): releasing the lock should cause closed to reject and change identity
+templated.any.worker.html	ReadableStream reader (errored before getting reader): closed should reject with the error
+templated.any.worker.html	ReadableStream reader (errored before getting reader): read() should reject with the error
+templated.any.worker.html	ReadableStream reader (errored before getting reader): releasing the lock should cause closed to reject and change identity
+templated.any.worker.html	ReadableStream: close() throws after error()
+templated.any.worker.html	ReadableStream: enqueue() throws after close()
+templated.any.worker.html	ReadableStream: enqueue() throws after enqueue() and close()
+templated.any.worker.html	ReadableStream: enqueue() throws after error()
+templated.any.worker.html	Running templatedRSClosed with ReadableStream (closed via call in start)
+templated.any.worker.html	Running templatedRSClosed with ReadableStream (closed via cancel)
+templated.any.worker.html	Running templatedRSClosedReader with ReadableStream reader (closed after getting reader)
+templated.any.worker.html	Running templatedRSClosedReader with ReadableStream reader (closed before getting reader)
+templated.any.worker.html	Running templatedRSClosedReader with ReadableStream reader (closed via cancel after getting reader)
+templated.any.worker.html	Running templatedRSEmpty with ReadableStream (empty)
+templated.any.worker.html	Running templatedRSEmptyReader with ReadableStream (empty) reader
+templated.any.worker.html	Running templatedRSErrored with ReadableStream (errored via call in start)
+templated.any.worker.html	Running templatedRSErrored with ReadableStream (errored via returning a rejected promise in start)
+templated.any.worker.html	Running templatedRSErroredReader with ReadableStream (errored via returning a rejected promise in start) reader
+templated.any.worker.html	Running templatedRSErroredReader with ReadableStream reader (errored after getting reader)
+templated.any.worker.html	Running templatedRSErroredReader with ReadableStream reader (errored before getting reader)
+templated.any.worker.html	Running templatedRSErroredSyncOnly with ReadableStream (errored via call in start)
+templated.any.worker.html	Running templatedRSThrowAfterCloseOrError with ReadableStream
+templated.any.worker.html	Running templatedRSTwoChunksClosedReader with ReadableStream (two chunks enqueued, then closed) reader
+templated.any.worker.html	Running templatedRSTwoChunksOpenReader with ReadableStream (two chunks enqueued, still open) reader
