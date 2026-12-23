@@ -983,6 +983,8 @@ else:
 def mode_of(m): return args.probe or PROBES[m[1]]
 
 # The objects: given, or built once in this TMPDIR and found there again.
+# Built here, the suite has run its own probe on them (SUITE's arguments).
+suite_probes=set()
 if args.objects is None:
     tmp=pathlib.Path(os.environ.get('TMPDIR') or tempfile.gettempdir())
     note=tmp/'os64-dom-mutants-objects'
@@ -996,11 +998,15 @@ if args.objects is None:
         if built.returncode or not said: raise SystemExit(f'the DOM host suite did not build its objects; see {args.logs}/objects.log')
         kept=pathlib.Path(said[-1].split(': ',1)[1])
         note.write_text(str(kept))
+        suite_probes={' '.join(shlex.split(SUITE)[2:])}
     args.objects=kept
 
-# The probes the chosen mutants run, each run once unmutated first (the sets
-# whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names','view') or args.probe}):
+# Every probe the chosen mutants run is run once unmutated first, and one
+# that fails stops the run: a probe already failing would read every mutant
+# as caught. The one exception is a probe the suite passed in this run while
+# building the objects. Objects given or found again were built by some
+# earlier run on some earlier tree, so their suite covers nothing here.
+for mode in sorted({mode_of(m) for m in mutants} - suite_probes):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
