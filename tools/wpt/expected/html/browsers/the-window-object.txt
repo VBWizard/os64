@@ -173,6 +173,7 @@ window-properties.https.html	Window attribute: oncontextmenu
 window-properties.https.html	Window attribute: oncuechange
 window-properties.https.html	Window attribute: ondblclick
 window-properties.https.html	Window attribute: ondrag
+window-properties.https.html	Window attribute: ondragend
 window-properties.https.html	Window attribute: ondragenter
 window-properties.https.html	Window attribute: ondragleave
 window-properties.https.html	Window attribute: ondragover
@@ -247,6 +248,10 @@ window-properties.https.html	Window replaceable attribute: pageYOffset
 window-properties.https.html	Window replaceable attribute: parent
 window-properties.https.html	Window replaceable attribute: personalbar
 window-properties.https.html	Window replaceable attribute: screen
+window-properties.https.html	Window replaceable attribute: screenLeft
+window-properties.https.html	Window replaceable attribute: screenTop
+window-properties.https.html	Window replaceable attribute: screenX
+window-properties.https.html	Window replaceable attribute: screenY
 window-properties.https.html	Window replaceable attribute: scrollX
 window-properties.https.html	Window replaceable attribute: scrollY
 window-properties.https.html	Window replaceable attribute: scrollbars
