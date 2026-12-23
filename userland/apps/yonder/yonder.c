@@ -529,9 +529,11 @@ typedef struct WebFonts {
     int32_t retried_width;
     // The table's character sets (WebFontSets), NULL in a frame's table
     // whose faces have no range. `chars` is the document `chars_doc` at its
-    // version `chars_version`, as the layout `chars_layout` began
-    // (webfonts_layout_now): a record's write may ask for another page's
-    // (diag_fonts), so all three key them. `met` is every character the
+    // version beyond the focus bits `chars_version` (which change no
+    // character), as the layout `chars_layout` began (webfonts_layout_now),
+    // or the kept restyle of that document that came next (webfonts_chars):
+    // a record's write may ask for another page's (diag_fonts), so all
+    // three key them. `met` is every character the
     // document `met_doc` has held across its layouts since another
     // document's last (webfonts_newly_met). A face newly met changes the
     // lists of text it does not draw (the list's first font gives a line its
@@ -1236,7 +1238,8 @@ typedef struct Page {
     // ITS RUN OF THE WIDGET LIST (forms_spans): g.fw[fw_first] onward,
     // `fw_count` long, holds its own widgets (`fw_own` of them) and its
     // frames', every widget of its tree being in it. `forms_doc_at` is a
-    // frame's document's version when its controls were last counted
+    // frame's document's version beyond the focus's state bits
+    // (os64_html_version_beyond_focus) when its controls were last counted
     // (frame_forms_count): a layout that finds the same version and count
     // owes its widgets a place, not a build. `fw_place_owed` marks a frame
     // whose view or boxes moved since its widgets were placed
@@ -1439,6 +1442,10 @@ typedef struct Page {
     // borrows it; only page_clear ends it.
     yonder_diag_t *diag;
     uint64_t model_version, rendered_version, state_version;
+    // The document's version beyond the focus's state bits when its model
+    // was built (os64_html_version_beyond_focus; model_current), 0 for not
+    // known.
+    uint64_t model_beyond;
     os64_html_document_t *plain;
     os64_page_t *plain_model;
     // The tree it holds, and the count of trees given (s_trees_given) when
@@ -1694,6 +1701,14 @@ typedef struct Page {
     // task_age_t: since when its head has been ready, and its last run),
     // by TaskSource.
     task_age_t task_ages[TS_COUNT];
+    // The focus bits last written bare in the page's document
+    // (focus_state_sync), so the same word is not written again: the
+    // document, its version after the write, the element and the two facts
+    // os64_dom_focus_bare takes. `bare_doc` NULL: none written.
+    const os64_html_document_t *bare_doc;
+    const os64_html_node_t *bare_node;
+    uint64_t bare_version;
+    bool bare_pressed, bare_window;
 } Page;
 
 static yonder_scripts_t *page_scripts(const Page *p);
@@ -2258,6 +2273,11 @@ static int32_t scale_zoom(int32_t v, uint32_t to, uint32_t from)
 }
 
 static bool page_model_refresh(Page *p);
+// Whether `p`'s model stands for its document as it is: built at its
+// version, or at a version the focus's state bits alone have moved since
+// (model_beyond). A model is built from the tree and never reads those
+// bits, so a focus move leaves it standing, with no rebuild.
+static bool model_current(const Page *p);
 // A Page's sheet table, and what is counted and named with it.
 typedef struct {
     Sheet **sheets;
@@ -2285,6 +2305,9 @@ static uint64_t geometry_layout_total;
 // (webfonts_layout_now), so a frame laid out between two of the root's
 // lookups does not make the root count its characters again.
 static uint64_t s_root_layouts;
+// A restyle kept in the shown tree is judging its fonts
+// (restyle_kept_shown, webfonts_chars).
+static bool s_webfonts_kept;
 
 // A script changed the page since it was last laid out to be shown: its
 // next layout is script_rebuild's staged one, and no other may be made of
@@ -3840,6 +3863,10 @@ typedef struct {
     char text[512];                 // a field's buffer, a button's caption
     char secret[512];               // a password's value: the field shows bullets
     size_t secret_len;
+    // A text field's placeholder as its widget shows it (field_placeholder):
+    // the storage libui's field reads at every paint.
+    char placeholder[512];
+    size_t placeholder_len;
     // A text field's selection and libpage's record of it as each stood
     // when they were last in step, in UTF-16 code units of the value
     // (field_selection_push and _pull): whichever moved since then is the
@@ -3925,6 +3952,7 @@ typedef struct {
     int32_t view_x, view_y, doc_x, doc_y;
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
     int8_t tab;                         // IN_FOCUS: 1 a Tab's move, -1 a Shift+Tab's, 0 neither (tab_carry_on)
+    bool pressed;                       // IN_FOCUS: a press moved it, not a key (OS64_DOM_FOCUS_POINTER)
     bool held;                          // the primary button was down as it was queued
     uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
 } Input;
@@ -3941,6 +3969,14 @@ static bool s_tab_back;
 // Tab first found refused (tab_carry_on), where carrying on stops.
 static int8_t s_tab_moved;
 static os64_ui_widget_t *s_tab_first;
+// A press that moved the keyboard focus to a widget (ui_dispatch), which
+// focus_follow turns into the document's move as a press's, not a key's:
+// a press shows no focus ring where a key would (FOCUS.md § 6).
+static bool s_focus_by_press;
+// Whether the last focus of a page's widget was made by a press and no key
+// the page has came since, for a document with no binding
+// (focus_state_sync); a binding keeps its own (os64_dom_key_seen).
+static bool s_focus_pressed;
 
 // What a box was before its click, which a cancelled click puts back.
 #define WAS_CHECKED 1u
@@ -6512,6 +6548,7 @@ static bool frame_model(Page *c)
     if (c->way.model == NULL)
         return false;
     c->model_version = os64_html_version(c->way.doc);
+    c->model_beyond = os64_html_version_beyond_focus(c->way.doc);
     return true;
 }
 
@@ -6807,16 +6844,17 @@ static void frame_forms_moved(Page *c)
 // widgets, and those of the frames inside it, owed a place at the boxes of
 // its new tree. The list is built again only when its controls or its
 // frames' can have come, gone or moved in tree order: its document
-// changed (its version moved since the last count) or its count did, in a
-// frame that has controls, had some, or holds a frame that has. A layout
-// for what moved with the document unchanged (a control's state: a person
-// typing, a script writing a value) owes a place alone, as the root's
-// layout for its form state places its widgets and builds none.
+// changed (its version beyond the focus's state bits moved since the last
+// count) or its count did, in a frame that has controls, had some, or
+// holds a frame that has. A layout for what moved with the document
+// otherwise unchanged (a control's state: a person typing, a script
+// writing a value; a focus move) owes a place alone, as the root's layout
+// for its form state places its widgets and builds none.
 static void frame_forms_count(Page *c)
 {
     const os64_page_t *model = page_model(c);
     int32_t n = model != NULL ? os64_page_ncontrols(model) : 0;
-    uint64_t at = page_doc(c) != NULL ? os64_html_version(page_doc(c)) : 0;
+    uint64_t at = page_doc(c) != NULL ? os64_html_version_beyond_focus(page_doc(c)) : 0;
     if (page_root(c) == &g.page && (n != c->form_controls || at != c->forms_doc_at) &&
         (n > 0 || c->form_controls > 0 || frame_has_controls(c)))
         s_frame_forms_build = true;
@@ -6863,7 +6901,7 @@ static void frame_document_leave(Page *c)
     c->parse_over = false;
     c->parser_fresh = 0;
     c->serial = ++g.pages_made;
-    c->model_version = c->forms_doc_at = 0;
+    c->model_version = c->model_beyond = c->forms_doc_at = 0;
     c->frame_sheets_at = c->frame_gathered_at = 0;
     c->laid_width = c->laid_height = 0;
     c->laid_zoom = 0;
@@ -7961,7 +7999,7 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     os64_page_t *model = NULL;
     if (mine && s_measured.version == version)
         model = os64_page_retain(s_measured.model) ? s_measured.model : NULL;
-    else if (page_model(p) != NULL && p->model_version == version)
+    else if (page_model(p) != NULL && model_current(p))
         model = os64_page_retain(page_model(p)) ? page_model(p) : NULL;
     else if (mine)
         model = profile_model_rebuild(p, s_measured.model);
@@ -7994,6 +8032,7 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     // after the rendering step has brought that tree to the DOM version.
     s_measuring.cascade = garb_cascade_retain(source.cascade) ? source.cascade : NULL;
     s_measuring.model_version = version;
+    s_measuring.model_beyond = os64_html_version_beyond_focus(doc);
     s_measuring.reuse_sheets = &source;
     s_measuring.measuring = true;
     s_measuring.sheets = NULL;
@@ -8479,9 +8518,10 @@ static bool is_video_node(const os64_html_node_t *node)
 
 // The size libflow asks of a replaced box. A picture: the one that
 // arrived, or unknown. A control yonder draws as a widget: the size that
-// widget needs, since libflow's own guess is a text field's for every
-// control, and a tick drawn across ten ems is a slab while a list one line
-// high shows no rows at all. `ctx` is the page being laid out — the one on
+// widget needs, since libflow's own guess for a control is ten ems by a
+// line, and a tick drawn across ten ems is a slab while a list one line
+// high shows no rows at all. A text field libflow sizes itself
+// (FORMS_PAINT.md § 6). `ctx` is the page being laid out — the one on
 // screen, or one being built beside it — so nothing is measured from the
 // wrong page.
 static bool replaced_size(void *ctx, const os64_html_node_t *node, int32_t *w, int32_t *h)
@@ -9817,7 +9857,9 @@ static flow_tree_t *restyle_kept_shown(Page *p, Page *reclaim, int32_t width, in
         return NULL;
     // The inputs the layout that follows would graft with, the fonts'
     // revision brought up to date first, as profile_flow_layout does.
+    s_webfonts_kept = true;
     layout_font_dependencies(p);
+    s_webfonts_kept = false;
     flow_reuse_inputs_t inputs = layout_inputs(p, NULL);
     // A script's rebuild collects what the kept styles painted
     // (LAYOUT_NEEDS_N3.md § 3 A); a declined restyle's marks are not the
@@ -9972,12 +10014,14 @@ static int32_t s_paint_check_groups = -1;
 // both), those that marked nothing included, is followed, once its render
 // has painted every part, by the whole view painted the ordinary way and
 // compared with what the window held, to the pixel, the videos' boxes left
-// out (a picture moves by itself) and the page's widgets (the toolkit
-// paints them over the view). A difference is a part the rebuild or the
-// tick should have marked, or one something else should have; the record
-// says how many were compared, how many differed, and how many could not
-// be compared, and each that differed with where, what the rebuild or the
-// tick had marked (a rebuild's way, kept or laid out, and what the change
+// out (a picture moves by itself) and so are the widgets the toolkit paints
+// over the view, which the view's own paint does not draw (a text field is
+// the page's to paint, and is compared). A difference is a part the
+// rebuild or the tick should have marked, or one something else should
+// have; the record says how many were compared, how many differed, and
+// how many could not be compared, and each that differed with where,
+// what the rebuild or the tick had marked (a rebuild's way, kept or laid
+// out, and what the change
 // log held), what the page paints at its first pixel against what the
 // window held, and what changed the view since the check before
 // (damage_check, s_damage_since). One that marked nothing marks one pixel, so
@@ -14605,8 +14649,13 @@ static uint64_t webfonts_layout_now(const WebFonts *t)
 static uint64_t s_webfonts_counted;
 
 // The document's characters (the table's `chars`), found once a layout:
-// its text nodes, but for those webfonts_undrawn holds. Text a page shows
-// that is in no text node (generated content, a list marker, an image's
+// its text nodes, but for those webfonts_undrawn holds. A restyle kept in
+// the shown tree, coming straight after the root layout that counted them,
+// counts them again only if the document moved beyond its focus bits: its
+// document is the shown tree's, alive since that tree was laid out, at or
+// before the layout that counted, so the pointer names the document the
+// count was made of, and a focus move kept that way walks nothing. Text a
+// page shows that is in no text node (generated content, a list marker, an image's
 // alt text, a control's value and placeholder, and what text-transform
 // makes of a character) is not read (DEBTS), so a face only such text
 // would meet is never fetched, and no layout's lists depend on it either.
@@ -14614,10 +14663,13 @@ static uint64_t s_webfonts_counted;
 static void webfonts_chars(WebFonts *t, const Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
-    uint64_t version = doc != NULL ? os64_html_version(doc) : 0;
+    uint64_t version = os64_html_version_beyond_focus(doc);
     uint64_t layout = webfonts_layout_now(t);
-    if (t->chars_layout == layout && t->chars_doc == doc && t->chars_version == version)
+    if (t->chars_doc == doc && t->chars_version == version &&
+        (t->chars_layout == layout || (s_webfonts_kept && t == &s_web && t->chars_layout + 1 == layout))) {
+        t->chars_layout = layout;
         return;
+    }
     s_webfonts_counted++;
     WebFontSets *s = t->sets;
     t->chars_layout = layout;
@@ -18552,6 +18604,7 @@ static void backdrop_damage(void)
 }
 
 static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx);
+static void ghosts_spread(void);
 static void planes_prepare(void);
 static bool planes_judge(const os64_gui_rect_t *damage, uint32_t from, uint32_t count);
 static void planes_hole(const os64_gui_rect_t *damage, uint32_t count);
@@ -18570,11 +18623,12 @@ static void videos_glass_published(void);
 // libui's paint, timed (s_cost): its render, then each dirty rectangle
 // handed to the compositor, as os64_ui_paint does both, then counted
 // (paint_counted). What marked the view is this paint's, so it starts
-// again here. Each part is first widened to the backdrops it reaches. The
-// videos on planes decide their places around the render (the Videos on
-// planes section), and the publish carries them. True when the paint was
-// forced whole (whole_take), for the display frame's motion
-// (motion_paint_counted).
+// again here. A text field's own marks are first spread by the filters its
+// box is drawn through (ghosts_spread), then each part is widened to the
+// backdrops it reaches. The videos on planes decide their places around
+// the render (the Videos on planes section), and the publish carries them.
+// True when the paint was forced whole (whole_take), for the display
+// frame's motion (motion_paint_counted).
 static bool glass_paint(void)
 {
     // The load's timeline and the thread reading time the whole of it as
@@ -18582,6 +18636,7 @@ static bool glass_paint(void)
     // publish.
     int64_t drawn_from = s_lt.on ? os64_micros() : 0;
     uint64_t tr_drawn = tr_now();
+    ghosts_spread();
     backdrop_damage();
     os64_gui_rect_t damage[PAINT_DAMAGE_MAX];
     WholeBy by;
@@ -19791,20 +19846,25 @@ static void forms_frames_turn(void)
 // control and takes no click on the toolbar it would otherwise cross; and
 // hidden when none of it is in the view, or when the pointer cannot reach
 // the control at its centre (flow_box_covered; POSITION.md, ruling 9 and
-// its amendment): a field under a fixed header, a hidden dialog's field,
-// one `visibility: hidden`. Whatever of its frame the page draws, the
-// painter draws. Without a layout there is no box to place a control at,
-// so the widgets stay hidden.
-// A control the page made invisible (`opacity: 0`) is drawn when it is a
-// FIELD — in a form, or named, so something is submitted — because then it
-// is nearly always a custom checkbox's real input, whose styled stand-in
-// cannot show what a click here did (POSITION.md, ruling 6). One in no form
-// and with no name, or an empty one (which submits nothing either), is the
-// page's own gadget, a click target laid over something drawn (MediaWiki's
-// menu checkbox), and is left undrawn. Undrawn, not gone: its widget stays
+// its amendment): a checkbox under a fixed header, a hidden dialog's
+// button, one `visibility: hidden`. A text field is the exception, a ghost
+// the page paints in its paint order (control_ghost). Whatever of its frame
+// the page draws, the painter draws. Without a layout there is no box to
+// place a control at, so the widgets stay hidden.
+// A control the page made invisible (`opacity: 0`), a text field aside, is
+// drawn when it is a FIELD — in a form, or named, so something is
+// submitted — because then it is nearly always a custom checkbox's real
+// input, whose styled stand-in cannot show what a click here did
+// (POSITION.md, ruling 6). One in no form and with no name, or an empty
+// one (which submits nothing either), is the page's own gadget, a click
+// target laid over something drawn (MediaWiki's menu checkbox), and is
+// left undrawn. Undrawn, not gone: its widget stays
 // where the control is and takes its clicks, its focus and its keys as any
 // control's does, painting nothing (unpainted_class), so a click ticks it
-// and Space ticks it again, with every event a script listens for.
+// and Space ticks it again, with every event a script listens for. A text
+// field's ghost is drawn only by the page's own paint, which paints nothing
+// of an invisible box, so an invisible text field is undrawn whatever it
+// submits, as in other browsers, and takes its clicks all the same.
 static bool gadget(const Page *p, const flow_box_t *b, int32_t control)
 {
     const os64_page_control_t *c = os64_page_control(page_model(p), control);
@@ -19831,9 +19891,177 @@ static const os64_ui_class_t *unpainted_class(const os64_ui_class_t *cls)
     return &copies[n++];
 }
 
+// A text field's widget is a GHOST (FORMS_PAINT.md § 3): clipped to
+// nothing, so libui paints none of it and its hit test never finds it, and
+// never hidden for being covered or off the view, so it keeps its place in
+// Tab's order, the focus and the keys; it is hidden where its element takes
+// no focus (ghost_focusable). The page paints the field at its box
+// in the page's paint order (glass_control), and a press the page's own hit
+// gives the field reaches the widget (press_ghost).
+static bool control_ghost(const FormWidget *fw)
+{
+    return fw->kind == FW_TEXT || fw->kind == FW_PASSWORD;
+}
+
+// Whether a ghost's element takes the focus and the keys, as it does in
+// other browsers (FORMS_PAINT.md § 3, the lifecycle): not when the painter
+// does not draw its box for its visibility (yonder_box_visible) or its
+// frame is not drawn at all (`drawn`: the frame's climb was taken), and
+// whatever else hides it from the eye or the pointer — covered, off the
+// view, `opacity: 0`, `pointer-events: none` — since those it keeps.
+static bool ghost_focusable(const flow_box_t *b, bool drawn)
+{
+    return drawn && yonder_box_visible(b);
+}
+
+static void ghost_spread_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
+{
+    Page *p = ctx;
+    (void)box;
+    if (p == &g.page)
+        mark_part(r);
+    else
+        frames_mark(p, &r);
+}
+
+// Whether box `b` or one of its ancestors in its document draws through a
+// filter.
+static bool box_filtered(const flow_box_t *b)
+{
+    for (; b != NULL; b = b->parent)
+        if (b->style->nfilter > 0)
+            return true;
+    return false;
+}
+
+// What the page shows of ghost `fw` when its widget's own drawing changes
+// (a key, the caret, the selection, a new value). libui marks the widget's
+// bounds, which are the field's box; a filter the box is drawn through
+// spreads what it draws past them (a blur's halo), so the box is marked
+// too as a box whose drawing changed is marked (flow_box_marks), in its
+// document and up the frames (frames_mark). The filter may be in the
+// field's own document or round a frame it is in, in the frame's parent
+// (the frame's box or an ancestor of it), and either is asked by a walk of
+// the boxes' ancestors and nothing else; frames_mark takes a part through a
+// filter round a frame as it takes any change there, which marks the whole
+// view (damage_unbounded, DEBTS). A field with no filter anywhere on the
+// way up needs nothing more than libui's mark.
+static void ghost_spread(FormWidget *fw)
+{
+    if (fw->page->tree == NULL)
+        return;
+    const flow_box_t *b = flow_box_for(fw->page->tree, fw->node);
+    bool filtered = box_filtered(b);
+    for (const Page *c = fw->page; !filtered && c->parent != NULL; c = c->parent) {
+        const Page *up = c->parent;
+        filtered = up->tree != NULL && !c->frame_going && box_filtered(flow_box_for(up->tree, c->frame));
+    }
+    if (filtered)
+        flow_box_marks(fw->page->tree, b, page_scroll(fw->page), ghost_spread_mark, fw->page);
+}
+
+// ghost_spread for every ghost whose bounds meet what is owed, since any
+// of them may have marked itself since the last render: a key, a caret
+// shown or taken away as the focus comes and goes, a drag's selection, a
+// value set from the page. Run before a render, ahead of backdrop_damage,
+// so a backdrop reaching the spread is joined with it. A ghost the owed
+// parts meet for another reason is spread too, which repaints more of a
+// filtered group than was needed and never less.
+static void ghosts_spread(void)
+{
+    if (!g.ui.any_dirty)
+        return;
+    for (int32_t i = 0; i < g.nfw; i++) {
+        FormWidget *fw = g.fw[i];
+        if (!control_ghost(fw) || fw->w->hidden)
+            continue;
+        bool owed = false;
+        os64_gui_rect_t meet;
+        for (uint32_t k = 0; k < g.ui.damage_count && !owed; k++)
+            owed = os64_rect_intersect(g.ui.damage[k], fw->w->bounds, &meet);
+        if (owed)
+            ghost_spread(fw);
+    }
+}
+
+// Whether a text control shows a `placeholder` (HTML § 4.10.5.3.10,
+// § 4.10.11): a <textarea>, and an <input> whose type the attribute
+// applies to. A date, a time, a colour or a range drawn as a text field
+// takes none, as the attribute does not apply to them.
+static bool control_has_placeholder(const os64_page_control_t *c)
+{
+    if (c->element == OS64_PAGE_EL_TEXTAREA)
+        return true;
+    switch (c->input) {
+    case OS64_PAGE_INPUT_TEXT:
+    case OS64_PAGE_INPUT_SEARCH:
+    case OS64_PAGE_INPUT_TEL:
+    case OS64_PAGE_INPUT_URL:
+    case OS64_PAGE_INPUT_EMAIL:
+    case OS64_PAGE_INPUT_PASSWORD:
+    case OS64_PAGE_INPUT_NUMBER:
+        return c->element == OS64_PAGE_EL_INPUT;
+    default:
+        return false;
+    }
+}
+
+// A ghost's placeholder, handed to its widget (libui's field draws it while
+// the value is empty, focused or not; FORMS_PAINT.md § 5, P2): the
+// element's `placeholder` attribute with its line breaks taken out, as
+// HTML says for an input's, in the colour its ::placeholder gives
+// (flow_style_t.placeholder_color), translucent or not: a field that paints
+// its own box lays it over the background it paints, a disabled field's
+// included. A bare one (control_place) draws it over the pixels the page
+// painted under it in the ink the painter hands it at each paint
+// (glass_control): this colour as the page's own text would be drawn in it,
+// relit on a dark page. The widget is
+// told only when the text or the colour changed, so a placement that
+// changes neither repaints nothing. A text longer than the buffer is cut at a
+// character's start. A <textarea>'s line breaks are taken out as well,
+// since the field is one line (DEBTS).
+static void field_placeholder(FormWidget *fw, const flow_box_t *b)
+{
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
+    const os64_html_attr_t *a = c != NULL && control_has_placeholder(c) ? os64_html_attr(fw->node, "placeholder") : NULL;
+    const char *from = a != NULL && a->value != NULL ? a->value : "";
+    char want[sizeof(fw->placeholder)];
+    size_t n = 0;
+    for (; *from != '\0' && n + 1 < sizeof(want); from++)
+        if (*from != '\n' && *from != '\r')
+            want[n++] = *from;
+    if (((unsigned char)*from & 0xc0) == 0x80) {   // cut inside a character: drop its first bytes too
+        while (n > 0 && ((unsigned char)want[n - 1] & 0xc0) == 0x80)
+            n--;
+        if (n > 0)
+            n--;
+    }
+    want[n] = '\0';
+    uint32_t fg = b->style->placeholder_color & 0xffffffu;
+    uint8_t alpha = flow_alpha(b->style->placeholder_color);
+    os64_ui_textfield_t *tf = &fw->u.field;
+    if (n == fw->placeholder_len && os64_memcmp(want, fw->placeholder, n) == 0 &&
+        (n == 0 || (fg == tf->placeholder_fg && alpha == tf->placeholder_alpha)))
+        return;
+    os64_memcpy(fw->placeholder, want, n + 1);
+    fw->placeholder_len = n;
+    os64_ui_textfield_placeholder(&g.ui, tf, n > 0 ? fw->placeholder : NULL, fg, alpha);
+}
+
 // One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
 // the window: shown when some of it is in the clip and `reachable` (its
-// control not covered in its own document), hidden otherwise.
+// control not covered in its own document), hidden otherwise. A ghost is
+// placed by `reachable` alone, which for a ghost is whether its element
+// takes the focus and the keys in other browsers (ghost_focusable): hidden
+// when it would not, so it is out of Tab's order and refuses a focus, and
+// shown when it would, covered, off the view or not. Its bounds are its
+// rect whatever the clip says: they place a click's caret, the width its
+// text scrolls by and where its own marks damage the view, which repaints
+// it there. Its moves mark nothing, since whatever moved it damages the
+// view itself, and it is never hovered, as libui's hit test never finds it.
+// A placement also hands a ghost its placeholder (field_placeholder) and
+// its bareness, since a layout that changes the attribute, the colour or
+// the field's box places it.
 static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
                           os64_gui_rect_t clip, bool reachable)
 {
@@ -19844,6 +20072,30 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
     // rides over it unpainted, as a gadget's does (STYLED_BUTTONS.md).
     if (gadget(fw->page, b, widget_control(fw)) || !b->replaced)
         cls = unpainted_class(fw->own_class);
+    if (control_ghost(fw) && cls != NULL) {
+        fw->w->clipped = true;
+        fw->w->clip = (os64_gui_rect_t){0, 0, 0, 0};
+        fw->w->bounds = (os64_gui_rect_t){clamp32(x), clamp32(y), w, h};
+        if (cls != fw->w->cls) {
+            fw->w->cls = cls;
+            control_mark(fw);
+        }
+        if (fw->w->hidden == reachable)
+            control_hidden(fw, !reachable);
+        // A field whose box the painter draws (flow_style_t.field) paints
+        // its content box alone, inset from its bounds by the box's border
+        // and padding: the content box the layout placed, whatever length
+        // kind the padding is.
+        os64_gui_rect_t content = yonder_content_rect(b);
+        os64_ui_textfield_bare(&g.ui, &fw->u.field, b->style->field != FLOW_FIELD_NONE,
+                               content.x - b->rect.x, content.y - b->rect.y,
+                               (b->rect.x + b->rect.w) - (content.x + content.w),
+                               (b->rect.y + b->rect.h) - (content.y + content.h));
+        field_placeholder(fw, b);
+        if (g.ui.hover == fw->w)
+            os64_ui_clear_hover(&g.ui);
+        return;
+    }
     bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&
                  y + h > clip.y && w > 0 && h > 0 && clip.w > 0 && clip.h > 0 && reachable && cls != NULL;
     fw->w->clipped = true;
@@ -19887,12 +20139,15 @@ static const flow_box_t *control_box(FormWidget *fw)
 // all of them, and with it the window rect the frame's view shows in, cut
 // on the way to each frame's view less its own bars (frame_view_unbarred)
 // and to the window's view, which clips each of them, so no widget draws
-// over a frame's bar or takes a press there; each control's rect in its
-// document placed up the climb to the window (frame_climb_place), and
-// hidden when the frame is not the page on screen's or not laid out, when
-// nothing of it is in the clip, or when the pointer cannot reach the
-// control at the centre of what is seen of it (frame_control_reachable),
-// in its own document or any round it. A frame with no widget of its own
+// over a frame's bar or takes a press there (a text field's ghost is drawn
+// by the page, under the bars, and refuses a press on one: hit_on_bar);
+// each control's rect in its document placed up the climb to the window
+// (frame_climb_place), and hidden when the frame is not the page on
+// screen's or not laid out, when nothing of it is in the clip, or when the
+// pointer cannot reach the control at the centre of what is seen of it
+// (frame_control_reachable), in its own document or any round it; a text
+// field's ghost is placed at its rect whatever of that holds, and hidden
+// as ghost_focusable says. A frame with no widget of its own
 // is not climbed; its widgets are found in its run of the list
 // (forms_spans). What hid them for want of the view is kept (Page.fw_off)
 // for a scroll of the root alone (forms_place_scrolled).
@@ -19932,14 +20187,17 @@ static void frame_controls_place(Page *c, os64_gui_rect_t v)
         if (b == NULL)
             continue;
         os64_gui_rect_t place = flow_box_doc_rect(b, page_scroll(c));
-        if (in)
+        if (climbed)
             place = frame_climb_place(&k, place);
         int64_t x = (int64_t)v.x + place.x - g.sx, y = (int64_t)v.y + place.y - g.sy;
         int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
         int64_t x1 = x + place.w < (int64_t)clip.x + clip.w ? x + place.w : (int64_t)clip.x + clip.w;
         int64_t y1 = y + place.h < (int64_t)clip.y + clip.h ? y + place.h : (int64_t)clip.y + clip.h;
-        bool reachable = in && x1 > x0 && y1 > y0 &&
-                         frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2));
+        bool reachable = control_ghost(fw)
+                             ? ghost_focusable(b, climbed)
+                             : in && x1 > x0 && y1 > y0 &&
+                                   frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2),
+                                                           (int32_t)((y0 + y1) / 2));
         control_place(fw, b, x, y, place.w, place.h, clip, reachable);
     }
 }
@@ -19970,9 +20228,10 @@ static bool frame_view_still_off(const Page *c)
 // build); what marks a frame's stale is frame_forms_moved, which
 // forms_frames_turn answers, so an idle pass places nothing. For a scroll
 // of the root's view alone (`scrolled`), a frame whose view was off screen
-// and still is (frame_view_still_off) keeps its widgets hidden and is not
-// climbed, so a scroll step costs a climb for each frame with widgets on
-// screen, or coming on or going off it.
+// and still is (frame_view_still_off) keeps its widgets as they were (its
+// ghosts placed by ghost_focusable, the rest hidden) and is not climbed,
+// so a scroll step costs a climb for each frame with widgets on screen, or
+// coming on or going off it.
 static void forms_place_as(bool scrolled)
 {
     pointer_geometry_changed();
@@ -19986,7 +20245,7 @@ static void forms_place_as(bool scrolled)
             continue;
         os64_gui_rect_t at = flow_box_doc_rect(b, scroll_now());
         control_place(fw, b, (int64_t)v.x + at.x - g.sx, (int64_t)v.y + at.y - g.sy, at.w, at.h, v,
-                      !page_covered(b, scroll_now()));
+                      control_ghost(fw) ? ghost_focusable(b, true) : !page_covered(b, scroll_now()));
     }
     for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(&g.page, &g.page) : NULL; c != NULL;
          c = (Page *)frames_next_in(&g.page, c))
@@ -22709,14 +22968,24 @@ static void script_alert(void *opaque, const char *text, size_t length)
     status_rest(line);
 }
 
+static bool model_current(const Page *p)
+{
+    const os64_html_document_t *doc = page_doc(p);
+    return os64_html_version(doc) == p->model_version ||
+           (p->model_beyond != 0 && os64_html_version_beyond_focus(doc) == p->model_beyond);
+}
+
 // The model brought up to the tree's version, if scripts moved it: false
 // when the rebuild does not fit, which leaves the old model in place.
-// model_version is the version the model was BUILT at, never assumed.
+// model_version is the version the model was BUILT at, or found current
+// at (model_current), never assumed.
 static bool page_model_refresh(Page *p)
 {
     uint64_t version = os64_html_version(page_doc(p));
-    if (version == p->model_version)
+    if (model_current(p)) {
+        p->model_version = version;
         return true;
+    }
     os64_page_t *model = profile_model_rebuild(p, page_model(p));
     if (model == NULL)
         return false;
@@ -22726,6 +22995,7 @@ static bool page_model_refresh(Page *p)
     else
         p->plain_model = model;
     p->model_version = version;
+    p->model_beyond = os64_html_version_beyond_focus(page_doc(p));
     os64_page_free(old);
     return true;
 }
@@ -23550,8 +23820,10 @@ static bool script_rebuild(void)
 {
     Page *p = &g.page;
     image_sources_environment(p,g.view.bounds.w,g.view.bounds.h,g.zoom);
-    uint64_t version = os64_html_version(page_doc(p));
-    if (version != p->model_version) {
+    bool model_kept = model_current(p);
+    if (model_kept) {
+        p->model_version = os64_html_version(page_doc(p));
+    } else {
         // P5 testing: task timing excludes this host rebuild. Audit its cost
         // separately to distinguish a slow update from queued mouse samples.
         int64_t began = s_script_audit ? os64_micros() : 0;
@@ -23573,6 +23845,7 @@ static bool script_rebuild(void)
     // Changes that moved nothing the tree was styled from (inline styles
     // written back to what the cascade parsed) make it current with no
     // layout, whichever read or other rebuild asked (rebuild_unchanged).
+    uint64_t version = os64_html_version(page_doc(p));
     if (version != p->rendered_version && !rebuild_unchanged(p)) {
         script_changes_note(p);
         int64_t began = s_script_audit ? os64_micros() : 0;
@@ -23635,6 +23908,7 @@ static bool script_rebuild(void)
         }
         // Read while the shown tree is alive: page_show frees it.
         const char *whole = change_parts(p, &next, zoom_changed);
+        bool tree_kept = next.tree == p->tree;
         sheets_leave(p);
         page_show(p, next.tree);
         g.script_painting = true;
@@ -23653,7 +23927,11 @@ static bool script_rebuild(void)
         p->sheets_changed = next.sheets_changed;
         p->serial = next.serial;
         p->rendered_version = version;
-        g.hover_link = g.pressed_link = -1;
+        // A link's number is its model's, so a press on one survives a
+        // tree laid out from the same model (a focus move's restyle, which
+        // the press itself may have made); a model rebuilt above has
+        // forgotten both already.
+        g.hover_link = -1;
         // A rebuild can finish a zoom whose relayout waited for this
         // DOM version. Publish its scroll position with its geometry.
         if (zoom_changed) {
@@ -23664,7 +23942,12 @@ static bool script_rebuild(void)
         }
         css_pictures(p);
         webfonts_feed(&g.page, &s_web, true);
-        forms_build();
+        // The controls, players and posters are the model's and the tree's:
+        // a restyle kept in the shown tree under the same model (a focus
+        // move's) leaves them standing, and forms_place below places what
+        // moved. Building them again would cost every move a list.
+        if (!model_kept || !tree_kept)
+            forms_build();
         // A page that no longer reaches as far scrolls the view back with
         // it, which moves everything: the whole view.
         int32_t sx_shown = g.sx, sy_shown = g.sy;
@@ -23993,6 +24276,7 @@ static os64_geometry_status_t script_svg_hit(void *, const os64_html_node_t *, d
     const os64_geometry_memory_t *, bool (*)(void *), void *, bool *, os64_dom_geometry_stats_t *);
 static bool script_computed(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out);
 static bool script_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out);
+static uint64_t script_style_generation(void *opaque);
 static int32_t css_animations_count(void *opaque, bool current);
 static bool css_animations_at(void *opaque, int32_t i, os64_dom_css_animation_t *out);
 static bool css_animations_drive(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms,
@@ -24008,9 +24292,8 @@ static uint32_t history_length(void *opaque);
 // activeElement's where the binding's own focus names nothing
 // (focus_chain_answer: the frame element the focus is inside): the page arriving says it has
 // the focus, from its first script; with none arriving, the page on screen
-// and the frames holding the focus say they have it; no other page does.
-// Whether the window itself has the person's focus is not followed
-// (DEBTS.md), so the window's current page always says it has.
+// and the frames holding the focus say they have it, while the GUI window
+// has the person's focus; no other page does.
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused);
 static bool script_focus(void *opaque, const os64_html_node_t **focused)
 {
@@ -24026,6 +24309,7 @@ static const os64_html_node_t *script_keyboard_at(void *opaque)
 {
     return !s_focus_admitting && g.focus_node != NULL && g.focus_doc == opaque ? g.focus_node : NULL;
 }
+static bool script_window_word(void *opaque);
 static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving);
 
 // What the arriving page's document says of its own request: its referrer,
@@ -24431,6 +24715,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
         .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed}, .computed = script_computed, .text_style = script_text_style,
+        .style_generation = script_style_generation,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
@@ -24456,7 +24741,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
         .windows = kWindows, .opened = windows_opened, .retiring = windows_retiring, .workers = kWorkers,
-        .keyboard_at = script_keyboard_at};
+        .keyboard_at = script_keyboard_at, .window_word = script_window_word};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -26655,6 +26940,16 @@ static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t
     return measured_layout(stream_page(), g.stream.state, g.stream.head.url, width, height);
 }
 
+// The page on screen owes a layout at a view of `width` by `height`: it
+// has none, or one not finished, or one made at another size or zoom, or
+// its sheets, pictures or fonts moved since.
+static bool shown_layout_owed(int32_t width, int32_t height)
+{
+    return g.page.tree == NULL || flow_incomplete(g.page.tree) || g.page.laid_width != width ||
+           g.page.laid_height != height || g.page.laid_zoom != g.zoom || g.page.sheets_changed ||
+           g.pictures_moved || s_web.moved;
+}
+
 // The page on screen made current for a read of its geometry: its pending
 // rebuild, then a layout owed at the view's size, zoom, sheets, pictures or
 // fonts. `asking` is the read's kind (READ_RECTS ...), or -1 for the read
@@ -26670,9 +26965,7 @@ static bool script_current(int32_t width, int32_t height, int asking)
     s_asking = asking;
     bool ready = script_rebuild();
     s_asking = asked_before;
-    if (ready && (g.page.tree == NULL || flow_incomplete(g.page.tree) || g.page.laid_width != width ||
-                  g.page.laid_height != height || g.page.laid_zoom != g.zoom ||
-                  g.page.sheets_changed || g.pictures_moved || s_web.moved))
+    if (ready && shown_layout_owed(width, height))
         ready = relayout(true);
     if (noting && geometry_layout_total != before)
         counted_at(&s_forced, pending.verdict == FLOW_PENDING_NONE ? "nothing pending"
@@ -28443,6 +28736,30 @@ static bool script_text_style(void *opaque, const os64_html_node_t *element, os6
     return true;
 }
 
+// The generation of the style script_text_style answers from
+// (os64_dom_set_style_generation): the count of trees given the
+// document's Page (page_tree_given), which a layout and a restyle kept in
+// place each move, so a loaded sheet or an animation's flip moves it once
+// laid out. An animation's tick gives no tree, and changes nothing the
+// focus judges: `display` and `visibility` are outside libflow's tick
+// set, so an animation of either flips at a layout. The page on screen
+// owing a layout for its view, sheets, pictures or fonts
+// (shown_layout_owed: a resize's media queries) answers UINT64_MAX, a
+// count no session reaches, so the step asks, and the asking lays it out
+// in the same update, as a browser's rendering update would. A frame's
+// owed layout waits for the frames' own pass. A document with no Page
+// answers 0, and a Page's first tree moves it.
+static uint64_t script_style_generation(void *opaque)
+{
+    const Page *p = page_of_doc(opaque);
+    if (p == NULL)
+        return 0;
+    if (p == &g.page && shown_layout_owed(g.view.bounds.w > 0 ? g.view.bounds.w : 1,
+                                          g.view.bounds.h > 0 ? g.view.bounds.h : 1))
+        return UINT64_MAX;
+    return p->tree_given;
+}
+
 // A page's CSS animations as its scripts see them (os64_dom_set_css_animations):
 // the timeline the page on screen shows, or a frame's, the one its last
 // layout built, each made current first when a script asks (getAnimations,
@@ -28718,17 +29035,64 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
     return frames_rendering_part(clock, frame_us, true, r);
 }
 
-// THE SHOWN PAGE'S TURN: the pass's one ordinary task, the root's or one
+// The focus's part of the rendering update (os64_dom_focus_step), the
+// root's and then its frames', each in a task of its own when it lets a
+// focused element go: one that stopped being focusable, or one a removal
+// took that no script's verb answered. Judged again only where a
+// document or its style moved (script_style_generation). True when one
+// ran.
+static bool focus_steps(PassClock *clock)
+{
+    yonder_scripts_t *root = g.page.scripts;
+    os64_js_outcome_t out;
+    bool ran = false;
+    int64_t began = task_begin(root);
+    if (yonder_scripts_focus_step(root, &out)) {
+        pass_after_task(clock);
+        ran = true;
+        task_said(root, true, "blur", &out, began);
+    }
+    uint64_t freed = s_frames_freed;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL && s_frames_freed == freed && g.page.scripts == root;
+         c = frames_next_in(&g.page, c)) {
+        yonder_frame_t *f = c->frame_host;
+        if (f == NULL || !yonder_frame_serves(f) || yonder_frame_root(f) != root)
+            continue;
+        began = task_begin(root);
+        if (yonder_frame_focus_step(f, &out)) {
+            pass_after_task(clock);
+            ran = true;
+            s_task_realm = yonder_frame_member(f);
+            task_said(root, true, "blur", &out, began);
+        }
+    }
+    return ran;
+}
+
+static void inputs_run(void);
+
+// THE SHOWN PAGE'S TURN: first the inputs a task queued outside a window
+// event (inputs_run), then the pass's one ordinary task, the root's or one
 // of its frames' (realms_task), or an idle callback when none ran; then,
 // in an open frame of the display, the due Web Animations update steps,
 // the root's and then its frames', and the due animation callbacks in the
-// same order; then one rendering step. Each task and callback has its own
-// microtask checkpoint. `s_update_steps_ran` says whether the turn reached
-// the open frame's update steps.
+// same order, and the focus's steps (focus_steps); then one rendering
+// step. Each task and callback has its own microtask checkpoint.
+// `s_update_steps_ran` says whether the turn reached the open frame's
+// update steps.
+//
+// A window event runs what it queued at its end; a task's focus() into
+// another document, run from a timer or a message, queues the windows'
+// blur and focus (focus_page_move) with no event to run them. Run here,
+// they carry the window's focus into the document that took it
+// (focus_state_sync), whose element then matches :focus and draws its
+// ring, as in other browsers, without waiting for the person's next move.
 static bool s_update_steps_ran;
 static bool script_turn(void)
 {
     s_update_steps_ran = false;
+    if (g.ninputs > 0)
+        inputs_run();
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -28811,6 +29175,8 @@ static bool script_turn(void)
         }
     }
     if (framing && frames_animation_frames(clock, frame_us, &rendering))
+        ran = true;
+    if (s_frames.open && !g.covered && focus_steps(clock))
         ran = true;
     if (!ran) {
         tr_call(YONDER_TR_POINTER);
@@ -29027,7 +29393,7 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
     g.inputs[g.ninputs++] = (Input){kind, p, node, related, doc, x, y,
                                     at != NULL ? at->view_x : 0, at != NULL ? at->view_y : 0,
                                     at != NULL ? at->doc_x : 0, at != NULL ? at->doc_y : 0,
-                                    was, 0, held, s_event_tick};
+                                    was, 0, false, held, s_event_tick};
 }
 
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
@@ -29155,9 +29521,7 @@ static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t 
         *boxed = owner != NULL ? element_of(doc, owner->node) : NULL;
     // Where in the picture: the point taken into the box, through any
     // transform it is drawn through, and then into the content box the
-    // painter draws the picture in. That is yonder_box_edge's, not the
-    // box's `content`, which libflow leaves empty on an inline picture's
-    // atom.
+    // painter draws the picture in, yonder_box_edge's.
     flow_point_t at;
     bool in = flow_box_point(b, page_scroll(p), dx, dy, &at);
     os64_gui_rect_t content = yonder_box_edge(b, b->rect, FLOW_EDGE_CONTENT);
@@ -29330,10 +29694,14 @@ static void commit_take(const os64_html_document_t *doc, const os64_html_node_t 
 // from the value the field holds now, as a binding's steps would have
 // recorded it (script_commit), and a binding made later keeps it
 // (os64_dom_focus_adopt). A binding that refused the move keeps its own.
+// A move by key takes `node`; one by a press takes it when it is a
+// control's, the widget the press gave the keyboard (a press elsewhere
+// names what it hit, which no `change` is judged at).
 static void focus_window_takes(Page *p, const os64_html_node_t *node, os64_dom_focus_how_t how)
 {
     const os64_html_node_t *now;
-    if (how == OS64_DOM_FOCUS_KEY && !yonder_scripts_focused(page_host(p), &now))
+    bool takes = how == OS64_DOM_FOCUS_KEY || (how == OS64_DOM_FOCUS_POINTER && form_widget_of(node) != NULL);
+    if (takes && !yonder_scripts_focused(page_host(p), &now))
         commit_take(page_doc(p), node);
 }
 
@@ -29522,6 +29890,12 @@ static void change_if_edited(Page *p, const os64_html_node_t *node)
     (void)page_event_in(p, &ev, node, control_types());
 }
 
+// How an IN_FOCUS or IN_BLUR moves the focus in its document.
+static os64_dom_focus_how_t focus_how(const Input *in)
+{
+    return in->kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : in->pressed ? OS64_DOM_FOCUS_POINTER : OS64_DOM_FOCUS_KEY;
+}
+
 // The element the window follows as focused is `node` of `p`'s document,
 // or none.
 static void focus_node_set(Page *p, const os64_html_node_t *node)
@@ -29551,13 +29925,16 @@ static void focus_node_set(Page *p, const os64_html_node_t *node)
 // own document by its own steps, which name the element it reaches as the
 // one left's relatedTarget, and leave the focus where it was when its
 // mousedown is cancelled, so the element it leaves there is not let go here.
-// The focus a Tab moved carries its direction (s_tab_moved, Input's `tab`).
+// The focus a Tab moved carries its direction (s_tab_moved, Input's `tab`),
+// and one a press moved says so (s_focus_by_press, Input's `pressed`).
 static void focus_follow(void)
 {
     Page *press = s_focus_press;
     s_focus_press = NULL;
     int8_t tab = s_tab_moved;
     s_tab_moved = 0;
+    bool by_press = s_focus_by_press;
+    s_focus_by_press = false;
     bool moved = g.ui.focus != g.focus_seen;
     if (!moved && s_focus_want == NULL)
         return;
@@ -29584,8 +29961,10 @@ static void focus_follow(void)
         focus_node_set(rp, reached);
         int32_t waiting = g.ninputs;
         input_queue_in(rp, IN_FOCUS, reached, NULL, 0, 0, NULL, 0);
-        if (g.ninputs > waiting && moved)
+        if (g.ninputs > waiting && moved) {
             g.inputs[g.ninputs - 1].tab = tab;
+            g.inputs[g.ninputs - 1].pressed = by_press;
+        }
     }
 }
 
@@ -29698,6 +30077,76 @@ static void focus_quiet(void)
     s_focus_want = NULL;
 }
 
+// THE FOCUS STATE (FOCUS.md § 6): each document of the tree on screen told
+// the window's word on its focus: the window holds the focus, the keyboard
+// is the page's (focus_is_page) and the document is the focused one
+// (focus_page). A document with a binding takes it through the binding
+// (os64_dom_window_focus), which sends its focused element's focus and
+// focusin, or blur and focusout, as a task when the word changes. One with
+// none keeps no focus of its own, so its bits are written bare
+// (os64_dom_focus_bare) for the element the keyboard's widget stands for
+// in it, and for none while the keyboard is elsewhere, as a press or a key
+// last left the window (s_focus_pressed); the same word is not written
+// twice (Page's `bare_*`). A task can free frames or replace the page, so
+// the walk stops at either, and the rest are told at the next input.
+static void focus_state_sync(void)
+{
+    if (page_doc(&g.page) == NULL)
+        return;
+    bool window = focus_window_word();
+    Page *fp = focus_page(), *wp = NULL;
+    const os64_html_node_t *keyed = page_widget_node_in(g.ui.focus, &wp);
+    yonder_scripts_t *root = g.page.scripts;
+    uint64_t freed = s_frames_freed;
+    bool ran = false, bare_moved = false;
+    for (Page *p = &g.page; p != NULL && s_frames_freed == freed && g.page.scripts == root;
+         p = (Page *)frames_next_in(&g.page, p)) {
+        const os64_html_document_t *doc = page_doc(p);
+        if (doc == NULL || (p != &g.page && page_gone_for_input(p)))
+            continue;
+        bool has = window && p == fp;
+        const os64_html_node_t *now;
+        if (yonder_scripts_focused(page_host(p), &now)) {
+            p->bare_doc = NULL;
+            // A word the binding holds already is no task, and beginning
+            // one would owe the frames a pass at every input.
+            if (yonder_scripts_window_has(page_host(p)) == has)
+                continue;
+            os64_js_outcome_t out;
+            int64_t began = task_begin(root);
+            bool said = p == &g.page ? yonder_scripts_window_focus(root, has, &out)
+                                     : p->frame_host != NULL && yonder_frame_window_focus(p->frame_host, has, &out);
+            if (said) {
+                if (p != &g.page)
+                    s_task_realm = yonder_frame_member(p->frame_host);
+                task_said(root, true, has ? "focus" : "blur", &out, began);
+                ran = true;
+            }
+            continue;
+        }
+        const os64_html_node_t *node = wp == p ? keyed : NULL;
+        if (p->bare_doc == doc && p->bare_node == node && p->bare_pressed == s_focus_pressed &&
+            p->bare_window == has && p->bare_version == os64_html_version(doc))
+            continue;
+        uint64_t before = os64_html_version(doc);
+        os64_dom_focus_bare(doc, node, s_focus_pressed, has);
+        bare_moved |= p == &g.page && os64_html_version(doc) != before;
+        p->bare_doc = doc;
+        p->bare_node = node;
+        p->bare_pressed = s_focus_pressed;
+        p->bare_window = has;
+        p->bare_version = os64_html_version(doc);
+    }
+    if (ran && g.page.scripts == root && script_rebuild())
+        asks_perform(root, page_doc(&g.page), true);
+    // A document with no binding has no rendering step to restyle it, so
+    // the bits written into the shown one are restyled here; a covered
+    // window pays it when it is seen (window_seen), and a frame's walk
+    // gathers its own document again when it has moved.
+    else if (bare_moved && !g.covered && page_rebuild_owed(&g.page))
+        (void)script_rebuild();
+}
+
 // A frame's input, dispatched in the frame's document (page_event_in), with
 // the default actions a frame has: a mousedown nobody cancelled takes the
 // focus for the frame's document (view_press_frames); none for a link, a
@@ -29724,8 +30173,7 @@ static void frame_input_run(const Input *in)
         break;
     }
     case IN_FOCUS: case IN_BLUR:
-        if (!page_focus_in(p, in->node, in->kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : OS64_DOM_FOCUS_KEY) &&
-            in->tab != 0)
+        if (!page_focus_in(p, in->node, focus_how(in)) && in->tab != 0)
             tab_carry_on(p, in->node, in->tab < 0);
         break;
     case IN_PRESS:
@@ -29981,8 +30429,7 @@ static void inputs_run(void)
             kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);
             break;
         case IN_FOCUS: case IN_BLUR:
-            if (!page_focus_in(&g.page, in.node, in.kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : OS64_DOM_FOCUS_KEY) &&
-                in.tab != 0)
+            if (!page_focus_in(&g.page, in.node, focus_how(&in)) && in.tab != 0)
                 tab_carry_on(&g.page, in.node, in.tab < 0);
             break;
         case IN_PRESS:
@@ -30004,6 +30451,7 @@ static void inputs_run(void)
     g.ninputs = 0;
     if (scripts_live())
         focus_to_dom(focus_page(), false);
+    focus_state_sync();
 }
 
 static void input_lost(void)
@@ -30528,6 +30976,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     // window's own, beside libway's page, as page_doc() reads it.
     os64_page_t *model = os64_page_build(doc, g.stream.head.url, NULL, fresh.state);
     fresh.model_version = os64_html_version(doc);
+    fresh.model_beyond = os64_html_version_beyond_focus(doc);
     // A picture's page and a sound's are pages like an HTML one (image_page,
     // media_page): what they show is fetched and their record kept as any
     // page's are.
@@ -31714,14 +32163,42 @@ static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_
     glass_fill(&narrow, (os64_gui_rect_t){c.x + c.w - 1, c.y, 1, c.h}, 0xa0a0a0);
 }
 
-// A control whose widget is showing draws itself; one hidden (out of the
-// view, or covered), or with no widget, is drawn inert: a white well with a
-// sunken edge. The widgets are those of the page on screen's tree, so a
-// control of any other page's document has none.
-static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, os64_gui_rect_t c,
-                          os64_gui_rect_t clip)
+// A text field's ghost (control_ghost) is painted here, in the page's paint
+// order: its widget onto this target at the field's border box, cut to the
+// walk's clip, so a box painted later lies over it, an opacity group fades
+// it, a layer filters it and an ancestor's overflow cuts it, focused or
+// not. A field whose box the painter draws (flow_style_t.field) has a bare
+// widget, which paints its content box alone over that box (control_place
+// makes it so), its text and placeholder in the inks the painter handed
+// over (`ink`), since the painter laid the paper under them. Nothing is
+// painted of a box that is not `visibility: visible`. Any other control
+// whose widget is showing draws itself; one hidden (out of the view, or
+// covered), or with no widget, is drawn inert: a white well with a sunken
+// edge. The widgets are those of the page on screen's tree,
+// so a control of any other page's document has none (`fw` NULL).
+static void glass_control(const Glass *gl, const FormWidget *fw, const flow_box_t *b, os64_gui_rect_t c,
+                          os64_gui_rect_t clip, const yonder_field_ink_t *ink)
 {
-    const FormWidget *fw = form_widget(p, os64_page_control_for(page_model(p), b->node));
+    if (fw != NULL && control_ghost(fw)) {
+        // A hidden ghost is one not placed yet, or one whose box or frame
+        // the painter does not draw (ghost_focusable): nothing is drawn.
+        if (fw->w->hidden || b->style->visibility != FLOW_VISIBLE)
+            return;
+        // The hook is handed the content box; the border box is the box's
+        // rect at the same offset.
+        os64_gui_rect_t content = yonder_content_rect(b);
+        os64_gui_rect_t at = {c.x - (content.x - b->rect.x) + gl->dx, c.y - (content.y - b->rect.y) + gl->dy,
+                              b->rect.w, b->rect.h};
+        os64_gui_rect_t cut = glass_cut(gl, clip), drawn;
+        if (!os64_rect_intersect(at, cut, &drawn))
+            return;
+        plane_note_over(gl, drawn);
+        if (ink != NULL)
+            os64_ui_textfield_inks((os64_ui_textfield_t *)fw->w, ink->text & 0xffffffu, flow_alpha(ink->text),
+                                   ink->placeholder & 0xffffffu, flow_alpha(ink->placeholder));
+        os64_ui_paint_widget_at(&g.ui, fw->w, gl->surf, at, cut);
+        return;
+    }
     if (fw != NULL && !fw->w->hidden)
         return;
     // The stand-in is drawn whole, so it is cut like a run or a picture: a
@@ -31889,35 +32366,62 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
     glass_fill(&cut, r, BOX_BAR_THUMB);
 }
 
+// Where scroller `i` of `p`'s tree shows its bars, in its document's
+// coordinates at `p`'s scroll: the track down its right edge in `*v` when
+// `*down`, the one along its foot in `*h` when `*across`, each only where
+// the pointer reaches the box at the track's middle (reaches_box); false
+// when it shows none (a box not drawn, nothing a person scrolls, a padding
+// box too small for two) or its rect misses `within`, which is asked
+// before the pointer is. `*cut` is what of the tracks is drawn: the box's
+// clip in its document (flow_box_doc_clip) where something clips it, else
+// `within`; a thumb is placed along the whole track and drawn within the
+// cut. What box_bars draws, and what a press on a bar is judged against
+// (hit_on_bar), so a part of a track the cut leaves out is no bar to
+// either.
+static bool box_bar_tracks(const Page *p, int32_t i, os64_gui_rect_t within, os64_gui_rect_t *v,
+                           os64_gui_rect_t *h, os64_gui_rect_t *cut, bool *down, bool *across)
+{
+    flow_tree_t *t = p->tree;
+    const flow_box_t *b = flow_scroller(t, i);
+    const flow_style_t *s = b->style;
+    if (b->unpainted || s->visibility != FLOW_VISIBLE)
+        return false;
+    flow_point_t range = flow_scroll_range(t, i);
+    *down = person_scrolls(s->overflow_y) && (range.y > 0 || s->overflow_y == FLOW_OVERFLOW_SCROLL);
+    *across = person_scrolls(s->overflow_x) && (range.x > 0 || s->overflow_x == FLOW_OVERFLOW_SCROLL);
+    if (!*down && !*across)
+        return false;
+    os64_gui_rect_t r = flow_box_doc_rect(b, page_scroll(p)), meet;
+    if (!os64_rect_intersect(r, within, &meet))
+        return false;
+    os64_gui_rect_t pad = padding_of(b, r);
+    if (pad.w < BOX_BAR * 2 || pad.h < BOX_BAR * 2)
+        return false;
+    int32_t corner = *down && *across ? BOX_BAR : 0;
+    *v = (os64_gui_rect_t){pad.x + pad.w - BOX_BAR, pad.y, BOX_BAR, pad.h - corner};
+    *h = (os64_gui_rect_t){pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
+    *down = *down && reaches_box(p, b, v->x + v->w / 2, v->y + v->h / 2);
+    *across = *across && reaches_box(p, b, h->x + h->w / 2, h->y + h->h / 2);
+    *cut = b->clipped ? flow_box_doc_clip(b, page_scroll(p)) : within;
+    return *down || *across;
+}
+
 // The bars of `p`'s scrolled boxes that meet `view`, in its document's
-// coordinates.
+// coordinates (box_bar_tracks).
 static void box_bars(Glass *gl, os64_gui_rect_t view, const Page *p)
 {
     flow_tree_t *t = p->tree;
-    flow_point_t scroll = page_scroll(p);
     for (int32_t i = 0; i < flow_nscrollers(t); i++) {
+        os64_gui_rect_t v, h, clip;
+        bool down, across;
+        if (!box_bar_tracks(p, i, view, &v, &h, &clip, &down, &across))
+            continue;
         const flow_box_t *b = flow_scroller(t, i);
         const flow_style_t *s = b->style;
-        if (b->unpainted || s->visibility != FLOW_VISIBLE)
-            continue;
         flow_point_t range = flow_scroll_range(t, i), at = flow_scroll_at(t, i);
-        bool down = person_scrolls(s->overflow_y) &&
-                    (range.y > 0 || s->overflow_y == FLOW_OVERFLOW_SCROLL);
-        bool across = person_scrolls(s->overflow_x) &&
-                      (range.x > 0 || s->overflow_x == FLOW_OVERFLOW_SCROLL);
-        os64_gui_rect_t r = flow_box_doc_rect(b, scroll), meet;
-        if ((!down && !across) || !os64_rect_intersect(r, view, &meet))
-            continue;
-        os64_gui_rect_t pad = padding_of(b, r);
-        if (pad.w < BOX_BAR * 2 || pad.h < BOX_BAR * 2)
-            continue;
-        os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll) : view;
-        int32_t corner = down && across ? BOX_BAR : 0;
-        os64_gui_rect_t v = {pad.x + pad.w - BOX_BAR, pad.y, BOX_BAR, pad.h - corner};
-        os64_gui_rect_t h = {pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
-        if (down && reaches_box(p, b, v.x + v.w / 2, v.y + v.h / 2))
+        if (down)
             box_bar(gl, v, false, at.y, range.y, s->overflow_y == FLOW_OVERFLOW_SCROLL, clip);
-        if (across && reaches_box(p, b, h.x + h.w / 2, h.y + h.h / 2))
+        if (across)
             box_bar(gl, h, true, at.x, range.x, s->overflow_x == FLOW_OVERFLOW_SCROLL, clip);
     }
 }
@@ -32059,6 +32563,12 @@ typedef struct {
     // How many frames deep `page` is painted inside the page on screen's
     // paint (pane_frame, which stops at FRAME_PAINT_DEPTH).
     int32_t frames_deep;
+    // The control box last asked for its widget, and that widget
+    // (pane_widget): the painter asks of a field to draw it and again
+    // whether it has the focus, and each answer is a walk of the page's
+    // widgets.
+    const flow_box_t *widget_box;
+    const FormWidget *widget;
 } GlassPane;
 
 static void pane_fill(void *ctx, os64_gui_rect_t r, uint32_t colour)
@@ -32338,11 +32848,25 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
     if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(host, b->node);
 }
 
-static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+// The widget standing for the control at box `b` of the pane's page, NULL
+// for none; one walk of the widgets for the box asked last. A pane lives
+// for one paint, and a box's widget is the same throughout it.
+static const FormWidget *pane_widget(GlassPane *gp, const flow_box_t *b)
+{
+    if (gp->widget_box != b) {
+        gp->widget_box = b;
+        gp->widget = form_widget(gp->page, os64_page_control_for(page_model(gp->page), b->node));
+    }
+    return gp->widget;
+}
+
+static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip,
+                         const yonder_field_ink_t *ink)
 {
     GlassPane *gp = ctx;
+    const FormWidget *fw = pane_widget(gp, b);
     for (int32_t k = 0; k < gp->n; k++)
-        glass_control(gp->now[k], gp->page, b, c, clip);
+        glass_control(gp->now[k], fw, b, c, clip, ink);
 }
 
 // Asked with no area, it draws nothing, so one target answers.
@@ -32506,7 +33030,7 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
             inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
     }
     GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL,
-                      gp->frames_deep + 1};
+                      gp->frames_deep + 1, NULL, NULL};
     yonder_verbs_t verbs = *gp->verbs;
     verbs.ctx = &pane;
     pane.verbs = &verbs;
@@ -33120,10 +33644,11 @@ static void timed_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64
         s_effects_past_video = true;
 }
 
-static void timed_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+static void timed_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip,
+                          const yonder_field_ink_t *ink)
 {
     uint64_t began = cycles();
-    pane_control(ctx, b, c, clip);
+    pane_control(ctx, b, c, clip, ink);
     effect_counted("form controls", cycles_since(began));
 }
 
@@ -33619,7 +34144,8 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
     // What the comparison leaves out, in the window: the videos' boxes,
     // and the page's widgets (form controls and players), which the
     // toolkit paints over the view after it, so that what the window held
-    // there is theirs and not the page's. Past the room some would not be
+    // there is theirs and not the page's. A text field's ghost is not left
+    // out: the page paints it (control_ghost). Past the room some would not be
     // left out, and the whole paint would go over them for good: the
     // comparison is not made, and nothing is painted.
     enum { LEFT_OUT = 64 };
@@ -33633,7 +34159,7 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
         left_out[nleft++] = (os64_gui_rect_t){r.x + gl->dx, r.y + gl->dy, r.w, r.h};
     }
     for (int32_t i = 0; i < g.nfw && nleft < LEFT_OUT; i++)
-        if (!g.fw[i]->w->hidden)
+        if (!g.fw[i]->w->hidden && !control_ghost(g.fw[i]))
             left_out[nleft++] = g.fw[i]->w->bounds;
     for (int32_t i = 0; i < g.nplayers && nleft < LEFT_OUT; i++)
         if (!g.players[i]->p.w.hidden)
@@ -33743,7 +34269,7 @@ static yonder_verbs_t view_verbs(GlassPane *pane)
                             timed_through_close, timed_clip_open, timed_clip_fill, timed_clip_close,
                             g.page.modern ? timed_canvas : NULL,
                             timed_layer_open, timed_layer_close, timed_backdrop_filter,
-                            timed_layer_take, s_frames_switch ? pane_frame : NULL};
+                            timed_layer_take, s_frames_switch ? pane_frame : NULL, g.zoom};
 }
 
 // `--damage-check`'s turn, once a render has painted every part it was
@@ -33764,7 +34290,7 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     }
     GlassGroups groups = {.depth = 0};
     Glass gl = {&ctx->surf, w->bounds.x - g.sx, w->bounds.y - g.sy, w->bounds, &groups, w->bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0, NULL, NULL};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t whole = {w->bounds.x - gl.dx, w->bounds.y - gl.dy, w->bounds.w, w->bounds.h};
@@ -33785,7 +34311,7 @@ static yonder_verbs_t layer_verbs(GlassPane *pane)
                             pane_through_close, pane_clip_open, pane_clip_fill, pane_clip_close,
                             g.page.modern ? pane_canvas : NULL,
                             pane_layer_open, pane_layer_close, pane_backdrop_filter,
-                            pane_layer_take, s_frames_switch ? pane_frame : NULL};
+                            pane_layer_take, s_frames_switch ? pane_frame : NULL, g.zoom};
 }
 
 // `part` (window coordinates, inside `v`'s clip) filled with `paper` and
@@ -33801,7 +34327,7 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
     os64_draw_fill_rect(surf, part, paper);
     GlassGroups groups = {.depth = 0};
     Glass gl = {surf, g.view.bounds.x - g.sx, g.view.bounds.y - g.sy, {0, 0, 0, 0}, &groups, g.view.bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0, NULL, NULL};
     yonder_verbs_t verbs = layer_verbs(&pane);
     pane.verbs = &verbs;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
@@ -33835,7 +34361,7 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
         os64_draw_fill_rect(&ctx->surf, part, 0xff000000u | (s_dark ? kDark.paper : PAGE_PAPER));
         return;
     }
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0, NULL, NULL};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
@@ -38432,19 +38958,110 @@ static int64_t window_poll(void *user, int64_t handle, os64_gui_event_t *event)
     return yonder_event_batch_draining(&g.batch, event, event_poll, NULL, quarantine) ? 1 : 0;
 }
 
+// Whether the deep hit `h` is on a bar the paint draws there: a frame's own
+// (frame_bars_shown, over the far edges of its view) or a scrolled box's in
+// any document on the way down (box_bar_tracks), each judged by the
+// geometry it is drawn with.
+static bool hit_on_bar(const PageHit *h)
+{
+    for (int32_t k = 0; k < h->n; k++) {
+        const HitLevel *l = &h->at[k];
+        if (k > 0) {
+            os64_gui_rect_t content = yonder_content_rect(h->at[k - 1].box);
+            bool down, across;
+            frame_bars_shown(l->page, content.w, content.h, &down, &across);
+            if ((down && l->view_x >= content.w - BOX_BAR) || (across && l->view_y >= content.h - BOX_BAR))
+                return true;
+        }
+        if (l->page->tree == NULL)
+            continue;
+        os64_gui_rect_t at = {l->doc_x, l->doc_y, 1, 1}, v, hz, cut;
+        for (int32_t i = 0; i < flow_nscrollers(l->page->tree); i++) {
+            bool down, across;
+            if (!box_bar_tracks(l->page, i, at, &v, &hz, &cut, &down, &across))
+                continue;
+            os64_gui_rect_t drawn, hit;
+            if ((down && os64_rect_intersect(v, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)) ||
+                (across && os64_rect_intersect(hz, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)))
+                return true;
+        }
+    }
+    return false;
+}
+
+// The text field's ghost a left press at window point (x, y) is for, NULL
+// for none: where libui would give the press to the page's view, the page's
+// own hit at the point (down through the frames, as a frame's input is
+// hit), and the nearest control holding the element it finds, when that
+// control's widget is a ghost (control_ghost). The page's hit honours
+// `pointer-events` and nothing else, so a press through a label that takes
+// no pointer reaches the field, and one on a box over the field is the
+// box's. A press on a bar is not a press on what lies under it
+// (hit_on_bar).
+static FormWidget *press_ghost(int32_t x, int32_t y)
+{
+    if (os64_ui_widget_at(&g.ui, x, y) != &g.view || g.nfw == 0)
+        return NULL;
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    if (hit_on_bar(&h))
+        return NULL;
+    const Page *p = h.at[h.n - 1].page;
+    for (const os64_html_node_t *n = element_deep(&h, NULL); n != NULL && n->kind == OS64_HTML_ELEMENT;
+         n = n->parent) {
+        int32_t control = os64_page_control_for(page_model(p), n);
+        if (control < 0)
+            continue;
+        FormWidget *fw = (FormWidget *)form_widget(p, control);
+        return fw != NULL && !fw->w->hidden && control_ghost(fw) ? fw : NULL;
+    }
+    return NULL;
+}
+
+// Whether a press at window point (x, y) is on a bar the paint draws
+// (hit_on_bar). Such a press moves no focus, as a press on a scroll bar
+// leaves it where it was in Chrome; its mousedown still goes to the element
+// under it.
+static bool press_on_bar(int32_t x, int32_t y)
+{
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    return hit_on_bar(&h);
+}
+
 // A person's event to libui: a press, or a focus it moves, chooses the
-// focused field's caret (field_selection_chosen). A script's focus() is
+// focused field's caret (field_selection_chosen), and a press that moved
+// the focus says so to focus_follow (s_focus_by_press). A script's focus() is
 // performed after its task (asks_perform), never inside this, and chooses
-// nothing.
+// nothing. A left press for a text field's ghost (press_ghost) is given to
+// it, which takes the grab the moves and the release then go to; a ghost
+// that refuses it (disabled) swallows it, as libui's dispatch does for a
+// disabled widget it hits. Under the Modern Web a press reaches here only
+// as the replay of a mousedown whose default the page allowed
+// (pointer_default), so a press the page prevented presses no field.
 static void ui_dispatch(const os64_gui_event_t *ev)
 {
     os64_ui_widget_t *had = g.ui.focus;
     bool was = s_pointer_activation;
     s_pointer_activation = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_UP;
-    os64_ui_dispatch(&g.ui, ev);
+    FormWidget *ghost = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN && ev->mouse.button == OS64_GUI_MOUSE_LEFT &&
+                                g.ui.grab == NULL
+                            ? press_ghost(ev->mouse.x, ev->mouse.y)
+                            : NULL;
+    if (ghost != NULL)
+        (void)os64_ui_press_widget(&g.ui, ghost->w, ev);
+    else
+        os64_ui_dispatch(&g.ui, ev);
     s_pointer_activation = was;
     if (ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN || g.ui.focus != had)
         field_selection_chosen(g.ui.focus);
+    if (ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN && g.ui.focus != had)
+        s_focus_by_press = true;
+    // A move into a page's widget is the window's last word on how a focus
+    // was made, for a document with no binding: a press's or a key's. A
+    // press that focuses nothing of the page leaves the word (m10).
+    if (g.ui.focus != had && page_widget_node(g.ui.focus) != NULL)
+        s_focus_pressed = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN;
 }
 
 #include "pointer_input.inc"
@@ -38476,6 +39093,24 @@ static void page_touch_note(const os64_gui_event_t *ev)
     way_unskip_document(&g.way, g.page.document);
     if (g.has_held && g.held.document == g.page.document)
         g.held.skip = false;
+}
+
+// A key the page has, as the focus ring's modality reads it (FOCUS.md
+// § 6): it unmarks the window's last word for a document with no binding
+// (s_focus_pressed, which a press that moves the focus into a page's
+// widget marks, ui_dispatch) and tells each binding of the tree
+// (os64_dom_key_seen), which shows the focus where it stands, a modifier
+// alone included, as Chrome counts one (b25, m10). A key typed into the
+// window's own controls (the address field) is not the page's input, so
+// it leaves the page's modality as it was.
+static void focus_modality_note(const os64_gui_event_t *ev)
+{
+    if (ev->type == OS64_GUI_EVENT_KEY_DOWN && focus_is_page()) {
+        s_focus_pressed = false;
+        yonder_scripts_key_seen(g.page.scripts);
+        for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
+            yonder_scripts_key_seen(page_host(c));
+    }
 }
 
 // One of yonder's window's events. The pointer is read before libui
@@ -38548,6 +39183,7 @@ static void window_event_handle(const os64_gui_event_t *event)
     if (ev.type == OS64_GUI_EVENT_INPUT_LOST)
         input_lost();
     page_touch_note(&ev);
+    focus_modality_note(&ev);
     if (ev.type == OS64_GUI_EVENT_INPUT_LOST || ev.type == OS64_GUI_EVENT_WINDOW_COVERED ||
         ev.type == OS64_GUI_EVENT_WINDOW_RESIZE || ev.type == OS64_GUI_EVENT_SETTINGS ||
         (ev.type == OS64_GUI_EVENT_WINDOW_FOCUS && !ev.focus.gained)) {
@@ -39144,7 +39780,8 @@ int main(int argc, char **argv)
             (void)os64_gui_event_ring(g.win, BELL_FRAMES);
         if (s_bodies_asked)
             (void)os64_gui_event_ring(g.win, BELL_BODY);
-        if (coming_more || observed || media_more || script_followup(scripts_ready, painted_frame))
+        // Inputs a task queued are run by the next turn (script_turn).
+        if (coming_more || observed || media_more || g.ninputs > 0 || script_followup(scripts_ready, painted_frame))
             (void)os64_gui_event_ring(g.win, BELL_SCRIPTS);
         tr_checked_turn();
         tr_call(YONDER_TR_EXIT);

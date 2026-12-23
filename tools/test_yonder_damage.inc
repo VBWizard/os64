@@ -24,7 +24,7 @@ static const char kDamagePage[] =
     "<svg class=gfill width=40 height=10><rect width=40 height=10></rect></svg>"
     "<svg fill=url(#gr) width=40 height=10><rect width=40 height=10></rect></svg>"
     "<span class=gwrap><svg width=40 height=10><rect width=40 height=10></rect></svg></span>"
-    "<div id=back></div><div id=box>box</div><div id=empty></div><input id=field>"
+    "<div id=back></div><div id=box>box</div><div id=empty></div><input id=field type=checkbox>"
     "<svg id=defs width=12 height=12><defs><rect id=dr width=6 height=6 fill=red></rect></defs></svg>"
     "<svg width=20 height=20><use href=#dr></use><use href=#hr x=10></use></svg>"
     "<svg width=12 height=12><rect id=plainr width=4 height=4 fill=green></rect></svg>"
@@ -63,6 +63,7 @@ static void damage_begin(const char *html)
     layout();
     page_lay_out(&g.page, g.view.bounds.w, g.view.bounds.h, g.zoom, &g.page);
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
     damage_screen = (os64_draw_ctx_t){0};
     damage_screen.surf.width = damage_screen.surf.pitch_px = 900;
     damage_screen.surf.height = 720;
@@ -269,16 +270,43 @@ static void damage_canvas_cases(void)
     damage_end();
 }
 
+/* A text field's widget is painted by the page (control_ghost), so the
+ * check compares it: what the window held over it that the page does not
+ * paint is a difference, and the whole paint puts the field back. */
+static void damage_ghost_cases(void)
+{
+    damage_begin("<!doctype html><style>body{margin:0}</style>"
+                 "<body><div id=box>box</div><div id=meter data-v=1>m</div><input id=field value=typed>");
+    damage_attr("meter", "data-v", "0");
+    (void)damage_step();
+    FormWidget *fw = probe_field("field");
+    os64_gui_rect_t r = fw != NULL ? fw->w->bounds : (os64_gui_rect_t){0, 0, 0, 0};
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        for (int32_t x = r.x; x < r.x + r.w; x++)
+            damage_screen.surf.pixels[(size_t)y * 900 + x] = 0xff123456u;
+    damage_style("box", "color:blue");
+    DamageSaid said = damage_step();
+    bool painted = r.w > 0 && r.h > 0 &&
+                   damage_screen.surf.pixels[(size_t)(r.y + r.h / 2) * 900 + r.x + r.w / 2] != 0xff123456u;
+    check(fw != NULL && said.compared == 1 && said.differed == 1 && painted,
+          "damage: a text field's widget is the page's paint: compared, and painted back by the whole view");
+    if (said.compared != 1 || said.differed != 1 || !painted)
+        printf("  compared %lu, differed %lu, painted %d\n", (unsigned long)said.compared,
+               (unsigned long)said.differed, (int)painted);
+    damage_end();
+}
+
 /* More widgets than the check can leave out: it is not made, and nothing
- * is painted over the widget past the room. */
+ * is painted over the widget past the room. Checkboxes, whose widgets the
+ * toolkit paints over the view; a text field's is the page's paint. */
 static void damage_widget_cases(void)
 {
     static char html[4096];
     size_t at = (size_t)snprintf(html, sizeof(html), "%s",
                                  "<!doctype html><style>body{margin:0}input{width:20px;height:10px}</style>"
                                  "<body><div id=box>box</div><div id=meter data-v=1>m</div>");
-    for (int i = 0; i < 70 && at + 16 < sizeof(html); i++)
-        at += (size_t)snprintf(html + at, sizeof(html) - at, "<input>");
+    for (int i = 0; i < 70 && at + 32 < sizeof(html); i++)
+        at += (size_t)snprintf(html + at, sizeof(html) - at, "<input type=checkbox>");
     damage_begin(html);
     damage_attr("meter", "data-v", "0");
     (void)damage_step();
@@ -599,5 +627,6 @@ static void damage_cases(void)
     damage_end();
     damage_canvas_cases();
     damage_widget_cases();
+    damage_ghost_cases();
     damage_walk_cases();
 }

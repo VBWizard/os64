@@ -578,8 +578,9 @@ garb_env_t garb_cascade_env(const garb_cascade_t *c);
 // `element`'s winners; an element no author rule reached has none.
 garb_style_t garb_style_for(const garb_cascade_t *c, const os64_html_node_t *element);
 // The winners of `element`'s ::before or ::after (GENERATED_CONTENT.md §
-// 3), from that pseudo-element's rules alone: none when no rule for it
-// matched, and for any other pseudo-element.
+// 3), or of an <input>'s or a <textarea>'s ::placeholder (FORMS_PAINT.md),
+// from that pseudo-element's rules alone: none when no rule for it matched,
+// and for any other pseudo-element.
 garb_style_t garb_style_for_pseudo(const garb_cascade_t *c, const os64_html_node_t *element, garb_pseudo_t pseudo);
 /* True when a matched non-custom declaration needs var()/env() substitution,
  * including declarations superseded later in the cascade. Such source styles
@@ -762,16 +763,16 @@ char *garb_media_text_serialized(const char *text, size_t *length, garb_grow_t g
 
 // Every element's winners as text, in shadow-including order (a host's
 // shadow tree before its children): `tag#id: prop:
-// value; ...`, its ::before's and ::after's after it (`tag#id::before:
-// ...`), for the harness and a probe. Like snprintf.
+// value; ...`, its ::before's, ::after's and ::placeholder's after it
+// (`tag#id::before: ...`), for the harness and a probe. Like snprintf.
 size_t garb_cascade_dump(const garb_cascade_t *c, const os64_html_document_t *doc, char *out,
                          size_t cap);
-// Whether two cascades of `doc` give every element, and its ::before and
-// ::after, the same winners: a diagnostic, for checking an updated cascade
-// against one built fresh. Where they differ, `why` says where first (like
-// snprintf): the element's path, the property, the value in `c` against
-// the value in `other`, and up to three rules of `other` that match there
-// and set it, as written. Those are read from the sheets `other` was built
+// Whether two cascades of `doc` give every element, and its ::before,
+// ::after and ::placeholder, the same winners: a diagnostic, for checking
+// an updated cascade against one built fresh. Where they differ, `why`
+// says where first (like snprintf): the element's path, the property, the
+// value in `c` against the value in `other`, and up to three rules of
+// `other` that match there and set it, as written. Those are read from the sheets `other` was built
 // from, which must still be alive.
 bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, const os64_html_document_t *doc,
                           char *why, size_t cap);

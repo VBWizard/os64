@@ -259,6 +259,13 @@ void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t pro
     dom->text_style_opaque = opaque;
 }
 
+void os64_dom_set_style_generation(os64_dom_t *dom, os64_dom_style_generation_t generation, void *opaque)
+{
+    if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
+    dom->style_generation = generation;
+    dom->style_generation_opaque = opaque;
+}
+
 // The provider's answer for `element` in the snapshot: 1 when it made
 // one, 0 when it could not make the style current, -1 with an exception
 // pending (the budget, or no room for the snapshot).

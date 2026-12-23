@@ -360,6 +360,16 @@ bool f_boxless(const flow_env_t *env, const os64_html_node_t *n);
 // its size the face's (replaced_size).
 bool f_audio_controls(const flow_env_t *env, const os64_html_node_t *n);
 bool f_shapeless(const flow_env_t *env, const os64_html_node_t *n);
+bool f_text_field(const os64_html_node_t *n);
+// A text field's `field` (flow_style_t.field) worked out from the values it
+// is derived from as `s` now holds them: the native well while its
+// appearance is not none and the author gave it no box of its own, the CSS
+// box otherwise. A style that is no text field's (FLOW_FIELD_NONE) is left
+// so. Whatever changes `appearance` after the field is first set (an
+// animation's value, at styling and at a tick) settles it again here, so it
+// can never lag the appearance drawn. `author_box` is no animation's: Chrome
+// keeps the well under an animated background or border colour.
+void f_field_settle(flow_style_t *s);
 // Whether pass 2 draws anything inside element `n`, styled `s`: nothing
 // inside a boxless element, nor inside a replaced one unless it is laid
 // out through `display: contents` (a button's, whose content then flows
@@ -1037,24 +1047,27 @@ bool f_style_numeric(const flow_env_t *env, flow_unit_t font, flow_unit_t root_f
 uint32_t f_style_colour(garb_color_t color);
 // Compare scalar and pointed-to style values, independent of their arenas.
 bool f_style_equal(const flow_style_t *a, const flow_style_t *b);
-// Whether two styles differ only in what the painter reads and placement
-// does not: colours, backgrounds, borders' colours, shadows, opacity,
-// visibility, outlines, decorations, blending, masks, the cursor, and a
-// transform or a filter changed while present on both sides (one coming or
-// going makes a containing block, which is placement's). No box's place
-// reads any of them, but a transform's value moves a scroller's reach and
-// the page's extent (reach_stacked), which a layout skipped for paint alone
-// would still owe. A field it does not name counts as placement's: the
-// answer errs toward "it moves".
-bool f_style_paint_only(const flow_style_t *a, const flow_style_t *b);
+// Whether two styles of element `n` differ only in what the painter reads
+// and placement does not: colours, backgrounds, borders' colours, shadows,
+// opacity, visibility, outlines, decorations, blending, masks, the cursor,
+// appearance and a field's look, and a transform or a filter changed while
+// present on both sides (one coming or going makes a containing block,
+// which is placement's). Whether the page drew the box (author_box) is
+// placement's at a `<button>`, whose face it decides (f_button_faced), and
+// the painter's at any other element; `n` NULL counts it placement's. No
+// box's place reads any of the rest, but a transform's value moves a
+// scroller's reach and the page's extent (reach_stacked), which a layout
+// skipped for paint alone would still owe. A field it does not name counts
+// as placement's: the answer errs toward "it moves".
+bool f_style_paint_only(const os64_html_node_t *n, const flow_style_t *a, const flow_style_t *b);
 // Whether two styles that are not paint-only (above) differ, past what the
 // painter reads, in their insets (`top`, `right`, `bottom`, `left`) alone.
-bool f_style_insets_only(const flow_style_t *a, const flow_style_t *b);
+bool f_style_insets_only(const os64_html_node_t *n, const flow_style_t *a, const flow_style_t *b);
 // Where f_style_paint_only finds two styles differ, for the record: the
 // offset of the first byte of a field placement reads that differs, -1
 // when every such flat field agrees and a list differs, -2 when a
 // transform or a filter came or went.
-int64_t f_style_placement_byte(const flow_style_t *a, const flow_style_t *b);
+int64_t f_style_placement_byte(const os64_html_node_t *n, const flow_style_t *a, const flow_style_t *b);
 // Every list `s` points into, copied into `arena`, so that `s` no longer
 // points into the build it came from; false when the room or the lists'
 // budget ran out (part of `s` may then point into either).
@@ -1078,6 +1091,9 @@ int64_t f_style_dump(const FStyles *styles, char *out, size_t cap);
 // `cursor`'s keywords in flow_cursor_t's order (CSS UI 4 § 5.1.1): what
 // pass 1 reads a keyword as, and what a dump writes back.
 extern const char *const f_cursor_words[FLOW_CURSOR_ZOOM_OUT + 1];
+// `appearance`'s keywords in flow_appearance_t's order (CSS UI 4 § 7.2),
+// the same two ways.
+extern const char *const f_appearance_words[FLOW_APPEARANCE_MENULIST_BUTTON + 1];
 
 // ── Pass 2: the box tree (boxes.c) ──────────────────────────────────────
 //
@@ -1501,6 +1517,10 @@ struct FFrag {
     const char *text;               // TEXT, MARKER: the bytes the run was laid out from
     uint32_t begin, end;            // TEXT: the byte range in the item's text
     int64_t x, y, w, h;             // TEXT, MARKER: the content area; ATOMIC: the border box
+    // ATOMIC: its border and padding, the left and top sides and the sums
+    // across and down, as its line measured them: what its content box is
+    // inset by (flow_box_t.content).
+    int64_t frame_l, frame_t, frame_w, frame_h;
     int64_t hang;                   // TEXT: the width at its end of pre-wrap spaces that hang
     int64_t baseline;               // absolute
     uint8_t decoration;             // FLOW_DECORATION_* drawn across it

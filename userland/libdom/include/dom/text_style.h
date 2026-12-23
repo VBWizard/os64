@@ -61,4 +61,16 @@ typedef struct {
 typedef bool (*os64_dom_text_style_provider_t)(void *opaque, const os64_html_node_t *element,
                                                os64_dom_text_style_t *out);
 
+/* The style the provider above answers from, as a number that moves when
+ * the host makes style current that changed without a change to the
+ * document (a media query on a resize or a zoom, a sheet that loaded, an
+ * animation's or a transition's tick); a change to the document libdom
+ * sees for itself. A number that moves with nothing changed is only a
+ * question asked again. The focus step reads it to judge the focused
+ * element only when the document or the style moved, so a change waits
+ * for the host's next making the style current, the rendering update a
+ * browser would have judged it at. Must not enter JS, pump events or make
+ * the style current. */
+typedef uint64_t (*os64_dom_style_generation_t)(void *opaque);
+
 #endif

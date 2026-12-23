@@ -9,7 +9,6 @@
  * leaves this table in the change that teaches it. */
 static const char *const kUndrawn[] = {
     "-webkit-app-region",
-    "-webkit-appearance",
     "-webkit-backface-visibility",
     "-webkit-background-size",
     "-webkit-border-horizontal-spacing",
@@ -84,7 +83,6 @@ static const char *const kUndrawn[] = {
     "animation-timeline",
     "animation-trigger",
     "app-region",
-    "appearance",
     "ascent-override",
     "backface-visibility",
     "background-blend-mode",

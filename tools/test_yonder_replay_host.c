@@ -145,6 +145,10 @@
 #include <time.h>
 #include "test_yonder_replay_fs.h"
 
+/* Whether a fetch job streams its body through a pipe (rp_refused): read
+ * above the door below, whose poison holds the field's name too. */
+static bool rp_job_streams(const yonder_fetch_job_t *f) { return f->pipe!=NULL; }
+
 /* THE DOOR HELD BY THE COMPILER: from here on, every host file function
  * this unit could reach is poisoned, so a file this runner touches goes
  * through test_yonder_replay_fs.h, whose faults are answers. That is the
@@ -1040,10 +1044,22 @@ static bool rp_cancel(os64_work_id_t id) {
     }
     return false;
 }
+/* A worker's synchronous request: a worker's fetch job with no pipe, as an
+ * asynchronous one always streams through one. Its thread waits on the
+ * answer, and nothing in a replay ends that wait but the answer, so it is
+ * refused at once, as the page's own synchronous request is: run through
+ * the same fake network, which has no answer for it (REPLAY.md § 3). */
+static bool rp_refused(const RpJob *j) {
+    if(j->kind!=YONDER_JOB_FETCH) return false;
+    const yonder_fetch_job_t *f=j->work.job;
+    return f->worker!=0 && !rp_job_streams(f);
+}
 /* The kinds the replay answers; pictures and fonts it never does, nor a
- * media element's fetch, which its own loader makes outside the pool. */
+ * media element's fetch, which its own loader makes outside the pool, nor
+ * any request a script makes but a worker's synchronous one (rp_refused). */
 static bool rp_answers(const RpJob *j) {
-    return !j->unknown && (j->kind==YONDER_JOB_TRIP || j->kind==YONDER_JOB_SCRIPT || j->kind==YONDER_JOB_SHEET);
+    return !j->unknown && (j->kind==YONDER_JOB_TRIP || j->kind==YONDER_JOB_SCRIPT || j->kind==YONDER_JOB_SHEET ||
+                           rp_refused(j));
 }
 
 /* A script's product as script_job.c makes it: the source as text, muted
@@ -1084,8 +1100,9 @@ static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, cons
     }
     return got;
 }
-/* The address a script's or a sheet's job carries. */
+/* The address a script's, a sheet's or a request's job carries. */
 static const char *rp_job_url(const RpJob *j) {
+    if(j->kind==YONDER_JOB_FETCH) return ((const yonder_fetch_job_t *)j->work.job)->url;
     return j->kind==YONDER_JOB_SCRIPT ? ((const yonder_script_job_t *)j->work.job)->url
                                       : ((const yonder_sheet_job_t *)j->work.job)->url;
 }
@@ -1155,12 +1172,12 @@ static void *rp_fed_script(const yonder_script_job_t *job) {
     os64_free(body);
     return got;
 }
-/* Whether job `j` may be answered now: a navigation's, a fed sheet's and a
- * carried script's at once; a script's or a sheet's when it is the job the
- * kept order's next line names, or has no line left at all (which makes it
- * incomplete). */
+/* Whether job `j` may be answered now: a navigation's, a fed sheet's, a
+ * carried script's and a refused request's at once; a script's or a
+ * sheet's when it is the job the kept order's next line names, or has no
+ * line left at all (which makes it incomplete). */
 static bool rp_turn_of(const RpJob *j) {
-    if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_order==NULL) return true;
+    if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_refused(j) || rp_order==NULL) return true;
     const RpEntry *head=rp_next_line();
     if(head!=NULL && rp_names(head,j)) return true;
     return !rp_line_left(j);
@@ -1183,7 +1200,9 @@ static void rp_answer(void) {
         if(i==rp_njobs) return;
         RpJob *j=&rp_jobs[i];
         void *product=NULL;
-        if(rp_fed(j) && j->kind==YONDER_JOB_SCRIPT) {
+        if(rp_refused(j)) {
+            (void)j->work.run(j->work.job,NULL,NULL,&product);
+        } else if(rp_fed(j) && j->kind==YONDER_JOB_SCRIPT) {
             product=rp_fed_script(j->work.job);
         } else if(rp_fed(j)) {
             (void)yonder_sheet_run(j->work.job,NULL,NULL,&product);
@@ -1220,7 +1239,7 @@ static void rp_left_over(void) {
     for(size_t i=0;i<rp_njobs;i++) {
         RpJob *j=&rp_jobs[i];
         if(!rp_answers(j) || j->kind==YONDER_JOB_TRIP) continue;
-        const char *kind=j->kind==YONDER_JOB_SCRIPT ? "script" : "sheet";
+        const char *kind=j->kind==YONDER_JOB_SCRIPT ? "script" : j->kind==YONDER_JOB_SHEET ? "sheet" : "request";
         j->unknown=true;
         if(!rp_turn_of(j)) rp_incomplete_add(kind,rp_job_url(j));
         else if(!rp_navigated) {
@@ -1274,7 +1293,7 @@ typedef struct {
     bool keep;                      /* keep_pages, as a person browsing has it */
     uint64_t budget_ms;
 } RpLoad;
-typedef enum { RP_QUIET, RP_SPENT, RP_BUSY, RP_NAVIGATED } RpEnd;
+typedef enum { RP_QUIET, RP_SPENT, RP_BUSY, RP_NAVIGATED, RP_WORKER } RpEnd;
 typedef struct { RpEnd end; bool arrived, module_asked; unsigned harness_failures; size_t live_after; } RpRan;
 
 /* The inputs the harness would give a page that names none: its agent,
@@ -1313,27 +1332,47 @@ static void rp_apply_inputs(const RpLoad *load) {
  * is answered in a later turn. The CSS motion and the resize step the
  * replay never runs (REPLAY.md § 3) are not asked, so a page with a CSS
  * animation and nothing else to do is still quiet; one whose scripts ask
- * for every next frame runs until the budget is spent. */
-static bool rp_quiet(void) {
+ * for every next frame runs until the budget is spent. `rest`: whether the
+ * page's workers are at rest with nothing owed (YONDER_WORKERS_AT_REST). */
+static bool rp_quiet(bool rest) {
     if(g.stream.active || g.coming.active || rp_answerable()) return false;
-    /* A page's dedicated workers run on threads of their own, against the
-     * replay's clock, which the loop moves only once every one is at rest
-     * (and a worker's reads never: s_worker_reads_move is off here). */
-    if(!yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))) return false;
+    if(!rest) return false;
     return !yonder_scripts_alive(g.page.scripts) ||
            (yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER);
 }
+/* The page's dedicated workers, waited for until none runs: each is at
+ * rest or waits on the window (yonder_workers_state). They run on threads
+ * of their own, against the replay's clocks, whose reads on a worker's
+ * thread never move the window's (s_worker_reads_move is off here; a
+ * worker's microseconds are its own, s_link_thread_us). A turn taken while
+ * one runs finds whatever its thread happened to send by then, and every
+ * turn reads the window's clock, so how fast the host ran the worker would
+ * be in the record. The wait is the host's time and no part of the page's:
+ * it takes no turn and reads no clock. False when RP_WORKER_NAPS of the
+ * host's milliseconds pass first, which the replay says by name: a worker
+ * that never comes to rest has no place in a record two runs compare. */
+#define RP_WORKER_NAPS 30000
+static bool rp_workers_settle(void) {
+    for(unsigned naps=0;;naps++) {
+        if(yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))!=YONDER_WORKERS_RUNNING)
+            return true;
+        if(naps>=RP_WORKER_NAPS) return false;
+        link_nap();
+    }
+}
 /* The loop turned as main turns it when nobody touches the page (no input
- * is dispatched: REPLAY.md § 5), the clock moved a tick at a time when
- * a turn finds nothing to do, until the page is quiet, the budget is
- * spent, it asks for the next turn for ever, or it starts a navigation of
- * its own. A navigation to a file takes no job (open_local reads it at
- * once), so it shows as a load the replay did not start: the record
- * sequence (`next`, where it stood after the page's own load) moved. */
-#define RP_WORKER_NAPS 2000
+ * is dispatched: REPLAY.md § 5), each turn once the page's workers have
+ * settled (rp_workers_settle), and the clock moved a tick at a time when
+ * a turn finds nothing to do and wakes no worker, until the page is quiet,
+ * the budget is spent, it asks for the next turn for ever, a worker never
+ * comes to rest, or it starts a navigation of its own. A navigation to a
+ * file takes no job (open_local reads it at once), so it shows as a load
+ * the replay did not start: the record sequence (`next`, where it stood
+ * after the page's own load) moved. */
 static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
-    uint64_t waited=0, framed=0; unsigned busy=0, naps=0; bool any_frame=false;
+    uint64_t waited=0, framed=0; unsigned busy=0; bool any_frame=false;
     for(;;) {
+        if(!rp_workers_settle()) return RP_WORKER;
         rp_answer();
         /* The display's frame, answered at the window's time in a turn
          * that finds frame work due, and closed when the turn is done
@@ -1368,20 +1407,18 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         }
         if(rp_navigated)
             return RP_NAVIGATED;
-        if(more) {
+        /* A turn with more to do, or one after which a worker runs (a
+         * message the turn gave it, a port's record its take handed on, a
+         * timer of its own already due), is followed by another before the
+         * clock moves, once the workers have settled again. */
+        yonder_workers_state_t workers=yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
+        if(more || workers==YONDER_WORKERS_RUNNING) {
             if(++busy>=RP_BUSY_MAX) return RP_BUSY;
             continue;
         }
-        busy=0;
-        if(rp_quiet()) return RP_QUIET;
+        if(rp_quiet(workers==YONDER_WORKERS_AT_REST)) return RP_QUIET;
         if(waited>=budget_ms) return RP_SPENT;
-        /* A worker still running has the CPU before the clock moves, for
-         * as long as RP_WORKER_NAPS of the host's milliseconds: one that
-         * runs on past them is a worker whose own budget is the clock's. */
-        if(naps<RP_WORKER_NAPS && !yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))) {
-            naps++; link_nap(); continue;
-        }
-        naps=0;
+        busy=0;
         now_ms+=RP_TICK_MS; clock_us+=RP_TICK_MS*1000; waited+=RP_TICK_MS;
     }
 }
@@ -1450,6 +1487,8 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
      * never read as the page's. A page that went elsewhere has said so. */
     if(ran.end==RP_BUSY)
         rp_unfinished_add("it asked for the next turn for ever");
+    else if(ran.end==RP_WORKER)
+        rp_unfinished_add("a worker never came to rest");
     else if(ran.end!=RP_NAVIGATED && !ran.arrived) {
         char why[96];
         snprintf(why,sizeof(why),"%s when the replay's %lu s were spent",
@@ -3871,6 +3910,10 @@ static int rp_self_test(const char *work) {
         {"http://fixture.test/wi.js","var r=[];importScripts('wl.js');r.push(self.lib);"
          "try{importScripts('http://other.fixture.test/wt.js')}catch(e){r.push(e.name)}postMessage(r.join(' '))",NULL,NULL},
         {"http://fixture.test/wl.js","self.lib='from lib'",NULL,NULL},
+        /* A worker's synchronous request, which the replay refuses at once:
+         * it answers the page with the error's name. */
+        {"http://fixture.test/ws.js","var x=new XMLHttpRequest();x.open('GET','nothing.txt',false);"
+         "try{x.send();postMessage('sent '+x.status)}catch(e){postMessage(e.name)}",NULL,NULL},
         {"http://other.fixture.test/wt.js","throw new Error('boom')",NULL,NULL},
         {NULL,NULL,NULL,NULL}};
     static char deep[16384];
@@ -3904,6 +3947,27 @@ static int rp_self_test(const char *work) {
          "document.getElementById('out').textContent=e.data}</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/worker-1252",false,WAY_BODY_HTML),
          "workerUndecoded FAILED","workers: 1 started",0,false,false,false},
+        /* Two workers sending three messages each from one tick, each
+         * working between its sends: the page takes them in the order the
+         * workers were made, each worker's in its own order, whichever
+         * thread the host ran first. A turn taken while they run would
+         * take a message before its worker's next was sent. */
+        {"two workers' messages from one tick, in a fixed order","http://fixture.test/workers-two",
+         "<!doctype html><p id=out></p><script>var s='',n=0;"
+         "function heard(e){s+=e.data;if(++n==6){document.getElementById('out').textContent=s;if(s!='AAABBB')orderLost(s)}}"
+         "var a=new Worker('data:text/javascript,for(var i=0;i<3;i++){for(var k=0;k<1e6;k++);postMessage(%22A%22)}');a.onmessage=heard;"
+         "var b=new Worker('data:text/javascript,for(var i=0;i<3;i++){for(var k=0;k<1e6;k++);postMessage(%22B%22)}');b.onmessage=heard</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/workers-two",false,WAY_BODY_HTML),
+         "orderLost FAILED","workers: 2 started",0,false,false,false},
+        /* A worker's synchronous request is refused at once, as the page's
+         * own is: never waited out to the worker's budget. */
+        {"a worker's synchronous request, refused at once","http://fixture.test/worker-sync",
+         "<!doctype html><p id=out></p><script>var w=new Worker('ws.js');"
+         "w.onmessage=function(e){if(e.data!='NetworkError')syncUnrefused();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-sync",false,WAY_BODY_HTML),
+         "syncUnrefused","\nverdict: 1 FAILED\nworkers: 1 started\nFAILED request: GET http://fixture.test/nothing.txt (worker)",
+         0,false,false,false},
         {"a text body","http://fixture.test/notes.txt","\xEF\xBB\xBFplain <b>text</b> caf\xC3\xA9\n",
          rp_head(200,"OK","text/plain","","http://fixture.test/notes.txt",false,WAY_BODY_TEXT),NULL,"body:",0,false,false,false},
         {"a file's page, its script, and a timer that fires after it is shown","file:///pages/f.html",

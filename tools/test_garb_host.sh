@@ -70,5 +70,6 @@ python3 tools/test_garb_suite.py "$work/garb_driver"
 "$work/garb_driver" --faces-cap
 "$work/garb_driver" --modern
 "$work/garb_driver" --defined
+"$work/garb_driver" --placeholder
 "$work/garb_driver" --writers
 "$work/garb_driver" --val-write

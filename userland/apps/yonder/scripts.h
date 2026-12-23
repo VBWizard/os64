@@ -214,7 +214,10 @@ typedef struct {
     os64_dom_view_provider_t view;
     os64_dom_computed_provider_t computed;
     // innerText's facts (given `opaque`); zeroed, innerText is textContent.
+    // The generation of the style they come from (given `opaque`), which
+    // keys the focus step; zeroed, the step judges every time it runs.
     os64_dom_text_style_provider_t text_style;
+    os64_dom_style_generation_t style_generation;
     os64_dom_image_provider_t images;
     os64_dom_draw_image_fn draw_image_observer;
     // The media elements' host (dom/media.h), with its own opaque; zeroed,
@@ -337,6 +340,14 @@ typedef struct {
     // it with no events (os64_dom_focus_adopt): a binding made after the
     // person focused a field knows where the focus is. NULL asks nothing.
     const os64_html_node_t *(*keyboard_at)(void *opaque);
+    // The window's word on whether this page's document has the system's
+    // focus, asked with `opaque` as keyboard_at is, when the document's
+    // binding is made and before keyboard_at: a binding born while the
+    // window is without the focus is
+    // told so before it takes the keyboard's element
+    // (os64_dom_window_focus), so it lights no :focus and sends no focus
+    // events until the word comes. NULL: born holding it.
+    bool (*window_word)(void *opaque);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),
@@ -743,6 +754,23 @@ bool yonder_frame_focus_fire(yonder_frame_t *frame, const os64_html_node_t *node
 // The page's focused element (os64_dom_focused), or NULL; false when the
 // page has no live runtime, which keeps no focus to follow.
 bool yonder_scripts_focused(const yonder_scripts_t *scripts, const os64_html_node_t **focused);
+// The window's word on whether the page's document has the focus
+// (os64_dom_window_focus): true when the change ran a task, its focused
+// element's focus and focusin or blur and focusout, which is then counted
+// and judged. yonder_frame_window_focus is the same in a frame's document.
+bool yonder_scripts_window_focus(yonder_scripts_t *scripts, bool has, os64_js_outcome_t *outcome);
+bool yonder_frame_window_focus(yonder_frame_t *frame, bool has, os64_js_outcome_t *outcome);
+// The window's word as the page's binding holds it
+// (os64_dom_window_has_focus); false with no live runtime.
+bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
+// The focus's part of the rendering update (os64_dom_focus_step): true
+// when it let the focused element go in a task, counted and judged as a
+// task is. yonder_frame_focus_step is the same in a frame's document.
+bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
+// A key the window took for the page (os64_dom_key_seen): this document's
+// press flag cleared. Each document keeps its own; the window tells each.
+void yonder_scripts_key_seen(yonder_scripts_t *scripts);
 // Whether `type` could be heard. Before the page has a runtime, whether an
 // on<type> attribute in the document names it, looked at once per tree
 // version.

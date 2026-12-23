@@ -967,7 +967,7 @@ static bool normalize_current(PReserve *reserve, const os64_html_node_t *node,
 {
     os64_page_state_t *state = reserve->state;
     PNodeState *edit = p_state_find(state, node);
-    uint64_t version = os64_html_version(state->doc);
+    uint64_t version = p_version(state->doc);
     if (edit == NULL || edit->text == NULL || edit->text_version == version)
         return true;
     PArena temporary = {.budget = state};
@@ -1032,7 +1032,7 @@ int64_t os64_page_node_value(os64_page_state_t *state, const os64_html_node_t *n
         return -OS64_PAGE_REASON_WRONG_KIND;
     PNodeState *edit = p_state_find(state, node);
     bool attribute = p_value_is_attribute(element, input);
-    uint64_t version = os64_html_version(state->doc);
+    uint64_t version = p_version(state->doc);
     PReserve reserve = {.state = state};
     if (!normalize_current(&reserve, node, element, input)) {
         p_reserve_abort(&reserve);
@@ -1234,7 +1234,7 @@ int64_t p_state_set_value(os64_page_state_t *state, const os64_html_node_t *node
             edit->text_user = user;
             edit->bad_input = bad;
             edit->text_clean = false;
-            edit->text_version = os64_html_version(state->doc);
+            edit->text_version = p_version(state->doc);
             if (origin_changed)
                 p_state_changed(state);
             p_reserve_abort(&reserve);
@@ -1291,7 +1291,7 @@ int64_t p_state_set_value(os64_page_state_t *state, const os64_html_node_t *node
     edit->bad_input = bad;
     char *previous = attribute ? edit->cache : edit->text;
     if (!attribute && edit->text == NULL && edit->cache != NULL &&
-        edit->cache_version == os64_html_version(state->doc) &&
+        edit->cache_version == p_version(state->doc) &&
         same_bytes(edit->cache, edit->cache_len, text, value_len)) {
         p_state_dealloc(state, text);
         text = edit->cache;
@@ -1309,11 +1309,11 @@ int64_t p_state_set_value(os64_page_state_t *state, const os64_html_node_t *node
     if (attribute) {
         edit->cache = text;
         edit->cache_len = value_len;
-        edit->cache_version = os64_html_version(state->doc);
+        edit->cache_version = p_version(state->doc);
     } else {
         edit->text = text;
         edit->text_len = value_len;
-        edit->text_version = os64_html_version(state->doc);
+        edit->text_version = p_version(state->doc);
     }
     p_state_publish(state);
     p_state_dealloc(state, previous);
@@ -1499,7 +1499,7 @@ void p_state_reset(os64_page_t *page, int32_t form)
             edit->cache = keep;
             edit->text_len = 0;
             edit->cache_len = keep != NULL ? initial->value_len : 0;
-            edit->cache_version = keep != NULL ? os64_html_version(state->doc) : 0;
+            edit->cache_version = keep != NULL ? p_version(state->doc) : 0;
             edit->cache_state_version = 0;
             edit->on = initial->checked ? 1 : 0;
             edit->on_dirty = false;
@@ -1954,7 +1954,7 @@ static int64_t node_set_attr(os64_page_state_t *state, const os64_html_node_t *n
     }
     p_reserve_commit(&reserve);
     bool changed = false;
-    uint64_t version = os64_html_version(state->doc);
+    uint64_t version = p_version(state->doc);
     for (PAttrStage *stage = stages; stage != NULL; stage = stage->next) {
         PNodeState *old = stage->original;
         PNodeState *fresh = &stage->value;
@@ -2369,10 +2369,10 @@ static int64_t text_edit(os64_page_state_t *state, os64_html_node_t *node, const
         }
     }
     tree_plan_textarea(&reserve, node->parent);
-    uint64_t version = os64_html_version(state->doc);
+    uint64_t version = p_version(state->doc);
     int64_t status = e->whole ? os64_html_set_text(state->doc, node, e->bytes, e->len)
                               : os64_html_replace_data(state->doc, node, e->offset, e->count, e->bytes, e->len);
-    if (status == OS64_HTML_OK && version != os64_html_version(state->doc)) {
+    if (status == OS64_HTML_OK && version != p_version(state->doc)) {
         p_reserve_commit(&reserve);
         tree_plan_publish(state, stages);
     } else {
@@ -2438,7 +2438,7 @@ static void migration_apply(PMigration *m)
                 state_value_shared(r->cache);
                 state_value_shared(r->custom);
                 r->cache_version = 0;
-                r->text_version = os64_html_version(owner->doc);
+                r->text_version = p_version(owner->doc);
             }
             r->next = owner->records;
             owner->records = r;
@@ -2517,7 +2517,7 @@ static int64_t tree_change(os64_page_state_t *state, PTreeVerb verb,
     }
     const os64_html_node_t *old_first = verb == P_TREE_CHILDREN ? parent->first_child : NULL;
     if (!migration_prepare(&migration, &reserve, source)) goto no_memory;
-    uint64_t version = os64_html_version(state->doc);
+    uint64_t version = p_version(state->doc);
     int64_t status;
     if (verb == P_TREE_ADOPT)
         status = os64_html_adopt(state->doc, (os64_html_node_t *)parent, (os64_html_node_t *)node);
@@ -2546,7 +2546,7 @@ static int64_t tree_change(os64_page_state_t *state, PTreeVerb verb,
             (void)os64_html_remove(state->doc, (os64_html_node_t *)at);
             at = next;
         }
-    if (version == os64_html_version(state->doc) && source == state) {
+    if (version == p_version(state->doc) && source == state) {
         attr_stages_free(state, stages);
         p_reserve_abort(&reserve);
     } else {
@@ -2672,7 +2672,7 @@ os64_html_node_t *os64_page_node_import(os64_page_state_t *state, const os64_pag
                 fresh->text = normalized != NULL ? state_copy(state, normalized, normalized_len) : NULL;
                 if (fresh->text == NULL) goto no_memory;
                 fresh->text_len = normalized_len;
-                fresh->text_version = os64_html_version(state->doc);
+                fresh->text_version = p_version(state->doc);
                 fresh->text_user = dirty && old->text_user;
                 fresh->text_clean = textarea && !dirty;
                 if (fresh->text_clean) {

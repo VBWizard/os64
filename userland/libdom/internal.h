@@ -1062,6 +1062,10 @@ struct os64_dom {
     /* innerText's provider (os64_dom_set_text_style), and its opaque. */
     os64_dom_text_style_provider_t text_style;
     void *text_style_opaque;
+    /* The generation of the style it answers from
+     * (os64_dom_set_style_generation), and its opaque. */
+    os64_dom_style_generation_t style_generation;
+    void *style_generation_opaque;
     struct os64_dom_computed *snapshot;
     JSClassID computed_class, media_class;
     DValue *media_prototype, *media_event_prototype;
@@ -1326,6 +1330,40 @@ struct os64_dom {
     /* The window document's focused element (focus.c), held in the
      * document, or NULL. */
     const os64_html_node_t *focused;
+    /* The focus's facts its state bits are written from (focus.c § THE
+     * STATE BITS): whether the window lacks the system's focus (the host's
+     * word, os64_dom_window_focus; zero, the default, has it), whether the
+     * focused element shows its focus (FOCUS_VISIBLE's rule), whether a
+     * person's press made this document's last focus with no key since
+     * (each document its own, as in Chrome: m8's frame field focused by
+     * script after a press on the parent's button shows its ring), and
+     * whether a change took the focused element, or the
+     * FOCUS_WITHIN chain's foot, out of the tree, owing the fixup. */
+    bool focus_window_away, focus_visible, focus_pointer, focus_removed;
+    /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
+     * (the recorded chain's foot, below, held there, or NULL); the focused
+     * element let go while the fixup was owed, whose blur that fixup sends
+     * (held, or NULL); and the focused element the owed fixup's removal
+     * took (held, or NULL), which the fixup lets go only while it is still
+     * the focus, so a focus made in between is never taken for it. */
+    const os64_html_node_t *focus_within, *focus_gone, *focus_taken;
+    /* Every node FOCUS_WITHIN was written on, foot first (each held), so a
+     * move or a loss clears the chain it set even where the flat tree has
+     * since changed under it (a slot removed, an ancestor given a shadow
+     * root, fallback content replaced) or a removal took part of it out:
+     * climbing the tree as it is now would miss those (focus.c
+     * within_move). `focus_spare` is the second buffer a move builds the
+     * new chain in. */
+    const os64_html_node_t **focus_chain, **focus_spare;
+    size_t focus_chain_n, focus_chain_cap;
+    /* The document version beyond its focus bits
+     * (os64_html_version_beyond_focus) and the host's style generation the
+     * focus step last judged the focused element and recorded its chain
+     * at; `focus_step_judged` false until a step has, or after a step that
+     * had no generation to key on. */
+    uint64_t focus_step_version, focus_step_style;
+    bool focus_step_judged;
+    DMutationConsumer focus_mutations;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */
     struct DWalks *walks;
@@ -2167,6 +2205,10 @@ const os64_html_node_t *d_form_owner(const os64_html_node_t *node);
  * form's submit, requestSubmit with no submitter, and reset. */
 enum { A_CLICK, A_FOCUS, A_BLUR, A_SUBMIT, A_REQUEST_SUBMIT, A_RESET };
 JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int action);
+/* focus(options) as a script calls it, its FocusOptions read (window.c),
+ * whichever prototype the method is installed on. */
+JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
+                        JSValueConst *argv);
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta);
 int d_collection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
@@ -2539,12 +2581,26 @@ void d_fullscreen_free(os64_dom_t *dom);
  * NULL, letting go of one that left the window's tree. d_focus_element
  * and d_blur_element: a script's focus() and blur(), the steps run in the
  * call; -1 with an exception pending when the binding refused its own
- * storage. d_focus_drain lets the element go with the binding. */
+ * storage. focus()'s `visible` is a D_FOCUS_* (below). d_focus_drain lets
+ * the element go with the binding. d_focus_changed is the binding's
+ * removal consumer (FOCUS.md § 5), which only notes; d_focus_fixup is what
+ * it owes, run at the outermost reactions pop for every member of the
+ * cluster (custom.c d_reactions_pop) and at the focus step: a focused
+ * element a change took out is let go, the bits cleared and its blur
+ * sent, inside the task the caller has open. */
+enum {
+    D_FOCUS_SCRIPT = -1, /* FOCUS_VISIBLE by the script rule: unless a press made the last focus */
+    D_FOCUS_HIDDEN = 0,  /* focusVisible: false */
+    D_FOCUS_SHOWN = 1,   /* focusVisible: true */
+    D_FOCUS_LABEL = 2    /* a label's activation: shown on a control that takes typing, else the script rule */
+};
 bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person);
 const os64_html_node_t *d_focus_now(os64_dom_t *dom);
-int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int visible);
 int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 void d_focus_drain(os64_dom_t *dom);
+void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change);
+void d_focus_fixup(os64_dom_t *dom, JSContext *ctx);
 /* A form control that is disabled (HTML § 4.10.18.5): its own attribute,
  * or a disabled fieldset's outside that fieldset's first legend (window.c). */
 bool d_control_disabled(const os64_html_node_t *node);

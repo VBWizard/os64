@@ -1288,7 +1288,7 @@ os64_page_t *os64_page_build(const os64_html_document_t *doc, const char *docume
     }
     page->references = 1;
     page->doc = doc;
-    page->version = os64_html_version(doc);
+    page->version = p_version(doc);
     if (doc != NULL) {
         page->pin = os64_html_pin(doc);
         if (page->pin == 0) {
@@ -1357,7 +1357,7 @@ os64_page_t *os64_page_rebuild(const os64_page_t *old)
 
 bool p_stale(const os64_page_t *page)
 {
-    return page != NULL && page->version != os64_html_version(page->doc);
+    return page != NULL && page->version != p_version(page->doc);
 }
 
 os64_page_state_t *os64_page_shared_state(const os64_page_t *page)
@@ -1614,7 +1614,7 @@ void p_publish(os64_page_t *page, int32_t control)
         c->value = edit->text;
         c->value_len = edit->text_len;
     } else if (edit != NULL && edit->cache != NULL &&
-               edit->cache_version == os64_html_version(os64_html_node_owner(c->node))) {
+               edit->cache_version == p_version(os64_html_node_owner(c->node))) {
         c->value = edit->cache;
         c->value_len = edit->cache_len;
     }

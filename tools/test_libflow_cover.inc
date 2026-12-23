@@ -40,7 +40,7 @@ static void cover_walk(const flow_tree_t *t, os64_gui_rect_t view, const flow_bo
 {
     log->n = 0;
     log->overflow = false;
-    flow_visitor_t v = {clog_visit, clog_open, clog_close, log, clog_outline, NULL};
+    flow_visitor_t v = {clog_visit, clog_open, clog_close, log, clog_outline, NULL, NULL};
     if (from == NULL)
         flow_visit_groups(t, view, (flow_point_t){0, 0}, &v);
     else

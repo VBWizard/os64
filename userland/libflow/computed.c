@@ -1329,6 +1329,7 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
         else
             puts_(&o, "none");
         break;
+    case GARB_APPEARANCE: puts_(&o, f_appearance_words[s->appearance]); break;
     case GARB_COLOR: colour(&o, s->color); break;
     case GARB_BACKGROUND_COLOR:
         if (s->has_background)

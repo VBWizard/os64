@@ -1176,6 +1176,13 @@ void os64_dom_set_computed(os64_dom_t *dom, os64_dom_computed_provider_t provide
  * checkVisibility false. Install outside callbacks. */
 void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t provider, void *opaque);
 
+/* The generation of the style those facts come from (dom/text_style.h),
+ * which keys the focus step: with one, a step finding neither the
+ * document nor the style moved asks the host nothing; with none, a step
+ * judges the focused element every time it runs. NULL removes it. Install
+ * outside callbacks. */
+void os64_dom_set_style_generation(os64_dom_t *dom, os64_dom_style_generation_t generation, void *opaque);
+
 /* HISTORY (HTML § The History interface; MODERN_WEB.md § Slice 1b): the
  * session's entries are the host's, and a script reaches them through
  * these. The state a script leaves with an entry is JSON text: what JSON
@@ -1411,8 +1418,52 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
  * after the person focused a field answers activeElement with it. It asks
  * no `commit`: the value a field's `change` is judged against is the one
  * the host kept when its focus reached the field. True when it took it;
- * false leaves the binding's focus as it was. */
+ * false leaves the binding's focus as it was. A binding's first word on
+ * the focus clears the bits os64_dom_focus_bare wrote, whatever it
+ * answers. */
 bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
+/* A key the window took for the page (a keydown, a modifier alone, typing
+ * into a widget; not one typed into the window's own controls): the
+ * binding's document's last focus is no longer a press's, so its focused
+ * element shows its ring from this key and a script's focus() there shows
+ * one (`:focus-visible`, FOCUS.md § 6). Each document keeps its own. */
+void os64_dom_key_seen(os64_dom_t *dom);
+/* The window's word on whether the binding's document has the system's
+ * focus (the window holds it and the keyboard is in this document), true
+ * until the host says otherwise; a host tells a binding born without it
+ * before anything is focused there, which runs no task. Without it the
+ * focused element keeps `:focus-within` and loses `:focus` and
+ * `:focus-visible`, and the focus events wait: a change sends the focused
+ * element's `focus` and `focusin` (a gain) or `blur` and `focusout` (a
+ * loss) as one task, `*ran` saying whether one ran. hasFocus() does not
+ * read it: it is the host's `focus` answer, which the host keeps to the
+ * same word. */
+os64_js_status_t os64_dom_window_focus(os64_dom_t *dom, bool has, bool *ran, os64_js_outcome_t *outcome);
+/* The window's word as the binding holds it (os64_dom_window_focus's
+ * last, true before any), so a host can tell a word that would change
+ * nothing without beginning a task for it. False for no binding. */
+bool os64_dom_window_has_focus(const os64_dom_t *dom);
+/* A document with no binding, whose focus is the window's alone: its
+ * focus state bits written for `node` (NULL: no element) as a person's
+ * focus of it writes them, `:focus` and `:focus-visible` only while
+ * `window` (the window's word, as os64_dom_window_focus takes it), and
+ * `:focus-visible` when `pointer` is false or the element takes typing.
+ * `pointer` is the host's press flag as a binding keeps its own: true when
+ * the last focus was made by a press that focused an element and no key
+ * the page has came since, so a key lights the ring on a pressed button.
+ * Every other focus bit in the document's tree is cleared; one that stands
+ * already is not written again. A binding
+ * made for the document later starts from none of them
+ * (os64_dom_focus_adopt). */
+void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t *node, bool pointer, bool window);
+/* The focus's part of the rendering update, after the frame callbacks: a
+ * focused element that is no longer focusable (made disabled, hidden or
+ * inert) is let go with its `blur` and `focusout`, and a removal no
+ * script's verb answered is answered, as one task (`*ran`); one that stays
+ * has :focus-within recorded again along the flat tree as it stands. It
+ * judges again only when the document moved beyond its focus bits or the
+ * style generation moved (os64_dom_set_style_generation). */
+os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that

@@ -81,6 +81,11 @@ the target. relatedTarget is written `(rel x)`.
 | A person's press inside a `tabindex` element, on a child that is not focusable | focus the nearest focusable ancestor | as c02, at the ancestor | focused = the ancestor | p04 |
 | A person's press on empty page | unfocus | `change` if owed, `blur` (rel null), `focusout` (rel null) | focused = NONE | p03, p04, p08 |
 | A person's Tab from an edited field | unfocus, focus the next | `keydown` Tab at the field, `change`, `blur` (rel next), `focusout`, `focus` next (rel field), `focusin`, `keyup` Tab at next | focused = next | p03 |
+| `new.focus()` while the GUI window is without the person's focus | focus, events held | none | focused = new; `:focus-within` alone; `hasFocus()` false | j01, j03 |
+| The window gains the person's focus, an element focused | none | `focus` it (rel null), `focusin` it (rel null), as one task | unchanged; `:focus` and `:focus-visible` too | j02, j04 |
+| The window loses it, an element focused | none | `blur` it (rel null), `focusout` it (rel null), as one task | unchanged (activeElement stands); `:focus-within` alone | j04 mirrored: the windowed capture is owed, and `test_dom_focus.inc` marks the rows built from the mirror |
+| The window gains or loses it with nothing focused | none | none | unchanged; no state change | — |
+| A focused frame removed by its parent | none: the frame's document goes, with its bits | none, in either document | the parent's: body at once | k09 |
 
 **The event shapes** (c16, d02): every one is a `FocusEvent`, trusted,
 `composed` true, `cancelable` false, `view` the window, `detail` 0.
@@ -256,7 +261,14 @@ the element the window follows as focused with no events
 (`os64_dom_focus_adopt`, asked of yonder through the scripts host's
 `keyboard_at`), so the reconcile that follows does not read "nothing
 focused" and take the field's keyboard. A runtime or a frame's host made
-by a focus move itself takes the move as its first word instead.
+by a focus move itself takes the move as its first word instead, and
+adopts nothing (`os64_dom_focus_adopt` with no element), which still
+clears what yonder wrote bare. Before either, the binding is told the
+window's word (`window_word`, `os64_dom_window_focus`): one born while
+the GUI window is without the focus, or while the address field holds
+the keyboard, focuses its first element as `:focus-within` alone and
+sends nothing until the word comes (j01, j03). The word is
+`focus_window_word`, which `hasFocus()` answers from too.
 
 **A control's uncommitted edit** (HTML's focus update steps: a text field
 the person changed since it took focus fires `change` before `blur`) is the
@@ -327,9 +339,17 @@ the tree mid-change, so the flag is acted on when the verb ends: the DOM's
 mutating members are [CEReactions] in the standard's IDL (`ce_reactions.inc`
 wraps `removeChild`, `remove`, `innerHTML`, `textContent`,
 `removeAttribute` and the rest), and the outermost `d_reactions_pop` runs
-the check after the queue it pushed. The check: the focused element is still
-connected and still of a focusable kind, else `d_focus_run(NULL, FIXUP)` at
-that document. A removal no script verb made (the parser, the host) is
+the check BEFORE the reactions the call queued, and again after them for
+what they removed (Chrome's m13: a wrapper's `disconnectedCallback` hears
+its focused input already blurred, and a focus it makes is its own). The
+check: the focused element is still connected and still of a focusable
+kind, else `d_focus_run(NULL, FIXUP)` at that document. The consumer holds
+the focused element a removal took, and a moved one back in the tree is
+let go only while it is still the focus, so a focus made between the
+removal and the check (a host's move, which waits for the focus step) is
+never taken for it. Chrome sends the removal's blur while the element is
+still in the tree, so a listener above it hears it; ours is sent after,
+at the element alone (DEBTS). A removal no script verb made (the parser, the host) is
 checked at the next focus step. The wrapper exists while custom elements
 do, a Modern Web row (`modern.c`); with the Modern Web off the check runs at
 the focus step alone (§ 12 Q2).
@@ -338,7 +358,17 @@ the focus step alone (§ 12 Q2).
 e02, e03). The focus step (`os64_dom_focus_step`), which yonder calls in
 its rendering step after the animation frame callbacks, runs the full
 focusable test (§ 2) on each focused element of the chain and unfocuses one
-that fails, as one task. e04 follows: a control disabled and enabled again within a
+that fails, as one task, and records FOCUS_WITHIN again for one that stays
+(§ 6). It judges again only when the document has moved beyond its focus
+bits or the host's style generation moved (`os64_dom_set_style_generation`,
+`dom/text_style.h`): style changes with the document still, and Chrome
+blurs a field a media query hides on a resize at the next rendering update
+(m14; a rule the CSSOM inserts, `sheet.disabled` and a rule hiding it do
+the same). yonder's generation is its Page's count of trees given, which a
+layout and a kept restyle each move, and a sentinel while the page on
+screen owes a layout for its view, sheets, pictures or fonts, so the step
+asks and the asking lays out in the same update (`script_style_generation`;
+`loop_view_focus_style` in the scripts host). e04 follows: a control disabled and enabled again within a
 task is never unfocused, because nobody looked in between. `type=hidden`
 and a lost `href` wait for the update although they change the kind, which
 is Chrome's answer (d07, d09, e02, e03) and the reason the verb-time check
@@ -346,63 +376,167 @@ looks at `tabindex` only.
 
 ## 6. :focus, :focus-within, :focus-visible
 
-Three libhtml state bits beside FULLSCREEN, set by libdom through
-`os64_html_set_state` as the steps change focus:
+Three libhtml state bits beside FULLSCREEN, written by libdom through
+`os64_html_set_state` (`focus.c`'s `own_bits`) as the focus moves, before
+the events (activeElement and the bits agree inside every handler):
 
-- FOCUS on the focused element of a document on the focus chain. Not on an
-  iframe whose document holds focus (k01, k06: the iframe matches neither
-  `:focus` nor `:focus-within`).
 - FOCUS_WITHIN on the focused element and each of its ancestors in the
-  flat tree, a shadow host included (d03).
-- FOCUS_VISIBLE on the focused element when the focus is shown: a Tab
-  always; a press only for a control that takes typing (a text field, a
-  textarea, an editing host); a script's `focus()` when the person's last
-  input was a key or there was none (c20, a fresh page: true on a `div`
-  with `tabindex`), or the target takes typing, else when the element
-  losing focus had FOCUS_VISIBLE. That is the standard's suggested
-  heuristic, and the one other browsers use.
+  flat tree, a shadow host and a slot included (b14, b16). It follows the
+  binding's focused element alone: with the GUI window unfocused it stays
+  (j01). An iframe holds it when the iframe itself is focused (b20), and
+  nothing while its document holds the focus (k01, k06, b17): no bit
+  crosses a document's edge.
+- FOCUS on the focused element and on each shadow host whose tree holds it
+  (b14, b15), only while the window has the system's focus
+  (`os64_dom_window_focus`; j01, j02).
+- FOCUS_VISIBLE on the focused element when the focus is shown, with the
+  same window condition. A person's move by key shows it; one by a press
+  shows it on what takes typing (a text field, a textarea, an editing
+  host). A script's `focus()` follows its `focusVisible` option, else shows
+  it unless the last focus in that document was a person's press and no
+  key has come since (b09 to b13, b25). The flag is `focus_pointer`, each
+  binding's own: a press through that binding's steps that focuses an
+  element sets it; a press that focuses nothing (only lets the focus go)
+  or lands on the element already focused leaves it as it was, since the
+  flag says how the last focus was MADE (m10: a press on a button, then
+  on the empty page, then a script's `focus()`, shows no ring; a Tab
+  before the same press, it does). A KEY move there and every key the
+  page has clear it (`os64_dom_key_seen`, told to every binding of the
+  tree, a modifier alone included), and that key shows the ring on the
+  element focused: a pressed button matches `:focus-visible` from the
+  first key (m10). A key typed into the window's own controls (the
+  address field) is not the page's input and changes neither. A document
+  with no binding keeps the same flag in the window (`s_focus_pressed`,
+  set by a press that moves the focus into a page's widget). A press in
+  one document does not decide another's: a press on the parent's
+  button, then the frame's own `focus()` of its field, shows the ring,
+  and so do a press in the frame (on its field or its button) then the
+  parent's script focusing the parent's field, and a press on a parent's button then the parent's
+  script focusing the frame's field (m8, its `xdoc` ways, same-origin and
+  cross-origin where they can be). The element losing focus
+  does not decide it (b11).
+- A script's `focus()` that moves the focus into another document, run
+  from a timer or a message rather than inside a window event, carries
+  the window's focus there at the next turn (`script_turn` runs the
+  inputs `focus_page_move` queued, and `focus_state_sync` with them), so
+  the field matches `:focus` and draws its ring without waiting for the
+  person's next move (m8: every way into a frame's field shows it, in
+  Chrome, same-origin and cross-origin).
+
+Only bits that MOVE are written: FOCUS_WITHIN from the element left up to
+the nearest common ancestor with the element reached, and down from there;
+the common ancestor keeps it through the `blur` (e02, e04). The binding
+RECORDS the chain it wrote FOCUS_WITHIN on (each node held), and a move or
+a loss clears that record, not the flat tree as it stands then: a slot
+removed, a `slot` attribute changed, a shadow root attached to an
+ancestor or an assigned node replacing focused fallback content cuts the
+focused element off its flat ancestors before its blur, and a blur
+listener can remove the common ancestor the bit was left on; a climb of
+the tree as it is now would leave those ancestors matching
+`:focus-within` with nothing focused (`test_dom_focus.inc`
+`dom_focus_within_chain_cases`). The same changes made while the element
+keeps the focus are answered at the focus step: when the document has
+moved beyond its focus bits (`os64_html_version_beyond_focus`), the step
+records the chain again along the flat tree as it stands, the shared tail
+untouched and an unchanged chain not written
+(`dom_focus_within_flat_cases`). Chrome 159 keeps the chain it set at the
+focus instead (the focus kit's m12: after `slot` moves from a to b, then
+a blur and a focus, both wrappers match, for good), which no page can
+use; Selectors 4 and the moveBefore WPT test want the flat tree's.
+
+**A document with no binding has bits too.** A page with scripts off, or
+a frame whose binding does not exist yet, has no libdom to write them, so
+yonder writes them through `os64_dom_focus_bare` with its own pointer flag
+and the window's word, and restyles the shown page when they moved. A
+binding's first word on the focus (`os64_dom_focus_adopt`, given at every
+birth, with no element for a binding made by a focus move) clears them,
+so a binding starts from its own.
 
 libgarb's `P_USER_ACTION` splits: `:focus`, `:focus-within` and
-`:focus-visible` read their bits, `:hover` and `:active` keep answering
-false (DEBTS's row narrows to those two).
+`:focus-visible` read their bits (nothing after a pseudo-element), `:hover`
+and `:active` keep answering false (DEBTS's row narrows to those two).
 
-**A state change restyles only where a rule reads that state.** Today a
-CHANGE_STATE is marked as an attribute change is (`mark_changed`), and a
-focus move sets bits on every ancestor, the root element included; marked
-that way, every focus move would restyle most of the page. libgarb's
-dependency summary gains one bit per state pseudo-class the rules read
-(`garb_selector_dependencies_t`), the change entry carries the bits as they
-were (`state_was`, so the cascade sees which bits moved), and a state change
-whose moved bits no rule reads marks nothing.
+**A state change restyles only where a rule reads that state.** A STATE
+change carries `state_moved`, the bits it moved, and the selectors'
+dependency summary says where each bit is read. A moved bit no rule reads
+marks nothing; one read only in subject compounds (`input:focus`,
+`.box:focus-within`) marks the element alone; one read left of a
+combinator or in an `of S` takes the attribute path's subtree and sibling
+walk; one read inside `:has()` climbs to the anchors. One read in a
+slot's compound of a `::slotted()` rule (`slot:focus-within::slotted(x)`)
+matches at the slot but styles what is assigned to it, so it marks the
+assigned elements, and a `:has()` there does the same when it turns at
+the slot; a slot read only in its own subjects still marks itself
+alone. FOCUS_VISIBLE always
+counts as read in a subject, because libflow's user-agent ring reads it
+and is no rule the cascade sees. `:fullscreen`'s bit, and a STATE change
+that names no bits, mark the subtree as before.
 
-**What a move restyles, as numbers.** Only elements whose bit MOVED are
-marked: FOCUS moves on the element left and the element reached;
-FOCUS_WITHIN moves on each from there up to their nearest common ancestor,
-which keeps it. A marked element is restyled alone when every rule reading
-the moved bit reads it in its subject compound (`input:focus`,
-`.box:focus-within`), and with its subtree when some rule reads it further
-left (`.box:focus-within .label`), which is `mark_changed`'s subtree walk.
-So, the counts F2's host test pins, for a hundred `focus()` calls
-alternating between two sibling fields:
+**The ring is the user agent's `:focus-visible` outline.** libflow's
+`sheet()` gives an element with FOCUS_VISIBLE `outline: auto 1px #101010`,
+offset 1px on a link and 2px on a checkbox (Chrome's computed values),
+and paint.c draws `auto` as Chrome does: two tones (a dark 2px ring, 1px
+of white outside it), inside the border box of a text field, over the
+border's outer 2px, whether the field is the native well or a box of the
+page's own (a background, a border, a radius, `appearance: none`: the
+kit's m4 and m11 captures), and across the outline edge otherwise, its
+corners the box's radius plus the growth. Where a widget is drawn over
+the box (a button the face draws, a checkbox), the dark ring lies wholly
+outside the border box at least, so the widget does not cover it; Chrome
+draws a button's inside, over its border, which yonder's widget would
+hide. Where both rings lie is libflow's (`flow_focus_ring`, asked of the
+tree, so the painter's widths are at the zoom the tree was laid out at,
+the one its ink is measured at, whatever its view's zoom), and every
+pixel they paint is the box's outline as libflow measures it
+(`flow_outline_ink`): its ink, the outline walk a repaint's part asks and
+what the box draws for `flow_box_covered`, so a focus move repainted in
+parts reaches the white edge where the ring comes and where it goes
+(`fp_ring_ink` and the forms-paint damage case 14).
+An author's `outline: none` takes it away, an author's outline draws in its
+place, and an inline box's pieces each get a ring (one round all of them is
+a DEBTS row).
 
-- no focus rule in the sheets: 0 elements restyled a move, 0 layouts;
-- `input:focus { color: ... }`: 2 elements a move (the two fields), 0
-  layouts, since colour moves no box;
-- `.box:focus-within { background: ... }` with both fields in the box: 2
-  elements a move, the fields, whose bits moved; the box keeps its bit and
-  is not restyled. Focus ENTERING or LEAVING the box restyles the box and
-  everything between it and the field as well.
-- the honest cost: a rule reading `:focus-within` left of a combinator
-  makes each element whose bit moved restyle its whole subtree, and the
-  root element's FOCUS_WITHIN moves whenever the document goes from
-  nothing focused to something or back (a first `focus()`, a `blur()`).
-  With such a rule on the root (`html:focus-within body`), those moves
-  restyle the page. Booked in DEBTS.md with F2, where the count is pinned.
+**A focus move restyles in place.** The bits move the document's version,
+which the readers that never read them must not take as a change. libhtml
+counts the version moves made by focus-bit changes alone, and
+`os64_html_version_beyond_focus` is the version less those: yonder's model
+of the page, libpage's reading and a frame's widget list key on it, so a
+focus move rebuilds none of them. The cascade updates, the shown tree is
+restyled in place (`flow_restyle_in_place`, PAINT when only paint moved),
+and the controls are placed, not built again. Each `focus()` asks whether
+its target is rendered, which brings the style current, so the move before
+it is restyled then, as Chrome recalculates style there. So, the counts the
+hosts pin for a hundred `focus()` calls alternating between two fields
+(`test_yonder_focus.inc`'s count case, `test_html_changes.inc`'s
+`t_change_log_state`):
 
-**F1 writes no state bits.** The gate is libgarb's, and libgarb is F2's
-(§ 10); a bit written before its gate exists would restyle the subtree of
-every element whose bit moved on every focus move, the root's included. The
-bits arrive with their gate.
+- 0 layouts: each move's restyle is kept in the shown tree, the model is
+  never rebuilt, and the version beyond the focus does not move (with no
+  author rule, the user agent's ring alone reads a moved bit);
+- the change log allocates nothing a move in steady state: libhtml keeps
+  up to 32 plain change entries (no names, no node arrays) the log let go
+  of, for the next STATE or TEXT change, and frees one past the cap. The
+  restyle in place allocates what it builds (DEBTS);
+- a keydown with no press since writes no change, and the window's loss
+  and activation with nothing focused cost nothing: no change, no
+  allocation.
+
+**Where a move still costs a layout.** The first two are DEBTS rows:
+
+- a quirks-mode page: libflow keeps no restyle in place there;
+- a cascade renewed rather than updated: an update past the cascade's
+  retained budget, or one that reaches more than half the elements
+  (`GARB_UPDATE_BROAD`, which a rule like `html:focus-within body` makes of
+  a first or last focus), builds a new cascade, and a tree whose records
+  point into the old one cannot be kept;
+- a rule that gives a focused `<button>` a box of its own (`button:focus {
+  background: ... }`): the page drawing the box is what keeps a button
+  from being the face's own (`f_button_faced`), so it is placement there,
+  as it is when a class does it. At any other element it is paint.
+
+A rule reading a focus bit left of a combinator costs no layout, but
+restyles the subtrees of the elements whose bit moved, the page's when the
+bit is the root's (the DEBTS row for a state read left of a combinator).
 
 ## 7. Frames
 
@@ -525,12 +659,11 @@ nothing.
   made only when listened for), two `commit` calls, and one ask; from F2,
   the state-bit writes of the elements whose bits moved (each a change-log
   entry and a version move) and § 6's restyle.
-- **A version moved by a state bit alone lays nothing out.** The priming
-  call asks whether the layout is current; a state change whose moved bits
-  no rule reads restyles nothing (§ 6) and so moves no box, and the cascade
-  update answers that before any layout. F2's host test proves it as a
-  count (§ 6's numbers): 0 layouts over a hundred moves, with each rule
-  form.
+- **A version moved by a state bit alone lays nothing out** on a
+  standards-mode page whose cascade updates. The priming call asks whether
+  the layout is current; the cascade marks only where a rule reads a moved
+  bit (§ 6), and the restyle of what it marked is kept in the shown tree
+  when no box moves. The count is § 6's.
 - **The host's follow** is one widget focus change per task however many
   steps ran.
 - **The fixup** costs the rendering update one focusable test per document
@@ -563,16 +696,20 @@ and Space on what has no widget are booked (§ 11).
 move from one document to another is completed by yonder as today, inside
 the press task: the element's `blur` in the document left, the windows'
 `blur` and `focus`, then the element's steps in the document reached. A
-SCRIPT's move into another document runs in the other order: the reached
-element's steps run in the call (its `focus` and `focusin` fire first),
-and the `blur` in the document left and the windows' events come after the
-task, at the next window event (focus_to_dom's IN_BLUR and
-focus_page_move); until then the parent's `activeElement` still names its
-old element. That order is booked in DEBTS.md for F3, as is the one
-`change` such a move loses (one commit value, `g.commit_node`, for the
-whole window). An ancestor's `activeElement` is the iframe holding the
-focus, answered through `options.focus` as today. F3 moves all of it into
-libdom.
+SCRIPT's move into another document is queued: in the call the reached
+document's binding focuses the target without the window's word, so it
+sends nothing and lights only `:focus-within`, and its `activeElement`
+moves; the `blur` in the document left, the windows' events, and the
+target's `focus` and `focusin` with its `:focus` come at the next turn,
+in that order, when yonder runs the inputs `focus_to_dom` and
+`focus_page_move` queued and `focus_state_sync` gives the target its
+word. Until then a script reads a split state. DEBTS.md's row "A
+script's `focus()` into another document of the window is a turn late"
+is the record, with what each read answers; the one `change` such a move
+loses (one commit value, `g.commit_node`, for the whole window) has a row
+of its own.
+An ancestor's `activeElement` is the iframe holding the focus, answered
+through `options.focus` as today. F3 moves all of it into libdom.
 
 Host tests: a new `tools/test_dom_focus.inc` with one case per row of § 1
 that F1 covers (c01 to c13, c16, c17, c21, d01 to d06, d10) and § 2's
@@ -589,15 +726,34 @@ log on screen, and the plain person's path (click a field, type, Tab to the
 next, type, click empty page) with its log, which must look and feel as it
 does today.
 
-**F2, fixup and the state bits.** Waits for Fable's word, and begins by
-merging the transitions builder's branch, which changes libgarb and the
-cascade. § 5 both times; § 6's bits, libgarb's split and the
-dependency-gated restyle.
+**F2, fixup and the state bits, in two PRs.** The transitions builder's
+branch is NOT merged into it: the two arcs meet at the merge-up into the
+integration branch. What they share is pinned by
+`test_yonder_focus.inc`'s `focus_like_a_class_case`: a focus move reaches
+style as a class toggle does, a state change the cascade's update marks
+and the restyle kept in the shown tree writes. The transitions' own cases
+for a focus move (f01 to f05) are owed at the merge-up and run there.
+
+*F2a.* § 5 both times; § 6's bits, the bare door, libgarb's split and the
+gate, version beyond focus and the restyle in place, the UA ring and the
+ring on each piece of an inline; the window's own focus (j01 to j04: the
+loss built as j04's mirror, its capture owed, marked in
+`test_dom_focus.inc`); P3a's exception for the focused field deleted (its
+ring is the UA outline now); `author_box` paint-only except at a
+`<button>`, in a commit of its own.
 Host tests: c14, c15, a01 to a04, d07 to d09, e02 to e04; libgarb cases for
-each pseudo-class; § 6's counts (0 / 2 / 2 restyled a move, 0 layouts, and
-the entering and leaving cases); c20. Page: `tools/pages/focus-styles.html`
-(a ring on the focused field, a highlighted container with
-`:focus-within`), judged by eye.
+each pseudo-class and the gate; `test_yonder_focus.inc`'s count case
+(0 layouts across a hundred moves, the change log allocating nothing, a
+key and an activation with nothing to change costing nothing, j01) and
+the case above; libflow's restyle cases for `author_box`; c20. Page:
+`tools/pages/focus-styles.html` (a ring on the focused field, a
+highlighted container with `:focus-within`, floating labels, a form with
+`outline: none` and a `:focus` border, the same in a frame), judged by eye
+on light and dark paper.
+
+*F2b, stacked on F2a.* The widget hand-off for a `focus()` during the
+first load's scripts, autofocus (the candidates flushed as Chrome times
+them), and both in frames.
 
 **F3, frames.** § 7: the cluster's focused document, the windows' `focus`
 and `blur`, `contentWindow.focus()`, `hasFocus()`, the frame removed;
@@ -623,8 +779,8 @@ leaves it out.
 - **Sequential navigation in libdom**: links, `tabindex` elements and
   editing hosts in Tab's order, positive `tabindex` ordering, Shift+Tab
   through them. Tab stays libui's widget order.
-- **`autofocus`**, and the dialog and popover focusing steps (booked in
-  F1).
+- **The dialog and popover focusing steps** (booked in F1; `autofocus`
+  itself is F2b's).
 - **A focus scroll in a nested scroll container or a frame's parent**
   (DEBTS's scroll-into-view row).
 - **A caret in an editing host**: it takes focus and its key events, but
@@ -632,8 +788,8 @@ leaves it out.
   editability inherited from above its parent is not read (§ 2).
 - **Keys at a control whose widget is hidden** go to the view and, not
   prevented, scroll the page (§ 3).
-- **A script's `focus()` into another document**: its order, and the
-  `change` it loses (§ 10 Frames in F1); F3 pays both.
+- **A script's `focus()` into another document**: a turn late, its order
+  kept, and the `change` it loses (§ 10 Frames in F1); F3 pays both.
 - **`:hover` and `:active`**: the existing row narrows to them.
 - **A `:focus-within` rule left of a combinator** restyles subtrees, the
   page's when it sits on the root (§ 6's honest cost).
@@ -641,12 +797,17 @@ leaves it out.
   what Chrome does, from F3's capture.
 - **Enter and Space on a widgetless link or button** (§ 8), booked in
   F1 (b) beside sequential navigation.
-- **`visibilityState`** and the window's `focus` and `blur` on the GUI
-  window's own focus (the `hasFocus()` row, narrowed to that).
+- **`visibilityState`** (the `hasFocus()` row, narrowed to it once F2a
+  followed the GUI window's focus).
+- **The union ring round a wrapped inline**: one ring a piece until then.
+- **What a kept restyle allocates**, about twenty blocks a focus move, and
+  **a quirks-mode page reusing nothing of its last layout**: both rows F2a
+  measured.
 
 Rows paid by the slices: `focus()` after the task (F1), `focusin` and
 `focusout` never fired (F1), `:focus` and kin never matching (F2, narrowed
-to `:hover`/`:active`), a frame's `window.focus()` doing nothing (F3).
+to `:hover`/`:active`), `hasFocus()` blind to the GUI window (F2a), a
+frame's `window.focus()` doing nothing (F3).
 
 ## 12. Questions for Fable, each with my lean, and the rulings
 

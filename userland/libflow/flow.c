@@ -119,6 +119,10 @@ struct flow_tree {
     // The time the page was laid out at (flow_env_t.now_ms): what its
     // animated values are, and what flow_motion_due counts from.
     uint64_t now_ms;
+    // The zoom it was laid out at (flow_env_t.zoom): the one the focus
+    // ring's widths are measured in (focus_ring), for its ink and for the
+    // painter alike, which asks flow_focus_ring of the tree.
+    uint32_t zoom;
     // The elements whose animations tick, in document order; the two arenas
     // a tick's lists come from in turn, `live` the one the styles point into
     // (-1 for none: the styles' own); what of the lists' budget a tick may
@@ -1307,7 +1311,9 @@ bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out)
 {
     const flow_style_t *s = box->style;
     int64_t w = size_px(s->outline_width);
-    if (w <= 0 || s->outline_style == FLOW_BORDER_NONE || !paints_frame(box))
+    // An inline box's piece has its own ring: CSS UI 4 § 3 lets a ring
+    // follow each fragment, and one round all of them is booked (DEBTS).
+    if (w <= 0 || s->outline_style == FLOW_BORDER_NONE || (!paints_frame(box) && box->kind != FLOW_BOX_SPAN))
         return false;
     // The offset may be negative and take the ring inside the border box;
     // its outside is then held to twice its width at least, each way on
@@ -1327,6 +1333,57 @@ bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out)
     }
     *out = held_rect(x0, y0, x1, y1);
     return out->w > 0 && out->h > 0;
+}
+
+// `n` CSS pixels at `zoom` in whole device pixels, rounded to the unit and
+// then to the pixel, as a painter rounds a length it is handed.
+static int32_t ring_px(int64_t n, uint32_t zoom)
+{
+    flow_env_t env = {.zoom = zoom};
+    return (int32_t)((f_css_units(&env, n) + FLOW_UNITS_PER_PX / 2) / FLOW_UNITS_PER_PX);
+}
+
+// flow_focus_ring at `zoom`, which is the zoom of the tree `box` is in
+// (flow_tree_t.zoom): the ring's ink is measured at the zoom it is painted
+// at only because both are that one number.
+static bool focus_ring(const flow_box_t *box, uint32_t zoom, flow_focus_ring_t *out)
+{
+    os64_gui_rect_t ring;
+    if (!box->style->outline_auto || !flow_outline_rect(box, &ring))
+        return false;
+    int32_t dark = ring_px(2, zoom), light = ring_px(1, zoom);
+    bool field = box->control >= 0 && box->style->field != FLOW_FIELD_NONE;
+    os64_gui_rect_t at = field ? box->rect : ring;
+    if (!field && box->replaced && box->control >= 0 && at.x > box->rect.x - dark)
+        at = held_rect((int64_t)box->rect.x - dark, (int64_t)box->rect.y - dark,
+                       (int64_t)box->rect.x + box->rect.w + dark, (int64_t)box->rect.y + box->rect.h + dark);
+    out->at = at;
+    out->extent = held_rect((int64_t)at.x - light, (int64_t)at.y - light, (int64_t)at.x + at.w + light,
+                            (int64_t)at.y + at.h + light);
+    out->dark = dark;
+    out->light = light;
+    return true;
+}
+
+bool flow_focus_ring(const flow_tree_t *tree, const flow_box_t *box, flow_focus_ring_t *out)
+{
+    return focus_ring(box, tree->zoom, out);
+}
+
+// flow_outline_ink at `zoom`, the tree's, as focus_ring's is.
+static bool outline_ink(const flow_box_t *box, uint32_t zoom, os64_gui_rect_t *out)
+{
+    flow_focus_ring_t ring;
+    if (focus_ring(box, zoom, &ring)) {
+        *out = ring.extent;
+        return true;
+    }
+    return flow_outline_rect(box, out);
+}
+
+bool flow_outline_ink(const flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t *out)
+{
+    return outline_ink(box, tree->zoom, out);
 }
 
 // ── Where a line ends in its ellipsis (CSS Overflow 4 § 4.1) ────────────
@@ -1581,7 +1638,7 @@ static void past_box(const flow_box_t *b, int64_t x0, int64_t y0, int64_t x1, in
     }
 }
 
-static void own_ink(flow_box_t *b)
+static void own_ink(flow_box_t *b, uint32_t zoom)
 {
     const flow_style_t *s = b->style;
     int64_t most[4] = {0, 0, 0, 0}, one[4];
@@ -1617,11 +1674,13 @@ static void own_ink(flow_box_t *b)
         os64_gui_rect_t r = flow_marker_shape_rect(b);
         past_box(b, r.x, r.y, (int64_t)r.x + r.w, (int64_t)r.y + r.h, most, NULL);
     }
-    // An outline is drawn past the border box and in no box's overflow.
-    // Whether one is held only grows, as the ink does: a tick that measures
-    // a box again (ink_grown) keeps what its descendants handed up.
+    // An outline is drawn past the border box and in no box's overflow,
+    // as far as its painter reaches (outline_ink: the focus ring's white
+    // edge included). Whether one is held only grows, as the ink does: a
+    // tick that measures a box again (ink_grown) keeps what its
+    // descendants handed up.
     os64_gui_rect_t ring;
-    bool ringed = flow_outline_rect(b, &ring);
+    bool ringed = outline_ink(b, zoom, &ring);
     b->holds_outline |= ringed;
     if (ringed)
         past_box(b, ring.x, ring.y, (int64_t)ring.x + ring.w, (int64_t)ring.y + ring.h, most, NULL);
@@ -1685,16 +1744,16 @@ static void ink_up(const flow_box_t *b)
             up->ink[k] = (int32_t)(past[k] < INT32_MAX / 4 ? past[k] : INT32_MAX / 4);
 }
 
-static void ink_reach(flow_box_t *root)
+static void ink_reach(flow_box_t *root, uint32_t zoom)
 {
     if (root == NULL)
         return;
     flow_box_t *b = root;
-    own_ink(b);
+    own_ink(b, zoom);
     for (;;) {
         if (b->first != NULL) {
             b = (flow_box_t *)b->first;
-            own_ink(b);
+            own_ink(b, zoom);
             continue;
         }
         // Climb past every box with no next sibling, handing its ink up.
@@ -1706,7 +1765,7 @@ static void ink_reach(flow_box_t *root)
             return;
         ink_up(b);
         b = (flow_box_t *)b->next;
-        own_ink(b);
+        own_ink(b, zoom);
     }
 }
 
@@ -1768,6 +1827,9 @@ static void public_frag(Build *bd, const FFrag *fr, flow_box_t *parent, flow_box
     build_clip(bd, b, clip);
     b->rect = rect_of(bd->ox + fr->x, bd->oy + fr->y, fr->w, fr->h);
     b->overflow = b->rect;
+    if (fr->kind == FF_ATOMIC)
+        b->content = rect_of(bd->ox + fr->x + fr->frame_l, bd->oy + fr->y + fr->frame_t,
+                             fr->w - fr->frame_w, fr->h - fr->frame_h);
     b->baseline = edge32(round_px(bd->oy + fr->baseline));
     b->link = fr->link;
     b->decoration = fr->decoration;
@@ -2480,6 +2542,7 @@ flow_tree_t *flow_layout_incremental(const os64_html_document_t *doc, const os64
     tree->arena.cap = SIZE_MAX;
     tree->restyle.cap = F_RESTYLE_ROOM;
     tree->now_ms = env->now_ms;
+    tree->zoom = env->zoom;
     tree->tick_ms = env->now_ms;
     tree->live = -1;
     int64_t began = profile_clock(&timing);
@@ -2552,7 +2615,7 @@ flow_tree_t *flow_layout_incremental(const os64_html_document_t *doc, const os64
             tree->reach_base_ranges[i] = tree->scrollers[i]->range;
         reach_stacked(tree);
         sticky_reach_scrolled(tree);
-        ink_reach(tree->root);
+        ink_reach(tree->root, tree->zoom);
     }
     if (!ticking_build(tree) || !f_timeline_end(tree->styles->timeline, !tree->incomplete)) {
         if (profile) profile_elapsed(&timing, began, &profile->public_us);
@@ -3938,6 +4001,44 @@ static os64_gui_rect_t *all_group_bounds(const flow_tree_t *tree, flow_point_t s
     return out;
 }
 
+void flow_walk_scratch_release(flow_walk_scratch_t *s)
+{
+    if (s == NULL)
+        return;
+    os64_free(s->bounds);
+    os64_free(s->open);
+    *s = (flow_walk_scratch_t){0};
+}
+
+// group_bounds_into in a walk's scratch (flow_walk_scratch_t), grown when
+// the layer count passes what it holds and kept for the next walk, and
+// marked busy, which the walk clears at its end: NULL when there is none,
+// when another walk is using it, or when it cannot grow, and the walk then
+// uses all_group_bounds.
+static os64_gui_rect_t *scratch_group_bounds(const flow_tree_t *tree, flow_point_t scroll,
+                                             flow_walk_scratch_t *s)
+{
+    if (s == NULL || s->busy)
+        return NULL;
+    int32_t n = tree->nlayers > 0 ? tree->nlayers : 1;
+    if (n > s->cap) {
+        os64_gui_rect_t *out = os64_malloc((size_t)n * sizeof(*out));
+        FGroupOpen *stack = os64_malloc((size_t)n * sizeof(*stack));
+        if (out == NULL || stack == NULL) {
+            os64_free(out);
+            os64_free(stack);
+            return NULL;
+        }
+        flow_walk_scratch_release(s);
+        s->bounds = out;
+        s->open = stack;
+        s->cap = n;
+    }
+    group_bounds_into(tree, scroll, s->bounds, s->open);
+    s->busy = true;
+    return s->bounds;
+}
+
 // group_bounds_into in the tree's own storage for a tick's marks
 // (`tick_bounds`), grown when the layer count passes what it holds and
 // kept for the next tick: NULL when it cannot grow, as all_group_bounds.
@@ -3965,21 +4066,22 @@ static const os64_gui_rect_t *tick_group_bounds(flow_tree_t *tree, flow_point_t 
 // Step 10 of a context `b`: the outlines of every box painted in it — its
 // own and its descendants', a positioned one's that is no context of its
 // own too, but none of a context inside it, which paints its own — each
-// that meets `view`, a rect in document coordinates, by its overflow
-// grown by its ink. Only the subtrees that hold an outline are walked.
-static void visit_outlines(const flow_box_t *b, bool top, os64_gui_rect_t view,
-                           flow_point_t scroll, const flow_visitor_t *visitor)
+// whose painted ring (outline_ink, at the tree's zoom) meets `view`,
+// a rect in document coordinates. Only the subtrees that hold an outline
+// are walked.
+static void visit_outlines(const flow_box_t *b, bool top, os64_gui_rect_t view, flow_point_t scroll,
+                           uint32_t zoom, const flow_visitor_t *visitor)
 {
     if (!b->holds_outline || b->unpainted || (!top && b->stacked && makes_context(b)))
         return;
     os64_gui_rect_t ring;
-    if (flow_outline_rect(b, &ring)) {
+    if (outline_ink(b, zoom, &ring)) {
         flow_point_t o = flow_box_doc_offset(b, scroll);
         if (meets(moved(ring, o.x, o.y), view))
             visitor->outline(visitor->ctx, b);
     }
     for (const flow_box_t *c = b->first; c != NULL; c = c->next)
-        visit_outlines(c, false, view, scroll, visitor);
+        visit_outlines(c, false, view, scroll, zoom, visitor);
 }
 
 // The layers in paint order (stack_build), each against the viewport in
@@ -3990,7 +4092,7 @@ static void visit_outlines(const flow_box_t *b, bool top, os64_gui_rect_t view,
 void flow_visit(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t scroll,
                 void (*visit)(void *ctx, const flow_box_t *box), void *ctx)
 {
-    flow_visitor_t v = {visit, NULL, NULL, ctx, NULL, NULL};
+    flow_visitor_t v = {visit, NULL, NULL, ctx, NULL, NULL, NULL};
     flow_visit_groups(tree, viewport, scroll, &v);
 }
 
@@ -4303,7 +4405,17 @@ void flow_visit_groups_from(const flow_tree_t *tree, os64_gui_rect_t viewport, f
     // pass through.
     int32_t from_part = from != NULL ? paint_part_of(tree, from) : -1;
     FromGate gate = {visit, ctx, from, false};
-    os64_gui_rect_t *bounds = visitor->open != NULL ? all_group_bounds(tree, scroll) : NULL;
+    // Every group's bounds, in the visitor's scratch when it has one free
+    // (scratch_group_bounds), else in storage of the walk's own.
+    flow_walk_scratch_t *kept = NULL;
+    os64_gui_rect_t *bounds = NULL;
+    if (visitor->open != NULL) {
+        bounds = scratch_group_bounds(tree, scroll, visitor->scratch);
+        if (bounds != NULL)
+            kept = visitor->scratch;
+        else
+            bounds = all_group_bounds(tree, scroll);
+    }
     // The view in the coordinates each open group drawn through its matrix
     // is painted in: the one outside taken back through the matrix and
     // grown a pixel all round, as the painter grows the sheet it fills (a
@@ -4400,14 +4512,17 @@ void flow_visit_groups_from(const flow_tree_t *tree, os64_gui_rect_t viewport, f
         }
         case PART_OUTLINES:
             if (visitor->outline != NULL)
-                visit_outlines(b, true, view, scroll, visitor);
+                visit_outlines(b, true, view, scroll, tree->zoom, visitor);
             break;
         case PART_OPEN: case PART_CLOSE: break;     // heard above
         }
     }
     if (found != NULL)
         *found = from != NULL && gate.found;
-    os64_free(bounds);
+    if (kept != NULL)
+        kept->busy = false;
+    else
+        os64_free(bounds);
 }
 
 // One hit's walk: the tree, and the cuts of its lines that end in an
@@ -4437,8 +4552,9 @@ static bool within(const flow_box_t *b, const flow_box_t *of)
 // box), so inside its borders a transparent one draws nothing but where an
 // inset shadow or an outline falls — its content is its children's, which
 // answer for themselves. An inline-block's atom is such a box: a replaced
-// one has nothing inside it.
-static bool draws_at(const flow_box_t *b, int32_t x, int32_t y)
+// one has nothing inside it. `zoom` is the tree's, which the focus ring's
+// widths are measured at (focus_ring).
+static bool draws_at(const flow_box_t *b, int32_t x, int32_t y, uint32_t zoom)
 {
     if (b->unpainted)
         return false;
@@ -4468,15 +4584,19 @@ static bool draws_at(const flow_box_t *b, int32_t x, int32_t y)
             return true;
     }
     // An outline paints its ring (flow_outline_rect, the rect less the
-    // outline's width), which a negative offset brings inside the box.
+    // outline's width), which a negative offset brings inside the box; the
+    // focus ring paints its extent less what lies inside its dark ring
+    // (focus_ring), which a text field's lies inside its border box.
     os64_gui_rect_t ring;
-    if (flow_outline_rect(b, &ring)) {
-        int64_t w = size_px(s->outline_width);
-        if (holds(ring, x, y) && (x < (int64_t)ring.x + w || y < (int64_t)ring.y + w ||
-                                  x >= (int64_t)ring.x + ring.w - w || y >= (int64_t)ring.y + ring.h - w))
-            return true;
-    }
-    return false;
+    int64_t w = size_px(s->outline_width);
+    flow_focus_ring_t focus;
+    if (focus_ring(b, zoom, &focus)) {
+        ring = focus.extent;
+        w = (int64_t)focus.at.x - focus.extent.x + focus.dark;
+    } else if (!flow_outline_rect(b, &ring))
+        return false;
+    return holds(ring, x, y) && (x < (int64_t)ring.x + w || y < (int64_t)ring.y + w ||
+                                 x >= (int64_t)ring.x + ring.w - w || y >= (int64_t)ring.y + ring.h - w);
 }
 
 // What is clipped away is not there to be pointed at, and neither is a box
@@ -4484,7 +4604,7 @@ static bool draws_at(const flow_box_t *b, int32_t x, int32_t y)
 // box, since both are inherited and a descendant may undo them.
 static const flow_box_t *hit_self(const HitWalk *t, const flow_box_t *b, int32_t x, int32_t y)
 {
-    if (t->painted != NULL && !within(b, t->painted) && holds(b->rect, x, y) && !draws_at(b, x, y))
+    if (t->painted != NULL && !within(b, t->painted) && holds(b->rect, x, y) && !draws_at(b, x, y, t->tree->zoom))
         return NULL;
     return holds(b->rect, x, y) && (!b->clipped || holds(b->clip, x, y)) &&
                    !b->style->pointer_events_none && b->style->visibility == FLOW_VISIBLE
@@ -5007,11 +5127,11 @@ static const FResolved *tick_resolved(void *ctx, int32_t a, int32_t frame, const
 // hands it: the ink to the stacked box that holds it, and whether an
 // outline is held past it too, to every ancestor, as ink_up hands that
 // (visit_outlines walks into stacked boxes that are not contexts).
-static void ink_grown(flow_box_t *b)
+static void ink_grown(flow_box_t *b, uint32_t zoom)
 {
     int32_t was[4];
     os64_memcpy(was, b->ink, sizeof(was));
-    own_ink(b);
+    own_ink(b, zoom);
     for (int k = 0; k < 4; k++)
         b->ink[k] = b->ink[k] > was[k] ? b->ink[k] : was[k];
     const flow_box_t *c = b;
@@ -5197,6 +5317,15 @@ static void tick_marks(flow_tree_t *t, flow_point_t scroll,
     }
 }
 
+void flow_box_marks(const flow_tree_t *tree, const flow_box_t *box, flow_point_t scroll,
+                    void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx)
+{
+    os64_gui_rect_t r;
+    MarkMemo memo = {.marked = false};
+    if (tree != NULL && box != NULL && !box->unpainted && layer_reach(&(Layer){box, PART_WHOLE}, scroll, &r))
+        mark_reach(tree, box, r, true, scroll, &memo, NULL, mark, ctx);
+}
+
 bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,
                       void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx,
                       bool *moved)
@@ -5282,7 +5411,7 @@ bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,
                 if (moved != NULL && os64_memcmp(&was, f, sizeof(was)) != 0)
                     *moved = true;
             }
-            ink_grown(b);
+            ink_grown(b, tree->zoom);
         }
     }
     if (mark != NULL)
@@ -6098,7 +6227,7 @@ static bool move_box(flow_tree_t *t, const os64_html_node_t *node, int64_t dx, i
     // What the boxes in it draw past their own boxes is cut where a clip
     // outside it cuts it, and that clip did not move: their ink is reached
     // again from their own. The moved box is stacked, so it hands none up.
-    ink_reach(box);
+    ink_reach(box, t->zoom);
     for (const flow_box_t *b = box; b != NULL; b = box_after_in(box, b))
         drawn_changed(b, true, stamp);
     return true;

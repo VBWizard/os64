@@ -204,7 +204,8 @@ os64_font_status_t os64_text_font_bitmap(os64_text_context_t *c, os64_text_font_
     if (status!=OS64_FONT_OK) return status;
     f->options.pixel_height=16;
     f->info=(os64_font_face_info_t){.glyph_count=256,.flags=OS64_FONT_FACE_FIXED_WIDTH,
-        .family="Builtin",.style="8x16",.ascent=768,.descent=256,.line_height=1024};
+        .family="Builtin",.style="8x16",.ascent=768,.descent=256,.line_height=1024,
+        .avg_advance=512,.max_extent=512};
     f->next=c->fonts;c->fonts=f;*out=f;return OS64_FONT_OK;
 }
 os64_font_status_t os64_text_font_info(const os64_text_font_t *f, os64_font_face_info_t *out)

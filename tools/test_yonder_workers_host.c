@@ -1000,6 +1000,8 @@ static void case_close(yonder_workers_t *w)
     os64_dom_link_t t = start(w, kOwner, "http://test/close.js");
     give_script(w, t, "close");
     check(!yonder_workers_quiet(w, now_us() / 1000u), "a script in hand waiting for a thread is not quiet");
+    check(yonder_workers_state(w, now_us() / 1000u) == YONDER_WORKERS_OWED,
+          "a script in hand waiting for a thread waits on the window");
     expect_end(w, t, false, "a worker's own close() ends it, not failed");
 }
 
@@ -1019,6 +1021,7 @@ static void case_spin_terminate(yonder_workers_t *w)
     give_script(w, t, "spin");
     check(wait_spinning(w, 1), "a spinning worker runs");
     check(!yonder_workers_quiet(w, now_us() / 1000u), "a worker mid-task is not quiet");
+    check(yonder_workers_state(w, now_us() / 1000u) == YONDER_WORKERS_RUNNING, "a worker mid-task runs");
     yonder_workers_terminate(w, t);
     expect_end(w, t, false, "terminate() cancels a running task and ends the worker");
     check(__atomic_load_n(&s_spinning, __ATOMIC_ACQUIRE) == 0, "the spin stopped");
@@ -1194,6 +1197,12 @@ static void case_sync(yonder_workers_t *w)
     check(s_asked[0].pipe == NULL && strcmp(s_asked[0].url, "http://test/sync") == 0,
           "it is answered whole, with no pipe");
     check(!yonder_workers_quiet(w, now_us() / 1000u), "a worker waiting on its request is not quiet");
+    // Its thread says it waits once its deadline has let it.
+    uint64_t until = now_us() + 10u * 1000000u;
+    while (yonder_workers_state(w, now_us() / 1000u) != YONDER_WORKERS_OWED && now_us() < until)
+        usleep(200);
+    check(yonder_workers_state(w, now_us() / 1000u) == YONDER_WORKERS_OWED,
+          "a worker waiting on its synchronous request waits on the window, and does not run");
     yonder_workers_reaped(w, t, s_asked[0].relay, false, fetched(200, "http://test/sync", "sync"));
     check(hear(w, kOwner, "S:1:200:sync"), "the synchronous answer is the task's own");
     yonder_workers_terminate(w, t);

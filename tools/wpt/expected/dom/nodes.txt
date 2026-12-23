@@ -8514,8 +8514,6 @@ insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted
 insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a div) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
 insertion-removing-steps/Node-appendChild-script-with-mutation-observer-takeRecords.html	An inserted script should be able to observe its own mutation record with takeRecords
 insertion-removing-steps/Node-appendChild-text-and-script-in-style.html	All style rules appended to a <style> element are inserted and script-observable to scripts inserted in the `<style>` element, by the time scripts execute after DOM insertions.
-insertion-removing-steps/blur-event.window.html	<button> element does not fire blur/focusout events upon DOM removal
-insertion-removing-steps/blur-event.window.html	<input> element does not fire blur event upon DOM removal
 insertion-removing-steps/insertion-removing-steps-script.window.html	Script execution happens after all batched DOM insertions complete through post-connection steps
 insertion-removing-steps/later-script-removed-by-earlier-script.html	A later-inserted script removed by an earlier-inserted script in the same append() call should not run
 insertion-removing-steps/later-script-removed-by-earlier-script.html	A later-inserted script removed by an earlier-inserted script in the same document fragment should not run
