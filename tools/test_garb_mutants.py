@@ -280,7 +280,9 @@ mutants = [
     ('reader-text-moves-elements', CASCADE,
      '    if (!moves_elements(e)) return true;\n', '', UPDATES),
     ('reader-an-attribute-on-a-brought-element-marks', CASCADE,
+     '            for (const os64_html_node_t *x = root; x && !brought; x = x->parent)\n'
      '                brought = batch_holds(c->batch_added, c->nbatch_added, x);',
+     '            for (const os64_html_node_t *x = root; x && !brought; x = x->parent)\n'
      '                brought = false && batch_holds(c->batch_added, c->nbatch_added, x);', UPDATES),
     # A change of an attribute by its keys (cascade.c mark_attribute,
     # select.c garb_reader_filters_pass_except).
