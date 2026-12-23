@@ -427,9 +427,9 @@ static void fmod_after_departure_case(void) {
  * script, its realm fresh, and the parent's code then runs in it (an
  * eval), so the frame's map must be its loader already: a module and a
  * classic script the parent puts in its document both run in the frame,
- * the classic one's import() through the frame's map (an absolute
- * address: DEBTS.md, "An about:blank frame's scripts resolve against
- * 'about:blank', not its creator's base"). An import() in the
+ * the classic one's import() through the frame's map (an absolute address
+ * here; a relative one resolves against the parent's base, which
+ * fmod_blank_base_case proves). An import() in the
  * code the parent hands the frame's eval is the PARENT's: an eval's code
  * keeps its caller's active script (ECMA-262 PerformEval), whose settings
  * HTML's HostLoadImportedModule takes. */

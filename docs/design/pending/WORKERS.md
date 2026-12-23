@@ -1044,9 +1044,6 @@ script) and was terminated before its `error`'s task ran hears none
   bytecode cache is not installed in a worker's runtime.
 - A stack overflow in a worker is libjs's `InternalError`, Chrome's
   `RangeError`, as on a window.
-- A relative `new Worker` URL in an `about:blank` frame resolves against
-  `about:blank` and throws (the existing DEBTS row on such a frame's
-  base).
 - `fetch`, `XMLHttpRequest`, `Request`, `Response`, `Headers`,
   `FileReader`, `ProgressEvent` and `importScripts` in a worker came
   with W2 (§ W2, as built); a `MessagePort` sent to one is W3's.
