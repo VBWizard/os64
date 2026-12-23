@@ -138,6 +138,9 @@ mutants = [
     ('impl-scripting-per-document', 'base', 'implementation', 'return dom->options.scripting && d_window_document(dom, node);', 'return ((void)node, dom->options.scripting);'),
     ('impl-xml-keeps-case', 'base', 'node', 'if (type == D_DOCUMENT_HTML) d_fold(string.data);', 'd_fold(string.data);'),
     ('impl-control-type-default', 'base', 'node', 'return JS_NewString(ctx, keywords == kInput ? "text" : "submit");', 'return JS_NewString(ctx, "submit");'),
+    # A standalone binding's document origin is worked out at creation and
+    # copied at every read (url.c d_document_origin), never parsed there.
+    ('document-origin-parsed-per-read', 'base', 'url', '*out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;', 'if (dom->binding_origin != NULL) *out = *dom->binding_origin; else d_address_origin(dom->url, out);'),
     ('impl-reflected-window-only', 'base', 'event', 'return d_window_document(dom, node) ? 1 : -1;', 'return ((void)dom, 1);'),
     ('impl-windowless-handler-compile', 'base', 'event', '!d_window_document(dom, entry->node))\n        return JS_NULL;', 'false)\n        return JS_NULL;'),
     ('impl-windowless-script-marked', 'base', 'window', '} else if (d_connected(script)) {\n            (void)d_script_mark(dom, script);', '} else if (false) {\n            (void)d_script_mark(dom, script);'),

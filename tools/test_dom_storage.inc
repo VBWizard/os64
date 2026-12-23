@@ -945,8 +945,35 @@ static void dom_storage_bound_cases(void)
     fake_store_free(&filled);
 }
 
+/* A standalone binding's document origin is worked out once, as the binding
+ * is made (address_origin), and every storage, cookie and self.origin read
+ * after copies it: with every allocation of an address parse's size refused,
+ * all three go on answering the page's origin however often they are asked,
+ * where a parse would read the refusal as an opaque origin (storage and
+ * cookies a SecurityError, self.origin "null"). The address's query and
+ * fragment name no part of it. */
+static void dom_storage_stored_origin_cases(void)
+{
+    FakeStore store = {0};
+    DomFixture f = storage_fixture("https://example.test/page?q=a b#h", &store);
+    if (!fixture_ready(&f)) return;
+    os64_dom_cookies_t cookies = {cookie_get, cookie_set, NULL, NULL};
+    os64_dom_set_cookies(f.binding, &cookies);
+    fail_size = sizeof(os64_url_t);
+    dom_script(&f, STORAGE_ASSERT
+               "for(var i=0;i<200;i++){localStorage.setItem('k',''+i);sessionStorage.getItem('k');"
+               "assert(document.cookie==='a=1; b=2','cookie '+i);document.cookie='c=3';"
+               "assert(self.origin==='https://example.test','origin '+i+': '+self.origin)}"
+               "assert(localStorage.getItem('k')==='199','stored');",
+               "storage: the document's origin is read, never parsed, after the binding is made");
+    fail_size = 0;
+    fixture_free(&f);
+    fake_store_free(&store);
+}
+
 static void dom_storage_cases(void)
 {
+    dom_storage_stored_origin_cases();
     dom_storage_shape_cases();
     dom_storage_page_code_cases();
     dom_storage_bound_cases();

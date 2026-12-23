@@ -52,7 +52,8 @@ JSValueConst d_node_prototype(os64_dom_t *dom, const os64_html_node_t *n)
     if (dom->cdata_proto != NULL && n->kind == OS64_HTML_TEXT && n->cdata) return dom->cdata_proto->value;
     if (dom->pi_proto != NULL && n->kind == OS64_HTML_PI) return dom->pi_proto->value;
     /* And a document's HTMLDocument's (implementation.c), the window's, a
-     * frame's and any made with no prototype of its own. */
+     * frame's and any other wrapped with no prototype given: createDocument
+     * and new Document() give theirs. */
     if (dom->html_document_proto != NULL && n->kind == OS64_HTML_DOCUMENT) return dom->html_document_proto->value;
     if (dom->shadow_root_proto != NULL && os64_html_shadow_host(n) != NULL) return dom->shadow_root_proto->value;
     if (dom->slot_proto != NULL && is_slot(n)) return dom->slot_proto->value;

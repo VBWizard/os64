@@ -3594,7 +3594,12 @@ static void door_kinds_cases(door_settled_fn settled)
         "assert(t(document.implementation.createDocument(null,''))==='XMLDocument','createDocument');"
         "assert(t(document.implementation.createDocument('http://www.w3.org/1999/xhtml','html'))==='XMLDocument',"
         "'createDocument xhtml');"
-        "assert(t(new Document())==='Document','new Document');",
+        "assert(t(new Document())==='Document','new Document');"
+        "function F(){}F.prototype=1;const made=Reflect.construct(Document,[],F);"
+        "assert(Object.getPrototypeOf(made)===Document.prototype&&t(made)==='Document',"
+        "'a new.target with no object prototype gives Document\\'s');"
+        "function G(){}const given=Reflect.construct(Document,[],G);"
+        "assert(Object.getPrototypeOf(given)===G.prototype,'an object prototype is taken');",
         "frames door kinds: HTMLDocument and XMLDocument");
     door_run(page.realm,
         "const t=o=>Object.prototype.toString.call(o).slice(8,-1);"

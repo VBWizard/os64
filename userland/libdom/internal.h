@@ -739,6 +739,15 @@ struct os64_dom {
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
+    /* The origin of the address the binding was made at (url.c
+     * d_address_origin), worked out once at creation and never again. It is
+     * the document's origin when `binding_origin` is NULL (d_document_origin):
+     * a document's origin is fixed when it is made, and what moves its
+     * address afterwards (pushState and replaceState, a fragment, a host's
+     * os64_dom_history_moved) keeps it within that document, while a keep,
+     * the one change of document a binding outlives, needs a
+     * `binding_origin`. */
+    way_origin_t address_origin;
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
     uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
@@ -2954,12 +2963,19 @@ bool d_string_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString 
  * (http, https, ws, wss, ftp; a blob: address its inner http(s) address's),
  * else "null", an opaque origin. False when it does not fit in cap. */
 bool d_origin(const char *url, char *out, size_t cap);
+/* The origin of `url` as a document made at it has one: read without its
+ * query and fragment, which name no part of an origin and which the
+ * address parser may refuse (a space a host left unescaped); opaque
+ * without a token. NULL is about:blank's. It parses, and allocates for the
+ * parse, so a binding asks it once, at creation (address_origin). */
+void d_address_origin(const char *url, way_origin_t *out);
 /* The origin a binding's document HAS (HTML § origin is a document's, not
  * its address's): the origin it was bound with, which an about:blank
  * document inherits from its creator and which a host may make opaque
  * whatever the address says; for a binding made without one (a standalone
- * binding), its address's, read without its query and fragment, opaque
- * without a token. location.origin and a
+ * binding), the origin of the address it was made at (address_origin).
+ * Either way a struct copy, with nothing parsed or allocated, so a getter
+ * a page may call in a loop can ask it every time. location.origin and a
  * URL's origin are an ADDRESS's and do not ask here. */
 void d_document_origin(const os64_dom_t *dom, way_origin_t *out);
 /* d_document_origin serialized as d_origin serializes. */

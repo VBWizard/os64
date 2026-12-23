@@ -269,6 +269,8 @@ mutants = [
      ''),
     ('xml-document-as-html', IMPLEMENTATION,
      ': dom->xml_document_proto->value);', ': dom->html_document_proto->value);'),
+    ('new-document-falls-back-to-html', IMPLEMENTATION,
+     '    if (!JS_IsObject(prototype)) {\n', '    if (false) {\n'),
     ('object-members-gone', FRAMES,
      '    if (magic >= E_CONTENT_WINDOW) return JS_NULL;', '    if (magic >= E_CONTENT_WINDOW) return JS_UNDEFINED;'),
     ('embed-svg-gone', FRAMES,

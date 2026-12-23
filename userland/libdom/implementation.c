@@ -637,6 +637,13 @@ JSValue d_document_constructor(JSContext *ctx, JSValueConst new_target, int argc
     if (dom == NULL) return JS_EXCEPTION;
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
+    /* WebIDL: a new.target whose prototype is not an object gives the
+     * interface's own, Document's, never the HTMLDocument level a wrapper
+     * made without one takes (d_node_prototype). */
+    if (!JS_IsObject(prototype)) {
+        JS_FreeValue(ctx, prototype);
+        prototype = JS_DupValue(ctx, dom->prototypes[D_PROTO_DOCUMENT]->value);
+    }
     os64_html_node_t *document = document_made(dom, ctx);
     JSValue value = document != NULL ? d_wrap_constructed(dom, ctx, document, prototype) : JS_EXCEPTION;
     JS_FreeValue(ctx, prototype);

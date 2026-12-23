@@ -1535,6 +1535,9 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     dom->document = document;
     dom->state = state;
     dom->options = selected;
+    /* Worked out here, once: d_document_origin is asked on every storage
+     * and cookie access, and must parse nothing there. */
+    d_address_origin(selected.url, &dom->address_origin);
     dom->bytes = sizeof(*dom);
     dom->memory[OS64_DOM_MEM_OTHER] = (os64_dom_mem_t){sizeof(*dom), 1, 1};
     dom->anchor_class = os64_js_class_id(&anchor_slot);
