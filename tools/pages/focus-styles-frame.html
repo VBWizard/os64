@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus: its styles, in a frame</title>
+<!-- focus-styles.html's frame: a field whose floating label is the
+     frame's own rule, and its UA ring. -->
+<style>
+body{margin:8px;font:16px sans-serif}
+.fl{position:relative;padding-top:14px;display:inline-block}
+.fl label{position:absolute;left:4px;top:18px;color:#777;pointer-events:none}
+.fl input:focus + label{top:0;font-size:12px;color:rgb(0,0,255)}
+</style>
+<div class=fl><input id=ff><label>in the frame</label></div>
+<script>
+// The parent asks for the focus by message (a file: page is an origin of
+// its own), and the parent's keys go back to it while the frame has it.
+addEventListener('message',e=>{ if (e.data==='focus') document.getElementById('ff').focus(); });
+document.addEventListener('keydown',e=>{
+  if (e.key>='1' && e.key<='9') {
+    parent.postMessage(e.key,'*');
+    e.preventDefault();
+  }
+});
+</script>

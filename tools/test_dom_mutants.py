@@ -34,7 +34,13 @@ sheet's rules (`sheets`, against the --sheet-rules probe,
 test_dom_sheet_rules.inc, SHEET_RULES.md § 5); and the name-only interfaces,
 SVG's tags and the census that names them (`names`, against the --name-only
 probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
-name-only interfaces).
+name-only interfaces); and the members other browsers have (`members`,
+against the --members probe, test_dom_members.inc, MEMBERS.md); and the
+window's view and its computed style (`view`, against the --scroll probe,
+test_dom_view.inc); and document.all with the named properties, deletion
+and definition every collection shares (`collections`, against the
+--document-all probe, test_dom_all.inc, LIBDOM.md § Objects and
+collections).
 """
 import argparse
 import os
@@ -59,6 +65,9 @@ parser.add_argument('--birth',action='store_true',help="run the mutants of what 
 parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
 parser.add_argument('--sheets',action='store_true',help="run the mutants of a style sheet's rules")
 parser.add_argument('--names',action='store_true',help="run the mutants of the name-only interfaces and their census")
+parser.add_argument('--members',action='store_true',help="run the mutants of the members other browsers have")
+parser.add_argument('--view',action='store_true',help="run the mutants of the window's view and its computed style")
+parser.add_argument('--collections',action='store_true',help="run the mutants of document.all and the collections' named properties")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -70,7 +79,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members','scroll':'--scroll','jobs':'--browser-jobs','view':'--scroll','collections':'--document-all'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -100,7 +109,7 @@ mutants = [
     ('structural-state-routing', 'base', 'node', 'int64_t status = os64_page_node_insert(dom->state, parent, node, before);', 'int64_t status = os64_html_insert(dom->document, parent, node, before);'),
     ('registry-drain', 'base', 'core', 'dom->retained = 0;', 'dom->retained += 0;'),
     ('fragment-scripting-mode', 'base', 'content', 'string.length, d_scripting(dom, node), &status);', 'string.length, true, &status);'),
-    ('numeric-readonly-hook', 'base', 'collection', 'return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,', 'return JS_DefineProperty(ctx, object, atom,'),
+    ('numeric-readonly-hook', 'base', 'collection', 'return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,\n                                  value,', 'return JS_DefineProperty(ctx, object, atom,\n                                  value,'),
     ('undefined-nullable-content', 'base', 'content', '(JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))', '(false && JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))'),
     ('attribute-name-equals', 'base', 'content', " || *at == '='", ''),
     ('error-prototype-setter', 'base', 'core', 'JS_DefinePropertyValueStr(ctx, error, "name", text, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE)', 'JS_SetPropertyStr(ctx, error, "name", text)'),
@@ -299,11 +308,17 @@ mutants = [
     ('turn-image-unlisted', 'turn', 'node', '        dom->images[dom->nimages++] = entry;\n', '        (void)0;\n'),
     ('turn-image-room-unmade', 'turn', 'node', '        !d_turn_list_room(dom, &dom->images, dom->nimages, &dom->images_cap, dom->nimages + 1)) {', '        false) {'),
     ('turn-image-made-unmoved', 'turn', 'node', '        d_images_moved(dom);\n    }\n    return JS_DupValue(ctx, entry->value);', '    }\n    return JS_DupValue(ctx, entry->value);'),
-    ('turn-source-change-unmoved', 'turn', 'canvas_image', '    if(!e->image_generation)e->image_reported=false;\n    d_images_moved(dom);', '    if(!e->image_generation)e->image_reported=false;'),
-    ('turn-insertion-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node);\n    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_insert(', '    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_insert('),
+    ('turn-source-change-unmoved', 'turn', 'canvas_image', '    if(!same)d_image_decodes_changed(e);\n    d_images_moved(dom);\n}', '    if(!same)d_image_decodes_changed(e);\n}'),
+    # A verb that stops reporting a move across documents: the turn's image
+    # list is not marked and no kept decode is adopted; a catch by a check of
+    # either counts.
+    ('turn-insertion-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, before, &moved);\n', '    moved = (DMoved){0};\n'),
     ('turn-documents-moved-never', 'turn', 'node', '    if (!node || !parent || os64_html_node_document(node) == os64_html_node_document(parent)) return;', '    if (parent || !parent) return;'),
-    ('turn-replace-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node);\n    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_replace(', '    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_replace('),
-    ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement);\n', ''),
+    ('turn-replace-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, old != NULL ? old->next : NULL, &moved);\n', '    moved = (DMoved){0};\n'),
+    ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement, NULL, &moved);\n', '    moved = (DMoved){0};\n'),
+    # The move's report itself, without the verbs: the turn rule alone.
+    ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (from != dom) d_images_moved(from);', '    if (from != dom) d_images_moved(from);'),
+    ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', '        (void)moved;\n'),
     ('turn-adoption-unmoved', 'turn', 'implementation', '        d_images_moved(dom);\n        d_custom_adopted(dom, node, from, document);', '        d_custom_adopted(dom, node, from, document);'),
     ('turn-key-ignores-answers', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(1^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-key-ignores-serial', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(answers^(0*serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
@@ -513,7 +528,7 @@ mutants = [
     ('made-closed-mode-kept', 'made', 'implementation', '                                                    : (os64_html_quirks_t)document->quirks;', '                                                    : OS64_HTML_NO_QUIRKS;'),
     ('made-erase-descendants', 'made', 'event', 'at = os64_html_shadow_including_next(document, at)) {\n        DValue *entry = d_find(dom, at);', 'at = NULL) {\n        DValue *entry = d_find(dom, at);'),
     ('made-erase-handlers', 'made', 'event', '                slot_state(dom, slot, D_SLOT_EMPTY);', '                (void)slot;'),
-    ('made-erase-ready-attributes', 'made', 'event', '        if (at->kind != OS64_HTML_ELEMENT) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
+    ('made-erase-ready-attributes', 'made', 'event', '        if (!handler_element(at)) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
     ('made-foreign-refused', 'made', 'window', '    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);', '    (void)foreign;'),
     ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
     ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),
@@ -630,6 +645,415 @@ mutants = [
      '    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;\n'
      '    if (argc > 1 && JS_ToUint32(ctx, &index, argv[1]) < 0) {\n'
      '        d_string_free(dom, &text);\n        return JS_EXCEPTION;\n    }\n'),
+    # The members other browsers have (MEMBERS.md). Slice 0: Document's
+    # location refuses a receiver that is not a document.
+    ('members-location-any-receiver', 'members', 'window',
+     'if (node == NULL || node->kind != OS64_HTML_DOCUMENT || !d_same_cluster(entry->dom, dom))',
+     'if (false)'),
+    ('members-location-document-as-window', 'members', 'window',
+     'd_accessor(dom, ctx, document_prototype, "location", location_property, LOCATION_OF_DOCUMENT, true) < 0',
+     'd_accessor(dom, ctx, document_prototype, "location", location_property, LOCATION_OF_WINDOW, true) < 0'),
+    # Slice 1: the style object's names are its own, by Chrome's shape.
+    ('members-style-undrawn-any-agent', 'members', 'style',
+     '} else if (found != NULL && found->undrawn && dom->chrome_major != 0) {',
+     '} else if (found != NULL && found->undrawn) {'),
+    ('members-style-null-is-text', 'members', 'style',
+     'if (!JS_IsNull(value) && !d_string(dom,ctx,value,&text)) return -1;',
+     'if (!d_string(dom,ctx,value,&text)) return -1;'),
+    ('members-style-undrawn-keeps', 'members', 'style',
+     'if (key->kind == D_STYLE_DRAWN && d_reactions_push(dom,ctx) == 0) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,garb_prop_name_at(key->at),',
+     'if (key->kind != D_STYLE_NONE && d_reactions_push(dom,ctx) == 0) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,key->kind == D_STYLE_DRAWN ? garb_prop_name_at(key->at) : kUndrawn[key->at],'),
+    ('members-style-modern-ignored', 'members', 'style',
+     '} else if (found != NULL && !found->undrawn && (dom->options.modern || !kDrawn[found->at].modern)) {',
+     '} else if (found != NULL && !found->undrawn) {'),
+    ('members-style-listed-unmerged', 'members', 'style',
+     'const char *take = a != NULL && (b == NULL || os64_strcmp(a,b) < 0) ? a : b;',
+     'const char *take = a != NULL ? a : b;'),
+    ('members-style-index-quiet', 'members', 'style',
+     'JS_PROP_HAS_VALUE | (flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT)));\n        return name_write(entry,ctx,&key,value);',
+     'JS_PROP_HAS_VALUE);\n        return name_write(entry,ctx,&key,value);'),
+    ('members-style-any-receiver', 'members', 'style',
+     'bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);\n    if (own && key.kind != D_STYLE_NONE) {',
+     'bool own = true;\n    if (own && key.kind != D_STYLE_NONE) {'),
+    ('members-style-define-ordinary', 'members', 'style',
+     'return flags & JS_PROP_HAS_VALUE ? name_write(entry,ctx,&key,value) : 1;',
+     'return JS_DefineProperty(ctx,object,atom,value,getter,setter,flags | JS_PROP_NO_EXOTIC);'),
+    ('members-style-computed-not-asked', 'members', 'style',
+     'if (entry == NULL && JS_GetOpaque(self,dom->computed_class) != NULL) {',
+     'if (false) {'),
+    ('members-style-set-deferred', 'members', 'style',
+     'if (key->kind == D_STYLE_DRAWN && d_reactions_push(dom,ctx) == 0) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,garb_prop_name_at(key->at),text.data != NULL ? text.data : "","");\n        if (d_reactions_pop(dom,ctx) < 0 && !JS_IsException(result)) {',
+     'if (key->kind == D_STYLE_DRAWN) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,garb_prop_name_at(key->at),text.data != NULL ? text.data : "","");\n        if (false) {'),
+    ('members-computed-set-kept', 'members', 'view',
+     '        d_error(ctx, "NoModificationAllowedError", READ_ONLY);\n        return -1;\n    }\n    if (own && key.kind == D_STYLE_INDEX)',
+     '        return 1;\n    }\n    if (own && key.kind == D_STYLE_INDEX)'),
+    ('members-computed-undrawn-read', 'members', 'view',
+     ': key.kind == D_STYLE_DRAWN ? computed_name(c->dom, ctx, c, key.at) : JS_NewString(ctx, "");',
+     ': computed_name(c->dom, ctx, c, key.at);'),
+    # A set through another receiver (Codex round 1, Chrome 159's answers):
+    # a present index stands as writable data, so the chain is not asked
+    # and the receiver's own property decides; a name never writes the
+    # declaration it was not set on.
+    ('members-style-present-index-asks-chain', 'members', 'style',
+     'if (present) return d_style_set_on_receiver(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);',
+     'if (false) return d_style_set_on_receiver(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);'),
+    ('members-computed-present-index-asks-chain', 'members', 'view',
+     'if (present) return d_style_set_on_receiver(ctx, c->dom->index_guard->value, atom, value, receiver, flags);',
+     'if (false) return d_style_set_on_receiver(ctx, c->dom->index_guard->value, atom, value, receiver, flags);'),
+    ('members-set-on-receiver-unread', 'members', 'style',
+     'bool refused = (desc.flags & JS_PROP_GETSET) || !(desc.flags & JS_PROP_WRITABLE);',
+     'bool refused = false;'),
+    # With no prototype, a define over whatever the receiver holds.
+    ('members-style-no-prototype-defines', 'members', 'style',
+     '        return d_style_set_on_receiver(ctx,entry != NULL ? entry->dom->index_guard->value : JS_UNDEFINED,atom,\n'
+     '                                       value,receiver,flags);',
+     '        return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_C_W_E |\n'
+     '                                 JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |\n'
+     '                                 JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));'),
+    ('members-computed-no-prototype-defines', 'members', 'view',
+     '        return d_style_set_on_receiver(ctx, c != NULL ? c->dom->index_guard->value : JS_UNDEFINED, atom, value,\n'
+     '                                       receiver, flags);',
+     '        return JS_DefineProperty(ctx, receiver, atom, value, JS_UNDEFINED, JS_UNDEFINED, JS_PROP_C_W_E |\n'
+     '                                 JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |\n'
+     '                                 JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));'),
+    ('members-computed-any-receiver', 'members', 'view',
+     'bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;',
+     'bool own = true;\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;'),
+    # The cold read: a name an accessor shadows is listed once, both
+    # declarations refuse preventExtensions, and a define's attributes
+    # change nothing.
+    ('members-style-shadow-listed', 'members', 'style',
+     'for (int64_t i = 0; listed && i < over; i++) listed = ordinary[i].atom != entries[used].atom;',
+     'for (int64_t i = 0; false && i < over; i++) listed = ordinary[i].atom != entries[used].atom;'),
+    ('members-style-shadow-unmarked', 'members', 'style',
+     'if (result > 0 && key.spelled) entry->style_shadow |= D_STYLE_SHADOWED;',
+     'if (false) entry->style_shadow |= D_STYLE_SHADOWED;'),
+    ('members-style-shadow-forgets', 'members', 'style',
+     'if (!key.spelled) continue;',
+     'if (key.kind == D_STYLE_NONE) continue;'),
+    ('members-style-over-name-hidden', 'members', 'style',
+     'if (!(flags & JS_PROP_HAS_ENUMERABLE)) flags |= JS_PROP_HAS_ENUMERABLE | JS_PROP_ENUMERABLE;',
+     ''),
+    ('members-style-extensible', 'members', 'style',
+     '    (void)ctx; (void)object;\n    return 0;',
+     '    (void)ctx; (void)object;\n    return 1;'),
+    ('members-style-define-attributes', 'members', 'style',
+     'if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor)) {\n        if ((entry = style_receiver(ctx,object)) == NULL) return -1;',
+     'if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor && (flags & JS_PROP_WRITABLE))) {\n        if ((entry = style_receiver(ctx,object)) == NULL) return -1;'),
+    ('members-computed-shadow-unmarked', 'members', 'view',
+     'if (result > 0 && key.spelled) c->shadow |= D_STYLE_SHADOWED;',
+     'if (false) c->shadow |= D_STYLE_SHADOWED;'),
+    ('members-computed-define-asks-nothing', 'members', 'view',
+     '                       JS_PROP_HAS_CONFIGURABLE)))\n            return 1;',
+     '                       JS_PROP_HAS_CONFIGURABLE)))\n            return 0;'),
+    ('members-computed-define-attribute-kept', 'members', 'view',
+     'if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |',
+     'if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |'),
+    # Slice 2: a member's brand is its interface; the reflections read as
+    # Chrome's; the nonce slot, a script's force async and the aria
+    # element reflections keep their rules.
+    ('members-brand-unchecked', 'members', 'members',
+     '    if (!implements(owner, node, row)) return JS_ThrowTypeError(ctx, "Illegal invocation");',
+     '    (void)implements;'),
+    ('members-nullable-reads-empty', 'members', 'controls',
+     'case K_STRING_NULLABLE: return attr != NULL ? JS_NewString(ctx, attr->value) : JS_NULL;',
+     'case K_STRING_NULLABLE: return JS_NewString(ctx, attr != NULL ? attr->value : "");'),
+    ('members-null-removes-ignored', 'members', 'members',
+     '    if (set && row->null_removes && (JS_IsNull(value) || JS_IsUndefined(value)))\n'
+     '        return set_text(owner, ctx, node, row->rule.attribute, NULL);',
+     '    (void)set_text;'),
+    ('members-nullable-undefined-is-text', 'members', 'controls',
+     '(JS_IsNull(value) || JS_IsUndefined(value))) {',
+     'JS_IsNull(value)) {'),
+    ('members-image-cors-undefined-is-text', 'members', 'canvas_image',
+     'if(!argc||JS_IsNull(argv[0])||JS_IsUndefined(argv[0])) {',
+     'if(argc&&JS_IsNull(argv[0])) {'),
+    ('members-nonce-attribute-keeps-slot', 'members', 'members',
+     '        d_free(entry->dom, more->nonce);\n        more->nonce = NULL;\n        more->nonce_set = false;\n        return;',
+     '        return;'),
+    ('members-nonce-clone-drops', 'members', 'members',
+     '        if (d_more_peek(was)->nonce_set) {',
+     '        if (false) {'),
+    ('members-nonce-clone-asks-own-binding', 'members', 'members',
+     'for (size_t i = 0; !any && dom->cluster != NULL',
+     'for (size_t i = 0; false && dom->cluster != NULL'),
+    ('members-nonce-clone-skips-shadow', 'members', 'members',
+     'd_clone_walk_next(from, a), *next_b = d_clone_walk_next(to, b);',
+     'd_walk_next(from, a), *next_b = d_walk_next(to, b);'),
+    ('members-made-skips-shadow', 'members', 'members',
+     'at = d_clone_walk_next(made, at))',
+     'at = d_walk_next(made, at))'),
+    ('members-empty-id-names', 'members', 'members',
+     'if (length == 0) return NULL;',
+     'if (length == 0 && false) return NULL;'),
+    ('members-aria-store-has-prototype', 'members', 'members',
+     'JS_NewObjectProto(ctx, JS_NULL)',
+     'JS_NewArray(ctx)'),
+    ('members-aria-kept-assigned', 'members', 'members',
+     'JS_DefinePropertyValueUint32(ctx, kept, held++, weak, JS_PROP_C_W_E)',
+     'JS_SetPropertyUint32(ctx, kept, held++, weak)'),
+    ('members-namespaced-change-steps', 'members', 'attr',
+     'bool steps = a != NULL ? a->ns == NULL :',
+     'bool steps = a != NULL ? true :'),
+    ('members-nonce-reads-namespaced', 'members', 'members',
+     'os64_html_attr_ns(node, NULL, "nonce")',
+     'os64_html_attr(node, "nonce")'),
+    ('members-element-sequence-unchecked', 'members', 'blob',
+     '{ return sequence(dom,ctx,value,max,out,count,SEQ_ELEMENTS); }',
+     '{ return sequence(dom,ctx,value,max,out,count,SEQ_ANY); }'),
+    ('members-template-not-walked', 'members', 'window',
+     'if (clone_walk && at->template_contents != NULL) return at->template_contents;',
+     ''),
+    ('members-force-async-never-set', 'members', 'members',
+     '            os64_html_set_binding(at, (uint8_t)(at->binding | D_BINDING_FORCE_ASYNC));',
+     '            os64_html_set_binding(at, at->binding);'),
+    ('members-force-async-kept', 'members', 'members',
+     '            os64_html_set_binding(node, (uint8_t)(node->binding & ~D_BINDING_FORCE_ASYNC));',
+     '            os64_html_set_binding(node, node->binding);'),
+    ('members-aria-any-scope', 'members', 'members',
+     '    if (element != NULL && in_scope(node, element)) return target;',
+     '    if (element != NULL && (in_scope(node, element) || true)) return target;'),
+    ('members-aria-list-uncached', 'members', 'members',
+     '    if (same) {\n        items_free(dom, ctx, items, count);\n        return cached;',
+     '    if (false) {\n        items_free(dom, ctx, items, count);\n        return cached;'),
+    ('members-aria-list-repeats', 'members', 'members',
+     '        if (again) continue;',
+     '        (void)again;'),
+    ('members-aria-attribute-keeps-set', 'members', 'members',
+     '            more->aria_cleared |= (uint8_t)(1u << (rule->number >> 8));',
+     '            (void)more;'),
+    ('members-aria-null-keeps-set', 'members', 'members',
+     '        if (entry->more != NULL) entry->more->aria_cleared |= (uint8_t)(1u << slot);',
+     '        (void)entry;'),
+    ('members-color-without-body', 'members', 'members',
+     '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
+     '    return body;'),
+    ('members-decodes-unadopted', 'members', 'node',
+     '        d_image_decodes_adopted(moved->from, at);',
+     '        (void)at;'),
+    # The HTML family (test_dom_members_html.inc): parseHTMLUnsafe and its
+    # document's writes make declarative roots, the setHTMLUnsafe members
+    # place what their fragment parse made, getHTML picks the roots it
+    # writes, and attachShadow takes a declarative root over.
+    ('members-unsafe-parse-allows-roots', 'members', 'implementation',
+     'dom->options.shadow_trees ? &kNoRegistry : NULL, &status);',
+     'NULL, &status);'),
+    ('members-unsafe-parse-marks-writer', 'members', 'implementation',
+     '    more->declarative_roots = true;\n',
+     '    (void)more;\n'),
+    ('members-writer-roots-any-document', 'members', 'implementation',
+     'd_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);',
+     '((void)entry, true) && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);'),
+    ('members-writer-roots-never', 'members', 'implementation',
+     'd_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);',
+     '((void)entry, (const os64_html_declarative_t *)NULL), &status);'),
+    ('members-template-mode-ungated', 'members', 'members',
+     'false, M_REFLECT, 0, 0, 0, true},',
+     'false, M_REFLECT, 0, 0, 0, false},'),
+    ('members-fragment-roots-unrefused', 'members', 'content',
+     '    return d_custom_name_disables_shadow(opaque, host);',
+     '    (void)opaque;\n    (void)host;\n    return false;'),
+    ('members-sanitizer-allowed', 'members', 'content',
+     '    if (given) {\n        d_error(ctx, "NotSupportedError",',
+     '    if ((void)given, false) {\n        d_error(ctx, "NotSupportedError",'),
+    ('members-beside-html-allowed', 'members', 'content',
+     '    if (*context == NULL || (*context)->kind != OS64_HTML_ELEMENT ||\n'
+     '        ((*context)->ns == OS64_HTML_NS_HTML && (*context)->tag == OS64_HTML_TAG_HTML)) {',
+     '    if (*context == NULL || (*context)->kind != OS64_HTML_ELEMENT) {'),
+    ('members-beside-no-parent-throws', 'members', 'content',
+     '    if (*parent == NULL) return 0;',
+     '    if (*parent == NULL) return -1;'),
+    ('members-serializable-unread', 'members', 'content',
+     '        pick.serializable = serializable != 0;',
+     '        pick.serializable = false;'),
+    ('members-roots-any-fragment', 'members', 'content',
+     '                if (root == NULL || os64_html_shadow_host(root) == NULL) {',
+     '                if (root == NULL) {'),
+    ('members-roots-unsorted', 'members', 'content',
+     '            roots_sort(roots, count);\n',
+     '            (void)roots_sort;\n'),
+    ('members-template-markup-on-template', 'members', 'content',
+     '    if (parent == node && node->template_contents != NULL) parent = node->template_contents;\n',
+     ''),
+    ('members-fragment-roots-never', 'members', 'content',
+     '        : dom->options.shadow_trees\n        ? os64_html_parse_fragment_declarative(',
+     '        : false\n        ? os64_html_parse_fragment_declarative('),
+    ('members-prepend-appends', 'members', 'content',
+     'D_INSERT, parent, fragment, parent->first_child); break;',
+     'D_APPEND, parent, fragment, NULL); break;'),
+    ('members-after-before', 'members', 'content',
+     'D_INSERT, parent, fragment, node->next); break;',
+     'D_INSERT, parent, fragment, node); break;'),
+    ('members-html-element-inside-allowed', 'members', 'content',
+     '    else if (magic != D_HTML_SET && host == NULL && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_HTML) {',
+     '    else if (false) {'),
+    # A script the HTML family inserts is born started (test_dom_events.inc,
+    # the script flags): the events probe counts the scripts connected.
+    ('members-scripts-unmarked', 'events', 'content',
+     '    if (d_script_mark_tree(dom, fragment) < 0)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");',
+     '    if (false)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");'),
+    ('members-attach-declarative-refused', 'members', 'shadow',
+     '        if (!os64_html_shadow_declarative(current) || !same)',
+     '        if (true || !same)'),
+    ('members-attach-mode-unchecked', 'members', 'shadow',
+     '        if (!os64_html_shadow_declarative(current) || !same)',
+     '        if (!os64_html_shadow_declarative(current) || ((void)same, false))'),
+    ('members-attach-stays-declarative', 'members', 'shadow',
+     '        os64_html_shadow_undeclare(dom->document, current);\n',
+     ''),
+    ('members-name-never-disables', 'members', 'custom',
+     '    const DDefinition *d = definition_named(dom->custom, element->name);\n    return d != NULL && d->disable_shadow;',
+     '    const DDefinition *d = definition_named(dom->custom, element->name);\n    return d != NULL && false;'),
+    # The style split (test_dom_view.inc): a longhand read from inside a
+    # shorthand, and the shorthand written as the rest of its longhands.
+    ('split-read-shorthand-silent', 'scroll', 'style',
+     'else if (k >= 0 || count == GARB_DECL_HELD) {',
+     'else if (false && (k >= 0 || count == GARB_DECL_HELD)) {'),
+    ('split-read-long-value-lost', 'scroll', 'style',
+     'held = into == stack ? NULL : into;', 'held = NULL;'),
+    ('split-shorthand-as-alias', 'scroll', 'view',
+     'if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;', 'if (name_at < 0) return -1;'),
+    # A background whose split is refused at its image leaves no longhand
+    # written before it ("split: a background splits, its attachment kept").
+    ('split-refusal-half-written', 'scroll', 'style',
+     'if (written != 2) { out->used = mark;return written; }', 'if (written != 2) { (void)mark;return written; }'),
+    # With the Modern Web switch off `background` drops its attachment while
+    # the writer writes its longhands, so the split's garb_decl_splits test
+    # is what keeps it whole ("split, modern off: ...").
+    ('split-read-unsplit-answers', 'scroll', 'style',
+     'size_t n = k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count) ?',
+     'size_t n = k >= 0 && (modern_off || true) ?'),
+    ('split-unsplit-split', 'scroll', 'style',
+     'if (!shared || !garb_decl_splits(d,!store->dom->options.modern,sets,count)) return 1;',
+     'if (!shared) return 1;'),
+    ('split-important-dropped', 'scroll', 'style',
+     'if (important) { os64_memcpy(out->text + out->used,"!important",10);out->used += 10; }', '(void)important;'),
+    ('split-past-quota', 'scroll', 'style',
+     'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {', 'if (need > STYLE_MAX) {'),
+    ('split-never', 'scroll', 'style',
+     'else if (valid > 0 && count > 0 && !target.custom)', 'else if (false)'),
+    ('split-removal-of-nothing-writes', 'scroll', 'style', 'if (value_len == 0 && !removed) {', 'if (false && !removed) {'),
+    ('split-unanswered-leaves-earlier', 'scroll', 'style', 'if (sets_it && n == GARB_WRITE_REFUSED) {', 'if (false) {'),
+    ('split-grown-room-past-the-cap', 'scroll', 'style', 'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {',
+     'if (out->used + need < out->cap) return true;\n    if (need > STYLE_MAX || out->used + need > STYLE_MAX) {'),
+    # The work counter: a check is never reached, or made at every call.
+    ('work-threshold-never', 'jobs', 'core', 'if (units < left) {', 'if (units < left || true) {'),
+    ('work-always-reads', 'jobs', 'core', 'if (units < left) {', 'if (units < left && false) {'),
+    # A call that ends without an answer is not charged: one ending with an
+    # exception, or a set the reading refuses.
+    ('work-failed-call-uncounted', 'jobs', 'style',
+     'if (JS_IsException(result)) { d_work_count(store->work,bytes);return result; }',
+     'if (JS_IsException(result)) return result;'),
+    ('work-refused-set-uncharged', 'jobs', 'style',
+     'result = charged(store,ctx,walked + built.used,result);',
+     'if (built.text != NULL) result = charged(store,ctx,walked + built.used,result);'),
+    # A computed `transition` from its longhands (view.c transition_value;
+    # TRANSITIONS.md § 9).
+    ('view-transition-duration-left-out-before-a-delay', 'view', 'view',
+     'bool write[5] = {false, !initial[1] || !initial[3], !initial[2], !initial[3], !initial[4]};',
+     'bool write[5] = {false, !initial[1], !initial[2], !initial[3], !initial[4]};'),
+    ('view-transition-all-always-written', 'view', 'view',
+     '        write[0] = !initial[0] || !(write[1] || write[2] || write[3] || write[4]);',
+     '        write[0] = true;'),
+    ('view-transition-lists-held-at-their-last', 'view', 'view',
+     '(void)list_item(text[k], length[k], i % counts[k], &part[k], &part_length[k]);',
+     '(void)list_item(text[k], length[k], i < counts[k] ? i : counts[k] - 1, &part[k], &part_length[k]);'),
+    ('view-transition-split-inside-an-easing', 'view', 'view',
+     "        if (i < length && text[i] == '(') depth++;", "        if (false) depth++;"),
+    ('view-transition-items-of-the-durations', 'view', 'view',
+     '    for (int32_t i = 0; i < counts[0]; i++) {\n        const char *part[5];',
+     '    for (int32_t i = 0; i < counts[1]; i++) {\n        const char *part[5];'),
+    ('view-transition-answers-nothing', 'view', 'view',
+     '    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);\n',
+     '    if (false && short_is_transition(s)) return transition_value(dom, ctx, text, length);\n'),
+    # document.all (all.c; LIBDOM.md § Objects and collections). Its names:
+    # an id names any element, a name only HTML's "all"-named kinds.
+    ('docall-name-kinds-only', 'collections', 'all',
+     '    default:\n        return false;\n    }\n}', '    default:\n        return true;\n    }\n}'),
+    ('docall-id-names-any', 'collections', 'all',
+     '    if (id != NULL && os64_streq(id->value, name)) return true;', '    (void)id;'),
+    # Only an array index is an index: no leading zero, nothing from 2^32-1.
+    ('docall-index-leading-zero', 'collections', 'all',
+     '    if (length == 0 || (text[0] == \'0\' && length != 1)) return false;', '    if (length == 0) return false;'),
+    ('docall-index-below-top', 'collections', 'all',
+     '        if (index >= UINT32_MAX) return false;\n    }\n    *result', '        if (index > UINT32_MAX) return false;\n    }\n    *result'),
+    # Presence is a scan for the first element supplying the name.
+    ('docall-supplied-scans', 'collections', 'all',
+     '        if (d_all_named_match(query->nodes[i], name)) return true;', '        if (false) return true;'),
+    # One element answers itself, two or more a collection.
+    ('docall-named-one-element', 'collections', 'all',
+     '    if (count == 1) return d_wrap(query->dom, ctx, query->nodes[first]);', '    if (count == 99) return d_wrap(query->dom, ctx, query->nodes[first]);'),
+    ('docall-named-two-collection', 'collections', 'all',
+     'i < query->count && count < 2; i++)', 'i < query->count && count < 1; i++)'),
+    # The keys: indices, then each name once, an array index's name left
+    # out, the ordinary own properties and the chain's names left out; the
+    # index count taken before the chain runs page code.
+    ('docall-keys-index-snapshot', 'collections', 'all',
+     '    if (result == 0) result = d_index_names(ctx, indices, &entries, &count);',
+     '    if (result == 0) result = d_index_names(ctx, query->count, &entries, &count);'),
+    ('docall-keys-array-index-left-out', 'collections', 'all',
+     "if (text == NULL || *text == '\\0' || array_index(text, os64_strlen(text), &index)) continue;",
+     "if (text == NULL || *text == '\\0' || ((void)index, false)) continue;"),
+    ('docall-keys-once', 'collections', 'all',
+     'seen = names[k] == atom;', 'seen = false;'),
+    ('docall-keys-ordinary-dropped', 'collections', 'all',
+     'int own = result == 0 ? JS_GetOwnProperty(ctx, NULL, object, names[k]) : -1;', 'int own = result == 0 ? 0 : -1;'),
+    ('docall-keys-ordinary-only-set', 'collections', 'all',
+     '    query->ordinary_only = true;', '    query->ordinary_only = false;'),
+    ('docall-keys-ordinary-only-cleared', 'collections', 'all',
+     '    query->ordinary_only = false;\n    held = kept;', '    held = kept;'),
+    ('docall-keys-chain-hides', 'collections', 'all',
+     'int shadowed = result == 0 && !JS_IsNull(prototype) ? JS_HasProperty(ctx, prototype, names[k]) : result;',
+     'int shadowed = result;'),
+    # item(), namedItem() and the call.
+    ('docall-item-undefined-absent', 'collections', 'all',
+     '    if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NULL;', '    if (argc < 1) return JS_NULL;'),
+    ('docall-item-integer-no-string', 'collections', 'all',
+     'if (JS_VALUE_GET_TAG(argv[0]) == JS_TAG_INT && JS_VALUE_GET_INT(argv[0]) >= 0) {', 'if (false) {'),
+    ('docall-item-index-string', 'collections', 'all',
+     '    else if (array_index(text, name.length, &index)) result', '    else if (false) result'),
+    ('docall-callable', 'collections', 'all',
+     '    return indexed_or_named(query, ctx, argc, argv);\n}\n\n/* A document', '    (void)argc; (void)argv;\n    return JS_NULL;\n}\n\n/* A document'),
+    ('docall-named-item-required', 'collections', 'all',
+     'if (argc < 1) return JS_ThrowTypeError(ctx, "Missing collection name");', 'if (argc < 1) return JS_NULL;'),
+    # The document's object: kept, of its kind, [[IsHTMLDDA]].
+    ('docall-same-object', 'collections', 'all',
+     '    if (kept != NULL) return JS_DupValue(ctx, kept->entry->value);', '    if (kept != NULL && false) return JS_DupValue(ctx, kept->entry->value);'),
+    ('docall-kind-is-all', 'collections', 'all',
+     '    query->kind = D_QUERY_DOCUMENT_ALL;\n', ''),
+    ('docall-html-dda', 'collections', 'all',
+     '    JS_SetIsHTMLDDA(ctx, value);\n', ''),
+    # The collections' hooks (collection.c): a name is visible when the
+    # chain does not have it, asked before the elements are read, and the
+    # query refreshed after.
+    ('docall-supplied-all-rules', 'collections', 'collection',
+     '    if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_supplied(query, name);\n', ''),
+    ('docall-key-chain-first', 'collections', 'collection',
+     'int reserved = JS_IsException(prototype) ? -1 : JS_IsNull(prototype) ? 0 : JS_HasProperty(ctx, prototype, atom);',
+     'int reserved = JS_IsException(prototype) ? -1 : 0;'),
+    ('docall-own-ordinary-only', 'collections', 'collection',
+     '    if (query->ordinary_only) return 0;\n', ''),
+    ('docall-own-refresh-after-chain', 'collections', 'collection',
+     '        if (query_receiver(ctx, object) != query || !refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);',
+     '        if (query_receiver(ctx, object) != query) {\n            JS_FreeCString(ctx, name);'),
+    ('docall-own-presence-makes-nothing', 'collections', 'collection',
+     '        if (desc == NULL) {\n            bool supplied', '        if (false) {\n            bool supplied'),
+    ('docall-own-all-value', 'collections', 'collection',
+     'value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)', 'value = false ? d_all_named(query, ctx, name)'),
+    ('docall-delete-index-in-range', 'collections', 'collection',
+     '        return index < query->count ? 0 : 1;', '        return 1;'),
+    ('docall-delete-index-refresh', 'collections', 'collection',
+     '        if (!refresh(query, ctx)) return -1;\n        return index < query->count ? 0 : 1;', '        return index < query->count ? 0 : 1;'),
+    ('docall-delete-unnamed-deletes', 'collections', 'collection',
+     '    if (name == NULL) return 1;', '    if (name == NULL) return 0;'),
+    ('docall-delete-supplied-refused', 'collections', 'collection',
+     '        : named_supplied(query, name) ? 0 : 1;', '        : 1;'),
+    ('docall-delete-name-refresh', 'collections', 'collection',
+     '    int deleted = query_receiver(ctx, object) != query || !refresh(query, ctx) ? -1', '    int deleted = query_receiver(ctx, object) != query ? -1'),
+    ('docall-define-supplied-refused', 'collections', 'collection',
+     '        if (supplied)\n            return JS_DefineProperty(', '        if (false && supplied)\n            return JS_DefineProperty('),
+    ('docall-define-refreshes', 'collections', 'collection',
+     '    int supplied = !refresh(query, ctx) ? -1 : d_all_supplied(query, name) ? 1 : 0;', '    int supplied = d_all_supplied(query, name) ? 1 : 0;'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -645,12 +1069,14 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'members' if args.members else 'view' if args.view else 'collections' if args.collections else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
 
 # The objects: given, or built once in this TMPDIR and found there again.
+# Built here, the suite has run its own probe on them (SUITE's arguments).
+suite_probes=set()
 if args.objects is None:
     tmp=pathlib.Path(os.environ.get('TMPDIR') or tempfile.gettempdir())
     note=tmp/'os64-dom-mutants-objects'
@@ -664,11 +1090,15 @@ if args.objects is None:
         if built.returncode or not said: raise SystemExit(f'the DOM host suite did not build its objects; see {args.logs}/objects.log')
         kept=pathlib.Path(said[-1].split(': ',1)[1])
         note.write_text(str(kept))
+        suite_probes={' '.join(shlex.split(SUITE)[2:])}
     args.objects=kept
 
-# The probes the chosen mutants run, each run once unmutated first (the sets
-# whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names') or args.probe}):
+# Every probe the chosen mutants run is run once unmutated first, and one
+# that fails stops the run: a probe already failing would read every mutant
+# as caught. The one exception is a probe the suite passed in this run while
+# building the objects. Objects given or found again were built by some
+# earlier run on some earlier tree, so their suite covers nothing here.
+for mode in sorted({mode_of(m) for m in mutants} - suite_probes):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
@@ -683,7 +1113,9 @@ maths=[]
 for line in raw.splitlines():
     if line.startswith('MATH_OBJS='): maths=shlex.split(line.split('=',1)[1])[0].split()
 objects=sorted(args.objects.glob('*.o'))
-objects=[p for p in objects if p.name!='userland_libos64_str.c.o']
+# A mutant links the sanitized probe's objects: the target profile's flag is
+# the other probe's, and the two define the same name.
+objects=[p for p in objects if p.name not in ('userland_libos64_str.c.o','profile-target.o')]
 objects.append(args.objects/'userland_libos64_str.c.o-local')
 if not (args.objects/'engine-quickjs.o').exists(): raise SystemExit('fully sanitized baseline objects required')
 # Each verdict is said on a line of its own as the runner reads it

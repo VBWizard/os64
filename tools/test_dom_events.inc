@@ -239,6 +239,18 @@ static void dom_event_handler_cases(void)
         "window.dispatchEvent(new Event('load'));assert(fired===1,'load listener on window');}",
         "handler-body-replace.js");
     dom_script(&f, LOG_IS("'replaced'"), "handler-body-replaced.js");
+    // A handler is a callback function, not an EventListener: one holding an
+    // object that cannot be called is kept, and invoking it does nothing,
+    // its handleEvent never read and nothing thrown (WebIDL's
+    // [LegacyTreatNonObjectAsNull]), on script's dispatch and the host's.
+    dom_script(&f, DOM_ASSERT
+        "{const o=document.getElementById('outer'),lure={get handleEvent(){log.push('looked up');return()=>log.push('called')}};"
+        "o.onclick=null;o.onmouseenter=lure;assert(o.onmouseenter===lure,'a non-callable object is kept');"
+        "o.dispatchEvent(new MouseEvent('mouseenter'));o.onclick=lure;}",
+        "handler-noncallable.js");
+    check(host_dispatch(&f, "outer", "click", &prevented) == OS64_JS_OK && !prevented,
+          "a host event at a non-callable handler is no error");
+    dom_script(&f, LOG_IS("'before|after'"), "handler-noncallable-ignored.js");
     fixture_free(&f);
 }
 
@@ -735,10 +747,12 @@ static void dom_script_flag_cases(void)
           "connected scripts are reported once each, a module among them: innerHTML and started scripts are not");
     check(os64_dom_script_start(f.binding, connected_scripts[2]) == 0, "a reported script was marked started");
     /* The classic methods connect scripts as appendChild does, but
-     * insertAdjacentHTML's are born started; and the dynamic loader's
-     * idiom (src set by property, then appended) connects a src script. */
+     * insertAdjacentHTML's and the HTML family's are born started; and the
+     * dynamic loader's idiom (src set by property, then appended) connects
+     * a src script. */
     dom_script(&f, DOM_ASSERT
         "host.insertAdjacentHTML('beforeend','<script id=adjacent>1<\\/script>');"
+        "host.appendHTMLUnsafe('<script id=unsafe>1<\\/script>');"
         "const loader=document.createElement('script');loader.id='loader';loader.src='/cdn/orchestrate.js';"
         "document.head.append(loader);const after=document.createElement('script');after.id='after';after.text='0';"
         "host.after(after);",
@@ -754,7 +768,8 @@ static void dom_script_flag_cases(void)
     check(connected_count == 5 && connected_scripts[3] == native_id((os64_html_node_t *)root, "loader") &&
           os64_html_attr(connected_scripts[3], "src") != NULL &&
           connected_scripts[4] == native_id((os64_html_node_t *)root, "after"),
-          "append and after connect scripts, a src set by property makes a src script, insertAdjacentHTML's never run");
+          "append and after connect scripts, a src set by property makes a src script, insertAdjacentHTML's and "
+          "appendHTMLUnsafe's never run");
     fixture_free(&f);
 }
 

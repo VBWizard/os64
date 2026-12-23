@@ -7,8 +7,8 @@
  * claims only where it must look like Chrome, having no viewer to show,
  * and how a native function prints. They are there while the binding's
  * agent (dom->agent) is Chrome's (way_chrome_major) and the Modern Web's
- * window objects row has made Navigator an interface, and absent
- * otherwise; the ones Chrome gives a secure context alone are there on a
+ * window objects row has made Navigator an interface (a dedicated
+ * worker's, its scope row WorkerNavigator), and absent otherwise; the ones Chrome gives a secure context alone are there on a
  * secure page alone. The host sets its agent after the binding is made
  * and again whenever it changes (d_agent_changed), and each time they are
  * put in place, taken away, or taken away and put back for another major,
@@ -850,11 +850,14 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
         JS_FreeAtom(ctx, atom);
     }
     dom->pdf_shown = false;
-    for (int p = 0; p < D_PDF_PLUGINS; p++) entry_gone(ctx, dom->plugins->value, (uint32_t)p, kPdfPlugins[p]);
-    for (int t = 0; t < D_PDF_TYPES; t++) entry_gone(ctx, dom->mime_types->value, (uint32_t)t, kPdfTypes[t]);
+    for (int p = 0; dom->plugins != NULL && p < D_PDF_PLUGINS; p++)
+        entry_gone(ctx, dom->plugins->value, (uint32_t)p, kPdfPlugins[p]);
+    for (int t = 0; dom->mime_types != NULL && t < D_PDF_TYPES; t++)
+        entry_gone(ctx, dom->mime_types->value, (uint32_t)t, kPdfTypes[t]);
     JSValue global = d_binding_global(dom, ctx);
-    static const char *const kGlobals[] = {"chrome", "NavigatorUAData"};
-    for (int i = 0; i < 2; i++) {
+    /* A worker's global was never given `chrome`: one there is the page's. */
+    static const char *const kGlobals[] = {"NavigatorUAData", "chrome"};
+    for (int i = 0; i < (d_is_worker(dom) ? 1 : 2); i++) {
         JSAtom atom = JS_NewAtom(ctx, kGlobals[i]);
         if (atom == JS_ATOM_NULL) continue;
         JS_DeleteProperty(ctx, global, atom, 0);
@@ -869,17 +872,22 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
  * V8's last (CHROME_LIKE.md § 4); -1, with an exception pending, when one
  * could not be. Each member on a prototype a page can reach is made as
  * WebIDL has an attribute, named and placed, by the call that defines it,
- * so what a page keeps on that prototype is not touched. */
+ * so what a page keeps on that prototype is not touched. A dedicated
+ * worker is given what Chrome's has (the kit's capture, WORKERS.md § W1,
+ * as built): NavigatorUAData, WorkerNavigator's deviceMemory and
+ * userAgentData, the native functions' form and V8's words; no
+ * doNotTrack, no PDF viewer, no screen and no `chrome`. */
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, unsigned major)
 {
+    bool worker = d_is_worker(dom);
     JSValue global = d_binding_global(dom, ctx);
     int placed = ua_show(dom, ctx, global, major);
     for (int i = 0; i < CH_NAVIGATOR && placed == 0; i++)
-        if (!kNavigatorSecure[i] || d_secure_context(dom))
+        if ((!kNavigatorSecure[i] || d_secure_context(dom)) && !(worker && i == CH_DO_NOT_TRACK))
             placed = defined(ctx, d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false));
-    if (placed == 0) placed = pdf_show(dom, ctx);
-    if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
-    if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
+    if (placed == 0 && !worker) placed = pdf_show(dom, ctx);
+    if (placed == 0 && !worker && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
+    if (placed == 0 && !worker) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
     if (placed == 0) placed = to_string_show(dom, ctx);
     if (placed == 0) placed = JS_SetErrorDialect(ctx, JS_ERROR_DIALECT_V8);
     JS_FreeValue(ctx, global);
@@ -893,7 +901,10 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype,
 void d_chrome_agent(os64_dom_t *dom)
 {
     unsigned major = way_chrome_major(dom->agent);
-    if (major == dom->chrome_major || dom->plugins == NULL) return;
+    /* Before the install has taken the engine's functions (a binding
+     * without the Modern Web's objects never does) there is nothing to
+     * bring. */
+    if (major == dom->chrome_major || dom->fn_proxy == NULL) return;
     os64_js_outcome_t outcome;
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
     if (ctx == NULL) return;
@@ -969,6 +980,13 @@ static int learn_function_classes(os64_dom_t *dom, JSContext *ctx)
 int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (pdf_interfaces_install(dom, ctx, global) < 0) return -1;
+    return d_chrome_worker_install(dom, ctx, global);
+}
+
+/* What a dedicated worker's global is given for the Chrome agent: the
+ * engine's functions alone, a worker having no PDF viewer. */
+int d_chrome_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
     JSValue function = JS_GetPropertyStr(ctx, global, "Function");
     if (JS_IsException(function)) return -1;
     dom->fn_prototype = d_retain(dom, ctx, JS_GetPropertyStr(ctx, function, "prototype"));

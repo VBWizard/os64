@@ -433,8 +433,9 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
             d_provider_leave(dom);
             return JS_NewBool(ctx, enabled);
         }
-        /* A page sizes a pool of workers by it, and there are no workers
-         * here, so it is a middling machine's count rather than this one's. */
+        /* A page sizes a pool of workers by it, so it is a middling
+         * machine's count rather than this one's: a window runs only so
+         * many workers at once (WORKERS.md § Bounds). */
         case C_HARDWARE_CONCURRENCY: return JS_NewInt32(ctx, 4);
         /* Pointer Events: a mouse, no touch screen. */
         case C_MAX_TOUCH_POINTS: return JS_NewInt32(ctx, 0);
@@ -1359,7 +1360,8 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"Text", D_PROTO_TEXT}, {"Comment", D_PROTO_COMMENT},
         {"DocumentFragment", D_PROTO_FRAGMENT}, {"Document", D_PROTO_DOCUMENT},
         {"DocumentType", D_PROTO_DOCTYPE}, {"Attr", D_PROTO_ATTR},
-        {"Element", D_PROTO_ELEMENT}, {"SVGElement", D_PROTO_SVG}, {"HTMLElement", D_PROTO_HTML_ELEMENT},
+        {"Element", D_PROTO_ELEMENT}, {"SVGElement", D_PROTO_SVG}, {"MathMLElement", D_PROTO_MATHML},
+        {"HTMLElement", D_PROTO_HTML_ELEMENT},
         {"HTMLFormElement", D_PROTO_FORM}, {"HTMLInputElement", D_PROTO_INPUT},
         {"HTMLTextAreaElement", D_PROTO_TEXTAREA}, {"HTMLSelectElement", D_PROTO_SELECT},
         {"HTMLOptionElement", D_PROTO_OPTION}, {"HTMLOptGroupElement", D_PROTO_OPTGROUP},
@@ -1442,13 +1444,15 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * already have (0f's P1b): a NodeList's (collection.c's static list
      * prototype, which childNodes and getElementsByName have too), an
      * HTMLCollection's (every other live collection), classList's and
-     * relList's DOMTokenList, dataset's DOMStringMap. None constructs. */
+     * relList's DOMTokenList, dataset's DOMStringMap, document.all's
+     * HTMLAllCollection (all.c). None constructs. */
     JSValue collection = JS_GetClassProto(ctx, dom->collection_class);
     JSValue tokens = JS_GetClassProto(ctx, dom->token_class);
     JSValue strings = JS_GetClassProto(ctx, dom->map_class);
+    JSValue all = JS_GetClassProto(ctx, d_all_class());
     const struct { const char *name; JSValueConst prototype; } kLists[] = {
         {"NodeList", dom->static_list->value}, {"HTMLCollection", collection},
-        {"DOMTokenList", tokens}, {"DOMStringMap", strings},
+        {"DOMTokenList", tokens}, {"DOMStringMap", strings}, {"HTMLAllCollection", all},
     };
     for (size_t i = 0; result == 0 && i < sizeof(kLists) / sizeof(kLists[0]); i++) {
         JSValue f = d_interface_new(ctx, kLists[i].name, 0, NULL, kLists[i].prototype, JS_UNDEFINED);
@@ -1459,6 +1463,7 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_FreeValue(ctx, collection);
     JS_FreeValue(ctx, tokens);
     JS_FreeValue(ctx, strings);
+    JS_FreeValue(ctx, all);
     return result;
 }
 
@@ -1504,6 +1509,21 @@ int d_interface_class(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSCl
     if (JS_IsException(f) ||
         JS_DefinePropertyValueStr(ctx, global, definition->class_name, f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
+    return 0;
+}
+
+int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
+{
+    /* What Chrome's WorkerNavigator has of the window's Navigator (the
+     * kit's capture, WORKERS.md § W1, as built), each the window's own
+     * getter, which answers from the navigator it is called on. */
+    static const struct { const char *name; int magic; } kMembers[] = {
+        {"appCodeName", C_APP_CODE_NAME}, {"appName", C_APP_NAME}, {"appVersion", C_APP_VERSION},
+        {"hardwareConcurrency", C_HARDWARE_CONCURRENCY}, {"language", C_LANGUAGE}, {"languages", C_LANGUAGES},
+        {"onLine", C_ON_LINE}, {"platform", C_PLATFORM}, {"product", C_PRODUCT}, {"userAgent", C_USER_AGENT},
+    };
+    for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++)
+        if (d_accessor(dom, ctx, prototype, kMembers[i].name, classic, kMembers[i].magic, false) < 0) return -1;
     return 0;
 }
 
@@ -1553,7 +1573,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_accessor(dom,ctx,image,"height",classic,C_HEIGHT,true) < 0 ||
         d_method(dom,ctx,doc,"captureEvents",classic,0,C_CAPTURE) < 0 ||
         d_method(dom,ctx,doc,"releaseEvents",classic,0,C_CAPTURE) < 0 ||
-        d_implementation_classic(dom,ctx) < 0 || d_attr_classic(dom,ctx) < 0) return -1;
+        d_implementation_classic(dom,ctx) < 0 || d_attr_classic(dom,ctx) < 0 || d_all_install(dom,ctx) < 0) return -1;
     const unsigned named_kinds[] = {D_PROTO_IMAGE,D_PROTO_FORM,D_PROTO_INPUT,
         D_PROTO_TEXTAREA,D_PROTO_SELECT,D_PROTO_BUTTON};
     for (unsigned i = 0; i < sizeof(named_kinds)/sizeof(named_kinds[0]); i++)

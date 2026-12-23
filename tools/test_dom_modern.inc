@@ -84,7 +84,16 @@ static char *modern_chain_shape(DomFixture *f)
         "|^(valueAsNumber|valueAsDate|stepUp|stepDown)$"
         "|^(text|link|vLink|aLink|bgColor|background|onpopstate|onhashchange|ononline|onoffline|onlanguagechange"
         "|onmessage|onmessageerror|onunhandledrejection|onrejectionhandled)$"
-        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel)$"
+        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel"
+        "|transitionrun|transitionstart|transitionend|transitioncancel"
+        "|webkitanimationstart|webkitanimationend|webkitanimationiteration|webkittransitionend)$"
+        /* MEMBERS.md's slice 3: the uncounted handler types (event.c's kUncounted) */
+        "|^on(beforeinput|beforematch|beforetoggle|cancel|close|command|contentvisibilityautostatechange|contextlost"
+        "|contextmenu|contextrestored|cuechange|dblclick|drag|dragend|dragenter|dragleave|dragover|dragstart|drop"
+        "|formdata|scrollend|securitypolicyviolation|select|selectstart|selectionchange|toggle|wheel|copy|cut|paste"
+        "|pointerrawupdate|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload|pagehide|pageshow"
+        "|storage|unload|gamepadconnected|gamepaddisconnected|pagereveal|pageswap|devicemotion|deviceorientation"
+        "|encrypted|waitingforkey|enterpictureinpicture|leavepictureinpicture)$"
         "|^on(loadstart|progress|suspend|abort|emptied|stalled|loadedmetadata|loadeddata|canplay|canplaythrough|playing|waiting|seeking|seeked|ended|durationchange|timeupdate|play|pause|ratechange|volumechange)$"
         "|^(setPointerCapture|releasePointerCapture|hasPointerCapture)$|^(animate|getAnimations)$"
         "|^(requestFullscreen|webkitRequestFullscreen|webkitRequestFullScreen|onfullscreenchange|onfullscreenerror)$"
@@ -96,10 +105,18 @@ static char *modern_chain_shape(DomFixture *f)
         "|^(target|download|ping|hreflang|type|referrerPolicy|coords|charset|name|rev|shape)$"
         "|^(accept|alt|autocomplete|defaultChecked|defaultValue|dirName|disabled|formAction|formEnctype|formMethod"
         "|formNoValidate|formTarget|height|indeterminate|max|maxLength|min|minLength|multiple|pattern|placeholder"
-        "|readOnly|required|size|src|step|width|align|useMap|form|labels|files|localName|namespaceURI|prefix|baseURI)$)/;"
-        "var documentRow=/^(readyState|onreadystatechange|visibilityState|hidden|onvisibilitychange|referrer|"
+        "|readOnly|required|size|src|step|width|align|useMap|form|labels|files|localName|namespaceURI|prefix|baseURI)$"
+        /* MEMBERS.md's table (members.c) */
+        "|^(role|aria[A-Z]\\w*|elementTiming|part|translate|accessKey|draggable|spellcheck|autocapitalize"
+        "|writingSuggestions|autocorrect|contentEditable|isContentEditable|enterKeyHint|inputMode"
+        "|virtualKeyboardPolicy|nonce|autofocus|webkitdirectory|async|crossOrigin|fetchPriority|event|htmlFor"
+        "|integrity|click|focus|blur|scrollIntoView|checkVisibility|decode|x|y|currentCSSZoom"
+        "|customElementRegistry|webkitMatchesSelector|getElementsByTagNameNS|isDefaultNamespace"
+        "|lookupNamespaceURI|lookupPrefix|getHTML|setHTMLUnsafe|(append|prepend|before|after|replaceWith)HTMLUnsafe)$)/;"
+        "var documentRow=/^(customElementRegistry|getElementsByTagNameNS|readyState|onreadystatechange|visibilityState|hidden|onvisibilitychange|referrer|"
         "activeElement|hasFocus|currentScript|title|prerendering|onprerenderingchange|domain|URL|documentURI|"
         "wasDiscarded|compatMode|dir|characterSet|charset|inputEncoding|contentType|lastModified|rootElement|"
+        "fgColor|linkColor|vlinkColor|alinkColor|"
         "clear|getSelection|createElementNS|importNode|adoptNode|links|scripts|createTreeWalker|createNodeIterator|"
         "createCDATASection|createProcessingInstruction|elementFromPoint|elementsFromPoint|timeline|"
         "exitFullscreen|webkitExitFullscreen|webkitCancelFullScreen|fullscreenElement|fullscreenEnabled|fullscreen|"
@@ -139,7 +156,10 @@ static void dom_modern_cases(void)
         /* slice 4's names: longhands, shorthands, aliases, flow-relative names */
         "assert('aspectRatio' in s&&'outline' in s&&'outline-offset' in s&&'wordWrap' in s);"
         "assert('marginInlineStart' in s&&'margin-inline' in s&&'borderBlockEnd' in s);"
-        "s.marginInlineStart='3px';assert(s.getPropertyValue('margin-inline-start')==='3px'&&s.marginLeft==='');"
+        /* libgarb maps the flow-relative name onto its physical longhand,
+         * so either name reads it (DEBTS.md, "An inline style keeps its
+         * text as written"). */
+        "s.marginInlineStart='3px';assert(s.getPropertyValue('margin-inline-start')==='3px'&&s.marginLeft==='3px');"
         "s.setProperty('animation-name','spin');assert(s.getPropertyValue('animation-name')==='spin');",
         "modern-on-style-member");
     /* The CSS namespace (css.c): its shape, and escape's rules, a code
@@ -172,7 +192,13 @@ static void dom_modern_cases(void)
         "[['(display: grid'],true],"
         /* The grammar failing is false, a `not` before it included. */
         "[['not'],false],[['not foo'],false],[['(color: red) or'],false],[['not (foo)'],true],"
-        "[['--x','a)'],false],[['--a.b','1'],true]];"
+        "[['--x','a)'],false],[['--a.b','1'],true],"
+        /* An attachment drawn as `scroll` is read and not supported. */
+        "[['background-attachment','scroll'],true],[['background-attachment','fixed'],false],"
+        "[['background-attachment','local'],false],[['background','red fixed'],false],"
+        "[['background','red local'],false],[['background','red scroll'],true],"
+        "[['(background-attachment: fixed)'],false],[['not (background-attachment: fixed)'],true],"
+        "[['not (background: red local)'],true]];"
         "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
         "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
         /* style is [PutForwards=cssText]: assigning it sets the text. */
@@ -180,6 +206,25 @@ static void dom_modern_cases(void)
         "assert(b.style.color==='red'&&b.getAttribute('style').indexOf('red')>=0,'style forwards to cssText');"
         "b.style='';assert(b.style.color==='','and back');",
         "modern-on-css-supports");
+    /* Transitions' names and values, as Chrome 159 answers them
+     * (TRANSITIONS.md § 9): -webkit- twins of all but transition-behavior,
+     * which came after the prefix. */
+    dom_script(&f, MODERN_ASSERT
+        "var cases=[[['-webkit-transition-behavior','normal'],false],[['transition','none 1s'],true],"
+        "[['transition','opacity 1s, none'],false],[['transition-property','all'],true],"
+        "[['transition-property','opacity, all'],true],[['transition','inherit'],true],"
+        "[['transition-property','default'],false],[['transition','unset'],true],"
+        "[['transition-duration','1s, -1s'],false],[['transition-delay','-1s'],true],"
+        "[['transition','opacity 1s ease-in 2s allow-discrete'],true],[['transition','allow-discrete opacity'],true],"
+        "[['transition','opacity normal normal'],false],[['transition-behavior','allow-discrete, normal'],true],"
+        "[['-webkit-transition-property','opacity'],true],[['transition',''],false],"
+        "[['transition-property','-webkit-transform, foo'],true]];"
+        "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
+        "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
+        "var s=document.body.style;"
+        "assert(!('webkitTransitionBehavior' in s)&&!('WebkitTransitionBehavior' in s),'no prefixed behavior');"
+        "assert('transitionBehavior' in s&&'webkitTransitionDelay' in s&&'WebkitTransition' in s&&'transition' in s);",
+        "modern-on-transition-names");
     dom_script(&f, MODERN_ASSERT
         "function tag(o){return Object.prototype.toString.call(o)}"
         "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object Document]');"
@@ -345,7 +390,8 @@ static void dom_modern_cases(void)
         "var order=[],init=new Proxy({},{get(t,k){if(typeof k==='string')order.push(k)}});new MouseEvent('m',init);"
         "assert(order.join()==='bubbles,cancelable,detail,view,which,altKey,ctrlKey,metaKey,modifierAltGraph,"
         "modifierCapsLock,modifierFn,modifierFnLock,modifierHyper,modifierNumLock,modifierScrollLock,modifierSuper,"
-        "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,relatedTarget,screenX,screenY',"
+        "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,movementX,movementY,relatedTarget,"
+        "screenX,screenY',"
         "'WebIDL reads the dictionary in order: '+order.join());"
         "order.length=0;new KeyboardEvent('k',init);"
         "assert(order.slice(order.indexOf('shiftKey')).join()==='shiftKey,charCode,code,isComposing,key,keyCode,location,"
@@ -1235,7 +1281,10 @@ static void dom_modern_cases(void)
         "assert(Object.getPrototypeOf(Node.prototype)===EventTarget.prototype&&Object.getPrototypeOf(Node)===EventTarget,'Node inherits EventTarget');"
         "assert(!Object.prototype.hasOwnProperty.call(Node.prototype,'addEventListener')&&"
         "typeof Node.prototype.addEventListener==='function','Node inherits the methods');"
-        "assert(Object.getPrototypeOf(window)===Window.prototype&&Object.getPrototypeOf(Window.prototype)===EventTarget.prototype,'the window chain');"
+        "assert(Object.getPrototypeOf(window)===Window.prototype&&"
+        "Object.prototype.toString.call(Object.getPrototypeOf(Window.prototype))==='[object WindowProperties]'&&"
+        "Object.getPrototypeOf(Object.getPrototypeOf(Window.prototype))===EventTarget.prototype,"
+        "'the window chain: WindowProperties between Window.prototype and EventTarget.prototype');"
         "assert(window instanceof Window&&window instanceof EventTarget&&Object.getPrototypeOf(Window)===EventTarget,'Window inherits EventTarget');"
         "assert(!Object.prototype.hasOwnProperty.call(window,'addEventListener')&&"
         "window.addEventListener===EventTarget.prototype.addEventListener,'the window inherits them');"

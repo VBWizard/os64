@@ -51,6 +51,8 @@ bool vc_color(VCur *c, garb_val_t *out);
 bool vc_url(VCur *c, garb_val_t *out);
 bool vc_image(VCur *c, garb_val_t *out);
 bool read_color_value(const garb_value_t *t, garb_color_t *out);
+// garb_color_t's `keyword` for `transparent`; a named colour's follow it.
+#define GARB_COLOR_KEYWORD_TRANSPARENT 1
 const garb_calc_t *read_calc(Arena *a, const garb_value_t *f, int accept, int *type);
 // Whether a longhand's value is read but laid out as something else until
 // its slice (props.c's kApproximated): not what @supports means.

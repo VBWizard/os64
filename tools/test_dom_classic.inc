@@ -39,7 +39,7 @@ static void dom_classic_cases(void)
         "assert(svg instanceof SVGElement&&svg.firstChild instanceof SVGElement&&!(b instanceof SVGElement));"
         "assert(Object.getPrototypeOf(SVGElement)===Element&&Object.getPrototypeOf(SVGElement.prototype)===Element.prototype);"
         "holder.innerHTML='<math><mi>x</mi></math>';var mathml=holder.firstChild.firstChild;"
-        "assert(mathml.constructor===Element&&!(mathml instanceof SVGElement));"
+        "assert(mathml.constructor===MathMLElement&&!(mathml instanceof SVGElement));"
         "var bad=false;try{new Element()}catch(e){bad=e instanceof TypeError&&e.message==='Illegal constructor'}assert(bad);"
         "bad=false;try{Element()}catch(e){bad=e instanceof TypeError}assert(bad);"
         "assert(Element.length===0&&Element.name==='Element');"
@@ -165,14 +165,15 @@ static void dom_classic_cases(void)
         "assert('webkitTransform' in style&&'WebkitTransform' in style&&'-webkit-transform' in style);"
         "style.webkitTransform='none';assert(style['-webkit-transform']==='none'&&style.WebkitTransform==='none');"
         "assert('gridGap' in style&&'grid-gap' in style&&!('-webkit-margin' in style));"
-        "assert(!('display-x' in style)&&!Object.prototype.hasOwnProperty.call(style,'margin'));",
+        "assert(!('display-x' in style)&&Object.prototype.hasOwnProperty.call(style,'margin'),'a name is the declaration\\'s own');",
         "classic-inline-style-names");
     /* CSSOM's list of an inline style's declarations: valid ones in order,
      * a shorthand as its longhands, a custom property by its name, each
      * once; length, item(), indices and an iterator over it. Setting or
      * removing a name takes away the declarations it covers, and a longhand
-     * removed from inside a shorthand is left there, as DEBTS.md books
-     * (the shorthand would have to be written back as text). The last
+     * removed from inside a shorthand leaves the shorthand written as the
+     * rest of its longhands (the style split's own cases are with the
+     * inline style's in test_dom_view.inc). The last
      * case is shaped like chatgpt.com's style bookkeeping, which spreads a
      * style to learn its names and removes each from another. */
     dom_script(&f,CLASSIC_ASSERT
@@ -183,7 +184,8 @@ static void dom_classic_cases(void)
         "assert(style.length===6&&style[0]==='color'&&style.item(1)==='margin-top'&&style[4]==='margin-left');"
         "assert(style[5]==='--Brand'&&style.item(6)===''&&style[6]===undefined&&style.item(-1)==='');"
         "assert([...style].join()==='color,margin-top,margin-right,margin-bottom,margin-left,--Brand');"
-        "assert(Object.keys(style).join()==='0,1,2,3,4,5'&&(5 in style)&&!(6 in style));"
+        "var keys=Object.keys(style);assert(keys.slice(0,6).join()==='0,1,2,3,4,5'&&isNaN(keys[6])&&(5 in style)&&!(6 in style),"
+        "'the indices, then the names');"
         "style[0]='width';assert(style[0]==='color');var refused=false;"
         "try{(function(){'use strict';style[0]='width'})()}catch(e){refused=e instanceof TypeError}"
         "assert(refused&&style[0]==='color');"
@@ -192,7 +194,7 @@ static void dom_classic_cases(void)
         "style.cssText='margin-top:1px;color:red;margin-left:2px';style.margin='3px';"
         "assert(style.length===5&&style[0]==='color'&&box.getAttribute('style').indexOf('margin-top')<0);"
         "style.cssText='margin:4px;color:red';style.removeProperty('margin-top');"
-        "assert(style.margin==='4px'&&style.length===5);"
+        "assert(style.margin===''&&style.length===4&&style.marginLeft==='4px'&&style.marginTop==='');"
         "style.cssFloat='left';assert(style.cssFloat==='left'&&style.getPropertyValue('float')==='left');"
         "style.cssText='';"
         "function yr(e,t){if(!e||!t)return e??void 0;let n=document.createElement('div').style;n.cssText=t;"

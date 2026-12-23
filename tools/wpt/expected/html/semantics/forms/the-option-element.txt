@@ -38,11 +38,13 @@ option-selected.html	not dirty
 option-text-backslash.html	Test for the backslash sign in option.text
 option-text-label.html	Option with empty label.
 option-text-label.html	Option with non-empty label.
+option-text-recurse.html	option.text should ignore PI children
 option-text-recurse.html	option.text should ignore comment children
 option-text-recurse.html	option.text should not recurse into HTML script elements
 option-text-recurse.html	option.text should not recurse into SVG script elements
 option-text-recurse.html	option.text should recurse
 option-text-recurse.html	option.text should recurse into MathML script elements
+option-text-recurse.html	option.text should recurse into null script elements
 option-text-recurse.html	option.text should work if a child of the option ends with a script
 option-text-recurse.html	option.text should work if the option is in a MathML script element
 option-text-recurse.html	option.text should work if the option is in an HTML script element

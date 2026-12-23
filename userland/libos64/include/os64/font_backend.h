@@ -85,6 +85,15 @@ typedef struct {
     char style[OS64_FONT_NAME_CAP];
     /* Nonnegative distances; line_height >= ascent + descent. */
     os64_font_pos_t ascent, descent, line_height;
+    /* Nonnegative widths at the face's size, what a text field's default
+     * width is measured in: the face's average advance (OS/2's
+     * xAvgCharWidth) and the width of the box every glyph fits in (head's
+     * xMax - xMin). A face without the average answers its '0''s advance,
+     * or else its widest advance, and then max_extent is 0: Blink adds the
+     * extent to a field's width only for a face with an average of its own,
+     * and 0 is how a reader knows. A face with an average but no box
+     * answers its widest advance for the box. */
+    os64_font_pos_t avg_advance, max_extent;
 } os64_font_face_info_t;
 
 typedef struct {

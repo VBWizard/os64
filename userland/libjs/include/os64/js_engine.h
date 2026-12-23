@@ -49,10 +49,12 @@ os64_js_realm_t *os64_js_settings_realm(os64_js_runtime_t *runtime,
  * See CONTRACT.md. */
 JSContext *os64_js_context(os64_js_runtime_t *runtime, const char *caller_abi,
                            os64_js_outcome_t *outcome);
-/* Serialize the slot check and process-global ID allocation together. A
- * zero-initialized process-lifetime slot receives one ID, reused on later
- * calls. Access the shared slot through this function; register the returned
- * ID separately in each runtime. NULL returns zero without engine entry. */
+/* A zero-initialized process-lifetime slot receives one process-global ID,
+ * reused on later calls, from any thread: a set slot is read without a
+ * lock, and the first assignment is serialized. Access the shared slot
+ * through this function; a direct read of it is ordered only after this
+ * thread has passed it through here. Register the returned ID separately in
+ * each runtime. NULL returns zero without engine entry. */
 JSClassID os64_js_class_id(JSClassID *slot);
 
 /* A host TASK: one execution deadline and one job cap, armed by task_begin,

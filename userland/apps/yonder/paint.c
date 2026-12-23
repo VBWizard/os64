@@ -314,10 +314,28 @@ os64_gui_rect_t yonder_box_edge(const flow_box_t *box, os64_gui_rect_t rect, flo
         return rect;
     const flow_style_t *s = box->style;
     int64_t e[4];
-    for (int k = 0; k < 4; k++) {
-        e[k] = px(s->border_width[k]);
-        if (edge == FLOW_EDGE_CONTENT && s->padding[k].kind == FLOW_LENGTH_PX)
-            e[k] += px(s->padding[k].value);
+    // The content edge is where layout put the content, a percentage or em
+    // padding resolved, taken as insets of the border box so `rect` may be
+    // in any coordinates. A span's piece, a line, a text run and a marker
+    // have no content box of their own (flow_box_t.content), so a span's
+    // piece takes the style's border and px padding, a percentage padding
+    // counting as none.
+    bool placed = box->kind != FLOW_BOX_SPAN && box->kind != FLOW_BOX_LINE &&
+                  box->kind != FLOW_BOX_TEXT && box->kind != FLOW_BOX_MARKER;
+    if (edge == FLOW_EDGE_CONTENT && placed) {
+        os64_gui_rect_t b = box->rect, c = box->content;
+        e[FLOW_LEFT] = (int64_t)c.x - b.x;
+        e[FLOW_TOP] = (int64_t)c.y - b.y;
+        e[FLOW_RIGHT] = ((int64_t)b.x + b.w) - ((int64_t)c.x + c.w);
+        e[FLOW_BOTTOM] = ((int64_t)b.y + b.h) - ((int64_t)c.y + c.h);
+        for (int k = 0; k < 4; k++)
+            e[k] = max64(0, e[k]);
+    } else {
+        for (int k = 0; k < 4; k++) {
+            e[k] = px(s->border_width[k]);
+            if (edge == FLOW_EDGE_CONTENT && s->padding[k].kind == FLOW_LENGTH_PX)
+                e[k] += px(s->padding[k].value);
+        }
     }
     int64_t w = max64(0, (int64_t)rect.w - e[FLOW_LEFT] - e[FLOW_RIGHT]);
     int64_t h = max64(0, (int64_t)rect.h - e[FLOW_TOP] - e[FLOW_BOTTOM]);
@@ -1955,17 +1973,107 @@ static void frame(const Painter *p, const flow_box_t *b)
         borders(p, b);
 }
 
+// `n` CSS pixels in the tree's units, at the verbs' zoom.
+static flow_unit_t css_units(const Painter *p, int32_t n)
+{
+    uint32_t z = p->v->zoom != 0 ? p->v->zoom : 1000;
+    return (flow_unit_t)(((int64_t)n * FLOW_UNITS_PER_PX * z + 500) / 1000);
+}
+
+// A text field's native well (FLOW_FIELD_WELL; FORMS_PAINT.md § 6),
+// Chrome's: the border box filled with the field's computed background
+// and edged 1px in its computed border colour, the corners 2px round,
+// drawn where frame() would draw the box its style declares, which it
+// replaces. A shadow the page gave it is drawn as frame() draws one.
+static void well(const Painter *p, const flow_box_t *b)
+{
+    flow_style_t s = *b->style;
+    for (int k = 0; k < 4; k++) {
+        s.border_width[k] = css_units(p, 1);
+        s.border_style[k] = FLOW_BORDER_SOLID;
+    }
+    for (int c = 0; c < 4; c++)
+        for (int k = 0; k < 2; k++)
+            s.radius[c][k] = (flow_length_t){FLOW_LENGTH_PX, css_units(p, 2), 0};
+    flow_box_t drawn = *b;
+    drawn.style = &s;
+    frame(p, &drawn);
+}
+
+// A solid ring `w` px wide whose outer edge is `at`, in `colour`, its
+// corners `radii` px round at that edge.
+static void solid_ring(const Painter *p, const flow_box_t *b, os64_gui_rect_t at, int32_t w,
+                       const int32_t radii[4][2], uint32_t colour)
+{
+    flow_style_t s = *b->style;
+    int32_t widths[4] = {w, w, w, w};
+    for (int k = 0; k < 4; k++) {
+        s.border_style[k] = FLOW_BORDER_SOLID;
+        s.border_color[k] = colour;
+    }
+    flow_box_t drawn = *b;
+    drawn.style = &s;
+    drawn.rect = at;
+    Round outer, inner;
+    round_shapes(&drawn, radii, widths, &outer, &inner);
+    round_borders(p, &drawn, &outer, &inner, widths);
+}
+
+// `outline-style: auto` (FOCUS.md § 6): what Chrome draws for its focus
+// ring, which the user-agent sheet gives a :focus-visible element. Two
+// tones, a 2px ring in the outline's colour with 1px of white outside it,
+// so it shows on dark paper too. On a text field, the native well or a box
+// of the page's own (a background, a border, a radius, `appearance: none`),
+// the dark ring lies inside the border box from its edge, over the
+// border's outer 2px (Chrome 159's ring on each, the kit's m4 and m11); on
+// anything else it straddles the outline's edge, 1px each side
+// (flow_outline_rect's ring is 1px wide, its outer edge the dark ring's).
+// A replaced control
+// whose widget is drawn over its box (a button the face draws, a
+// checkbox) would hide whatever of the ring lies on the box, so there the
+// dark ring is pushed out to lie wholly outside the border box at least.
+// Where each ring lies is libflow's (flow_focus_ring), asked of the tree
+// being painted so its widths are at the tree's zoom, not the view's: the
+// box's ink and the walk for the outlines a repaint meets are measured at
+// that zoom, so they hold every pixel drawn here. The corners follow the
+// box's radius grown by how far the ring lies outside the border edge,
+// and are 2px round at least. A wrapped
+// inline's ring is one per fragment (DEBTS).
+static void outline_auto(const Painter *p, const flow_box_t *b)
+{
+    flow_focus_ring_t focus;
+    if (!flow_focus_ring(p->tree, b, &focus))
+        return;
+    int32_t dark = focus.dark, light = focus.light;
+    os64_gui_rect_t at = focus.at;
+    int32_t grow = b->rect.x - at.x;
+    int32_t base[4][2], radii[4][2], outside[4][2];
+    flow_box_radii(b, base);
+    for (int c = 0; c < 4; c++)
+        for (int k = 0; k < 2; k++) {
+            int32_t r = base[c][k] > 0 ? base[c][k] + grow : 0;
+            radii[c][k] = r > dark ? r : dark;
+            outside[c][k] = radii[c][k] + light;
+        }
+    solid_ring(p, b, focus.extent, light, outside, 0xFFFFFF);
+    solid_ring(p, b, at, dark, radii, b->style->outline_color);
+}
+
 // A box's outline (CSS UI 4 § 3): a ring of the outline's width, style and
 // colour round where libflow says it is (flow_outline_rect), drawn as a
 // square border is — so its styles are a border's, dotted to outset — when
 // the walk hands it over, last in its stacking context, over everything
-// painted in it (paint_outline). Square whatever the box's radius:
-// following the corners is booked.
+// painted in it (paint_outline). Square whatever the box's radius, unless
+// it is `auto` (outline_auto, above).
 static void outline(const Painter *p, const flow_box_t *b)
 {
     os64_gui_rect_t ring;
     if (p->penned || !flow_outline_rect(b, &ring))
         return;
+    if (b->style->outline_auto) {
+        outline_auto(p, b);
+        return;
+    }
     flow_style_t s = *b->style;
     for (int k = 0; k < 4; k++) {
         s.border_width[k] = b->style->outline_width;
@@ -1978,25 +2086,13 @@ static void outline(const Painter *p, const flow_box_t *b)
     borders(p, &drawn);
 }
 
-// The picture or control inside an atom's borders and padding. A percentage
-// padding resolved against a width the public tree does not carry, so it
-// counts as none here; pictures and controls rarely have one.
+// The picture or control inside an atom's borders and padding: the content
+// box the layout placed (flow_box_t.content), so the painter and the layout
+// agree on every length kind a padding may be, a percentage and an em
+// included.
 os64_gui_rect_t yonder_content_rect(const flow_box_t *b)
 {
-    const flow_style_t *s = b->style;
-    int32_t e[4];
-    for (int k = 0; k < 4; k++) {
-        int32_t pad = s->padding[k].kind == FLOW_LENGTH_PX ? px(s->padding[k].value) : 0;
-        bool drawn = s->border_style[k] != FLOW_BORDER_NONE && s->border_style[k] != FLOW_BORDER_HIDDEN;
-        e[k] = pad + (drawn ? px(s->border_width[k]) : 0);
-    }
-    // An edge held to what an int32_t says, as the door holds the box's.
-    int64_t x = min64((int64_t)b->rect.x + e[FLOW_LEFT], INT32_MAX);
-    int64_t y = min64((int64_t)b->rect.y + e[FLOW_TOP], INT32_MAX);
-    int64_t w = max64(0, (int64_t)b->rect.w - e[FLOW_LEFT] - e[FLOW_RIGHT]);
-    int64_t h = max64(0, (int64_t)b->rect.h - e[FLOW_TOP] - e[FLOW_BOTTOM]);
-    return (os64_gui_rect_t){(int32_t)x, (int32_t)y, (int32_t)min64(w, INT32_MAX - x),
-                             (int32_t)min64(h, INT32_MAX - y)};
+    return b->content;
 }
 
 static void decorations(const Painter *p, const flow_box_t *b)
@@ -2285,12 +2381,21 @@ static void paint_box(void *ctx, const flow_box_t *b)
         return;
     case FLOW_BOX_ATOMIC:
     case FLOW_BOX_REPLACED:
-        if (b->style->visibility == FLOW_VISIBLE)
-            frame(p, b);
+        if (b->style->visibility == FLOW_VISIBLE) {
+            if (b->style->field == FLOW_FIELD_WELL)
+                well(p, b);
+            else
+                frame(p, b);
+        }
         // What each of these draws changes with no tick to say so.
         if (b->control >= 0 && b->replaced) {
             spoil(p);
-            p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
+            // A field whose paper this painter laid writes on it in the
+            // inks a text run of the box would have, its value filled as
+            // the page's text is (text_fill).
+            yonder_field_ink_t ink = {text_fill(p, b->style), ink_of(p, b->style->placeholder_color)};
+            p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view),
+                          b->style->field != FLOW_FIELD_NONE ? &ink : NULL);
         } else if (is_picture(b) || (b->replaced && flow_svg_root(b->node))) {
             spoil(p);
             p->v->image(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
@@ -3226,7 +3331,8 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
             fill(&p, viewport.x, viewport.y, viewport.w, viewport.h, TOP_BACKDROP);
         bool found = cover == NULL;
         if (t.top != NULL && (cover == NULL || cover_inside)) {
-            flow_visitor_t v = {top_visit, top_open, top_close, &t, top_outline, top_inside};
+            flow_visitor_t v = {top_visit, top_open, top_close, &t, top_outline, top_inside,
+                                paint_cache_walk(cache)};
             flow_visit_groups_from(tree, viewport, scroll, &v, cover_inside ? cover : t.top, &found);
             found = cover == NULL || found;
         }
@@ -3271,7 +3377,8 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
     }
     bool found = cover == NULL;
     if (root != NULL) {
-        flow_visitor_t v = {paint_box, group_open, group_close, &p, paint_outline, group_inside};
+        flow_visitor_t v = {paint_box, group_open, group_close, &p, paint_outline, group_inside,
+                            paint_cache_walk(cache)};
         if (cover == NULL)
             flow_visit_groups(tree, viewport, scroll, &v);
         else

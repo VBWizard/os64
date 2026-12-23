@@ -172,8 +172,8 @@ is worked from the one frame outside it.
   new layout's range, and found again by `flow_scroller_for`: an
   inline-block's first box is the atom on its line, not the container.
 - **A fragment link reveals its target in every box it is in**
-  (`flow_scroll_reveal`, the door's because `scrollIntoView` will want it
-  too): innermost first, each box asked to show the TARGET where the boxes
+  (`flow_scroll_reveal`, the door's because `scrollIntoView` walks the same
+  way, `flow_scroll_reveal_aligned`): innermost first, each box asked to show the TARGET where the boxes
   inside have moved it — not the box inside it, which may be wider than
   its view (CSSOM View's walk; Quinn, #201) — its top at the box's top,
   and across as little as shows it, as Firefox and Chrome reveal a
@@ -549,7 +549,7 @@ Chrome draws it.
 | Every layer of a list | — | done in S4c, below |
 | `background-clip: text` | — | done in S7c, § The text clip, below (the canvas's background is still drawn across the canvas whatever the clip says, as § 2.11.1 says and Chrome draws it) |
 | An inline box's origin and clip boxes | a piece in the public tree is its content area — inline padding and borders are neither laid out nor drawn — so every box of a piece is the piece itself | a page whose padded inline background matters |
-| A content box with percentage padding | the tree does not carry the width a percentage padding resolved against, so it counts as none, as for an atom's content | a page whose content-box background sits wrong |
+| A content box with percentage padding | done for every box but an inline box's piece, in forms paint P3a: `yonder_box_edge` reads the content box layout placed. A piece has no content box of its own, so a percentage padding still counts as none there | a page whose padded inline background matters, as the row above |
 | A scaled picture's smoothing | — | done in § Zoom, below |
 
 ## Layers (slice S4c)

@@ -149,6 +149,12 @@ DOMRect-nan.html	DOMRectReadOnly's height is NaN
 DOMRect-nan.html	DOMRectReadOnly's width is NaN
 DOMRect-nan.html	DOMRectReadOnly's x coordinate is NaN
 DOMRect-nan.html	DOMRectReadOnly's y coordinate is NaN
+DOMRectList.html	DOMRectList indexed getter
+DOMRectList.html	DOMRectList is exposed
+DOMRectList.html	DOMRectList is not [LegacyArrayClass]
+DOMRectList.html	DOMRectList item()
+DOMRectList.html	DOMRectList length
+WebKitCSSMatrix.worker.html	WebKitCSSMatrix in worker
 historical.html	CSSMatrix must be nuked
 historical.html	ClientRect must be nuked
 historical.html	ClientRectList must be nuked
@@ -278,3 +284,4 @@ idlharness.any.html	Stringification of new DOMRect()
 idlharness.any.html	Stringification of new DOMRectReadOnly()
 idlharness.any.html	idl_test setup
 idlharness.any.html	idl_test validation
+structured-serialization.html	DOMRectList clone

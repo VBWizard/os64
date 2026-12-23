@@ -218,18 +218,30 @@ static void frames_motion_refused_entries(void) {
 /* A frame whose trees have all gone holds back none of its page's buried
  * effects: its frame is removed, then the page's own animation is given
  * new keyframes before each of the page's layouts, and those rounds leave
- * the heap as rounds without them do. */
-static size_t frames_motion_page_rounds(bool bury) {
+ * the heap as rounds without them do. What the cascade retains between its
+ * renewals rises and falls with where a renewal lands, and rounds that
+ * bury renew it sooner, so the heap is read at renewals: the rounds run
+ * until the cascade has been renewed twice, and what stayed between the two
+ * is the rounds' own, counted with the rounds it took. */
+typedef struct { size_t blocks; int rounds; } frames_motion_rounds_t;
+static frames_motion_rounds_t frames_motion_page_rounds(bool bury) {
     char code[512];
-    size_t from=live;
-    for (int i=1;i<=FRAMES_MOTION_ROUNDS;i++) {
+    size_t floor=0;
+    int renewed=0, at=0;
+    uint64_t generation=garb_cascade_generation(g.page.cascade);
+    for (int i=1;renewed<2 && i<=FRAMES_MOTION_ROUNDS*4;i++) {
         snprintf(code,sizeof(code),"%sdocument.body.className='r%d'",
                  bury ? "panim.effect.setKeyframes([{backgroundColor:'#ff0000',marginLeft:(document.body.className"
                         "=='r0'?'1px':'2px')},{backgroundColor:'#ff0000'}]);" : "",i%2);
         check(frames_js(code),"frames motion: the page laid out again");
         frames_motion_settle();
+        if (garb_cascade_generation(g.page.cascade)==generation) continue;
+        generation=garb_cascade_generation(g.page.cascade);
+        if (renewed++==0) floor=live, at=i;
+        else return (frames_motion_rounds_t){live-floor,i-at};
     }
-    return live-from;
+    check(false,"frames motion: the rounds renewed the page's cascade twice");
+    return (frames_motion_rounds_t){0,0};
 }
 static size_t frames_motion_gone_frame(void) {
     const char *html_type="Content-Type: text/html\r\n";
@@ -243,10 +255,13 @@ static size_t frames_motion_gone_frame(void) {
     check(frames_js("document.getElementById('a').remove()"),"frames motion: the parent removes the frame");
     frames_motion_settle();
     (void)frames_motion_page_rounds(true);
-    size_t kept=frames_motion_page_rounds(false), buried=frames_motion_page_rounds(true);
-    check(frames_of(&g.page,"a")==NULL && buried==kept,
+    frames_motion_rounds_t kept=frames_motion_page_rounds(false), buried=frames_motion_page_rounds(true);
+    check(frames_of(&g.page,"a")==NULL && kept.rounds>0 && buried.rounds>0 &&
+              buried.blocks*(size_t)kept.rounds==kept.blocks*(size_t)buried.rounds,
           "frames motion: a frame whose trees have gone holds back none of its page's buried effects");
-    if (buried!=kept) printf("  %zu blocks left by burying rounds, %zu by the others\n",buried,kept);
+    if (buried.blocks*(size_t)kept.rounds!=kept.blocks*(size_t)buried.rounds)
+        printf("  %zu blocks left by %d burying rounds, %zu by %d others\n",buried.blocks,buried.rounds,
+               kept.blocks,kept.rounds);
     frames_load_drop();
     return live-before;
 }
@@ -2428,6 +2443,59 @@ static size_t frames_motion_controls(void) {
     return live-before;
 }
 
+/* A FRAME'S TRANSITION EVENTS, the reset idiom in its own realm
+ * (TRANSITIONS.md § 8): a listener on #a's transitionend that reads layout
+ * lays the frame out inside the frame's update step, which cancels #b's
+ * transition; that step never listed the cancel, so the frame's Page is
+ * not settled (transitions_stepped), and the next display frame's step
+ * sends #b's cancel at the time it was cancelled, after #a's end. A pass
+ * here is the window loop's, in its order: the display frame's start, the
+ * turns, the settle, the motion's tick, the frames' gathering (a task may
+ * have written into the frame's document) and their layouts, and the
+ * paint. */
+static void frames_tr_pass(uint64_t at) {
+    now_ms=at;
+    host_frame();
+    bool ready=transitions_ready();
+    (void)turns_pass();
+    if (transitions_settle_owed(ready)) transitions_settle();
+    motion_tick();
+    frames_resources();
+    (void)frames_lay_all();
+    ticks_before_paint();
+    host_paint(1000);
+    motion_painted();
+    frame_close();
+}
+static size_t frames_motion_transition_events(void) {
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,"Content-Type: text/html\r\n",
+        "<style>html,body{margin:0}#a{transition:width 100ms linear;width:100px;height:10px}"
+        "#b{transition:width 200ms linear;width:100px;height:10px}#a.off,#b.off{width:300px}</style>"
+        "<div id=a></div><div id=b></div><p id=log>-</p><script>var L=document.getElementById('log');"
+        "for(const id of ['a','b'])for(const t of ['transitionrun','transitionstart','transitionend',"
+        "'transitioncancel'])document.getElementById(id).addEventListener(t,e=>{L.textContent+=id+'.'+"
+        "e.type.slice(10)+':'+e.elapsedTime+'|'});"
+        "document.getElementById('a').addEventListener('transitionend',()=>{var b=document.getElementById('b');"
+        "b.style.transition='none';b.style.width='100px';void b.offsetWidth;b.style.transition='';});</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_motion_settle();
+    uint64_t at=now_ms;
+    check(frames_js("var d=document.getElementById('a').contentWindow.document;"
+                    "d.getElementById('a').className='off';d.getElementById('b').className='off'"),
+          "frames motion transitions: the frame's two class changes");
+    for (int i=1;i<=20;i++)
+        frames_tr_pass(at+(uint64_t)i*20);
+    Page *a=frames_of(&g.page,"a");
+    const char *got=a!=NULL ? frames_text_in(a,"log") : "(no frame)";
+    check(os64_streq(got,"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"),
+          "frames motion transitions: the cancel a listener's read made, at its time, after the end");
+    if (!os64_streq(got,"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"))
+        printf("  log %s\n",got);
+    frames_load_drop();
+    return live-before;
+}
+
 static void frames_motion_cases(void) {
     if (!s_frames_switch) {
         /* Frames off: no Page, no member, nothing of it drawn. */
@@ -2449,7 +2517,8 @@ static void frames_motion_cases(void) {
         frames_motion_unrecorded,frames_motion_own_last,frames_motion_refused_layout,frames_motion_owed_later,frames_motion_counts,
         frames_motion_struck,frames_motion_came_in_refused,frames_motion_step_script,frames_motion_asked_in_step,
         frames_motion_scrolls,frames_motion_two_levels,frames_motion_stamp_view,frames_motion_grouped,
-        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls};
+        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls,
+        frames_motion_transition_events};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -2489,7 +2558,8 @@ static void frames_motion_cases(void) {
         "frames motion: the forced whole views' drop returns the heap",
         "frames motion: the charged whole views' drop returns the heap",
         "frames motion: the answered trees' drop returns the heap",
-        "frames motion: the moving controls' drop returns the heap"};
+        "frames motion: the moving controls' drop returns the heap",
+        "frames motion: the transition events' drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

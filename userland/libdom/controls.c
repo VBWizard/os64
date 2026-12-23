@@ -193,8 +193,9 @@ JSValue d_reflection_get(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
         if (attr == NULL || attr->value[0] == '\0')
             return JS_NewString(ctx, d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank");
         return url_value(dom, ctx, attr->value);
+    case K_STRING_NULLABLE: return attr != NULL ? JS_NewString(ctx, attr->value) : JS_NULL;
     case K_ENUM: {
-        if (attr == NULL) return JS_NewString(ctx, row->missing);
+        if (attr == NULL) return row->missing != NULL ? JS_NewString(ctx, row->missing) : JS_NULL;
         size_t length = os64_strlen(attr->value);
         for (const char *const *word = row->keywords; *word != NULL; word++)
             if (os64_strlen(*word) == length && same_folded(*word, attr->value, length))
@@ -264,6 +265,13 @@ JSValue d_reflection_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     }
     if (row->kind == K_STRING_NULL_EMPTY && JS_IsNull(value)) {
         int64_t status = d_set_attr(dom, node, row->attribute, "", 0, false);
+        return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
+    }
+    /* A nullable string's or enumerated attribute's null removes it, and so
+     * does undefined, which WebIDL converts to null for a nullable type. */
+    if ((row->kind == K_STRING_NULLABLE || (row->kind == K_ENUM && row->missing == NULL)) &&
+        (JS_IsNull(value) || JS_IsUndefined(value))) {
+        int64_t status = d_set_attr(dom, node, row->attribute, NULL, 0, true);
         return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
     }
     DString text = {0};

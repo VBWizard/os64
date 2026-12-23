@@ -75,7 +75,10 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
  * its own drive a parser libhtml makes for that document
  * (os64_html_parser_for_document) in the arena that holds it, which builds
  * the tree in place: an element a script moves into the page while the
- * stream is open receives what later writes add, wherever it now is. The
+ * stream is open receives what later writes add, wherever it now is. A
+ * document Document.parseHTMLUnsafe made allows declarative shadow roots,
+ * and so does its writer's parser (with shadow trees on); every other
+ * document's writes keep their templates. The
  * record (DMadeWriter) is the arena's binding's; a call from another binding
  * of the cluster finds it there, and is refused once that binding has gone
  * (d_require_active), with nothing touched.
@@ -110,6 +113,10 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
 
 static const char kWriteRefused[] =
     "a document a script made could not take all that was written into it; what it took is kept";
+
+/* The declarative policy of a document Document.parseHTMLUnsafe made: it
+ * has no custom element registry, so no definition refuses a host. */
+static const os64_html_declarative_t kNoRegistry = {NULL, NULL};
 
 static DMadeWriter *writer_find(os64_dom_t *owner, const os64_html_node_t *document)
 {
@@ -213,8 +220,10 @@ static DMadeWriter *writer_open(os64_dom_t *owner, JSContext *ctx, const os64_ht
         return NULL;
     }
     int64_t status = OS64_HTML_OK;
-    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,
-                                                               D_BINDING_STARTED, &status);
+    DValue *entry = d_find(owner, document);
+    os64_html_parser_t *parser = os64_html_parser_for_document_declarative(
+        owner->document, (os64_html_node_t *)document, D_BINDING_STARTED,
+        d_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);
     if (parser == NULL) {
         d_html_error(ctx, status);
         d_free(owner, made);
@@ -600,6 +609,7 @@ static JSValue create_document(os64_dom_t *dom, JSContext *ctx, int argc, JSValu
     if (JS_IsUndefined(result) && name.length != 0)
         element = made(ctx, os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                         &status), &status);
+    if (element != NULL) d_members_made(element);
     if (JS_IsUndefined(result) && (name.length == 0 || element != NULL))
         document = document_made(dom, ctx);
     d_string_free(dom, &name);
@@ -789,6 +799,7 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst self, int argc, JS
         int64_t status = OS64_HTML_OK;
         os64_html_node_t *element = os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                                 &status);
+        if (element != NULL) d_members_made(element);
         result = element != NULL ? d_wrap_in(dom, ctx, element, document) : d_html_error(ctx, status);
     }
     d_string_free(dom, &ns);
@@ -828,11 +839,14 @@ static JSValue document_take(JSContext *ctx, JSValueConst self, int argc, JSValu
                                                                    "A document cannot be adopted");
     if (magic == T_IMPORT) return d_node_clone(dom, ctx, node, deep != 0, document);
     const os64_html_node_t *from = d_node_document(dom, node);
+    os64_dom_t *was = d_owner(dom, node);
     int64_t status = os64_page_node_adopt(dom->state, (os64_html_node_t *)document, (os64_html_node_t *)node);
     if (status != OS64_HTML_OK) return d_html_error(ctx, status);
     if (from != document) {
         /* The adopted images now answer to this document's binding, which a
-         * provider's answers for either document need not show. */
+         * provider's answers for either document need not show, and what
+         * their old binding kept of their decodes is rejected. */
+        d_image_decodes_adopted(was, node);
         d_images_moved(dom);
         d_custom_adopted(dom, node, from, document);
     }
@@ -903,6 +917,64 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
     }
     d_string_free(dom, &text);
     return result;
+}
+
+/* Document.parseHTMLUnsafe(html, options) (HTML § 8.5.1): a new HTML
+ * document of `html`, parsed by the document parser libhtml makes for a
+ * document of its own (os64_html_parser_for_document_declarative), not
+ * DOMParser's fragment, so a doctype decides its mode. Scripting is off: a
+ * script in it is born started and never runs, and noscript is markup.
+ * With shadow trees on it allows declarative shadow roots, under a policy
+ * that refuses no host (the document has no custom element registry), and
+ * keeps allowing them for a later open() (THE WRITER). The options are
+ * the HTML family's (d_html_options). `this` is not read: the method is
+ * static. */
+static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)self; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "parseHTMLUnsafe needs a string");
+    DString text = {0};
+    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
+    if (d_html_options(ctx, argc, argv) < 0) {
+        d_string_free(dom, &text);
+        return JS_EXCEPTION;
+    }
+    int64_t status = OS64_HTML_OK;
+    os64_html_node_t *document = document_made(dom, ctx);
+    os64_html_parser_t *parser = document == NULL ? NULL
+        : os64_html_parser_for_document_declarative(dom->document, document, D_BINDING_STARTED,
+                                                    dom->options.shadow_trees ? &kNoRegistry : NULL, &status);
+    if (parser == NULL) {
+        d_string_free(dom, &text);
+        return document == NULL ? JS_EXCEPTION : d_html_error(ctx, status);
+    }
+    /* As a write's: what the parse queues runs when it is over. */
+    if (d_reactions_push(dom, ctx) < 0) {
+        os64_html_parser_abandon(parser);
+        d_string_free(dom, &text);
+        return JS_EXCEPTION;
+    }
+    status = os64_html_parser_append(parser, text.data != NULL ? text.data : "", text.length);
+    d_string_free(dom, &text);
+    if (status == OS64_HTML_OK) status = os64_html_parser_status(parser)->refusal;
+    /* The end is parsed after the status is read: a refusal the end meets
+     * keeps what was parsed, as a close()'s does. */
+    if (status == OS64_HTML_OK) os64_html_parser_finish(parser);
+    else os64_html_parser_abandon(parser);
+    if (d_reactions_pop(dom, ctx) < 0) return JS_EXCEPTION;
+    if (status != OS64_HTML_OK) return d_html_error(ctx, status);
+    JSValue made = document_new(dom, ctx, document, D_DOCUMENT_HTML);
+    if (JS_IsException(made)) return made;
+    DValueMore *more = d_more(dom, ctx, d_find(dom, document));
+    if (more == NULL) {
+        JS_FreeValue(ctx, made);
+        return JS_EXCEPTION;
+    }
+    more->declarative_roots = true;
+    return made;
 }
 
 /* ── XMLSerializer (DOM Parsing § 3.1) ───────────────────────────────── */
@@ -976,6 +1048,11 @@ int d_implementation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     if (JS_IsException(parser) ||
         JS_DefinePropertyValueStr(ctx, global, "DOMParser", parser, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
+    JSValue document = JS_GetPropertyStr(ctx, global, "Document");
+    if (JS_IsException(document)) return -1;
+    int installed = d_method(dom, ctx, document, "parseHTMLUnsafe", parse_html_unsafe, 1, 0);
+    JS_FreeValue(ctx, document);
+    if (installed < 0) return -1;
     static const JSClassDef serializer_definition = {.class_name = "XMLSerializer"};
     id = os64_js_class_id(&serializer_slot);
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &serializer_definition) < 0) return -1;

@@ -109,18 +109,36 @@ size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap)
 // that reads that attribute at an ancestor (:lang(), :dir(), :disabled and
 // :enabled and the two that read them), so its change can turn a match
 // anywhere under the element.
+// `state_subject`, `state_left`, `state_has`: the OS64_HTML_STATE_* bits
+// the pseudo-classes that read them (:focus, :focus-visible,
+// :focus-within) read in a subject compound, so that a change of the bit
+// turns only the element's own match; left of a combinator or in an
+// nth-child's `of S`, so that it can turn matches under the element or
+// beside it; and inside a :has() argument, so that it can turn a :has()
+// at an ancestor. :fullscreen is in none of them: the cascade restyles
+// round a change of its bit whatever the rules read. `state_slotted`: a
+// bit read in the subject compound of a `::slotted()` rule (the slot's,
+// not the argument's), which matches at the slot but styles the elements
+// assigned to it, so a change of the bit turns their match and not the
+// slot's own. `slotted_has`: a :has() in such a compound, whose turn at
+// the slot turns the same.
 #define GARB_INDEX_MAX 16
 typedef struct {
     bool following, front_unbounded, back_unbounded, parent_state, filtered;
     bool ancestors, ancestors_preceding, has_filtered, style_attribute;
-    bool up_lang, up_dir, up_disabled;
+    bool up_lang, up_dir, up_disabled, slotted_has;
     uint8_t front_child, front_type, back_child, back_type;
+    uint8_t state_subject, state_left, state_has, state_slotted;
 } garb_selector_dependencies_t;
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list);
 // What `:empty` answers at `element`: no element child and no text child
 // with any characters; comments and the like do not count.
 // The cascade asks it again at a change, so the two answers are one function.
 bool garb_element_empty(const os64_html_node_t *element);
+// What `:disabled` answers at `element` (HTML's disabled: the attribute, a
+// disabled optgroup, a disabled fieldset outside its first legend), for
+// a reader that styles a control by it outside a selector.
+bool garb_element_disabled(const os64_html_node_t *element);
 // Whether two elements are of one type as the -of-type pseudo-classes count
 // it: the same namespace and the same name.
 bool garb_element_same_type(const os64_html_node_t *a, const os64_html_node_t *b);

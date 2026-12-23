@@ -1,0 +1,122 @@
+<!doctype html>
+<title>Dedicated workers</title>
+<style>body{font:16px sans-serif;margin:1em}li.pass{color:#060}li.fail{color:#a00}</style>
+<h1>Dedicated workers</h1>
+<p>Each line turns green when its worker answers as Chrome's does.</p>
+<ol id="out"></ol>
+<script>
+const out = document.getElementById('out');
+function line(name) {
+  const li = document.createElement('li');
+  li.textContent = name + ': waiting';
+  out.appendChild(li);
+  return (ok, said) => { li.className = ok ? 'pass' : 'fail'; li.textContent = name + ': ' + said; };
+}
+
+// A script of the page's own, a message there and back.
+{
+  const done = line('a script worker answers');
+  const w = new Worker('workers-echo.js', {name: 'echo'});
+  w.onmessage = e => done(e.data === 'echo:ping:echo', e.data);
+  w.onerror = e => done(false, 'error ' + e.message);
+  w.postMessage('ping');
+}
+
+// A blob: worker, its transfer list honoured.
+{
+  const done = line('a blob worker takes a transferred buffer');
+  const url = URL.createObjectURL(new Blob(['onmessage=e=>postMessage(e.data.byteLength)'],
+                                           {type: 'text/javascript'}));
+  const w = new Worker(url);
+  const buffer = new ArrayBuffer(8);
+  w.onmessage = e => done(e.data === 8 && buffer.byteLength === 0, 'length ' + e.data + ', left ' + buffer.byteLength);
+  w.postMessage(buffer, [buffer]);
+}
+
+// A data: worker.
+{
+  const done = line('a data: worker runs');
+  const w = new Worker('data:text/javascript,postMessage(typeof self.postMessage)');
+  w.onmessage = e => done(e.data === 'function', e.data);
+}
+
+// An error nothing in the worker cancels reaches the Worker as an ErrorEvent.
+{
+  const done = line('an uncaught error reaches the Worker');
+  const w = new Worker('data:text/javascript,throw new Error("boom")');
+  w.onerror = e => { e.preventDefault(); done(e instanceof ErrorEvent && /boom/.test(e.message), e.message); };
+}
+
+// An error neither the Worker nor anything else cancels reaches the
+// window's own error event.
+{
+  const done = line('an uncancelled error reaches the window');
+  addEventListener('error', e => {
+    if (/loud/.test(e.message)) { e.preventDefault(); done(e.filename.startsWith('data:'), e.message); }
+  });
+  new Worker('data:text/javascript,throw new Error("loud")');
+}
+
+// A script that is not there: a plain error event.
+{
+  const done = line('a missing script fires error');
+  const w = new Worker('workers-not-there.js');
+  w.onerror = e => done(!(e instanceof ErrorEvent), e.constructor.name);
+}
+
+// terminate(): a message posted after it is never answered.
+{
+  const done = line('terminate() ends a worker');
+  const w = new Worker('data:text/javascript,onmessage=e=>postMessage(e.data)');
+  let heard = 0;
+  w.onmessage = () => {
+    if (++heard > 1) return;
+    w.terminate();
+    w.postMessage('after');
+    setTimeout(() => done(heard === 1, 'heard ' + heard), 300);
+  };
+  w.postMessage('before');
+}
+
+// A MessagePort each way: the message held behind the page's port goes
+// with it, the worker answers on that port and sends a port of its own,
+// which the page answers on; then terminate() with both ports live, and a
+// post on the page's port throws nothing.
+{
+  const there = line('a MessagePort carries a waiting message to a worker');
+  const back = line("a worker's MessagePort carries the page's message back");
+  const after = line('a post on a port to a terminated worker throws nothing');
+  const w = new Worker('data:text/javascript,onmessage=e=>{const p=e.ports[0];' +
+    'p.onmessage=m=>{p.postMessage("heard "+m.data);const c=new MessageChannel();' +
+    'c.port1.onmessage=x=>c.port1.postMessage("worker got "+x.data);postMessage("mine",[c.port2])}}');
+  const c = new MessageChannel();
+  c.port1.onmessage = e => there(e.data === 'heard waiting' && e.origin === '', e.data);
+  c.port1.postMessage('waiting');
+  w.postMessage('take', [c.port2]);
+  w.onmessage = e => {
+    const p = e.ports[0];
+    p.onmessage = m => {
+      back(m.data === 'worker got to worker', m.data);
+      w.terminate();
+      try { c.port1.postMessage('late'); after(!('onclose' in MessagePort.prototype), 'quiet'); }
+      catch (x) { after(false, 'threw ' + x.name); }
+    };
+    p.postMessage('to worker');
+  };
+}
+
+// A worker's own requests: each line its answer, as the worker saw it.
+{
+  const lines = {
+    fetch: line("a worker's fetch reads a file of the page's"),
+    stream: line("a worker reads a response's body as a stream"),
+    xhr: line("a worker's XMLHttpRequest loads"),
+    sync: line("a worker's synchronous XMLHttpRequest loads"),
+    import: line('importScripts runs a library in the worker'),
+    missing: line('importScripts of a missing script throws NetworkError'),
+  };
+  const w = new Worker('workers-net.js');
+  w.onmessage = e => { const [name, ok, said] = e.data; lines[name](ok, said); };
+  w.onerror = e => { for (const name in lines) lines[name](false, 'error ' + e.message); };
+}
+</script>
