@@ -603,7 +603,7 @@ static flow_restyle_t restyle_in_place(flow_tree_t *tree, const os64_html_docume
         flow_frame_t *f = (flow_frame_t *)box->frame;
         if (f != NULL && f->box == box && f->kind == F_FRAME_TRANSFORM)
             transform_fill(f, box->style);
-        ink_grown(box);
+        ink_grown(box, tree->zoom);
         drawn_changed(box, true, stamp);
     }
     f_map_free(&written);

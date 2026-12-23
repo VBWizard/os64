@@ -980,11 +980,11 @@ mutants = [
     # A person's focus move names the other element as relatedTarget: the
     # document's own steps do (focus.c), which yonder's inputs run.
     ('focus-related-dropped', FOCUS_C,
-     '"focus", false, OS64_DOM_EVENT_FOCUS, old, outcome);\n',
-     '"focus", false, OS64_DOM_EVENT_FOCUS, NULL, outcome);\n', (SCRIPTS,)),
+     'fire_focus(dom, ctx, target, "focus", false, old, outcome);\n',
+     'fire_focus(dom, ctx, target, "focus", false, NULL, outcome);\n', (SCRIPTS,)),
     ('blur-related-dropped', FOCUS_C,
-     '"blur", false, OS64_DOM_EVENT_FOCUS, target, outcome);\n',
-     '"blur", false, OS64_DOM_EVENT_FOCUS, NULL, outcome);\n', (SCRIPTS,)),
+     'fire_focus(dom, ctx, old, "blur", false, target, outcome);\n',
+     'fire_focus(dom, ctx, old, "blur", false, NULL, outcome);\n', (SCRIPTS,)),
     ('submit-no-submitter', YONDER_C, '                           .related = by != NULL ? by->node : NULL};',
      '                           .related = (by != NULL && false) ? by->node : NULL};', (SCRIPTS,)),
     ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),

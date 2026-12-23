@@ -655,8 +655,8 @@ mutants = [
      '        webfonts_families_missing(fams, p->diag);\n    }',
      '    }', WINDOW),
     ('the-census-keys-on-the-layout-alone', YONDER,
-     'if (t->chars_layout == layout && t->chars_doc == doc && t->chars_version == version)',
-     'if (t->chars_layout == layout)', WINDOW),
+     '    if (t->chars_doc == doc && t->chars_version == version &&\n        (t->chars_layout == layout ||',
+     '    if (true &&\n        (t->chars_layout == layout ||', WINDOW),
     # #280 round 7: arrival owes the write after the first layout on screen;
     # a face drawn from no source says every one; overflowed counts are floors.
     ('arrival-owes-no-write', YONDER,

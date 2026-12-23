@@ -6286,6 +6286,98 @@ static void loop_view_media(void) {
         "media: a resize fires resize, then the list's change");
     loop_drop();
 }
+/* m14 (Chrome 159): style that hides the focused field with no change to
+ * the document, a media query on a resize or a rule the CSSOM inserts,
+ * blurs it at the rendering update, with no related target: the focus
+ * step keys on the style's generation (script_style_generation) as well
+ * as the document's version. The page writes what it heard only when
+ * `show` is clicked, since a write moves the document, and the resize is
+ * made with the document still. A CSSOM edit touches the sheet's tree
+ * (libdom rules.c), so either key answers it. */
+static void focus_style_update(void) {
+    host_frame();
+    check(view_turns(),"focus style: the rendering update settles");
+}
+static void focus_style_show(void) {
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    check(yonder_scripts_dispatch(g.page.scripts,probe_id("show"),&click,NULL,&outcome)==OS64_JS_OK,
+          "focus style: the page shows what it heard");
+}
+static void loop_view_focus_style(void) {
+    loop_page("<style>@media (max-width: 650px){#i{display:none}}</style><input id=i><input id=j><p id=out>-</p>"
+        "<p id=show onclick=\"document.getElementById('out').textContent=log.join(',')+'|'+document.activeElement.id\">s</p>"
+        "<p id=go onclick=\"document.getElementById('j').focus();log.length=0\">go</p>"
+        "<p id=rule onclick=\"document.styleSheets[0].insertRule('#j{visibility:hidden}',1)\">rule</p><script>var log=[];"
+        "for(const id of ['i','j'])for(const t of ['blur','focusout'])"
+        "document.getElementById(id).addEventListener(t,function(e){log.push(t+' '+id+' '+e.relatedTarget)});"
+        "onload=function(){document.getElementById('i').focus()}</script>");
+    check(loop_settle() && g.page.tree!=NULL,"focus style: the page arrives");
+    focus_style_show();
+    check(probe_text_is("out","|i"),"focus style: the field focused");
+    /* The step judges the shown field after the show's write. */
+    focus_style_update();
+    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    /* A resize as the window's does it: the view, and its layout owed. */
+    g.view.bounds.w=600;
+    g.relayout_due=true;
+    focus_style_update();
+    check(os64_html_version_beyond_focus(g.page.way.doc)==beyond,"focus style: a resize leaves the document still");
+    focus_style_show();
+    check(probe_text_is("out","blur i null,focusout i null|"),
+        "focus style: a media query that hides the focused field blurs it at the rendering update");
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    check(yonder_scripts_dispatch(g.page.scripts,probe_id("go"),&click,NULL,&outcome)==OS64_JS_OK,
+          "focus style: another field focused");
+    focus_style_update();
+    focus_style_show();
+    check(probe_text_is("out","|j"),"focus style: a rendering update keeps it");
+    focus_style_update();
+    check(yonder_scripts_dispatch(g.page.scripts,probe_id("rule"),&click,NULL,&outcome)==OS64_JS_OK &&
+          os64_dom_focused(yonder_scripts_binding(g.page.scripts))==probe_id("j"),
+          "focus style: a rule the CSSOM inserts leaves the field focused in its task");
+    focus_style_update();
+    focus_style_show();
+    check(probe_text_is("out","blur j null,focusout j null|"),"focus style: and blurs it at the rendering update");
+    frame_close();
+    loop_drop();
+    /* An animation of `visibility` to hidden keeps its field visible until
+     * it ends, with the document still; its end flips the value at a
+     * layout, and the field is let go at the rendering update after it. */
+    loop_page("<style>@keyframes hide{from{visibility:visible}to{visibility:hidden}}"
+        "#k.off{animation:hide 100ms linear forwards}</style><input id=k><p id=out>-</p>"
+        "<p id=show onclick=\"document.getElementById('out').textContent=log.join(',')+'|'+document.activeElement.id\">s</p>"
+        "<p id=off onclick=\"document.getElementById('k').className='off'\">off</p><script>var log=[];"
+        "document.getElementById('k').addEventListener('blur',function(e){log.push('blur k '+e.relatedTarget)});"
+        "onload=function(){document.getElementById('k').focus()}</script>");
+    check(loop_settle() && g.page.tree!=NULL,"focus style: the animation's page arrives");
+    focus_style_update();
+    check(yonder_scripts_dispatch(g.page.scripts,probe_id("off"),&click,NULL,&outcome)==OS64_JS_OK,
+          "focus style: the animation to hidden begins");
+    focus_style_update();
+    focus_style_update();
+    check(os64_dom_focused(yonder_scripts_binding(g.page.scripts))==probe_id("k"),
+          "focus style: the field stays focused while the animation runs");
+    uint64_t version=os64_html_version_beyond_focus(g.page.way.doc);
+    /* Display frames as the window's loop runs them: the animation's step,
+     * the turns, whose rendering update holds the focus step, and the
+     * paint the next animation frame waits for. */
+    for (int i=0; i<4; i++) {
+        now_ms+=60;
+        host_frame();
+        motion_tick();
+        check(view_turns(),"focus style: an animation frame settles");
+        host_paint(0);
+        motion_painted();
+        frame_close();
+    }
+    check(os64_html_version_beyond_focus(g.page.way.doc)==version,"focus style: the animation's end leaves the document still");
+    focus_style_show();
+    check(probe_text_is("out","blur k null|"),"focus style: the animation's end blurs the field at a rendering update");
+    frame_close();
+    loop_drop();
+}
 /* The three routes and their events (MODERN_WEB_BRIEFS.md § Slice 1b). */
 static void loop_view_history(void) {
     loop_page("<p id=out>-</p><script>var log=[];"
@@ -7295,6 +7387,7 @@ static void loop_view_cases(void) {
     loop_view_web_animations();
     loop_view_scroll();
     loop_view_media();
+    loop_view_focus_style();
     loop_view_history();
     loop_view_skips();
     loop_view_history_short();
@@ -22603,6 +22696,7 @@ int main(void)
         focus_load_cases();
         focus_frames_cases();
         focus_frame_ring_cases();
+        loop_view_focus_style();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"focus: text released");
         printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);

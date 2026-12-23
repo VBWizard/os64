@@ -984,31 +984,42 @@ os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool may, bool *ran, 
 /* The mutation consumer, inside libhtml's listener, which may not change
  * the document: it takes an insertion's autofocus candidates, and notes a
  * CHILDREN change that took the focused element, or FOCUS_WITHIN's foot,
- * out of the tree, moved or not. */
+ * out of the tree, moved or not, holding the focused element it took (a
+ * hold allocates nothing; a release could collect, so the fixup releases
+ * it). */
 void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change)
 {
     if (change->kind != OS64_HTML_CHANGE_CHILDREN) return;
     if (change->nadded != 0) autofocus_inserted(dom, change);
-    if (change->nremoved == 0 || dom->focus_removed) return;
-    if (taken(dom, dom->focused, change) || taken(dom, dom->focus_within, change)) dom->focus_removed = true;
+    if (change->nremoved == 0) return;
+    if (dom->focus_taken == NULL && taken(dom, dom->focused, change)) {
+        os64_html_hold(dom->document, dom->focused);
+        dom->focus_taken = dom->focused;
+        dom->focus_removed = true;
+    } else if (!dom->focus_removed && taken(dom, dom->focus_within, change)) {
+        dom->focus_removed = true;
+    }
 }
 
 /* What a noted removal owes: the focused element it took (or one moved
  * back in, Chrome's c15), let go with the bits cleared, then its blur and
  * focusout with no related target, inside the task the caller has open. An
  * exception already pending is set aside meanwhile; an uncatchable one
- * stops the events, the bits still written. A focus a listener made since
- * the removal keeps its bits. */
+ * stops the events, the bits still written. A moved element back in the
+ * tree is let go only while it is still the focus the removal took: a
+ * focus made since (the steps let the taken one go then) keeps the focus
+ * and its bits. */
 void d_focus_fixup(os64_dom_t *dom, JSContext *ctx)
 {
     if (!dom->focus_removed) return;
     dom->focus_removed = false;
-    const os64_html_node_t *gone = dom->focus_gone;
-    dom->focus_gone = NULL;
-    if (gone == NULL && dom->focused != NULL) {
+    const os64_html_node_t *gone = dom->focus_gone, *was = dom->focus_taken;
+    dom->focus_gone = dom->focus_taken = NULL;
+    if (gone == NULL && dom->focused != NULL && dom->focused == was) {
         gone = dom->focused;
         dom->focused = NULL;
     }
+    if (was != NULL) os64_html_release(dom->document, was);
     bits_clear_all(dom, gone);
     bits_relight(dom);
     if (gone == NULL) return;
@@ -1041,21 +1052,48 @@ static int focus_lost(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_
 
 /* ── THE FOCUS STEP (os64_dom_focus_step) ───────────────────────────── */
 
+/* The host's style generation in `*generation`, and whether the step can
+ * key on it: with no style provider nothing the step judges reads style
+ * (shown() hides nothing), so 0 keys it; with a provider and no generation
+ * there is nothing to key on, and the step judges every time. Style moves
+ * without the document (a media query on a resize, a sheet's load, an
+ * animation's or a transition's tick: Chrome's m14 blurs at the next
+ * rendering update), so the document's version alone cannot key it. */
+static bool style_now(os64_dom_t *dom, uint64_t *generation)
+{
+    *generation = 0;
+    if (dom->text_style == NULL) return true;
+    if (dom->style_generation == NULL) return false;
+    *generation = dom->style_generation(dom->style_generation_opaque);
+    return true;
+}
+
 /* At the rendering update: a removal no reactions pop answered is answered
  * here, and a focused element that stopped being focusable (disabled,
- * hidden, inert: Chrome's a01 to a03) is let go through the steps, its
- * blur sent then and not before. It is judged again only when the
- * document's version moved, so a still page costs one compare. */
+ * hidden, inert: Chrome's a01 to a03, m14) is let go through the steps,
+ * its blur sent then and not before. One that stays has FOCUS_WITHIN
+ * recorded again along the flat tree as it stands, which a slot, a slot's
+ * name or an ancestor's new shadow root may have changed with no removal
+ * of it (within_move: an unchanged chain writes nothing). All of it is
+ * judged again only when the document moved beyond its focus bits or the
+ * style moved (style_now), so a still page, or one whose focus alone
+ * moved, costs a compare and the host's one number. */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome)
 {
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     if (!door_open(dom, ran, outcome, false)) return outcome->status;
     if (dom->focus_removed) return in_task(dom, "blur", (FocusTask){fixup_task, NULL}, ran, outcome);
-    uint64_t version = os64_html_version(dom->document);
-    if (version == dom->focus_step_version) return outcome->status;
+    uint64_t style;
+    bool keyed = style_now(dom, &style);
+    if (dom->focus_step_judged && os64_html_version_beyond_focus(dom->document) == dom->focus_step_version &&
+        style == dom->focus_step_style)
+        return outcome->status;
     const os64_html_node_t *now = d_focus_now(dom);
     bool keep = now == NULL || d_focusable(dom, now, false);
-    dom->focus_step_version = os64_html_version(dom->document);
+    /* Read after the asking, which may have made the style current. */
+    dom->focus_step_version = os64_html_version_beyond_focus(dom->document);
+    dom->focus_step_judged = keyed && style_now(dom, &dom->focus_step_style);
+    if (keep && now != NULL) within_move(dom, now);
     if (keep) return outcome->status;
     return in_task(dom, "blur", (FocusTask){focus_lost, NULL}, ran, outcome);
 }
@@ -1064,12 +1102,13 @@ void d_focus_drain(os64_dom_t *dom)
 {
     if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
     if (dom->focus_gone != NULL) os64_html_release(dom->document, dom->focus_gone);
+    if (dom->focus_taken != NULL) os64_html_release(dom->document, dom->focus_taken);
     for (size_t k = 0; k < dom->focus_chain_n; k++) os64_html_release(dom->document, dom->focus_chain[k]);
     d_free(dom, dom->focus_chain);
     d_free(dom, dom->focus_spare);
     dom->focus_chain = dom->focus_spare = NULL;
     dom->focus_chain_n = dom->focus_chain_cap = 0;
-    dom->focused = dom->focus_gone = dom->focus_within = NULL;
+    dom->focused = dom->focus_gone = dom->focus_within = dom->focus_taken = NULL;
     dom->focus_removed = false;
     autofocus_empty(dom);
 }

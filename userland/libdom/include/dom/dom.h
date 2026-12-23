@@ -1105,6 +1105,13 @@ void os64_dom_set_computed(os64_dom_t *dom, os64_dom_computed_provider_t provide
  * callbacks. */
 void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t provider, void *opaque);
 
+/* The generation of the style those facts come from (dom/text_style.h),
+ * which keys the focus step: with one, a step finding neither the
+ * document nor the style moved asks the host nothing; with none, a step
+ * judges the focused element every time it runs. NULL removes it. Install
+ * outside callbacks. */
+void os64_dom_set_style_generation(os64_dom_t *dom, os64_dom_style_generation_t generation, void *opaque);
+
 /* HISTORY (HTML § The History interface; MODERN_WEB.md § Slice 1b): the
  * session's entries are the host's, and a script reaches them through
  * these. The state a script leaves with an entry is JSON text: what JSON
@@ -1381,7 +1388,10 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
 /* The focus's part of the rendering update, after the frame callbacks: a
  * focused element that is no longer focusable (made disabled, hidden or
  * inert) is let go with its `blur` and `focusout`, and a removal no
- * script's verb answered is answered, as one task (`*ran`). */
+ * script's verb answered is answered, as one task (`*ran`); one that stays
+ * has :focus-within recorded again along the flat tree as it stands. It
+ * judges again only when the document moved beyond its focus bits or the
+ * style generation moved (os64_dom_set_style_generation). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* AUTOFOCUS (HTML's autofocus candidates): the binding keeps the elements
  * inserted into its window document with an `autofocus` attribute, in

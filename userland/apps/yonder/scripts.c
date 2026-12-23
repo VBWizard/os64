@@ -1464,6 +1464,7 @@ static void binding_presenters(yonder_scripts_t *s)
         os64_dom_set_view(s->dom, &s->options.view);
     os64_dom_set_computed(s->dom, s->options.computed, s->options.opaque);
     os64_dom_set_text_style(s->dom, s->options.text_style, s->options.opaque);
+    os64_dom_set_style_generation(s->dom, s->options.style_generation, s->options.opaque);
     os64_dom_set_images(s->dom,&s->options.images);
     os64_dom_set_draw_image_observer(s->dom,s->options.draw_image_observer,s->options.opaque);
     if (root) {

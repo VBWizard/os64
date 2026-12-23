@@ -400,9 +400,17 @@ the tree mid-change, so the flag is acted on when the verb ends: the DOM's
 mutating members are [CEReactions] in the standard's IDL (`ce_reactions.inc`
 wraps `removeChild`, `remove`, `innerHTML`, `textContent`,
 `removeAttribute` and the rest), and the outermost `d_reactions_pop` runs
-the check after the queue it pushed. The check: the focused element is still
-connected and still of a focusable kind, else `d_focus_run(NULL, FIXUP)` at
-that document. A removal no script verb made (the parser, the host) is
+the check BEFORE the reactions the call queued, and again after them for
+what they removed (Chrome's m13: a wrapper's `disconnectedCallback` hears
+its focused input already blurred, and a focus it makes is its own). The
+check: the focused element is still connected and still of a focusable
+kind, else `d_focus_run(NULL, FIXUP)` at that document. The consumer holds
+the focused element a removal took, and a moved one back in the tree is
+let go only while it is still the focus, so a focus made between the
+removal and the check (a host's move, which waits for the focus step) is
+never taken for it. Chrome sends the removal's blur while the element is
+still in the tree, so a listener above it hears it; ours is sent after,
+at the element alone (DEBTS). A removal no script verb made (the parser, the host) is
 checked at the next focus step. The wrapper exists while custom elements
 do, a Modern Web row (`modern.c`); with the Modern Web off the check runs at
 the focus step alone (§ 12 Q2).
@@ -411,7 +419,17 @@ the focus step alone (§ 12 Q2).
 e02, e03). The focus step (`os64_dom_focus_step`), which yonder calls in
 its rendering step after the animation frame callbacks, runs the full
 focusable test (§ 2) on each focused element of the chain and unfocuses one
-that fails, as one task. e04 follows: a control disabled and enabled again within a
+that fails, as one task, and records FOCUS_WITHIN again for one that stays
+(§ 6). It judges again only when the document has moved beyond its focus
+bits or the host's style generation moved (`os64_dom_set_style_generation`,
+`dom/text_style.h`): style changes with the document still, and Chrome
+blurs a field a media query hides on a resize at the next rendering update
+(m14; a rule the CSSOM inserts, `sheet.disabled` and a rule hiding it do
+the same). yonder's generation is its Page's count of trees given, which a
+layout and a kept restyle each move, and a sentinel while the page on
+screen owes a layout for its view, sheets, pictures or fonts, so the step
+asks and the asking lays out in the same update (`script_style_generation`;
+`loop_view_focus_style` in the scripts host). e04 follows: a control disabled and enabled again within a
 task is never unfocused, because nobody looked in between. `type=hidden`
 and a lost `href` wait for the update although they change the kind, which
 is Chrome's answer (d07, d09, e02, e03) and the reason the verb-time check
@@ -477,7 +495,15 @@ focused element off its flat ancestors before its blur, and a blur
 listener can remove the common ancestor the bit was left on; a climb of
 the tree as it is now would leave those ancestors matching
 `:focus-within` with nothing focused (`test_dom_focus.inc`
-`dom_focus_within_chain_cases`).
+`dom_focus_within_chain_cases`). The same changes made while the element
+keeps the focus are answered at the focus step: when the document has
+moved beyond its focus bits (`os64_html_version_beyond_focus`), the step
+records the chain again along the flat tree as it stands, the shared tail
+untouched and an unchanged chain not written
+(`dom_focus_within_flat_cases`). Chrome 159 keeps the chain it set at the
+focus instead (the focus kit's m12: after `slot` moves from a to b, then
+a blur and a focus, both wrappers match, for good), which no page can
+use; Selectors 4 and the moveBefore WPT test want the flat tree's.
 
 **A document with no binding has bits too.** A page with scripts off, or
 a frame whose binding does not exist yet, has no libdom to write them, so
@@ -497,7 +523,12 @@ dependency summary says where each bit is read. A moved bit no rule reads
 marks nothing; one read only in subject compounds (`input:focus`,
 `.box:focus-within`) marks the element alone; one read left of a
 combinator or in an `of S` takes the attribute path's subtree and sibling
-walk; one read inside `:has()` climbs to the anchors. FOCUS_VISIBLE always
+walk; one read inside `:has()` climbs to the anchors. One read in a
+slot's compound of a `::slotted()` rule (`slot:focus-within::slotted(x)`)
+matches at the slot but styles what is assigned to it, so it marks the
+assigned elements, and a `:has()` there does the same when it turns at
+the slot; a slot read only in its own subjects still marks itself
+alone. FOCUS_VISIBLE always
 counts as read in a subject, because libflow's user-agent ring reads it
 and is no rule the cascade sees. `:fullscreen`'s bit, and a STATE change
 that names no bits, mark the subtree as before.
@@ -514,7 +545,14 @@ corners the box's radius plus the growth. Where a widget is drawn over
 the box (a button the face draws, a checkbox), the dark ring lies wholly
 outside the border box at least, so the widget does not cover it; Chrome
 draws a button's inside, over its border, which yonder's widget would
-hide.
+hide. Where both rings lie is libflow's (`flow_focus_ring`, asked of the
+tree, so the painter's widths are at the zoom the tree was laid out at,
+the one its ink is measured at, whatever its view's zoom), and every
+pixel they paint is the box's outline as libflow measures it
+(`flow_outline_ink`): its ink, the outline walk a repaint's part asks and
+what the box draws for `flow_box_covered`, so a focus move repainted in
+parts reaches the white edge where the ring comes and where it goes
+(`fp_ring_ink` and the forms-paint damage case 14).
 An author's `outline: none` takes it away, an author's outline draws in its
 place, and an inline box's pieces each get a ring (one round all of them is
 a DEBTS row).

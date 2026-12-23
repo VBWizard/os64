@@ -213,7 +213,10 @@ typedef struct {
     os64_dom_view_provider_t view;
     os64_dom_computed_provider_t computed;
     // innerText's facts (given `opaque`); zeroed, innerText is textContent.
+    // The generation of the style they come from (given `opaque`), which
+    // keys the focus step; zeroed, the step judges every time it runs.
     os64_dom_text_style_provider_t text_style;
+    os64_dom_style_generation_t style_generation;
     os64_dom_image_provider_t images;
     os64_dom_draw_image_fn draw_image_observer;
     // The media elements' host (dom/media.h), with its own opaque; zeroed,

@@ -116,14 +116,19 @@ size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap)
 // nth-child's `of S`, so that it can turn matches under the element or
 // beside it; and inside a :has() argument, so that it can turn a :has()
 // at an ancestor. :fullscreen is in none of them: the cascade restyles
-// round a change of its bit whatever the rules read.
+// round a change of its bit whatever the rules read. `state_slotted`: a
+// bit read in the subject compound of a `::slotted()` rule (the slot's,
+// not the argument's), which matches at the slot but styles the elements
+// assigned to it, so a change of the bit turns their match and not the
+// slot's own. `slotted_has`: a :has() in such a compound, whose turn at
+// the slot turns the same.
 #define GARB_INDEX_MAX 16
 typedef struct {
     bool following, front_unbounded, back_unbounded, parent_state, filtered;
     bool ancestors, ancestors_preceding, has_filtered, style_attribute;
-    bool up_lang, up_dir, up_disabled;
+    bool up_lang, up_dir, up_disabled, slotted_has;
     uint8_t front_child, front_type, back_child, back_type;
-    uint8_t state_subject, state_left, state_has;
+    uint8_t state_subject, state_left, state_has, state_slotted;
 } garb_selector_dependencies_t;
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list);
 // What `:empty` answers at `element`: no element child and no text child

@@ -947,6 +947,10 @@ struct os64_dom {
     /* innerText's provider (os64_dom_set_text_style), and its opaque. */
     os64_dom_text_style_provider_t text_style;
     void *text_style_opaque;
+    /* The generation of the style it answers from
+     * (os64_dom_set_style_generation), and its opaque. */
+    os64_dom_style_generation_t style_generation;
+    void *style_generation_opaque;
     struct os64_dom_computed *snapshot;
     JSClassID computed_class, media_class;
     DValue *computed_prototype, *media_prototype, *media_event_prototype;
@@ -1200,8 +1204,10 @@ struct os64_dom {
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
      * (the recorded chain's foot, below, held there, or NULL); the focused
      * element let go while the fixup was owed, whose blur that fixup sends
-     * (held, or NULL). */
-    const os64_html_node_t *focus_within, *focus_gone;
+     * (held, or NULL); and the focused element the owed fixup's removal
+     * took (held, or NULL), which the fixup lets go only while it is still
+     * the focus, so a focus made in between is never taken for it. */
+    const os64_html_node_t *focus_within, *focus_gone, *focus_taken;
     /* Every node FOCUS_WITHIN was written on, foot first (each held), so a
      * move or a loss clears the chain it set even where the flat tree has
      * since changed under it (a slot removed, an ancestor given a shadow
@@ -1211,9 +1217,13 @@ struct os64_dom {
      * new chain in. */
     const os64_html_node_t **focus_chain, **focus_spare;
     size_t focus_chain_n, focus_chain_cap;
-    /* The document version the focus step last judged the focused element
-     * at. */
-    uint64_t focus_step_version;
+    /* The document version beyond its focus bits
+     * (os64_html_version_beyond_focus) and the host's style generation the
+     * focus step last judged the focused element and recorded its chain
+     * at; `focus_step_judged` false until a step has, or after a step that
+     * had no generation to key on. */
+    uint64_t focus_step_version, focus_step_style;
+    bool focus_step_judged;
     DMutationConsumer focus_mutations;
     /* The window document's autofocus candidates (focus.c § AUTOFOCUS):
      * elements inserted with `autofocus`, in insertion order, each held;
