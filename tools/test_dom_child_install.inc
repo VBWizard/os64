@@ -363,9 +363,11 @@ static void dom_child_install_engine_cases(void)
         ChildInstallFixture f;
         if(!child_install_open(&f,policy,true)) abort();
         f.pending=child_install_document();
-        /* Binding header is the first target allocation; the next allocation
-         * is the fresh engine context. This is actual host OOM, not a cap. */
-        cut_arm(&engine_cut, attempts+2);
+        /* Binding header is the first target allocation and the parse of
+         * its address's origin the second (core.c allocate_binding); the
+         * next is the fresh engine context. This is actual host OOM, not a
+         * cap. */
+        cut_arm(&engine_cut, attempts+3);
         child=child_install_attempt(&f,&out);
         cut_disarm(&engine_cut);
         check(child.state==OS64_DOM_CHILD_RUNTIME_FAILED && !child.consumed,

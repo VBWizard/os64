@@ -169,11 +169,6 @@ static uint64_t now_ms(const os64_dom_t *dom)
     return d_host_now_ms(dom);
 }
 
-static const char *page_address(const os64_dom_t *dom)
-{
-    return dom->url != NULL ? dom->url : "about:blank";
-}
-
 static char *text_copy(os64_dom_t *dom, const char *text)
 {
     size_t length = os64_strlen(text);
@@ -182,13 +177,11 @@ static char *text_copy(os64_dom_t *dom, const char *text)
     return copy;
 }
 
-/* The origin a binding's messages carry and are judged by: its origin
- * settings, which are its authority whatever its address says, or, for a
- * binding without them, its address's origin (opaque without a token). */
+/* The origin a binding's messages carry and are judged by: its document's
+ * (d_document_origin). */
 static void message_origin(const os64_dom_t *dom, way_origin_t *out)
 {
-    if (dom->binding_origin != NULL) *out = *dom->binding_origin;
-    else way_origin_of(page_address(dom), 0, out);
+    d_document_origin(dom, out);
 }
 
 /* A message's engine half released (the registry's value, the clone, the

@@ -335,21 +335,27 @@ static void dom_storage_provider_cases(void)
 {
     FakeStore store = {0};
     storage_clock = 1000;
-    /* An opaque origin keeps its map for the page's life and asks nothing. */
+    /* An opaque origin is refused both areas, as other browsers refuse it,
+     * and asks nothing. */
     DomFixture f = storage_fixture("about:blank", &store);
     if (!fixture_ready(&f)) { fake_store_free(&store); return; }
-    dom_script(&f, STORAGE_ASSERT "localStorage.setItem('a','1');sessionStorage.setItem('b','2');"
-               "assert(localStorage.getItem('a')==='1');", "storage: an opaque origin's areas work");
-    os64_dom_storage_settle(f.binding);
+    dom_script(&f, STORAGE_ASSERT "throws('SecurityError',()=>localStorage);throws('SecurityError',()=>sessionStorage);",
+               "storage: an opaque origin is refused its areas");
     check(store.identities == 0 && store.loads == 0 && store.commits == 0 &&
           os64_dom_storage_due(f.binding) == UINT64_MAX,
-          "storage: an opaque origin's areas are never kept by the provider");
+          "storage: an opaque origin asks the provider nothing");
     fixture_free(&f);
+    /* But a file document's opaque origin keeps its map for the page's
+     * life, and asks nothing either. */
     f = storage_fixture("file:///home/page.html", &store);
     if (fixture_ready(&f)) {
-        dom_script(&f, "localStorage.setItem('a','1')", "storage: a file page's storage");
+        dom_script(&f, STORAGE_ASSERT "localStorage.setItem('a','1');sessionStorage.setItem('b','2');"
+                   "assert(localStorage.getItem('a')==='1');", "storage: a file page's areas work");
+        os64_dom_storage_settle(f.binding);
         os64_dom_drain(f.binding);
-        check(store.commits == 0, "storage: a file page's origin is opaque, and kept nowhere");
+        check(store.identities == 0 && store.loads == 0 && store.commits == 0 &&
+              os64_dom_storage_due(f.binding) == UINT64_MAX,
+              "storage: a file page's origin is opaque, and kept nowhere");
         fixture_free(&f);
     }
 
@@ -939,8 +945,52 @@ static void dom_storage_bound_cases(void)
     fake_store_free(&filled);
 }
 
+/* A standalone binding's document origin is worked out once, as the binding
+ * is made (address_origin), and every storage, cookie and self.origin read
+ * after copies it: with every allocation of an address parse's size refused,
+ * all three go on answering the page's origin however often they are asked,
+ * where a parse would read the refusal as an opaque origin (storage and
+ * cookies a SecurityError, self.origin "null"). The address's query and
+ * fragment name no part of it. */
+static void dom_storage_stored_origin_cases(void)
+{
+    FakeStore store = {0};
+    DomFixture f = storage_fixture("https://example.test/page?q=a b#h", &store);
+    if (!fixture_ready(&f)) return;
+    os64_dom_cookies_t cookies = {cookie_get, cookie_set, NULL, NULL};
+    os64_dom_set_cookies(f.binding, &cookies);
+    fail_size = sizeof(os64_url_t);
+    dom_script(&f, STORAGE_ASSERT
+               "for(var i=0;i<200;i++){localStorage.setItem('k',''+i);sessionStorage.getItem('k');"
+               "assert(document.cookie==='a=1; b=2','cookie '+i);document.cookie='c=3';"
+               "assert(self.origin==='https://example.test','origin '+i+': '+self.origin)}"
+               "assert(localStorage.getItem('k')==='199','stored');",
+               "storage: the document's origin is read, never parsed, after the binding is made");
+    fail_size = 0;
+    fixture_free(&f);
+    fake_store_free(&store);
+    /* With no memory for that one parse the binding is refused: an opaque
+     * origin kept for the document's life would be a wrong answer. */
+    DomFixture bare = fixture_base(0, 0, 0);
+    if (bare.runtime == NULL || bare.state == NULL) return;
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/page";
+    os64_js_outcome_t outcome;
+    fail_size = sizeof(os64_url_t);
+    os64_dom_t *refused = os64_dom_create(bare.runtime, bare.document, bare.state, &options, &outcome);
+    fail_size = 0;
+    check(refused == NULL && outcome.status == OS64_JS_HOST_FAILURE,
+          "storage: no memory to work out the address's origin refuses the binding");
+    if (refused != NULL) { os64_dom_drain(refused); os64_dom_free(refused); }
+    os64_js_destroy(bare.runtime);
+    os64_page_state_free(bare.state);
+    os64_html_document_free(bare.document);
+    check(live == 0 && dom_live == 0, "storage: a refused binding leaves nothing behind");
+}
+
 static void dom_storage_cases(void)
 {
+    dom_storage_stored_origin_cases();
     dom_storage_shape_cases();
     dom_storage_page_code_cases();
     dom_storage_bound_cases();

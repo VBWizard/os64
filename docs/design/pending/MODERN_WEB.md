@@ -1050,8 +1050,9 @@ rows in `modern.c`, a file each in libdom, and yonder's store.
   standard counts (two bytes a UTF-16 code unit of every key and value),
   plus a cap of 65,536 keys, which bounds what the quota cannot (a
   one-character key costs the quota two bytes and the heap a record). An
-  opaque origin (a file, `about:blank`) gets areas that work and are kept
-  nowhere. `key(n)`'s order is the map's: a removal moves the last key into
+  opaque origin is refused both areas, as other browsers refuse it, except a
+  file document's, which gets areas that work and are kept nowhere (IFRAME.md
+  § As built, F3.1). `key(n)`'s order is the map's: a removal moves the last key into
   its place, so a change list of n removals (what `clear()` makes) is
   linear work.
 - **`performance`** (`performance.c`): `now()` and `timeOrigin` coarsened

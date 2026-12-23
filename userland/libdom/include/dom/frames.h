@@ -32,8 +32,15 @@ typedef struct os64_dom_context os64_dom_context_t;
  * cluster's alone and carries no mark that says so, so a token from another
  * cluster is a misuse the call cannot detect. Copying a token is how an
  * inherited origin is spelled. False when the cluster is poisoned, drained or
- * out of tokens; *out is unchanged then. */
+ * out of tokens; *out is unchanged then. The token carries no file mark
+ * (way_origin_t's `file`). */
 bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *, way_origin_t *out);
+/* A token for the opaque origin `of` names, one way_origin_of made from an
+ * address: it keeps `of`'s file mark, which decides whether the document
+ * bound with it has storage (a file document's opaque origin does, every
+ * other opaque origin's does not). `of` may be `out`. False as above, and
+ * for a NULL `of`. */
+bool os64_dom_cluster_opaque_origin_for(os64_dom_cluster_t *, const way_origin_t *of, way_origin_t *out);
 
 /* os64_dom_create_in_realm with an origin: the ROOT document's binding. Same
  * ownership contract: refusal before `consumed` leaves document and state with
