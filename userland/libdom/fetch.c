@@ -1750,12 +1750,13 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
                 JS_ThrowTypeError(ctx, "The referrer is not an address");
                 result = -1;
             } else {
-                /* about:client, or an address not of this origin, is the
+                /* about:client, or an address not of the document's origin
+                 * (an address's opaque origin is the same as none), is the
                  * client: the page itself. */
-                char mine[WAY_ORIGIN_TEXT_MAX], theirs[WAY_ORIGIN_TEXT_MAX];
-                bool same = d_origin(parsed, theirs, sizeof(theirs)) &&
-                            d_origin(dom->url != NULL ? dom->url : "about:blank", mine, sizeof(mine)) &&
-                            os64_streq(mine, theirs) && !os64_streq(mine, "null");
+                way_origin_t mine, theirs;
+                d_document_origin(dom, &mine);
+                way_origin_of(parsed, 0, &theirs);
+                bool same = way_origin_same(&mine, &theirs);
                 const char *chosen = os64_streq(parsed, "about:client") || !same ? "about:client" : parsed;
                 js_free(ctx, q->referrer);
                 q->referrer = engine_dup(ctx, chosen, os64_strlen(chosen));

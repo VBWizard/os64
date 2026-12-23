@@ -976,7 +976,10 @@ static void asks_form(DomFixture *f, MissFixture *m, const char *object, const c
 }
 static void dom_census_asks_cases(void)
 {
-    DomFixture f=fixture_new(NULL);
+    /* An address, so a listing that reads every member of window reads
+     * localStorage and document.cookie without the opaque origin's refusal. */
+    os64_dom_options_t at=os64_dom_default_options();at.url="https://example.test/page";
+    DomFixture f=fixture_new(&at);
     if(!fixture_ready(&f)) return;
     MissFixture m={0};
     /* Installed listing hook first: making the member census lists window

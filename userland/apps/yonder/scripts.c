@@ -1441,12 +1441,13 @@ static size_t own_stack_bytes(void)
 
 // The binding's origin (`frames`): the page's own, from its committed
 // address, or an opaque token of this cluster for an address with no tuple
-// origin (file:, data:, about:blank). way_origin_of names no cluster's
-// token, so its opaque answer is never used as one.
+// origin (file:, data:, about:blank), keeping a file: address's mark.
+// way_origin_of names no cluster's token, so its opaque answer is never
+// used as one.
 static void frames_origin(yonder_scripts_t *s, os64_dom_cluster_t *cluster, way_origin_t *origin)
 {
     way_origin_of(s->url, 0, origin);
-    if (origin->opaque && !os64_dom_cluster_opaque_origin(cluster, origin))
+    if (origin->opaque && !os64_dom_cluster_opaque_origin_for(cluster, origin, origin))
         os64_memset(origin, 0, sizeof(*origin));
 }
 
@@ -2225,7 +2226,8 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
 
 // The origin a frame's document is bound with: `origin` when it is a tuple;
 // a new opaque token of the cluster's when it is opaque (a refused or
-// failed load's empty document, a file:); and with no `origin`, the one an
+// failed load's empty document, a file:, whose mark it keeps); and with no
+// `origin`, the one an
 // about:blank document inherits, its holder's (the root's for a frame of
 // the root's document). False when the cluster gives no token.
 static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, const way_origin_t *origin,
@@ -2236,7 +2238,7 @@ static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, cons
         return true;
     }
     *out = *origin;
-    return !out->opaque || os64_dom_cluster_opaque_origin(s->kept->cluster, out);
+    return !out->opaque || os64_dom_cluster_opaque_origin_for(s->kept->cluster, out, out);
 }
 
 // The address a host's document.cookie is of: a member's that inherits its
@@ -4191,6 +4193,58 @@ bool yonder_scripts_focus_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     if (ran)
         judged(s, out);
     return ran;
+}
+
+bool yonder_scripts_focus_step_owed(yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_focus_step_owed(s->dom);
+}
+
+// libdom hears a binding's candidates through its mutation listener, which
+// it installs under the Modern Web or in a frames cluster
+// (d_create_in_realm).
+bool yonder_scripts_autofocus_kept(const yonder_scripts_t *s)
+{
+    return s != NULL && (s->options.modern || s->options.frames);
+}
+
+bool yonder_scripts_autofocus_owed(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && os64_dom_autofocus_owed(s->dom);
+}
+
+bool yonder_scripts_autofocus_flush(yonder_scripts_t *s, bool *took, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    *took = false;
+    if (!yonder_scripts_autofocus_owed(s))
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_autofocus_flush(s->dom, took, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_autofocus_flush(yonder_frame_t *f, bool *took, os64_js_outcome_t *out)
+{
+    *took = false;
+    return frame_task_begin(f, out) && yonder_scripts_autofocus_flush(f->own, took, out);
+}
+
+void yonder_scripts_autofocus_drop(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead)
+        os64_dom_autofocus_drop(s->dom);
+}
+
+void yonder_scripts_autofocus_close(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead)
+        os64_dom_autofocus_close(s->dom);
 }
 
 bool yonder_frame_focus_step(yonder_frame_t *f, os64_js_outcome_t *out)

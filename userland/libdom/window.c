@@ -506,7 +506,10 @@ static JSValue url_part(JSContext *ctx, const char *url, int part)
     if (part == L_HREF) return JS_NewString(ctx, url);
     if (part == L_HASH) return JS_NewString(ctx, hash[0] == '#' && hash[1] != '\0' ? hash : "");
     if (part == L_ORIGIN) {
-        /* d_origin's, the one serialization: storage is kept by it. */
+        /* The ADDRESS's origin, as HTML has location.origin, which is not
+         * always the document's (an about:blank frame's inherited one, which
+         * storage is kept by: d_document_origin); both are libway's
+         * serialization, so where the two origins are one they read alike. */
         char origin[WAY_ORIGIN_TEXT_MAX];
         return JS_NewString(ctx, d_origin(url, origin, sizeof(origin)) ? origin : "null");
     }

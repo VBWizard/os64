@@ -14,6 +14,11 @@
 #include "quickjs.h"
 
 #define D_BUCKETS 256
+/* The autofocus candidates a binding keeps (focus.c § AUTOFOCUS): HTML's
+ * list has no bound, but the flush takes the first that can be focused,
+ * and a page inserting more before the first rendering update loses only
+ * the later ones. */
+#define D_AUTOFOCUS 16
 /* HTML's PDF viewer plugins, and the MIME types each has (chrome.c). */
 #define D_PDF_PLUGINS 5
 #define D_PDF_TYPES 2
@@ -137,6 +142,9 @@ enum {
     /* HTMLMediaElement's and HTMLAudioElement's (media.c), and
      * HTMLVideoElement's (video.c), the media row's. */
     D_PROTO_MEDIA, D_PROTO_AUDIO, D_PROTO_VIDEO,
+    /* HTMLObjectElement's and HTMLEmbedElement's, the embedded content
+     * row's (frames.c). */
+    D_PROTO_OBJECT, D_PROTO_EMBED,
     /* MathMLElement's, under Element as SVGElement's is. */
     D_PROTO_MATHML, D_PROTO_COUNT
 };
@@ -736,6 +744,15 @@ struct os64_dom {
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
+    /* The origin of the address the binding was made at (url.c
+     * d_address_origin), worked out once at creation and never again. It is
+     * the document's origin when `binding_origin` is NULL (d_document_origin):
+     * a document's origin is fixed when it is made, and what moves its
+     * address afterwards (pushState and replaceState, a fragment, a host's
+     * os64_dom_history_moved) keeps it within that document, while a keep,
+     * the one change of document a binding outlives, needs a
+     * `binding_origin`. */
+    way_origin_t address_origin;
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
     uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
@@ -810,6 +827,9 @@ struct os64_dom {
     /* CDATASection's and ProcessingInstruction's prototypes, refining a
      * CDATA section's Text kind and a PI's (data_nodes.c). */
     DValue *cdata_proto, *pi_proto;
+    /* HTMLDocument's and XMLDocument's prototypes, refining a document's
+     * Document kind (implementation.c). */
+    DValue *html_document_proto, *xml_document_proto;
     os64_dom_geometry_stats_t geometry_stats;
     /* Native work charged since the script budget was last checked, in the
      * units § The work counter names (d_work). */
@@ -1373,6 +1393,15 @@ struct os64_dom {
     uint64_t focus_step_version, focus_step_style;
     bool focus_step_judged;
     DMutationConsumer focus_mutations;
+    /* The window document's autofocus candidates (focus.c § AUTOFOCUS),
+     * its share of its top-level document's list: elements inserted with
+     * `autofocus`, in insertion order, each held; and whether the host has
+     * closed the share because its tree's flush is done (the top-level
+     * document's processed flag, which the host keeps), after which none
+     * is taken. A share the host drops is emptied and stays open. */
+    const os64_html_node_t *autofocus[D_AUTOFOCUS];
+    uint8_t nautofocus;
+    bool autofocus_closed;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */
     struct DWalks *walks;
@@ -1962,7 +1991,9 @@ JSValueConst d_svg_prototype(os64_dom_t *, const os64_html_node_t *);
 /* Shadow trees' surface (shadow.c, SHADOW_DOM.md § 7): the two prototypes,
  * made at creation when the surface is on (NULL otherwise); the prototype
  * a node's wrapper takes, refined for a CDATA section and a processing
- * instruction (data_nodes.c), then a shadow root and a slot, before SVG's;
+ * instruction (data_nodes.c), a document (HTMLDocument's: implementation.c
+ * passes XMLDocument's for an XML one), then a shadow root and a slot,
+ * before SVG's;
  * the members and interfaces, which
  * d_modern_install puts on with options.shadow_trees; the names it puts on
  * window, by index, NULL past the last. */
@@ -1976,6 +2007,10 @@ int d_data_prototypes(os64_dom_t *dom, JSContext *ctx);
 int d_data_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* new Document() (implementation.c): Document's constructor. */
 JSValue d_document_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+/* HTMLDocument and XMLDocument (implementation.c): their prototypes, made
+ * with the binding's own, and the Modern Web row that names them. */
+int d_document_prototypes(os64_dom_t *dom, JSContext *ctx);
+int d_document_kinds_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 const char *d_shadow_name(size_t index);
 /* Whether a custom element definition lists "shadow" in disabledFeatures
  * (custom.c). */
@@ -2566,6 +2601,10 @@ int d_image_data_view(os64_dom_t *, JSContext *, JSValueConst, canvas_rgba8_t *)
 /* The frames row (frames.c; IFRAME.md § The cluster and the window proxy):
  * the HTMLIFrameElement interface over D_PROTO_IFRAME, and its members. */
 int d_frames_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* The embedded content row (frames.c): HTMLObjectElement and
+ * HTMLEmbedElement over D_PROTO_OBJECT and D_PROTO_EMBED, and their
+ * members. */
+int d_embedded_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The media row (media.c): HTMLMediaElement, HTMLAudioElement, MediaError,
  * TimeRanges, Audio, and the media events' handlers, then, with the
  * media_source switch, Media Source Extensions (d_mse_install), then
@@ -2601,8 +2640,11 @@ void d_fullscreen_free(os64_dom_t *dom);
  * and d_blur_element: a script's focus() and blur(), the steps run in the
  * call; -1 with an exception pending when the binding refused its own
  * storage. focus()'s `visible` is a D_FOCUS_* (below). d_focus_drain lets
- * the element go with the binding. d_focus_changed is the binding's
- * removal consumer (FOCUS.md § 5), which only notes; d_focus_fixup is what
+ * the element and the autofocus candidates go with the binding.
+ * d_focus_gather takes the candidates a document held before its binding
+ * was made. d_focus_changed is the binding's mutation consumer: it takes
+ * an insertion's autofocus candidates and notes a removal (FOCUS.md § 5);
+ * d_focus_fixup is what
  * it owes, run at the outermost reactions pop for every member of the
  * cluster (custom.c d_reactions_pop) and at the focus step: a focused
  * element a change took out is let go, the bits cleared and its blur
@@ -2618,6 +2660,7 @@ const os64_html_node_t *d_focus_now(os64_dom_t *dom);
 int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int visible);
 int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 void d_focus_drain(os64_dom_t *dom);
+void d_focus_gather(os64_dom_t *dom);
 void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change);
 void d_focus_fixup(os64_dom_t *dom, JSContext *ctx);
 /* A form control that is disabled (HTML § 4.10.18.5): its own attribute,
@@ -2957,6 +3000,29 @@ bool d_string_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString 
  * (http, https, ws, wss, ftp; a blob: address its inner http(s) address's),
  * else "null", an opaque origin. False when it does not fit in cap. */
 bool d_origin(const char *url, char *out, size_t cap);
+/* The origin of `url` as a document made at it has one: read without its
+ * query and fragment, which name no part of an origin and which the
+ * address parser may refuse (a space a host left unescaped); opaque
+ * without a token. NULL is about:blank's. It parses, and allocates for the
+ * parse, so a binding asks it once, at creation (address_origin); false
+ * when there was no memory for the parse, which refuses the binding, since
+ * the opaque origin it would otherwise keep is a wrong answer forever. */
+bool d_address_origin(const char *url, way_origin_t *out);
+/* The origin a binding's document HAS (HTML § origin is a document's, not
+ * its address's): the origin it was bound with, which an about:blank
+ * document inherits from its creator and which a host may make opaque
+ * whatever the address says; for a binding made without one (a standalone
+ * binding), the origin of the address it was made at (address_origin).
+ * Either way a struct copy, with nothing parsed or allocated, so a getter
+ * a page may call in a loop can ask it every time. location.origin and a
+ * URL's origin are an ADDRESS's and do not ask here. */
+void d_document_origin(const os64_dom_t *dom, way_origin_t *out);
+/* d_document_origin serialized as d_origin serializes. */
+bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap);
+/* Whether the document's origin refuses it storage and cookies: an opaque
+ * origin that is not a file document's (way_origin_t's `file`). Other
+ * browsers throw SecurityError there and give a file document both. */
+bool d_document_storage_refused(const os64_dom_t *dom);
 /* An address's components (the URL Standard § 6.1), read and set as a URL
  * object's members read and set them (url.c), for URL and for the links'
  * HTMLHyperlinkElementUtils (mixin.c), so the two cannot differ. */

@@ -148,23 +148,26 @@ static void fr_case(bool modern, bool same, FrWay way)
     frames_load_drop();
 }
 
-/* DEBTS "A script's focus() into another document of the window is a turn
- * late": these PIN today's answers, read right after the call and at the
- * next turn, so the slice that pays the debt knows what flips. Chrome 159
- * (m9 in the kit) answers in the call: the target matches :focus, both
- * activeElements have moved, the target's document says hasFocus() and
- * the other says it does not, and the six events have fired in the call,
- * the left element's blur and focusout, its window's blur, the reached
- * window's focus, the target's focus and focusin. yonder, right after the
- * call, has moved only the target document's own focused element, so its
- * activeElement names the target: the target is not :focus, the left
- * element still is, the left document's activeElement and both hasFocus()
- * answer as before the call. A SPLIT state, which DEBTS names. At the next turn
- * everything has moved and the six events have fired in Chrome's order;
- * cross-origin, the parent hears its three. Direction one: the parent's
- * key handler focuses the frame's field while the parent's field is
- * focused. Direction two: a press on the frame's field, whose click posts
- * the parent, whose message handler focuses the parent's field. */
+/* DEBTS "A script's focus() into another document of the window is
+ * completed after the call": these PIN today's answers, read right after
+ * the call and once the turn's queued moves have run, so the slice that
+ * pays the debt knows what flips. Chrome 159 (m9 in the kit) answers in
+ * the call: the target matches :focus, both activeElements have moved,
+ * the target's document says hasFocus() and the other says it does not,
+ * and the six events have fired in the call, the left element's blur and
+ * focusout, its window's blur, the reached window's focus, the target's
+ * focus and focusin. yonder, right after the call, has moved only the
+ * target document's own focused element, so its activeElement names the
+ * target: the target is not :focus, the left element still is, the left
+ * document's activeElement and both hasFocus() answer as before the call.
+ * A SPLIT state, which DEBTS names. After the task (a key's at its
+ * event's end, a message's before the turn's animation frame callbacks,
+ * focus_asks_now) everything has moved and the six events have fired in
+ * Chrome's order; cross-origin, the parent hears its three. Direction
+ * one: the parent's key handler focuses the frame's field while the
+ * parent's field is focused. Direction two: a press on the frame's field,
+ * whose click posts the parent, whose message handler focuses the
+ * parent's field. */
 #define FR_LATE_PARENT "<input id=pa style=position:absolute;left:500px;top:20px;width:100px;height:20px;margin:0>" \
     "<p id=after>-</p><p id=later>-</p><p id=rd>rd</p><script>const fr=document.getElementById('a');var L=[];" \
     "const nm=n=>n?(n.id||n.nodeName.toLowerCase()):'-';" \
@@ -197,7 +200,7 @@ static void fr_late_case(bool same, bool into_frame)
     char name[400], what[200];
     const char *url = same ? "https://fixture.test/fr-child" : "https://other.test/fr-child";
     Page *a = fi_page_around("", FR_LATE_PARENT, url, into_frame ? FR_CHILD : FR_CHILD_TELLS, true);
-    snprintf(what, sizeof(what), "a turn late (%s origin, %s)", same ? "same" : "another",
+    snprintf(what, sizeof(what), "completed after the call (%s origin, %s)", same ? "same" : "another",
              into_frame ? "the parent focuses the frame's field" : "the parent focuses its own field from the frame");
     if (a == NULL || fi_widget(a, "ff") == NULL) {
         check(false, fi_name(name, sizeof(name), "the late frame is laid out with its field's widget"));
@@ -237,11 +240,11 @@ static void fr_late_case(bool same, bool into_frame)
         want_later = "pa=F pact=pa phas=true cross | P:window focus,P:focus pa,P:focusin pa";
     }
     char claim[320];
-    snprintf(claim, sizeof(claim), "%s: right after the call (DEBTS: a turn late)", what);
+    snprintf(claim, sizeof(claim), "%s: right after the call (DEBTS: completed after the call)", what);
     check(strcmp(after, want_after) == 0, fi_name(name, sizeof(name), claim));
     if (strcmp(after, want_after) != 0)
         printf("  after: %s\n", after);
-    snprintf(claim, sizeof(claim), "%s: at the next turn, Chrome's order (DEBTS: a turn late)", what);
+    snprintf(claim, sizeof(claim), "%s: after the task, Chrome's order (DEBTS: completed after the call)", what);
     check(strcmp(later, want_later) == 0, fi_name(name, sizeof(name), claim));
     if (strcmp(later, want_later) != 0)
         printf("  later: %s\n", later);
@@ -295,11 +298,10 @@ static void fr_removed_case(void)
 }
 
 /* A timer's focus() into the frame queues the windows' blur and focus
- * with no window event to run them: the turn that ran the task ends with
- * them waiting, which is what rings the loop again (main's BELL_SCRIPTS
- * on `g.ninputs`), the next turn runs them (script_turn) and moves the
- * focus, and no turn after it finds any left, so the loop stops ringing
- * itself. */
+ * with no window event to run them: the turn that ran the task runs them
+ * too, before its update steps (focus_asks_now), so it ends with the
+ * focus moved and nothing waiting, and no turn after it finds any left,
+ * so the loop does not ring itself (main's BELL_SCRIPTS on `g.ninputs`). */
 static void fr_drain_case(void)
 {
     char name[300];
@@ -317,29 +319,27 @@ static void fr_drain_case(void)
     /* One script_turn a turn, as main runs it, so nothing between turns
      * runs the inputs early (frames_scripts_settle turns the loop itself). */
     const os64_html_node_t *ff = probe_id_in(page_doc(a), "ff");
-    int queued_at = -1, drained_at = -1, left_after = 0;
-    bool waited = false, moved = false;
+    int moved_at = -1, queued_before = 0, queued_then = 0, left_after = 0;
+    bool moved = false;
     for (int turn = 0; turn < 12; turn++) {
         script_turn();
         bool focused = ff != NULL && (ff->state & OS64_HTML_STATE_FOCUS) != 0;
-        if (queued_at < 0 && g.ninputs > 0) {
-            queued_at = turn;
-            waited = !focused;
-        } else if (queued_at >= 0 && drained_at < 0) {
-            drained_at = turn;
-            moved = g.ninputs == 0 && focus_page() == frames_of(&g.page, "a") && focused;
-        } else if (drained_at >= 0) {
+        if (moved_at < 0 && focused) {
+            moved_at = turn;
+            queued_then = g.ninputs;
+            moved = focus_page() == frames_of(&g.page, "a");
+        } else if (moved_at >= 0) {
             left_after += g.ninputs;
+        } else {
+            queued_before += g.ninputs;
         }
     }
-    check(queued_at >= 0 && waited,
-          fi_name(name, sizeof(name), "inputs drained: the timer's turn ends with the windows' moves queued, the field not yet :focus"));
-    check(drained_at == queued_at + 1 && moved,
-          fi_name(name, sizeof(name), "inputs drained: the next turn runs them and the frame's field matches :focus"));
-    check(drained_at >= 0 && left_after == 0, fi_name(name, sizeof(name), "inputs drained: no later turn finds any"));
-    if (queued_at < 0 || !waited || drained_at != queued_at + 1 || !moved || left_after != 0)
-        printf("  queued at turn %d (waited %d), drained at %d, moved %d, left after %d\n", queued_at, waited, drained_at,
-               moved, left_after);
+    check(moved_at >= 0 && moved && queued_before == 0 && queued_then == 0,
+          fi_name(name, sizeof(name), "inputs drained: the timer's turn moves the focus, its field :focus, nothing left queued"));
+    check(moved_at >= 0 && left_after == 0, fi_name(name, sizeof(name), "inputs drained: no later turn finds any"));
+    if (moved_at < 0 || !moved || queued_before != 0 || queued_then != 0 || left_after != 0)
+        printf("  moved at turn %d (the frame focused %d, queued before %d, then %d), left after %d\n", moved_at,
+               moved, queued_before, queued_then, left_after);
     frames_load_drop();
 }
 

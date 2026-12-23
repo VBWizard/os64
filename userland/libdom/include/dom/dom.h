@@ -837,8 +837,10 @@ void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaq
  * `cap` bytes with the NUL, answers the length written, and sets `*whole`
  * false when more did not fit — the read then asks again with more room;
  * `set` hears one string a script assigned, as a Set-Cookie value. With no
- * provider the document is cookie-averse: it reads "" and an assignment
- * does nothing. `enabled` answers whether the browser keeps cookies at all,
+ * provider a document reads "" and an assignment does nothing. Neither is
+ * asked for a document of an opaque origin, which throws a SecurityError
+ * both ways, a file document's excepted (it reads as the provider says, as
+ * other browsers answer it). `enabled` answers whether the browser keeps cookies at all,
  * which is navigator.cookieEnabled: a provider whose jar refuses every
  * cookie answers false. NULL means it does whenever there is a provider.
  * The callbacks must not enter JS.
@@ -852,17 +854,20 @@ typedef struct {
 void os64_dom_set_cookies(os64_dom_t *dom, const os64_dom_cookies_t *cookies);
 
 /* WEB STORAGE (HTML § 12.2): localStorage and sessionStorage, each a map
- * of strings per origin, the page's origin being its address's scheme,
- * host and port. libdom holds the map a page sees; where an area is KEPT
+ * of strings per origin, the page's origin being its document's (the
+ * origin it was bound with, which an about:blank frame inherits from its
+ * parent, else its address's scheme, host and port), serialized. libdom
+ * holds the map a page sees; where an area is KEPT
  * is the host's, through a provider per area, and the store is the shared
  * state, not any one page's copy of it: another window on the same origin
  * may change it at any time. So the binding reads the store when a task
  * first touches the area and the store has moved since it last read it,
  * and hands back only what this page changed, never its whole map; the
  * host merges that onto the store as it then stands
- * (os64_dom_storage_merge). A page whose origin is opaque (about:blank, a
- * file, a gopher menu), or an area with no provider, keeps its map for its
- * own life and nowhere else.
+ * (os64_dom_storage_merge). A page whose origin is opaque is refused both
+ * areas (SecurityError), except a file's (way_origin_t's `file`, which an
+ * about:blank frame of a file inherits), which, like an area with no
+ * provider, keeps its map for its own life and nowhere else.
  *
  * Strings keep every code unit a script gave them, a lone surrogate and
  * U+0000 included, as WTF-8; the store is bytes the host moves and does
@@ -1561,6 +1566,32 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
  * judges again only when the document moved beyond its focus bits or the
  * style generation moved (os64_dom_set_style_generation). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
+/* Whether the focus step has work for the next rendering update: a removal
+ * to answer, or a focused element whose document or style moved since the
+ * step last judged it, in a binding that can run a task now. The host asks
+ * for the display's next frame while it does, since a page whose focused
+ * field a timer disables may ask for none otherwise. */
+bool os64_dom_focus_step_owed(os64_dom_t *dom);
+/* AUTOFOCUS (HTML's autofocus candidates, FOCUS.md § 4): the binding
+ * keeps the elements inserted into its window document with an
+ * `autofocus` attribute, in order: its share of its top-level document's
+ * list, which the host makes one with the other documents' and whose
+ * processed flag the host keeps. Owed: some are waiting, the share is
+ * open and the binding can run a task now; the host asks for the
+ * display's next frame while one is owed, since nothing else may. The
+ * flush, at the rendering update, comes after the host has
+ * asked HTML's questions of the top-level document and of this document's
+ * ancestors: the first candidate still in the tree that can be focused is
+ * found (`*took`, which is the host's word to set its processed flag),
+ * the share emptied, and the candidate focused as a script's focus()
+ * focuses it, in a task (`*ran`); one gone or not focusable is passed
+ * over. DROP empties the share and leaves it open (this tree's flush may
+ * not take it: a document of another origin above it, a target element);
+ * CLOSE empties it and takes no more (the tree's flush is done). */
+bool os64_dom_autofocus_owed(const os64_dom_t *dom);
+os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool *took, bool *ran, os64_js_outcome_t *outcome);
+void os64_dom_autofocus_drop(os64_dom_t *dom);
+void os64_dom_autofocus_close(os64_dom_t *dom);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that
