@@ -136,15 +136,16 @@ struct HDoc {
     uint64_t max_work;
     /* Second parsers in this arena that are not yet finished, abandoned
      * or promoted: a document of its own's (os64_html_parser_for_document)
-     * and an arrival's until its promote (os64_html_parser_for_arrival).
-     * Each holds parser references, so the arena may not be freed under
-     * it. */
+     * and an arrival's or a reopen's until its promote
+     * (os64_html_parser_for_arrival, os64_html_parser_for_reopen). Each
+     * holds parser references, so the arena may not be freed under it. */
     size_t writers;
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
     os64_html_parser_t *parser; /* active parser references protect identity */
-    /* The arrival parser from its construction until its promote or its
-     * release, NULL otherwise: one at a time (os64_html_parser_for_arrival). */
+    /* The arrival or reopen parser from its construction until its promote
+     * or its release, NULL otherwise: one at a time
+     * (os64_html_parser_for_arrival, os64_html_parser_for_reopen). */
     os64_html_parser_t *arrival;
     /* os64_html_observe's listener, or NULL. */
     void (*changed)(void *opaque, const os64_html_change_t *change);
@@ -388,25 +389,38 @@ struct os64_html_parser {
     /* How the parse stands: its refusal, work, errors, input, mode and
      * landmarks. The arena's own parser keeps them on the document
      * (`&d->pub`); a second parser keeps a block of its own, so that
-     * nothing it meets is said of the page, until an arrival parser's
-     * promote makes its status the arena's (os64_html_document_promote).
+     * nothing it meets is said of the page, until an arrival's or a
+     * reopen's promote makes its status the arena's
+     * (os64_html_document_promote).
      * The arena's facts (its bytes and node count) stay on `d->pub` for
      * every parser. */
     os64_html_document_t *status;
     /* The document the parse builds and its `html` element: the arena's
-     * embedded pair, or a second document and an element made for it. */
+     * embedded pair, or a second parser's document and an element made for
+     * it. */
     HNode *root, *html;
-    /* `second`: the parse builds a document other than the arena's
-     * embedded one (os64_html_parser_for_document's and
-     * os64_html_parser_for_arrival's). Its nodes are born that document's,
-     * it holds a status block of its own until a promote, and it owns no
-     * arena, so destroying it is abandoning it. */
+    /* `second`: the parse has an `html` element of its own rather than the
+     * arena's embedded one (os64_html_parser_for_document's,
+     * os64_html_parser_for_arrival's and os64_html_parser_for_reopen's),
+     * for a document other than the arena's current one, or for that one
+     * again (`reopen`). Its nodes are born that document's, it holds a
+     * status block of its own until a promote, and it owns no arena, so
+     * destroying it is abandoning it. */
     bool second;
     /* `made`: os64_html_parser_for_document's, and always `second`. Its
      * input is script-written text appended at the end, it never stops, and
      * `created_binding` is ORed onto each HTML `script` element it makes
      * (the host's bits). */
     bool made;
+    /* `reopen`: os64_html_parser_for_reopen's, and always `second`. It
+     * builds the arena's CURRENT document again, in place (its root is
+     * `d->pub.document`, never a node of its own), with the page parser's
+     * behaviour: it stops at scripts and takes `write`, `resume` and `end`.
+     * Its input is script-written text, as a made parser's is (`append`, no
+     * fed byte, no sniff), and os64_html_document_promote makes it the
+     * arena's parser as it does an arrival. Until then the arena is
+     * reopening (dom.c): the verbs let the document's element go. */
+    bool reopen;
     uint8_t created_binding;
     os64_html_options_t opt;
     size_t offset;

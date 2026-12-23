@@ -3680,6 +3680,7 @@ static void t_reclaim_rules(void)
 #include "test_html_ownership.inc"
 #include "test_html_made.inc"
 #include "test_html_arrival.inc"
+#include "test_html_reopen.inc"
 
 int main(int argc, char **argv)
 {
@@ -3694,6 +3695,11 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--arrival")) {
         t_arrival();
         printf("html arrivals: %zu checks, %zu failed\n", checks_run, checks_failed);
+        return checks_failed != 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--reopen")) {
+        t_reopen();
+        printf("html reopens: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--ownership")) {
