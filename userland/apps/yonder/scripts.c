@@ -3991,6 +3991,11 @@ bool yonder_scripts_focus_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     return ran;
 }
 
+bool yonder_scripts_focus_step_owed(yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_focus_step_owed(s->dom);
+}
+
 // libdom hears a binding's candidates through its mutation listener, which
 // it installs under the Modern Web or in a frames cluster
 // (d_create_in_realm).

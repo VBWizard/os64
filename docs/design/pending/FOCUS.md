@@ -368,6 +368,28 @@ open frame runs before the flush, where Chrome's reads the candidate. It
 is never flushed at an inline script, so a script after the element reads
 `activeElement` as the body (i04).
 
+WHAT ASKS FOR THE FRAME. The steps of the update run only in an open
+frame of the display (`script_turn`), and a window asks the compositor for
+one only when frame work is due (`frame_work_due`, `pictures_schedule`).
+A page with no script, or whose script sets a timer and nothing more, asks
+for none of its own, so each step with work names the asker that opens its
+frame. Every asker answers "nothing" with scripts off, the window covered,
+or nothing owed, so an idle page asks for no frame.
+
+| The step, in `script_turn`'s order | Gated on an open frame | What asks for its frame when it has work |
+|---|---|---|
+| Autofocus's flush (`autofocus_steps`) | yes | `focus_frame_due`: a share of the tree holds candidates while `autofocus_processed` is clear (`os64_dom_autofocus_owed`, which needs the binding able to run the task, so a share that cannot be flushed asks for nothing) |
+| The focus asks (`focus_asks_now`) | no: every turn | none needed |
+| The root's Web Animations update | yes | `animation_next` (`yonder_scripts_web_animations_next`) |
+| The frames' Web Animations updates (`frames_web_animations`) | yes | `animation_next` (each frame's `yonder_frame_rendering_next`) |
+| The root's animation frame callbacks | yes | `animation_next` (`yonder_scripts_animation_next`) |
+| The frames' callbacks (`frames_animation_frames`) | yes | `animation_next` (each frame's `yonder_frame_rendering_next`) |
+| The focus steps (`focus_steps`, § 5) | yes | `focus_frame_due`: the root or a frame its turns serve owes its step (`os64_dom_focus_step_owed`: a removal to answer, or a focused element whose document or style moved since the step last judged it), so a timer that disables or hides the focused field on an otherwise idle page brings the blur at the next frame |
+
+The scripts host opens a frame only when the window asked for one in the
+cases that check these askers (`host_frame_asked`, the `frame asked for`
+cases), each of which also checks that a further look asks for nothing.
+
 The focus a flush asks for reaches the WINDOW before the animation frame
 callbacks too (`focus_asks_now`, after the flush in `script_turn`): the
 focus and blur asks the turn's task and the flush made are carried out
@@ -490,7 +512,8 @@ the focus step alone (§ 12 Q2).
 
 **AT THE RENDERING UPDATE: everything else** (a01, a02, a03, d07, d09,
 e02, e03). The focus step (`os64_dom_focus_step`), which yonder calls in
-its rendering step after the animation frame callbacks, runs the full
+its rendering step after the animation frame callbacks (and whose work
+asks for that frame, § 4's table of askers), runs the full
 focusable test (§ 2) on each focused element of the chain and unfocuses one
 that fails, as one task, and records FOCUS_WITHIN again for one that stays
 (§ 6). It judges again only when the document has moved beyond its focus

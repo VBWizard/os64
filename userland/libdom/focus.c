@@ -933,9 +933,12 @@ static void autofocus_empty(os64_dom_t *dom)
     dom->nautofocus = 0;
 }
 
+/* Owed only where the flush's door is open (door_open), so a share that
+ * cannot run its task now is not a reason for the host to ask for frame
+ * after frame. */
 bool os64_dom_autofocus_owed(const os64_dom_t *dom)
 {
-    return dom != NULL && !dom->closed && !dom->autofocus_closed && dom->nautofocus > 0;
+    return dom != NULL && !dom->autofocus_closed && dom->nautofocus > 0 && d_delivery_active(dom);
 }
 
 void os64_dom_autofocus_drop(os64_dom_t *dom)
@@ -1102,6 +1105,23 @@ os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome
     if (keep && now != NULL) within_move(dom, now);
     if (keep) return outcome->status;
     return in_task(dom, "blur", (FocusTask){focus_lost, NULL}, ran, outcome);
+}
+
+/* The step's own tests, asked without judging or changing anything: what
+ * it would answer or judge again, where its door is open (door_open). A
+ * step that judges records what it judged, so this turns false after the
+ * update that ran it, and with no element focused the step has nothing to
+ * do. The focused element is read as kept, not through d_focus_now, which
+ * lets one that left the tree go: its leaving moved the document's
+ * version, which is owed by itself. */
+bool os64_dom_focus_step_owed(os64_dom_t *dom)
+{
+    if (dom == NULL || !d_delivery_active(dom)) return false;
+    if (dom->focus_removed) return true;
+    if (dom->focused == NULL) return false;
+    if (os64_html_version_beyond_focus(dom->document) != dom->focus_step_version) return true;
+    uint64_t style;
+    return style_now(dom, &style) && (!dom->focus_step_judged || style != dom->focus_step_style);
 }
 
 void d_focus_drain(os64_dom_t *dom)

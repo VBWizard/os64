@@ -17,12 +17,24 @@ static const char *ff_focused_in(Page *p)
     return id != NULL ? id->value : "?";
 }
 
+/* Whether ff_rendering_update opens a frame only when the window asked for
+ * one (host_frame_asked). */
+static bool ff_asked_only;
+
 /* 500 ms on, in a frame of the display: the rendering update, where
- * autofocus is flushed. */
+ * autofocus is flushed. With ff_asked_only, the turn the 500 ms brought,
+ * then the frame's turn only if the window asked for one. */
 static void ff_rendering_update(void)
 {
     now_ms += 500;
-    host_frame();
+    if (ff_asked_only) {
+        (void)script_turn();
+        fi_settle();
+        if (!host_frame_asked())
+            return;
+    } else {
+        host_frame();
+    }
     (void)script_turn();
     fi_settle();
 }
@@ -275,6 +287,11 @@ static void focus_frames_round(bool modern)
             child, "pa", "");
     ff_case(modern, "a frame's autofocus, the frame of another origin", "", "https://other.test/ff-auto", child, "",
             "");
+    // A frame's candidate is itself the window's reason to ask for a frame.
+    ff_asked_only = true;
+    ff_case(modern, "a frame's autofocus, a frame opened only when asked for", "", "https://fixture.test/ff-auto",
+            child, "", "f");
+    ff_asked_only = false;
 }
 
 static void focus_frames_cases(void)

@@ -768,10 +768,14 @@ bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
 // task is. yonder_frame_focus_step is the same in a frame's document.
 bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
+// Whether that step has work for the next frame (os64_dom_focus_step_owed);
+// false with no live runtime.
+bool yonder_scripts_focus_step_owed(yonder_scripts_t *scripts);
 // AUTOFOCUS (os64_dom_autofocus_flush, FOCUS.md § 4): whether a binding
 // this host makes hears autofocus candidates at all (libdom's mutation
 // listener, which a binding has under the Modern Web or with frames on);
-// whether the document's share holds candidates and is open; the flush of
+// whether the document's share holds candidates, is open and can run its
+// task now; the flush of
 // the share, `*took` set when it found a candidate to focus, true when it
 // focused one in a task, counted and judged as a task is; and the share
 // dropped (emptied, left open) or closed (emptied, taking no more).

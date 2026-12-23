@@ -1464,12 +1464,20 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
  * judges again only when the document moved beyond its focus bits or the
  * style generation moved (os64_dom_set_style_generation). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
+/* Whether the focus step has work for the next rendering update: a removal
+ * to answer, or a focused element whose document or style moved since the
+ * step last judged it, in a binding that can run a task now. The host asks
+ * for the display's next frame while it does, since a page whose focused
+ * field a timer disables may ask for none otherwise. */
+bool os64_dom_focus_step_owed(os64_dom_t *dom);
 /* AUTOFOCUS (HTML's autofocus candidates, FOCUS.md § 4): the binding
  * keeps the elements inserted into its window document with an
  * `autofocus` attribute, in order: its share of its top-level document's
  * list, which the host makes one with the other documents' and whose
- * processed flag the host keeps. Owed: some are waiting and the share is
- * open. The flush, at the rendering update, comes after the host has
+ * processed flag the host keeps. Owed: some are waiting, the share is
+ * open and the binding can run a task now; the host asks for the
+ * display's next frame while one is owed, since nothing else may. The
+ * flush, at the rendering update, comes after the host has
  * asked HTML's questions of the top-level document and of this document's
  * ancestors: the first candidate still in the tree that can be focused is
  * found (`*took`, which is the host's word to set its processed flag),
