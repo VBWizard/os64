@@ -257,9 +257,10 @@ static void consume_ident_sequence(Tokenizer *tz)
     }
 }
 
-// 10 to the power `e`, by squaring: the tokenizer's only arithmetic past
-// what integers hold.
-static double pow10(int32_t e)
+// 10 to the power `e`, by squaring: a number's value is worked with it
+// (garb_number_value), and the value writer's first guess at a number's
+// digits too.
+double garb_pow10(int32_t e)
 {
     double result = 1.0, base = 10.0;
     bool neg = e < 0;
@@ -273,56 +274,41 @@ static double pow10(int32_t e)
     return neg ? 1.0 / result : result;
 }
 
-// §4.3.12 and §4.3.13: the number's representation into the buffer, its
-// value and its type out.
-static double consume_number(Tokenizer *tz, bool *integer)
+// The value of a number's text, §4.3.13's convert a string to a number,
+// for a text §4.3.12 consumed whole: a sign, digits, a fraction, an
+// exponent. The tokenizer reads every number through it, and so does the
+// value writer (garb_val_write), which tries a text here before writing
+// it: what it writes reads back as the same double because this is the
+// reading.
+double garb_number_value(const char *s, size_t n)
 {
-    *integer = true;
     int sign = 1, esign = 1;
     uint64_t mantissa = 0;
     int32_t scale = 0, exponent = 0;
-    uint32_t c = peek(tz, 0);
-    if (c == '+' || c == '-') {
-        sign = c == '-' ? -1 : 1;
-        buf_cp(tz, consume(tz));
-    }
+    size_t i = 0;
+    if (i < n && (s[i] == '+' || s[i] == '-'))
+        sign = s[i++] == '-' ? -1 : 1;
     // Digits past what 19 decimal places hold only move the exponent: a
     // double keeps fewer than that.
-    while (digit(peek(tz, 0))) {
-        uint32_t d = consume(tz);
-        buf_cp(tz, d);
+    for (; i < n && digit((unsigned char)s[i]); i++) {
         if (mantissa < 1000000000000000000ull)
-            mantissa = mantissa * 10 + (d - '0');
+            mantissa = mantissa * 10 + (uint64_t)(s[i] - '0');
         else
             scale++;
     }
-    if (peek(tz, 0) == '.' && digit(peek(tz, 1))) {
-        buf_cp(tz, consume(tz));
-        *integer = false;
-        while (digit(peek(tz, 0))) {
-            uint32_t d = consume(tz);
-            buf_cp(tz, d);
+    if (i < n && s[i] == '.')
+        for (i++; i < n && digit((unsigned char)s[i]); i++)
             if (mantissa < 1000000000000000000ull) {
-                mantissa = mantissa * 10 + (d - '0');
+                mantissa = mantissa * 10 + (uint64_t)(s[i] - '0');
                 scale--;
             }
-        }
-    }
-    c = peek(tz, 0);
-    uint32_t c1 = peek(tz, 1), c2 = peek(tz, 2);
-    if ((c == 'e' || c == 'E') && (digit(c1) || ((c1 == '+' || c1 == '-') && digit(c2)))) {
-        *integer = false;
-        buf_cp(tz, consume(tz));
-        if (c1 == '+' || c1 == '-') {
-            esign = c1 == '-' ? -1 : 1;
-            buf_cp(tz, consume(tz));
-        }
-        while (digit(peek(tz, 0))) {
-            uint32_t d = consume(tz);
-            buf_cp(tz, d);
+    if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < n && (s[i] == '+' || s[i] == '-'))
+            esign = s[i++] == '-' ? -1 : 1;
+        for (; i < n && digit((unsigned char)s[i]); i++)
             if (exponent < 100000)
-                exponent = exponent * 10 + (int32_t)(d - '0');
-        }
+                exponent = exponent * 10 + (int32_t)(s[i] - '0');
     }
     int32_t e = esign * exponent + scale;
     double v = (double)mantissa;
@@ -335,13 +321,43 @@ static double consume_number(Tokenizer *tz, bool *integer)
         else if (e < -400)
             v = 0.0;
         else if (e < -300)
-            v = v * pow10(e + 300) * 1e-300;
+            v = v * garb_pow10(e + 300) * 1e-300;
         else if (e < 0 && e >= -22)
-            v = v / pow10(-e);          // 10^22 and below are exact
+            v = v / garb_pow10(-e);     // 10^22 and below are exact
         else
-            v = v * pow10(e);
+            v = v * garb_pow10(e);
     }
     return sign * v;
+}
+
+// §4.3.12: the number's representation into the buffer, its type out, and
+// its value, garb_number_value's of the buffer. A buffer cut short by
+// memory gives a wrong value to a parse already failed by it.
+static double consume_number(Tokenizer *tz, bool *integer)
+{
+    *integer = true;
+    uint32_t c = peek(tz, 0);
+    if (c == '+' || c == '-')
+        buf_cp(tz, consume(tz));
+    while (digit(peek(tz, 0)))
+        buf_cp(tz, consume(tz));
+    if (peek(tz, 0) == '.' && digit(peek(tz, 1))) {
+        *integer = false;
+        buf_cp(tz, consume(tz));
+        while (digit(peek(tz, 0)))
+            buf_cp(tz, consume(tz));
+    }
+    c = peek(tz, 0);
+    uint32_t c1 = peek(tz, 1), c2 = peek(tz, 2);
+    if ((c == 'e' || c == 'E') && (digit(c1) || ((c1 == '+' || c1 == '-') && digit(c2)))) {
+        *integer = false;
+        buf_cp(tz, consume(tz));
+        if (c1 == '+' || c1 == '-')
+            buf_cp(tz, consume(tz));
+        while (digit(peek(tz, 0)))
+            buf_cp(tz, consume(tz));
+    }
+    return garb_number_value(tz->buf, tz->buflen);
 }
 
 // §4.3.3

@@ -353,8 +353,8 @@ int d_tables_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                        table_member, kAttributes[i].magic, kAttributes[i].writable) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, dom->prototypes[member_kind(kMethods[i].magic)]->value, kMethods[i].name,
-                           table_member, kMethods[i].argc, kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, dom->prototypes[member_kind(kMethods[i].magic)]->value, kMethods[i].name,
+                     table_member, kMethods[i].argc, kMethods[i].magic) < 0)
             return -1;
     return 0;
 }

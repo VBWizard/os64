@@ -93,9 +93,9 @@ if [ "$1" = --selftest ]; then
     grep -v '^selftest: not run: [0-9]* pages, ' "$work/out.txt" > "$work/listed.txt" || true
     [ "$rc" -eq 0 ] && diff -u tools/wpt/selftest.out "$work/listed.txt" ||
         fail "listed by the manifest, the output is not tools/wpt/selftest.out (exit $rc)"
-    grep -qx 'selftest: not run: 2 pages, a worker or shadow-realm variant' "$work/out.txt" &&
+    grep -qx 'selftest: not run: 1 pages, a shared, service, module or shadow-realm variant' "$work/out.txt" &&
         grep -qx 'selftest: not run: 1 pages, an XML document' "$work/out.txt" ||
-        fail "the manifest's worker variants and XML document were not counted as not run"
+        fail "the manifest's shared worker variant and XML document were not counted as not run"
 
     run --expect "$work/expect.txt" --update
     [ "$rc" -eq 0 ] || fail "--update failed (exit $rc)"

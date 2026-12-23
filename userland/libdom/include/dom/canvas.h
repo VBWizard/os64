@@ -63,6 +63,14 @@ void os64_dom_set_images(os64_dom_t *,const os64_dom_image_provider_t *);
  * With the provider's answers, a poll when nothing could have changed since
  * one that found nothing walks no element. */
 bool os64_dom_image_event(os64_dom_t *,const os64_html_node_t **,bool *failed,bool consume);
+/* After the host dispatches the load (failed false) or error event that
+ * os64_dom_image_event answered for `node`, the decode() promises the image
+ * had kept when that event was taken settle, as one task: resolved after a
+ * load, rejected with EncodingError after an error or a change to the
+ * source. A promise made after a change to the source during the event
+ * waits for its own request's report. False, with `outcome` not written,
+ * when none were kept. Owner thread, between tasks. */
+bool os64_dom_image_settle(os64_dom_t *,const os64_html_node_t *node,bool failed,os64_js_outcome_t *outcome);
 /* Borrow a read-only premultiplied bitmap from an existing context; never
  * creates a JS context. Applies pending resets. False for absent/lost/closed
  * contexts. The view expires at the next Canvas call or DOM mutation. */

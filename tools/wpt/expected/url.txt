@@ -7853,6 +7853,167 @@ failure.html	sendBeacon(): turn://test:test should throw
 failure.html	sendBeacon(): urn://:443 should throw
 failure.html	sendBeacon(): urn://[:1] should throw
 failure.html	sendBeacon(): urn://test:test should throw
+failure.html	window.open(): asdf://%43|/ should throw
+failure.html	window.open(): data://:443 should throw
+failure.html	window.open(): data://[:1] should throw
+failure.html	window.open(): data://test:test should throw
+failure.html	window.open(): file://%43%3A should throw
+failure.html	window.open(): file://%43%7C should throw
+failure.html	window.open(): file://%43%7C/ should throw
+failure.html	window.open(): file://%43| should throw
+failure.html	window.open(): file://%C2%AD/p should throw
+failure.html	window.open(): file://C%7C should throw
+failure.html	window.open(): file://[example]/ should throw
+failure.html	window.open(): file://example%/ should throw
+failure.html	window.open(): file://example:test/ should throw
+failure.html	window.open(): file://­/p should throw
+failure.html	window.open(): ftp://example.com%80/ should throw
+failure.html	window.open(): ftp://example.com%A0/ should throw
+failure.html	window.open(): http://# should throw
+failure.html	window.open(): http://? should throw
+failure.html	window.open(): http://@/www.example.com should throw
+failure.html	window.open(): http://@:www.example.com should throw
+failure.html	window.open(): http://[::127.0.0.0.1] should throw
+failure.html	window.open(): http://[www.google.com]/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://a b/ should throw
+failure.html	window.open(): http://a%b/ should throw
+failure.html	window.open(): http://a:b@/www.example.com should throw
+failure.html	window.open(): http://a<b should throw
+failure.html	window.open(): http://a>b should throw
+failure.html	window.open(): http://a[b/ should throw
+failure.html	window.open(): http://a]b/ should throw
+failure.html	window.open(): http://a^b should throw
+failure.html	window.open(): http://a|b/ should throw
+failure.html	window.open(): http://ab/ should throw
+failure.html	window.open(): http://foo:-80/ should throw
+failure.html	window.open(): http://ho%00st/ should throw
+failure.html	window.open(): http://ho%01st/ should throw
+failure.html	window.open(): http://ho%02st/ should throw
+failure.html	window.open(): http://ho%03st/ should throw
+failure.html	window.open(): http://ho%04st/ should throw
+failure.html	window.open(): http://ho%05st/ should throw
+failure.html	window.open(): http://ho%06st/ should throw
+failure.html	window.open(): http://ho%07st/ should throw
+failure.html	window.open(): http://ho%08st/ should throw
+failure.html	window.open(): http://ho%09st/ should throw
+failure.html	window.open(): http://ho%0Ast/ should throw
+failure.html	window.open(): http://ho%0Bst/ should throw
+failure.html	window.open(): http://ho%0Cst/ should throw
+failure.html	window.open(): http://ho%0Dst/ should throw
+failure.html	window.open(): http://ho%0Est/ should throw
+failure.html	window.open(): http://ho%0Fst/ should throw
+failure.html	window.open(): http://ho%10st/ should throw
+failure.html	window.open(): http://ho%11st/ should throw
+failure.html	window.open(): http://ho%12st/ should throw
+failure.html	window.open(): http://ho%13st/ should throw
+failure.html	window.open(): http://ho%14st/ should throw
+failure.html	window.open(): http://ho%15st/ should throw
+failure.html	window.open(): http://ho%16st/ should throw
+failure.html	window.open(): http://ho%17st/ should throw
+failure.html	window.open(): http://ho%18st/ should throw
+failure.html	window.open(): http://ho%19st/ should throw
+failure.html	window.open(): http://ho%1Ast/ should throw
+failure.html	window.open(): http://ho%1Bst/ should throw
+failure.html	window.open(): http://ho%1Cst/ should throw
+failure.html	window.open(): http://ho%1Dst/ should throw
+failure.html	window.open(): http://ho%1Est/ should throw
+failure.html	window.open(): http://ho%1Fst/ should throw
+failure.html	window.open(): http://ho%20st/ should throw
+failure.html	window.open(): http://ho%23st/ should throw
+failure.html	window.open(): http://ho%25st/ should throw
+failure.html	window.open(): http://ho%2Fst/ should throw
+failure.html	window.open(): http://ho%3Ast/ should throw
+failure.html	window.open(): http://ho%3Cst/ should throw
+failure.html	window.open(): http://ho%3Est/ should throw
+failure.html	window.open(): http://ho%3Fst/ should throw
+failure.html	window.open(): http://ho%40st/ should throw
+failure.html	window.open(): http://ho%5Bst/ should throw
+failure.html	window.open(): http://ho%5Cst/ should throw
+failure.html	window.open(): http://ho%5Dst/ should throw
+failure.html	window.open(): http://ho%7Cst/ should throw
+failure.html	window.open(): http://ho%7Fst/ should throw
+failure.html	window.open(): http://user:pass@/ should throw
+failure.html	window.open(): http://user@/www.example.com should throw
+failure.html	window.open(): http://💩.123/ should throw
+failure.html	window.open(): https://%43%7C/ should throw
+failure.html	window.open(): https://%C2%AD/ should throw
+failure.html	window.open(): https://%EF%BF%BD should throw
+failure.html	window.open(): https://[0:.0] should throw
+failure.html	window.open(): https://[0:0:] should throw
+failure.html	window.open(): https://[0:1.00.0.0.0] should throw
+failure.html	window.open(): https://[0:1.23.23] should throw
+failure.html	window.open(): https://[0:1.290.0.0.0] should throw
+failure.html	window.open(): https://[0:1:2:3:4:5:192.0.02.1]/ should throw
+failure.html	window.open(): https://[0:1:2:3:4:5:6:7.0.0.0.1] should throw
+failure.html	window.open(): https://[0::0::0] should throw
+failure.html	window.open(): https://[192.0.2.1::]/ should throw
+failure.html	window.open(): https://\0y should throw
+failure.html	window.open(): https://example.com%80/ should throw
+failure.html	window.open(): https://example.com%A0/ should throw
+failure.html	window.open(): https://x x:12 should throw
+failure.html	window.open(): https://­/ should throw
+failure.html	window.open(): https://� should throw
+failure.html	window.open(): https://￿y should throw
+failure.html	window.open(): intent://:443 should throw
+failure.html	window.open(): intent://[:1] should throw
+failure.html	window.open(): intent://test:test should throw
+failure.html	window.open(): javascript://:443 should throw
+failure.html	window.open(): javascript://[:1] should throw
+failure.html	window.open(): javascript://test:test should throw
+failure.html	window.open(): mailto://:443 should throw
+failure.html	window.open(): mailto://[:1] should throw
+failure.html	window.open(): mailto://test:test should throw
+failure.html	window.open(): non-special://[:80/ should throw
+failure.html	window.open(): non-special://host\\a should throw
+failure.html	window.open(): sc://:/ should throw
+failure.html	window.open(): sc://:12/ should throw
+failure.html	window.open(): sc://@/ should throw
+failure.html	window.open(): sc://a b/ should throw
+failure.html	window.open(): sc://a<b should throw
+failure.html	window.open(): sc://a>b should throw
+failure.html	window.open(): sc://a[b/ should throw
+failure.html	window.open(): sc://a\\b/ should throw
+failure.html	window.open(): sc://a]b/ should throw
+failure.html	window.open(): sc://a^b should throw
+failure.html	window.open(): sc://a|b/ should throw
+failure.html	window.open(): sc://te@s:t@/ should throw
+failure.html	window.open(): stun://:443 should throw
+failure.html	window.open(): stun://[:1] should throw
+failure.html	window.open(): stun://test:test should throw
+failure.html	window.open(): turn://:443 should throw
+failure.html	window.open(): turn://[:1] should throw
+failure.html	window.open(): turn://test:test should throw
+failure.html	window.open(): urn://:443 should throw
+failure.html	window.open(): urn://[:1] should throw
+failure.html	window.open(): urn://test:test should throw
 historical.any.html	<a> and <area>.searchParams should be undefined
 historical.any.html	Constructor only takes strings
 historical.any.html	Setting URL's href attribute and base URLs
@@ -7865,6 +8026,18 @@ idlharness.any.html	Stringification of new URL("http://foo")
 idlharness.any.html	Stringification of new URLSearchParams("hi=there&thank=you")
 idlharness.any.html	URL interface object length
 idlharness.any.html	URL interface object name
+idlharness.any.html	URL interface: attribute hash
+idlharness.any.html	URL interface: attribute host
+idlharness.any.html	URL interface: attribute hostname
+idlharness.any.html	URL interface: attribute href
+idlharness.any.html	URL interface: attribute origin
+idlharness.any.html	URL interface: attribute password
+idlharness.any.html	URL interface: attribute pathname
+idlharness.any.html	URL interface: attribute port
+idlharness.any.html	URL interface: attribute protocol
+idlharness.any.html	URL interface: attribute search
+idlharness.any.html	URL interface: attribute searchParams
+idlharness.any.html	URL interface: attribute username
 idlharness.any.html	URL interface: calling canParse(USVString, optional USVString) on new URL("http://foo") with too few arguments must throw TypeError
 idlharness.any.html	URL interface: calling parse(USVString, optional USVString) on new URL("http://foo") with too few arguments must throw TypeError
 idlharness.any.html	URL interface: existence and properties of interface object
@@ -7890,6 +8063,7 @@ idlharness.any.html	URL interface: toJSON operation on new URL("http://foo")
 idlharness.any.html	URL must be primary interface of new URL("http://foo")
 idlharness.any.html	URLSearchParams interface object length
 idlharness.any.html	URLSearchParams interface object name
+idlharness.any.html	URLSearchParams interface: attribute size
 idlharness.any.html	URLSearchParams interface: calling append(USVString, USVString) on new URLSearchParams("hi=there&thank=you") with too few arguments must throw TypeError
 idlharness.any.html	URLSearchParams interface: calling delete(USVString, optional USVString) on new URLSearchParams("hi=there&thank=you") with too few arguments must throw TypeError
 idlharness.any.html	URLSearchParams interface: calling get(USVString) on new URLSearchParams("hi=there&thank=you") with too few arguments must throw TypeError

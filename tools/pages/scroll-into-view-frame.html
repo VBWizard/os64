@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>scrollIntoView: the frame's form</title>
+<!-- scroll-into-view.html's frame: a form of thirty fields it fills
+     itself, laid out as its page's are. -->
+<style>
+body { margin: 0; font: 20px/1 sans-serif; }
+form { margin: 0 16px; padding: 8px 12px; border: 2px solid #888; }
+label { display: block; position: relative; height: 40px; line-height: 40px; }
+input { position: absolute; top: 5px; left: 240px; height: 30px; width: 14em; box-sizing: border-box;
+        margin: 0; font: inherit; }
+input.found { outline: 4px solid #d00; background: #fee; }
+</style>
+<form id="f3"></form>
+<script>
+const form = document.getElementById('f3');
+for (let i = 1; i <= 30; i++) {
+  const l = document.createElement('label'), x = document.createElement('input');
+  l.textContent = 'Field ' + i + (i >= 22 ? ' (required)' : '');
+  if (i >= 22) x.required = true; else x.value = 'filled';
+  l.appendChild(x); form.appendChild(l);
+}
+</script>

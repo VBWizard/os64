@@ -56,6 +56,7 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_BOX_FLEX] = {"-webkit-box-flex", false, true},
     [GARB_BOX_ORDINAL_GROUP] = {"-webkit-box-ordinal-group", false, true},
     [GARB_LINE_CLAMP] = {"-webkit-line-clamp", false, true},
+    [GARB_APPEARANCE] = {"appearance", false, true},
     [GARB_FILL] = {"fill", true, true},
     [GARB_STROKE] = {"stroke", true, true},
     [GARB_FILL_OPACITY] = {"fill-opacity", true, true},
@@ -80,6 +81,7 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_BACKGROUND_SIZE] = {"background-size", false, false},
     [GARB_BACKGROUND_ORIGIN] = {"background-origin", false, false},
     [GARB_BACKGROUND_CLIP] = {"background-clip", false, false},
+    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, true},
     [GARB_MARGIN_TOP] = {"margin-top", false, false},
     [GARB_MARGIN_RIGHT] = {"margin-right", false, false},
     [GARB_MARGIN_BOTTOM] = {"margin-bottom", false, false},
@@ -185,6 +187,11 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_ANIMATION_PLAY_STATE] = {"animation-play-state", false, false},
     [GARB_ANIMATION_DELAY] = {"animation-delay", false, false},
     [GARB_ANIMATION_FILL_MODE] = {"animation-fill-mode", false, false},
+    [GARB_TRANSITION_PROPERTY] = {"transition-property", false, false},
+    [GARB_TRANSITION_DURATION] = {"transition-duration", false, false},
+    [GARB_TRANSITION_TIMING_FUNCTION] = {"transition-timing-function", false, false},
+    [GARB_TRANSITION_DELAY] = {"transition-delay", false, false},
+    [GARB_TRANSITION_BEHAVIOR] = {"transition-behavior", false, false},
     [GARB_WILL_CHANGE] = {"will-change", false, false},
     [GARB_CURSOR] = {"cursor", true, true},
     [GARB_USER_SELECT] = {"user-select", false, true},
@@ -209,6 +216,33 @@ const char *garb_prop_name(garb_prop_t prop)
 bool garb_prop_inherited(garb_prop_t prop)
 {
     return prop < GARB_NPROPS && kProps[prop].inherited;
+}
+
+// The longhands whose definitions say "Animation type: not animatable":
+// Animations 1 § 3's own, Transitions 1 § 2's and Transitions 2's
+// transition-behavior, and Will Change 1's. A longhand added whose
+// definition says so joins this switch.
+bool garb_prop_animatable(garb_prop_t prop)
+{
+    switch (prop) {
+    case GARB_ANIMATION_NAME:
+    case GARB_ANIMATION_DURATION:
+    case GARB_ANIMATION_TIMING_FUNCTION:
+    case GARB_ANIMATION_ITERATION_COUNT:
+    case GARB_ANIMATION_DIRECTION:
+    case GARB_ANIMATION_PLAY_STATE:
+    case GARB_ANIMATION_DELAY:
+    case GARB_ANIMATION_FILL_MODE:
+    case GARB_TRANSITION_PROPERTY:
+    case GARB_TRANSITION_DURATION:
+    case GARB_TRANSITION_TIMING_FUNCTION:
+    case GARB_TRANSITION_DELAY:
+    case GARB_TRANSITION_BEHAVIOR:
+    case GARB_WILL_CHANGE:
+        return false;
+    default:
+        return prop < GARB_NPROPS;
+    }
 }
 
 // Whether a name of the tables is marked modern: the table's mark. The
@@ -266,6 +300,11 @@ static const struct {
     garb_prop_t prop;
     const char *keyword;
 } kApproximated[] = {
+    // Drawn as `scroll`: the picture is placed against the box and moves
+    // with it, where `fixed` places it against the viewport and `local`
+    // against the box's scrolled content.
+    {GARB_BACKGROUND_ATTACHMENT, "fixed"},
+    {GARB_BACKGROUND_ATTACHMENT, "local"},
     {GARB_NPROPS, NULL},
 };
 
@@ -604,6 +643,8 @@ static const char *const kDirection[] = {"normal", "reverse", "alternate", "alte
                                          NULL};
 static const char *const kPlayState[] = {"running", "paused", NULL};
 static const char *const kFillMode[] = {"none", "forwards", "backwards", "both", NULL};
+// Transitions 2 § 3: whether a discrete property transitions.
+static const char *const kBehavior[] = {"normal", "allow-discrete", NULL};
 // CSS UI 4 § 5.1.1: the shapes a cursor names.
 static const char *const kCursor[] = {
     "auto", "default", "none", "context-menu", "help", "pointer", "progress", "wait", "cell",
@@ -620,6 +661,10 @@ static const char *const kOverflowWrap[] = {"normal", "break-word", "anywhere", 
 // CSS Overflow 4 § 4.1 as one value: its strings, fade() and the second
 // value of a pair are not read, and a value using one is invalid.
 static const char *const kTextOverflow[] = {"clip", "ellipsis", NULL};
+// CSS UI 4 § 7.2: none, auto, <compat-auto> and <compat-special>.
+static const char *const kAppearance[] = {"none", "auto", "searchfield", "textarea", "checkbox",
+                                          "radio", "menulist", "listbox", "meter", "progress-bar",
+                                          "button", "textfield", "menulist-button", NULL};
 // The legacy box's keywords (Compatibility § 3.4.4), as engines read them.
 static const char *const kBoxOrient[] = {"horizontal", "vertical", "inline-axis", "block-axis",
                                          NULL};
@@ -651,7 +696,8 @@ typedef struct {
 // shorthand reads a part of its value only when a longhand that part sets
 // is known, so a value only a marked longhand's grammar takes makes the
 // shorthand invalid, as it would be in that engine; set() then leaves the
-// marked longhand's reset out of the answer.
+// marked longhand's reset out of the answer. `background`'s attachment is
+// the exception: that engine took the word and dropped it.
 static bool knows(const Sets *s, garb_prop_t p)
 {
     return !(s->modern_off && garb_prop_modern(p));
@@ -700,6 +746,7 @@ static garb_val_t transparent(void)
 {
     garb_val_t v = {0};
     v.kind = GARB_V_COLOR;
+    v.color.keyword = GARB_COLOR_KEYWORD_TRANSPARENT;
     return v;
 }
 
@@ -1988,11 +2035,11 @@ static garb_val_t auto_size(Sets *s)
 
 // The longhands each layer of the `background` shorthand sets, in the
 // order they are set.
-enum { L_IMAGE, L_REPEAT, L_X, L_Y, L_SIZE, L_ORIGIN, L_CLIP, L_N };
+enum { L_IMAGE, L_REPEAT, L_X, L_Y, L_SIZE, L_ATTACH, L_ORIGIN, L_CLIP, L_N };
 static const garb_prop_t kLayerProps[L_N] = {
     GARB_BACKGROUND_IMAGE, GARB_BACKGROUND_REPEAT, GARB_BACKGROUND_POSITION_X,
-    GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE, GARB_BACKGROUND_ORIGIN,
-    GARB_BACKGROUND_CLIP,
+    GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE, GARB_BACKGROUND_ATTACHMENT,
+    GARB_BACKGROUND_ORIGIN, GARB_BACKGROUND_CLIP,
 };
 
 // The shorthand's layers, each one's values added to `lists`, and the
@@ -2003,9 +2050,9 @@ static bool background_layers(Sets *s, VCur *c, Layers lists[L_N], garb_val_t *c
         bool have_img = false, have_pos = false, have_rep = false, have_att = false,
              have_color = false;
         int boxes = 0;
-        const char *box[2] = {NULL, NULL};
+        const char *box[2] = {NULL, NULL}, *att;
         garb_val_t l[L_N] = {kw("none"), kw("repeat"), percent(0), percent(0), auto_size(s),
-                             kw("padding-box"), kw("border-box")};
+                             kw("scroll"), kw("padding-box"), kw("border-box")};
         if (l[L_SIZE].items == NULL)
             return false;
         for (;;) {
@@ -2033,7 +2080,11 @@ static bool background_layers(Sets *s, VCur *c, Layers lists[L_N], garb_val_t *c
             } else if (!have_rep && knows(s, GARB_BACKGROUND_REPEAT) && repeat(c, &v)) {
                 l[L_REPEAT] = v;
                 have_rep = true;
-            } else if (!have_att && vc_keyword(c, kAttachment) != NULL) {
+            } else if (!have_att && (att = vc_keyword(c, kAttachment)) != NULL) {
+                // Taken whether or not the reading knows the longhand: the
+                // engine without it (libgarb before it read the longhand)
+                // took the word and dropped it, and set() drops it here.
+                l[L_ATTACH] = kw(att);
                 have_att = true;
             } else if (boxes < 2 && (box[boxes] = vc_keyword(c, kClipBox)) != NULL) {
                 boxes++;
@@ -2337,6 +2388,7 @@ typedef enum {
     G_VALIGN, G_DECORATION_LINE, G_INDENT, G_LIST_TYPE, G_LIST_IMAGE, G_BG_IMAGE,
     G_BG_REPEAT, G_BG_POS_X, G_BG_POS_Y, G_BG_SIZE,
     G_BG_BOX,               // background-origin, -clip, and a mask's: a box from `words`
+    G_BG_ATTACHMENT,        // background-attachment: a layer's keyword from `words`
     G_MASK_KEYWORD,         // mask-composite, -mode: a layer's keyword from `words`
     G_MASK_LEGACY,          // -webkit-mask-composite: a layer's operator by either name
     G_SPACING,
@@ -2371,6 +2423,10 @@ typedef enum {
     G_EASING,               // <easing-function>
     G_ITERATIONS,           // infinite | <number [0,∞]>
     G_ANIM_KEYWORD,
+    // A transition's (Transitions 1 § 2): what it names, read whole as a
+    // list, and its duration, a list item each.
+    G_TRANS_PROPERTY,       // none | [all | <custom-ident>]#
+    G_TRANS_DURATION,       // <time [0s,∞]>
     G_WILL_CHANGE,          // auto | <animateable-feature>#
     G_CURSOR,               // [[<url> | image-set()] [<x> <y>]?,]* <keyword>
     G_SPACING_TEXT,         // normal | <length>, a unitless one in quirks
@@ -2436,6 +2492,7 @@ static const Longhand kLonghands[] = {
     {GARB_BACKGROUND_REPEAT, G_BG_REPEAT, NULL}, {GARB_BACKGROUND_POSITION_X, G_BG_POS_X, NULL},
     {GARB_BACKGROUND_POSITION_Y, G_BG_POS_Y, NULL}, {GARB_BACKGROUND_SIZE, G_BG_SIZE, NULL},
     {GARB_BACKGROUND_ORIGIN, G_BG_BOX, kBox}, {GARB_BACKGROUND_CLIP, G_BG_BOX, kClipBox},
+    {GARB_BACKGROUND_ATTACHMENT, G_BG_ATTACHMENT, kAttachment},
     // A mask layer is placed as a background layer is (Masking 1 § 7).
     {GARB_MASK_IMAGE, G_BG_IMAGE, NULL}, {GARB_MASK_REPEAT, G_BG_REPEAT, NULL},
     {GARB_MASK_POSITION_X, G_BG_POS_X, NULL}, {GARB_MASK_POSITION_Y, G_BG_POS_Y, NULL},
@@ -2505,6 +2562,11 @@ static const Longhand kLonghands[] = {
     {GARB_ANIMATION_DIRECTION, G_ANIM_KEYWORD, kDirection},
     {GARB_ANIMATION_PLAY_STATE, G_ANIM_KEYWORD, kPlayState},
     {GARB_ANIMATION_DELAY, G_DELAY, NULL}, {GARB_ANIMATION_FILL_MODE, G_ANIM_KEYWORD, kFillMode},
+    {GARB_TRANSITION_PROPERTY, G_TRANS_PROPERTY, NULL},
+    {GARB_TRANSITION_DURATION, G_TRANS_DURATION, NULL},
+    {GARB_TRANSITION_TIMING_FUNCTION, G_EASING, NULL},
+    {GARB_TRANSITION_DELAY, G_DELAY, NULL},
+    {GARB_TRANSITION_BEHAVIOR, G_ANIM_KEYWORD, kBehavior},
     {GARB_WILL_CHANGE, G_WILL_CHANGE, NULL},
     {GARB_CURSOR, G_CURSOR, kCursor}, {GARB_USER_SELECT, G_KEYWORDS, kUserSelect},
     {GARB_WORD_BREAK, G_KEYWORDS, kWordBreak}, {GARB_OVERFLOW_WRAP, G_KEYWORDS, kOverflowWrap},
@@ -2515,7 +2577,7 @@ static const Longhand kLonghands[] = {
     {GARB_BOX_ORIENT, G_KEYWORDS, kBoxOrient}, {GARB_BOX_DIRECTION, G_KEYWORDS, kBoxDirection},
     {GARB_BOX_PACK, G_KEYWORDS, kBoxPack}, {GARB_BOX_ALIGN, G_KEYWORDS, kBoxAlign},
     {GARB_BOX_FLEX, G_FACTOR, NULL}, {GARB_BOX_ORDINAL_GROUP, G_ORDINAL, NULL},
-    {GARB_LINE_CLAMP, G_LINES, NULL},
+    {GARB_LINE_CLAMP, G_LINES, NULL}, {GARB_APPEARANCE, G_KEYWORDS, kAppearance},
     {GARB_OUTLINE_WIDTH, G_OUTLINE_WIDTH, NULL}, {GARB_OUTLINE_STYLE, G_KEYWORDS, kOutlineStyle},
     {GARB_OUTLINE_COLOR, G_OUTLINE_COLOR, NULL}, {GARB_OUTLINE_OFFSET, G_LENGTH, NULL},
     {GARB_OBJECT_FIT, G_KEYWORDS, kObjectFit}, {GARB_OBJECT_POSITION, G_POSITION, NULL},
@@ -3314,6 +3376,60 @@ static bool will_change(Sets *s, VCur *c, garb_val_t *out)
     return layers_done(s, &list, out);
 }
 
+static const char *prop_spelling(const char *name, size_t len);
+
+// One item of what a transition names (Transitions 1 § 2.1): `all`, or an
+// identifier but none and the ones a <custom-ident> may not be. A name
+// this library reads by any spelling (garb_prop_name_at's) is kept in its
+// table's spelling, lowercase, so that what `getComputedStyle` writes and
+// what a transition matches agree whatever case the page wrote (Chrome
+// writes `OPACITY` as `opacity`, an alias as the alias); any other is kept
+// as written, since a name nobody reads is compared as it was written.
+static bool transition_property_one(VCur *c, garb_val_t *out)
+{
+    const garb_value_t *t = vc_peek(c);
+    if (t == NULL || t->kind != GARB_IDENT || ieq(t->text, t->len, "none"))
+        return false;
+    for (int k = 0; kNotCustom[k] != NULL; k++)
+        if (ieq(t->text, t->len, kNotCustom[k]))
+            return false;
+    c->i++;
+    if (ieq(t->text, t->len, "all")) {
+        *out = kw("all");
+        return true;
+    }
+    const char *known = prop_spelling(t->text, t->len);
+    os64_memset(out, 0, sizeof(*out));
+    out->kind = GARB_V_STRING;
+    out->text = known != NULL ? known : t->text;
+    out->len = known != NULL ? os64_strlen(known) : t->len;
+    return true;
+}
+
+// `transition-property` (Transitions 1 § 2.1): none alone, or a list of
+// what each transition names.
+static bool transition_properties(Sets *s, VCur *c, garb_val_t *out)
+{
+    const garb_value_t *t = vc_peek(c);
+    if (t != NULL && t->kind == GARB_IDENT && ieq(t->text, t->len, "none")) {
+        c->i++;
+        *out = kw("none");
+        return vc_done(c);
+    }
+    Layers list = {0};
+    for (;;) {
+        garb_val_t one;
+        if (!transition_property_one(c, &one) || !layers_add(s, &list, &one)) {
+            os64_free(list.v);
+            return false;
+        }
+        if (vc_peek(c) == NULL || vc_peek(c)->kind != GARB_COMMA)
+            break;
+        c->i++;
+    }
+    return layers_done(s, &list, out);
+}
+
 // The most items one `content` value is read with; a value with more is
 // invalid.
 #define CONTENT_ITEMS_MAX 32
@@ -3541,10 +3657,12 @@ static bool content(Sets *s, VCur *c, garb_val_t *out)
 static bool layered(const Longhand *l)
 {
     return l->g == G_BG_IMAGE || l->g == G_BG_REPEAT || l->g == G_BG_POS_X ||
-           l->g == G_BG_POS_Y || l->g == G_BG_SIZE || l->g == G_BG_BOX || l->g == G_MASK_KEYWORD ||
+           l->g == G_BG_POS_Y || l->g == G_BG_SIZE || l->g == G_BG_BOX ||
+           l->g == G_BG_ATTACHMENT || l->g == G_MASK_KEYWORD ||
            l->g == G_MASK_LEGACY ||
            l->g == G_ANIM_NAME || l->g == G_DURATION || l->g == G_DELAY ||
-           l->g == G_EASING || l->g == G_ITERATIONS || l->g == G_ANIM_KEYWORD;
+           l->g == G_EASING || l->g == G_ITERATIONS || l->g == G_ANIM_KEYWORD ||
+           l->g == G_TRANS_DURATION;
 }
 
 // One number of a <ratio> (Values 4 § 5.7): <number [0,∞]>, a calc()
@@ -3696,6 +3814,7 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
     switch (l->g) {
     case G_KEYWORDS:
     case G_BG_BOX:
+    case G_BG_ATTACHMENT:
     case G_MASK_KEYWORD:
     case G_ANIM_KEYWORD:
         if ((k = vc_keyword(c, l->words)) == NULL)
@@ -4021,6 +4140,8 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
         }
         return vc_time(c, false, out);
     case G_DELAY: return vc_time(c, true, out);
+    case G_TRANS_DURATION: return vc_time(c, false, out);
+    case G_TRANS_PROPERTY: return transition_properties(s, c, out);
     case G_EASING: return easing(s, c, out);
     case G_ITERATIONS: return iterations(s, c, out);
     case G_WILL_CHANGE: return will_change(s, c, out);
@@ -4068,7 +4189,7 @@ typedef enum {
     SH_BACKGROUND_POSITION, SH_FONT, SH_LIST_STYLE, SH_TEXT_DECORATION, SH_OVERFLOW, SH_INSET,
     SH_FLEX, SH_FLEX_FLOW, SH_GAP,
     SH_GRID_COLUMN, SH_GRID_ROW, SH_GRID_AREA, SH_PLACE_ITEMS, SH_PLACE_SELF, SH_PLACE_CONTENT,
-    SH_BORDER_RADIUS, SH_ANIMATION, SH_OUTLINE, SH_MASK, SH_MASK_POSITION,
+    SH_BORDER_RADIUS, SH_ANIMATION, SH_TRANSITION, SH_OUTLINE, SH_MASK, SH_MASK_POSITION,
     // CSS Logical 1's flow-relative pairs, each a start and an end.
     SH_MARGIN_INLINE, SH_MARGIN_BLOCK, SH_PADDING_INLINE, SH_PADDING_BLOCK, SH_INSET_INLINE,
     SH_INSET_BLOCK, SH_BORDER_INLINE, SH_BORDER_BLOCK, SH_BORDER_INLINE_WIDTH,
@@ -4094,7 +4215,8 @@ static const struct { const char *name; Shorthand sh; bool modern; } kShorthands
     {"grid-area", SH_GRID_AREA, false},
     {"place-items", SH_PLACE_ITEMS, false}, {"place-self", SH_PLACE_SELF, false},
     {"place-content", SH_PLACE_CONTENT, false}, {"border-radius", SH_BORDER_RADIUS, false},
-    {"animation", SH_ANIMATION, false}, {"outline", SH_OUTLINE, true},
+    {"animation", SH_ANIMATION, false}, {"transition", SH_TRANSITION, false},
+    {"outline", SH_OUTLINE, true},
     {"mask", SH_MASK, true}, {"mask-position", SH_MASK_POSITION, true},
     {"margin-inline", SH_MARGIN_INLINE, true}, {"margin-block", SH_MARGIN_BLOCK, true},
     {"padding-inline", SH_PADDING_INLINE, true}, {"padding-block", SH_PADDING_BLOCK, true},
@@ -4150,13 +4272,21 @@ static const garb_prop_t kAnimationProps[] = {
 };
 enum { A_NAME, A_DURATION, A_EASING, A_COUNT, A_DIRECTION, A_PLAY, A_DELAY, A_FILL, A_N };
 
+// What `transition` sets, in the order libgarb lists the longhands.
+static const garb_prop_t kTransitionProps[] = {
+    GARB_TRANSITION_PROPERTY, GARB_TRANSITION_DURATION, GARB_TRANSITION_TIMING_FUNCTION,
+    GARB_TRANSITION_DELAY, GARB_TRANSITION_BEHAVIOR,
+};
+enum { T_PROPERTY, T_DURATION, T_EASING, T_DELAY, T_BEHAVIOR, T_N };
+
 // The longhands a shorthand sets, for a CSS-wide keyword to reach them all.
 static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
 {
     static const garb_prop_t kBg[] = {GARB_BACKGROUND_COLOR, GARB_BACKGROUND_IMAGE,
                                       GARB_BACKGROUND_REPEAT, GARB_BACKGROUND_POSITION_X,
                                       GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE,
-                                      GARB_BACKGROUND_ORIGIN, GARB_BACKGROUND_CLIP};
+                                      GARB_BACKGROUND_ATTACHMENT, GARB_BACKGROUND_ORIGIN,
+                                      GARB_BACKGROUND_CLIP};
     static const garb_prop_t kFont[] = {GARB_FONT_STYLE, GARB_FONT_VARIANT, GARB_FONT_WEIGHT,
                                         GARB_FONT_SIZE, GARB_LINE_HEIGHT, GARB_FONT_FAMILY};
     static const garb_prop_t kList[] = {GARB_LIST_STYLE_TYPE, GARB_LIST_STYLE_POSITION,
@@ -4201,6 +4331,7 @@ static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
     case SH_PLACE_CONTENT: out[n++] = GARB_ALIGN_CONTENT; out[n++] = GARB_JUSTIFY_CONTENT; break;
     case SH_BORDER_RADIUS: for (int k = 0; k < 4; k++) out[n++] = (garb_prop_t)(GARB_BORDER_TOP_LEFT_RADIUS + k); break;
     case SH_ANIMATION: for (int k = 0; k < A_N; k++) out[n++] = kAnimationProps[k]; break;
+    case SH_TRANSITION: for (int k = 0; k < T_N; k++) out[n++] = kTransitionProps[k]; break;
     case SH_OUTLINE:
         out[n++] = GARB_OUTLINE_WIDTH; out[n++] = GARB_OUTLINE_STYLE; out[n++] = GARB_OUTLINE_COLOR;
         break;
@@ -4309,6 +4440,90 @@ static bool animation(Sets *s, VCur *c)
         garb_val_t list;
         if (ok && layers_done(s, &lists[k], &list))
             set(s, kAnimationProps[k], &list);
+        else
+            ok = false;
+        os64_free(lists[k].v);
+        lists[k] = (Layers){0};
+    }
+    return ok;
+}
+
+// One transition of `transition` (Transitions 1 § 2.5, 2 § 3), its parts
+// in any order, each at most once: what it names (none too, which the
+// list allows only alone), an easing, a behavior, and up to two times. A
+// time is the duration while the duration is not given and the time is not
+// negative, else the delay (Chrome reads `opacity -1s` as a delay of -1s,
+// TRANSITIONS.md § 9). A keyword an easing or a behavior takes is theirs,
+// so no transition names a property `ease` or `normal`. What it leaves out
+// is the longhand's initial value.
+static bool transition_one(Sets *s, VCur *c, garb_val_t v[T_N], bool *none)
+{
+    bool have[T_N] = {false};
+    garb_val_t zero = {0};
+    zero.kind = GARB_V_TIME;
+    zero.unit = GARB_U_S;
+    v[T_PROPERTY] = kw("all");
+    v[T_DURATION] = zero;
+    v[T_EASING] = kw("ease");
+    v[T_DELAY] = zero;
+    v[T_BEHAVIOR] = kw("normal");
+    *none = false;
+    while (vc_peek(c) != NULL && vc_peek(c)->kind != GARB_COMMA) {
+        garb_val_t one;
+        const char *k;
+        const garb_value_t *t = vc_peek(c);
+        int got = -1;
+        if (vc_time(c, true, &one)) {
+            got = !have[T_DURATION] && one.number >= 0 ? T_DURATION : T_DELAY;
+        } else if (easing(s, c, &one)) {
+            got = T_EASING;
+        } else if ((k = vc_keyword(c, kBehavior)) != NULL) {
+            got = T_BEHAVIOR;
+            one = kw(k);
+        } else if (t->kind == GARB_IDENT && ieq(t->text, t->len, "none")) {
+            c->i++;
+            got = T_PROPERTY;
+            one = kw("none");
+            *none = true;
+        } else if (transition_property_one(c, &one)) {
+            got = T_PROPERTY;
+        }
+        if (got < 0 || have[got])
+            return false;
+        have[got] = true;
+        v[got] = one;
+    }
+    for (int k = 0; k < T_N; k++)
+        if (have[k])
+            return true;
+    return false;                       // a transition is at least one part
+}
+
+static bool transition(Sets *s, VCur *c)
+{
+    Layers lists[T_N];
+    os64_memset(lists, 0, sizeof(lists));
+    bool ok = true, none = false;
+    int32_t items = 0;
+    for (;;) {
+        garb_val_t v[T_N];
+        bool this_none;
+        ok = transition_one(s, c, v, &this_none);
+        none = none || this_none;
+        items++;
+        for (int k = 0; ok && k < T_N; k++)
+            ok = layers_add(s, &lists[k], &v[k]);
+        if (!ok || vc_peek(c) == NULL)
+            break;
+        c->i++;                         // the comma
+        if (vc_peek(c) == NULL)
+            ok = false;                 // a list may not end in one
+    }
+    ok = ok && !(none && items > 1);    // none is valid only alone
+    for (int k = 0; k < T_N; k++) {
+        garb_val_t list;
+        if (ok && layers_done(s, &lists[k], &list))
+            set(s, kTransitionProps[k], &list);
         else
             ok = false;
         os64_free(lists[k].v);
@@ -4484,6 +4699,7 @@ static bool shorthand(Sets *s, VCur *c, Shorthand sh)
     case SH_BACKGROUND: return background(s, c);
     case SH_MASK: return mask(s, c);
     case SH_ANIMATION: return animation(s, c);
+    case SH_TRANSITION: return transition(s, c);
     case SH_OUTLINE: return outline_shorthand(s, c);
     case SH_BORDER_INLINE: case SH_BORDER_BLOCK: {
         const garb_prop_t sides[2] = {sh == SH_BORDER_INLINE ? 3 : 0,
@@ -4666,6 +4882,13 @@ static const struct {
     {"-webkit-animation-play-state", "animation-play-state", false},
     {"-webkit-animation-delay", "animation-delay", false},
     {"-webkit-animation-fill-mode", "animation-fill-mode", false},
+    // Transitions 2's behavior came after the prefix: there is no
+    // -webkit-transition-behavior (Chrome 159 reads none).
+    {"-webkit-transition", "transition", false},
+    {"-webkit-transition-property", "transition-property", false},
+    {"-webkit-transition-duration", "transition-duration", false},
+    {"-webkit-transition-timing-function", "transition-timing-function", false},
+    {"-webkit-transition-delay", "transition-delay", false},
     // Every engine reads the prefixed mask names as the standard ones
     // (MASKS.md § 4). -webkit-mask-composite is not quite one: it is
     // mask-composite in the cascade but has words of its own, which
@@ -4706,10 +4929,51 @@ static const struct {
     {"-webkit-flex-wrap", "flex-wrap", true},
     {"-webkit-justify-content", "justify-content", true},
     {"-webkit-order", "order", true},
+    {"-webkit-appearance", "appearance", true},
+    // Every engine's spellings of the gaps (CSS Box Alignment 3 § 8.3.1
+    // keeps the grid names as aliases), the prefixed opacity, and WebKit's
+    // flow-relative names, each its CSS Logical twin, which kLogical then
+    // maps (MEMBERS.md § Group D).
+    {"grid-column-gap", "column-gap", true},
+    {"grid-row-gap", "row-gap", true},
+    {"-webkit-column-gap", "column-gap", true},
+    {"-webkit-opacity", "opacity", true},
+    {"-webkit-border-after", "border-block-end", true},
+    {"-webkit-border-after-color", "border-block-end-color", true},
+    {"-webkit-border-after-style", "border-block-end-style", true},
+    {"-webkit-border-after-width", "border-block-end-width", true},
+    {"-webkit-border-before", "border-block-start", true},
+    {"-webkit-border-before-color", "border-block-start-color", true},
+    {"-webkit-border-before-style", "border-block-start-style", true},
+    {"-webkit-border-before-width", "border-block-start-width", true},
+    {"-webkit-border-end", "border-inline-end", true},
+    {"-webkit-border-end-color", "border-inline-end-color", true},
+    {"-webkit-border-end-style", "border-inline-end-style", true},
+    {"-webkit-border-end-width", "border-inline-end-width", true},
+    {"-webkit-border-start", "border-inline-start", true},
+    {"-webkit-border-start-color", "border-inline-start-color", true},
+    {"-webkit-border-start-style", "border-inline-start-style", true},
+    {"-webkit-border-start-width", "border-inline-start-width", true},
+    {"-webkit-logical-height", "block-size", true},
+    {"-webkit-logical-width", "inline-size", true},
+    {"-webkit-margin-after", "margin-block-end", true},
+    {"-webkit-margin-before", "margin-block-start", true},
+    {"-webkit-margin-end", "margin-inline-end", true},
+    {"-webkit-margin-start", "margin-inline-start", true},
+    {"-webkit-max-logical-height", "max-block-size", true},
+    {"-webkit-max-logical-width", "max-inline-size", true},
+    {"-webkit-min-logical-height", "min-block-size", true},
+    {"-webkit-min-logical-width", "min-inline-size", true},
+    {"-webkit-padding-after", "padding-block-end", true},
+    {"-webkit-padding-before", "padding-block-start", true},
+    {"-webkit-padding-end", "padding-inline-end", true},
+    {"-webkit-padding-start", "padding-inline-start", true},
 };
 
-// CSS Logical 1's flow-relative longhands (§ 4) and the border sides'
-// shorthands, each the physical name it maps to in a horizontal,
+// CSS Logical 1's flow-relative longhands (§§ 4 to 6, the corners'
+// radii among them), the border sides' shorthands, and CSS Overflow 4's
+// flow-relative overflow (§ 2.1), each the physical name it maps to in a
+// horizontal,
 // left-to-right writing mode — the only one libflow lays out — so the
 // cascade orders a flow-relative declaration against its physical twin by
 // importance, specificity and order as one property, which is what the
@@ -4742,6 +5006,11 @@ static const struct {
     {"border-inline-end-color", "border-right-color"},
     {"border-block-start-color", "border-top-color"},
     {"border-block-end-color", "border-bottom-color"},
+    {"border-start-start-radius", "border-top-left-radius"},
+    {"border-start-end-radius", "border-top-right-radius"},
+    {"border-end-start-radius", "border-bottom-left-radius"},
+    {"border-end-end-radius", "border-bottom-right-radius"},
+    {"overflow-block", "overflow-y"}, {"overflow-inline", "overflow-x"},
 };
 
 // Whether a name is a flow-relative one (kLogical's, or a pair's): the
@@ -4749,6 +5018,13 @@ static const struct {
 // alone, so a declaration by one of these names is read without them.
 static bool logical_name(const char *name, size_t len)
 {
+    // An alias names what its twin names.
+    for (size_t k = 0; k < sizeof(kAliases) / sizeof(kAliases[0]); k++)
+        if (ieq(name, len, kAliases[k].name)) {
+            name = kAliases[k].twin;
+            len = os64_strlen(name);
+            break;
+        }
     for (size_t k = 0; k < sizeof(kLogical) / sizeof(kLogical[0]); k++)
         if (ieq(name, len, kLogical[k].name))
             return true;
@@ -4760,18 +5036,27 @@ static bool logical_name(const char *name, size_t len)
 }
 
 // The name a declaration's name stands for: its twin's when it is an
-// alias or a flow-relative longhand, else itself. False for one marked
+// alias or a flow-relative longhand, else itself; an alias whose twin is
+// flow-relative goes on to that twin's twin, once. False for one marked
 // modern when those are not known, which names nothing.
 static bool unalias(const char **name, size_t *len, bool modern_off)
 {
+    // Every declaration's name passes here, and few are aliases: a row
+    // whose first letter differs is passed by before ieq measures it.
+    char first = *len != 0 && (*name)[0] >= 'A' && (*name)[0] <= 'Z' ? (char)((*name)[0] - 'A' + 'a')
+               : *len != 0 ? (*name)[0] : '\0';
     for (size_t k = 0; k < sizeof(kAliases) / sizeof(kAliases[0]); k++)
-        if (ieq(*name, *len, kAliases[k].name)) {
+        if (kAliases[k].name[0] == first && ieq(*name, *len, kAliases[k].name)) {
             *name = kAliases[k].twin;
             *len = os64_strlen(kAliases[k].twin);
-            return !(modern_off && marked(kAliases[k].name, kAliases[k].modern));
+            if (modern_off && marked(kAliases[k].name, kAliases[k].modern))
+                return false;
+            break;
         }
+    first = *len != 0 && (*name)[0] >= 'A' && (*name)[0] <= 'Z' ? (char)((*name)[0] - 'A' + 'a')
+          : *len != 0 ? (*name)[0] : '\0';
     for (size_t k = 0; k < sizeof(kLogical) / sizeof(kLogical[0]); k++)
-        if (ieq(*name, *len, kLogical[k].name)) {
+        if (kLogical[k].name[0] == first && ieq(*name, *len, kLogical[k].name)) {
             *name = kLogical[k].twin;
             *len = os64_strlen(kLogical[k].twin);
             return !(modern_off && marked(kLogical[k].name, true));
@@ -4848,10 +5133,42 @@ const char *garb_prop_name_at(int32_t k)
     return k < NLOGICAL ? kLogical[k].name : NULL;
 }
 
+int32_t garb_prop_longhands(const char *name, size_t len, bool modern_off, garb_prop_t *out)
+{
+    return prop_longhands(name, len, modern_off, out);
+}
+
 bool garb_prop_known(const char *name, size_t len, bool modern_off)
 {
     garb_prop_t props[GARB_SETS_MAX];
     return prop_longhands(name, len, modern_off, props) > 0;
+}
+
+bool garb_prop_animatable_named(const char *name, size_t len, bool modern_off)
+{
+    garb_prop_t props[GARB_SETS_MAX];
+    int32_t n = prop_longhands(name, len, modern_off, props);
+    for (int32_t k = 0; k < n; k++)
+        if (garb_prop_animatable(props[k]))
+            return true;
+    return false;
+}
+
+bool garb_prop_shorthand_at(int32_t k)
+{
+    return k >= GARB_NPROPS && k - GARB_NPROPS < NSHORTHANDS;
+}
+
+// A name, ASCII case folded, in the spelling one of the tables gives it;
+// NULL when none lists it. Every table, whatever a reading's `modern_off`:
+// a spelling is not a reading.
+static const char *prop_spelling(const char *name, size_t len)
+{
+    const char *at;
+    for (int32_t k = 0; (at = garb_prop_name_at(k)) != NULL; k++)
+        if (ieq(name, len, at))
+            return at;
+    return NULL;
 }
 
 // ── Declarations ────────────────────────────────────────────────────────
@@ -4926,28 +5243,34 @@ int32_t garb_read_declaration(garb_parsed_t *owner, const garb_decl_t *decl, gar
 }
 
 // ── Writing a value back ────────────────────────────────────────────────
+//
+// One walk of a value, in two modes. The DUMP (garb_val_dump) is for the
+// harnesses and the logs: six decimal places, an image by its function's
+// name. The WRITER (garb_val_write) writes CSS text that libgarb reads
+// back, as the same longhand, to the same value: a number exactly, a name
+// escaped, a name and a string each where the longhand's grammar reads it
+// as one. It is faithful by construction. The host suite's round-trip
+// walk (`test_garb_host.sh --val-write`) reads back everything it writes,
+// for every longhand it writes, and the writer refuses the rest rather
+// than write something near it: an image, a colour rgb() would clamp, a
+// NaN, a kind no written longhand holds, and every longhand outside the
+// walk.
 
 typedef struct {
-    char *out;
-    size_t cap, len;
+    garb_out_t o;
+    bool exact;             // the writer's mode
+    bool refused;           // the writer met something it cannot write
+    garb_prop_t prop;       // the writer's longhand, which decides how a name is written
 } Out;
 
 static void put(Out *o, const char *s)
 {
-    for (; *s != '\0'; s++, o->len++)
-        if (o->len + 1 < o->cap)
-            o->out[o->len] = *s;
-    if (o->cap > 0)
-        o->out[o->len < o->cap ? o->len : o->cap - 1] = '\0';
+    garb_out_text(&o->o, s);
 }
 
 static void put_n(Out *o, const char *s, size_t n)
 {
-    for (size_t k = 0; k < n; k++, o->len++)
-        if (o->len + 1 < o->cap)
-            o->out[o->len] = s[k];
-    if (o->cap > 0)
-        o->out[o->len < o->cap ? o->len : o->cap - 1] = '\0';
+    garb_out_bytes(&o->o, s, n);
 }
 
 // A number to six decimal places, the zeros after them trimmed — how
@@ -4986,6 +5309,184 @@ static void num(Out *o, double v)
     put(o, b);
 }
 
+static uint64_t double_bits(double v)
+{
+    uint64_t bits;
+    os64_memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+// A number's digits written out in full: up to 20 of them, up to 308
+// zeros after them or 340 before them, a sign and a point.
+#define NUMBER_TEXT_MAX 400
+
+// `m` times ten to the `k`, as text, `m`'s zeros at its end taken off
+// first when `strip` says. Plain from a ten-thousandth (`0.0001234`) to
+// below 1e21 (`2500`); outside that, plain or with an exponent, whichever
+// is shorter (`2.5e-7`, `1e300`). A whole number where `whole` says is
+// plain at any size, every digit (1e23 as 24 of them): a grammar that
+// takes only an integer (a grid line, steps()) reads only an integer
+// token, which a point or an exponent is not. `m` is not 0.
+static size_t number_text(uint64_t m, int32_t k, bool neg, bool strip, bool whole,
+                          char b[NUMBER_TEXT_MAX])
+{
+    while (strip && m % 10 == 0) {
+        m /= 10;
+        k++;
+    }
+    char d[24];
+    int32_t nd = 0;
+    for (uint64_t r = m; r != 0; r /= 10)
+        d[nd++] = (char)('0' + r % 10);
+    for (int32_t i = 0; i < nd / 2; i++) {
+        char t = d[i];
+        d[i] = d[nd - 1 - i];
+        d[nd - 1 - i] = t;
+    }
+    // Plain: the digits, then k zeros; or a point k digits from the end,
+    // with zeros before the digits when k reaches past them.
+    char plain[NUMBER_TEXT_MAX];
+    size_t np = 0;
+    bool fits = true;
+    if (neg)
+        plain[np++] = '-';
+    if (k >= 0) {
+        fits = (size_t)nd + (size_t)k + np < sizeof(plain);
+        for (int32_t i = 0; fits && i < nd; i++)
+            plain[np++] = d[i];
+        for (int32_t i = 0; fits && i < k; i++)
+            plain[np++] = '0';
+    } else {
+        int32_t before = nd + k;    // digits before the point
+        fits = (size_t)(before > 0 ? nd + 1 : 2 - before + nd) + np < sizeof(plain);
+        if (fits && before <= 0) {
+            plain[np++] = '0';
+            plain[np++] = '.';
+            for (int32_t i = 0; i < -before; i++)
+                plain[np++] = '0';
+            for (int32_t i = 0; i < nd; i++)
+                plain[np++] = d[i];
+        }
+        for (int32_t i = 0; fits && before > 0 && i < nd; i++) {
+            if (i == before)
+                plain[np++] = '.';
+            plain[np++] = d[i];
+        }
+    }
+    // With an exponent: one digit, the rest after a point, then `e`.
+    char sci[NUMBER_TEXT_MAX];
+    size_t ns = 0;
+    if (neg)
+        sci[ns++] = '-';
+    sci[ns++] = d[0];
+    if (nd > 1) {
+        sci[ns++] = '.';
+        for (int32_t i = 1; i < nd; i++)
+            sci[ns++] = d[i];
+    }
+    ns += (size_t)os64_snprintf(sci + ns, sizeof(sci) - ns, "e%d", (int)(k + nd - 1));
+    int32_t exponent = k + nd - 1;
+    bool prefer_plain = (k >= 0 && whole) || (exponent >= -4 && exponent < 21);
+    const char *pick = fits && (prefer_plain || np <= ns) ? plain : sci;
+    size_t n = pick == plain ? np : ns;
+    os64_memcpy(b, pick, n);
+    return n;
+}
+
+// Whether `b` (`n` bytes) reads back as exactly `v`, bit for bit.
+static bool number_reads(const char *b, size_t n, double v)
+{
+    return double_bits(garb_number_value(b, n)) == double_bits(v);
+}
+
+// The longhands holding a number their grammar takes only as an integer:
+// a grid line's, and steps()' count in an easing.
+static bool integer_prop(garb_prop_t prop)
+{
+    return prop == GARB_GRID_ROW_START || prop == GARB_GRID_ROW_END ||
+           prop == GARB_GRID_COLUMN_START || prop == GARB_GRID_COLUMN_END ||
+           prop == GARB_ANIMATION_TIMING_FUNCTION;
+}
+
+// The text of `m` times ten to the `k`, written if it reads back as `v`.
+static bool number_try(Out *o, uint64_t m, int32_t k, bool neg, bool strip, double v)
+{
+    char b[NUMBER_TEXT_MAX];
+    size_t n = number_text(m, k, neg, strip, integer_prop(o->prop), b);
+    if (!number_reads(b, n, v))
+        return false;
+    put_n(o, b, n);
+    return true;
+}
+
+// A number exactly: the fewest digits whose text the tokenizer's own
+// reading (garb_number_value) takes back to this double, bit for bit.
+// That reading is not correctly rounded: it makes a double of the digits,
+// rounding past 2^53, and scales it by a power of ten, rounding again. So
+// the digits are searched for, not worked out, and every candidate is
+// tried through the reading itself.
+//
+// Up to sixteen digits, which a double holds exactly, the candidates are
+// the value scaled to that many digits, worked in doubles and so perhaps
+// a few units out, and the integers around it. From seventeen to the
+// nineteen the reading keeps, the digits are a double already (the
+// reading rounds them to one), so the candidates are the doubles around
+// the scaled value, each written as its integer, with its zeros and
+// without. An infinity is written as a number past the reading's range,
+// which it reads as the same infinity. False for NaN and for a number no
+// candidate reads back as.
+static bool exact_num(Out *o, double v)
+{
+    if (v != v)
+        return false;
+    if (v > __DBL_MAX__ || v < -__DBL_MAX__) {
+        const char *past = v > 0 ? "1e999" : "-1e999";
+        if (!number_reads(past, os64_strlen(past), v))
+            return false;
+        put(o, past);
+        return true;
+    }
+    if (v == 0) {
+        put(o, double_bits(v) >> 63 ? "-0" : "0");
+        return true;
+    }
+    bool neg = v < 0;
+    double a = neg ? -v : v;
+    int32_t e10 = 0;
+    for (double t = a; t >= 10.0; t /= 10.0)
+        e10++;
+    for (double t = a; t < 1.0; t *= 10.0)
+        e10--;
+    for (int32_t digits = 1; digits <= 19; digits++) {
+        int32_t k = e10 - (digits - 1);         // the place of the last digit
+        double q = k >= 0 ? a / garb_pow10(k) : k < -300 ? a * 1e300 * garb_pow10(-k - 300)
+                                                         : a * garb_pow10(-k);
+        if (!(q >= 0.5 && q < 1e19))
+            continue;
+        if (digits <= 16) {
+            uint64_t guess = (uint64_t)(q + 0.5);
+            uint64_t lo = guess > 8 ? guess - 8 : 1, hi = guess + 8;
+            for (uint64_t m = lo; m <= hi; m++)
+                if (number_try(o, m, k, neg, true, v))
+                    return true;
+            continue;
+        }
+        uint64_t bits = double_bits(q);
+        for (int32_t step = 0; step <= 64; step++)
+            for (int32_t side = step == 0 ? 1 : -1; side <= 1; side += 2) {
+                uint64_t near = bits + (uint64_t)(int64_t)(side * step);
+                double candidate;
+                os64_memcpy(&candidate, &near, sizeof(candidate));
+                if (!(candidate >= 1 && candidate < 1e19))
+                    continue;
+                uint64_t m = (uint64_t)candidate;
+                if (number_try(o, m, k, neg, false, v) || number_try(o, m, k, neg, true, v))
+                    return true;
+            }
+    }
+    return false;
+}
+
 static const char *const kUnitNames[] = {"px", "em", "rem", "ex", "ch", "vw", "vh", "vmin",
                                          "vmax", "pt", "pc", "cm", "mm", "in", "q", "fr",
                                          "deg", "grad", "rad", "turn", "s", "ms"};
@@ -5001,7 +5502,11 @@ static void calc(Out *o, const garb_calc_t *c, At at)
 {
     switch (c->op) {
     case GARB_CALC_LEAF:
+        // The writer keeps a lone leaf in its calc(): bare, it would read
+        // back as the plain value, a different kind.
+        put(o, o->exact && at == AT_TOP ? "calc(" : "");
         val(o, &c->leaf);
+        put(o, o->exact && at == AT_TOP ? ")" : "");
         return;
     case GARB_CALC_SUM:
     case GARB_CALC_PRODUCT:
@@ -5026,10 +5531,131 @@ static void calc(Out *o, const garb_calc_t *c, At at)
     }
 }
 
+// A number: the dump's six places, or the writer's exact digits.
+static void number(Out *o, double v)
+{
+    if (!o->exact)
+        num(o, v);
+    else if (!exact_num(o, v))
+        o->refused = true;
+}
+
+// A keyword as the writer writes it: each word an identifier, so libgarb's
+// own words come back unchanged. A list marker's keyword is not one of
+// libgarb's words but the identifier the text gave, lowercased, a counter
+// style's name, which may hold any character, a space among them: it is
+// written whole, as one identifier, escaped where it must be.
+static void keyword_words(Out *o, const char *k)
+{
+    if (o->prop == GARB_LIST_STYLE_TYPE) {
+        garb_out_ident(&o->o, k, os64_strlen(k));
+        return;
+    }
+    while (*k != '\0') {
+        size_t n = 0;
+        while (k[n] != '\0' && k[n] != ' ')
+            n++;
+        garb_out_ident(&o->o, k, n);
+        k += n;
+        if (*k == ' ') {
+            put(o, " ");
+            k++;
+        }
+    }
+}
+
+static bool word_in(const char *s, size_t n, const char *const *table)
+{
+    for (int k = 0; table[k] != NULL; k++)
+        if (ieq(s, n, table[k]))
+            return true;
+    return false;
+}
+
+// A STRING as the writer's longhand reads one back. A grid line's name
+// came from an identifier, and an identifier is all its grammar takes. An
+// animation's name came from either, and both read as the same name, so
+// it is an identifier unless that identifier would be read as a word
+// (`none`, a CSS-wide keyword, `default`), and then a string. A list
+// marker came from a string. No other written longhand holds one.
+static void string_val(Out *o, const garb_val_t *v)
+{
+    switch (o->prop) {
+    case GARB_GRID_ROW_START: case GARB_GRID_ROW_END:
+    case GARB_GRID_COLUMN_START: case GARB_GRID_COLUMN_END:
+        if (v->len == 0 || ieq(v->text, v->len, "span") || ieq(v->text, v->len, "auto") ||
+            word_in(v->text, v->len, kWide))
+            o->refused = true;
+        else
+            garb_out_ident(&o->o, v->text, v->len);
+        return;
+    case GARB_ANIMATION_NAME:
+        if (v->len == 0)
+            o->refused = true;
+        else if (ieq(v->text, v->len, "none") || word_in(v->text, v->len, kNotCustom))
+            garb_out_string(&o->o, v->text, v->len);
+        else
+            garb_out_ident(&o->o, v->text, v->len);
+        return;
+    case GARB_LIST_STYLE_TYPE:
+        garb_out_string(&o->o, v->text, v->len);
+        return;
+    case GARB_TRANSITION_PROPERTY:
+        // A name a transition names, an identifier in the grammar; the
+        // reading keeps none of the words it refuses as one.
+        if (v->len == 0 || ieq(v->text, v->len, "none") || ieq(v->text, v->len, "all") ||
+            word_in(v->text, v->len, kNotCustom))
+            o->refused = true;
+        else
+            garb_out_ident(&o->o, v->text, v->len);
+        return;
+    default:
+        o->refused = true;
+        return;
+    }
+}
+
+// A colour as the writer writes it: the keyword it was written as,
+// lowercase, as other browsers give it back; else rgb() or rgba() with
+// each channel exact, which reads back as itself only inside the range
+// rgb() clamps to.
+static void color_val(Out *o, const garb_color_t *c)
+{
+    const char *keyword = garb_color_keyword(c);
+    if (c->current || keyword != NULL) {
+        put(o, c->current ? "currentcolor" : keyword);
+        return;
+    }
+    const double ch[4] = {c->r, c->g, c->b, c->a};
+    for (int k = 0; k < 4; k++)
+        if (!(ch[k] >= 0 && ch[k] <= (k < 3 ? 255 : 1))) {
+            o->refused = true;
+            return;
+        }
+    put(o, c->a != 1 ? "rgba(" : "rgb(");
+    for (int k = 0; k < (c->a != 1 ? 4 : 3); k++) {
+        if (k > 0)
+            put(o, ", ");
+        number(o, ch[k]);
+    }
+    put(o, ")");
+}
+
 static void val(Out *o, const garb_val_t *v)
 {
-    // An image is written by its function's name alone, whatever a gradient
-    // carries of itself.
+    if (o->refused)
+        return;
+    // The writer writes no image (a gradient's tree is not all its text
+    // said, and image-set keeps nothing), and no kind outside what a
+    // written longhand holds: a track list, a transform or filter list, a
+    // ratio.
+    if (o->exact && (v->kind == GARB_V_IMAGE || v->kind == GARB_V_TRACKS ||
+                     v->kind == GARB_V_FUNCTIONS || v->kind == GARB_V_RATIO)) {
+        o->refused = true;
+        return;
+    }
+    // The dump writes an image by its function's name alone, whatever a
+    // gradient carries of itself.
     if (v->kind == GARB_V_IMAGE) {
         put_n(o, v->text, v->len);
         put(o, "(...)");
@@ -5038,6 +5664,13 @@ static void val(Out *o, const garb_val_t *v)
     if (v->kind == GARB_V_FUNCTION && os64_streq(v->keyword, "span")) {
         put(o, "span ");            // a keyword and its argument, not a call
         val(o, &v->items[0]);
+        return;
+    }
+    // The writer's functions are an easing's; the others live in track
+    // lists and filter lists, which it refuses.
+    if (o->exact && v->kind == GARB_V_FUNCTION && !os64_streq(v->keyword, "cubic-bezier") &&
+        !os64_streq(v->keyword, "steps")) {
+        o->refused = true;
         return;
     }
     if (v->kind == GARB_V_FUNCTION) {
@@ -5068,14 +5701,27 @@ static void val(Out *o, const garb_val_t *v)
         }
         return;
     }
+    if (o->exact) {
+        switch (v->kind) {
+        case GARB_V_KEYWORD: case GARB_V_WIDE: keyword_words(o, v->keyword); return;
+        case GARB_V_COLOR: color_val(o, &v->color); return;
+        case GARB_V_URL:
+            put(o, "url(");
+            garb_out_string(&o->o, v->text, v->len);
+            put(o, ")");
+            return;
+        case GARB_V_STRING: string_val(o, v); return;
+        default: break;             // as the dump writes them, with exact numbers
+        }
+    }
     switch (v->kind) {
     case GARB_V_KEYWORD:
     case GARB_V_WIDE: put(o, v->keyword); break;
     case GARB_V_LENGTH:
     case GARB_V_ANGLE:
-    case GARB_V_TIME: num(o, v->number); put(o, kUnitNames[v->unit]); break;
-    case GARB_V_PERCENTAGE: num(o, v->number); put(o, "%"); break;
-    case GARB_V_NUMBER: num(o, v->number); break;
+    case GARB_V_TIME: number(o, v->number); put(o, kUnitNames[v->unit]); break;
+    case GARB_V_PERCENTAGE: number(o, v->number); put(o, "%"); break;
+    case GARB_V_NUMBER: number(o, v->number); break;
     case GARB_V_COLOR:
         if (v->color.current) {
             put(o, "currentcolor");
@@ -5105,9 +5751,66 @@ static void val(Out *o, const garb_val_t *v)
 
 size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap)
 {
-    Out o = {out, cap, 0};
-    if (cap > 0)
-        out[0] = '\0';
+    Out o = {{out, cap, 0}, false, false, GARB_NPROPS};
     val(&o, v);
-    return o.len;
+    return garb_out_finish(&o.o);
+}
+
+// A shorthand whose reading drops a part its grammar accepts: splitting a
+// declaration of it into its longhands would lose that part. `font` drops
+// a stretch, and `text-decoration` keeps only the line, dropping its
+// colour, style and thickness. A reading with `modern_off` does not know
+// `background-attachment`, so `background` drops the attachment.
+static bool shorthand_drops(Shorthand sh, bool modern_off)
+{
+    return sh == SH_FONT || sh == SH_TEXT_DECORATION ||
+           (sh == SH_BACKGROUND && modern_off && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));
+}
+
+// Whether the writer writes `prop`: a longhand some shorthand sets whose
+// reading, one that knows every property, drops nothing. A longhand no such
+// shorthand sets is never taken out of a shorthand, so the walk does not
+// prove it, and the writer refuses it. What a reading with `modern_off`
+// drops more is refused before the writer is asked (garb_decl_splits).
+static bool written_longhand(garb_prop_t prop)
+{
+    garb_prop_t props[GARB_SETS_MAX];
+    for (size_t k = 0; k < sizeof(kShorthands) / sizeof(kShorthands[0]); k++) {
+        if (shorthand_drops(kShorthands[k].sh, false))
+            continue;
+        int n = shorthand_longhands(kShorthands[k].sh, props);
+        for (int j = 0; j < n; j++)
+            if (props[j] == prop)
+                return true;
+    }
+    return false;
+}
+
+size_t garb_val_write(garb_prop_t prop, const garb_val_t *v, char *out, size_t cap)
+{
+    Out o = {{out, cap, 0}, true, false, prop};
+    // A CSS-wide keyword is the same word to every longhand.
+    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || !written_longhand(prop)))
+        o.refused = true;
+    else
+        val(&o, v);
+    size_t len = garb_out_finish(&o.o);
+    if (o.refused) {
+        if (cap > 0)
+            out[0] = '\0';
+        return GARB_WRITE_REFUSED;
+    }
+    return len;
+}
+
+bool garb_decl_splits(const garb_decl_t *decl, bool modern_off, const garb_set_t *sets, int32_t n)
+{
+    int sh = longhand_named(decl->name, decl->len, modern_off) == NULL
+                 ? shorthand_named(decl->name, decl->len, modern_off) : -1;
+    if (sh < 0 || !shorthand_drops((Shorthand)sh, modern_off))
+        return true;
+    for (int32_t k = 0; k < n; k++)
+        if (sets[k].value.kind != GARB_V_WIDE)
+            return false;
+    return n > 0;
 }

@@ -942,12 +942,13 @@ typedef struct {
 } Replaced;
 
 /* The probes made, for the DOM host to hold record conversion to a bound;
- * a count to read, not synchronized. */
+ * a count to read, kept with relaxed atomics since a worker's binding
+ * converts records on its own thread. */
 static uint64_t s_record_probes;
 
 uint64_t d_url_record_probes(void)
 {
-    return s_record_probes;
+    return __atomic_load_n(&s_record_probes, __ATOMIC_RELAXED);
 }
 
 static uint32_t key_hash(const char *key, size_t length)
@@ -962,7 +963,7 @@ static size_t replaced_slot(const Replaced *r, const DParams *params, const char
 {
     size_t mask = r->nslots - 1;
     for (size_t at = key_hash(key, length) & mask;; at = (at + 1) & mask) {
-        s_record_probes++;
+        __atomic_add_fetch(&s_record_probes, 1, __ATOMIC_RELAXED);
         uint32_t held = r->slots[at];
         if (held == 0) return at;
         const DPair *pair = &params->pairs[held - 1];

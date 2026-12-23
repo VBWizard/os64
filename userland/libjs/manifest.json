@@ -333,6 +333,71 @@
       "path": "patches/0051-own-realm-data-functions.patch",
       "sha256": "5d7e49e64c42db6561d16ad5160bdecc0c3551af944a135284d7d4d3b33cf7fa",
       "reason": "A data function may be made with JS_NewCFunctionDataOwnRealm, whose body is handed the context that made it, as a plain C function's is, instead of the incoming one, so a host binding's member makes, throws and queues in its own realm whoever calls it. NATIVE_CALLER and CURRENT, the function realm, job ownership, budget charging and installation tagging are unchanged; the record keeps its 24 bytes (0021's flag and the new one are a byte each, asserted at build), and every other data function's body still gets the incoming context."
+    },
+    {
+      "path": "patches/0052-browser-member-miss-handler.patch",
+      "sha256": "d3c31dcb93db96eb01b661fa679e63ab935ff863c19e5d6d5f44b016f0e10df6",
+      "reason": "Let a browser host mark its own objects (JS_SetMemberMissHeard) and hear, with the object, each string name a lookup on one of them, for that object itself, misses (JS_SetMemberMissHandler), at 0008's two ends of a lookup and behind 0008's one test, so the lookup path costs nothing more; the answer is unchanged, the name is in a stack buffer, and the mark is a spare bit of the object's flags byte, cleared when an object is made."
+    },
+    {
+      "path": "patches/0053-error-dialect-and-captured-frames.patch",
+      "sha256": "ddb275ecc43426df75899bec90801be965d0cd66e69a5d23272bad2ba32e9948",
+      "reason": "Keep the frames an error's stack is laid out from in one block on the error (u.opaque, freed by a finalizer the Error class gains), where no script can reach them, and let the host read them (JS_GetErrorFrames), so where an error was made is never read back out of `stack`, which the page may write; lay `stack` out from them as QuickJS always has, except that each script is named by the address its realm's host gives for the compiled name (JS_SetScriptAddressHandler, unset in a standalone context) and a host implementation's frame reads as native; the buffer is claimed once, so laying out a stack allocates less than before; and keep a per-realm error dialect (JS_SetErrorDialect), stored here for the patches that lay out and word errors in V8's form."
+    },
+    {
+      "path": "patches/0054-v8-stack-layout.patch",
+      "sha256": "aa4138d9e31e0b6d6dd6eac6a2e0e6803e1f6fe9a0740ce0b84807bbdfdec973",
+      "reason": "Under a realm's v8 error dialect, lay out an error's `stack` as V8 does, with nothing changed under the default: the frames' text is written once, when the frames are taken, into an engine-internal lazy property whose first read puts the error's first line ahead of it, as V8 reads the name and message when `stack` is first read, every unit of them and of a frame's function name kept, a NUL too, and a host's script address read back as given; a frame is '    at name (address:line:column)', '    at address:line:column' with no name, '    at name (<anonymous>)' for a native one; Error.stackTraceLimit (10) bounds the frames and Error.captureStackTrace(target[, constructorOpt]) takes them onto any object, both members of the realm's Error only while the dialect is v8; an error's own `stack` comes before `message`, and Error's and Error.prototype's own keys follow V8's order; a SyntaxError gains no fileName, lineNumber or columnNumber, and an error already holding frames is not laid out again where it is thrown, as in V8. A realm keeps its Error constructor, whose own stackTraceLimit is read with nothing run."
+    },
+    {
+      "path": "patches/0055-v8-error-words.patch",
+      "sha256": "f3ded52dab79631198a1abd1ecc03adc9d3c6d27921bebbbae70be8fa2d80d2c",
+      "reason": "Under a realm's v8 error dialect, word the errors a page meets most in V8's words (message-template.h), each template defined once and each site choosing by a test of the dialect: a read or write on null or undefined, a call of a value that is no function and `new` of one that is no constructor (the value written with nothing run, as V8's NoSideEffectsToString writes it), a name not defined or read before its initialization, `this` before super() and a primitive returned from a derived constructor, a constant assigned, a read-only or getter-only property written in strict code, iteration of what is not iterable, `in` on a primitive, BigInt and Symbol conversions, a revoked proxy, array lengths and digit and radix ranges, a stack that ran out (a RangeError, as in V8), JSON's errors with V8's position, line and column, and a regular expression's refusals; and take the global InternalError away while the dialect lasts, giving it back only where the global has none. Under the default dialect every message is QuickJS's."
+    },
+    {
+      "path": "patches/0056-symbol-dispose.patch",
+      "sha256": "7c539a22fd912412ae899e59c321f3adfe26866b4e61e843cba8253fc1d14474",
+      "reason": "Add Symbol.dispose and Symbol.asyncDispose, the well-known symbols of explicit resource management, as every browser has them: non-writable, non-enumerable, non-configurable, described as their names. Nothing else of the proposal comes with them."
+    },
+    {
+      "path": "patches/0057-legacy-caller.patch",
+      "sha256": "4926495521be048bb55a2320f1e6c058ee6b5b9db04f3b1c2ab803cf31ccbe08",
+      "reason": "Export JS_GetLegacyFunctionCaller, a browser's Function.prototype.caller: for an ordinary sloppy function of the realm, the function that called its innermost active frame, as V8's FindCaller finds it (an eval's or a script's top level passed over, a native caller ending the search, a strict, host or foreign-realm caller censored to null), null when it is not running, and a TypeError for any other function. Under the v8 error dialect it and JS_GetLegacyFunctionArguments refuse in V8's words."
+    },
+    {
+      "path": "patches/0058-regexp-legacy-statics.patch",
+      "sha256": "6da027fbc06359b16347831e9a8d0e83e9a435100434a9c4ef67968f41542727",
+      "reason": "Keep each realm's last successful match (the subject, ten capture pairs and the last group's, with nothing allocated) once the realm asks for it, and export JS_InstallLegacyRegExpStatics, which gives the realm's RegExp the legacy statics as V8 has them: accessor pairs in V8's order ahead of escape, a match recorded in the realm of the exec that ran it, a subclass's match recorded, any receiver answered, and only input and $_ storing what is assigned."
+    },
+    {
+      "path": "patches/0059-date-zone-name.patch",
+      "sha256": "db3958ddb0ba990cfc20be84a1f04772e4cf5553440ad5a78ca5917e3a4edda3",
+      "reason": "Export JS_SetDateZoneNamer: a C function the realm's Date local text (toString, toTimeString, Date()) asks for the zone's name at the instant and the offset the text shows, written after the offset in parentheses as V8 writes it; the text calls no script and allocates nothing beyond its own string. With none set, or set back to NULL, the text is QuickJS's."
+    },
+    {
+      "path": "patches/0060-v8-hypot.patch",
+      "sha256": "2629a3ddf4bfa36d5053319236600b6b77fc381025734f426b48133075c53f9f",
+      "reason": "Math.hypot as V8's MathHypot computes it, for every realm, so its last digit is V8's: every argument converted first, in order; an infinity wins over a NaN; up to three scaled by the largest and summed, the third less the first two's rounding error; more summed with Kahan's compensation."
+    },
+    {
+      "path": "patches/0061-error-frames-at-first-throw.patch",
+      "sha256": "1034c9024a6afb83af5f357c69aea3c1bf7b4de82e7453831631e5187fb58c86",
+      "reason": "Where script throws an Error that holds no frames and needs no backtrace (a host made it with a `stack` of its own, as a structured clone's reader does), take that throw's frames onto it for the host (JS_GetErrorFrames), under either dialect: nothing laid out, `stack` untouched, a refused allocation leaving the error and the pending exception as they were; a later throw finds them held. An Error that already holds frames costs one more load at each frame the exception passes, and allocates nothing."
+    },
+    {
+      "path": "patches/0062-error-frames-host-implementation.patch",
+      "sha256": "4d9d3607a3ff32abdc1064c8917f3e7586abd32d510ef36382fbe5050473bada",
+      "reason": "Give a frame of a host implementation's function (JS_PrepareHostImplementation) a kind of its own, JS_ERROR_FRAME_HOST, added after the others so their values stand, with its file and place kept: the host keeps it in its own record, and finding where an error was made passes over it, since `stack` lays it out as a native's, so an error the browser's own implementation throws is placed at the page's call, as Chrome places it. Under the v8 dialect the frames taken past Error.stackTraceLimit run on to the first script frame that is not a host implementation's."
+    },
+    {
+      "path": "patches/0063-browser-census-asks.patch",
+      "sha256": "4ec3330429d4f090c293064215f1a924518d3547bc164521d95d9d0b44f4ae16",
+      "reason": "Add to 0008's and 0052's census of a page's lookups a census of its questions and listings, behind 0008's one test, so a context with no global-miss handler pays one pointer test on each changed path and nothing else, and leave 0008's and 0052's handlers hearing lookups alone: `in` and Reflect.has answering no, and an own-property question (hasOwnProperty, Object.hasOwn, the descriptor queries, propertyIsEnumerable) answering no for a name nothing on the chain has, are told to handlers of their own, JS_SetGlobalAskHandler and JS_SetMemberAskHandler, with the object asked (the global object, the context's own global_this as it, or a marked object), after the answer and without changing it, so a host can tell a question from a lookup; a chain a page's Proxy answers for is not heard and is never asked anything; only a question or listing the context's own script made is heard (the nearest script frame, past any builtin's, since a builtin runs in its own realm; a host implementation's script is one of the context's, and with no script on the stack nothing is heard); and export JS_SetMemberListHandler, told with the object each time the language lists such an object's own names for a page (Object.keys and its kin, getOwnPropertyDescriptors, for-in, a spread, Object.assign, JSON.stringify, and JS_JSONStringify called under a page's script), and never for a host's JS_GetOwnPropertyNames."
+    },
+    {
+      "path": "patches/0064-browser-census-across-windows.patch",
+      "sha256": "59db6ba11aa676c44dcb2e7f99e102278a8cbfa95b0cd3fcb68dfb0ee652c1ac",
+      "reason": "Hear what a page does to a window's objects in the window that made them, whichever window's script did it: 0052's and 0063's member hearings go to the handlers of the context that created the object (0031's creation identity, a field compare for the objects of the context the act runs in and a walk of the runtime's contexts otherwise), while a global-miss handler is set in that context, in the one the act runs in and in the asking script's (the nearest script frame's realm, js_census_script_realm, which 0063's asker test becomes): a question and a listing need such a script, and a miss with no script on the stack (a host's own read) is heard on the first two alone; 0008's miss on the global object needs the asking script's handler too, since a host's forward reads another window's global in that window's context. A question or a listing about a marked object whose maker has no handler for it is heard by the asking script's context instead (js_census_hearer): a window's proxy keeps the context that made it while the window it names changes, and the host answers a proxy for the window it names. Hear a platform object's instance as its interface: a prototype the host marks for its instances (JS_SetMemberInstancesHeard, a spare bit of the flags byte; JSObject's size held by a static assertion) names a miss on, or a question about, an object whose immediate prototype it is, never a listing and never a Proxy, reading for a page's own object its flags, its shape's prototype and that prototype's flags. A miss GET_FIELD_INLINE resumed at an exotic prototype for its receiver, through plain objects that lack the name, is the receiver's (with an origin-bearing binding EventTarget.prototype is exotic, and such misses were lost), and when that receiver is the global object it is 0008's global miss, heard by the global's handler (a Window's named properties object sits in the global's chain); that test runs only on a miss, and costs a shape lookup on each object from the global to where the walk resumed. Export JS_IsLanguagePrototype, the prototypes the context made for the language's own classes and errors, and, for a host's forward that tells its own miss, JS_CensusChainLacks, 0063's chain test over the whole chain, and JS_GetNearestScriptContext, the asking script's context. No answer changes; the call sites keep 0008's one test."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

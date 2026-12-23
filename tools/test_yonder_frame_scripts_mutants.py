@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's scripts, its load and its
 navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
-F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules),
-against the scripted-page host's frame script, load event, navigation and
-module cases: a mutant is CAUGHT when they
+F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
+a frame's document.all read from its parent), against the scripted-page
+host's frame script, load event, navigation, module and document.all cases:
+a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
 
 The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the cases are run with the frames switch on
 (YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
-navigation cases, =modules the module cases), and the file is put back from
+navigation cases, =modules the module cases, =all the document.all
+cases), and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -36,6 +38,8 @@ MODULES = 'userland/apps/yonder/modules.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
 MODS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=modules bash tools/test_yonder_scripts_host.sh'
 NAV = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=nav bash tools/test_yonder_scripts_host.sh'
+ALL_C = 'userland/libdom/all.c'
+ALLF = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=all bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -73,8 +77,8 @@ mutants = [
      '        } else if (s->realm == (os64_js_realm_t *)1) {', CASES),
     # A member gives back every item it holds.
     ('frame-member-releases-its-items', SCRIPTS,
-     '    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
-     '    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
+     '        kept_settle(k);\n    }\n    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
+     '        kept_settle(k);\n    }\n    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
     # A navigation's old member outlives an old binding it could not finish.
     ('frame-navigate-unfinished-orphaned', SCRIPTS,
      '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {',
@@ -85,7 +89,11 @@ mutants = [
      '    if (out.status == (os64_js_status_t)-99)\n        frame_bind_failed(host, c, &out);\n', CASES),
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
-     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),
+     '    m->options.encrypted = document != NULL && document->encrypted;\n'
+     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
+     '    m->readiness = document == NULL',
+     '    m->options.encrypted = document != NULL && document->encrypted;\n'
+     '    m->readiness = document == NULL', CASES),
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
     ('frame-asks-as-its-member', SCRIPTS,
@@ -607,6 +615,13 @@ mutants = [
     ('nav-src-keeps-the-request', YONDER,
      '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',
      '', NAV),
+    # A frame's document.all is made in the frame's realm whichever side
+    # reads it first, and so is the collection a shared name answers.
+    ('all-made-in-the-frame-realm', ALL_C,
+     '    ctx = os64_js_query_realm_context(&dom->query, dom->realm);\n    if (ctx == NULL) {',
+     '    ctx = caller;\n    if (ctx == NULL) {', ALLF),
+    ('all-name-answered-in-the-frame-realm', ALL_C,
+     '    ctx = own;\n', '    (void)own;\n', ALLF),
 ]
 
 caught, missed, unbuilt = [], [], []

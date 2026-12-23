@@ -90,6 +90,14 @@ static bool page_is(const os64_dom_t *dom, const char *prefix)
     return dom->url != NULL && os64_strlen(dom->url) >= length && os64_memcmp(dom->url, prefix, length) == 0;
 }
 
+/* "http/1.1" for a document that came over http or https, whichever
+ * protocol carried it, since the host does not say (DEBTS.md § The Chrome
+ * agent); "" for one that came over neither. */
+const char *d_next_hop_protocol(const os64_dom_t *dom)
+{
+    return page_is(dom, "http:") || page_is(dom, "https:") ? "http/1.1" : "";
+}
+
 /* ── The clock ───────────────────────────────────────────────────────── */
 
 static uint64_t now_us(const os64_dom_t *dom)
@@ -133,6 +141,18 @@ static void timing_read(const os64_dom_t *dom, os64_dom_timing_t *t)
         owner->timing_seen = *t;
         d_provider_leave(owner);
     }
+}
+
+void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DOM_TIMING_COUNT], double *now,
+                              os64_dom_navigation_type_t *type)
+{
+    os64_dom_timing_t t;
+    timing_read(dom, &t);
+    *origin = coarse(dom->time_origin_epoch_us);
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
+        at[i] = t.at[i] == OS64_DOM_TIMING_NOT_YET ? -1 : coarse((int64_t)t.at[i]);
+    *now = d_performance_now(dom);
+    *type = t.type;
 }
 
 static bool current_time(os64_dom_t *dom, JSContext *ctx, double *time)
@@ -321,7 +341,8 @@ static JSValue entries_query(os64_dom_t *dom, JSContext *ctx, int kind, JSValueC
     Found *scratch = found + count + 1;
     uint32_t used = 0;
     JSValue result = JS_EXCEPTION;
-    const DEntry *navigation = list != NULL ? NULL
+    /* A worker's binding has no navigation entry. */
+    const DEntry *navigation = list != NULL || dom->navigation_entry == NULL ? NULL
                              : JS_GetOpaque(dom->navigation_entry->value, os64_js_class_id(&entry_slot));
     if ((kind < 0 || kind == K_NAVIGATION) && navigation != NULL && named(ctx, navigation, name))
         found[used++] = (Found){JS_DupValue(ctx, dom->navigation_entry->value), 0};
@@ -969,7 +990,7 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
         case E_TO_JSON: return entry_json(ctx, self, entry);
         case R_INITIATOR: return JS_NewString(ctx, "navigation");
         case R_PROTOCOL:
-            return JS_NewString(ctx, page_is(dom, "http:") || page_is(dom, "https:") ? "http/1.1" : "");
+            return JS_NewString(ctx, d_next_hop_protocol(dom));
         case R_SERVER_TIMING: return frozen_empty_array(ctx);
         case R_NAV_TYPE: return JS_NewString(ctx, kTypeNames[t.type <= 2 ? t.type : 0]);
         case R_NAV_REDIRECTS: return JS_NewUint32(ctx, t.redirects);
@@ -990,12 +1011,16 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     case M_TIMING: return JS_DupValue(ctx, dom->performance_timing->value);
     case M_NAVIGATION: return JS_DupValue(ctx, dom->performance_navigation->value);
     case M_TO_JSON: {
+        /* A worker's Performance has timeOrigin alone: timing and
+         * navigation are a window's. */
+        int count = d_is_worker(dom) ? 1 : 3;
         JSValue object = JS_NewObject(ctx);
-        JSValue parts[3] = {JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us)), timing_json(dom, ctx),
-                            navigation_json(dom, ctx)};
+        JSValue parts[3] = {JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us)),
+                            count > 1 ? timing_json(dom, ctx) : JS_UNDEFINED,
+                            count > 1 ? navigation_json(dom, ctx) : JS_UNDEFINED};
         static const char *const kNames[] = {"timeOrigin", "timing", "navigation"};
         bool ok = !JS_IsException(object);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < count; i++) {
             if (ok && !JS_IsException(parts[i]))
                 ok = JS_DefinePropertyValueStr(ctx, object, kNames[i], parts[i], JS_PROP_C_W_E) >= 0;
             else { JS_FreeValue(ctx, parts[i]); ok = false; }
@@ -1167,11 +1192,14 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"clearResourceTimings", M_CLEAR_RESOURCES, 0}, {"setResourceTimingBufferSize", M_RESOURCE_SIZE, 1},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, on, kMethods[i].name, performance_member, kMethods[i].argc, kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, on, kMethods[i].name, performance_member, kMethods[i].argc, kMethods[i].magic) < 0)
             return -1;
+    /* A worker has no navigation, so Navigation Timing's members, interfaces
+     * and entry are a window's (WebIDL's [Exposed=Window]). */
+    bool window = !d_is_worker(dom);
     if (d_accessor(dom, ctx, on, "timeOrigin", performance_member, M_TIME_ORIGIN, false) < 0 ||
-        d_accessor(dom, ctx, on, "timing", performance_member, M_TIMING, false) < 0 ||
-        d_accessor(dom, ctx, on, "navigation", performance_member, M_NAVIGATION, false) < 0 ||
+        (window && d_accessor(dom, ctx, on, "timing", performance_member, M_TIMING, false) < 0) ||
+        (window && d_accessor(dom, ctx, on, "navigation", performance_member, M_NAVIGATION, false) < 0) ||
         d_event_target(dom, ctx, on, performance_id, NULL) < 0 ||
         d_event_handler_named(dom, ctx, on, "resourcetimingbufferfull") < 0)
         return -1;
@@ -1238,9 +1266,22 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                                     dom->entry_prototypes[P_MARK]->value, entry_interface)) ||
         JS_IsException(interface_of(ctx, global, "PerformanceMeasure", 0, NULL,
                                     dom->entry_prototypes[P_MEASURE]->value, entry_interface)) ||
-        JS_IsException(interface_of(ctx, global, "PerformanceNavigationTiming", 0, NULL, nav,
+        JS_IsException(interface_of(ctx, global, "Performance", 0, NULL, on, JS_UNDEFINED)))
+        return -1;
+
+    /* The objects: performance (a plain event target, whose opaque is its
+     * registry entry) and its buffer; and in a window timing, navigation,
+     * and the navigation entry, named for the page's address. */
+    JSValue object = JS_NewObjectClass(ctx, (int)performance_id);
+    dom->performance = d_retain(dom, ctx, object);
+    if (dom->performance == NULL) return -1;
+    JS_SetOpaque(object, dom->performance);
+    dom->performance_entries = d_retain(dom, ctx, buffer_new(ctx));
+    if (dom->performance_entries == NULL) return -1;
+    if (!window) return d_accessor(dom, ctx, global, "performance", performance_member, M_WINDOW, true);
+
+    if (JS_IsException(interface_of(ctx, global, "PerformanceNavigationTiming", 0, NULL, nav,
                                     resource_interface)) ||
-        JS_IsException(interface_of(ctx, global, "Performance", 0, NULL, on, JS_UNDEFINED)) ||
         JS_IsException(interface_of(ctx, global, "PerformanceTiming", 0, NULL, timing->value, JS_UNDEFINED)))
         return -1;
     JSValue navigation_interface = interface_of(ctx, global, "PerformanceNavigation", 0, NULL, navigation->value,
@@ -1252,16 +1293,6 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             JS_DefinePropertyValueStr(ctx, navigation->value, kNavigationConstants[i], JS_NewInt32(ctx, i),
                                       JS_PROP_ENUMERABLE) < 0)
             return -1;
-
-    /* The objects: performance (a plain event target, whose opaque is its
-     * registry entry), its buffer, timing, navigation, and the navigation
-     * entry, named for the page's address. */
-    JSValue object = JS_NewObjectClass(ctx, (int)performance_id);
-    dom->performance = d_retain(dom, ctx, object);
-    if (dom->performance == NULL) return -1;
-    JS_SetOpaque(object, dom->performance);
-    dom->performance_entries = d_retain(dom, ctx, buffer_new(ctx));
-    if (dom->performance_entries == NULL) return -1;
     JSValue timing_object = JS_NewObjectClass(ctx, (int)timing_id);
     dom->performance_timing = d_retain(dom, ctx, timing_object);
     if (dom->performance_timing == NULL) return -1;
@@ -1531,14 +1562,15 @@ static JSValue observer_member(JSContext *ctx, JSValueConst self, int argc, JSVa
 /* supportedEntryTypes' FrozenArray: the types this file records, in the
  * alphabetical order the standard keeps them in (kKindNames' own), made
  * once, so every read is the same object. Frozen by definition, as
- * serverTiming's. */
+ * serverTiming's. A worker records no navigation, the last of them. */
 static int supported_install(os64_dom_t *dom, JSContext *ctx)
 {
     JSValue array = JS_NewArray(ctx);
     if (JS_IsException(array)) return -1;
     JSAtom length = JS_NewAtom(ctx, "length");
     int result = length == JS_ATOM_NULL ? -1 : 0;
-    for (uint32_t k = 0; result == 0 && k < 3; k++)
+    uint32_t kinds = d_is_worker(dom) ? K_NAVIGATION : K_NAVIGATION + 1;
+    for (uint32_t k = 0; result == 0 && k < kinds; k++)
         if (JS_DefinePropertyValueUint32(ctx, array, k, JS_NewString(ctx, kKindNames[k]), JS_PROP_ENUMERABLE) < 0)
             result = -1;
     if (result == 0 &&
@@ -1585,6 +1617,32 @@ int d_performance_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueCons
         return -1;
     return JS_IsException(interface_of(ctx, global, "PerformanceObserverEntryList", 0, NULL, list->value,
                                        JS_UNDEFINED)) ? -1 : 0;
+}
+
+/* A kept window's navigation entry for its next document (window_keep.inc),
+ * named for that document's address and retained; NULL on no memory, with
+ * an exception pending. */
+DValue *d_performance_entry_fresh(os64_dom_t *dom, JSContext *ctx, const char *url)
+{
+    JSValue address = JS_NewString(ctx, url);
+    if (JS_IsException(address)) return NULL;
+    JSValue entry = entry_new(ctx, dom->entry_prototypes[P_NAVIGATION]->value, K_NAVIGATION, address, 0, 0, JS_NULL);
+    JS_FreeValue(ctx, address);
+    return d_retain(dom, ctx, entry);
+}
+
+/* The commit of that document: its entry (the caller lets the old one go,
+ * which this answers), its milestones not yet seen and not yet queued for
+ * an observer. The time origin is the window's and stays. */
+DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh)
+{
+    DValue *old = dom->navigation_entry;
+    dom->navigation_entry = fresh;
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++) dom->timing_seen.at[i] = OS64_DOM_TIMING_NOT_YET;
+    dom->timing_seen.type = OS64_DOM_NAVIGATE;
+    dom->timing_seen.redirects = 0;
+    dom->navigation_queued = false;
+    return old;
 }
 
 void d_performance_cancel(os64_dom_t *dom)

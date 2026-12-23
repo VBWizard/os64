@@ -209,7 +209,7 @@ static int window_frame_by_name(JSContext *ctx, DBrowsingContext *context, const
             continue;
         }
         if (at[i]->binding & D_BINDING_FRAME_REFUSED) continue;
-        const os64_html_attr_t *attribute = os64_html_attr(at[i], "name");
+        const os64_html_attr_t *attribute = os64_html_attr_ns(at[i], NULL, "name");
         if (attribute && attribute->value && os64_strlen(attribute->value) == length &&
             !os64_memcmp(attribute->value, name, length)) {
             *element = at[i];
@@ -481,9 +481,9 @@ static JSValueConst window_forward_receiver(os64_dom_t *target, JSValueConst obj
 
 /* A forwarded get starts its lookup at the raw global in the global's own
  * context, so its misses are heard by the engine's global miss hook as a
- * bare name's are. The census in the tail below serves the full path; the
- * two ways the forward's report differs from it are DEBTS.md's (the
- * forwarded window miss row). */
+ * bare name's are. The census in the tail below serves the full path,
+ * which another window's script takes; the way the forward's report
+ * differs from it is DEBTS.md's (the forwarded window miss row). */
 static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key, JSValueConst receiver)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);
@@ -503,21 +503,40 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
     if (JS_IsException(proto)) return proto;
     JSValue result = JS_IsNull(proto) ? JS_UNDEFINED : JS_GetPropertyInternal(ctx, proto, key, receiver, false);
     /* The engine hears a miss on the global object only when the lookup
-     * starts there, and this one starts at its prototype: a page reading its
-     * own window for a name nothing has is told to the host here, so
-     * `window.x` and `self.x` count as `x` does. Asked only of an undefined
-     * answer, while the host listens; a has-check that throws (the named
-     * walk out of budget) or a name that cannot be copied throws here. */
+     * starts there, and this one starts at its prototype: a page reading a
+     * window for a name nothing has, its own or another same-origin
+     * window's (only a same-origin read gets here: window_get_own refuses
+     * any other), is told to that window's host here, so `window.x`,
+     * `self.x` and `frames[0].x` count as the window's `x` does. Asked only
+     * of an undefined answer, while the census listens in the window read,
+     * in the context the read runs in (the current settings, another
+     * window's when its builtin read) and in the window whose script reads
+     * (d_census_script_listens), as the engine asks of its own hearings,
+     * with the census's own chain test, which runs no page code (a chain
+     * with a Proxy on it is not heard) and drops what a host hook throws; a
+     * name that cannot be copied throws here. */
     os64_dom_t *target = proxy->context->window;
     int has = 1;
-    if (JS_IsUndefined(result) && target->global_miss != NULL &&
-        origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT) == target)
-        has = JS_IsNull(proto) ? 0 : JS_HasProperty(ctx, proto, key);
+    if (JS_IsUndefined(result) && target->global_miss != NULL) {
+        os64_dom_t *source = origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT);
+        if (source != NULL && source->global_miss != NULL && d_census_script_listens(target, ctx))
+            has = JS_IsNull(proto) || JS_CensusChainLacks(ctx, proto, key) ? 0 : 1;
+    }
     if (has == 0 && d_global_miss_heard(target, ctx, key) < 0) has = -1;
     JS_FreeValue(ctx, proto);
     return has < 0 ? JS_EXCEPTION : result;
 }
 
+/* A page's question that answers no here is heard by the engine where the
+ * page asked it (libjs patches 0063 and 0064), as a question about the
+ * window's global, told to that window's global ask hook
+ * (os64_dom_set_global_asked) and never to the miss hook: through the
+ * global branch when the proxy is the window of the context the question
+ * runs in, and through the proxy's member mark otherwise (classic.c § THE
+ * MEMBER CENSUS), on the engine's terms for whose census must be on (dom.h,
+ * os64_dom_set_global_miss). The has-checks below are the forward's, not
+ * the page's, and are not heard. Listing the proxy's keys is heard the same
+ * way, at the page's listing. */
 static int window_proxy_has(JSContext *ctx, JSValueConst object, JSAtom key)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);
@@ -676,6 +695,12 @@ JSValue d_window_proxy(JSContext *ctx, DBrowsingContext *context)
     JSValue object = JS_NewObjectProtoClass(ctx, JS_NULL, id);
     if (JS_IsException(object)) goto fail;
     JS_SetOpaque(object, proxy);
+    /* Marked for the member census from birth, which is how the engine
+     * tells a page's question or listing about a window apart; the census
+     * answers it as the window's global (classic.c § THE MEMBER CENSUS). A
+     * lookup on the proxy never ends on it (get_property), and the mark is
+     * asked only in a context whose census is installed. */
+    JS_SetMemberMissHeard(object, true);
     DValue *held = d_retain(owner, ctx, object);
     if (!held) goto fail;
     owner->window_proxy_state = proxy; context->proxy = held;

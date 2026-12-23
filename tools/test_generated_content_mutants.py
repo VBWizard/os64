@@ -77,8 +77,8 @@ mutants = [
     # The boundary.
     ('a-synthetic-node-leaves-libflow', FLOW,
      '    if (pseudo != GARB_PSEUDO_NONE)\n        node = f_pseudo_origin(node);\n', '', LIBFLOW),
-    ('an-element-measures-its-pseudo-boxes', GEOMETRY, '(box->node != node && !caption) || box->pseudo != 0 || box->kind',
-     '(box->node != node && !caption) || box->kind', WINDOW),
+    ('an-element-measures-its-pseudo-boxes', GEOMETRY, '(box->node != walk->node && !caption) || box->pseudo != 0 || box->kind',
+     '(box->node != walk->node && !caption) || box->kind', WINDOW),
     ('the-roots-before-is-not-walked', BOXES, 'build_container(&b, out->root, kids(&b, html),',
      'build_container(&b, out->root, html->first_child,', LIBFLOW),
     ('an-atomic-pseudo-takes-the-underline', STYLE, '    if (!decoration_edge(node, &sp.s, c->quirks))\n        f_decoration_inherit(&out->decoration',

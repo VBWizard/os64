@@ -286,3 +286,310 @@ host suite's job-payload cases (a payload runs and is finalized once;
 teardown, failed code and a retired realm each finalize a queued one once,
 its body never run) and the DOM host suite's scheduled-settings cases
 (teardown with a payload job queued, and each enqueue allocation refused).
+
+Patch 0052 widens 0008's census to a host's own objects. A host marks an
+object with `JS_SetMemberMissHeard`, a bit in the second flags byte of
+`JSObject`, which had five spare, so the object keeps its size; the one
+place objects are made, `JS_NewObjectFromShape`, clears it.
+`js_hear_global_miss`, reached from 0008's two ends of a lookup behind its
+test of `global_miss`, now also hands a marked object's miss to the
+handler `JS_SetMemberMissHandler` installed, with the object, when the
+object is the lookup's receiver; an unmarked object, no member handler, or
+a lookup forwarded to it for another receiver returns at the first
+comparison, as a non-global object always did. The function gains the
+receiver for that, so 0008's two calls pass it: `JS_GetPropertyInternal`'s
+`this_obj`, and at the inline read's end the object itself, which is the
+receiver there. A chain with an exotic object leaves the inline read for
+the slow path at that object, with the object the read began on as its
+receiver. When the exotic object is a prototype, a miss from there is a
+forward's and is not heard, where the same name read with a computed key
+starts at the object and is heard. `JSContext` gains the handler and its
+opaque pointer. No public structure changes, so the ABI identifier stays. Covered
+by the DOM host suite's member-miss cases and pinned by
+`tools/test_js_prepare.py`.
+
+Patch 0053 changes how `build_backtrace` gathers a stack. It counts the
+frames first, takes one block for them (`JSErrorCapture`: each frame's
+kind, its script's compiled-name atom, its function's name string, line
+and column), claims the text buffer once, and then lays out `stack` as
+it walks, so a stack costs three allocations (the block, the buffer, the
+string) where the buffer used to be regrown frame by frame. The block
+hangs on the Error's `u.opaque`, which `JS_CLASS_ERROR` never used, and a
+new finalizer for the class frees it; a second layout for the same Error
+replaces it, and a value of another class gets no block. `stack` itself
+is laid out as before but for two things: a script is named by the
+address the frame's own realm's handler (`JS_SetScriptAddressHandler`)
+gives for its compiled name, asked only of a plain ASCII name, which
+`JS_AtomGetStrRT` answers with the atom's own text; and a function the
+host prepared as its own implementation (`JS_PrepareHostImplementation`)
+is laid out as a native frame. With no handler and no host implementation
+the text is byte for byte what it was. `get_prop_string` sits on top of a
+new `get_prop_string_value`, which borrows the value instead of copying
+its text and answers a rope (the string a page makes by joining a piece
+longer than 512 units) as the string it is, where upstream passed one over
+as no string: a function whose name is a rope is named in its frame and in
+"is not a constructor". A rope is never read as a `JSString`, whose layout
+it does not share: `dbuf_put_jsstring` writes either kind from its pieces,
+with nothing allocated. `JSContext` gains the dialect byte and the
+handler with its opaque pointer. The public structures add
+`JSErrorFrame` and two enums and change none, so the ABI identifier
+stays. Covered by the runtime host suite's error-stack cases and the DOM
+host suite's report and Chrome cases, and pinned by
+`tools/test_js_prepare.py`.
+
+Patch 0054 lays out `stack` in V8's form under the `v8` dialect and
+leaves the default's text alone. `build_backtrace` becomes a wrapper of
+`build_backtrace_until`, which also serves `captureStackTrace`'s
+`constructorOpt`, reads the realm's limit under `v8` and writes each frame
+with `js_backtrace_put_v8` instead of QuickJS's form; the frames' text becomes the opaque of a new
+autoinit kind, `JS_AUTOINIT_ID_ERROR_STACK`, whose function writes the
+first line (`js_error_header_part` reads `name` and `message` as data
+properties only, a string or a primitive `JS_ToString` writes without
+running anything, and `js_error_header_put` writes the line, a rope
+whole) at the first read, and whose free frees
+the text. The text that waits for the first read is in an escaped form
+(`JS_TEXT_ESCAPED`) in which the byte `C0` is an escape: `C0 80` a NUL,
+as `dbuf_put_jsstring` writes one in the line and a frame's function
+name, and `C0 81` a `C0`, as `dbuf_put_host_text` writes one in a host's
+script address (the engine's own UTF-8 never holds a `C0`). The first
+read reads every escape back in place before `JS_NewStringLen` makes
+the string from its length, so the text is read back as exactly what
+was written. The C strings an error's words and the default's frames
+are made of (`JS_TEXT_CSTRING`) end at a NUL, as `%s` does, and take the
+host's address as given. `js_autoinit_free` gains that free. Under `v8` an Error that
+already holds a capture is not laid out again where it is thrown
+(`is_backtrace_needed`). `js_error_stack_first` adds `stack`, holding
+no frames, to an Error the engine makes under `v8` before its `message`,
+so Errors made the same way share a shape; `is_backtrace_needed` reads
+that property as no stack yet, and `js_error_stack_define` fills it where
+it stands. `build_backtrace_until` takes under `v8` the frames the limit
+takes and on to the first with debug data, claims the text's buffer for
+those, and shrinks it to what was written before the property keeps it.
+`js_object_order_props` moves an object's own shape entries into a given
+order and rebuilds the hash chains; an error whose `stack` came after
+its `message` and the dialect's members use it for V8's orders. `ctx->error_ctor`
+remembers the realm's `Error`, whose own `stackTraceLimit` is read as a
+data property with nothing run (`js_stack_trace_limit`).
+`js_error_dialect_members` adds or takes away `captureStackTrace` and
+`stackTraceLimit` as `JS_SetErrorDialect` changes the dialect, and
+`js_error_capture_stack_trace` is V8's `ErrorCaptureStackTrace`, which
+refuses a proxy as V8 refuses anything not a `JSObject`, then an object
+that is not extensible, then an own `stack` that is not configurable,
+before it captures and whatever the limit and `constructorOpt`; the
+capture's `JS_BACKTRACE_FLAG_CAPTURE` makes any other refused define
+throw. New atoms:
+`stackTraceLimit`, `captureStackTrace`, and `isError`, which the orders
+name. No public structure
+changes, so the ABI identifier stays. Covered by the runtime host suite's
+dialect cases and the DOM host suite's Chrome cases, and pinned by
+`tools/test_js_prepare.py`.
+
+Patch 0055 words errors in V8's words under the `v8` dialect. The
+templates are `JS_V8_*` macros beside QuickJS's own strings, and each
+throwing site tests `js_v8` and chooses, so the default's text is the
+upstream text. New helpers write a value or a key as V8 does with nothing
+run (`js_v8_value_text`, `js_v8_atom_text`, over `js_data_lookup`, which
+reads data properties only; a string that is a rope is written from its
+pieces, as the same text flat is), name a read-only write's receiver
+(`JS_ThrowTypeErrorReadOnlyOf`), and refuse a BigInt mixed with another
+type once both are numeric and before either is converted to a double
+(`js_v8_bigint_mix`). `call_setter` gains
+the key, to name it when there is no setter. JSON's parser counts V8's
+position, line and column in UTF-16 units (`js_json_v8_place`) and names an
+unexpected token as V8 does (`js_json_v8_unexpected`), reading a word
+that begins `true`, `false` or `null` as that literal alone
+(`js_json_v8_literal_len`), as V8's `ScanLiteral` does; a regular
+expression's refusal is translated where libregexp's reason and V8's name
+one fault (`js_v8_regexp_reason`). `JS_ThrowStackOverflow` throws a
+RangeError under `v8`, and `js_internal_error_global` takes away or gives
+back the global `InternalError` as `JS_SetErrorDialect` changes the
+dialect. No public structure changes, so the ABI identifier stays. Covered
+by the runtime host suite's wording cases and the DOM host suite's Chrome
+cases, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0056 adds the atoms `Symbol.dispose` and `Symbol.asyncDispose` among
+the well-known symbols and defines them on `Symbol` beside the others. No
+public structure changes, so the ABI identifier stays. Covered by the
+runtime host suite and pinned by `tools/test_js_prepare.py`.
+
+Patch 0057 exports `JS_GetLegacyFunctionCaller`, which walks the current
+stack as `JS_GetLegacyFunctionArguments` does to the function's innermost
+frame and then outward to the caller, passing over an eval's and a script's
+top level (frames whose function is the engine's `_eval_`), answering null
+at a frame whose function is no bytecode function
+(`js_class_has_bytecode`), and censoring a strict or foreign-realm caller
+to null. A `JS_NewCFunctionData` function and a bound function link no
+frame (`js_c_function_data_call`, `js_call_bound_function`), so the walk
+never meets one and passes it, as V8 passes over Blink's natives.
+`js_legacy_refuse` gives both helpers their refusals, V8's poison-pill
+message under the `v8` dialect. No public structure changes, so the ABI
+identifier stays. Covered by the
+runtime host suite's caller cases and the DOM host suite's classic cases,
+and pinned by `tools/test_js_prepare.py`.
+
+Patch 0058 adds `JSRegExpLegacy` to the context: the last match's subject,
+`RegExp.input`, and ten capture pairs and the last group's as offsets,
+marked and freed with the context. `js_regexp_legacy_record` fills it
+where `js_regexp_exec` and `js_regexp_replace` find a match, and returns at
+once until
+`JS_InstallLegacyRegExpStatics` enables it, and while `JS_HoldRegExpLegacy`
+holds it for a match the host makes for itself; `js_regexp_legacy_get` and
+`js_regexp_legacy_set` are the accessors that install defines, a substring
+cut when it is read. `js_is_standard_regexp`, which lets
+`Symbol.replace` take `js_regexp_replace`'s fast path, also asks that the
+regular expression's `exec` be the calling realm's own, since the fast
+path records in that realm and V8 records in the realm of the `exec`
+that ran. No public structure changes, so the ABI identifier
+stays. Covered by the runtime host suite's statics cases and the DOM host
+suite's classic cases, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0059 adds `date_zone_namer`, a C function pointer, to the context,
+and grows `get_date_string`'s buffer from 64 bytes to 160 so the local text
+with an offset can take the name the namer writes into it, in parentheses.
+`JS_SetDateZoneNamer` sets it. No public structure changes, so the ABI
+identifier stays. Covered by the runtime host suite's Intl zone cases and
+pinned by `tools/test_js_prepare.py`.
+
+Patch 0060 replaces `js_math_hypot` with V8's `MathHypot`: the arguments
+converted into a stack array of eight, or an allocated one above that, then
+the fast path for up to three and Kahan's summation for more. No public
+structure changes, so the ABI identifier stays. Covered by the runtime host
+suite's hypot cases and pinned by `tools/test_js_prepare.py`.
+
+Patch 0061 adds a second branch at the interpreter's `exception:` label:
+where `is_backtrace_needed` says no and the thrown value is an Error whose
+`u.opaque` holds no capture (`is_capture_needed`), `build_backtrace` runs
+with the new `JS_BACKTRACE_FLAG_FRAMES_ONLY`, which fills 0053's block and
+skips the text, the `stack` definition and the key order; its one
+allocation is `js_malloc_rt`, so a refusal throws nothing and the error
+being thrown stays the pending exception. It takes as many frames as the
+dialect in force takes (0054's limit under `v8`). Such an Error is one a
+host made with a `stack` of its own (libdom's structured clone reader):
+before, it held no frames wherever it was thrown, and a host that reads
+the frames, not the text, had no place for it. An Error that already holds frames
+costs one more load at each frame the exception passes. No public
+structure changes, so the ABI identifier stays. Covered by the runtime
+host suite's frameless cases and the DOM host suite's clone report cases,
+and pinned by `tools/test_js_prepare.py`.
+
+Patch 0062 gives a captured frame of a host implementation's function
+(`is_host_implementation`, which `JS_PrepareHostImplementation` sets) the
+kind `JS_ERROR_FRAME_HOST`, appended to 0053's enum so the other kinds keep
+their values; its file, line and column are taken as a script frame's.
+The laid-out `stack` already writes such a frame as a native one, and a
+host finding where a page's error was made passes over it, so an error
+the browser's own implementation throws is placed at the page's call, as
+Chrome places it. Under `v8`, 0054's walk past `Error.stackTraceLimit`
+stops at the first frame with debug data that is not a host
+implementation's, so a limit that ends inside the implementation still
+takes the page's frame. One enum value is added and no structure
+changes, so the ABI identifier stays. Covered by the runtime host suite's
+host frame cases and the DOM host suite's own-code report cases, and
+pinned by `tools/test_js_prepare.py`.
+
+Patch 0063 adds to 0008's and 0052's census of a script's lookups a
+census of its questions and one of its listings, and leaves 0008's and
+0052's handlers, and `js_hear_global_miss`, hearing lookups alone. Each
+place is behind 0008's test of `global_miss`.
+A QUESTION is heard once its answer is in hand, by `js_hear_question`:
+`js_operator_in` and `js_reflect_has` when `JS_HasProperty` answered 0, and
+`hasOwnProperty`, `Object.hasOwn`, `getOwnPropertyDescriptor` (both of its
+callers, by magic) and `propertyIsEnumerable` when
+`JS_GetOwnPropertyInternal` answered 0. `JS_HasProperty` itself is left
+alone, because global-variable resolution, `with` and the proxy's `has`
+forward call it too, and a page making a global would be heard as a miss.
+`js_census_object` takes the object asked to the object heard: the
+context's `global_this` (0043) is the global object; otherwise the global
+object or a marked object itself, or none. `js_census_asked_here` takes
+the asker to be the nearest bytecode frame on `rt->current_stack_frame`,
+past any builtin's frame, and hears only when that frame's realm is the
+context: a builtin runs in its own function's realm, so a frame's script
+calling its parent's `hasOwnProperty` on the parent would otherwise be
+heard in the parent's record (patch 0064 drops that comparison, below). It does not pass over a host
+implementation's frame, whose realm is the context's, and with no bytecode
+frame on the stack it answers no, for a host's own call and for a builtin
+run as a promise reaction or a timer's callback alike. `js_census_chain_lacks` then
+walks the chain by `JS_GetPrototype`, refusing at the first
+`JS_CLASS_PROXY` before any object is asked for the name, and for an
+own-property question asks each prototype `JS_GetOwnPropertyInternal`
+without a descriptor; on a host's exotic object those are the host's
+hooks, and an exception they raise is taken and freed, with nothing
+heard. The name, made in a stack buffer as `js_hear_global_miss` makes
+it, goes through `JS_ENGINE_CALLBACK_VOID` to the ask handler of the object
+heard, `global_ask` for the global object and `member_ask`, with the
+object, for a marked one, and to nothing when that handler is NULL. A
+LISTING is heard by `js_hear_listing` after the names are in
+hand: `JS_GetOwnPropertyNames2` (keys, values, entries,
+getOwnPropertyNames, Reflect.ownKeys, and JSON.stringify's keys through
+`js_object_keys`) when its flags ask for string names, so
+`getOwnPropertySymbols` is not one; `getOwnPropertyDescriptors`;
+`build_for_in_iterator`, for the object it starts at, on the path its
+two branches share, since a fast array (`Array.prototype` is one) is
+walked by its count and never asked for names, so there the count is
+what is in hand; and
+`JS_CopyDataProperties` (spread, rest, `Object.assign`).
+`JS_GetOwnPropertyNamesInternal`, which a host's `JS_GetOwnPropertyNames`
+reaches, is left alone; a host's `JS_JSONStringify` reaches
+`js_object_keys` and is heard under a page's script. `JSContext` gains the
+two ask handlers and the list handler, each with its opaque pointer,
+`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler` and
+`JS_SetMemberListHandler` are new, and no public structure
+changes, so the ABI identifier stays. Covered by the DOM host suite's
+member-miss and frames-door cases, and pinned by
+`tools/test_js_prepare.py`.
+
+Patch 0064 hears a window's objects in the window that made them.
+`js_census_realm` finds the context whose `creation_id` is the object's
+`creation_context_id` (0031): the context the act runs in on a field
+compare, otherwise a walk of `rt->context_list`, NULL when none matches.
+The member
+branches of `js_hear_global_miss`, `js_hear_question` and
+`js_hear_listing` call that context's handler with its opaque, and only
+when its `global_miss` and the handler are set. A question's and a
+listing's member branch then fall back (`js_census_hearer`) to the asking
+script's context when it has the handler: a window proxy keeps its
+maker's `creation_context_id` for life, so a maker that never had the
+census would otherwise silence every later window the proxy names. The
+host is then handed an object another context made, a proxy or any other
+marked object; libdom answers a proxy for the window it names and looks
+every other object up in its own realm's table. The miss branch takes no
+fallback. The global branches keep
+the context the act runs in, whose global object is the only one a lookup
+or question reaches. 0063's asker test becomes `js_census_script_realm`,
+which answers the realm of the nearest bytecode frame, whatever it is, or
+NULL for none, since a window's objects are now heard by their own window
+whoever asks; and the asker's census must be on as well, because a builtin
+runs in its own realm, so a frame's script calling a parent's builtin on a
+parent's object leaves `ctx` the parent's. A question and a listing are
+heard only when that realm is not NULL and its `global_miss` is set; a
+member miss needs the same of it only when it is not NULL, a host's own
+read with no script on the stack staying heard, and asks it after the
+object is named and its owner found, so a miss nothing names walks no
+stack. 0008's global branch asks the same of it before the global
+handler, since a host's forward (libdom's window proxy) reads another
+window's global in that window's context for the reading script.
+`JS_GetNearestScriptContext` exports that helper for a host's forward. A
+second flags bit, `member_instances_heard`, set by `JS_SetMemberInstancesHeard`
+and cleared beside 0052's in `JS_NewObjectFromShape`, marks a prototype
+for its instances: `js_census_named` answers the object itself when it is
+marked, else its `shape->proto` when that carries the bit and the object
+is not a `JS_CLASS_PROXY`, reading the object's flags, its shape's
+prototype and that prototype's flags. `js_hear_global_miss`
+takes the receiver as the object missed and names it that way; when the
+lookup did not begin at the receiver, `js_census_resumed` hears it only
+when the start is exotic, the receiver is not, and the receiver's chain
+reaches the start through plain objects that `find_own_property` finds
+without the name, which is GET_FIELD_INLINE's jump to its slow path and
+also any other lookup of that shape (`Reflect.get`, `super`).
+`js_census_object` gains the instance case for questions (the instance's
+chain checked, its prototype heard) and none for listings.
+`js_census_chain_lacks` takes a scope in place of 0063's boolean
+(`JS_CENSUS_WALKED`, `JS_CENSUS_PROTOTYPES`, and `JS_CENSUS_WHOLE`, which
+asks the object too), and `JS_CensusChainLacks` exports the whole-chain
+form. `JS_IsLanguagePrototype` compares an object with the context's
+`class_proto` below `JS_CLASS_INIT_COUNT`, its native errors' prototypes,
+`function_proto` and `async_iterator_proto`. The flags byte had four spare
+bits and keeps three; `_Static_assert`s hold the flags' word and
+`sizeof(JSObject)`. No public structure changes, so the ABI identifier
+stays. Covered by the DOM host suite's member-miss and frames-door cases
+and yonder's diagnostics case, and pinned by `tools/test_js_prepare.py`.

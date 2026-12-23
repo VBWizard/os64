@@ -149,6 +149,12 @@ DOMRect-nan.html	DOMRectReadOnly's height is NaN
 DOMRect-nan.html	DOMRectReadOnly's width is NaN
 DOMRect-nan.html	DOMRectReadOnly's x coordinate is NaN
 DOMRect-nan.html	DOMRectReadOnly's y coordinate is NaN
+DOMRectList.html	DOMRectList indexed getter
+DOMRectList.html	DOMRectList is exposed
+DOMRectList.html	DOMRectList is not [LegacyArrayClass]
+DOMRectList.html	DOMRectList item()
+DOMRectList.html	DOMRectList length
+WebKitCSSMatrix.worker.html	WebKitCSSMatrix in worker
 historical.html	CSSMatrix must be nuked
 historical.html	ClientRect must be nuked
 historical.html	ClientRectList must be nuked
@@ -158,26 +164,124 @@ historical.html	MSCSSMatrix must be nuked
 historical.html	WebKitPoint must be nuked
 idlharness.any.html	DOMPoint interface object length
 idlharness.any.html	DOMPoint interface object name
+idlharness.any.html	DOMPoint interface: attribute w
+idlharness.any.html	DOMPoint interface: attribute x
+idlharness.any.html	DOMPoint interface: attribute y
+idlharness.any.html	DOMPoint interface: attribute z
+idlharness.any.html	DOMPoint interface: calling fromPoint(optional DOMPointInit) on new DOMPoint() with too few arguments must throw TypeError
 idlharness.any.html	DOMPoint interface: existence and properties of interface object
 idlharness.any.html	DOMPoint interface: existence and properties of interface prototype object
 idlharness.any.html	DOMPoint interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	DOMPoint interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "fromPoint(optional DOMPointInit)" with the proper type
+idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "w" with the proper type
+idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "x" with the proper type
+idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "y" with the proper type
+idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "z" with the proper type
+idlharness.any.html	DOMPoint must be primary interface of new DOMPoint()
 idlharness.any.html	DOMPointReadOnly interface object length
 idlharness.any.html	DOMPointReadOnly interface object name
+idlharness.any.html	DOMPointReadOnly interface: attribute w
+idlharness.any.html	DOMPointReadOnly interface: attribute x
+idlharness.any.html	DOMPointReadOnly interface: attribute y
+idlharness.any.html	DOMPointReadOnly interface: attribute z
+idlharness.any.html	DOMPointReadOnly interface: calling fromPoint(optional DOMPointInit) on new DOMPoint() with too few arguments must throw TypeError
+idlharness.any.html	DOMPointReadOnly interface: calling fromPoint(optional DOMPointInit) on new DOMPointReadOnly() with too few arguments must throw TypeError
+idlharness.any.html	DOMPointReadOnly interface: calling matrixTransform(optional DOMMatrixInit) on new DOMPoint() with too few arguments must throw TypeError
+idlharness.any.html	DOMPointReadOnly interface: calling matrixTransform(optional DOMMatrixInit) on new DOMPointReadOnly() with too few arguments must throw TypeError
+idlharness.any.html	DOMPointReadOnly interface: default toJSON operation on new DOMPoint()
+idlharness.any.html	DOMPointReadOnly interface: default toJSON operation on new DOMPointReadOnly()
 idlharness.any.html	DOMPointReadOnly interface: existence and properties of interface object
 idlharness.any.html	DOMPointReadOnly interface: existence and properties of interface prototype object
 idlharness.any.html	DOMPointReadOnly interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	DOMPointReadOnly interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "fromPoint(optional DOMPointInit)" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "matrixTransform(optional DOMMatrixInit)" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "toJSON()" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "w" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "x" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "y" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPoint() must inherit property "z" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "fromPoint(optional DOMPointInit)" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "matrixTransform(optional DOMMatrixInit)" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "toJSON()" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "w" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "x" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "y" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "z" with the proper type
+idlharness.any.html	DOMPointReadOnly must be primary interface of new DOMPointReadOnly()
 idlharness.any.html	DOMRect interface object length
 idlharness.any.html	DOMRect interface object name
+idlharness.any.html	DOMRect interface: attribute height
+idlharness.any.html	DOMRect interface: attribute width
+idlharness.any.html	DOMRect interface: attribute x
+idlharness.any.html	DOMRect interface: attribute y
+idlharness.any.html	DOMRect interface: calling fromRect(optional DOMRectInit) on new DOMRect() with too few arguments must throw TypeError
 idlharness.any.html	DOMRect interface: existence and properties of interface object
 idlharness.any.html	DOMRect interface: existence and properties of interface prototype object
 idlharness.any.html	DOMRect interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	DOMRect interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "fromRect(optional DOMRectInit)" with the proper type
+idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "height" with the proper type
+idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "width" with the proper type
+idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "x" with the proper type
+idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "y" with the proper type
+idlharness.any.html	DOMRect must be primary interface of new DOMRect()
+idlharness.any.html	DOMRectList interface object length
+idlharness.any.html	DOMRectList interface object name
+idlharness.any.html	DOMRectList interface: [object DOMRectList] must inherit property "item(unsigned long)" with the proper type
+idlharness.any.html	DOMRectList interface: [object DOMRectList] must inherit property "length" with the proper type
+idlharness.any.html	DOMRectList interface: attribute length
+idlharness.any.html	DOMRectList interface: calling item(unsigned long) on [object DOMRectList] with too few arguments must throw TypeError
+idlharness.any.html	DOMRectList interface: existence and properties of interface object
+idlharness.any.html	DOMRectList interface: existence and properties of interface prototype object
+idlharness.any.html	DOMRectList interface: existence and properties of interface prototype object's "constructor" property
+idlharness.any.html	DOMRectList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	DOMRectList must be primary interface of [object DOMRectList]
 idlharness.any.html	DOMRectReadOnly interface object length
 idlharness.any.html	DOMRectReadOnly interface object name
+idlharness.any.html	DOMRectReadOnly interface: attribute bottom
+idlharness.any.html	DOMRectReadOnly interface: attribute height
+idlharness.any.html	DOMRectReadOnly interface: attribute left
+idlharness.any.html	DOMRectReadOnly interface: attribute right
+idlharness.any.html	DOMRectReadOnly interface: attribute top
+idlharness.any.html	DOMRectReadOnly interface: attribute width
+idlharness.any.html	DOMRectReadOnly interface: attribute x
+idlharness.any.html	DOMRectReadOnly interface: attribute y
+idlharness.any.html	DOMRectReadOnly interface: calling fromRect(optional DOMRectInit) on new DOMRect() with too few arguments must throw TypeError
+idlharness.any.html	DOMRectReadOnly interface: calling fromRect(optional DOMRectInit) on new DOMRectReadOnly() with too few arguments must throw TypeError
+idlharness.any.html	DOMRectReadOnly interface: default toJSON operation on new DOMRect()
+idlharness.any.html	DOMRectReadOnly interface: default toJSON operation on new DOMRectReadOnly()
 idlharness.any.html	DOMRectReadOnly interface: existence and properties of interface object
 idlharness.any.html	DOMRectReadOnly interface: existence and properties of interface prototype object
 idlharness.any.html	DOMRectReadOnly interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	DOMRectReadOnly interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "bottom" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "fromRect(optional DOMRectInit)" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "height" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "left" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "right" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "toJSON()" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "top" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "width" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "x" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRect() must inherit property "y" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "bottom" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "fromRect(optional DOMRectInit)" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "height" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "left" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "right" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "toJSON()" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "top" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "width" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "x" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "y" with the proper type
+idlharness.any.html	DOMRectReadOnly must be primary interface of new DOMRectReadOnly()
+idlharness.any.html	Stringification of [object DOMRectList]
+idlharness.any.html	Stringification of new DOMPoint()
+idlharness.any.html	Stringification of new DOMPointReadOnly()
+idlharness.any.html	Stringification of new DOMRect()
+idlharness.any.html	Stringification of new DOMRectReadOnly()
+idlharness.any.html	idl_test setup
 idlharness.any.html	idl_test validation
+structured-serialization.html	DOMRectList clone

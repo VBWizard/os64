@@ -461,7 +461,7 @@ void d_node_register(HDoc *d, HNode *n, uint32_t flags)
     m->flags = flags;
     m->creation_realm = d->creation_realm;
     m->allocation_owner = d;
-    m->document = d->node_document ? d->node_document : &d->root;
+    m->document = d->node_document ? d->node_document : d->pub.document;
     m->live_next = d->live_nodes;
     if (d->live_nodes)
         h_meta(d->live_nodes)->live_prev = n;
@@ -472,6 +472,7 @@ HNode *d_node_new(HDoc *d, os64_html_node_kind_t kind, int64_t *why)
     HNode *n = d->free_nodes;
     if (n) {
         d->free_nodes = n->next;
+        h_slot_unpoison(n);
         unsigned char *bytes = (unsigned char *)n;
         for (size_t i = 0; i < sizeof(*n) + sizeof(HMeta); i++)
             bytes[i] = 0;
@@ -524,6 +525,10 @@ uint64_t os64_html_version(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->version : 0;
 }
+uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->version - ((const HDoc *)doc)->focus_moves : 0;
+}
 bool d_form_input(const HNode *node)
 {
     if (node->kind != OS64_HTML_ELEMENT || node->ns != OS64_HTML_NS_HTML ||
@@ -558,6 +563,10 @@ void os64_html_iframe_src_clear(const os64_html_node_t *node)
 {
     if (node && d_iframe(node))
         *h_word(node) &= ~H_IFRAME_SRC;
+}
+bool os64_html_iframe_addressed(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_ADDRESSED);
 }
 bool os64_html_owns_node(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
@@ -784,8 +793,37 @@ void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length)
 {
     while (list->n > length) {
         HNode *n = list->v[--list->n];
-        if (n)
+        if (p->declarative && list == &p->stack)
+            h_stack_leave(p, n);
+        else if (n)
             d_ref(p->d, n, true, false);
+    }
+}
+void h_stack_leave(os64_html_parser_t *p, HNode *n)
+{
+    if (!n)
+        return;
+    bool declarative = h_declarative_template(n);
+    if (declarative)
+        n->template_contents = NULL;
+    d_ref(p->d, n, true, false);
+    if (!declarative || p->fragment_context)
+        return;
+    const HMeta *m = h_meta(n);
+    if (m->parser_refs || m->holds) {
+        d_node_document_owner(n)->templates_kept++;
+        return;
+    }
+    n->next = p->left_templates;
+    p->left_templates = n;
+}
+void h_templates_free(os64_html_parser_t *p)
+{
+    while (p->left_templates) {
+        HNode *n = p->left_templates;
+        p->left_templates = n->next;
+        n->next = NULL;
+        d_node_free(p->d, n);
     }
 }
 void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *n)
@@ -816,13 +854,13 @@ HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
         return NULL;
     }
     h_meta(n)->ordinal = ordinal;
-    /* A document of its own's node is born its document's rather than the
+    /* A second parser's node is born its document's rather than the
      * arena's, which nothing can tell apart: h_link sets a node's document,
      * and its template contents', as it links it, and a node never linked
      * is nobody's to reach (both documents are this arena's, so the owner
      * an iframe count asks for is the same). Born right, its link is spared
      * that walk (d_document_walk). */
-    if (p->made)
+    if (p->second)
         h_meta(n)->document = p->root;
     return n;
 }
@@ -839,11 +877,56 @@ static bool holds_iframe(const HNode *n)
 }
 /* The placement stamp moves for `n` going into or out of a tree of `stamp`'s
  * document. `owner` is the document whose count covers `n`'s iframes; both
- * are asked, since a node crossing documents may be counted by either. */
-static void iframe_placement(HDoc *stamp, const HDoc *owner, const HNode *n)
+ * are asked, since a node crossing documents may be counted by either.
+ * True when it moved: `n` holds an iframe. */
+static bool iframe_placement(HDoc *stamp, const HDoc *owner, const HNode *n)
 {
-    if ((stamp->iframes || owner->iframes) && holds_iframe(n))
-        stamp->iframe_placed++;
+    if (!(stamp->iframes || owner->iframes) || !holds_iframe(n))
+        return false;
+    stamp->iframe_placed++;
+    return true;
+}
+/* Whether an iframe's `src` value is an address (os64_html_iframe_addressed):
+ * with ASCII whitespace stripped from both ends, not empty and not
+ * about:blank, ASCII case-insensitive, with or without a query or a
+ * fragment after it. Judged on the raw value with no base: a relative value
+ * is an address whatever it resolves to. */
+static bool iframe_src_addresses(const char *value)
+{
+    while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\f' || *value == '\r')
+        value++;
+    size_t length = h_len(value);
+    while (length > 0 && (value[length - 1] == ' ' || value[length - 1] == '\t' || value[length - 1] == '\n' ||
+                          value[length - 1] == '\f' || value[length - 1] == '\r'))
+        length--;
+    if (length == 0)
+        return false;
+    static const char blank[] = "about:blank";
+    size_t n = sizeof(blank) - 1;
+    if (length < n)
+        return true;
+    for (size_t i = 0; i < n; i++)
+        if ((value[i] | (value[i] >= 'A' && value[i] <= 'Z' ? 0x20 : 0)) != blank[i])
+            return true;
+    return length > n && value[n] != '?' && value[n] != '#';
+}
+/* THE INSERTION FACT: `n`, just linked, holds an iframe. If the link
+ * connected it (its shadow-including root is a document), each HTML iframe
+ * in its subtree, shadow trees included and a template's contents not, is
+ * decided now from its `src` as it stands; a link into a disconnected tree
+ * decides nothing, and nothing else changes the answer. */
+static void iframe_addressed_decide(HNode *n)
+{
+    if (os64_html_shadow_including_root(n)->kind != OS64_HTML_DOCUMENT)
+        return;
+    for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
+        if (d_iframe(at)) {
+            const HAttr *src = os64_html_attr_ns(at, NULL, "src");
+            if (src && src->value && iframe_src_addresses(src->value))
+                *h_word(at) |= H_IFRAME_ADDRESSED;
+            else
+                *h_word(at) &= ~H_IFRAME_ADDRESSED;
+        }
 }
 void h_detach(HDoc *d, HNode *n)
 {
@@ -892,7 +975,7 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
 {
     HNode *document = parent == &d->root && d->node_document ? d->node_document
                         : (HNode *)os64_html_node_document(parent);
-    iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
+    bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) d_document_walk(n, document);
     d_linking(d, parent, n);
     n->parent = parent;
@@ -906,6 +989,8 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
         before->prev = n;
     else
         parent->last_child = n;
+    if (frames)
+        iframe_addressed_decide(n);
 }
 os64_html_tag_t os64_html_tag_from_name(const char *name)
 {
@@ -992,7 +1077,7 @@ void os64_html_document_free(os64_html_document_t *doc)
     if (d->held)
         fatal("libhtml: a document was freed while nodes were still held\n");
     if (d->writers)
-        fatal("libhtml: a document was freed while a parser of a document of its own was open\n");
+        fatal("libhtml: a document was freed while a second parser of its arena was open\n");
     for (size_t i = 0; i < H_PINS; i++)
         if (d->pins[i])
             fatal("libhtml: a document was freed while a snapshot still had it pinned\n");
@@ -1007,9 +1092,8 @@ void os64_html_parser_destroy(os64_html_parser_t *p)
 {
     if (!p)
         return;
-    /* A document of its own's parser owns no arena: destroying it is
-     * abandoning it. */
-    if (p->made) {
+    /* A second parser owns no arena: destroying it is abandoning it. */
+    if (p->second) {
         os64_html_parser_abandon(p);
         return;
     }
@@ -1024,7 +1108,7 @@ os64_html_options_t os64_html_options_default(void)
      * parser work. Refusal tests use smaller explicit limits
      * (tools/test_html_driver.c); measured costs are recorded in LIBHTML.md. */
     return (os64_html_options_t){NULL, 8u * 1024u * 1024u, 64u * 1024u * 1024u, 512, 100000000,
-                                 false};
+                                 false, NULL};
 }
 /* Where HDoc.id comes from: a count of the documents the program has begun.
  * It does not come round. A mark given out twice could sit on two live
@@ -1126,6 +1210,7 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     p->root = &d->root;
     p->html = &d->html;
     p->opt = opt;
+    p->declarative = opt.declarative;
     p->frameset_ok = true;
     p->utf16_byte = -1;
     d->root.kind = OS64_HTML_DOCUMENT;
@@ -1150,48 +1235,35 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     }
     return p;
 }
-/* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4, a script-created parser):
- * a parser that builds in place, in the arena that owns `document`, so that
- * an element a verb moves out of it (into the page) goes on receiving what
- * later appends add, as browsers do. Its status block is its own (see
- * `status` in internal.h), its caps are the arena's own parser's, it
- * starts as a fragment parser does (UTF-8, no sniff, a late meta inert),
- * and its scripting is off, so it never stops. Its html element is a new
- * one, made here for `document`; the embedded pair is the arena's
- * parser's. */
-os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
-                                                  uint8_t created_binding, int64_t *status)
+static os64_html_document_t *release(os64_html_parser_t *p);
+/* A SECOND PARSER: one that builds `document`, a DOCUMENT node of `d`'s
+ * arena other than the embedded one, in place. Its status block is its own
+ * (see `status` in internal.h), its caps are the arena's own parser's, and
+ * its html element is a new one, made here for `document`; the embedded
+ * pair is the arena's parser's. The caller sets what the kind of parser
+ * adds (a document of its own's `made`, an arrival's encoding and
+ * scripting). NULL with `*why` set on no memory, and nothing kept. */
+static os64_html_parser_t *second_parser(HDoc *d, HNode *document, int64_t *why)
 {
-    HDoc *d = (HDoc *)doc;
-    int64_t why = OS64_HTML_OK;
-    if (!d || !document || document->kind != OS64_HTML_DOCUMENT || document == &d->root ||
-        !os64_html_owns_node(doc, document) || d->pub.is_xml || document->xml_document) {
-        if (status)
-            *status = OS64_HTML_BAD_ARGUMENT;
-        return NULL;
-    }
-    os64_html_parser_t *p = d_alloc(d, sizeof(*p), &why);
-    os64_html_document_t *block = p ? d_alloc(d, sizeof(*block), &why) : NULL;
-    HNode *html = block ? d_node_new(d, OS64_HTML_ELEMENT, &why) : NULL;
+    os64_html_parser_t *p = d_alloc(d, sizeof(*p), why);
+    os64_html_document_t *block = p ? d_alloc(d, sizeof(*block), why) : NULL;
+    HNode *html = block ? d_node_new(d, OS64_HTML_ELEMENT, why) : NULL;
     if (!html) {
         if (block)
             h_free(d, block);
         if (p)
             h_free(d, p);
-        if (status)
-            *status = why;
         return NULL;
     }
     html->name = "html";
     html->ns = OS64_HTML_NS_HTML;
     html->tag = OS64_HTML_TAG_HTML;
-    h_meta(html)->document = (HNode *)document;
+    h_meta(html)->document = document;
     p->d = d;
     p->status = block;
-    p->root = (HNode *)document;
+    p->root = document;
     p->html = html;
-    p->made = true;
-    p->created_binding = created_binding;
+    p->second = true;
     p->opt = os64_html_options_default();
     p->opt.max_bytes = d->max_bytes;
     p->opt.max_work = d->max_work;
@@ -1199,11 +1271,90 @@ os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os6
     p->opt.max_arena_bytes = d->budget;
     p->frameset_ok = true;
     p->utf16_byte = -1;
-    /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass. */
-    p->started = p->straight = true;
     d_ref(d, p->root, true, true);
     d_ref(d, p->html, true, true);
     d->writers++;
+    return p;
+}
+/* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4, a script-created parser):
+ * a second parser that builds in place, in the arena that owns `document`,
+ * so that an element a verb moves out of it (into the page) goes on
+ * receiving what later appends add, as browsers do. It starts as a
+ * fragment parser does (UTF-8, no sniff, a late meta inert), and its
+ * scripting is off, so it never stops. */
+os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
+                                                  uint8_t created_binding, int64_t *status)
+{
+    HDoc *d = (HDoc *)doc;
+    int64_t why = OS64_HTML_OK;
+    if (!d || !document || document->kind != OS64_HTML_DOCUMENT || document == d->pub.document ||
+        !os64_html_owns_node(doc, document) || d->pub.is_xml || document->xml_document) {
+        if (status)
+            *status = OS64_HTML_BAD_ARGUMENT;
+        return NULL;
+    }
+    os64_html_parser_t *p = second_parser(d, (HNode *)document, &why);
+    if (p) {
+        p->made = true;
+        p->created_binding = created_binding;
+        /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass. */
+        p->started = p->straight = true;
+    }
+    if (status)
+        *status = why;
+    return p;
+}
+/* The same parser with "allow declarative shadow roots": the policy is the
+ * page parser's field, so a made document's templates take the same path
+ * a navigation's do. */
+os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document_t *doc, os64_html_node_t *document,
+                                                              uint8_t created_binding,
+                                                              const os64_html_declarative_t *declarative,
+                                                              int64_t *status)
+{
+    os64_html_parser_t *p = os64_html_parser_for_document(doc, document, created_binding, status);
+    if (p)
+        p->opt.declarative = p->declarative = declarative;
+    return p;
+}
+/* AN ARRIVAL: a second parser with the page parser's behaviour, for a
+ * document that comes to a window whose arena already holds one. It makes
+ * its document node here, so no caller can hand it one already used, and
+ * its encoding, scripting and declarative policy are `options`' as the
+ * page parser's are; its
+ * limits are the arena's. One at a time, and only once the arena's own
+ * parse is over: the promote makes it the arena's parser. */
+os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
+                                                 int64_t *status)
+{
+    HDoc *d = (HDoc *)doc;
+    int64_t why = OS64_HTML_OK;
+    if (!d || d->pub.is_xml || d->node_document || d->parser || d->arrival) {
+        if (status)
+            *status = OS64_HTML_BAD_ARGUMENT;
+        return NULL;
+    }
+    os64_html_options_t asked = options ? *options : os64_html_options_default();
+    HNode *document = d_node_new(d, OS64_HTML_DOCUMENT, &why);
+    os64_html_parser_t *p = document ? second_parser(d, document, &why) : NULL;
+    if (p && asked.charset && !h_buf_bytes(p, &p->charset_label, asked.charset, h_len(asked.charset))) {
+        why = p->status->refusal ? p->status->refusal : OS64_HTML_NO_MEMORY;
+        release(p);
+        p = NULL;
+        document = NULL;
+    }
+    if (!p) {
+        if (document)
+            d_detached(d, document);
+        d_collect(d);
+        if (status)
+            *status = why;
+        return NULL;
+    }
+    p->opt.charset = asked.charset ? p->charset_label.s : NULL;
+    p->opt.scripting = asked.scripting;
+    p->opt.declarative = p->declarative = asked.declarative;
+    d->arrival = p;
     if (status)
         *status = OS64_HTML_OK;
     return p;
@@ -1595,32 +1746,43 @@ os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p)
 static os64_html_document_t *release(os64_html_parser_t *p)
 {
     HDoc *d = p->d;
-    /* A document of its own leaves the arena's document and its embedded
-     * html where they are: they were never this parser's. */
-    if (!p->made)
-        d_seat_html(d);
+    /* The arena's parser (its own, or an arrival the promote made it)
+     * seats the html element it reserved. A second parser that is not the
+     * arena's leaves the arena's document and its html where they are:
+     * they were never this parser's. */
+    bool arenas = d->parser == p;
+    if (arenas)
+        d_seat_html(d, p->root, p->html);
     /* Internal tree algorithms do not collect their transient nodes. The
      * transfer drops protection for parser references at a stable boundary. */
     h_nodes_trim(p, &p->stack, 0);
     h_nodes_trim(p, &p->formatting, 0);
+    h_templates_free(p);
     h_ref_set(p, &p->head, NULL);
     h_ref_set(p, &p->form, NULL);
     h_ref_set(p, &p->script, NULL);
     h_ref_set(p, &p->running, NULL);
     d_ref(d, p->root, true, false);
     d_ref(d, p->html, true, false);
-    /* A document of its own's html element is linked when the parse first
-     * needs it. One abandoned before that was seen by nobody, and goes with
-     * the rest of what the parser held; one a verb has removed is already
-     * the collector's. */
-    if (p->made && !p->html->parent && !(h_meta(p->html)->flags & H_NODE_PENDING))
+    /* A second parser's html element is linked when the parse first needs
+     * it. One abandoned before that was seen by nobody, and goes with the
+     * rest of what the parser held; one a verb has removed is already the
+     * collector's. So is an arrival's document, abandoned before its
+     * promote: it never became the arena's, and a host keeps nothing an
+     * arrival parses before its promote (html.h). */
+    if (!arenas && !p->html->parent && !(h_meta(p->html)->flags & H_NODE_PENDING))
         d_detached(d, p->html);
-    if (p->made) {
+    if (!arenas && !p->made && !(h_meta(p->root)->flags & H_NODE_PENDING))
+        d_detached(d, p->root);
+    if (!arenas) {
         /* The mode outlives the status, which goes with the parser: the
          * end it parsed may have set it. */
-        ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;
+        if (p->made)
+            ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;
         d->writers--;
         h_free(d, p->status);
+        if (d->arrival == p)
+            d->arrival = NULL;
     } else
         d->parser = NULL;
     d_collect(d);

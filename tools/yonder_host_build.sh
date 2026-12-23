@@ -58,22 +58,23 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
     local objects=() source object private
     host_suffix_table "$work" || return 2
     for source in "$unit" ${YONDER_HOST_UNITS:-} "${host_suffix_sources[@]}" tools/test_yonder_gif_host.c tools/test_js_port_calendar.c tools/test_libflow_fonts.c \
-        userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libdom/{core,node,collection,content,inner_text,event,timer,window,geometry,classic,style,mixin,modern,view}.c \
-        userland/libdom/{storage,performance,url,encoding,screen,base64,implementation,attr}.c \
-        userland/libdom/{exception,abort,blob,blob_url,file_reader,fetch,xhr,browsing,crypto,subtle,subtle_core,report,document,frames,clone,clone_pack,message,idle,animation,webanimation,pointer,options,selection,importmap,controls,elements,tables,forms,validity,compare,sheets,rules,point,rect,intersection,resize,kept,css,svg_geometry,image_data,canvas,canvas_path,canvas_path2d,canvas_text,canvas_image,mutation,custom,observer,streams,walker,shadow,adopted,range,data_nodes,hit,audio_buffer,audio_context,media,mse,video,media_session,fullscreen}.c \
+        userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libdom/{core,node,collection,content,inner_text,event,timer,window,geometry,classic,chrome,style,mixin,modern,view}.c \
+        userland/libdom/{storage,performance,url,encoding,screen,base64,implementation,attr,all}.c \
+        userland/libdom/{exception,abort,blob,blob_url,file_reader,worker,fetch,xhr,browsing,crypto,subtle,subtle_core,report,document,frames,clone,clone_pack,message,idle,animation,webanimation,pointer,options,selection,importmap,controls,elements,members,tables,forms,validity,compare,sheets,rules,point,rect,intersection,resize,kept,css,name_only,svg_geometry,image_data,canvas,canvas_path,canvas_path2d,canvas_text,canvas_image,mutation,custom,observer,streams,walker,shadow,adopted,range,data_nodes,hit,audio_buffer,audio_context,media,mse,video,media_session,fullscreen,focus}.c \
         userland/apps/yonder/{scripts,census,modules,bytecode,importmap,script_decode,geometry,paint,paint_cache,keep,canvas_keep,scratch,scale,warp,filter,agent,bar,diag,svg,svg_document,picture,sheet,download,download_job,favorite_dialog,player,live_span,strip,frame_plan,plane_place,plane_blend,task_order,load_timeline,thread_reading}.c \
         "${svg_sources[@]}" userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libpng/png.c userland/libgzip/inflate.c userland/libgzip/zlib.c userland/libos64/crc32.c userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c \
         userland/apps/yonder/storage.c userland/apps/yonder/cookies.c userland/apps/yonder/links.c userland/apps/yonder/admit.c \
+        userland/apps/yonder/worker.c \
         userland/apps/yonder/owl.c \
         userland/libhtml/{core,encoding,tokenizer,tree,dom,fragment,serialize,serialize_xml,xml,shadow,range}.c userland/libxml/xml.c \
         userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range,image_source}.c \
         userland/libpage/upstream/ryu/ryu/d2s.c \
-        userland/libflow/{store,attrs,style,motion,dump,boxes,layout,flow,computed}.c \
+        userland/libflow/{store,attrs,style,motion,transition,dump,boxes,layout,flow,computed}.c \
         userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c \
         userland/libway/session.c userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c \
         userland/libway/load.c userland/libway/frame_policy.c userland/libway/opener_policy.c \
         userland/apps/yonder/trip.c \
-        userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
+        userland/apps/yonder/fetch_job.c userland/apps/yonder/data_url.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
         tools/yonder_host_audio.c userland/apps/yonder/live_audio.c userland/libmedia/{media_param,media_graph,media_wave,media_compressor,media_buffer_source,media_channels,media_queue,media_pcm}.c \
         userland/apps/yonder/media_bytes.c userland/apps/yonder/net_record.c \
         tools/yonder_host_menus.c tools/yonder_host_console.c \

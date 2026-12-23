@@ -107,8 +107,8 @@ static bool linked(const DValue *sheet)
 }
 
 /* The reading a cascade of `node`'s document makes (its mode and the
- * Modern Web switch); the window's for a constructed sheet, which CSSOM
- * makes for the window's document alone. */
+ * Modern Web switch); a constructed sheet's is its constructor
+ * document's (d_sheet_document), and NULL reads as the window's. */
 static garb_reading_t reading_of(os64_dom_t *dom, const os64_html_node_t *node)
 {
     os64_html_quirks_t quirks = node == NULL || d_window_document(dom, node)
@@ -278,7 +278,7 @@ static struct DSheetRules *rules_of(JSContext *ctx, DValue *sheet)
     os64_dom_t *dom = sheet->dom;
     DValueMore *more = d_more(dom, ctx, sheet);
     if (more == NULL) return NULL;
-    r = sheet_rules_new(dom, reading_of(dom, NULL));
+    r = sheet_rules_new(dom, reading_of(dom, d_sheet_document(sheet)));
     if (r == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM sheet quota exceeded");
         return NULL;
@@ -1120,14 +1120,14 @@ int d_rules_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValueConst sheet = dom->sheet_prototype->value;
     if (d_accessor(dom, ctx, sheet, "cssRules", sheet_member, R_CSS_RULES, false) < 0 ||
         d_accessor(dom, ctx, sheet, "rules", sheet_member, R_CSS_RULES, false) < 0 ||
-        d_method_named(dom, ctx, sheet, "insertRule", sheet_member, 1, R_INSERT) < 0 ||
-        d_method_named(dom, ctx, sheet, "deleteRule", sheet_member, 1, R_DELETE) < 0)
+        d_method(dom, ctx, sheet, "insertRule", sheet_member, 1, R_INSERT) < 0 ||
+        d_method(dom, ctx, sheet, "deleteRule", sheet_member, 1, R_DELETE) < 0)
         return -1;
     /* CSSRuleList.prototype: `length`, item() and iteration by index. */
     JSValue list = JS_NewObject(ctx);
     dom->rule_list_prototype = d_retain(dom, ctx, list);
     if (dom->rule_list_prototype == NULL || d_accessor(dom, ctx, list, "length", list_member, R_LENGTH, false) < 0 ||
-        d_method_named(dom, ctx, list, "item", list_member, 1, R_ITEM) < 0 || d_iterable(ctx, list, false) < 0 ||
+        d_method(dom, ctx, list, "item", list_member, 1, R_ITEM) < 0 || d_iterable(ctx, list, false) < 0 ||
         define_interface(ctx, global, "CSSRuleList", d_interface_new(ctx, "CSSRuleList", 0, NULL, list, JS_UNDEFINED)) < 0)
         return -1;
     JS_SetClassProto(ctx, list_id, JS_DupValue(ctx, list));

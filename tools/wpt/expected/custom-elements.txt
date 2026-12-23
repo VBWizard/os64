@@ -56,7 +56,10 @@ reactions/ParentNode.html	prepend on ParentNode must enqueue a connected reactio
 reactions/ParentNode.html	prepend on ParentNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
 [excluded]
 [passing]
+CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	attributeChangedCallback
+CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	connectedCallback
 CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	constructor
+CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	disconnectedCallback
 CustomElementRegistry-getName.html	customElements.getName must return null when the registry does not contain an entry with the given constructor
 CustomElementRegistry-getName.html	customElements.getName must throw when the element interface is not a constructor
 CustomElementRegistry-getName.html	customElements.getName returns the name of the entry with the given constructor when there is a matching entry.
@@ -73,6 +76,18 @@ HTMLElement-constructor.html	HTMLElement constructor must only get .prototype on
 HTMLElement-constructor.html	HTMLElement constructor must only get .prototype once, calling proxy constructor via Reflect
 HTMLElement-constructor.html	HTMLElement constructor must only get .prototype once, calling proxy constructor via Reflect with no inheritance
 HTMLElement-constructor.html	HTMLElement constructor must throw TypeError when it has not been defined by customElements.define
+attribute-changed-callback.html	Mutating attributeChangedCallback after calling customElements.define must not affect the callback being invoked
+attribute-changed-callback.html	Mutating observedAttributes after calling customElements.define must not affect the set of attributes for which attributedChangedCallback is invoked
+attribute-changed-callback.html	Upgrading a cloned element must enqueue and invoke attributeChangedCallback for an HTML attribute
+attribute-changed-callback.html	Upgrading a parser created element must enqueue and invoke attributeChangedCallback for an HTML attribute
+attribute-changed-callback.html	attributedChangedCallback must be enqueued for attributes specified in a non-Array iterable observedAttributes
+attribute-changed-callback.html	attributedChangedCallback must not be enqueued when mutating inline style declaration if the style attribute is not observed
+attribute-changed-callback.html	attributedChangedCallback must not be invoked when the observed attributes does not contain the attribute
+attribute-changed-callback.html	setAttribute and removeAttribute must enqueue and invoke attributeChangedCallback
+attribute-changed-callback.html	setAttributeNS and removeAttributeNS must enqueue and invoke attributeChangedCallback
+attribute-changed-callback.html	setAttributeNode and removeAttributeNS must enqueue and invoke attributeChangedCallback for an SVG attribute
+attribute-changed-callback.html	setAttributeNode and removeAttributeNode must enqueue and invoke attributeChangedCallback for an HTML attribute
+attribute-changed-callback.html	toggleAttribute must enqueue and invoke attributeChangedCallback
 connected-callbacks-template.html	Nested custom element connectedCallback insertion involving a template DocumentFragment
 createElement-reentrant-construction.window.html	Re-entrant createElement() of the same element after super()
 createElement-reentrant-construction.window.html	Re-entrant createElement() of the same element before super()
@@ -83,6 +98,8 @@ element-internals-behaviors.tentative.html	attachInternals throws TypeError for 
 element-internals-behaviors.tentative.html	attachInternals throws TypeError for string in behaviors array
 element-internals-behaviors.tentative.html	attachInternals throws TypeError for undefined in behaviors array
 form-associated/form-disabled-callback.html	A disabled form-associated custom element should not provide an entry for it
+historical.html	ShadowRoot doesn't have importNode or createElement[NS]
+historical.html	attachShadow() does not recognize a registry member
 historical.html	document.registerElement should not exist
 microtasks-and-constructors.html	Microtasks evaluate afterward when the stack is not empty due to upgrades
 microtasks-and-constructors.html	Microtasks evaluate afterward when the stack is not empty using createElement()
@@ -99,12 +116,16 @@ parser/parser-constructs-custom-elements.html	HTML parser must NOT create a cust
 parser/parser-constructs-custom-elements.html	HTML parser must create a defined custom element before executing inline scripts
 parser/parser-custom-element-in-foreign-content.html	HTML parser should not create custom elements in non-HTML namespaces
 parser/parser-sets-attributes-after-autonomous-constructor.html	No attributes: parser attribute mutation records on an autonomous custom element without observedAttributes
+parser/parser-sets-attributes-and-children.html	HTML parser must append child nodes
+parser/parser-sets-attributes-and-children.html	HTML parser must set the attributes
 parser/parser-uses-registry-of-owner-document.html	HTML parser must not instantiate custom elements inside template elements
 range-and-constructors.html	Range.cloneContents should invoke constructor in tree order
 range-and-constructors.html	Range.extractContents should invoke constructor in tree order
 reaction-timing.html	Calling Node.prototype.cloneNode(false) must push a new element queue to the processing stack
 reaction-timing.html	setAttribute and removeAttribute must enqueue and invoke attributeChangedCallback
 reaction-timing.html	toggleAttribute must enqueue and invoke attributeChangedCallback
+reactions/Animation.html	Animation.animate must not enqueue an attributeChanged reaction when it mutates the style attribute but the style attribute is not observed
+reactions/Attr.html	value on Attr must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/Attr.html	value on Attr must not enqueue an attributeChanged reaction when replacing an existing unobserved attribute
 reactions/ChildNode.html	after on ChildNode must enqueue a connected reaction
 reactions/ChildNode.html	after on ChildNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
@@ -117,41 +138,106 @@ reactions/DOMStringMap.html	deleter on DOMStringMap must not enqueue an attribut
 reactions/DOMStringMap.html	deleter on DOMStringMap must not enqueue an attributeChanged reaction when removing an unobserved data attribute
 reactions/DOMStringMap.html	setter on DOMStringMap must not enqueue an attributeChanged reaction when adding an unobserved data attribute
 reactions/DOMStringMap.html	setter on DOMStringMap must not enqueue an attributeChanged reaction when mutating the value of an unobserved data attribute
+reactions/DOMTokenList.html	add on DOMTokenList must enqueue an attributeChanged reaction when adding a value to an existing attribute
+reactions/DOMTokenList.html	add on DOMTokenList must enqueue an attributeChanged reaction when adding an attribute
+reactions/DOMTokenList.html	add on DOMTokenList must enqueue exactly one attributeChanged reaction when adding multiple values to an attribute
 reactions/DOMTokenList.html	add on DOMTokenList must not enqueue an attributeChanged reaction when adding a value to an unobserved attribute
 reactions/DOMTokenList.html	add on DOMTokenList must not enqueue an attributeChanged reaction when adding an unobserved attribute
+reactions/DOMTokenList.html	remove on DOMTokenList must enqueue an attributeChanged reaction even when removing a non-existent value from an attribute
+reactions/DOMTokenList.html	remove on DOMTokenList must enqueue an attributeChanged reaction when removing a value from an attribute
+reactions/DOMTokenList.html	remove on DOMTokenList must enqueue exactly one attributeChanged reaction when removing multiple values to an attribute
 reactions/DOMTokenList.html	remove on DOMTokenList must not enqueue an attributeChanged reaction when removing a value from an unobserved attribute
+reactions/DOMTokenList.html	replace on DOMTokenList must enqueue an attributeChanged reaction when replacing a value in an attribute
 reactions/DOMTokenList.html	replace on DOMTokenList must not enqueue an attributeChanged reaction when replacing a value in an unobserved attribute
+reactions/DOMTokenList.html	replace on DOMTokenList must not enqueue an attributeChanged reaction when the token to replace does not exist in the attribute
 reactions/DOMTokenList.html	the stringifier of DOMTokenList must not enqueue an attributeChanged reaction when adding an unobserved attribute
 reactions/DOMTokenList.html	the stringifier of DOMTokenList must not enqueue an attributeChanged reaction when mutating the value of an unobserved attribute
+reactions/DOMTokenList.html	toggle on DOMTokenList must enqueue an attributeChanged reaction when adding a value to an attribute
+reactions/DOMTokenList.html	toggle on DOMTokenList must enqueue an attributeChanged reaction when removing a value from an attribute
+reactions/Element.html	className on Element must enqueue an attributeChanged reaction when adding class content attribute
+reactions/Element.html	className on Element must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/Element.html	id on Element must enqueue an attributeChanged reaction when adding id content attribute
+reactions/Element.html	id on Element must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/Element.html	innerHTML on Element must enqueue a attributeChanged reaction for a newly constructed custom element
 reactions/Element.html	innerHTML on Element must enqueue a connected reaction for a newly constructed custom element
 reactions/Element.html	innerHTML on Element must enqueue a disconnected reaction
 reactions/Element.html	insertAdjacentElement on Element must enqueue a connected reaction
 reactions/Element.html	insertAdjacentElement on Element must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
+reactions/Element.html	insertAdjacentHTML on Element must enqueue a attributeChanged reaction for a newly constructed custom element
 reactions/Element.html	insertAdjacentHTML on Element must enqueue a connected reaction for a newly constructed custom element
+reactions/Element.html	removeAttribute on Element must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/Element.html	removeAttribute on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/Element.html	removeAttribute on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/Element.html	removeAttributeNS on Element must enqueue an attributeChanged reaction when removing an existing attribute
+reactions/Element.html	removeAttributeNS on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
+reactions/Element.html	removeAttributeNS on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/Element.html	removeAttributeNode on Element must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/Element.html	removeAttributeNode on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/Element.html	removeAttributeNode on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/Element.html	setAttribute on Element must enqueue an attributeChanged reaction when adding an attribute
+reactions/Element.html	setAttribute on Element must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/Element.html	setAttribute on Element must enqueue an attributeChanged reaction when replacing an existing unobserved attribute
 reactions/Element.html	setAttribute on Element must not enqueue an attributeChanged reaction when adding an unobserved attribute
+reactions/Element.html	setAttributeNS on Element must enqueue an attributeChanged reaction when adding an attribute
+reactions/Element.html	setAttributeNS on Element must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/Element.html	setAttributeNS on Element must enqueue an attributeChanged reaction when replacing an existing unobserved attribute
+reactions/Element.html	setAttributeNS on Element must not enqueue an attributeChanged reaction when adding an unobserved attribute
+reactions/Element.html	setAttributeNode on Element must enqueue an attributeChanged reaction when adding an attribute
+reactions/Element.html	setAttributeNode on Element must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/Element.html	setAttributeNode on Element must enqueue an attributeChanged reaction when replacing an existing unobserved attribute
 reactions/Element.html	setAttributeNode on Element must not enqueue an attributeChanged reaction when adding an unobserved attribute
+reactions/Element.html	setAttributeNodeNS on Element must enqueue an attributeChanged reaction when adding an attribute
+reactions/Element.html	setAttributeNodeNS on Element must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/Element.html	setAttributeNodeNS on Element must enqueue an attributeChanged reaction when replacing an existing unobserved attribute
 reactions/Element.html	setAttributeNodeNS on Element must not enqueue an attributeChanged reaction when adding an unobserved attribute
+reactions/Element.html	slot on Element must enqueue an attributeChanged reaction when adding slot content attribute
+reactions/Element.html	slot on Element must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/Element.html	toggleAttribute (force false) on Element must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/Element.html	toggleAttribute (force false) on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/Element.html	toggleAttribute (force false) on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/Element.html	toggleAttribute (only removes) on Element must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/Element.html	toggleAttribute (only removes) on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/Element.html	toggleAttribute (only removes) on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/ElementContentEditable.html	contentEditable on ElementContentEditable must enqueue an attributeChanged reaction when adding contenteditable content attribute
+reactions/ElementContentEditable.html	contentEditable on ElementContentEditable must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	accessKey on HTMLElement must enqueue an attributeChanged reaction when adding accesskey content attribute
+reactions/HTMLElement.html	accessKey on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	dir on HTMLElement must enqueue an attributeChanged reaction when adding dir content attribute
+reactions/HTMLElement.html	dir on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	draggable on HTMLElement must enqueue an attributeChanged reaction when adding draggable content attribute
+reactions/HTMLElement.html	draggable on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	hidden on HTMLElement must enqueue an attributeChanged reaction when adding hidden content attribute
+reactions/HTMLElement.html	hidden on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	innerText on HTMLElement must enqueue a disconnected reaction
+reactions/HTMLElement.html	lang on HTMLElement must enqueue an attributeChanged reaction when adding lang content attribute
+reactions/HTMLElement.html	lang on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	outerText on HTMLElement must enqueue a disconnected reaction
+reactions/HTMLElement.html	spellcheck on HTMLElement must enqueue an attributeChanged reaction when adding spellcheck content attribute
+reactions/HTMLElement.html	spellcheck on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	tabIndex on HTMLElement must enqueue an attributeChanged reaction when adding tabindex content attribute
+reactions/HTMLElement.html	tabIndex on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	title on HTMLElement must enqueue an attributeChanged reaction when adding title content attribute
+reactions/HTMLElement.html	title on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/HTMLElement.html	translate on HTMLElement must enqueue an attributeChanged reaction when adding translate content attribute
+reactions/HTMLElement.html	translate on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute
+reactions/NamedNodeMap.html	removeNamedItem on NamedNodeMap must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/NamedNodeMap.html	removeNamedItem on NamedNodeMap must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/NamedNodeMap.html	removeNamedItem on NamedNodeMap must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/NamedNodeMap.html	removeNamedItemNS on NamedNodeMap must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/NamedNodeMap.html	removeNamedItemNS on NamedNodeMap must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/NamedNodeMap.html	removeNamedItemNS on NamedNodeMap must not enqueue an attributeChanged reaction when removing an unobserved attribute
+reactions/NamedNodeMap.html	setNamedItem on NamedNodeMap must enqueue an attributeChanged reaction when adding an attribute
+reactions/NamedNodeMap.html	setNamedItem on NamedNodeMap must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/NamedNodeMap.html	setNamedItem on NamedNodeMap must enqueue an attributeChanged reaction when replacing an existing unobserved attribute
 reactions/NamedNodeMap.html	setNamedItem on NamedNodeMap must not enqueue an attributeChanged reaction when adding an unobserved attribute
+reactions/NamedNodeMap.html	setNamedItemNS on NamedNodeMap must enqueue an attributeChanged reaction when adding an attribute
+reactions/NamedNodeMap.html	setNamedItemNS on NamedNodeMap must enqueue an attributeChanged reaction when replacing an existing attribute
 reactions/NamedNodeMap.html	setNamedItemNS on NamedNodeMap must enqueue an attributeChanged reaction when replacing an existing unobserved attribute
 reactions/NamedNodeMap.html	setNamedItemNS on NamedNodeMap must not enqueue an attributeChanged reaction when adding an unobserved attribute
 reactions/Node.html	appendChild on ChildNode must enqueue a connected reaction
 reactions/Node.html	appendChild on ChildNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
+reactions/Node.html	cloneNode on Node must enqueue an attributeChanged reaction when cloning an element only for observed attributes
+reactions/Node.html	cloneNode on Node must enqueue an attributeChanged reaction when cloning an element with an observed attribute
 reactions/Node.html	cloneNode on Node must not enqueue an attributeChanged reaction when cloning an element with an unobserved attribute
 reactions/Node.html	insertBefore on ChildNode must enqueue a connected reaction
 reactions/Node.html	insertBefore on ChildNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
@@ -164,7 +250,10 @@ reactions/ParentNode.html	append on ParentNode must enqueue a connected reaction
 reactions/ParentNode.html	append on ParentNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
 reactions/ParentNode.html	prepend on ParentNode must enqueue a connected reaction
 reactions/ParentNode.html	prepend on ParentNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
+reactions/Range.html	cloneContents on Range must enqueue an attributeChanged reaction when cloning an element only for observed attributes
+reactions/Range.html	cloneContents on Range must enqueue an attributeChanged reaction when cloning an element with an observed attribute
 reactions/Range.html	cloneContents on Range must not enqueue an attributeChanged reaction when cloning an element with an unobserved attribute
+reactions/Range.html	createContextualFragment on Range must construct a custom element
 reactions/Range.html	deleteContents on Range must enqueue a disconnected reaction
 reactions/Range.html	extractContents on Range must enqueue a disconnected reaction
 reactions/Range.html	insertNode on Range must enqueue a connected reaction
@@ -173,9 +262,26 @@ reactions/Range.html	surroundContents on Range must enqueue a connected reaction
 reactions/Range.html	surroundContents on Range must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
 reactions/Selection.html	deleteFromDocument on Selection must enqueue a disconnected reaction
 reactions/customized-builtins/HTMLInputElement.html	No tests if HTMLInputEement has no "capture" IDL attribute
+registries/Document-customElementRegistry.html	customElementRegistry on a document should return window.customElements by default
+registries/Document-customElementRegistry.html	customElementRegistry on a document without a browsing context should return null
+registries/Element-customElementRegistry.html	customElementRegistry on a newly constrcuted element should return window.customElements by default
+registries/Element-customElementRegistry.html	customElementRegistry on an element inside a declarative shadow DOM should return window.customElements by default
+registries/ShadowRoot-init-customElementRegistry.html	A newly attached connected ShadowRoot should use the global registry by default
+registries/ShadowRoot-init-customElementRegistry.html	A newly attached disconnected ShadowRoot should use the global registry by default
+registries/scoped-registry-append.html	Inserting a node from another document with null registry results in the custom element registry to be set and upgraded.
+registries/scoped-registry-append.html	customElementRegistry of an upgrade candidate created in a document without a browsing context uses null regsitry by default
+registries/scoped-registry-define-upgrade-criteria.html	Adding definition to global registry should affect shadow roots also using global registry
+registries/template.window.html	Custom element upgrades inside a declarative shadow root parsed via template.setHTMLUnsafe()
+registries/template.window.html	Serializing a global registry ShadowRoot with a global registry host (document)
+registries/template.window.html	Serializing a null registry ShadowRoot with a null registry host (document)
+registries/template.window.html	shadowRootCustomElementRegistry reflects as string
+registries/upgrade.html	Elements inside a template contents DocumentFragment node
 registries/upgrade.html	Two elements as children of the upgraded node
 registries/upgrade.html	Two elements as descendants of the upgraded node
+registries/upgrade.html	Two elements as shadow-including descendants (and not descendants) of the upgraded node
 registries/upgrade.html	Upgrading an element directly (example from the spec)
+shadow-descendant-lifecycle-order.html	A failed upgrade does not skip shadow descendants or following siblings
+shadow-descendant-lifecycle-order.html	Upgrade, connection, removal, and adoption visit closed and nested shadow trees before light children
 state/state-pseudo-class.html	:state() parsing failures
 state/state-pseudo-class.html	deprecated :--state parsing failures
 upgrading/upgrading-parser-created-element.html	Element.prototype.createElement must add an unresolved custom element to the upgrade candidates map

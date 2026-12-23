@@ -141,6 +141,7 @@ purpose; ORIGIN.md carries each argument.
 | A response whose policy switches and whose connection ends after the head with no byte of the body: Chrome 159 cuts the link (the switch is taken with the head), Firefox 161 keeps it (2 of 2 runs, first and later navigations). Where any of the body arrived, both cut | Cut when the head is taken, as Chrome does | The policy is the response's, and it is known once the head is; a window that kept its link until a body byte came would let the opener script a document that asked not to be, for as long as the server held the body back | WINDOW_OPEN.md § WO.4b, as built; `tools/test_opener_policy_capture_later.inc` |
 | A Date parameter in the policy's value (`same-origin;x=@1`): Chrome 159 refuses the whole value (RFC 8941's items had no Dates), Firefox 161 takes it | Taken, as RFC 9651 reads an item | HTML's structured fields are RFC 9651's, and a parameter's kind changes nothing the policy says | WINDOW_OPEN.md § WO.4a, as built |
 | `MessagePort.postMessage` never throws for a full queue (HTML) | A post on a port whose partner is in another window throws QuotaExceededError with nothing detached when the link's send queue is full, as a post through the handle does; a window relaying a port drops the message and counts it | The other window is another program behind a bounded pipe. Holding without bound breaks the send bound, and a silent drop loses data no page can detect; a page that catches the error can wait and post again | WINDOW_OPEN.md § WO.6, as built |
+| A port sent through another context and back is one port entangled with its partner; the context it passed through holds nothing of it, so the pair outlives that context (HTML; Chrome) | A port sent to another window or a worker and handed on, or back, is a relay: the context it passed through pairs the two lanes, so the pair ends when that window closes or that worker ends | Each yonder window and each worker is a runtime of its own, and a lane belongs to one link; rewiring a pair across links needs the two far ends to agree with no relayer, which the lanes do not do | WINDOW_OPEN.md § WO.6, as built; WORKERS.md § W3, as built |
 | A `javascript:` link aimed at `_blank` runs its script in a new window, an `about:blank` one of the page's origin (HTML's follow-the-hyperlink steps; Chrome and Firefox) | Run in the page that holds the link, as a `javascript:` link with no target is; no window opens and nothing is asked | A new window would start a second yonder whose only document is the opener's script, run against an empty page; a link of this kind is a button in all but name, and its script expects the page it was written for | WINDOW_OPEN.md § WO.5, as built |
 | A popup blocker asks nothing: Chrome and Firefox open a window a page asks for at a press, refuse one with none, and show the refusal beside the address, where the person may allow it | `popups = ask`, the default, puts every window a script asks for to the person on the question bar, press or not; a link or a form the person pressed or sent is never asked | A window in yonder is another program on the desktop, started for the page: the person decides whether the page may start one, and a handle returned at once makes the wait invisible to the page (WINDOW_OPEN.md § 4) | WINDOW_OPEN.md § 4 and § WO.5, as built |
 
@@ -438,3 +439,55 @@ page's script can see them.
   snap down to the pair's first unit: `splitText` puts the whole character
   on the second side, and a deletion ending inside it leaves it whole
   (RANGE.md § 4, `h_utf16_byte`).
+- **A frame's requests that its first document leaves behind fail a task
+  later.** When a frame's born about:blank keeps its window for the
+  frame's first same-origin document (libdom `frames.h` § A FRAME'S FIRST
+  DOCUMENT), each request the about:blank still has out is cancelled, and
+  its failure comes as a task of its own on the window's queue after the
+  new document has taken the window, in the order the requests were made:
+  a fetch rejects with TypeError, an XMLHttpRequest takes its abort steps
+  (`readystatechange` at DONE with status 0, `abort`, `loadend`). Other
+  browsers fire the same events inside the commit, before the new
+  document's first script; here the commit runs no script, so the new
+  document's first script can run before them (libdom `window_keep.inc`,
+  fetch.c `d_requests_cut`).
+- **A frame's first document keeps the frame's window only when the
+  iframe was inserted with an address.** HTML reuses the Window of a
+  frame's initial about:blank for its first same-origin document however
+  the address arrived. yonder does what Chrome 159 was measured doing
+  (docs/design/pending/WINDOW_KEPT.md § What was measured): an iframe
+  inserted with no `src`, an empty one or about:blank, and given an
+  address later, gets a new realm, as does any frame after a navigation
+  to about:blank. The pinned WPT
+  `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html`
+  expects the window reused in five of its seven cases, and by this rule
+  yonder reuses it in one, "iframe with initial src == same-origin
+  resource.", as Chrome does; it gives a new window in the two that
+  expect one. The page says it is outdated (whatwg/html#3267, the initial
+  about:blank's issue).
+- **A navigation to about:blank before a frame's first document commits
+  keeps the born document.** In Chrome 159, setting such an iframe's
+  `src` to about:blank before its first answer commits a new about:blank
+  document on the same window, which fires the window's
+  `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
+  for that navigation, as it does for every frame that never navigated,
+  and fires nothing. Both end the same: the frame's next document gets a
+  new realm (yonder.c `frame_navigate_to`).
+- **A frame keeps its window for its first document only while the window
+  is at rest.** A fullscreen element or request, a Web Animation the
+  window holds, or a CSS animation still running in the about:blank make
+  libdom refuse the keep (`os64_dom_context_keep_prepare` answers BUSY),
+  and the document takes a new window, where HTML would keep it
+  (docs/design/pending/WINDOW_KEPT.md § Who does what).
+- **A Selection taken from a kept window before its first document
+  arrived throws from then on.** The keep gives the window a new
+  Selection for the new document, and a script still holding the old
+  one gets TypeError from every member it calls on it ("Expected a
+  Selection": libdom `range.c` asks that the receiver is the window's
+  Selection now), where other browsers answer it as an empty selection.
+- **A navigation timing entry taken from a kept window before its first
+  document arrived reads the new document's times.** Every getter of a
+  PerformanceNavigationTiming reads the window's timing as it stands
+  (libdom `performance.c`), so the about:blank's entry, held by a script
+  across the keep, answers with the arriving document's milestones,
+  where other browsers' old entry keeps its own values.

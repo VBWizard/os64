@@ -764,16 +764,16 @@ int d_walkers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                        kWalkerAttributes[i].writable) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kWalkerMethods) / sizeof(kWalkerMethods[0]); i++)
-        if (d_method_named(dom, ctx, walker->value, kWalkerMethods[i].name, walker_member, 0,
-                           kWalkerMethods[i].magic) < 0)
+        if (d_method(dom, ctx, walker->value, kWalkerMethods[i].name, walker_member, 0,
+                     kWalkerMethods[i].magic) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kIteratorAttributes) / sizeof(kIteratorAttributes[0]); i++)
         if (d_accessor(dom, ctx, iterator->value, kIteratorAttributes[i].name, iterator_member,
                        kIteratorAttributes[i].magic, false) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kIteratorMethods) / sizeof(kIteratorMethods[0]); i++)
-        if (d_method_named(dom, ctx, iterator->value, kIteratorMethods[i].name, iterator_member, 0,
-                           kIteratorMethods[i].magic) < 0)
+        if (d_method(dom, ctx, iterator->value, kIteratorMethods[i].name, iterator_member, 0,
+                     kIteratorMethods[i].magic) < 0)
             return -1;
     const struct { const char *name; JSValueConst prototype; } kInterfaces[] = {
         {"TreeWalker", walker->value}, {"NodeIterator", iterator->value},
@@ -804,8 +804,8 @@ int d_walkers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (JS_DefinePropertyValueStr(ctx, global, "NodeFilter", filter, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
-    if (d_method_named(dom, ctx, document, "createTreeWalker", create_walk, 1, W_WALKER) < 0 ||
-        d_method_named(dom, ctx, document, "createNodeIterator", create_walk, 1, W_ITERATOR) < 0)
+    if (d_method(dom, ctx, document, "createTreeWalker", create_walk, 1, W_WALKER) < 0 ||
+        d_method(dom, ctx, document, "createNodeIterator", create_walk, 1, W_ITERATOR) < 0)
         return -1;
     d_mutation_register(dom, &s->mutations, iterators_changed);
     return 0;

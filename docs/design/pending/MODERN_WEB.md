@@ -1263,8 +1263,9 @@ the style object and WPT all see it go with the switch.
   step 10): `flow_visit_groups` hands each ring that meets the view to
   `flow_visitor_t.outline` in a layer of its own, after the context's
   members and before its group closes. The ring, not the box's overflow,
-  is what is asked to meet the view. There was no default focus ring to
-  move: `:focus` never matches, and yonder's widgets draw their own.
+  is what is asked to meet the view. The user agent's focus ring is one
+  of these outlines, `auto`, given to a `:focus-visible` element by
+  libflow's sheet (FOCUS.md § 6).
 - **`object-fit` and `object-position`** (Images 3 § 4.5, § 4.6): a
   picture is placed by `yonder_object_rect` and cut to its content box.
   Images 4's pairs (`cover scale-down`) are not read.
@@ -2874,6 +2875,9 @@ walked past; what replaced it is above, under **Muted errors**.)
 2. No element has an `onerror` property (`document.body.onerror` is an
    expando), though any element's `onerror` attribute is a handler for an
    `error` event dispatched at it: nothing fires `error` at an element yet.
+   (Turned round 2026-12-19, once yonder fired `error` at pictures,
+   scripts and sheets: the row gives every element `onerror`, a body's and
+   a frameset's window's; DEBTS.md's two rows on it are paid.)
 3. A failure's events fire in its own task, where HTML queues one (DEBTS).
 4. `onerror`'s location is the engine's (DEBTS): an inline script's line
    from the script, a non-Error's line 0.

@@ -18,13 +18,16 @@
 
 static JSClassID media_slot, computed_slot;
 
+/* The work counter (d_work) before a provider call, which throws only when
+ * the last check failed, and after it, by what the call made. */
 static bool budget(os64_dom_t *dom, JSContext *ctx)
 {
-    os64_js_outcome_t outcome;
-    if (os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) == OS64_JS_OK)
-        return true;
-    d_error(ctx, "InvalidStateError", "The view requires a live script budget");
-    return false;
+    return d_work(dom, ctx, 0, "The view requires a live script budget");
+}
+
+static bool budget_after(os64_dom_t *dom, JSContext *ctx, uint64_t layouts)
+{
+    return d_work_after_layout(dom, ctx, layouts, "The view requires a live script budget");
 }
 
 static uint64_t add_count(uint64_t a, uint64_t b)
@@ -85,12 +88,12 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view)
  * replaces with a property of its own ([Replaceable]). */
 enum {
     V_SCROLL_X, V_PAGE_X_OFFSET, V_SCROLL_Y, V_PAGE_Y_OFFSET, V_INNER_WIDTH, V_INNER_HEIGHT,
-    V_OUTER_WIDTH, V_OUTER_HEIGHT, V_ACCESSORS,
+    V_SCREEN_X, V_SCREEN_LEFT, V_SCREEN_Y, V_SCREEN_TOP, V_OUTER_WIDTH, V_OUTER_HEIGHT, V_ACCESSORS,
     V_SCROLL_TO = V_ACCESSORS, V_SCROLL_BY, V_SCROLLING_ELEMENT, V_FOCUS
 };
 static const char *const kViewNames[V_ACCESSORS] = {
     "scrollX", "pageXOffset", "scrollY", "pageYOffset", "innerWidth", "innerHeight",
-    "outerWidth", "outerHeight"
+    "screenX", "screenLeft", "screenY", "screenTop", "outerWidth", "outerHeight"
 };
 
 // An unrestricted double as CSSOM View normalises one: NaN and the
@@ -155,7 +158,7 @@ static JSValue view_scroll_to(os64_dom_t *dom, JSContext *ctx, double x, double 
     bool ready = dom->view.scroll(dom->view.opaque, x, y, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
     if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
     return JS_UNDEFINED;
 }
@@ -256,6 +259,13 @@ void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t pro
     dom->text_style_opaque = opaque;
 }
 
+void os64_dom_set_style_generation(os64_dom_t *dom, os64_dom_style_generation_t generation, void *opaque)
+{
+    if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
+    dom->style_generation = generation;
+    dom->style_generation_opaque = opaque;
+}
+
 // The provider's answer for `element` in the snapshot: 1 when it made
 // one, 0 when it could not make the style current, -1 with an exception
 // pending (the budget, or no room for the snapshot).
@@ -278,7 +288,7 @@ static int snapshot_of(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     bool ready = dom->computed(dom->computed_opaque, element, s);
     d_provider_leave(dom);
     charge(dom, s->layouts, s->elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return -1;
+    if (!budget_after(dom, ctx, s->layouts) || !d_require_active(dom, ctx)) return -1;
     if (s->refused) {
         d_error(ctx, "QuotaExceededError", "No room for a computed style");
         return -1;
@@ -310,13 +320,22 @@ JSValue d_computed_property(os64_dom_t *dom,JSContext *ctx,const os64_html_node_
 JSValue d_computed_color(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t *node)
 { return d_computed_property(dom,ctx,node,GARB_COLOR,"#000000"); }
 
-/* A declaration getComputedStyle made: the element it reads (its wrapper,
- * which holds the node), and `empty` for a pseudo-element's, which answers
- * nothing until generated content is laid out. Engine memory, traced by
- * the collector, so a page that asks in a loop holds only what it keeps. */
+/* A declaration getComputedStyle made: the binding that made it, the
+ * element it reads (its wrapper, which holds the node), and `empty` for a
+ * pseudo-element's, which answers nothing until generated content is laid
+ * out. Engine memory, traced by the collector, so a page that asks in a
+ * loop holds only what it keeps. `dom` holds no count and needs none: a
+ * binding's memory is freed only after its engine is destroyed, and with
+ * the engine every object a realm of it made (dom.h's order: drain, the
+ * engine's destruction, then the free; a cluster frees its members with
+ * itself, under the same order), so a declaration never outlives the
+ * binding it names. A closed binding is still there to be asked whether
+ * it is closed. `shadow` holds its D_STYLE_* bits (d_style_names). */
 typedef struct {
+    os64_dom_t *dom;
     JSValue element;
     bool empty;
+    uint8_t shadow;
 } DComputed;
 
 static void computed_finalizer(JSRuntime *rt, JSValue value)
@@ -421,8 +440,10 @@ static int shorts_learn(os64_dom_t *dom)
         garb_free(&parsed);
     }
     d_free(dom, sets);
-    // A table too small to hold every name would leave one answering
-    // through the inline style's member; refuse it rather than ship that.
+    // A name the table had no room for would read "" here, and d_longhands
+    // would give it no longhands, so an inline style's setProperty and
+    // removeProperty would no longer reach the longhands it stands for;
+    // refuse the table rather than ship that.
     if (name != NULL) return -1;
     kShortCount = count;
     return 0;
@@ -438,6 +459,21 @@ static const DShort *short_named(const char *name)
         if (*p == '\0' && *n == '\0') return &kShort[i];
     }
     return NULL;
+}
+
+int32_t d_name_longhand(os64_dom_t *dom, int32_t name_at)
+{
+    if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;
+    if (name_at < GARB_NPROPS) return name_at;
+    if (shorts_learn(dom) < 0) return -2;
+    // kShort is learned in garb_prop_name_at's order, so by name_at.
+    int32_t lo = 0, hi = kShortCount;
+    while (lo < hi) {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (kShort[mid].name_at < name_at) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < kShortCount && kShort[lo].name_at == name_at && kShort[lo].n == 1 ? (int32_t)kShort[lo].props[0] : -1;
 }
 
 int32_t d_longhands(os64_dom_t *dom, const char *name, size_t length, int32_t *props)
@@ -504,11 +540,14 @@ static bool short_is_position(const DShort *s)
            ends_with(garb_prop_name(s->props[1]), "-position-y");
 }
 
-enum {
-    C_TEXT = GARB_NPROPS, C_LENGTH, C_ITEM, C_GET, C_PRIORITY, C_SET, C_REMOVE, C_PARENT_RULE,
-    /* A non-longhand's member: C_SHORT plus its kShort index. */
-    C_SHORT
-};
+// Whether `s` is `transition`'s five longhands, in libgarb's order.
+static bool short_is_transition(const DShort *s)
+{
+    return s->n == 5 && s->props[0] == GARB_TRANSITION_PROPERTY &&
+           s->props[1] == GARB_TRANSITION_DURATION &&
+           s->props[2] == GARB_TRANSITION_TIMING_FUNCTION &&
+           s->props[3] == GARB_TRANSITION_DELAY && s->props[4] == GARB_TRANSITION_BEHAVIOR;
+}
 
 #define READ_ONLY "This declaration is a computed style, which a script cannot change"
 
@@ -578,6 +617,81 @@ static JSValue position_value(os64_dom_t *dom, JSContext *ctx, const char *const
     return value;
 }
 
+/* The `index`th item of a computed list, its comma outside any
+ * parentheses (an easing's are inside them), without the space after the
+ * comma before it; false past the last. */
+static bool list_item(const char *text, size_t length, int32_t index, const char **item,
+                      size_t *item_length)
+{
+    size_t start = 0;
+    int depth = 0;
+    for (size_t i = 0; i <= length; i++) {
+        if (i < length && text[i] == '(') depth++;
+        else if (i < length && text[i] == ')' && depth > 0) depth--;
+        else if (i == length || (text[i] == ',' && depth == 0)) {
+            if (index-- == 0) {
+                *item = text + start;
+                *item_length = i - start;
+                return true;
+            }
+            for (start = i + 1; start < length && text[start] == ' '; start++) {}
+        }
+    }
+    return false;
+}
+
+/* `transition` from its longhands, as Chrome writes it (TRANSITIONS.md
+ * § 9): one item for each `transition-property` names, the other lists
+ * repeated to that length; in an item the property, the duration, the
+ * easing, the delay and the behavior, each left out where it is its
+ * initial value, but the duration where the delay is written, and the
+ * property `all` where it is the only part left. */
+static JSValue transition_value(os64_dom_t *dom, JSContext *ctx, const char *const text[5],
+                                const size_t length[5])
+{
+    static const char *const kInitial[5] = {"all", "0s", "ease", "0s", "normal"};
+    int32_t counts[5];
+    size_t total = 0;
+    for (int32_t k = 0; k < 5; k++) {
+        const char *item;
+        size_t item_length;
+        for (counts[k] = 0; list_item(text[k], length[k], counts[k], &item, &item_length);) counts[k]++;
+        total += length[k] + 1;
+    }
+    // An item is no longer than every list whole with a space between,
+    // and the comma and space before it.
+    total = (total + 2) * (size_t)counts[0];
+    char *joined = d_alloc(dom, total);
+    if (joined == NULL) return d_error(ctx, "QuotaExceededError", "No room for a computed style");
+    size_t at = 0;
+    for (int32_t i = 0; i < counts[0]; i++) {
+        const char *part[5];
+        size_t part_length[5];
+        bool initial[5];
+        for (int32_t k = 0; k < 5; k++) {
+            (void)list_item(text[k], length[k], i % counts[k], &part[k], &part_length[k]);
+            initial[k] = same_text(part[k], part_length[k], kInitial[k], os64_strlen(kInitial[k]));
+        }
+        bool write[5] = {false, !initial[1] || !initial[3], !initial[2], !initial[3], !initial[4]};
+        write[0] = !initial[0] || !(write[1] || write[2] || write[3] || write[4]);
+        if (i > 0) {
+            joined[at++] = ',';
+            joined[at++] = ' ';
+        }
+        bool first = true;
+        for (int32_t k = 0; k < 5; k++) {
+            if (!write[k]) continue;
+            if (!first) joined[at++] = ' ';
+            os64_memcpy(joined + at, part[k], part_length[k]);
+            at += part_length[k];
+            first = false;
+        }
+    }
+    JSValue value = JS_NewStringLen(ctx, joined, at);
+    d_free(dom, joined);
+    return value;
+}
+
 /* A non-longhand, from its longhands' computed values, as a browser
  * serializes the shorthands this knows how to: a position's x and y paired
  * a layer at a time (`background-position: 0% 0%, 50% 100%`); grid lines
@@ -586,7 +700,8 @@ static JSValue position_value(os64_dom_t *dom, JSContext *ctx, const char *const
  * shorthand `10px 5px`); otherwise one value when every longhand agrees
  * (`overflow: visible`, `margin: 0px`); a box's sides or corners in the
  * one-to-four value form; a pair's two values in its order
- * (`overflow: hidden auto`, `gap: 8px 16px`). The rest answer
+ * (`overflow: hidden auto`, `gap: 8px 16px`); `transition` an item at a
+ * time (transition_value). The rest answer
  * "", which CSSOM allows of a shorthand and which no page can mistake for
  * a value, where a browser writes most of them out (DEBTS.md: `font`,
  * `flex`, `border`, `background`, grid lines, the elliptical corners). */
@@ -610,6 +725,7 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
         spaced = spaced || os64_memchr(text[i], ' ', length[i]) != NULL;
     }
     if (short_is_position(s)) return position_value(dom, ctx, text, length);
+    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);
     if (short_is_grid_lines(s))
         return JS_NewString(ctx, same && same_text(text[0], length[0], "auto", 4) ? "auto" : "");
     if (spaced && short_is_box(s) && contains(garb_prop_name(s->props[0]), "radius"))
@@ -641,32 +757,52 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
     return value;
 }
 
-static JSValue computed_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
-                               int magic, JSValue *data)
+/* A non-longhand's entry in kShort by its garb_prop_name_at index, which
+ * shorts_learn stores in rising order. */
+static const DShort *short_at(int32_t at)
 {
-    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
+    int32_t low = 0, high = kShortCount;
+    while (low < high) {
+        int32_t mid = low + (high - low) / 2;
+        if (kShort[mid].name_at == at) return &kShort[mid];
+        if (kShort[mid].name_at < at) low = mid + 1;
+        else high = mid;
+    }
+    return NULL;
+}
+
+/* The value a name libgarb reads has here, by its garb_prop_name_at index. */
+static JSValue computed_name(os64_dom_t *dom, JSContext *ctx, const DComputed *c, int32_t at)
+{
+    if (at < GARB_NPROPS) return computed_value(dom, ctx, c, at);
+    const DShort *s = short_at(at);
+    return s != NULL ? short_value(dom, ctx, c, s) : JS_NewString(ctx, "");
+}
+
+/* A computed declaration's answer to CSSStyleDeclaration's members, which
+ * it shares with an element's style (style.c's prototype asks): every read
+ * from the element's current style, every change refused. */
+JSValue d_computed_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
+                          DDeclMember what, int32_t name_at, bool set)
+{
     DComputed *c = JS_GetOpaque(self, dom->computed_class);
     if (c == NULL) return JS_ThrowTypeError(ctx, "Expected a computed CSSStyleDeclaration");
-    bool set = (magic & D_SET) != 0;
-    magic &= ~D_SET;
-    if (set || magic == C_SET || magic == C_REMOVE)
+    if (set || what == D_DECL_SET || what == D_DECL_REMOVE)
         return d_error(ctx, "NoModificationAllowedError", READ_ONLY);
-    if (magic < GARB_NPROPS) return computed_value(dom, ctx, c, magic);
-    if (magic >= C_SHORT) return short_value(dom, ctx, c, &kShort[magic - C_SHORT]);
-    switch (magic) {
-    case C_TEXT: return JS_NewString(ctx, "");
-    case C_LENGTH: return JS_NewInt32(ctx, computed_empty(dom, ctx, c) ? 0 : GARB_NPROPS);
-    case C_PARENT_RULE: return JS_NULL;
-    case C_PRIORITY: return JS_NewString(ctx, "");
-    case C_ITEM: {
+    switch (what) {
+    case D_DECL_NAME: return computed_name(dom, ctx, c, name_at);
+    case D_DECL_TEXT: return JS_NewString(ctx, "");
+    case D_DECL_LENGTH: return JS_NewInt32(ctx, computed_empty(dom, ctx, c) ? 0 : GARB_NPROPS);
+    case D_DECL_PARENT: return JS_NULL;
+    case D_DECL_PRIORITY: return JS_NewString(ctx, "");
+    case D_DECL_ITEM: {
         uint32_t index = 0;
         if (argc < 1) return JS_ThrowTypeError(ctx, "item needs an index");
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
         if (index >= GARB_NPROPS || computed_empty(dom, ctx, c)) return JS_NewString(ctx, "");
         return JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[index]));
     }
-    case C_GET: {
+    case D_DECL_GET: {
         if (argc < 1) return JS_ThrowTypeError(ctx, "getPropertyValue needs a property name");
         DString name = {0};
         if (!d_string(dom, ctx, argv[0], &name)) return JS_EXCEPTION;
@@ -680,6 +816,147 @@ static JSValue computed_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     default: return JS_ThrowTypeError(ctx, "Unknown CSSStyleDeclaration member");
     }
 }
+
+/* THE NAMES AND INDICES, Chrome's shape (MEMBERS.md § The computed
+ * declaration): every name the binding answers to is an own data property,
+ * writable as CSSOM's attributes are and refusing every change with
+ * NoModificationAllowedError; each index an own, read-only one naming a
+ * longhand in kOrder's order while the declaration is not empty. A name
+ * yonder does not draw reads "" under a Chrome agent, as an element's
+ * style's does.
+ *
+ * Each hook classifies the key first, which asks only the binding's
+ * switches, and wants the binding open only for an index or a name, so a
+ * declaration whose binding has closed (a removed frame's) still answers
+ * for everything its prototype and its ordinary keys hold: `constructor`,
+ * String(), an await's `then` probe, an expando. */
+static DComputed *computed_of(JSValueConst object)
+{
+    JSClassID id;
+    return JS_GetAnyOpaque(object, &id);
+}
+
+/* What `atom` is to the declaration; D_STYLE_NONE for an object with no
+ * record yet. -1 with an exception pending. */
+static int computed_key(JSContext *ctx, const DComputed *c, JSAtom atom, DStyleKey *key)
+{
+    *key = (DStyleKey){.kind = D_STYLE_NONE, .at = -1};
+    return c != NULL ? d_style_key(c->dom, ctx, atom, key) : 0;
+}
+
+static bool computed_open(JSContext *ctx, const DComputed *c)
+{
+    if (c == NULL) { d_error(ctx, "InvalidStateError", "Computed style object is closed"); return false; }
+    return d_context(c->dom, ctx, OS64_JS_ABI_ID);
+}
+
+static int computed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
+{
+    DComputed *c = computed_of(object);
+    DStyleKey key;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
+    if (key.kind == D_STYLE_NONE) return 0;
+    if (!computed_open(ctx, c)) return -1;
+    if (key.kind == D_STYLE_INDEX && (key.index >= GARB_NPROPS || computed_empty(c->dom, ctx, c))) return 0;
+    if (desc == NULL) return 1;
+    JSValue value = key.kind == D_STYLE_INDEX ? JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[key.index]))
+                  : key.kind == D_STYLE_DRAWN ? computed_name(c->dom, ctx, c, key.at) : JS_NewString(ctx, "");
+    if (JS_IsException(value)) return -1;
+    desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | (key.kind == D_STYLE_INDEX ? 0 : JS_PROP_WRITABLE);
+    desc->value = value;
+    desc->getter = JS_UNDEFINED;
+    desc->setter = JS_UNDEFINED;
+    return 1;
+}
+
+static int computed_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
+{
+    DComputed *c = computed_of(object);
+    if (c != NULL && (c->shadow & D_STYLE_LISTING)) {
+        *table = NULL;
+        *length = 0;
+        return 0;
+    }
+    if (!computed_open(ctx, c)) return -1;
+    return d_style_names(c->dom, ctx, object, &c->shadow, computed_empty(c->dom, ctx, c) ? 0 : GARB_NPROPS,
+                         table, length);
+}
+
+static int computed_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                        JSValueConst receiver, int flags)
+{
+    DComputed *c = computed_of(object);
+    DStyleKey key;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
+    bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);
+    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;
+    if (own && (key.kind == D_STYLE_DRAWN || key.kind == D_STYLE_UNDRAWN)) {
+        d_error(ctx, "NoModificationAllowedError", READ_ONLY);
+        return -1;
+    }
+    if (own && key.kind == D_STYLE_INDEX)
+        return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, JS_UNDEFINED, JS_UNDEFINED,
+                                 JS_PROP_HAS_VALUE | (flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT)));
+    // Through another receiver, and with no prototype, as an element's
+    // style answers (style_set).
+    if (key.kind == D_STYLE_INDEX) {
+        int present = computed_own_property(ctx, NULL, object, atom);
+        if (present < 0) return -1;
+        if (present) return d_style_set_on_receiver(ctx, c->dom->index_guard->value, atom, value, receiver, flags);
+    }
+    JSValue prototype = JS_GetPrototype(ctx, object);
+    if (JS_IsException(prototype)) return -1;
+    if (JS_IsNull(prototype))
+        return d_style_set_on_receiver(ctx, c != NULL ? c->dom->index_guard->value : JS_UNDEFINED, atom, value,
+                                       receiver, flags);
+    int result = JS_SetPropertyInternal(ctx, prototype, atom, JS_DupValue(ctx, value), receiver, flags);
+    JS_FreeValue(ctx, prototype);
+    return result;
+}
+
+static int computed_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                           JSValueConst getter, JSValueConst setter, int flags)
+{
+    DComputed *c = computed_of(object);
+    DStyleKey key;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
+    bool accessor = (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) != 0;
+    if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor)) {
+        if (!computed_open(ctx, c)) return -1;
+        if (key.kind == D_STYLE_INDEX)
+            return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, getter, setter, flags);
+        // As Chrome answers (the kit's cold-read capture): a define that
+        // asks nothing succeeds; one that gives a value or asks for any
+        // attribute is a change, refused.
+        if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |
+                       JS_PROP_HAS_CONFIGURABLE)))
+            return 1;
+        d_error(ctx, "NoModificationAllowedError", READ_ONLY);
+        return -1;
+    }
+    // An accessor over a name is an ordinary property until it is deleted,
+    // as on an element's style (MEMBERS.md § One shape, Chrome's), and the
+    // listing leaves the name to the engine's ordinary keys.
+    int result = JS_DefineProperty(ctx, object, atom, value, getter, setter, d_style_over_name(&key, flags));
+    if (result > 0 && key.spelled) c->shadow |= D_STYLE_SHADOWED;
+    return result;
+}
+
+static int computed_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
+{
+    DComputed *c = computed_of(object);
+    DStyleKey key;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
+    if (key.kind != D_STYLE_INDEX) return 1;
+    int present = computed_own_property(ctx, NULL, object, atom);
+    return present < 0 ? -1 : !present;
+}
+
+JSClassExoticMethods d_computed_exotic = {
+    .get_own_property = computed_own_property, .get_own_property_names = computed_own_names,
+    .define_own_property = computed_define, .delete_property = computed_delete, .set_property = computed_set,
+    .prevent_extensions = d_style_prevent_extensions,
+};
 
 static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                                   int magic, JSValue *data)
@@ -708,29 +985,11 @@ static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, J
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    c->dom = dom;
     c->element = JS_DupValue(ctx, argv[0]);
     c->empty = empty;
     JS_SetOpaque(object, c);
     return object;
-}
-
-// A property's camel-cased attribute (`background-color` is
-// `backgroundColor`, `-webkit-text-fill-color` is `WebkitTextFillColor`),
-// or with `webkit` its webkit-cased one (`webkitTextFillColor`).
-static void camel(const char *name, char *out, size_t cap, bool webkit)
-{
-    size_t at = 0;
-    size_t j = 0;
-    if (webkit) {
-        os64_strcopy(out, cap, "webkit");
-        at = 6;
-        j = 7;              // past "-webkit"
-    }
-    for (; name[j] != '\0' && at + 1 < cap; j++) {
-        if (name[j] == '-' && name[j + 1] != '\0') out[at++] = (char)(name[++j] - ('a' - 'A'));
-        else out[at++] = name[j];
-    }
-    out[at] = '\0';
 }
 
 // document.defaultView: the window, which is where a page that reaches
@@ -754,73 +1013,20 @@ int d_computed_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     dom->computed_class = os64_js_class_id(&computed_slot);
     const JSClassDef definition = {.class_name = "CSSStyleDeclaration", .finalizer = computed_finalizer,
-                                   .gc_mark = computed_mark};
+                                   .gc_mark = computed_mark, .exotic = &d_computed_exotic};
     if (!JS_IsRegisteredClass(dom->engine, dom->computed_class) && JS_NewClass(dom->engine, dom->computed_class, &definition) < 0) return -1;
     /* A computed declaration and an element's style are one interface,
-     * CSSStyleDeclaration (CSSOM), whose interface object names the style
-     * object's prototype: the computed one inherits it, shadowing every
-     * member with its read-only own (the longhands, then every other name
-     * below), so `instanceof` answers truly for both and no read reaches
-     * a member that only an element's style can answer. */
-    JSValue prototype = JS_NewObjectProto(ctx, dom->style_prototype->value);
-    dom->computed_prototype = d_retain(dom, ctx, prototype);
-    if (dom->computed_prototype == NULL) return -1;
-    JS_SetClassProto(ctx, dom->computed_class, JS_DupValue(ctx, prototype));
+     * CSSStyleDeclaration (CSSOM), with one prototype, whose members ask
+     * d_computed_member of a computed receiver; its names and indices are
+     * its own (the exotic methods above), so `instanceof` answers truly for
+     * both and no read reaches what only an element's style can answer. */
+    JS_SetClassProto(ctx, dom->computed_class, JS_DupValue(ctx, dom->style_prototype->value));
     order_properties();
-    for (int32_t i = 0; i < GARB_NPROPS; i++) {
-        const char *name = garb_prop_name((garb_prop_t)i);
-        char attribute[128];
-        camel(name, attribute, sizeof(attribute), false);
-        if (d_accessor(dom, ctx, prototype, attribute, computed_member, i, true) < 0) return -1;
-        if (os64_strchr(name, '-') != NULL && d_accessor(dom, ctx, prototype, name, computed_member, i, true) < 0)
-            return -1;
-        if (os64_strlen(name) > 8 && os64_memcmp(name, "-webkit-", 8) == 0) {
-            camel(name, attribute, sizeof(attribute), true);
-            if (d_accessor(dom, ctx, prototype, attribute, computed_member, i, true) < 0) return -1;
-        }
-        if (os64_strcmp(name, "float") == 0 &&
-            d_accessor(dom, ctx, prototype, "cssFloat", computed_member, i, true) < 0) return -1;
-        // Its index, as a read-only property of the prototype: every
-        // computed declaration lists the same names in the same order.
-        JSValue listed = JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[i]));
-        if (JS_IsException(listed) ||
-            JS_DefinePropertyValueUint32(ctx, prototype, (uint32_t)i, listed, JS_PROP_ENUMERABLE) < 0)
-            return -1;
-    }
-    /* Every other name an element's style answers to, as it is spelled
-     * there and under the same switch, read
-     * from the longhands (short_value): none reaches the inline style's
-     * member, which a computed declaration is not. */
     if (shorts_learn(dom) < 0) return -1;
-    for (int32_t k = 0; k < kShortCount; k++) {
-        const char *name = garb_prop_name_at(kShort[k].name_at);
-        if (!garb_prop_known(name, os64_strlen(name), !dom->options.modern)) continue;
-        int magic = C_SHORT + k;
-        if (magic >= D_SET) return -1;
-        char attribute[128];
-        camel(name, attribute, sizeof(attribute), false);
-        if (d_accessor(dom, ctx, prototype, attribute, computed_member, magic, true) < 0) return -1;
-        if (os64_strchr(name, '-') != NULL && d_accessor(dom, ctx, prototype, name, computed_member, magic, true) < 0)
-            return -1;
-        if (os64_strlen(name) > 8 && os64_memcmp(name, "-webkit-", 8) == 0) {
-            camel(name, attribute, sizeof(attribute), true);
-            if (d_accessor(dom, ctx, prototype, attribute, computed_member, magic, true) < 0) return -1;
-        }
-    }
-    if (d_accessor(dom, ctx, prototype, "cssText", computed_member, C_TEXT, true) < 0 ||
-        d_accessor(dom, ctx, prototype, "length", computed_member, C_LENGTH, false) < 0 ||
-        d_accessor(dom, ctx, prototype, "parentRule", computed_member, C_PARENT_RULE, false) < 0 ||
-        d_method(dom, ctx, prototype, "item", computed_member, 1, C_ITEM) < 0 ||
-        d_method(dom, ctx, prototype, "getPropertyValue", computed_member, 1, C_GET) < 0 ||
-        d_method(dom, ctx, prototype, "getPropertyPriority", computed_member, 1, C_PRIORITY) < 0 ||
-        d_method(dom, ctx, prototype, "setProperty", computed_member, 2, C_SET) < 0 ||
-        d_method(dom, ctx, prototype, "removeProperty", computed_member, 1, C_REMOVE) < 0 ||
-        d_iterable(ctx, prototype, false) < 0)
-        return -1;
     if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "defaultView", default_view, 0, false) < 0 ||
         expose(ctx, global, "CSSStyleDeclaration", 0, NULL, dom->style_prototype->value, JS_UNDEFINED) < 0)
         return -1;
-    return d_method_named(dom, ctx, global, "getComputedStyle", get_computed_style, 1, 0);
+    return d_method(dom, ctx, global, "getComputedStyle", get_computed_style, 1, 0);
 }
 
 // ── scrollingElement ────────────────────────────────────────────────────
@@ -946,7 +1152,7 @@ static JSValue element_scroll_to(os64_dom_t *dom, JSContext *ctx, const os64_htm
     bool ready = dom->view.scroll_element(dom->view.opaque, element, x, y, by, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
     if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
     return JS_UNDEFINED;
 }
@@ -1027,6 +1233,10 @@ int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         JS_FreeValue(ctx, desc.setter);
         JSValue setter = JS_NewCFunctionDataOwnRealm(ctx, element_scroll_member, 1, kSetters[i].magic | D_SET, 1,
                                                      &dom->anchor->value);
+        if (!JS_IsException(setter) && d_function_name(ctx, setter, "set ", kSetters[i].name) < 0) {
+            JS_FreeValue(ctx, setter);
+            setter = JS_EXCEPTION;
+        }
         int status = JS_IsException(setter) ? -1
             : JS_DefinePropertyGetSet(ctx, element, atom, desc.getter, setter,
                                       JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
@@ -1036,11 +1246,260 @@ int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     }
     if (d_accessor(dom, ctx, element, "scrollWidth", element_scroll_member, E_WIDTH, false) < 0 ||
         d_accessor(dom, ctx, element, "scrollHeight", element_scroll_member, E_HEIGHT, false) < 0 ||
-        d_method_named(dom, ctx, element, "scroll", element_scroll_member, 0, E_SCROLL) < 0 ||
-        d_method_named(dom, ctx, element, "scrollTo", element_scroll_member, 0, E_SCROLL) < 0 ||
-        d_method_named(dom, ctx, element, "scrollBy", element_scroll_member, 0, E_SCROLL_BY) < 0)
+        d_method(dom, ctx, element, "scroll", element_scroll_member, 0, E_SCROLL) < 0 ||
+        d_method(dom, ctx, element, "scrollTo", element_scroll_member, 0, E_SCROLL) < 0 ||
+        d_method(dom, ctx, element, "scrollBy", element_scroll_member, 0, E_SCROLL_BY) < 0)
         return -1;
     return 0;
+}
+
+/* ── scrollIntoView (CSSOM View § 7.1; MEMBERS.md § scrollIntoView) ───── */
+
+static const char *const kAligns[] = {"start", "center", "end", "nearest"};
+static const char *const kContainers[] = {"all", "nearest"};
+static const char *const kBehaviors[] = {"auto", "instant", "smooth"};
+
+// `options`' member `name` as one of the enum's `n` `words`: its index, the
+// default `fallback` when the member is undefined, or -1 with a TypeError
+// pending.
+static int enum_member(JSContext *ctx, JSValueConst options, const char *name, const char *const *words, int n,
+                       int fallback)
+{
+    JSValue value = JS_GetPropertyStr(ctx, options, name);
+    if (JS_IsException(value)) return -1;
+    if (JS_IsUndefined(value)) return fallback;
+    const char *word = JS_ToCString(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (word == NULL) return -1;
+    int found = -1;
+    for (int i = 0; i < n && found < 0; i++)
+        if (os64_strcmp(word, words[i]) == 0) found = i;
+    JS_FreeCString(ctx, word);
+    if (found < 0) JS_ThrowTypeError(ctx, "The provided value is not a valid enum value of %s", name);
+    return found;
+}
+
+// The argument, (boolean or ScrollIntoViewOptions), as WebIDL converts the
+// union: undefined, null and any object are the dictionary, its members
+// read in its order (behavior, then block, container, inline); anything
+// else a boolean, true the dictionary's defaults and false `block: end`.
+// 0, or -1 with the exception pending.
+static int reveal_options(JSContext *ctx, JSValueConst arg, os64_dom_reveal_t *how)
+{
+    *how = (os64_dom_reveal_t){OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false};
+    if (!JS_IsUndefined(arg) && !JS_IsNull(arg) && !JS_IsObject(arg)) {
+        if (!JS_ToBool(ctx, arg)) how->block = OS64_DOM_ALIGN_END;
+        return 0;
+    }
+    if (!JS_IsObject(arg)) return 0;
+    int behavior = enum_member(ctx, arg, "behavior", kBehaviors, 3, 0);
+    int block = behavior < 0 ? -1 : enum_member(ctx, arg, "block", kAligns, 4, OS64_DOM_ALIGN_START);
+    int container = block < 0 ? -1 : enum_member(ctx, arg, "container", kContainers, 2, 0);
+    int inline_axis = container < 0 ? -1 : enum_member(ctx, arg, "inline", kAligns, 4, OS64_DOM_ALIGN_NEAREST);
+    if (inline_axis < 0) return -1;
+    *how = (os64_dom_reveal_t){(uint8_t)block, (uint8_t)inline_axis, container == 1};
+    return 0;
+}
+
+// Where along one axis a view [at, at + view) must start to show [b0, b1)
+// as `how` aligns it: the host's rule (libflow's flow_reveal_axis), for a
+// provider with no `reveal`, which can move the view alone.
+static double align_axis(double at, double view, double b0, double b1, int how)
+{
+    if (how == OS64_DOM_ALIGN_START) return b0;
+    if (how == OS64_DOM_ALIGN_END) return b1 - view;
+    if (how == OS64_DOM_ALIGN_CENTER) return b0 + (b1 - b0 - view) / 2;
+    bool before = b0 < at, after = b1 > at + view;
+    if (before == after) return at;
+    return before == (b1 - b0 <= view) ? b0 : b1 - view;
+}
+
+// The scroll itself: the provider's `reveal`, or with none the view moved
+// to show the element's rectangle. JS_UNDEFINED or JS_EXCEPTION.
+static JSValue reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, const os64_dom_reveal_t *how)
+{
+    if (dom->view.reveal == NULL) {
+        os64_dom_geometry_t g;
+        if (!d_geometry_read(dom, ctx, element, OS64_DOM_NEED_ALL, &g)) return JS_EXCEPTION;
+        if (!g.boxed) return JS_UNDEFINED;
+        os64_dom_view_t now = view_now(dom);
+        double x = align_axis(now.scroll_x, now.width, now.scroll_x + g.x, now.scroll_x + g.x + g.width,
+                              how->inline_axis);
+        double y = align_axis(now.scroll_y, now.height, now.scroll_y + g.y, now.scroll_y + g.y + g.height,
+                              how->block);
+        return view_scroll_to(dom, ctx, x, y);
+    }
+    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    os64_dom_geometry_stats_t cost = {0};
+    bool ready = dom->view.reveal(dom->view.opaque, element, how, &cost);
+    d_provider_leave(dom);
+    charge(dom, cost.layouts, cost.elapsed_us);
+    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
+    return JS_UNDEFINED;
+}
+
+// The promise's resolving functions kept for the next view step, which the
+// host is told it owes (step_owed). The caller keeps its own references.
+// 0, or -1 with the exception pending.
+static int reveal_keep(os64_dom_t *dom, JSContext *ctx, const JSValue resolving[2])
+{
+    if (dom->reveals == NULL || JS_IsUndefined(dom->reveals->value)) {
+        JSValue list = JS_NewArray(ctx);
+        if (JS_IsException(list)) return -1;
+        if (dom->reveals == NULL) {
+            if ((dom->reveals = d_retain(dom, ctx, list)) == NULL) return -1;
+        } else {
+            dom->reveals->value = list;
+        }
+    }
+    // Defined, not set: a set would ask a setter a page put on
+    // Array.prototype. A pair half written is past reveals_owed, so the
+    // step never reads it and the next call writes over it.
+    uint32_t at = 2 * dom->reveals_owed;
+    if (JS_DefinePropertyValueUint32(ctx, dom->reveals->value, at, JS_DupValue(ctx, resolving[0]), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueUint32(ctx, dom->reveals->value, at + 1, JS_DupValue(ctx, resolving[1]),
+                                     JS_PROP_C_W_E) < 0)
+        return -1;
+    dom->reveals_owed++;
+    if (dom->view.step_owed != NULL && d_provider_enter(dom)) {
+        dom->view.step_owed(dom->view.opaque);
+        d_provider_leave(dom);
+    }
+    return 0;
+}
+
+// A fresh ScrollResult, its `interrupted` an own data property as WebIDL
+// makes a dictionary's members, so nothing on Object.prototype is asked.
+// JS_EXCEPTION, with the exception pending, only when memory ran out.
+static JSValue scroll_result(JSContext *ctx)
+{
+    JSValue result = JS_NewObject(ctx);
+    if (!JS_IsException(result) &&
+        JS_DefinePropertyValueStr(ctx, result, "interrupted", JS_FALSE, JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, result);
+        return JS_EXCEPTION;
+    }
+    return result;
+}
+
+/* Element.scrollIntoView: the scroll made at once, the promise settled at
+ * the binding's next view step, after its resize and scroll events, which
+ * is where Chrome settles it (after the scroll's end); a step is owed for
+ * it whether or not anything moved, which the host is told (step_owed) and
+ * may ask (os64_dom_view_owed). A binding with no
+ * view settles at once. A target outside the window's tree (detached, or
+ * in a document of its own) makes no scroll and settles at the step;
+ * a connected element with no box is asked about, since knowing it has
+ * none takes the layout. A failure, in converting the argument, in
+ * making the scroll (the host's service inactive, no layout to be had)
+ * or in making the result or keeping the promise, rejects the promise
+ * (WebIDL: an operation returning a promise turns its exceptions into
+ * one), unless the runtime made it uncatchable (the
+ * budget spent, a cancel, a memory limit): that one stays pending and the
+ * call throws, so it reaches the script's runner. */
+JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
+                      int argc, JSValueConst *argv)
+{
+    (void)self, (void)magic;
+    os64_dom_reveal_t how;
+    bool failed = reveal_options(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &how) < 0;
+    if (failed && !d_exception_catchable(ctx)) return JS_EXCEPTION;
+    JSValue refusal = failed ? JS_GetException(ctx) : JS_UNDEFINED;
+    JSValue resolving[2];
+    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    if (JS_IsException(promise)) {
+        JS_FreeValue(ctx, refusal);
+        return promise;
+    }
+    JSValue settled = JS_UNDEFINED;
+    if (!failed && dom->view.read == NULL) {
+        JSValue result = scroll_result(ctx);
+        if (!JS_IsException(result)) settled = JS_Call(ctx, resolving[0], JS_UNDEFINED, 1, &result);
+        else if (d_exception_catchable(ctx)) {
+            failed = true;
+            refusal = JS_GetException(ctx);
+        } else settled = JS_EXCEPTION;
+        JS_FreeValue(ctx, result);
+    } else if (!failed) {
+        if (d_in_window_tree(dom, node)) settled = reveal(dom, ctx, node, &how);
+        if (!JS_IsException(settled)) {
+            if (reveal_keep(dom, ctx, resolving) < 0) settled = JS_EXCEPTION;
+        }
+        if (JS_IsException(settled) && d_exception_catchable(ctx)) {
+            failed = true;
+            refusal = JS_GetException(ctx);
+        }
+    }
+    if (failed) settled = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &refusal);
+    JS_FreeValue(ctx, refusal);
+    JS_FreeValue(ctx, resolving[0]);
+    JS_FreeValue(ctx, resolving[1]);
+    if (JS_IsException(settled)) {
+        JS_FreeValue(ctx, promise);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, settled);
+    return promise;
+}
+
+bool os64_dom_view_owed(const os64_dom_t *dom)
+{
+    return dom != NULL && dom->reveals_owed != 0 && dom->view.read != NULL;
+}
+
+// The view step's scrollIntoView task: every promise kept since the last
+// step resolved, in call order, with a fresh ScrollResult each (rejected
+// when memory runs out making one). The array
+// is taken first, so a call a resolution runs (a page's `then` getter on
+// Object.prototype) waits for the next step.
+static bool reveals_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (dom->reveals_owed == 0 || dom->reveals == NULL) return false;
+    JSValue list = dom->reveals->value;
+    uint32_t n = dom->reveals_owed;
+    dom->reveals->value = JS_UNDEFINED;
+    dom->reveals_owed = 0;
+    char name[OS64_JS_SOURCE_NAME_CAP];
+    os64_snprintf(name, sizeof(name), "%.*s#scroll-into-view", (int)(sizeof(name) - 40),
+                  dom->url != NULL ? dom->url : "about:blank");
+    // Between tasks on a live realm the begin fails only once the runtime
+    // has failed for good, when no promise can be settled again, so the
+    // list taken above is dropped with it.
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) == OS64_JS_OK) {
+        os64_js_outcome_t access;
+        JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+        if (ctx == NULL) d_outcome_fold(outcome, &access);
+        for (uint32_t i = 0; ctx != NULL && i < n && d_delivery_active(dom); i++) {
+            JSValue resolving[2] = {JS_GetPropertyUint32(ctx, list, 2 * i), JS_GetPropertyUint32(ctx, list, 2 * i + 1)};
+            JSValue result = scroll_result(ctx);
+            bool resolved = !JS_IsException(result), stop = false;
+            // A result memory could not make rejects with the engine's
+            // error, unless the runtime made it uncatchable: then nothing
+            // more is settled, and the task's end reports why.
+            if (!resolved) {
+                stop = !d_exception_catchable(ctx);
+                result = JS_GetException(ctx);
+            }
+            JSValue settle = resolving[resolved ? 0 : 1];
+            // Through the realm's own call, so the budget and guard apply to
+            // whatever page code a resolution runs.
+            if (!stop && !JS_IsException(settle)) {
+                os64_js_outcome_t call;
+                os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, settle, JS_UNDEFINED, 1, &result, NULL, &call);
+                d_outcome_fold(outcome, &call);
+            }
+            JS_FreeValue(ctx, result);
+            JS_FreeValue(ctx, resolving[0]);
+            JS_FreeValue(ctx, resolving[1]);
+            if (stop) break;
+        }
+        d_task_finish(dom, outcome);
+    }
+    d_task_close(dom, name, outcome);
+    JS_FreeValueRT(dom->engine, list);
+    return true;
 }
 
 static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
@@ -1080,6 +1539,18 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         return JS_NULL;
     }
     if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (magic >= V_SCREEN_X && magic <= V_SCREEN_TOP) {
+        // The window's place, asked of the host at each read: it is not
+        // part of the view (view_now), which a page may read many times a
+        // frame, and it costs the host a question of its own.
+        int32_t x = 0, y = 0;
+        if (dom->view.position != NULL && d_provider_enter(dom)) {
+            dom->view.position(dom->view.opaque, &x, &y);
+            d_provider_leave(dom);
+        }
+        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        return JS_NewInt32(ctx, magic <= V_SCREEN_LEFT ? x : y);
+    }
     os64_dom_view_t v = view_now(dom);
     if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
     switch (magic) {
@@ -1102,21 +1573,13 @@ int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (int i = 0; i < V_ACCESSORS; i++)
         if (d_accessor(dom, ctx, global, kViewNames[i], view_member, i, true) < 0) return -1;
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
-    JSValueConst element = dom->prototypes[D_PROTO_ELEMENT]->value;
-    if (d_method_named(dom, ctx, global, "scroll", view_member, 0, V_SCROLL_TO) < 0 ||
-        d_method_named(dom, ctx, global, "scrollTo", view_member, 0, V_SCROLL_TO) < 0 ||
-        d_method_named(dom, ctx, global, "scrollBy", view_member, 0, V_SCROLL_BY) < 0 ||
-        d_method_named(dom, ctx, global, "focus", view_member, 0, V_FOCUS) < 0 ||
-        d_method_named(dom, ctx, global, "blur", view_member, 0, V_FOCUS) < 0 ||
+    if (d_method(dom, ctx, global, "scroll", view_member, 0, V_SCROLL_TO) < 0 ||
+        d_method(dom, ctx, global, "scrollTo", view_member, 0, V_SCROLL_TO) < 0 ||
+        d_method(dom, ctx, global, "scrollBy", view_member, 0, V_SCROLL_BY) < 0 ||
+        d_method(dom, ctx, global, "focus", view_member, 0, V_FOCUS) < 0 ||
+        d_method(dom, ctx, global, "blur", view_member, 0, V_FOCUS) < 0 ||
         d_accessor(dom, ctx, document, "scrollingElement", view_member, V_SCROLLING_ELEMENT, false) < 0)
         return -1;
-    // onscroll and onresize are every element's, the document's and
-    // window's (HTML's GlobalEventHandlers); the body's are window's.
-    JSValueConst holders[] = {element, document, global};
-    for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-        if (d_event_handler(dom, ctx, holders[i], D_EVENT_SCROLL) < 0 ||
-            d_event_handler(dom, ctx, holders[i], D_EVENT_RESIZE) < 0)
-            return -1;
     return 0;
 }
 
@@ -1390,8 +1853,8 @@ int d_media_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_SetClassProto(ctx, dom->media_class, JS_DupValue(ctx, prototype));
     if (d_accessor(dom, ctx, prototype, "media", media_member, M_MEDIA, false) < 0 ||
         d_accessor(dom, ctx, prototype, "matches", media_member, M_MATCHES, false) < 0 ||
-        d_method_named(dom, ctx, prototype, "addListener", media_member, 1, M_ADD_LISTENER) < 0 ||
-        d_method_named(dom, ctx, prototype, "removeListener", media_member, 1, M_REMOVE_LISTENER) < 0 ||
+        d_method(dom, ctx, prototype, "addListener", media_member, 1, M_ADD_LISTENER) < 0 ||
+        d_method(dom, ctx, prototype, "removeListener", media_member, 1, M_REMOVE_LISTENER) < 0 ||
         d_event_handler(dom, ctx, prototype, D_EVENT_CHANGE) < 0 ||
         d_event_target(dom, ctx, prototype, dom->media_class, media_entry) < 0 ||
         expose(ctx, global, "MediaQueryList", 0, NULL, prototype, JS_UNDEFINED) < 0)
@@ -1406,7 +1869,7 @@ int d_media_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     int made = expose(ctx, global, "MediaQueryListEvent", 1, media_event_construct, own, event);
     JS_FreeValue(ctx, event);
     if (made < 0) return -1;
-    return d_method_named(dom, ctx, global, "matchMedia", media_member, 1, M_MATCH_MEDIA);
+    return d_method(dom, ctx, global, "matchMedia", media_member, 1, M_MATCH_MEDIA);
 }
 
 // ── The view's events ───────────────────────────────────────────────────
@@ -1470,6 +1933,10 @@ bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
             return true;
         }
     }
+    // The scrollIntoView promises, after the scroll they waited on has been
+    // told.
+    if (reveals_step(dom, outcome))
+        return true;
     // The fullscreen steps: one queued fullscreenchange or fullscreenerror
     // (or a promise settled alone) a call (fullscreen.c).
     if (d_fullscreen_step(dom, outcome))
@@ -1513,6 +1980,12 @@ void d_view_free(os64_dom_t *dom)
         media_free(dom, m);
     }
     dom->media_last = NULL;
+    d_snapshot_forget(dom);
+}
+
+/* The computed-style snapshot, of the window's document's layout. */
+void d_snapshot_forget(os64_dom_t *dom)
+{
     if (dom->snapshot != NULL) d_free(dom, dom->snapshot->text);
     d_free(dom, dom->snapshot);
     dom->snapshot = NULL;

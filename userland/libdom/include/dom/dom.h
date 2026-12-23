@@ -23,11 +23,13 @@ typedef struct os64_dom os64_dom_t;
 #define OS64_DOM_TIMERS_MAX 4096
 
 /* The screen a page is told it is on (CSSOM View § The Screen interface),
- * in device pixels: the whole display, and what of it a window may take.
- * A page reads them in CSS pixels at its zoom. */
+ * in device pixels: the whole display, and what of it a window may take,
+ * its size and where it begins on the display (Chrome's availLeft and
+ * availTop). A page reads them in CSS pixels at its zoom. */
 typedef struct {
     int32_t width, height, avail_width, avail_height;
     uint32_t color_depth;
+    int32_t avail_left, avail_top;
 } os64_dom_screen_t;
 
 /* A page's navigation timing (Navigation Timing; performance.timing and the
@@ -78,7 +80,9 @@ typedef enum {
 #define OS64_DOM_NO_DATE INT64_MIN
 
 /* What a script asked the host to do to a node, after its task. These reach
- * widgets and the model, which a script's task must not. */
+ * widgets and the model, which a script's task must not. FOCUS and BLUR
+ * follow the binding's own focus (os64_dom_focused), which has already
+ * moved: the host puts its keyboard focus where that now is. */
 typedef enum {
     OS64_DOM_ACTIVATE_FOCUS = 1,
     OS64_DOM_ACTIVATE_BLUR,
@@ -213,6 +217,10 @@ typedef struct {
     void (*timing)(void *opaque, os64_dom_timing_t *out);
     /* What `screen` reports, copied at creation. */
     os64_dom_screen_t screen;
+    /* The machine's installed memory in bytes, which navigator.deviceMemory
+     * approximates under the Chrome agent (chrome.c); 0, not known, answers
+     * the least Chrome reports. */
+    uint64_t memory;
     /* The page's zoom in thousandths, asked when devicePixelRatio is read:
      * a page zoomed to 125% is told 1.25, as Chrome tells it. NULL is
      * 1000. It must not enter JS. */
@@ -265,16 +273,25 @@ typedef struct {
      * last_modified: the response's Last-Modified, seconds since the Unix
      * epoch, OS64_DOM_NO_DATE when it said none (document.lastModified
      * then reads the time it is asked, as HTML says).
-     * focus: what has focus, asked at every read of document.activeElement
-     * and hasFocus(): the element focused in the window's document, or
-     * NULL, into *focused (borrowed for the call), answering whether the
-     * document has the system's focus. On the owner thread, inside a
-     * script's task; it must not enter JS. NULL: nothing has focus, and
-     * neither has the document. */
+     * focus: the window's word on the focus, asked at every read of
+     * hasFocus() and of an activeElement the binding's own focus does not
+     * answer (os64_dom_focused, docs/design/pending/FOCUS.md): an element
+     * in the window's document, or NULL, into *focused (borrowed for the
+     * call; a frame's element when the focus is inside that frame),
+     * answering whether the document has the system's focus. On the owner
+     * thread, inside a script's task; it must not enter JS. NULL: neither
+     * has the document.
+     * commit: the focus is leaving `node` (`leaving`), and the answer is
+     * whether the person changed its value since it took the focus, which
+     * HTML's `change` is owed for (the host keeps the value it has now); or
+     * the focus is taking `node`, and the host keeps the value it has. On
+     * the owner thread, inside the focus's task; it must not enter JS.
+     * NULL: no `change` is ever owed. */
     os64_dom_readiness_t readiness;
     const char *referrer;
     int64_t last_modified;
     bool (*focus)(void *opaque, const os64_html_node_t **focused);
+    bool (*commit)(void *opaque, const os64_html_node_t *node, bool leaving);
     void *host_opaque;
     /* The page's blob URL store (BLOB_URLS.md), the host's, living as long
      * as the binding may name, take or revoke through it: while its scripts
@@ -379,13 +396,15 @@ typedef enum {
  * before it calls the provider (`need`): BOXES, the offset and client
  * members and offset_parent, which no transform and no paint-only style
  * moves; REACH, the scroll members as well, which a transform's reach can
- * move; ALL, any member (the rectangles see through transforms). A provider
- * may make current only what the need reads, or ignore it and make
- * everything current. */
+ * move; ALL, any member (the rectangles see through transforms); LAYER,
+ * the BOXES members and the layer origin, the one member a provider fills
+ * only when asked. A provider may make current only what the need reads,
+ * or ignore it and make everything current. */
 typedef enum {
     OS64_DOM_NEED_ALL = 0,
     OS64_DOM_NEED_BOXES,
-    OS64_DOM_NEED_REACH
+    OS64_DOM_NEED_REACH,
+    OS64_DOM_NEED_LAYER
 } os64_dom_geometry_need_t;
 
 /* Numeric snapshot in CSS pixels. Offset/client members are integer pixels;
@@ -409,6 +428,24 @@ typedef struct {
      * provider's layout: what getClientRects answers an empty list without
      * (CSSOM View § 6.1), since a box can be empty and still be one. */
     bool boxed;
+    /* The first box's own left and top border widths, which an inline has
+     * too (client_left and client_top read 0 for one): a mouse event's
+     * offsetX and offsetY are measured from the padding edge they make. */
+    int32_t border_left, border_top;
+    /* The first box's border edge where layout puts it, ignoring
+     * transforms but moved by its containers' scrolls, against the view's
+     * corner (the page position less the view's scroll; a fixed box's
+     * place in the view): an img's x and y (CSSOM View § 9), as Chrome
+     * answers them. */
+    int32_t layout_x, layout_y;
+    /* The layer origin, for NEED_LAYER alone (0 otherwise): the border
+     * edge, in page coordinates (a fixed box's place in the view plus the
+     * view's scroll), ignoring transforms but moved by its containers'
+     * scrolls, of the element's first box if it is positioned, else of its
+     * nearest positioned flat ancestor's, else the page origin. A mouse
+     * event's layerX and layerY are its client position less it, as
+     * Chrome measures them. */
+    int32_t layer_x, layer_y;
 } os64_dom_geometry_t;
 
 typedef bool (*os64_dom_geometry_provider_t)(void *opaque,
@@ -597,6 +634,7 @@ os64_dom_cluster_t *os64_dom_cluster_create_with_finalization_tasks(os64_js_runt
  * Hosts select deferred cleanup between tasks. Neither enables frame exposure. */
 os64_dom_t *os64_dom_create_with_browser_jobs(os64_js_runtime_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
+
 /* Standalone Window creation with an optional Web Audio provider. Its table
  * is copied. Its opaque state must outlive the engine, since a transferred
  * channel buffer can release its storage during teardown. */
@@ -690,8 +728,11 @@ os64_dom_cluster_limits_t os64_dom_cluster_bytes(const os64_dom_cluster_t *);
 os64_js_status_t os64_dom_depart(os64_dom_t *, os64_js_outcome_t *);
 os64_js_status_t os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
 
-/* Owner-thread browser identity provider, borrowed text for the getter call.
- * NULL restores the native Yonder identity; install/replace outside callbacks. */
+/* Owner-thread browser identity provider: read once by this call and its
+ * text copied, which is the binding's agent until the next call. Call it
+ * again whenever the agent the provider answers changes, and every member
+ * that follows the agent changes with it. NULL restores the native Yonder
+ * identity; install/replace outside callbacks. */
 void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaque), void *opaque);
 
 /* Owner-thread cookie provider for document.cookie (HTML § Cookies): `get`
@@ -830,9 +871,95 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
  * always does, so what the page sees is unchanged. The name is borrowed
  * for the call; `heard` must not enter JS. NULL stops it. Install outside
  * callbacks. Inactive documents neither call the hook nor accept a new one;
- * NULL can still clear it while the binding remains open. */
+ * NULL can still clear it while the binding remains open. Every census hook
+ * of a window hears that window and its objects, whichever same-origin
+ * window's script reached them, while the census is on in each of three
+ * windows: the one reached; the one whose script reaches; and the one the
+ * act runs in, which is the script's own unless a builtin of another window
+ * does it (`parent.Object.keys(parent.navigator)` runs in the parent). So a
+ * script calling a builtin of a third window whose census is off is not
+ * heard. A question and a listing are heard only when a script made them;
+ * a read with no script running, a host's own, needs the first and the
+ * third. A script of another origin is heard for nothing, whatever it
+ * reaches. */
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque);
+
+/* The same census for members (YONDER_DIAGNOSTICS.md): `heard` is told each
+ * name a lookup did not find on navigator, screen, performance, history,
+ * location or the document, or on a constructor of the window or its
+ * prototype, with the name of the interface (`Navigator`, the constructor's
+ * name on window) and whether the object was the constructor itself
+ * (`statics`). The objects are those there when it is installed, which is
+ * before a page's scripts. An instance of a platform interface (an object
+ * whose immediate prototype is such a constructor's) is heard as that
+ * interface, except a node, an event, a style declaration, an instance of
+ * an interface with named properties, and the language's own. A page's own
+ * objects, any other object whose prototype chain merely passes through
+ * one of these, and a lookup that starts at one of them for another
+ * receiver (a forward, `super`) are not heard, save one that begins at an
+ * exotic prototype for a receiver whose plain chain reaches it without the
+ * name, which the engine hears as that receiver's (libjs CONTRACT.md).
+ * The answer the page gets is unchanged; the names are borrowed for the
+ * call, and `heard` must not enter JS. It is heard only while a global-miss
+ * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside
+ * callbacks, after the global-miss hook. */
+void os64_dom_set_member_miss(os64_dom_t *dom,
+                              void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                              void *opaque);
+
+/* The census of what a page ASKS (YONDER_DIAGNOSTICS.md), kept apart from
+ * the lookups the global-miss hook hears so a host can tell a question from
+ * a read: `heard` is told each name a page's question about window found
+ * missing, once the question has its answer, which is unchanged: `in` and
+ * Reflect.has answering no, and hasOwnProperty, Object.hasOwn, a descriptor
+ * query or propertyIsEnumerable answering no for a name nothing on window's
+ * prototype chain has, asked through window's proxy (`window`, `frames[0]`,
+ * `parent`) by any same-origin window's script. A chain a page's Proxy
+ * answers for is not heard. The name is borrowed for
+ * the call; `heard` must not enter JS. It is heard only while a global-miss
+ * hook is set. NULL stops it. Install outside callbacks; an inactive
+ * document does not accept a new one, and NULL can still clear it while
+ * the binding remains open. */
+void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, const char *name), void *opaque);
+
+/* The same census of questions for the objects the member census watches,
+ * on the global ask hook's terms: `heard` is told each name a page's
+ * question about one of them found missing, with the interface and
+ * `statics` named as the member-miss hook names them, an instance it hears
+ * as its interface among them. A page's own object (a Proxy over a watched
+ * one among them), and any other object whose chain merely passes through
+ * a watched one, is not heard. It names the objects from the
+ * member census's table, so it hears them only while that hook is
+ * installed, and only while a global-miss hook is set. NULL stops it.
+ * Install outside callbacks. */
+void os64_dom_set_member_asked(os64_dom_t *dom,
+                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                               void *opaque);
+
+/* The census of what a page LISTS (YONDER_DIAGNOSTICS.md): `heard` is told
+ * each time the language lists the own names of window (`Window`) or of an
+ * object the member census watches (named as that census names it) for a
+ * page's script: Object.keys, values, entries, getOwnPropertyNames and
+ * getOwnPropertyDescriptors, Reflect.ownKeys, for-in, a spread,
+ * Object.assign, JSON.stringify, and a serialization libdom makes with the
+ * language's JSON for a page's call (Response.json), which lists as
+ * JSON.stringify does. A script libdom runs in the page's window for its
+ * own implementation counts as the page's. Not heard: a listing of symbols
+ * alone, libdom's own enumerations (JS_GetOwnPropertyNames), an instance's
+ * listing, a listing of window by a script of another origin (which gets
+ * only the names any
+ * origin may reach), and a builtin called with no script on the stack (one
+ * a page gave a promise or a timer as its callback), which the engine
+ * cannot tell from libdom's own call. Who asks is judged the same way for
+ * the questions the two ask hooks hear. It names the
+ * watched objects from the member census's table, so it hears them only
+ * while that hook is installed, and window only while a global-miss hook
+ * is set. The name is borrowed for the call, and `heard` must not enter
+ * JS. NULL stops it. Install outside callbacks, after the global-miss
+ * hook. */
+void os64_dom_set_member_listed(os64_dom_t *dom, void (*heard)(void *opaque, const char *interface, bool statics),
+                                void *opaque);
 
 /* Install/replace the native provider outside script callbacks. A provider
  * ensures a current layout, copies a snapshot and records attempted layouts
@@ -871,6 +998,25 @@ typedef struct {
     bool dark, reduced_motion;
 } os64_dom_view_t;
 
+/* Where scrollIntoView puts an edge of the element in what holds it, on
+ * one axis (CSSOM View's ScrollLogicalPosition). The block axis is the
+ * vertical one and the inline axis the horizontal, as a host that lays out
+ * horizontal-tb left to right has them. */
+typedef enum {
+    OS64_DOM_ALIGN_START,
+    OS64_DOM_ALIGN_CENTER,
+    OS64_DOM_ALIGN_END,
+    OS64_DOM_ALIGN_NEAREST
+} os64_dom_align_t;
+
+/* scrollIntoView's options (ScrollIntoViewOptions), converted: `block` and
+ * `inline_axis` are os64_dom_align_t; `nearest` is `container: "nearest"`.
+ * `behavior` is not here: every scroll is made at once. */
+typedef struct {
+    uint8_t block, inline_axis;
+    bool nearest;
+} os64_dom_reveal_t;
+
 typedef struct {
     /* The view as it is now: no layout, but for a view `told_by_reads`. */
     void (*read)(void *opaque, os64_dom_view_t *out);
@@ -906,6 +1052,34 @@ typedef struct {
      * frame's first answers may come before its box is known, and its
      * view is its box in its parent's current layout. */
     bool told_by_reads;
+    /* Where the window is on the display: its frame's corner, in the
+     * device pixels outerWidth is in, which screenX and screenY (and
+     * their old names screenLeft and screenTop) read. Asked at each read,
+     * so a window moved since answers where it is now. NULL: 0 and 0. */
+    void (*position)(void *opaque, int32_t *x, int32_t *y);
+    /* scrollIntoView's door (CSSOM View § 7, "scroll an element into
+     * view"): the page's layout made current, then every scroll container
+     * `element` is scrolled inside, innermost first, and the view, each
+     * moved at once to show it as `how` aligns it, each moved where the
+     * ones inside left it; a box that is fixed moves no view. A frame's
+     * host goes on to show the frame's box, the element's rectangle in it,
+     * in the documents above it, to the window's, across origins as the
+     * standard's walk does. `how->nearest` stops at the nearest container
+     * (the view, when there is none). The promise settles at the view step
+     * `step_owed` asks for, whether or not anything moved. The binding asks
+     * only for an element in its window's tree; one
+     * with no box (which the layout is needed to know) moves nothing and
+     * answers true. False when no current layout could be made. NULL: the
+     * view alone is scrolled, by `scroll`, to show the element's
+     * rectangle. */
+    bool (*reveal)(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
+                   os64_dom_geometry_stats_t *cost);
+    /* A view step is owed whatever the view does: a scrollIntoView promise
+     * was kept, whatever its target (one outside the window's tree asks
+     * `reveal` nothing). Called while the script that made it runs; the
+     * host offers os64_dom_view_step for this binding after it, and does
+     * not enter JS here. NULL: the host asks os64_dom_view_owed. */
+    void (*step_owed)(void *opaque);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter
@@ -916,13 +1090,20 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view);
 /* THE VIEW'S EVENTS (HTML § Update the rendering, the steps CSSOM View
  * adds), at most ONE per call, as one task: `resize` at window when the
  * view's size moved since the last step; else `scroll` at the document,
- * bubbling to window, when the scroll moved; else `change` at the first
+ * bubbling to window, when the scroll moved; else every scrollIntoView
+ * promise made since the last step resolved, in call order, with
+ * `{interrupted: false}` (os64_dom_view_owed); else `change` at the first
  * MediaQueryList, in the order the page made them, whose `matches` moved,
  * as a MediaQueryListEvent. A change nothing could hear is noted and
  * passed over without a task. True when one ran, its outcome filled;
  * false when nothing was owed, the binding has no view, or modern is off.
  * Owner thread, between tasks: the host calls it until it answers false. */
 bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
+/* Whether a view step is owed whatever the view does: a scrollIntoView
+ * promise waits on it. A host that steps only when its view moved offers
+ * a step while this is true, so an otherwise idle page still settles.
+ * Owner thread. */
+bool os64_dom_view_owed(const os64_dom_t *dom);
 
 /* GETCOMPUTEDSTYLE (CSSOM § getComputedStyle): the provider writes an
  * element's resolved style, one text per property of libgarb's table
@@ -986,13 +1167,21 @@ void os64_dom_computed_cost(os64_dom_computed_t *out, uint64_t layouts, uint64_t
  * element outside it. Install outside callbacks. */
 void os64_dom_set_computed(os64_dom_t *dom, os64_dom_computed_provider_t provider, void *opaque);
 
-/* INNERTEXT'S FACTS (HTML § 3.2.7; dom/text_style.h): four facts about an
- * element's style, which innerText's walk asks of every element it passes.
- * getComputedStyle's provider would answer, but writes every property as
- * text; this one writes four numbers. NULL removes it, and innerText then
- * answers textContent, as a browser without CSS does. Install outside
- * callbacks. */
+/* INNERTEXT'S FACTS (HTML § 3.2.7; dom/text_style.h): a few facts about an
+ * element's style, which innerText's walk asks of every element it passes
+ * and checkVisibility of the element and, for opacity, its flat-tree
+ * ancestors. getComputedStyle's provider would answer, but writes every
+ * property as text; this one writes a few numbers. NULL removes it:
+ * innerText then answers textContent, as a browser without CSS does, and
+ * checkVisibility false. Install outside callbacks. */
 void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t provider, void *opaque);
+
+/* The generation of the style those facts come from (dom/text_style.h),
+ * which keys the focus step: with one, a step finding neither the
+ * document nor the style moved asks the host nothing; with none, a step
+ * judges the focused element every time it runs. NULL removes it. Install
+ * outside callbacks. */
+void os64_dom_set_style_generation(os64_dom_t *dom, os64_dom_style_generation_t generation, void *opaque);
 
 /* HISTORY (HTML § The History interface; MODERN_WEB.md § Slice 1b): the
  * session's entries are the host's, and a script reaches them through
@@ -1195,6 +1384,86 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
  * script ran): `from` replaces `into` when `into` is OK, or when `from` is
  * sticky and `into` is not; an OK or MORE_JOBS `from` changes nothing. */
 void os64_dom_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
+/* THE FOCUS (docs/design/pending/FOCUS.md): the element focused in the
+ * binding's window document, or NULL for none (borrowed; NULL for a NULL
+ * or closed binding too). A script's focus() and blur() move it in the
+ * call; the host follows it after the task (the FOCUS and BLUR asks). */
+const os64_html_node_t *os64_dom_focused(os64_dom_t *dom);
+/* How a person moved the focus (os64_dom_focus_at). KEY: to `node` itself,
+ * as Tab or a widget taking the focus does (a focusable element of the
+ * window's document, or the element a shadow root that delegates focus
+ * gives it to). LET_GO: away from `node`, if it is the one focused, as the
+ * window's view taking the focus from a widget does. POINTER: a primary
+ * press nobody cancelled at `node`, which focuses its nearest focusable
+ * inclusive ancestor in the flat tree, or, with none, lets the focused
+ * element go; `node` may be NULL, a press on no element. The host names
+ * an element it shows (its hit, or a shown widget's element), so `node`
+ * is not asked whether it is rendered and visible; an ancestor the press
+ * climbs to and a shadow root's delegate are asked. */
+typedef enum {
+    OS64_DOM_FOCUS_KEY,
+    OS64_DOM_FOCUS_LET_GO,
+    OS64_DOM_FOCUS_POINTER
+} os64_dom_focus_how_t;
+/* A person's move of the focus, `how` at `node`, as one task of the
+ * page's. The steps are HTML's, with `change`, `blur`, `focusout`, `focus`
+ * and `focusin` in Chrome's order. A move that changes nothing runs no
+ * task. `*ran` says whether one ran, which is when `outcome` is the
+ * task's. */
+os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                                   bool *ran, os64_js_outcome_t *outcome);
+/* The window's focus already stands at `node` (an element of the binding's
+ * window document a person could focus): the binding takes it as its
+ * focused element with no events, no task and no ask, so a binding made
+ * after the person focused a field answers activeElement with it. It asks
+ * no `commit`: the value a field's `change` is judged against is the one
+ * the host kept when its focus reached the field. True when it took it;
+ * false leaves the binding's focus as it was. A binding's first word on
+ * the focus clears the bits os64_dom_focus_bare wrote, whatever it
+ * answers. */
+bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
+/* A key the window took for the page (a keydown, a modifier alone, typing
+ * into a widget; not one typed into the window's own controls): the
+ * binding's document's last focus is no longer a press's, so its focused
+ * element shows its ring from this key and a script's focus() there shows
+ * one (`:focus-visible`, FOCUS.md § 6). Each document keeps its own. */
+void os64_dom_key_seen(os64_dom_t *dom);
+/* The window's word on whether the binding's document has the system's
+ * focus (the window holds it and the keyboard is in this document), true
+ * until the host says otherwise; a host tells a binding born without it
+ * before anything is focused there, which runs no task. Without it the
+ * focused element keeps `:focus-within` and loses `:focus` and
+ * `:focus-visible`, and the focus events wait: a change sends the focused
+ * element's `focus` and `focusin` (a gain) or `blur` and `focusout` (a
+ * loss) as one task, `*ran` saying whether one ran. hasFocus() does not
+ * read it: it is the host's `focus` answer, which the host keeps to the
+ * same word. */
+os64_js_status_t os64_dom_window_focus(os64_dom_t *dom, bool has, bool *ran, os64_js_outcome_t *outcome);
+/* The window's word as the binding holds it (os64_dom_window_focus's
+ * last, true before any), so a host can tell a word that would change
+ * nothing without beginning a task for it. False for no binding. */
+bool os64_dom_window_has_focus(const os64_dom_t *dom);
+/* A document with no binding, whose focus is the window's alone: its
+ * focus state bits written for `node` (NULL: no element) as a person's
+ * focus of it writes them, `:focus` and `:focus-visible` only while
+ * `window` (the window's word, as os64_dom_window_focus takes it), and
+ * `:focus-visible` when `pointer` is false or the element takes typing.
+ * `pointer` is the host's press flag as a binding keeps its own: true when
+ * the last focus was made by a press that focused an element and no key
+ * the page has came since, so a key lights the ring on a pressed button.
+ * Every other focus bit in the document's tree is cleared; one that stands
+ * already is not written again. A binding
+ * made for the document later starts from none of them
+ * (os64_dom_focus_adopt). */
+void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t *node, bool pointer, bool window);
+/* The focus's part of the rendering update, after the frame callbacks: a
+ * focused element that is no longer focusable (made disabled, hidden or
+ * inert) is let go with its `blur` and `focusout`, and a removal no
+ * script's verb answered is answered, as one task (`*ran`); one that stays
+ * has :focus-within recorded again along the flat tree as it stands. It
+ * judges again only when the document moved beyond its focus bits or the
+ * style generation moved (os64_dom_set_style_generation). */
+os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that
@@ -1240,19 +1509,22 @@ void os64_dom_set_current_script(os64_dom_t *dom, const os64_html_node_t *script
 /* Whether anything on the page could hear `type`: a listener, a handler
  * property, or an on<type> content attribute in the document. O(1) unless the
  * tree moved since the last answer, when the attributes are counted again.
- * The types counted are the ones the host dispatches; the error,
- * unhandledrejection and rejectionhandled the binding fires at window;
- * readystatechange, which the binding fires at the document; and online,
- * offline, languagechange, visibilitychange and prerenderingchange, which
- * window or the document has handlers for and nothing fires. Any other type
- * is not counted and answers true. */
+ * The types counted are the binding's event kinds (libdom's internal.h
+ * names them and who fires each); any other type is not counted and
+ * answers true. animationstart, animationend, animationiteration and
+ * transitionend answer for their legacy webkit twins too
+ * (webkitAnimationStart and the rest): a trusted event of one is heard by
+ * its twin's name where nothing hears it by its own, so the twin's
+ * listener makes it worth making. */
 bool os64_dom_listens(os64_dom_t *dom, const char *type);
 /* A set of the event types os64_dom_listens counts, a bit each: GCC's
  * 128-bit integer, so `&` and `|` and a test against 0 work on it as on
  * any integer. */
 __extension__ typedef unsigned __int128 os64_dom_handler_mask_t;
-/* Which event types the document's on<type> content attributes name, as a
- * mask os64_dom_handler_bit reads: the walk os64_dom_listens counts with.
+/* Which event types the document's on<type> content attributes name, each
+ * counted where it is a handler (a window-only one, popstate's say, on a
+ * body alone), as a mask os64_dom_handler_bit reads: the walk
+ * os64_dom_listens counts with.
  * It needs no runtime, so a host can ask before making one. It knows no
  * binding, so it names the Modern Web arc's types whatever the switch
  * says; os64_dom_listens counts them only with the switch on. */
@@ -1317,6 +1589,13 @@ bool os64_dom_reactions_run(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * that name has no definition or its constructor has not failed. For the
  * host's census of FAILED elements. */
 bool os64_dom_custom_failure(const os64_dom_t *dom, const char *name, char *out, size_t cap);
+/* Whether the custom element definition `host`'s name has in `dom`'s
+ * registry disables shadow roots (its disabledFeatures lists "shadow"),
+ * as attachShadow refuses: what a document parse's declarative policy
+ * asks (os64_html_declarative_t), the template on such a host then an
+ * ordinary one. False for a NULL `dom`, for a host outside `dom`'s
+ * document, and for a host no definition names. */
+bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host);
 
 /* A constructed sheet a tree has adopted (SHADOW_DOM.md § 12, D4b), or a
  * sheet whose rules a script changed: its key, the same for the sheet's
@@ -1475,6 +1754,39 @@ typedef struct {
     double duration_ms, delay_ms, iterations;
     int32_t direction, fill;
 } os64_dom_css_animation_t;
+/* A CSS transition as its events see it (TRANSITIONS.md §§ 7, 8): an id,
+ * the same while it lives, never 0, and above every id the host listed
+ * before it was made for the same document (the first step that hears a
+ * listener tells the records a step listed from those made since by it);
+ * its element; its longhand's name (good until the next count); its state
+ * as recorded, so a running one past its end still says RUNNING and its
+ * clock tells; whether the host has settled it (a frame's time passed its
+ * end or its cancel and the frame's step listed it so, or no step was owed
+ * that frame, as none is while nobody listens; a listener that comes after
+ * hears nothing of it), after which it goes at the host's next layout;
+ * when the style change event that made it was; whether that
+ * event made it finished (the host's animations off: it ran at once);
+ * whether it has a start (none while pending, nor for one cancelled then)
+ * and its clock as an animation's is given, which its CSSTransition may
+ * have driven (local time = (now - start_ms) * rate, or hold_ms while
+ * `paused`); its delay, its active duration, its timing function as the
+ * computed style writes it (`easing` has room for the longest, a
+ * `cubic-bezier()` whose y controls the parser held to GARB_EASING_Y_MAX,
+ * each number written to six significant digits and twenty decimals at
+ * most (garb_css_number); `linear()` is not read), and when it was
+ * cancelled. Every time is on now_ms's clock. */
+enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
+       OS64_DOM_TRANSITION_CANCELLED };
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *element;
+    const char *property;
+    size_t property_len;
+    int32_t state;
+    bool settled, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    char easing[160];
+} os64_dom_css_transition_t;
 typedef struct {
     /* How many there are, in composite order, the style made current first
      * when `current` (a script asked: getAnimations); else as the page
@@ -1484,7 +1796,10 @@ typedef struct {
     bool (*at)(void *opaque, int32_t i, os64_dom_css_animation_t *out);
     /* A script drives `id` from now on: its clock is the one given (as
      * `at` reads it), shown at once, and animation-play-state no longer
-     * moves it — the binding answers that property's changes itself. False
+     * moves it — the binding answers that property's changes itself. A
+     * transition's id is driven by its CSSTransition, and its cancel
+     * gives, in start_ms and hold_ms, when it was made and the local time
+     * reached then (TRANSITIONS.md § 7, A script's CSSTransition). False
      * when no animation has that id. */
     bool (*drive)(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms, double hold_ms,
                   double rate);
@@ -1492,6 +1807,14 @@ typedef struct {
      * changed other than by drive (a layout the page shows). */
     uint64_t (*version)(void *opaque);
     void *opaque;
+    /* The CSS transitions as the page shows them, for their events
+     * (TRANSITIONS.md § 8), in composite order (the element's tree order,
+     * then the style change event that made each, then the longhand's
+     * name); NULL for none. version moves with them as with the
+     * animations, but for a pending one's start, which the frame gives in
+     * place: the binding looks again at the next step while one is pending. */
+    int32_t (*transitions)(void *opaque);
+    bool (*transition_at)(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 } os64_dom_css_animations_t;
 /* Copied; NULL removes it, after which active getAnimations queries answer
  * script animations alone and no CSS animation event fires. A CSS snapshot
@@ -1502,6 +1825,12 @@ typedef struct {
  * timeline-scheduling methods refuse with InvalidStateError; exported object
  * identity and pure retained effect/time data remain available. */
 void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_t *css);
+/* A tripwire: how many CSS transitions went from the host's list while
+ * the step that last listed them saw them before or in their active
+ * interval. The host keeps a record until a step has listed it
+ * finished or cancelled (TRANSITIONS.md § 8), so the expected number is 0;
+ * each one counted was sent its cancel at the step that found it gone. */
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom);
 
 /* INTERSECTION OBSERVATIONS (Intersection Observer § 3.2.8, run from HTML's
  * "update the rendering"; INTERSECTION_OBSERVER.md). The binding keeps the
@@ -1728,11 +2057,14 @@ bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_
  * classic script resolves against it (HTML's referencing script's base
  * URL). */
 const char *os64_dom_script_address(const os64_dom_t *dom, const char *name);
-/* The first frame of an engine stack text (an Error's `stack`, an
- * outcome's stack_trace) that names a place in a script, as the engine
- * writes a frame a line, ending it with a newline: "    at f
+/* The first frame of an engine stack text (an outcome's stack_trace, the
+ * frames os64_js_error_stack writes) that names a place in a script, as
+ * the engine writes a frame a line, ending it with a newline: "    at f
  * (file:line:col)", or "    at file:line:col" for a script that did not
- * compile. A native frame names no place, nor does the second form in a
+ * compile. The place is read from the line's end, and the writer never
+ * ends a line with a function's name or lets one break a line
+ * (os64_js_error_stack's form), so a name the page gave a function cannot
+ * move it. A native frame names no place, nor does the second form in a
  * file the engine or the binding names in angle brackets (JSON text, or
  * eval'd source, that did not parse), and a last line with no newline was
  * cut short: each is passed over. `file` and
@@ -1823,8 +2155,9 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
 /* BLOB URLS (BLOB_URLS.md): a page's store of the Blobs it named with
  * URL.createObjectURL, from which the host's doors answer a request for a
  * `blob:` address. The host makes one store per page and hands it to the
- * binding in its options; the binding names and revokes entries in it,
- * and the host takes them. An ENTRY is the Blob's bytes and type, copied
+ * page's binding in its options and to each of the page's workers'
+ * (WORKERS.md); each binding names and revokes entries in it from its own
+ * thread, under the store's lock, and the host takes them. An ENTRY is the Blob's bytes and type, copied
  * out of the engine when it was named and never changed after, so any
  * thread may read them in place while it holds a reference. References
  * are counted with atomics: a take (owner thread, under the store's lock)
@@ -1834,7 +2167,11 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
  *
  * os64_dom_blob_store_new: `max` is the bytes the store may hold named at
  * once, each entry counted whole (its URL and type beside the Blob's
- * bytes), 0 for OS64_DOM_BLOB_STORE_MAX; NULL without memory.
+ * bytes), 0 for OS64_DOM_BLOB_STORE_MAX; NULL without memory. The maker
+ * holds it; os64_dom_blob_store_hold adds a holder (the host's, for each
+ * worker given the store, which may outlive the page), and
+ * os64_dom_blob_store_free lets one go: the last frees the store, so
+ * whichever of the page and its workers ends second frees it.
  * os64_dom_blob_url_take: the entry `url` names in this store (its
  * fragment ignored), a reference taken; NULL when it names none (never
  * made, revoked, another page's, not a blob: address). The standard takes
@@ -1849,6 +2186,7 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
 typedef struct os64_dom_blob_store os64_dom_blob_store_t;
 typedef struct os64_dom_blob os64_dom_blob_t;
 os64_dom_blob_store_t *os64_dom_blob_store_new(size_t max);
+os64_dom_blob_store_t *os64_dom_blob_store_hold(os64_dom_blob_store_t *store);
 void os64_dom_blob_store_free(os64_dom_blob_store_t *store);
 os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char *url);
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob);

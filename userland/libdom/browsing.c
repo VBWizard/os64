@@ -193,12 +193,27 @@ static const char *page_address(const os64_dom_t *dom)
  * standard leaves opaque, and so not at all; Chrome and Firefox both count
  * a file page secure, and a page yonder opens from /tests/pages is one, so
  * this does too. Only the secure context changes: libway's trustworthiness,
- * which the mixed-content rules ask, is untouched. */
+ * which the mixed-content rules ask, is untouched.
+ * A document that INHERITS its origin (an about: address, about:blank or
+ * about:srcdoc, bound with a tuple origin: its creator's) is judged by that
+ * origin (way_origin_trustworthy), as Secure Contexts judges an
+ * environment's origin, and not by its address, which libway counts
+ * trustworthy whoever made it: a frame's about:blank under an http page is
+ * not secure, and under an https page it is. That is also what keeps the
+ * answer the same when a kept window's first document arrives: the window
+ * is kept only for a document of the same origin, and the members installed
+ * once at install (crypto.subtle, the Chrome agent's secure members) were
+ * installed by this answer. An about: document bound with no origin or an
+ * opaque one inherits from nobody and keeps the address's answer. Whether
+ * the ancestors are secure too is not asked (DEBTS.md). */
 bool d_secure_context(const os64_dom_t *context)
 {
     const char *url = page_address(context);
     char scheme[OS64_URL_SCHEME_MAX];
-    if (os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file")) return true;
+    bool known = os64_url_scheme_of(url, scheme, sizeof(scheme));
+    if (known && os64_streq(scheme, "file")) return true;
+    if (known && os64_streq(scheme, "about") && context->binding_origin && !context->binding_origin->opaque)
+        return way_origin_trustworthy(context->binding_origin);
     return way_url_trustworthy(url);
 }
 
@@ -366,6 +381,10 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSAtom atom = JS_NewAtom(ctx, "top");
     if (atom == JS_ATOM_NULL) return -1;
     JSValue get = JS_NewCFunctionDataOwnRealm(ctx, browsing_member, 0, d_window_member_magic(dom, ctx, global, "top", B_CONTEXT + C_TOP, 1), 1, &dom->anchor->value);
+    if (!JS_IsException(get) && d_function_name(ctx, get, "get ", "top") < 0) {
+        JS_FreeValue(ctx, get);
+        get = JS_EXCEPTION;
+    }
     int result = JS_IsException(get) ? -1 : JS_DefinePropertyGetSet(ctx, global, atom, get, JS_UNDEFINED,
                                                                      JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
@@ -374,29 +393,38 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    static const struct { const char *name; int magic; bool writable; } kAttributes[] = {
-        {"opener", B_OPENER, true}, {"closed", B_CLOSED, false},
-        {"clientInformation", B_CLIENT_INFORMATION, true}, {"isSecureContext", B_CONTEXT + C_SECURE, false},
-        {"frameElement", B_CONTEXT + C_FRAME_ELEMENT, false}, {"origin", B_CONTEXT + C_ORIGIN, true},
-        {"crossOriginIsolated", B_ISOLATED, false}, {"originAgentCluster", B_CONTEXT + C_AGENT_CLUSTER, false},
+    /* `worker`: a dedicated worker's global has it too (WebIDL's
+     * [Exposed]; WindowOrWorkerGlobalScope's and WorkerGlobalScope's). */
+    static const struct { const char *name; int magic; bool writable, worker; } kAttributes[] = {
+        {"opener", B_OPENER, true, false}, {"closed", B_CLOSED, false, false},
+        {"clientInformation", B_CLIENT_INFORMATION, true, false},
+        {"isSecureContext", B_CONTEXT + C_SECURE, false, true},
+        {"frameElement", B_CONTEXT + C_FRAME_ELEMENT, false, false}, {"origin", B_CONTEXT + C_ORIGIN, true, true},
+        {"crossOriginIsolated", B_ISOLATED, false, true},
+        {"originAgentCluster", B_CONTEXT + C_AGENT_CLUSTER, false, false},
     };
-    static const struct { const char *name; int magic, length; } kMethods[] = {
-        {"close", B_CLOSE, 0}, {"moveTo", B_MOVE_TO, 2}, {"moveBy", B_MOVE_BY, 2},
-        {"resizeTo", B_RESIZE_TO, 2}, {"resizeBy", B_RESIZE_BY, 2}, {"captureEvents", B_CAPTURE_EVENTS, 0},
-        {"releaseEvents", B_RELEASE_EVENTS, 0}, {"queueMicrotask", B_QUEUE_MICROTASK, 1},
-        {"open", B_OPEN, 0},
+    static const struct { const char *name; int magic, length; bool worker; } kMethods[] = {
+        {"close", B_CLOSE, 0, false}, {"moveTo", B_MOVE_TO, 2, false}, {"moveBy", B_MOVE_BY, 2, false},
+        {"resizeTo", B_RESIZE_TO, 2, false}, {"resizeBy", B_RESIZE_BY, 2, false},
+        {"captureEvents", B_CAPTURE_EVENTS, 0, false}, {"releaseEvents", B_RELEASE_EVENTS, 0, false},
+        {"queueMicrotask", B_QUEUE_MICROTASK, 1, true}, {"open", B_OPEN, 0, false},
     };
+    bool worker = d_is_worker(dom);
     for (size_t i = 0; i < sizeof(kAttributes) / sizeof(kAttributes[0]); i++)
-        if (d_accessor(dom, ctx, global, kAttributes[i].name, browsing_member, kAttributes[i].magic,
+        if ((!worker || kAttributes[i].worker) &&
+            d_accessor(dom, ctx, global, kAttributes[i].name, browsing_member, kAttributes[i].magic,
                        kAttributes[i].writable) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
-                           kMethods[i].magic) < 0)
+        if ((!worker || kMethods[i].worker) &&
+            d_method(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
+                     kMethods[i].magic) < 0)
             return -1;
-    return d_event_handler(dom, ctx, global, D_EVENT_ONLINE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_OFFLINE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_LANGUAGECHANGE) < 0 ? -1 : 0;
+    /* A window's ononline, onoffline and onlanguagechange are
+     * WindowEventHandlers', which event.c installs. A worker's
+     * onlanguagechange is WorkerGlobalScope's, installed here; Chrome's
+     * worker has no ononline or onoffline, the standard's though they are. */
+    return worker && d_event_handler(dom, ctx, global, D_EVENT_LANGUAGECHANGE) < 0 ? -1 : 0;
 }
 
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
@@ -423,8 +451,8 @@ int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSClassID id = os64_js_class_id(&external_slot);
     JSValue prototype;
     if (d_interface_class(dom, ctx, global, id, &external_class, &prototype) < 0 ||
-        d_method_named(dom, ctx, prototype, "AddSearchProvider", browsing_member, 0, B_SEARCH_PROVIDER) < 0 ||
-        d_method_named(dom, ctx, prototype, "IsSearchProviderInstalled", browsing_member, 0, B_SEARCH_PROVIDER) < 0)
+        d_method(dom, ctx, prototype, "AddSearchProvider", browsing_member, 0, B_SEARCH_PROVIDER) < 0 ||
+        d_method(dom, ctx, prototype, "IsSearchProviderInstalled", browsing_member, 0, B_SEARCH_PROVIDER) < 0)
         return -1;
     JSValue external = JS_NewObjectClass(ctx, (int)id);
     dom->external = d_retain(dom, ctx, external);

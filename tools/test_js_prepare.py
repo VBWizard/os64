@@ -40,14 +40,232 @@ class PrepareTests(unittest.TestCase):
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         source = (self.root / 'prepared/quickjs.c').read_text()
-        self.assertIn('return JS_EXCEPTION;\n}\n\n/* Browser compatibility:', source)
+        # 0007's arguments helper follows 0057's caller helper, which
+        # follows the function 0007 was placed after.
+        self.assertIn('return JS_EXCEPTION;\n}\n\n/* os64: the refusal of a function\'s legacy', source)
+        self.assertIn('return JS_DupValue(ctx, frame->cur_func);\n}\n\n/* Browser compatibility:', source)
         self.assertIn('return JS_NULL;\n}\n\n#define GLOBAL_VAR_OFFSET', source)
         # 0008 hears a global miss at both ends of a lookup; 0029 tracks
         # the native hook without changing its placement.
-        self.assertIn('JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n}\n\n'
+        self.assertIn('        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, '
+                      'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n        return;\n    }\n', source)
+        self.assertIn('                                                        JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n}\n\n'
                       'JSValue JS_GetPropertyInternal(', source)
-        self.assertIn('js_hear_global_miss(ctx, obj, atom);    \\\n                            val = JS_UNDEFINED;',
+        self.assertIn('js_hear_global_miss(ctx, obj, obj, atom); \\\n                            val = JS_UNDEFINED;',
                       source)
+        # 0052 hears a marked object's miss inside 0008's hearing, behind
+        # 0008's one test, and an object is made unmarked; 0064 hears it for
+        # the receiver alone, or the receiver's walk resumed, by the handler
+        # of the context that made the object named, and clears the
+        # instance mark beside the other.
+        miss = source[source.index('static void js_hear_global_miss('):]
+        miss = miss[:miss.index('\n}\n')]
+        self.assertLess(miss.index('js_census_named(missed, TRUE)'), miss.index('js_census_resumed(p, missed, prop)'))
+        self.assertLess(miss.index('js_census_resumed(p, missed, prop)'), miss.index('js_census_realm(ctx, named)'))
+        self.assertIn('    if (owner == NULL || owner->global_miss == NULL || owner->member_miss == NULL)\n'
+                      '        return;\n', miss)
+        self.assertNotIn('ctx->member_miss', miss)
+        # A miss takes no fallback to the asking script's handlers: a
+        # window's proxy answers a read through its own hook.
+        self.assertNotIn('js_census_hearer', miss)
+        self.assertIn('        js_hear_global_miss(ctx, obj, this_obj, prop);\n', source)
+        self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n'
+                      '    p->member_instances_heard = 0;\n', source)
+        # 0064's instance test is the mark, then the shape's prototype and
+        # its flags, before any walk, and a Proxy's prototype is never read;
+        # the flags keep their word and JSObject its size.
+        self.assertIn('    if (p->member_miss_heard)\n'
+                      '        return p;\n'
+                      '    if (!instances || p->class_id == JS_CLASS_PROXY)\n'
+                      '        return NULL;\n'
+                      '    proto = p->shape->proto;\n', source)
+        self.assertIn('_Static_assert(sizeof(JSObject) == 72, "JSObject grew");\n', source)
+        # The asking script is the nearest script on the stack, and its
+        # context is what the census asks: a question and a listing need
+        # one with a global-miss handler; a miss needs that only when a
+        # script is on the stack, asked once the object is named and its
+        # owner found.
+        script = source[source.index('static JSContext *js_census_script_realm('):]
+        script = script[:script.index('\n}\n')]
+        self.assertIn('            return f->u.func.function_bytecode->realm;\n', script)
+        self.assertNotIn('js_census_script_on_stack', source)
+        self.assertLess(miss.index('js_census_realm(ctx, named)'), miss.rindex('js_census_script_realm(ctx)'))
+        self.assertIn('        script = js_census_script_realm(ctx);\n'
+                      '        if (script != NULL && script->global_miss == NULL)\n'
+                      '            return;\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(', miss)
+        self.assertIn('JSContext *JS_GetNearestScriptContext(JSContext *ctx)\n{\n'
+                      '    return js_census_script_realm(ctx);\n}\n', source)
+        self.assertIn('    script = js_census_script_realm(ctx);\n'
+                      '    if (script != NULL && script->global_miss == NULL)\n'
+                      '        return;\n', miss)
+        # A host's forward asks the whole chain, the object included.
+        self.assertIn('    return js_census_chain_lacks(ctx, JS_VALUE_GET_OBJ(obj), prop, JS_CENSUS_WHOLE);\n', source)
+        # 0053 keeps the frames on an Error, freed by the class's finalizer
+        # (0054: only once its `stack` is in place), asks the frame's own
+        # realm for a script's address, and lays out a host's own
+        # implementation as native.
+        self.assertIn('    { JS_ATOM_Error, js_error_finalizer, NULL }, /* JS_CLASS_ERROR */', source)
+        self.assertIn('    if (p->class_id == JS_CLASS_ERROR && ret == 0) {\n'
+                      '        js_error_capture_free(ctx->rt, p->u.opaque);\n'
+                      '        p->u.opaque = capture;\n', source)
+        self.assertIn('            if (b->is_host_implementation) {\n'
+                      '                dbuf_printf(&dbuf, " (native)");\n', source)
+        self.assertIn('                js_backtrace_put_file(b->realm, &dbuf, b->debug.filename, JS_TEXT_CSTRING);\n',
+                      source)
+        # 0054 lays out a v8 stack's frames when they are taken and its
+        # first line at the first read, frees the frames' text with the lazy
+        # property, and never lays an error out again where it is thrown.
+        # The text that waits is escaped, the host's address too, and read
+        # back whole.
+        self.assertIn('            js_backtrace_put_file(b->realm, dbuf, b->debug.filename, JS_TEXT_ESCAPED);\n',
+                      source)
+        self.assertIn('    js_error_stack_autoinit, /* JS_AUTOINIT_ID_ERROR_STACK */\n', source)
+        self.assertIn('    if (js_autoinit_get_id(pr) == JS_AUTOINIT_ID_ERROR_STACK)\n'
+                      '        js_free_rt(rt, pr->u.init.opaque);\n', source)
+        self.assertIn('                js_backtrace_put_v8(ctx, &dbuf, name, p, b, line_num1, col_num1);\n', source)
+        self.assertIn('    if (ctx->error_dialect == JS_ERROR_DIALECT_V8 && p->u.opaque)\n'
+                      '        return FALSE;\n', source)
+        self.assertIn('    ctx->error_ctor = obj;\n', source)
+        # 0055 words errors in V8's words under the v8 dialect, a stack
+        # that ran out included, and takes the global InternalError away.
+        self.assertIn('    if (js_v8(ctx))\n'
+                      '        return JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);\n'
+                      '    return JS_ThrowInternalError(ctx, "stack overflow");\n', source)
+        self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
+                      source)
+        self.assertIn('    js_internal_error_global(ctx, FALSE);\n', source)
+        # 0056 defines Symbol.dispose and Symbol.asyncDispose beside the
+        # other well-known symbols.
+        self.assertIn('    JS_PROP_ATOM_DEF("dispose", JS_ATOM_Symbol_dispose, 0),\n'
+                      '    JS_PROP_ATOM_DEF("asyncDispose", JS_ATOM_Symbol_asyncDispose, 0),\n', source)
+        # 0057 finds a sloppy function's caller past an eval's and a
+        # script's top level, a host or native frame ending the search.
+        self.assertIn('        if (!js_class_has_bytecode(caller->class_id))\n'
+                      '            return JS_NULL;\n'
+                      '        bytecode = caller->u.func.function_bytecode;\n'
+                      '        if (bytecode->func_name != JS_ATOM__eval_)\n'
+                      '            break;\n', source)
+        # 0058 records a realm's last match where a match is found, and
+        # nothing until the realm installs the legacy statics, nor while
+        # the host holds them for a match of its own.
+        self.assertIn('        js_regexp_legacy_record(ctx, str, capture, capture_count, str_buf, shift);\n', source)
+        self.assertIn('    if (!l->enabled || l->held)\n        return;\n', source)
+        # 0059 asks the realm's zone namer for Date's local text, into the
+        # text's own buffer.
+        self.assertIn('                named = ctx->date_zone_namer(time, (int)fields[8], buf + pos + 2,\n'
+                      '                                             sizeof(buf) - pos - 3);\n', source)
+        # 0060 is V8's MathHypot: three arguments with one compensation.
+        self.assertIn('        double error = (a + b) - a - b;\n'
+                      '        double c = (v[2] / max) * (v[2] / max) - error;\n', source)
+        # 0061 gives an Error that holds no frames its first throw's.
+        self.assertIn('    } else if (is_capture_needed(rt->current_exception)) {\n'
+                      '        sf->cur_pc = pc;\n'
+                      '        build_backtrace(ctx, rt->current_exception, NULL, 0, 0,\n'
+                      '                        JS_BACKTRACE_FLAG_FRAMES_ONLY);\n', source)
+        # 0062 gives a host implementation's frame a kind of its own, and
+        # the frames taken past v8's limit no place in one.
+        self.assertIn('            capture->frames[n].kind = b->is_host_implementation ?\n'
+                      '                JS_ERROR_FRAME_HOST : JS_ERROR_FRAME_SCRIPT;\n', source)
+        self.assertIn('        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug &&\n'
+                      '            !f->u.func.function_bytecode->is_host_implementation)\n'
+                      '            placed = TRUE;\n', source)
+        # 0063 hears a question once it has its answer, behind 0008's one
+        # test, at the operator and the builtins and never inside
+        # JS_HasProperty, which also resolves a page's own globals; and a
+        # listing of names, after they are in hand, never for symbols alone.
+        self.assertIn('    ret = JS_HasProperty(ctx, op2, atom);\n'
+                      '    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                      '        js_hear_question(ctx, op2, atom, FALSE);\n', source)
+        self.assertIn('    ret = JS_HasProperty(ctx, obj, atom);\n'
+                      '    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                      '        js_hear_question(ctx, obj, atom, FALSE);\n', source)
+        self.assertEqual(source.count('    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                                      '        js_hear_question(ctx, obj, atom, TRUE);\n'), 2)
+        self.assertIn('            goto exception;\n'
+                      '        if (unlikely(ctx->global_miss != NULL) && res == 0)\n'
+                      '            js_hear_question(ctx, obj, atom, TRUE);\n', source)
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && has_prop == 0)\n'
+                      '        js_hear_question(ctx, obj, prop, TRUE);\n', source)
+        has_property = source[source.index('int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)'):]
+        self.assertNotIn('js_hear_question', has_property[:has_property.index('\n}\n')])
+        # A question is told to the ask handlers of its own, and never to
+        # the miss handlers: 0052's hearing of a lookup and its comment are
+        # 0052's own, and a lookup is all that reaches them.
+        self.assertIn('    ctx->global_ask = handler;\n    ctx->global_ask_opaque = opaque;\n', source)
+        self.assertIn('    ctx->member_ask = handler;\n    ctx->member_ask_opaque = opaque;\n', source)
+        question = source[source.index('static void js_hear_question('):]
+        question = question[:question.index('\n}\n')]
+        self.assertNotIn('js_hear_global_miss', question)
+        self.assertNotIn('global_miss(', question)
+        self.assertNotIn('member_miss', question)
+        # 0064 tells it to the context that made the object asked, which
+        # for the global object is the context the act runs in, and for a
+        # marked object whose maker cannot hear it, the asking script's
+        # (js_census_hearer); a script must be asking, its census on.
+        self.assertIn('    script = js_census_script_realm(ctx);\n'
+                      '    if (script == NULL || script->global_miss == NULL)\n'
+                      '        return;\n', question)
+        self.assertIn('    if (global) {\n'
+                      '        owner = ctx;\n'
+                      '        if (owner->global_miss == NULL || owner->global_ask == NULL)\n'
+                      '            return;\n'
+                      '    } else {\n'
+                      '        owner = js_census_hearer(ctx, p, script, JS_CENSUS_HEAR_ASK);\n', question)
+        self.assertIn('    if (global)\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, owner->global_ask(owner->global_ask_opaque, '
+                      'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n'
+                      '    else\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, owner->member_ask(owner->member_ask_opaque, '
+                      'JS_MKPTR(JS_TAG_OBJECT, p), JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));', question)
+        # A listing names no instance.
+        listing = source[source.index('static void js_hear_listing('):]
+        listing = listing[:listing.index('\n}\n')]
+        self.assertIn('js_census_object(ctx, obj, FALSE, &walk)', listing)
+        self.assertIn('owner->member_listed(owner->member_listed_opaque', listing)
+        self.assertIn('    script = js_census_script_realm(ctx);\n'
+                      '    if (script == NULL || script->global_miss == NULL)\n'
+                      '        return;\n', listing)
+        self.assertIn('        owner = js_census_hearer(ctx, p, script, JS_CENSUS_HEAR_LIST);\n', listing)
+        # The hearer: the maker while it has its global-miss handler and the
+        # one for the hearing, else the asking script's with that handler.
+        hearer = source[source.index('static JSContext *js_census_hearer('):]
+        hearer = hearer[:hearer.index('\n}\n')]
+        self.assertIn('    JSContext *owner = js_census_realm(ctx, p);\n', hearer)
+        self.assertIn('    if (owner != NULL && owner->global_miss != NULL &&\n'
+                      '        (ask ? owner->member_ask != NULL : owner->member_listed != NULL))\n'
+                      '        return owner;\n'
+                      '    if (ask ? script->member_ask != NULL : script->member_listed != NULL)\n'
+                      '        return script;\n'
+                      '    return NULL;', hearer)
+        self.assertIn('   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both\n'
+                      '   come here. */\n'
+                      'static void js_hear_global_miss(', source)
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && (flags & JS_GPN_STRING_MASK))\n'
+                      '        js_hear_listing(ctx, obj);\n', source)
+        # for-in is heard once, on the path its fast-array branch and its
+        # named branch share, so an array's is a listing too.
+        for_in = source[source.index('static JSValue build_for_in_iterator('):]
+        for_in = for_in[:for_in.index('\n}\n')]
+        self.assertTrue(for_in.endswith('    }\n'
+                                        '    /* os64: the object for-in begins at is the one listed, a fast array\n'
+                                        '       as any other; the prototypes it goes on to are the walk\'s */\n'
+                                        '    if (unlikely(ctx->global_miss != NULL))\n'
+                                        '        js_hear_listing(ctx, obj);\n'
+                                        '    return enum_obj;'))
+        self.assertEqual(for_in.count('js_hear_listing'), 1)
+        self.assertIn('        return -1;\n'
+                      '    if (unlikely(ctx->global_miss != NULL))\n'
+                      '        js_hear_listing(ctx, source);\n', source)
+        self.assertIn('        goto exception;\n'
+                      '    if (unlikely(ctx->global_miss != NULL))\n'
+                      '        js_hear_listing(ctx, obj);\n'
+                      '    r = JS_NewObject(ctx);\n', source)
+        # The chain is walked for a page's Proxy before any object on it is
+        # asked for the name.
+        lacks = source[source.index('static int js_census_chain_lacks('):]
+        lacks = lacks[:lacks.index('\n}\n')]
+        self.assertLess(lacks.index('JS_CLASS_PROXY'), lacks.index('JS_GetOwnPropertyInternal'))
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

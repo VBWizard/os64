@@ -5,6 +5,13 @@
 [required]
 [excluded]
 [passing]
+calculate-depth-for-node.html	"Calculate depth for node" algorithm with Shadow DOM
+change-layout-in-error.html	Changing layout in window error handler should not result in lifecyle loop when resize observer loop limit is reached.
+eventloop.html	ResizeObserver implemented
+eventloop.html	guard
+eventloop.html	test0: multiple notifications inside same event loop
+eventloop.html	test1: depths of shadow roots
+eventloop.html	test2: move target in dom while inside event loop
 fragments.html	Removing 2nd fragment
 fragments.html	Single fragment
 idlharness.window.html	Element includes ChildNode: member names are unique

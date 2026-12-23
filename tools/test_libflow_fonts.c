@@ -12,6 +12,7 @@
 //                                H*3/4 for  m w M W @  (16px: 12)
 //                                H/2 for everything else (16px: 8)
 //   advance, the monospace face: H/2 for every glyph (16px: 8)
+//   average advance H/2; widest extent H*3/4, the monospace face's H/2
 //
 // No kerning, and no ink — every glyph is zero-area — but one: the
 // inverted question mark (U+00BF) inks 8 pixels left of its origin, an
@@ -129,6 +130,8 @@ static os64_font_status_t face_info(os64_font_face_t *f, os64_font_face_info_t *
     out->ascent = h * 3 / 4;
     out->descent = h / 4;
     out->line_height = h * 5 / 4;
+    out->avg_advance = h / 2;
+    out->max_extent = f->kind == 'M' ? h / 2 : h * 3 / 4;
     return OS64_FONT_OK;
 }
 

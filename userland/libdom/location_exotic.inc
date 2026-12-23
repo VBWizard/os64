@@ -123,8 +123,28 @@ static JSValue location_get(JSContext *ctx, JSValueConst object, JSAtom key, JSV
     os64_dom_t *source;
     DLocationExotic *e = location_exotic(ctx, object, &source);
     if (!e) return JS_EXCEPTION;
-    if (location_same_origin(e, source))
-        return JS_GetPropertyInternal(ctx, e->backing->value, key, receiver, false);
+    if (location_same_origin(e, source)) {
+        JSValue result = JS_GetPropertyInternal(ctx, e->backing->value, key, receiver, false);
+        /* The engine hears a member's miss on the object a lookup began
+         * at, and this one began at the location and ran out on the object
+         * behind it: a page reading a same-origin window's location, its
+         * own or another's, for a name nothing has is told to that window's
+         * host here, as a window proxy tells a global's (window_proxy_get).
+         * Asked only of an undefined answer, for the location itself and no
+         * object made over it, while the census listens in the location's
+         * window, in the context the read runs in (the current settings,
+         * another window's when its builtin read) and in the window whose
+         * script reads (d_census_script_listens), with the census's own
+         * chain test (no page code runs; a chain with a Proxy on it is not
+         * heard); a name that cannot be copied throws here. */
+        int has = 1;
+        if (JS_IsUndefined(result) && e->dom->member_miss != NULL && e->dom->global_miss != NULL &&
+            source->global_miss != NULL && d_census_script_listens(e->dom, ctx) &&
+            JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object))
+            has = JS_CensusChainLacks(ctx, e->backing->value, key) ? 0 : 1;
+        if (has == 0 && d_member_miss_heard(e->dom, ctx, object, key) < 0) has = -1;
+        return has < 0 ? JS_EXCEPTION : result;
+    }
     JSPropertyDescriptor desc;
     if (location_cross_descriptor(e, ctx, source, &desc, key) < 0) return JS_EXCEPTION;
     if (!(desc.flags & JS_PROP_GETSET)) return desc.value;

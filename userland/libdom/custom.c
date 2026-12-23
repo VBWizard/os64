@@ -211,6 +211,14 @@ bool d_custom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element)
     return d != NULL && d->disable_shadow;
 }
 
+bool d_custom_name_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element)
+{
+    if (dom->custom == NULL || element->kind != OS64_HTML_ELEMENT || element->ns != OS64_HTML_NS_HTML ||
+        element->tag != OS64_HTML_TAG_UNKNOWN) return false;
+    const DDefinition *d = definition_named(dom->custom, element->name);
+    return d != NULL && d->disable_shadow;
+}
+
 static DDefinition *definition_constructed_by(const struct DCustomState *s, JSValueConst constructor)
 {
     for (DDefinition *d = s->definitions; d != NULL; d = d->next)
@@ -792,6 +800,26 @@ static void queue_release(os64_dom_t *dom, DElementQueue *q)
     q->count = 0;
 }
 
+/* The focus fixup the outermost pop owes (FOCUS.md § 5): a removal a
+ * member's consumer noted during the call, in any document of the agent's
+ * cluster, is answered before the call returns. The pop answers it BEFORE
+ * the reactions the call queued as well as after them (Chrome's m13): a
+ * disconnectedCallback hears the removed element already blurred, and a
+ * focus it makes is its own, never taken for the removed one; what the
+ * reactions themselves remove is answered after them. */
+static int focus_fixups(os64_dom_t *dom, JSContext *ctx, int status)
+{
+    if (dom->custom->agent->depth != 0 || status < 0) return status;
+    if (dom->cluster == NULL) {
+        d_focus_fixup(dom, ctx);
+        return status;
+    }
+    for (size_t i = 0; i < dom->cluster->count; i++)
+        if (dom->cluster->members[i]->focus_removed && !dom->cluster->members[i]->closed)
+            d_focus_fixup(dom->cluster->members[i], ctx);
+    return status;
+}
+
 int d_reactions_pop(os64_dom_t *dom, JSContext *ctx)
 {
     struct DCustomState *s = dom->custom;
@@ -803,8 +831,9 @@ int d_reactions_pop(os64_dom_t *dom, JSContext *ctx)
      * to report, has nothing to run and nothing to let go of. */
     if (q.count == 0 && s->agent->lost == 0) {
         d_free(dom, q.items);
-        return 0;
+        return focus_fixups(dom, ctx, 0);
     }
+    (void)focus_fixups(dom, ctx, 0);
     /* A member that threw still runs its reactions, then throws: the
      * exception is set aside meanwhile. One the runtime made uncatchable is
      * never taken, and nothing more runs. */
@@ -820,7 +849,7 @@ int d_reactions_pop(os64_dom_t *dom, JSContext *ctx)
         else JS_FreeValue(ctx, pending);
     }
     d_free(dom, q.items);
-    return status;
+    return focus_fixups(dom, ctx, status);
 }
 
 /* ── The HTMLElement constructor (HTML § 3.2.3) ──────────────────────── */
@@ -832,7 +861,7 @@ JSValue d_html_element_constructor(JSContext *ctx, JSValueConst new_target, int 
     if (dom == NULL) return JS_EXCEPTION;
     struct DCustomState *s = dom->custom;
     DDefinition *d = s != NULL ? definition_constructed_by(s, new_target) : NULL;
-    if (d == NULL) return JS_ThrowTypeError(ctx, "Illegal constructor");
+    if (d == NULL) return d_throw_illegal_constructor(ctx, "HTMLElement");
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
     if (!JS_IsObject(prototype)) {
@@ -1693,8 +1722,8 @@ int d_custom_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"whenDefined", M_WHEN_DEFINED, 1}, {"upgrade", M_UPGRADE, 1},
     };
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++)
-        if (d_method_named(dom, ctx, prototype, kMembers[i].name, registry_member, kMembers[i].argc,
-                           kMembers[i].magic) < 0)
+        if (d_method(dom, ctx, prototype, kMembers[i].name, registry_member, kMembers[i].argc,
+                     kMembers[i].magic) < 0)
             return -1;
     JSValue registry = JS_NewObjectClass(ctx, (int)s->class_id);
     s->registry = d_retain(dom, ctx, registry);
@@ -1754,6 +1783,12 @@ bool os64_dom_custom_failure(const os64_dom_t *dom, const char *name, char *out,
     if (d == NULL || d->failure == NULL || out == NULL || cap == 0) return false;
     os64_strcopy(out, cap, d->failure);
     return true;
+}
+
+bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host)
+{
+    return dom != NULL && host != NULL && os64_html_node_document(host) == dom->document->document &&
+           d_custom_name_disables_shadow(dom, host);
 }
 
 uint64_t os64_dom_custom_visits(const os64_dom_t *dom)

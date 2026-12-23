@@ -268,6 +268,12 @@ static void dom_sheet_rules_writing_cases(DomFixture *f)
         "agree(s,S,'set');"
         "r.style.cssText='margin:0;bogus:1';assert(r.cssText==='a { margin: 0; }',r.cssText);agree(s,S,'cssText');"
         "r.style.removeProperty('margin');assert(r.cssText==='a { }',r.cssText);agree(s,S,'removeProperty');"
+        /* The style split, as an inline style's (test_dom_view.inc). */
+        "r.style.cssText='margin:1px 2px !important;color:red';assert(r.style.marginLeft==='2px','read inside');"
+        "r.style.marginTop='5px';"
+        "assert(r.style.marginRight==='2px'&&r.style.getPropertyPriority('margin-right')==='important'&&r.style.length===5,r.cssText);"
+        "assert(r.style.removeProperty('margin-left')==='2px'&&r.style.length===4,r.cssText);agree(s,S,'split');"
+        "r.style.cssText='';"
         "r.style='color:blue';assert(r.cssText==='a { color: blue; }','style is PutForwards: '+r.cssText);"
         "r.selectorText='b  >  c';assert(r.cssText==='b > c { color: blue; }'&&r.selectorText==='b > c',r.cssText);"
         "agree(s,S,'selectorText');"

@@ -131,6 +131,10 @@ struct yonder_scripts {
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
+    // A person's focus move is making the runtime (focus_move): the move
+    // itself tells the new binding where the focus goes, so ensure_runtime
+    // hands it nothing first.
+    bool focus_moving;
     // A navigation will replace this host's document (yonder_scripts_supersede):
     // it asks for no script more, and a src script it prepares fails as
     // one whose address cannot be fetched (src_fetch).
@@ -292,6 +296,14 @@ struct yonder_scripts {
     // page's (member_new).
     yonder_scripts_t *root;
     struct yonder_frame *frame;
+    // The serial that names this host's WINDOW to what the window owns: a
+    // script's requests, which libdom holds and fails itself when the
+    // window is kept for another document, and the providers installed
+    // with the binding. `options.serial` names its DOCUMENT (a script
+    // item's fetch, a module's): the two are equal until a frame keeps its
+    // window for its next document (yonder_frame_keep), which gives the
+    // member that document's serial and leaves this one.
+    uint64_t window_serial;
     // A member's binding's realm, which its classic scripts run in
     // (run_item), its module tasks open in (run_module) and its module map
     // is the loader of (member_bound); NULL for a root, whose scripts and
@@ -947,6 +959,94 @@ static void global_missed(void *opaque, const char *name)
     yonder_diag_missing(s->options.diag, "global", name, 1);
 }
 
+// A name the page ASKED its window for and was told no ('x' in window,
+// hasOwnProperty, a descriptor query): a line of its own kind,
+// `asked-global`, beside the reads' `global`, so a name read and asked is
+// two lines and a record can tell which names a page only asked about
+// (YONDER_DIAGNOSTICS.md).
+static void global_asked(void *opaque, const char *name)
+{
+    yonder_scripts_t *s = opaque;
+    yonder_diag_missing(s->options.diag, "asked-global", name, 1);
+}
+
+// Whether `name` is one the platform could have: a camelCase name (a
+// member, `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`),
+// of letters and digits, 64 characters at most, well past the platform's
+// longest. What a page makes up for itself is the rest (`_cache`, `$data`,
+// `my_flag`, `__zone_symbol__x`), and the census leaves it out.
+static bool member_named_as_platform(const char *name)
+{
+    bool upper = name[0] >= 'A' && name[0] <= 'Z', lower = name[0] >= 'a' && name[0] <= 'z';
+    if (!upper && !lower)
+        return false;
+    size_t n = 0;
+    bool lower_seen = false;
+    for (; name[n] != '\0'; n++) {
+        char c = name[n];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (c >= 'a' && c <= 'z')
+            lower_seen = true;
+        if (!letter && !(c >= '0' && c <= '9') && !(c == '_' && upper))
+            return false;
+    }
+    return n <= 64 && !(upper && lower_seen && os64_strchr(name, '_') != NULL);
+}
+
+// Whether a member line is left out for `name` whatever its object:
+// `then`, which the language asks of every value a promise is resolved
+// with, so a platform object handed to a promise would make a line no
+// page asked for.
+static bool member_left_out(const char *name)
+{
+    return os64_strcmp(name, "then") == 0;
+}
+
+// A member the platform's own object did not have: `member:` lines of
+// the census, written `Interface.name` for an instance or a prototype and
+// `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md).
+// The name is put together on the stack: a name heard before costs its
+// count and nothing allocated.
+static void member_missed(void *opaque, const char *interface, const char *name, bool statics)
+{
+    yonder_scripts_t *s = opaque;
+    if (!member_named_as_platform(name) || member_left_out(name))
+        return;
+    char line[160];
+    int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
+    if (n > 0 && (size_t)n < sizeof(line))
+        yonder_diag_missing(s->options.diag, "member", line, 1);
+}
+
+// A member the page ASKED a platform object for and was told no: an
+// `asked-member` line, named and filtered as member_missed names and
+// filters a read's, on the stack as its is.
+static void member_asked(void *opaque, const char *interface, const char *name, bool statics)
+{
+    yonder_scripts_t *s = opaque;
+    if (!member_named_as_platform(name) || member_left_out(name))
+        return;
+    char line[160];
+    int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
+    if (n > 0 && (size_t)n < sizeof(line))
+        yonder_diag_missing(s->options.diag, "asked-member", line, 1);
+}
+
+// The page listed the own names of window or of a platform object: the
+// record's `listed:` line, the object named as a member line names it,
+// `Interface::` for the constructor itself (YONDER_DIAGNOSTICS.md). The
+// name is put together on the stack, and the record's tally allocates
+// nothing for an object listed before. A name cut short here is still too
+// long for the record's table, which counts it among its `others`.
+static void member_listed(void *opaque, const char *interface, bool statics)
+{
+    yonder_scripts_t *s = opaque;
+    char object[96];
+    _Static_assert(sizeof(object) > YONDER_DIAG_LISTED_NAME, "a name cut short must still be one the record cannot hold");
+    if (os64_snprintf(object, sizeof(object), "%s%s", interface, statics ? "::" : "") > 0)
+        yonder_diag_listed(s->options.diag, object);
+}
+
 // A rule found broken, the binding's (libdom's options.broken) or the order
 // of the inner runs (script_ran): the page's record says which, as a page
 // failure, since no one script did it.
@@ -1014,6 +1114,14 @@ static bool focus(void *opaque, const os64_html_node_t **focused)
     return s->options.focus(s->options.opaque, focused);
 }
 
+// HTML's `change` owed when the focus leaves a control: the window's word,
+// for this page's document.
+static bool commit(void *opaque, const os64_html_node_t *node, bool leaving)
+{
+    yonder_scripts_t *s = opaque;
+    return s->options.commit(s->options.opaque, node, leaving);
+}
+
 // crypto.getRandomValues' and randomUUID's bytes: the system's entropy, read
 // by the door every TLS handshake draws from (libtls's os64_tls_entropy).
 static bool entropy(void *opaque, uint8_t *out, size_t length)
@@ -1068,12 +1176,14 @@ static os64_dom_storage_status_t session_commit(void *opaque, const char *origin
                                  s->options.diag);
 }
 
-// A script's requests (dom.h § A SCRIPT'S REQUESTS): the window's, for
-// this page by its serial.
+// A script's requests (dom.h § A SCRIPT'S REQUESTS): the window's, by its
+// window serial, so one made by a frame's first document and answered
+// after the window was kept for the next finds the window, whose libdom
+// discards the answer to a request it cut.
 static uint64_t net_start(void *opaque, const os64_dom_request_t *request, uint32_t token)
 {
     yonder_scripts_t *s = opaque;
-    return s->options.request != NULL ? s->options.request(s->options.opaque, s->options.serial, token, request) : 0;
+    return s->options.request != NULL ? s->options.request(s->options.opaque, s->window_serial, token, request) : 0;
 }
 
 static void net_cancel(void *opaque, uint64_t id)
@@ -1088,7 +1198,7 @@ static bool net_run(void *opaque, const os64_dom_request_t *request, bool (*stop
 {
     yonder_scripts_t *s = opaque;
     return s->options.run != NULL &&
-           s->options.run(s->options.opaque, s->options.serial, request, stop, stop_ctx, response);
+           s->options.run(s->options.opaque, s->window_serial, request, stop, stop_ctx, response);
 }
 
 static void net_release(void *opaque, os64_dom_response_t *response)
@@ -1269,6 +1379,11 @@ void yonder_scripts_console(int32_t handle)
     s_console_handle = handle;
 }
 
+int32_t yonder_scripts_console_handle(void)
+{
+    return s_console_handle;
+}
+
 static os64_dom_realm_birth_t realm_birth(const yonder_scripts_t *s)
 {
     return (os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE, s_console_handle,
@@ -1313,6 +1428,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->timing = timing;
     if (s->options.screen.width > 0 && s->options.screen.height > 0)
         options->screen = s->options.screen;
+    options->memory = s->options.memory;
     options->zoom = zoom;
     options->broken = broken;
     options->refused = refused;
@@ -1322,6 +1438,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->referrer = s->referrer;
     options->last_modified = s->options.last_modified != 0 ? s->options.last_modified : OS64_DOM_NO_DATE;
     options->focus = s->options.focus != NULL ? focus : NULL;
+    options->commit = s->options.commit != NULL ? commit : NULL;
     options->host_opaque = s;
     options->blobs = blobs_of(s);
 }
@@ -1352,6 +1469,7 @@ static void binding_presenters(yonder_scripts_t *s)
         os64_dom_set_view(s->dom, &s->options.view);
     os64_dom_set_computed(s->dom, s->options.computed, s->options.opaque);
     os64_dom_set_text_style(s->dom, s->options.text_style, s->options.opaque);
+    os64_dom_set_style_generation(s->dom, s->options.style_generation, s->options.opaque);
     os64_dom_set_images(s->dom,&s->options.images);
     os64_dom_set_draw_image_observer(s->dom,s->options.draw_image_observer,s->options.opaque);
     if (root) {
@@ -1378,11 +1496,13 @@ static void binding_presenters(yonder_scripts_t *s)
 
 // The providers of what the document asks of the network and the store:
 // its user agent, its cookies, its storage, its record's census of missing
-// globals, its requests, and the windows it opens.
+// globals, its requests, the windows it opens and the workers it starts.
 static void binding_services(yonder_scripts_t *s)
 {
     if (s->options.windows.open != NULL)
         os64_dom_set_windows(s->dom, &s->options.windows);
+    if (s->options.workers.start != NULL)
+        os64_dom_set_workers(s->dom, &s->options.workers);
     os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
     os64_dom_set_cookies(s->dom, &s->cookies);
     if (s->options.storage != NULL) {
@@ -1391,8 +1511,13 @@ static void binding_services(yonder_scripts_t *s)
         os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_LOCAL, &local);
         os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_SESSION, &session);
     }
-    if (s->options.diag != NULL)
+    if (s->options.diag != NULL) {
         os64_dom_set_global_miss(s->dom, global_missed, s);
+        os64_dom_set_member_miss(s->dom, member_missed, s);
+        os64_dom_set_member_listed(s->dom, member_listed, s);
+        os64_dom_set_global_asked(s->dom, global_asked, s);
+        os64_dom_set_member_asked(s->dom, member_asked, s);
+    }
     if (s->options.request != NULL) {
         const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};
         os64_dom_set_network(s->dom, &network);
@@ -1424,6 +1549,7 @@ static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r
 // document in the root's runtime, so it answers whether that binding still
 // serves; one that does not is ended by its caller's retire, which for a
 // member touches nothing of the root's.
+static void focus_born(yonder_scripts_t *s, bool adopt);
 static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
     static size_t engine_stack;
@@ -1525,7 +1651,35 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     // the page's modules failing, not its classic scripts.
     if (s->options.modern)
         s->modules = module_map_new(s);
+    // The window's focus, before any author script: a binding is never born
+    // not knowing where the person left it (a field focused before the
+    // page's first script, an on<type> attribute's first event). A binding
+    // made for a person's move takes the move as its first word instead.
+    focus_born(s, !s->focus_moving);
     return true;
+}
+
+// A binding's first knowledge of the window's focus (scripts.h
+// window_word, keyboard_at): the word, so a binding born while the window
+// is without the focus holds its first focus as :focus-within alone and
+// sends nothing for it, then the binding's first word on the focus
+// (os64_dom_focus_adopt), which clears the bits yonder wrote bare: the
+// keyboard's element taken with no events when `adopt`, else none, for a
+// binding whose first word is the person's move it was made for, which
+// would otherwise focus one element while another kept the bare bits.
+// Telling the window's word first is what keeps the adopted element
+// unlit; with nothing focused yet it runs no task.
+static void focus_born(yonder_scripts_t *s, bool adopt)
+{
+    if (s->options.window_word != NULL && !s->options.window_word(s->options.opaque)) {
+        os64_js_outcome_t told;
+        bool ran = false;
+        (void)os64_dom_window_focus(s->dom, false, &ran, &told);
+    }
+    const os64_html_node_t *at = NULL;
+    if (adopt && s->options.keyboard_at != NULL)
+        at = s->options.keyboard_at(s->options.opaque);
+    (void)os64_dom_focus_adopt(s->dom, at);
 }
 
 static char *keep(const char *text);
@@ -1557,6 +1711,7 @@ yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_
     s->living_next = s_living;
     s_living = s;
     s->options = *options;
+    s->window_serial = options->serial;
     s->blobs = os64_dom_blob_store_new(0);
     s->options.url = NULL;
     s->options.timing = NULL;
@@ -2001,6 +2156,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     }
     m->options = root->options;
     m->options.serial = document != NULL ? document->serial : 0;
+    m->window_serial = m->options.serial;
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = document == NULL  ? OS64_DOM_LOADING
@@ -2060,6 +2216,9 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
     binding_services(m);
     if (m->options.modern)
         m->modules = module_map_new(m);
+    // The window's focus, as a root's binding takes it (ensure_runtime): a
+    // frame's field focused before its frame had a host keeps the keyboard.
+    focus_born(m, true);
 }
 
 // A member ended and its storage freed. Its map is dropped here when no
@@ -2133,8 +2292,11 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     }
     os64_js_outcome_t out;
     const os64_html_attr_t *name = os64_html_attr(element, "name");
-    os64_dom_context_result_t made = os64_dom_context_create(s->kept->cluster, holder != NULL ? holder->context : s->context,
-                                                             child.binding, element, name != NULL ? name->value : "", &out);
+    os64_dom_context_t *parent = holder != NULL ? holder->context : s->context;
+    const char *named = name != NULL ? name->value : "";
+    os64_dom_context_result_t made = document != NULL && document->initial
+        ? os64_dom_context_create_initial(s->kept->cluster, parent, child.binding, element, named, &out)
+        : os64_dom_context_create(s->kept->cluster, parent, child.binding, element, named, &out);
     if (made.context == NULL) {
         // The binding shows nothing and never will: departed, unless the
         // door did that with the context it consumed. Admission runs with
@@ -2243,6 +2405,99 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     return result;
 }
 
+// A MEMBER RENEWED for the next document its kept window shows (frames.h,
+// the keep): the window's are kept (its binding, realm and context, its
+// window serial, its activation, its storage and the trees laid out with
+// its effects, its count of tasks), the document's begin again. Its items
+// are released and dropped, so the next document's begin at 1 and an
+// answer still on its way for one of them finds no item; its owed events'
+// nodes are let go; its module map ENDS, as the window's document's module
+// map is that document's, and the next document's is made at once, as
+// member_bound makes one, while the engine is idle (the keep's commit asks
+// it to be). The document's own facts are `url`'s and `document`'s, its
+// cookies of its own address (an inheriting about:blank's were its
+// holder's) and its navigation timing begun again on the same origin,
+// which the window keeps. A module map that cannot be made leaves the
+// document's modules failing, as one member_bound could not make does.
+static void member_renew(yonder_scripts_t *m, const char *url, const yonder_frame_document_t *document)
+{
+    m->blocking = -1;
+    m->inside_top = -1;
+    for (uint32_t i = 0; i < m->count; i++) {
+        release_item(m, &m->items[i]);
+        os64_free(m->items[i].address);
+        os64_free(m->items[i].base);
+    }
+    m->count = 0;
+    m->ready_head = m->ready_count = 0;
+    m->defer_next = 0;
+    m->inline_count = m->address_count = 0;
+    for (uint32_t i = m->owed_next; i < m->owed_count; i++)
+        os64_html_release(m->doc, m->owed[i].node);
+    m->owed_next = m->owed_count = 0;
+    yonder_modules_drop(m->modules);
+    yonder_modules_free(m->modules);
+    m->modules = m->options.modern ? module_map_new(m) : NULL;
+    m->superseded = false;
+    m->parse_ended = false;
+    m->writing = false;
+    m->handlers_scanned = false;
+    m->media_scanned = false;
+    m->task_address = NULL;
+    m->note[0] = '\0';
+    os64_free(m->entry_state);
+    m->entry_state = NULL;
+    os64_free(m->requester);
+    m->requester = NULL;
+    char *referrer = keep(document != NULL ? document->referrer : NULL);
+    os64_free(m->referrer);
+    m->referrer = referrer;
+    m->options.serial = document != NULL ? document->serial : 0;
+    m->options.encrypted = document != NULL && document->encrypted;
+    m->options.last_modified = document != NULL ? document->last_modified : 0;
+    m->readiness = OS64_DOM_LOADING;
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
+        m->timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
+}
+
+bool yonder_frame_keeps(const yonder_frame_t *f, const way_origin_t *origin)
+{
+    return f != NULL && f->state == FRAME_LIVE && f->root != NULL && !f->root->dead && f->own != NULL &&
+           !f->own->dead && origin != NULL && os64_dom_context_keeps(f->context, f->generation, origin);
+}
+
+os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *f, const os64_dom_keep_arrival_t *arrival)
+{
+    if (!yonder_frame_keeps(f, arrival != NULL ? arrival->origin : NULL))
+        return NULL;
+    os64_js_outcome_t out;
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(f->context, f->generation, f->binding, arrival, &out);
+    if (keep == NULL && out.status == OS64_JS_FAILED_RUNTIME)
+        f->root->frames_failed = true;
+    return keep;
+}
+
+bool yonder_frame_keep(yonder_frame_t *f, os64_dom_keep_t *keep, os64_html_parser_t *arrival)
+{
+    if (f == NULL || keep == NULL || f->root == NULL || f->state != FRAME_LIVE)
+        return false;
+    os64_js_outcome_t out;
+    if (os64_dom_context_keep_commit(keep, arrival, &out) != OS64_JS_OK)
+        return false;
+    f->generation = os64_dom_context_generation(f->context);
+    // The commit discarded the contexts of the frames the left document
+    // held and departed their bindings; theirs are departed here too.
+    frames_departed_with(f->root);
+    return true;
+}
+
+void yonder_frame_renew(yonder_frame_t *f, const char *url, const yonder_frame_document_t *document)
+{
+    if (f != NULL && f->own != NULL)
+        member_renew(f->own, url, document);
+}
+
 bool yonder_frame_removed(const yonder_frame_t *f)
 {
     return f != NULL && f->state == FRAME_LIVE && os64_dom_context_removed(f->context);
@@ -2348,6 +2603,11 @@ bool yonder_frame_window_message(yonder_frame_t *f, os64_dom_link_t link, const 
 {
     *arrival = OS64_DOM_ARRIVAL_NO_DOCUMENT;
     return frame_task_begin(f, out) && yonder_scripts_window_message(f->own, link, message, arrival, refusal, out);
+}
+
+bool yonder_frame_worker_item(yonder_frame_t *f, yonder_worker_item_t *item, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_worker_item(f->own, item, out);
 }
 
 bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
@@ -2667,7 +2927,10 @@ static void module_request(yonder_scripts_t *s, const char *url, os64_dom_reques
 
 // A module's blob: address is taken when its graph asks for it, the
 // standard's "fetch a module script" (BLOB_URLS.md § 1.8); the request
-// holds its own reference, and this one goes when it is made.
+// holds its own reference, and this one goes when it is made. Its job
+// carries the DOCUMENT's serial, since its answer goes into the
+// document's module map by index, and a map of the document before a
+// kept window's next one must take nothing meant for that one's.
 static uint64_t module_start(void *opaque, const char *url, uint32_t token)
 {
     yonder_scripts_t *s = opaque;
@@ -2689,6 +2952,8 @@ static bool module_stop(void *opaque)
     return runtime == NULL || os64_js_check_budget(runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK;
 }
 
+// A module run to its end inside the task that asked, which nothing can
+// outlive: it asks by the window's serial, as a synchronous request does.
 static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *response)
 {
     yonder_scripts_t *s = opaque;
@@ -2696,7 +2961,7 @@ static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *r
     module_request(s, url, &q);
     q.blob = os64_dom_blob_url_take(blobs_of(s), url);
     bool ran = s->options.run != NULL &&
-               s->options.run(s->options.opaque, s->options.serial, &q, module_stop, s, response);
+               s->options.run(s->options.opaque, s->window_serial, &q, module_stop, s, response);
     os64_dom_blob_release(q.blob);
     return ran;
 }
@@ -3611,6 +3876,132 @@ os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *s, const os64_html_no
     return out->status;
 }
 
+// A person's move of the focus in the page's document (os64_dom_focus_at),
+// within whatever task the caller is running: true when it ran one, which
+// is when it is counted and judged. A page with no runtime makes one only
+// when an on<type> attribute names an event the move may fire, and the
+// move itself is the new binding's first word on the focus. With none, the
+// move is the window's alone, and a binding made later takes the focus
+// from the window (ensure_runtime's keyboard_at).
+static bool focus_move(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                       os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s->dead)
+        return false;
+    if (s->dom == NULL) {
+        os64_dom_handler_mask_t fired = os64_dom_handler_bit("focus") | os64_dom_handler_bit("blur") |
+                                        os64_dom_handler_bit("change");
+        // focusin's and focusout's attributes are handlers with the Modern
+        // Web switch on alone (libdom's handler_on): with it off they are
+        // ordinary attributes, and a runtime made for one would run nothing.
+        if (s->options.modern)
+            fired |= os64_dom_handler_bit("focusin") | os64_dom_handler_bit("focusout");
+        if ((handler_types(s) & fired) == 0)
+            return false;
+        s->focus_moving = true;
+        bool made = ensure_runtime(s, out);
+        s->focus_moving = false;
+        if (!made) {
+            retire(s);
+            return false;
+        }
+    }
+    bool ran = false;
+    os64_dom_focus_at(s->dom, node, how, &ran, out);
+    return ran;
+}
+
+bool yonder_scripts_focus(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                          os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL)
+        return false;
+    s->task_address = NULL;
+    s->task_us = -1;
+    s->written = 0;
+    if (!focus_move(s, node, how, out))
+        return false;
+    judged(s, out);
+    return true;
+}
+
+bool yonder_frame_focus_fire(yonder_frame_t *f, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                             os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out))
+        return false;
+    yonder_scripts_t *m = f->own;
+    m->task_address = NULL;
+    m->task_us = -1;
+    m->written = 0;
+    if (!focus_move(m, node, how, out))
+        return false;
+    judged(m, out);
+    return true;
+}
+
+bool yonder_scripts_focused(const yonder_scripts_t *s, const os64_html_node_t **focused)
+{
+    *focused = NULL;
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    *focused = os64_dom_focused(s->dom);
+    return true;
+}
+
+bool yonder_scripts_window_focus(yonder_scripts_t *s, bool has, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_window_focus(s->dom, has, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_window_focus(yonder_frame_t *f, bool has, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_window_focus(f->own, has, out);
+}
+
+bool yonder_scripts_window_has(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && os64_dom_window_has_focus(s->dom);
+}
+
+bool yonder_scripts_focus_step(yonder_scripts_t *s, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_focus_step(s->dom, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_focus_step(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_focus_step(f->own, out);
+}
+
+void yonder_scripts_key_seen(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead && s->dom != NULL)
+        os64_dom_key_seen(s->dom);
+}
+
 bool yonder_scripts_form_validate(yonder_scripts_t *s, const os64_html_node_t *form,
                                   const os64_html_node_t *submitter, bool *valid, os64_js_outcome_t *out)
 {
@@ -3940,6 +4331,41 @@ bool yonder_scripts_window_message(yonder_scripts_t *s, os64_dom_link_t link,
     return true;
 }
 
+bool yonder_scripts_worker_item(yonder_scripts_t *s, yonder_worker_item_t *item, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    if (item->kind == YONDER_WORKER_ITEM_MESSAGE) {
+        os64_dom_arrival_refusal_t refusal;
+        os64_dom_arrival_t arrival =
+            os64_dom_worker_message(s->dom, item->token, item->pack, item->length, &refusal, out);
+        // A refusal asks to be asked again; the item is dropped instead
+        // (the loop runs it between tasks, where none comes), so its lanes
+        // are the caller's to close as an unread pack's.
+        item->unread = refusal.unread || arrival == OS64_DOM_ARRIVAL_REFUSED;
+        item->lane_broken = refusal.lane;
+        // Only these entered the engine.
+        if (arrival != OS64_DOM_ARRIVAL_MESSAGE && arrival != OS64_DOM_ARRIVAL_ERROR &&
+            arrival != OS64_DOM_ARRIVAL_FAILED)
+            return false;
+    } else if (item->kind == YONDER_WORKER_ITEM_ERROR) {
+        // Nobody cancelled it: the record's line (WORKERS.md § What this
+        // settles 8).
+        bool unhandled = false;
+        (void)os64_dom_worker_error(s->dom, item->token, &item->report, &unhandled, out);
+        if (unhandled && item->key != NULL)
+            yonder_diag_failed(yonder_scripts_diag(s), item->key, item->report.message);
+    } else {
+        (void)os64_dom_worker_ended(s->dom, item->token, item->failed, out);
+    }
+    judged(s, out);
+    return true;
+}
+
 uint64_t yonder_scripts_idle_next(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead ? os64_dom_idle_next(s->dom) : UINT64_MAX;
@@ -4259,9 +4685,14 @@ yonder_diag_t *yonder_scripts_diag(const yonder_scripts_t *s)
     return s != NULL ? s->options.diag : NULL;
 }
 
-uint64_t yonder_scripts_serial(const yonder_scripts_t *s)
+uint64_t yonder_scripts_document_serial(const yonder_scripts_t *s)
 {
     return s != NULL ? s->options.serial : 0;
+}
+
+uint64_t yonder_scripts_window_serial(const yonder_scripts_t *s)
+{
+    return s != NULL ? s->window_serial : 0;
 }
 
 void yonder_scripts_set_cookies(yonder_scripts_t *s, const os64_dom_cookies_t *cookies)
@@ -4410,6 +4841,11 @@ uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *s)
                                                    : UINT64_MAX;
 }
 
+bool yonder_scripts_view_owed(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_view_owed(s->dom);
+}
+
 size_t yonder_scripts_intersections_observed(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead ? os64_dom_intersections_observed(s->dom) : 0;
@@ -4487,6 +4923,15 @@ void yonder_scripts_set_user_agent(yonder_scripts_t *s, const char *(*provider)(
     s->user_agent = provider;
     s->user_agent_opaque = opaque;
     os64_dom_set_user_agent(s->dom, provider, opaque);
+}
+
+void yonder_scripts_agent_changed(yonder_scripts_t *s)
+{
+    if (s == NULL || member_refused(s)) return;
+    if (s->dom != NULL) os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
+    for (yonder_frame_t *f = s->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->own != NULL && f->own->dom != NULL)
+            os64_dom_set_user_agent(f->own->dom, f->own->user_agent, f->own->user_agent_opaque);
 }
 
 void yonder_scripts_mark(yonder_scripts_t *s, os64_dom_milestone_t which, uint64_t now_us)
@@ -4781,7 +5226,13 @@ bool yonder_scripts_image_fire(yonder_scripts_t *s,os64_js_outcome_t *out)
     const os64_html_node_t *node;bool failed;
     if(!s||s->dead||!os64_dom_image_event(s->dom,&node,&failed,true))return false;
     os64_dom_event_t event={.type=failed?"error":"load"};bool prevented=false;
-    yonder_scripts_dispatch(s,node,&event,&prevented,out);return true;
+    yonder_scripts_dispatch(s,node,&event,&prevented,out);
+    // Its decode() promises, after the event, as their own task.
+    os64_js_outcome_t settled;
+    if(!s->dead&&os64_dom_image_settle(s->dom,node,failed,&settled)&&settled.status!=OS64_JS_OK&&
+       out->status==OS64_JS_OK)
+        *out=settled;
+    return true;
 }
 
 bool yonder_scripts_owe(yonder_scripts_t *s, const os64_html_node_t *node, bool failed)

@@ -2118,6 +2118,9 @@ static int modern_marks(void)
         {"background: url(a.png) content-box padding-box", GARB_DECL_INVALID},
         {"background: content-box", 6}, {"background: 0 0 / 10px", GARB_DECL_INVALID},
         {"background: 0 0 red", 6},
+        // The engine without `background-attachment` took the word in
+        // `background` and dropped it.
+        {"background: red fixed", 6}, {"background: url(a.png) local, red", 6},
     };
     for (size_t k = 0; k < sizeof(kParts) / sizeof(kParts[0]); k++) {
         int32_t got = modern_reads(kParts[k].decl, off, p, GARB_SETS_MAX);
@@ -2143,6 +2146,12 @@ static int modern_marks(void)
                  modern_reads("transform: none", off, p, GARB_SETS_MAX) == 1 &&
                  modern_reads("-webkit-transform: none", on, p, GARB_SETS_MAX) == 1,
                  "a marked alias is unknown with modern_off, the name it stands for is not");
+    MODERN_CHECK(modern_reads("appearance: none", on, p, GARB_SETS_MAX) == 1 && p[0] == GARB_APPEARANCE &&
+                 modern_reads("-webkit-appearance: textfield", on, p, GARB_SETS_MAX) == 1 &&
+                 p[0] == GARB_APPEARANCE &&
+                 modern_reads("appearance: sideways", on, p, GARB_SETS_MAX) == GARB_DECL_INVALID &&
+                 modern_reads("-webkit-appearance: none", off, p, GARB_SETS_MAX) == 0,
+                 "appearance and its prefixed name read one keyword, and only with the marked names known");
     MODERN_CHECK(modern_reads("width: 10", (garb_reading_t){.quirks = true, .modern_off = true}, p,
                               GARB_SETS_MAX) == 1, "quirks still reads beside modern_off");
     MODERN_CHECK(modern_reads("animation-name: var(--a)", off, p, GARB_SETS_MAX) == 0,
@@ -2271,6 +2280,7 @@ static int media_depth(void)
 #include "test_garb_shadow.inc"
 #include "test_garb_oracle.inc"
 #include "test_garb_writers.inc"
+#include "test_garb_val_write.inc"
 
 // CSS.supports's doors (garb_supports, garb_supports_property): the same
 // judgment as a sheet's @supports, in both of CSSOM's forms, the second
@@ -2303,6 +2313,12 @@ static int supports_doors(void)
         // hold.
         {"--x", "foo(url(a b))", 0}, {"--x", "foo(])", 0}, {"--x", "foo(a;b)", 1}, {"--x", "[a;b]", 1},
         {"--x", "a ! b", 0}, {"--x", "a !ie", 0}, {"--x", "foo(a ! b)", 1}, {"--x", "{a ! b}", 1},
+        // An attachment drawn as `scroll` is read and not supported, in
+        // the shorthand too.
+        {"background-attachment", "scroll", 1}, {"background-attachment", "fixed", 0},
+        {"background-attachment", "local", 0}, {"background-attachment", "scroll, fixed", 0},
+        {"background", "red scroll", 1}, {"background", "red fixed", 0},
+        {"background", "url(a.png) local", 0},
     };
     garb_reading_t how = {0};
     int failed = 0;
@@ -2333,14 +2349,95 @@ static int supports_doors(void)
         printf("libgarb supports: the Modern Web mark not honoured (%s)\n", marked != NULL ? marked : "no marked property");
         failed = 1;
     }
+    // With modern_off `background-attachment` is unknown, and `background`
+    // takes the word and drops it, so nothing in it is approximated.
+    static const struct { const char *property, *value; int32_t want; } kOff[] = {
+        {"background-attachment", "scroll", 0}, {"background-attachment", "fixed", 0},
+        {"background", "red fixed", 1}, {"background", "red local", 1}, {"background", "url(a.png) scroll", 1},
+    };
+    for (size_t i = 0; i < sizeof(kOff) / sizeof(kOff[0]); i++) {
+        int32_t got = garb_supports_property(kOff[i].property, strlen(kOff[i].property), kOff[i].value,
+                                             strlen(kOff[i].value), off);
+        if (got != kOff[i].want) {
+            printf("libgarb supports: (%s, %s) with modern_off answered %d, not %d\n", kOff[i].property,
+                   kOff[i].value, got, kOff[i].want);
+            failed = 1;
+        }
+    }
     printf("libgarb supports: %s\n", failed ? "FAILED" : "both forms answer as @supports does");
     return failed;
+}
+
+// The prefixed placeholder (select.c's kPseudoElements): each field's
+// ::placeholder colour, red channel and green, as headless Chrome 159 read
+// it back from the same sheet: the alias alone colours, as does a list
+// beside `::placeholder`; a list holding a name Chrome does not know as
+// valid (`::-moz-placeholder`,
+// `:-ms-input-placeholder`, the alias with one colon) drops whole; the
+// alias and `::placeholder` are one pseudo-element, so of two equal rules
+// the later wins either way round; the alias's case is noise. -1 is no
+// colour.
+static int placeholder_alias(void)
+{
+    static const char kPage[] =
+        "<!doctype html><input id=a placeholder=x><input id=b placeholder=x><input id=c placeholder=x>"
+        "<input id=d placeholder=x><input id=g placeholder=x><input id=h placeholder=x>"
+        "<input id=i placeholder=x><input id=j placeholder=x><input id=k placeholder=x>"
+        "<textarea id=t placeholder=x></textarea>";
+    static const char kSheet[] =
+        "#a::-webkit-input-placeholder{color:rgb(255,0,0)}"
+        "#b::placeholder, #b::-webkit-input-placeholder{color:rgb(0,128,0)}"
+        "#c::placeholder, #c::-moz-placeholder{color:rgb(0,0,255)}"
+        "#d::placeholder, #d:-ms-input-placeholder{color:rgb(255,0,255)}"
+        "#g::-webkit-input-placeholder{color:rgb(1,2,3)} #g::placeholder{color:rgb(4,5,6)}"
+        "#h::placeholder{color:rgb(4,5,6)} #h::-webkit-input-placeholder{color:rgb(1,2,3)}"
+        "#i::-WEBKIT-INPUT-PLACEHOLDER{color:rgb(7,8,9)}"
+        "#j:-webkit-input-placeholder{color:rgb(10,11,12)}"
+        "#k::-webkit-input-placeholder, ::-moz-placeholder{color:rgb(13,14,15)}"
+        "#t::-webkit-input-placeholder{color:rgb(16,17,18)}";
+    static const struct {
+        const char *id;
+        int r, g;
+    } kWant[] = {
+        {"a", 255, 0}, {"b", 0, 128}, {"c", -1, -1}, {"d", -1, -1}, {"g", 4, 5},
+        {"h", 1, 2},   {"i", 7, 8},   {"j", -1, -1}, {"k", -1, -1}, {"t", 16, 17},
+    };
+    os64_html_options_t opt = os64_html_options_default();
+    os64_html_parser_t *hp = os64_html_parser_new(&opt);
+    os64_html_parser_feed(hp, kPage, sizeof(kPage) - 1);
+    os64_html_document_t *doc = os64_html_parser_finish(hp);
+    garb_parsed_t r;
+    (void)garb_parse_sheet_text(kSheet, sizeof(kSheet) - 1, &r);
+    garb_sheet_in_t in = {.sheet = &r};
+    garb_cascade_t *c = garb_cascade(&in, 1, doc, (garb_env_t){.width = 800, .height = 600});
+    int failed = c == NULL;
+    for (size_t k = 0; c != NULL && k < sizeof(kWant) / sizeof(kWant[0]); k++) {
+        garb_style_t st = garb_style_for_pseudo(c, by_id(doc->document, kWant[k].id), GARB_PSEUDO_PLACEHOLDER);
+        int red = -1, green = -1;
+        for (int32_t s = 0; s < st.n; s++)
+            if (st.sets[s].prop == GARB_COLOR && st.sets[s].value.kind == GARB_V_COLOR) {
+                red = (int)st.sets[s].value.color.r;
+                green = (int)st.sets[s].value.color.g;
+            }
+        if (red != kWant[k].r || green != kWant[k].g) {
+            printf("libgarb placeholder: #%s's colour is %d,%d, Chrome's %d,%d - FAILED\n", kWant[k].id, red,
+                   green, kWant[k].r, kWant[k].g);
+            failed++;
+        }
+    }
+    garb_cascade_free(c);
+    garb_free(&r);
+    os64_html_document_free(doc);
+    printf("libgarb placeholder: %s\n", failed ? "FAILED" : "the prefixed name colours as Chrome's does");
+    return failed != 0;
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--supports") == 0)
         return supports_doors();
+    if (argc == 2 && strcmp(argv[1], "--placeholder") == 0)
+        return placeholder_alias();
     if(argc==2 && !strcmp(argv[1],"--updates")) return cascade_updates();
     if (argc >= 2 && strcmp(argv[1], "--oracle") == 0)
         return cascade_oracle(argc, argv);
@@ -2376,6 +2473,8 @@ int main(int argc, char **argv)
         return sweep(argv[2]);
     if (argc == 2 && strcmp(argv[1], "--writers") == 0)
         return writers();
+    if (argc == 2 && strcmp(argv[1], "--val-write") == 0)
+        return val_write_walk();
     if (argc != 2) {
         fprintf(stderr, "usage: garb_driver MODE < records | --sweep FILE\n");
         return 2;

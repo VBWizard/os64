@@ -232,7 +232,7 @@ int d_import_map_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSValue script = JS_GetPropertyStr(ctx, global, "HTMLScriptElement");
     if (JS_IsException(script)) return -1;
-    int made = JS_IsObject(script) ? d_method_named(dom, ctx, script, "supports", script_supports, 1, 0) : -1;
+    int made = JS_IsObject(script) ? d_method(dom, ctx, script, "supports", script_supports, 1, 0) : -1;
     if (!JS_IsObject(script)) JS_ThrowInternalError(ctx, "The import maps row runs before HTMLScriptElement");
     JS_FreeValue(ctx, script);
     return made;

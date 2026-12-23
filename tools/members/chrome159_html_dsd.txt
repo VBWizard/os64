@@ -1,0 +1,188 @@
+# Chrome 159's answers to tools/members/html_dsd.js, its six pages in order, one line a
+# log() call, the document parser's own line left out (the DOM host's pages are not parsed as
+# a navigation's document; tools/test_yonder_dsd_document.inc holds yonder's document parser to
+# Chrome's trees). Read by tools/test_dom_members_html.inc.
+lengths: setHTMLUnsafe 1 getHTML 0 SR.setHTMLUnsafe 1 parseHTMLUnsafe function 1
+own Element.setHTMLUnsafe length 1
+own Element.getHTML length 0
+own Element.appendHTMLUnsafe length 1
+own Element.prependHTMLUnsafe length 1
+own Element.beforeHTMLUnsafe length 1
+own Element.afterHTMLUnsafe length 1
+own Element.replaceWithHTMLUnsafe length 1
+own CharacterData.beforeHTMLUnsafe length 1
+own CharacterData.afterHTMLUnsafe length 1
+own CharacterData.replaceWithHTMLUnsafe length 1
+own ShadowRoot.setHTMLUnsafe length 1
+own ShadowRoot.getHTML length 0
+own ShadowRoot.appendHTMLUnsafe length 1
+own ShadowRoot.prependHTMLUnsafe length 1
+A1 body, nested host: div #root(open)[p["in"]][span["light"]]
+A2 top level (context div): template shadowrootmode=open content[p["in"]][],"x"
+A3 top level (context template?): children 0 content div #root(open)["a"][]
+A4 in a table cell span: table[tbody[tr[td[span #root(open)["c"][]]]]]
+A5 directly in table (host table): table[template shadowrootmode=open content["t"][]]
+A6 in tbody (host tbody): table[tbody[template shadowrootmode=open content["t"][]]]
+A7 in tr (host tr): table[tbody[tr[template shadowrootmode=open content["t"][]]]]
+A8 in select: select[template shadowrootmode=open content[option["o"]][]]
+A9 in colgroup: table[colgroup[template shadowrootmode=open content["t"][]]]
+A10 in svg (foreign): svg[template shadowrootmode=open["s"]]
+A11 in head context (in head): template shadowrootmode=open content["x"][]
+A12 in a p inside body: p #root(open)["pp"]["after"]
+A13 table context element: tbody[tr[td[span #root(open)["z"][]]]]
+A14 frameset? (div host after frameset tokens): div #root(open)["f"][]
+A15 in caption host: table[caption[span #root(open)["cap"][]]]
+A16 in a custom element host: x-host #root(open)["ce"][]
+A17 template children after root (light text after): div #root(open)["r"]["light",template shadowrootmode=open content["second"][]]
+B1 two declarative: div #root(open)["a"][template shadowrootmode=closed content["b"][]]
+B2 attachShadow same mode empties: same true children 0 host div id=h #root(open)[]["y"]
+B3 attachShadow other mode: THROWS NotSupportedError (Failed to execute 'attachShadow' on 'Element': The requested mode does not match the existing declarative shadow root's mode)
+B4 attachShadow twice after declarative: THROWS NotSupportedError (Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.)
+B5 attachShadow keeps new flags?: clonable true serializable false delegatesFocus false
+C1 nested: div #root(open)[span #root(open)["deep"]["mid"]][]
+D1 closed: shadowRoot null getHTML "" attach got root mode closed children 0
+E1 flags: div #root(open,clonable,serializable,delegatesFocus)["f"][]
+E2 OPEN uppercase: div #root(open)["u"][]
+E3 bogus mode: div[template shadowrootmode=bogus content["u"][]]
+E4 empty mode: div[template shadowrootmode content["u"][]]
+E5 clonable=false text: div #root(open,clonable)["u"][]
+E6 slotassignment manual: div #root(open)[slot[]][b["l"]]
+E7 customelementregistry attr: div #root(open)["r"][]
+E8 delegatesfocus reflects: true
+F1 innerHTML: div[template shadowrootmode=open content["i"][]]
+F2 insertAdjacentHTML: div[template shadowrootmode=open content["i"][]]
+F3 createContextualFragment: div[template shadowrootmode=open content["i"][]]
+F4 DOMParser: div[template shadowrootmode=open content["i"][]]
+F5 parseHTMLUnsafe: div #root(open)["i"][]
+F6 outerHTML set: div[template shadowrootmode=open content["i"][]]
+F7 document.write into iframe? (skip): skipped
+G1 template inside template: template content[div #root(open)["x"][]][]
+G2 ordinary template child of host before: div #root(open)["root"][template content["plain"][]]
+H1 button: button[template shadowrootmode=open content["x"][]]
+H2 a: a[template shadowrootmode=open content["x"][]]
+H3 input? (void, template child impossible) img: label[template shadowrootmode=open content["x"][]]
+H4 custom el disables shadow (defined): no-shadow[template shadowrootmode=open content["x"][]]
+H5 body context: template shadowrootmode=open content["x"][]
+I1 records: 1 records: childList +2 -1 on DIV
+J1 no shadow: "<p a=\"1\">x</p><br>"
+J2 serializable root, no options: "<div>l</div>"
+J3 serializableShadowRoots: "<div><template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\"><b>s</b></template>l</div>"
+J4 not serializable, serializableShadowRoots: "<div>l</div>"
+J5 not serializable, shadowRoots list: "<div><template shadowrootmode=\"open\"><b>s</b></template>l</div>"
+J6 closed in list: "<div><template shadowrootmode=\"closed\"><i>c</i></template></div>"
+J7 attachShadow serializable: "<span><template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\"><i>c</i></template></span>"
+J8 host itself not included: "<template shadowrootmode=\"open\" shadowrootserializable=\"\"><i>c</i></template><u>l</u>"
+J9 ShadowRoot.getHTML: "<span></span>" / "<span><template shadowrootmode=\"open\" shadowrootserializable=\"\"><b>n</b></template></span>"
+J10 nested serialization: "<div><template shadowrootmode=\"open\" shadowrootserializable=\"\"><span><template shadowrootmode=\"closed\" shadowrootserializable=\"\">deep</template>m</span></template></div>"
+J11 shadowRoots non-array: THROWS TypeError (Failed to execute 'getHTML' on 'Element': Failed to read the 'shadowRoots' property from 'GetHTMLOptions': The provided value cannot be converted to a sequence.)
+J12 shadowRoots with non-root: THROWS TypeError (Failed to execute 'getHTML' on 'Element': Failed to read the 'shadowRoots' property from 'GetHTMLOptions': Failed to convert value to 'ShadowRoot'.)
+J13 template element getHTML: "<b>c</b>"
+J14 void element getHTML: ""
+J15 options null / non-object: THROWS TypeError (Failed to execute 'getHTML' on 'Element': The provided value is not of type 'GetHTMLOptions'.)
+J16 order of option reads: serializableShadowRoots,shadowRoots
+J17 serializableShadowRoots on template-contents host: "<div><template shadowrootmode=\"open\" shadowrootserializable=\"\"><b>x</b></template></div>"
+J18 declarative with slotassignment: "<div><template shadowrootmode=\"open\" shadowrootserializable=\"\" shadowrootslotassignment=\"manual\"></template></div>"
+K1 script in setHTMLUnsafe: ran 0
+K2 script in declarative root: ran 0
+K3 script moved after setHTMLUnsafe into doc: ran 0
+L1 upgrade timing: before, ctor true root false, connected, ctor true root false, connected, after
+L2 host custom element with attachShadow in ctor: ctor had 0 got children 0 same true, final x-att #root(open)[][]
+L3 detached context: upgrade?: ctor, after; defined instance true
+M1 append: i["a"],b["x"],div #root(open)["r"][]
+M2 prepend: b["x"],i["a"]
+M3 text before/after/replaceWith: u["1"],"a",u["2"],s["3"]
+M4 detached text before: no throw
+M5 comment replaceWith: b["r"]
+M6 shadow root append: i["y"],b["x"]
+M7 before in table context (td text): <table><tbody><tr><td>xnew</td></tr></tbody></table>
+M8 element before on table row: <table><tbody><tr><td>n</td></tr><tr><td>x</td></tr></tbody></table>
+M9 replaceWith on html root child of document: THROWS HierarchyRequestError (Failed to execute 'replaceWithHTMLUnsafe' on 'Element': Invalid parent for HTML insertion)
+M10 records for append: 1 records +2
+N1 template setHTMLUnsafe: children 0 content 1 <b>new</b>
+O1 options sanitizer: <b onclick="x">y</b><script>1</script>
+O2 options sanitizer default string: <b>y</b>
+O3 options bogus: THROWS TypeError (Failed to execute 'setHTMLUnsafe' on 'Element': Failed to read the 'sanitizer' property from 'SetHTMLUnsafeOptions': The provided value '5' is not a valid enum value of type SanitizerPresets.)
+O4 no argument: THROWS TypeError (Failed to execute 'setHTMLUnsafe' on 'Element': 1 argument required, but only 0 present.)
+O5 null: "null"
+O6 ShadowRoot setHTMLUnsafe declarative inside: div #root(open)["in"][]
+O7 sanitizer removes declarative?: div #root(open)["in"][]
+P1 clone clonable decl: div #root(open,clonable)[b["c"]][]
+P2 importNode clonable decl: div #root(open,clonable)[b["c"]][]
+Q1 reflections: open false false false
+R1 windowless doc: div #root(open)["w"][]
+R2 XML doc element: div #root(open)["w"][]
+S1 slot assignment: assigned 1
+L4 ctor sees root: ctor connected true parent DIV root 2 children, connected root 2, after root 2
+L5 innerHTML detached upgrade: ctor, after innerHTML defined true, ctor, after setHTMLUnsafe defined true
+L6 ctor order with siblings: ctor a next P, ctor b next none
+E6b slotassignment manual: slotAssignment manual assigned 0
+E7b registry: with attr null without true
+J19 all attributes order: "<div><template shadowrootmode=\"closed\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootslotassignment=\"manual\" shadowrootclonable=\"\" shadowrootcustomelementregistry=\"\">r</template></div>"
+J20 shadowRoots duplicates and empty: "<div><template shadowrootmode=\"open\">r</template></div>" "<div></div>" "<div></div>"
+J21 outerHTML/innerHTML of a host never serialize roots: "<div></div>" "<div></div>"
+J22 XMLSerializer of host: <div xmlns="http://www.w3.org/1999/xhtml"></div>
+J23 getHTML attribute escaping & text in root: "<div><template shadowrootmode=\"open\" shadowrootserializable=\"\"><style>a>b{}</style>&amp;</template></div>"
+U1 setHTMLUnsafe on a void element (br): 1 <br>
+U2 setHTMLUnsafe on script context: "<b>x</b>" 1
+U3 setHTMLUnsafe on style context: "a<b>"
+U4 setHTMLUnsafe svg element context: http://www.w3.org/2000/svg circle,http://www.w3.org/1999/xhtml div
+U5 noscript with scripting: 1 #text
+U6 setHTMLUnsafe trusted types / object arg: <b>o</b>
+U7 records for template setHTMLUnsafe: 1 #document-fragment +1 -1
+U8 declarative inside a declarative root nested 3: depth 3
+U9 declarative root then slotchange/events? (skip): skip
+U10 a form in a root, input form owner: form null
+U11 ids in root: getElementById: document null root inside
+V1 Element.prototype.getHTML on a fragment: THROWS TypeError (Illegal invocation)
+V2 ShadowRoot.prototype.getHTML on an element: THROWS TypeError (Illegal invocation)
+V3 setHTMLUnsafe brand: THROWS TypeError (Illegal invocation)
+V4 CharacterData partial on doctype? (not on DocumentType): undefined
+V5 replaceWithHTMLUnsafe in a fragment parent: THROWS HierarchyRequestError (Failed to execute 'replaceWithHTMLUnsafe' on 'Element': Invalid parent for HTML insertion)
+V6 before on a shadow root child: B,TEMPLATE,I
+V7 appendHTMLUnsafe on template element: children 0 content 1
+W1 records when attachShadow empties a declarative root: 1 records: -3
+W2 manual slotAssignment init on declarative root: slotAssignment named
+W3 init read order on a declarative host: THROWS NotSupportedError (Failed to execute 'attachShadow' on 'Element': The requested mode does not match the existing declarative shadow root's mode)
+W3b: 
+W4 mismatch mode message order: invalid host first?: THROWS NotSupportedError (Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow)
+W5 setHTMLUnsafe on a host replaces light children only: root <i>keep</i> light <b>new</b><template shadowrootmode="open">z</template>
+W6 setHTMLUnsafe on shadow root with template at top level: <template shadowrootmode="open">z</template> host has root true
+W7 declarative root focus delegate: active host true inner inn
+W8 slotchange fires on declarative root?: async-skip
+W9 innerHTML of a declarative root: <p>a</p>
+W10 cloneNode deep non-clonable decl: root null children 1
+W11 clone keeps declarative? attachShadow on clone of clonable decl: clone reattach ok same true children 0
+W12 serializable is reported for decl: true
+W13 adopt into other document keeps declarative?: reattach after adopt ok children 0
+X1 getHTML(null): ""
+X2 getHTML(undefined): ""
+X3 getHTML(1): THROWS TypeError (Failed to execute 'getHTML' on 'Element': The provided value is not of type 'GetHTMLOptions'.)
+X4 shadowRoots as a Set: "<div><template shadowrootmode=\"open\">s</template></div>"
+X5 shadowRoots null: THROWS TypeError (Failed to execute 'getHTML' on 'Element': Failed to read the 'shadowRoots' property from 'GetHTMLOptions': The provided value cannot be converted to a sequence.)
+X6 serializableShadowRoots truthy string: "<div><template shadowrootmode=\"open\" shadowrootserializable=\"\">s</template></div>"
+X7 setHTMLUnsafe options null: <b>x</b>
+X8 setHTMLUnsafe options 1: THROWS TypeError (Failed to execute 'setHTMLUnsafe' on 'Element': Overload resolution failed.)
+X9 setHTMLUnsafe sanitizer read before parse? getter order: toString,sanitizer
+X10 text node afterHTMLUnsafe context is parent: <tbody><tr><td>x</td><td>y</td></tr></tbody>
+X11 element afterHTMLUnsafe with no parent: no throw
+X12 replaceWithHTMLUnsafe with no parent: no throw
+X13 before on child of document (doctype sibling): THROWS HierarchyRequestError (Failed to execute 'beforeHTMLUnsafe' on 'Element': Invalid parent for HTML insertion)
+X14 appendHTMLUnsafe on a template content via template?: <td>c</td>
+X15 shadow root prepend context is host: c
+X16 records for replaceWithHTMLUnsafe: 1 records +2 -1
+X17 setHTMLUnsafe records count on empty: 0
+X18 context element for text.beforeHTMLUnsafe inside select: <option><b>x</b>a</option>
+Y1 appendHTMLUnsafe on a detached html element: THROWS HierarchyRequestError (Failed to execute 'appendHTMLUnsafe' on 'Element': Cannot insert HTML into or around a child of an html element. Use setHTML() or setHTMLUnsafe() to replace its children.)
+Y2 prependHTMLUnsafe on an inert document html: THROWS HierarchyRequestError (Failed to execute 'prependHTMLUnsafe' on 'Element': Cannot insert HTML into or around a child of an html element. Use setHTML() or setHTMLUnsafe() to replace its children.)
+Y3 afterHTMLUnsafe on a child of a detached html: THROWS HierarchyRequestError (Failed to execute 'afterHTMLUnsafe' on 'CharacterData': Cannot insert HTML into or around a child of an html element. Use setHTML() or setHTMLUnsafe() to replace its children.)
+Y4 beforeHTMLUnsafe on an inert document body: THROWS HierarchyRequestError (Failed to execute 'beforeHTMLUnsafe' on 'Element': Cannot insert HTML into or around a child of an html element. Use setHTML() or setHTMLUnsafe() to replace its children.)
+Y5 setHTMLUnsafe on an inert html element: 2 title "" body <p>new</p>
+Y6 the string converted before the hierarchy check?: str,HierarchyRequestError
+Y7 no-parent partial converts the string?: str
+Y8 ShadowRoot.appendHTMLUnsafe of a declarative template: span root true
+Y9 CharacterData partial argument length 0 throws?: THROWS TypeError (Failed to execute 'afterHTMLUnsafe' on 'CharacterData': 1 argument required, but only 0 present.)
+Y10 append on a host element keeps root: root k light <template shadowrootmode="open">z</template>
+R1 after, the receiver removed while converting: div[] p.parent none
+R2 after, the receiver moved into a tbody while converting: old div[] table table[tbody[p[],tr[td["z"]]]]
+Z1 after, the receiver removed while converting: div[] p.parent none
+Z2 after, the receiver moved into a tbody while converting: old div[] table table[tbody[p[],tr[td["z"]]]]

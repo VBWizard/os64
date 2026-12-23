@@ -13127,6 +13127,7 @@ addRange-56.html	Range 57 [xmlDocfrag, 0, xmlDocfrag, 0] followed by Range 8 [de
 addRange-56.html	Range 57 [xmlDocfrag, 0, xmlDocfrag, 0] followed by Range 9 [detachedPara1.firstChild, 0, detachedPara1.firstChild, 1]: first addRange() must do nothing
 addRange.htm	Selection: Add a range to the selection
 addRange.tentative.html	Selection: Add a range to the selection
+caret/empty-elements.html	Selection can be placed inside the empty element
 caret/move-around-contenteditable-false.html	Initializing tests
 caret/move-around-generated-content.html	Initializing tests
 collapse-00.html	Set up range 0 []
@@ -26285,6 +26286,10 @@ collapseToStartEnd.html	Range 6 [paras[1].firstChild, 2, paras[1].firstChild, 8]
 collapseToStartEnd.html	Range 6 [paras[1].firstChild, 2, paras[1].firstChild, 8] collapseToStart()
 collapseToStartEnd.html	Range 7 [paras[1].firstChild, 2, paras[1].firstChild, 9] collapseToEnd()
 collapseToStartEnd.html	Range 7 [paras[1].firstChild, 2, paras[1].firstChild, 9] collapseToStart()
+contenteditable/cefalse-on-boundaries.html	Range#selectNodeContents() correctly select contents of cE=true element with cE=false elements on boundaries
+contenteditable/cefalse-on-boundaries.html	Selection can end on cE=false element at the end of the cE=true element
+contenteditable/cefalse-on-boundaries.html	Selection can start and end on cE=false elements at the boundaries of cE=true element
+contenteditable/cefalse-on-boundaries.html	Selection can start on cE=false element at the beginning of the cE=true element
 contenteditable/selection-outside-focused-editing-host.tentative.html	selection-outside-focused-editing-host
 extend-00.html	extend() backwards with range 15 [document.documentElement, 0, document.documentElement, 1] and point 0 [paras[0].firstChild, -1]
 extend-00.html	extend() backwards with range 15 [document.documentElement, 0, document.documentElement, 1] and point 1 [paras[0].firstChild, 0]
@@ -30892,6 +30897,14 @@ idlharness.window.html	Partial interface mixin GlobalEventHandlers: member names
 idlharness.window.html	Partial interface mixin GlobalEventHandlers: original interface mixin defined
 idlharness.window.html	Selection interface object length
 idlharness.window.html	Selection interface object name
+idlharness.window.html	Selection interface: attribute anchorNode
+idlharness.window.html	Selection interface: attribute anchorOffset
+idlharness.window.html	Selection interface: attribute direction
+idlharness.window.html	Selection interface: attribute focusNode
+idlharness.window.html	Selection interface: attribute focusOffset
+idlharness.window.html	Selection interface: attribute isCollapsed
+idlharness.window.html	Selection interface: attribute rangeCount
+idlharness.window.html	Selection interface: attribute type
 idlharness.window.html	Selection interface: calling addRange(Range) on getSelection() with too few arguments must throw TypeError
 idlharness.window.html	Selection interface: calling collapse(Node?, optional unsigned long) on getSelection() with too few arguments must throw TypeError
 idlharness.window.html	Selection interface: calling containsNode(Node, optional boolean) on getSelection() with too few arguments must throw TypeError
@@ -33486,8 +33499,74 @@ setBaseAndExtent.html	setBaseAndExtent() with index larger than length
 setBaseAndExtent.html	setBaseAndExtent() with negative index
 setBaseAndExtent.html	setBaseAndExtent() with null nodes
 setBaseAndExtent.html	setBaseAndExtent() with too few params
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Collapse selection after the <span> which is not part of the flattened tree
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Extend selection from end of the host to start of the host
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Extend selection from start of the host to end of the host
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Select all children of the host
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Select set base to end of the host and extent to start of the host
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Select set base to start of the host and extent to end of the host
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	Test Selection API working with nodes in not part of flattened tree
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	getRangeAt(0).comparePoint of start of non-assigned node child should return 0 (when all children of the host is selected)
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	getRangeAt(0).comparePoint of start of non-assigned node child should return 0 (when the host is selected)
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	getRangeAt(0).comparePoint of start of non-assigned node should return 0 (when all children of the host is selected)
+shadow-dom/selection-at-nodes-not-part-of-flattened-tree.html	getRangeAt(0).comparePoint of start of non-assigned node should return 0 (when the host is selected)
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root><span>Unassigned[Text</span></div><p>abc]def</p>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root><span>Unassigned[Text</span></div><p>abc]def</p>": getSelection().deleteFromDocument() should delete a part of the unassigned text and a part of the text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root><span>Unassigned[Text</span></div><p>abc]def</p>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root><span>{UnassignedText}</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root><span>{UnassignedText}</span></div>": getSelection().deleteFromDocument() should delete the unassigned text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root><span>{UnassignedText}</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root>{<span>UnassignedText</span></div><p>abc]def</p>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root>{<span>UnassignedText</span></div><p>abc]def</p>": getSelection().deleteFromDocument() should delete the unassigned text and a part of the text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>InnerText</span></shadow-root>{<span>UnassignedText</span></div><p>abc]def</p>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>Inner[Text</span></shadow-root><span>UnassignedText</span></div><p>abc]def</p>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>Inner[Text</span></shadow-root><span>UnassignedText</span></div><p>abc]def</p>": getSelection().deleteFromDocument() shouldn't delete the content in the parent DOM
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<div><shadow-root><span>Inner[Text</span></shadow-root><span>UnassignedText</span></div><p>abc]def</p>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root></slot><span>InnerText</span></shadow-root><slot><span>Assigned]Text</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root></slot><span>InnerText</span></shadow-root><slot><span>Assigned]Text</span></div>": getSelection().deleteFromDocument() should delete a part of the text and a part of the assigned text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root></slot><span>InnerText</span></shadow-root><slot><span>Assigned]Text</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span></shadow-root><span>UnassignedText</span>}</div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span></shadow-root><span>UnassignedText</span>}</div>": getSelection().deleteFromDocument() should delete a part of the text and the unassigned <span>
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span></shadow-root><span>UnassignedText</span>}</div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span></shadow-root><span>Unassigned]Text</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span></shadow-root><span>Unassigned]Text</span></div>": getSelection().deleteFromDocument() should delete a part of the text and a part of the unassigned text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span></shadow-root><span>Unassigned]Text</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot name="assigned"></slot></shadow-root><span>Assigned]Text</span><span>UnassignedText</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot name="assigned"></slot></shadow-root><span>Assigned]Text</span><span>UnassignedText</span></div>": getSelection().deleteFromDocument() should delete a part of the text and a part of the assigned text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot name="assigned"></slot></shadow-root><span>Assigned]Text</span><span>UnassignedText</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot name="assigned"></slot></shadow-root><span>UnassignedText</span><span>Assigned]Text</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot name="assigned"></slot></shadow-root><span>UnassignedText</span><span>Assigned]Text</span></div>": getSelection().deleteFromDocument() should delete a part of the text, the unassigned <span> and a part of the assigned text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot name="assigned"></slot></shadow-root><span>UnassignedText</span><span>Assigned]Text</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot></slot></shadow-root><span>Assigned]Text</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot></slot></shadow-root><span>Assigned]Text</span></div>": getSelection().deleteFromDocument() should delete a part of the text and a part of the assigned text
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>InnerText</span><slot></slot></shadow-root><span>Assigned]Text</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>Inner]Text</span></shadow-root><span>UnassignedText</span></div>"
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>Inner]Text</span></shadow-root><span>UnassignedText</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the parent DOM
+shadow-dom/tentative/Selection-deleteFromDocument-around-shadow.html	Selection.deleteFromDocument() when "<p>abc[def</p><div><shadow-root><span>Inner]Text</span></shadow-root><span>UnassignedText</span></div>": getSelection().deleteFromDocument() shouldn't delete the content in the shadow
+shadow-dom/tentative/Selection-direction.html	direction returns "backward" when there is a backward selection in the shadow tree
+shadow-dom/tentative/Selection-direction.html	direction returns "backward" when there is a backward-direction selection in the document tree
+shadow-dom/tentative/Selection-direction.html	direction returns "forward" when there is a forward selection in the shadow tree
+shadow-dom/tentative/Selection-direction.html	direction returns "forward" when there is a forward selection that crosses shadow boundaries
+shadow-dom/tentative/Selection-direction.html	direction returns "forward" when there is a forward-direction selection in the document tree
 shadow-dom/tentative/Selection-direction.html	direction returns "none" when there is no selection
+shadow-dom/tentative/Selection-getComposedRanges.html	getComposedRanges should fail if argument is not a shadow root
 stringifier.tentative.html	Selection: stringifier
+textcontrols/selectionchange.html	Calling setRangeText() on empty the disconnected input element
+textcontrols/selectionchange.html	Calling setRangeText() on empty the disconnected textarea element
+textcontrols/selectionchange.html	Calling setRangeText() on empty the input element
+textcontrols/selectionchange.html	Calling setRangeText() on empty the textarea element
+textcontrols/selectionchange.html	Setting initial zero selection range on the disconnected input element
+textcontrols/selectionchange.html	Setting initial zero selection range on the disconnected textarea element
+textcontrols/selectionchange.html	Setting initial zero selection range on the input element
+textcontrols/selectionchange.html	Setting initial zero selection range on the textarea element
+textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the disconnected input element
+textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the disconnected textarea element
+textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the input element
+textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the textarea element
+textcontrols/selectionchange.html	Setting initial zero selectionStart value on the disconnected input element
+textcontrols/selectionchange.html	Setting initial zero selectionStart value on the disconnected textarea element
+textcontrols/selectionchange.html	Setting initial zero selectionStart value on the input element
+textcontrols/selectionchange.html	Setting initial zero selectionStart value on the textarea element
 toString-ff-bug-001.html	Can serialize a range which starts at the end of an element
 type.html	Empty selection
 type.html	[document, 0, document, 1]

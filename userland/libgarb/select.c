@@ -22,7 +22,7 @@ typedef enum {
     P_ONLY_OF_TYPE, P_NTH_CHILD, P_NTH_LAST_CHILD, P_NTH_OF_TYPE, P_NTH_LAST_OF_TYPE, P_EMPTY,
     P_LINK, P_ANY_LINK, P_NEVER, P_USER_ACTION, P_ENABLED, P_DISABLED, P_CHECKED, P_LANG, P_DIR, P_NOT, P_IS,
     P_WHERE, P_HAS, P_REQUIRED, P_OPTIONAL, P_READ_ONLY, P_READ_WRITE, P_DEFINED, P_SCOPE,
-    P_HOST, P_SLOTTED, P_FULLSCREEN,
+    P_HOST, P_SLOTTED, P_FULLSCREEN, P_FOCUS, P_FOCUS_VISIBLE, P_FOCUS_WITHIN,
 } PKind;
 typedef enum { C_NONE, C_DESCENDANT, C_CHILD, C_NEXT, C_SUBSEQUENT } Comb;
 
@@ -62,6 +62,9 @@ typedef struct {
     // How many of the last compound's simple selectors stand before its
     // pseudo-element (the user-action classes may stand after it).
     int32_t pseudo_at;
+    // The pseudo-element's name, an index into kPseudoElements: an alias
+    // is written back as it was written, as Chrome serializes it.
+    uint8_t pseudo_name;
 } Complex;
 
 struct List {
@@ -325,13 +328,21 @@ static const struct {
     {"first-line", GARB_PSEUDO_FIRST_LINE}, {"first-letter", GARB_PSEUDO_FIRST_LETTER},
     {"marker", GARB_PSEUDO_MARKER}, {"placeholder", GARB_PSEUDO_PLACEHOLDER},
     {"selection", GARB_PSEUDO_SELECTION}, {"backdrop", GARB_PSEUDO_BACKDROP},
+    // The prefixed name Chrome and Safari answer to as the placeholder
+    // itself: alone, in a list beside `::placeholder`, or both in one sheet,
+    // where the later of two equal rules wins.
+    {"-webkit-input-placeholder", GARB_PSEUDO_PLACEHOLDER},
 };
 
-static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out)
+// The pseudo-element `s` names, and its name's index in kPseudoElements
+// (`name`, when not NULL).
+static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out, uint8_t *name)
 {
     for (size_t k = 0; k < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); k++)
         if (ascii_ieq(s, n, kPseudoElements[k].name)) {
             *out = kPseudoElements[k].which;
+            if (name != NULL)
+                *name = (uint8_t)k;
             return true;
         }
     return false;
@@ -349,8 +360,10 @@ static const struct {
     {"only-child", P_ONLY_CHILD, false}, {"first-of-type", P_FIRST_OF_TYPE, false},
     {"last-of-type", P_LAST_OF_TYPE, false}, {"only-of-type", P_ONLY_OF_TYPE, false}, {"empty", P_EMPTY, false},
     {"link", P_LINK, false}, {"any-link", P_ANY_LINK, false}, {"visited", P_NEVER, false},
-    {"hover", P_USER_ACTION, false}, {"active", P_USER_ACTION, false}, {"focus", P_USER_ACTION, false},
-    {"focus-within", P_USER_ACTION, false}, {"focus-visible", P_USER_ACTION, false},
+    // :hover and :active never match (DEBTS.md); the focus three read the
+    // element's state bits, which libdom writes (FOCUS.md § 6).
+    {"hover", P_USER_ACTION, false}, {"active", P_USER_ACTION, false}, {"focus", P_FOCUS, false},
+    {"focus-within", P_FOCUS_WITHIN, false}, {"focus-visible", P_FOCUS_VISIBLE, false},
     {"target", P_NEVER, false}, {"indeterminate", P_NEVER, false},
     {"enabled", P_ENABLED, false},
     {"disabled", P_DISABLED, false}, {"checked", P_CHECKED, false}, {"required", P_REQUIRED, false},
@@ -516,8 +529,10 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
 }
 
 // One compound selector. False when none was there or it is invalid. A
-// pseudo-element sets `*pseudo`, and `*pseudo_at` to where it stands.
-static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t *pseudo_at)
+// pseudo-element sets `*pseudo`, `*pseudo_at` to where it stands and
+// `*pseudo_name` to its name (Complex.pseudo_name).
+static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t *pseudo_at,
+                           uint8_t *pseudo_name)
 {
     const garb_value_t *t = peek(c, 0);
     // The type selector, with its namespace prefix if any.
@@ -601,7 +616,7 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
                     continue;
                 }
                 if (w == NULL || w->kind != GARB_IDENT || *pseudo != GARB_PSEUDO_NONE ||
-                    !pseudo_element_named(w->text, w->len, pseudo))
+                    !pseudo_element_named(w->text, w->len, pseudo, pseudo_name))
                     return false;
                 *pseudo_at = cp->n;
                 c->i += 3;
@@ -613,13 +628,15 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
             if (u->kind == GARB_IDENT) {
                 // CSS 2's single-colon spellings of four pseudo-elements.
                 garb_pseudo_t legacy;
+                uint8_t legacy_name;
                 if ((ascii_ieq(u->text, u->len, "before") || ascii_ieq(u->text, u->len, "after") ||
                      ascii_ieq(u->text, u->len, "first-line") ||
                      ascii_ieq(u->text, u->len, "first-letter")) &&
-                    pseudo_element_named(u->text, u->len, &legacy)) {
+                    pseudo_element_named(u->text, u->len, &legacy, &legacy_name)) {
                     if (*pseudo != GARB_PSEUDO_NONE)
                         return false;
                     *pseudo = legacy;
+                    *pseudo_name = legacy_name;
                     *pseudo_at = cp->n;
                     c->i += 2;
                     any = true;
@@ -629,9 +646,15 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
                 if (!pseudo_class_named(u->text, u->len, &s))
                     return false;
                 // After a pseudo-element only the user-action classes may
-                // follow, and they never match here.
-                if (*pseudo != GARB_PSEUDO_NONE && s.pseudo != P_USER_ACTION)
+                // follow, and they never match here: a pseudo-element has
+                // no state of its own, and the focus three would otherwise
+                // read the originating element's.
+                bool user_action = s.pseudo == P_USER_ACTION || s.pseudo == P_FOCUS ||
+                                   s.pseudo == P_FOCUS_VISIBLE || s.pseudo == P_FOCUS_WITHIN;
+                if (*pseudo != GARB_PSEUDO_NONE && !user_action)
                     return false;
+                if (*pseudo != GARB_PSEUDO_NONE)
+                    s.pseudo = P_USER_ACTION;
             } else if (u->kind == GARB_FUNCTION) {
                 if (*pseudo != GARB_PSEUDO_NONE || !parse_pseudo_function(c, u, &s))
                     return false;
@@ -733,7 +756,7 @@ static bool parse_complex(Cur *c, bool relative, Complex *x)
     for (;;) {
         Compound cp = {0};
         cp.left = next;
-        if (!parse_compound(c, &cp, &x->pseudo, &x->pseudo_at))
+        if (!parse_compound(c, &cp, &x->pseudo, &x->pseudo_at, &x->pseudo_name))
             return false;
         if (!p_push(c->p, (void **)&x->c, &x->n, &x->cap, sizeof(cp), &cp))
             return false;
@@ -944,12 +967,10 @@ static void write_complex(garb_out_t *o, const Complex *x)
             garb_out_text(o, combinator_text(cp->left));
         bool element = k == x->n - 1 && x->pseudo != GARB_PSEUDO_NONE && x->pseudo != GARB_PSEUDO_SLOTTED;
         for (int32_t j = 0; j <= cp->n; j++) {
-            if (element && j == x->pseudo_at)
-                for (size_t e = 0; e < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); e++)
-                    if (kPseudoElements[e].which == x->pseudo) {
-                        garb_out_text(o, "::");
-                        garb_out_text(o, kPseudoElements[e].name);
-                    }
+            if (element && j == x->pseudo_at) {
+                garb_out_text(o, "::");
+                garb_out_text(o, kPseudoElements[x->pseudo_name].name);
+            }
             if (j < cp->n)
                 write_simple(o, &cp->s[j]);
         }
@@ -1250,6 +1271,11 @@ static bool disabled(const os64_html_node_t *el)
     return false;
 }
 
+bool garb_element_disabled(const os64_html_node_t *el)
+{
+    return el != NULL && is_el(el) && disabled(el);
+}
+
 static bool is_link(const os64_html_node_t *el)
 {
     return (named(el, "a") || named(el, "area")) && attr(el, "href") != NULL;
@@ -1401,6 +1427,13 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     // state bit; libhtml logs the change, so the cascade restyles it).
     case P_FULLSCREEN:
         return (el->state & OS64_HTML_STATE_FULLSCREEN) != 0;
+    // The focus's bits, likewise libdom's (FOCUS.md § 6): FOCUS on the
+    // focused element and each shadow host it is inside while the window
+    // has the focus, FOCUS_VISIBLE on the element alone when the focus is
+    // to be shown, FOCUS_WITHIN on it and its flat-tree ancestors.
+    case P_FOCUS: return (el->state & OS64_HTML_STATE_FOCUS) != 0;
+    case P_FOCUS_VISIBLE: return (el->state & OS64_HTML_STATE_FOCUS_VISIBLE) != 0;
+    case P_FOCUS_WITHIN: return (el->state & OS64_HTML_STATE_FOCUS_WITHIN) != 0;
     case P_LANG: return lang_matches(s, el);
     case P_DIR: return dir_matches(s, el);
     case P_NOT: return !match_list(sel, s->list, el, scope);
@@ -1690,7 +1723,11 @@ static void index_need(uint8_t *need, bool *unbounded, int32_t a, int32_t b)
 // :has() anywhere in it is an anchor (garb_selectors_anchors) rather than
 // an ancestor dependency. `counted`: the list is an nth-child's `of S`, or
 // inside one. `in_has`: the list is a :has() argument, or inside one.
-static void dependencies(const List *list, bool anchored, bool counted, bool in_has,
+// `slotted`: the list sits in the subject compound of a `::slotted()`
+// rule, which matches at a slot and styles what is assigned to it
+// (select.h's `state_slotted`); the `::slotted()` argument itself is
+// matched at the assigned element, so it is not.
+static void dependencies(const List *list, bool anchored, bool counted, bool in_has, bool slotted,
                          garb_selector_dependencies_t *out)
 {
     for (int32_t i = 0; i < list->n; ++i) {
@@ -1698,6 +1735,9 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
         for (int32_t j = 0; j < x->n; ++j) {
             const Compound *c = &x->c[j];
             bool left = anchored || j < x->n - 1;
+            bool at_slot = slotted;
+            for (int32_t k = 0; !left && !at_slot && k < c->n; ++k)
+                at_slot = c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_SLOTTED;
             out->following |= c->left == C_NEXT || c->left == C_SUBSEQUENT;
             for (int32_t k = 0; k < c->n; ++k) {
                 const Simple *s = &c->s[k];
@@ -1729,8 +1769,19 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 case P_LANG: out->up_lang = true; break;
                 case P_DIR: out->up_dir = true; break;
                 case P_ENABLED: case P_DISABLED: case P_READ_ONLY: case P_READ_WRITE: out->up_disabled = true; break;
+                case P_FOCUS: case P_FOCUS_VISIBLE: case P_FOCUS_WITHIN: {
+                    uint8_t bit = s->pseudo == P_FOCUS ? OS64_HTML_STATE_FOCUS
+                                : s->pseudo == P_FOCUS_VISIBLE ? OS64_HTML_STATE_FOCUS_VISIBLE
+                                                               : OS64_HTML_STATE_FOCUS_WITHIN;
+                    if (in_has) out->state_has |= bit;
+                    else if (left || counted) out->state_left |= bit;
+                    else if (at_slot) out->state_slotted |= bit;
+                    else out->state_subject |= bit;
+                    break;
+                }
                 case P_HAS:
                     out->ancestors |= !left;
+                    out->slotted_has |= !left && at_slot;
                     out->has_filtered |= counted;
                     for (int32_t a = 0; s->list && a < s->list->n; a++)
                         out->ancestors_preceding |= s->list->v[a].relative == C_NEXT ||
@@ -1747,7 +1798,9 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 }
                 bool of = (s->pseudo == P_NTH_CHILD || s->pseudo == P_NTH_LAST_CHILD) && s->list;
                 out->filtered |= of;
-                if (s->list) dependencies(s->list, left, counted || of, in_has || s->pseudo == P_HAS, out);
+                if (s->list)
+                    dependencies(s->list, left, counted || of, in_has || s->pseudo == P_HAS,
+                                 at_slot && s->pseudo != P_SLOTTED, out);
             }
         }
     }
@@ -1755,7 +1808,7 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list)
 {
     garb_selector_dependencies_t out = {0};
-    if (list) dependencies(&list->list, false, false, false, &out);
+    if (list) dependencies(&list->list, false, false, false, false, &out);
     return out;
 }
 

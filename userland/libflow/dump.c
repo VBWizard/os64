@@ -523,6 +523,8 @@ static void element(Buf *b, const FStyles *styles, const os64_html_node_t *n,
             unit(b, s->outline_offset);
         }
     }
+    if (s->field != FLOW_FIELD_NONE)
+        puts_(b, s->field == FLOW_FIELD_WELL ? " field=well" : " field=box");
     if (s->cursor != parent->cursor)
         putf(b, " cursor=%s", f_cursor_words[s->cursor]);
     static const char *const kUserSelect[] = {"auto", "text", "none", "contain", "all"};

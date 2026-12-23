@@ -1305,7 +1305,7 @@ static void metadata(void)
     static const struct { way_dest_t dest; const char *token; } dests[] = {
         {WAY_DEST_EMPTY, "empty"}, {WAY_DEST_DOCUMENT, "document"}, {WAY_DEST_SCRIPT, "script"},
         {WAY_DEST_STYLE, "style"}, {WAY_DEST_IMAGE, "image"}, {WAY_DEST_FONT, "font"},
-        {WAY_DEST_AUDIO, "audio"}, {WAY_DEST_IFRAME, "iframe"},
+        {WAY_DEST_AUDIO, "audio"}, {WAY_DEST_IFRAME, "iframe"}, {WAY_DEST_WORKER, "worker"},
     };
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = request_from("https://a.test/p", dests[i].dest, WAY_MODE_NO_CORS);
@@ -1343,6 +1343,14 @@ static void metadata(void)
     expect_text("preflight: dest empty", line_value(pl, "Sec-Fetch-Dest"), "empty");
     expect_text("preflight: the request's site", line_value(pl, "Sec-Fetch-Site"), "cross-site");
     expect_text("preflight: no client hints", line_value(pl, "sec-ch-ua"), "<absent>");
+
+    // A worker's script: mode same-origin, its own destination, and no
+    // client hints, as Chrome sends it.
+    m = request_from("https://a.test/p", WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    const char *wl = hop_lines(&m, &hinted, "https://a.test/w.js", false);
+    expect_text("worker: its mode", line_value(wl, "Sec-Fetch-Mode"), "same-origin");
+    expect_text("worker: its destination", line_value(wl, "Sec-Fetch-Dest"), "worker");
+    expect_text("worker: no client hints", line_value(wl, "sec-ch-ua"), "<absent>");
     expect_text("preflight: Accept-Language goes", line_value(pl, "Accept-Language"), "en-US,en;q=0.9");
     m = request_from("https://a.test/p", WAY_DEST_FONT, WAY_MODE_NO_CORS);
     pre = way_metadata_preflight(&m);
@@ -1431,7 +1439,8 @@ static void metadata(void)
         .language = "en",
         .priority = {[WAY_DEST_EMPTY] = "u=4", [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_SCRIPT] = "u=2",
                      [WAY_DEST_STYLE] = "u=3", [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_IFRAME] = "u=1, i"}};
-    static const char *const rows[] = {"u=4", "u=0, i", "u=2", "u=3", "u=5, i", "<absent>", "<absent>", "u=1, i"};
+    static const char *const rows[] = {"u=4",      "u=0, i",   "u=2",    "u=3",     "u=5, i",
+                                       "<absent>", "<absent>", "u=1, i", "<absent>"};
     _Static_assert(sizeof(rows) / sizeof(rows[0]) == WAY_DESTS, "a row's answer for each destination");
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = dests[i].dest == WAY_DEST_DOCUMENT ? navigation_from(WAY_BY_PERSON, "https://a.test/p")
@@ -1589,6 +1598,8 @@ static void orders(void)
     m = request_from("https://a.test/p", WAY_DEST_EMPTY, WAY_MODE_NO_CORS);
     p = way_metadata_preflight(&m);
     expect("order: any request's preflight is one", way_order_of(&p) == WAY_ORDER_PREFLIGHT, NULL);
+    m = request_from("https://a.test/p", WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    expect("order: a worker's script is a worker's", way_order_of(&m) == WAY_ORDER_WORKER, NULL);
 
     static const way_identity_t some = {
         .accept = {[WAY_DEST_IMAGE] = "image/png"}, .keep_alive = true,
@@ -1598,6 +1609,11 @@ static void orders(void)
     p = way_metadata_preflight(&m);
     expect_text("order: the preset's for the kind", way_identity_order(&some, &m), "Origin, Accept");
     expect_text("order: ...and its preflight's", way_identity_order(&some, &p), "Accept");
+    m = request_from("https://a.test/p", WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    expect_text("order: a worker's script with no row of its own takes the cors row", way_identity_order(&some, &m),
+                "Origin, Accept");
+    static const way_identity_t worker_row = {.order = {[WAY_ORDER_CORS] = "Origin", [WAY_ORDER_WORKER] = "Accept"}};
+    expect_text("order: ...and with one, its own", way_identity_order(&worker_row, &m), "Accept");
     m = request_from("https://a.test/p", WAY_DEST_IMAGE, WAY_MODE_NO_CORS);
     expect("order: none named, none given", way_identity_order(&some, &m) == NULL, NULL);
     expect("order: no preset, no order", way_identity_order(NULL, &m) == NULL, NULL);
@@ -1632,6 +1648,61 @@ static void orders(void)
     way_identity_h2(NULL, WAY_DEST_IMAGE, &greeting, &weight, &priority, &http1);
     expect("h2: no preset, none of it", greeting == NULL && weight == 0 && priority == NULL && !http1, NULL);
     way_identity_h2(&h2, WAY_DEST_IMAGE, NULL, NULL, NULL, NULL);       // any out may be NULL
+}
+
+// THE CHROME AGENT: which agents are Chrome's, and the brand list each
+// major version gives, as three Chromes sent it: 156 (WIRE.md's W1
+// captures), 157 (HTTP2.md's capture C1) and 158 (navigator.userAgentData
+// in CHROME_LIKE.md's reference capture).
+static void chrome_agent(void)
+{
+    static const struct { const char *agent; unsigned major; } agents[] = {
+        {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+         "Chrome/158.0.0.0 Safari/537.36", 158},
+        {"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/9 Safari/537.36", 9},
+        {"Chrome/120", 120},
+        {"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0", 0},
+        {"Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 "
+         "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", 0},
+        {"yonder/1.0 (os64)", 0}, {"Chrome/", 0}, {"Chrome/x.0", 0}, {"Chrome/0.1", 0}, {"Chrome/123456.0", 0},
+        {"Chrome/12a", 0}, {"NotChrome/ Chrome/77.1", 77}, {"", 0}, {NULL, 0},
+    };
+    for (size_t i = 0; i < sizeof(agents) / sizeof(agents[0]); i++)
+        expect("chrome: the major version, or 0 for another agent",
+               way_chrome_major(agents[i].agent) == agents[i].major, agents[i].agent);
+    static const struct { unsigned major; const char *list; } lists[] = {
+        {156, "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\""},
+        {157, "\"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\""},
+        {158, "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""},
+    };
+    for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++) {
+        char list[96];
+        size_t n = way_chrome_brand_list(lists[i].major, list, sizeof(list));
+        expect_text("chrome: the brand list Chrome sent", list, lists[i].list);
+        expect("chrome: its length", n == strlen(lists[i].list), list);
+        expect("chrome: exactly enough room", way_chrome_brand_list(lists[i].major, list, n + 1) == n, NULL);
+        expect("chrome: a byte short is refused whole",
+               way_chrome_brand_list(lists[i].major, list, n) == 0 && list[0] == '\0', NULL);
+    }
+    // Every major version names each brand once, the made-up one beside
+    // Chrome's two at their version.
+    for (unsigned major = 1; major < 400; major++) {
+        way_brand_t b[WAY_CHROME_BRANDS];
+        way_chrome_brands(major, b);
+        unsigned chromium = 0, chrome = 0, made = 0;
+        for (int i = 0; i < WAY_CHROME_BRANDS; i++) {
+            chromium += strcmp(b[i].brand, "Chromium") == 0 && b[i].version == major;
+            chrome += strcmp(b[i].brand, "Google Chrome") == 0 && b[i].version == major;
+            made += strncmp(b[i].brand, "Not", 3) == 0 && strcmp(b[i].brand + 6, "Brand") == 0 &&
+                    b[i].brand[4] == 'A' && (b[i].version == 8 || b[i].version == 99 || b[i].version == 24);
+        }
+        if (chromium != 1 || chrome != 1 || made != 1) {
+            expect("chrome: each brand once", false, NULL);
+            break;
+        }
+    }
+    char none[1] = {'x'};
+    expect("chrome: no room, nothing", way_chrome_brand_list(158, none, 0) == 0 && none[0] == 'x', NULL);
 }
 
 static void referrers(void)
@@ -1925,6 +1996,7 @@ int main(void)
     metadata();
     captures();
     orders();
+    chrome_agent();
     referrers();
     mixed_content();
     bounds();

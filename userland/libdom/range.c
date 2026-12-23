@@ -1552,6 +1552,23 @@ static JSValue selection_ranges_member(JSContext *ctx, JSValueConst self, int ar
     return result;
 }
 
+int d_ranges_holder_fresh(os64_dom_t *dom, JSContext *ctx, DValue **out)
+{
+    *out = NULL;
+    if (dom->ranges == NULL || dom->ranges->held == NULL) return 0;
+    *out = d_retain(dom, ctx, JS_NewObjectProto(ctx, JS_NULL));
+    return *out != NULL ? 0 : -1;
+}
+
+DValue *d_ranges_holder_swap(os64_dom_t *dom, DValue *fresh)
+{
+    if (fresh == NULL) return NULL;
+    DValue *old = dom->ranges->held;
+    dom->ranges->held = fresh;
+    dom->ranges->direction = D_DIR_NONE;
+    return old;
+}
+
 /* The Selection API's members on the Selection's prototype, which
  * selection.c made and left bare with ranges on, and the object that holds
  * its range. */
@@ -1574,14 +1591,14 @@ static int selection_install(os64_dom_t *dom, JSContext *ctx)
         {"extend", S_EXTEND, 1}, {"setBaseAndExtent", S_BASE_EXTENT, 4}, {"selectAllChildren", S_SELECT_ALL, 1},
         {"deleteFromDocument", S_DELETE, 0}, {"containsNode", S_CONTAINS, 1}, {"toString", S_TO_STRING, 0},
     };
-    /* d_accessor and d_method_named answer a negative number on failure
+    /* d_accessor and d_method answer a negative number on failure
      * and anything else on success. */
     int result = 0;
     for (size_t i = 0; result >= 0 && i < sizeof(kReads) / sizeof(kReads[0]); i++)
         result = d_accessor(dom, ctx, prototype, kReads[i].name, selection_ranges_member, kReads[i].magic, false);
     for (size_t i = 0; result >= 0 && i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        result = d_method_named(dom, ctx, prototype, kMethods[i].name, selection_ranges_member, kMethods[i].argc,
-                                kMethods[i].magic);
+        result = d_method(dom, ctx, prototype, kMethods[i].name, selection_ranges_member, kMethods[i].argc,
+                          kMethods[i].magic);
     JS_FreeValue(ctx, prototype);
     return result < 0 ? -1 : 0;
 }
@@ -1654,8 +1671,8 @@ int d_ranges_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"getBoundingClientRect", M_BOUNDING, 0},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, range->value, kMethods[i].name, range_member, kMethods[i].argc,
-                           kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, range->value, kMethods[i].name, range_member, kMethods[i].argc,
+                     kMethods[i].magic) < 0)
             return -1;
     JSValue abstract_interface = JS_UNDEFINED, range_interface = JS_UNDEFINED;
     if (define_interface(ctx, global, "AbstractRange", 0, NULL, abstract->value, JS_UNDEFINED,
@@ -1678,7 +1695,7 @@ int d_ranges_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_FreeValue(ctx, abstract_interface);
     JS_FreeValue(ctx, range_interface);
     if (!defined) return -1;
-    if (d_method_named(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "createRange", create_range, 0, 0) < 0)
+    if (d_method(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "createRange", create_range, 0, 0) < 0)
         return -1;
     return selection_install(dom, ctx);
 }

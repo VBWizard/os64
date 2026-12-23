@@ -21,9 +21,10 @@ typedef struct {
     bool replayed;
     const os64_html_node_t *frame; // held until the task's navigation/default is chosen
     Page *page;                    // the document of the tree the sample is for
-    // A frame's Page identity and document when the sample was routed to it
-    // (pointer_route_to), which its defaults ask after (frame_input_still).
-    uint64_t identity;
+    // A frame's Page identity, commit count and document when the sample
+    // was routed to it (pointer_route_to), which its defaults ask after
+    // (frame_input_still).
+    uint64_t identity, page_commits;
     const os64_html_document_t *doc;
 } PointerDefault;
 
@@ -34,6 +35,7 @@ static void pointer_route_to(PointerDefault *action, Page *p)
         return;
     action->page = p;
     action->identity = p->identity;
+    action->page_commits = p->frame_commits;
     action->doc = page_doc(p);
 }
 
@@ -80,10 +82,11 @@ static const FormWidget *frame_widget_pressed(Page *c, const os64_html_node_t *n
 // into libui as the root's is (pointer_default), which gives the widget
 // the focus, the caret and its pressed state, the widget's own callbacks
 // suppressed; and while that widget holds the press, the frame's moves and
-// its release are replayed too. Any other uncancelled primary press gives
-// the view the focus and the frame's document the focused one
-// (focus_follow moves it after the task). A listener may have marked the
-// frame going or navigated it during the sample: nothing is done for a
+// its release are replayed too. Any other uncancelled primary press, off
+// the bars (press_on_bar), gives the view the focus and the frame's
+// document the focused one (focus_follow moves it after the task). A
+// listener may have marked the frame going or navigated it during the
+// sample: nothing is done for a
 // frame that no longer stands for the sample (frame_input_still), asked
 // only where something would be done.
 static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *node,
@@ -91,7 +94,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
 {
     bool click = os64_streq(event->type, "click");
     if (click || os64_streq(event->type, "auxclick")) {
-        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))
+        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->page_commits, p->doc))
             frame_click_record(p->page, node, true);
         return true;
     }
@@ -103,7 +106,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
         return true;
     }
     if ((held == NULL && !(down && event->button == 0)) ||
-        !frame_input_still(p->page, p->identity, p->doc))
+        !frame_input_still(p->page, p->identity, p->page_commits, p->doc))
         return true;
     if (held != NULL ||
         frame_widget_pressed(p->page, node, p->native.mouse.x, p->native.mouse.y) != NULL) {
@@ -113,8 +116,10 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
         p->replayed = true;
         return p->serial == g.page_serial;
     }
+    if (press_on_bar(p->native.mouse.x, p->native.mouse.y)) return true;
     os64_ui_set_focus(&g.ui, &g.view);
     s_focus_want = p->page;
+    focus_press(p->page, node);
     return true;
 }
 
@@ -165,6 +170,11 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
     ui_dispatch(&p->native);
     s_pointer_replay = false;
     p->replayed = true;
+    // A press the view took, on no widget, moves the focus by its own steps;
+    // one on a bar moves none (press_on_bar).
+    if (p->serial == g.page_serial && os64_streq(event->type, "mousedown") &&
+        !press_on_bar(p->native.mouse.x, p->native.mouse.y))
+        focus_press(&g.page, node);
     return p->serial == g.page_serial;
 }
 

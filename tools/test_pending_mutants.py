@@ -169,11 +169,19 @@ mutants = [
      '                                  : magic == G_SCROLL_LEFT || magic == G_SCROLL_TOP ? OS64_DOM_NEED_BOXES', [DOM]),
     ('the-need-not-passed', GEOMETRY, '    out->need = need;', '    (void)need;', [DOM, SCRIPTS]),
     ('a-reach-read-kept-with-a-transform', YONDER,
-     '(need == OS64_DOM_NEED_BOXES || (need == OS64_DOM_NEED_REACH && !pending.transforms));',
-     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_REACH);', [SCRIPTS]),
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     need == OS64_DOM_NEED_REACH);', [SCRIPTS]),
     ('every-read-kept', YONDER,
-     '(need == OS64_DOM_NEED_BOXES || (need == OS64_DOM_NEED_REACH && !pending.transforms));',
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',
      '(need != 99);', [SCRIPTS]),
+    ('a-layer-read-not-kept', YONDER,
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',
+     '(need == OS64_DOM_NEED_BOXES ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));', [SCRIPTS]),
     ('covered-not-owed', YONDER,
      '    if (g.covered && page_rebuild_owed(&g.page) && shown_pending().verdict != FLOW_PENDING_RESTYLE) {',
      '    if (0) {', [SCRIPTS]),

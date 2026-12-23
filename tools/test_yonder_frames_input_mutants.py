@@ -144,8 +144,8 @@ mutants = [
     # An unprevented primary press moves the focused document, in both
     # inputs; a cancelled one and another button's do not.
     ('frame-focus-cancelled-press-classic', YONDER,
-     '        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))\n            s_focus_want = p;',
-     '        if (in->kind == IN_MOUSEDOWN && (prevented || true) && frame_input_still(p, id, doc))\n            s_focus_want = p;', CASES),
+     '        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc)) {\n            s_focus_want = p;',
+     '        if (in->kind == IN_MOUSEDOWN && (prevented || true) && frame_input_still(p, id, commits, doc)) {\n            s_focus_want = p;', CASES),
     ('frame-focus-press-up-front-classic', YONDER,
      '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
      '    s_focus_want = inner;', CASES),
@@ -153,8 +153,8 @@ mutants = [
      '    if ((held == NULL && !(down && event->button == 0)) ||',
      '    if ((held == NULL && !down) ||', CASES),
     ('frame-focus-root-cancelled-press-classic', YONDER,
-     '            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)',
-     '            if ((page_event(&ev, in.node) || true) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)', CASES),
+     '            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN) {',
+     '            if ((page_event(&ev, in.node) || true) && in.kind == IN_MOUSEDOWN) {', CASES),
     # A gesture cannot outlive its buttons: a sample saying none is down
     # ends a frame's, the one function that lets go of a press ends it too,
     # and the classic window's move lets go of a press a lost release held.
@@ -239,14 +239,14 @@ mutants = [
     ('forms-turn-places-every-pass', YONDER,
      '    if (!s_frame_forms_build && !s_frame_forms_place)\n        return;\n',
      '    if (!s_frame_forms_build && !s_frame_forms_place && g.page.frames_with_controls == 0)\n        return;\n', CASES),
-    # The focus crossing documents names no relatedTarget across them.
-    ('forms-focus-related-across', YONDER,
-     '            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);',
-     '            input_queue_in(lp, IN_BLUR, left, reached, 0, 0, NULL, 0);', CASES),
-    # A frame's control's focus moves the focused document to the frame's.
+    # The focus crossing documents names no relatedTarget across them, and
+    # no line can be broken to make it: each document's steps run apart,
+    # and the one left lets its element go with none to name
+    # (OS64_DOM_FOCUS_LET_GO). A frame's control's focus moves the focused
+    # document to the frame's.
     ('forms-focus-stays-root', YONDER,
-     '    Page *want = reached != NULL ? rp : s_focus_want;',
-     '    Page *want = reached != NULL ? &g.page : s_focus_want;', CASES),
+     '    Page *to = reached != NULL ? rp : s_focus_want != NULL ? s_focus_want : from;',
+     '    Page *to = reached != NULL ? &g.page : s_focus_want != NULL ? s_focus_want : from;', CASES),
     # A task's change to a frame's form state is synced into its widgets.
     ('forms-frame-sync-skipped', YONDER,
      '        sync |= v != c->form_state;\n', '', CASES),
@@ -309,7 +309,7 @@ mutants = [
       '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
       'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))'), CASES),
     ('frame-still-click-record', POINTER,
-     '        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))',
+     '        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->page_commits, p->doc))',
      '        if (!prevented && node != NULL && click)', CASES),
     # The click's record reads the frame's model brought up to its document.
     ('frame-click-record-stale-model', FRAMES,

@@ -1,6 +1,7 @@
 // agent.c — who yonder says it is (agent.h).
 
 #include "agent.h"
+#include "os64/fmt.h"
 #include "os64/str.h"
 
 // Each spelled as that browser spells it; a site that checks the number
@@ -8,8 +9,11 @@
 // Windows 10 and 11, which both report NT 10.0: their strings and their
 // lines are what Chrome 156 and Firefox 158 sent a local listener in
 // October 2026, byte for byte, header names in their own case (the W1
-// capture files: WIRE.md § 1 as built names each); Chrome's string and
-// client hints alone are the ones Chrome 157 sent in November 2026
+// capture files: WIRE.md § 1 as built names each). Chrome's string and its
+// client hints follow one number, YONDER_CHROME_MAJOR: the string as Chrome
+// 158 on Windows reports itself (CHROME_LIKE.md's reference capture), and
+// sec-ch-ua's brand list as Chrome derives it from its major version
+// (way_chrome_brand_list), in the lines Chrome 157 sent in November 2026
 // (HTTP2.md § 4 H2.5, capture C1). Chrome sends no
 // Priority over HTTP/1.1, and asks every cache to revalidate on the
 // browser's Reload; Firefox sends a Priority on every request, and its rows
@@ -58,6 +62,11 @@ static const char *const kChromeNavigate =
 static const char *const kChromeRequest =
     "Connection, Content-Length, sec-ch-ua-platform, User-Agent, sec-ch-ua, sec-ch-ua-mobile, Accept, "
     "Origin, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
+// A worker's script (the kit's workers/capture3, Chrome 159): no client
+// hints, the User-Agent after the Referer.
+static const char *const kChromeWorker =
+    "Connection, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Referer, User-Agent, "
+    "Accept-Encoding, Accept-Language";
 static const char *const kChromePreflight =
     "Connection, Accept, Access-Control-Request-Method, Access-Control-Request-Headers, Origin, "
     "User-Agent, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
@@ -82,9 +91,10 @@ static const char *const kFirefoxPreflight =
 // exclusive dependencies and sends a Priority line over HTTP/2 alone;
 // Firefox 158 starts at stream 3, states a flat priority, raises each
 // stream's window as it opens it, and says `te: trailers`. A destination
-// neither capture asked for (a font) takes the fetch row's. yonder's own
-// preset, Safari's and a typed agent say libfetch's own greeting; the
-// costumes, whose browsers never spoke HTTP/2, speak HTTP/1.1 alone.
+// neither capture asked for (a font, a worker's script) takes the fetch
+// row's. yonder's own preset, Safari's and a typed agent say libfetch's
+// own greeting; the costumes, whose browsers never spoke HTTP/2, speak
+// HTTP/1.1 alone.
 static const os64_fetch_h2_t kChromeH2 = {
     .settings = {{1, 65536}, {2, 0}, {4, 6291456}, {6, 262144}},   // table, push, stream window, head list
     .count = 4,
@@ -104,24 +114,38 @@ static const os64_fetch_h2_t kFirefoxH2 = {
     .te_trailers = true,
 };
 
+// Chrome's major version: the one number the Chrome preset's string and
+// its client hints follow. A new Chrome is this edit, and the string it
+// replaces a line of kRetired.
+#define YONDER_CHROME_MAJOR 158
+#define YONDER_TEXT(n) #n
+#define YONDER_NUMBER(n) YONDER_TEXT(n)
+
+// The Chrome preset's client hints, written from YONDER_CHROME_MAJOR the
+// first time a preset or an identity is asked for (chrome_hints), before
+// any pointer to them is handed out. s_chrome_hints_state is 0 before,
+// 1 while one thread writes them and 2 once they are whole: a second
+// thread asking meanwhile waits for 2 rather than reading half of them.
+static char s_chrome_hints[160];
+static int s_chrome_hints_state;
+
 static const yonder_agent_preset_t kPresets[] = {
     {"yonder", YONDER_AGENT,
      {.language = "en-US,en;q=0.9", .keep_alive = true,
       .accept = {[WAY_DEST_DOCUMENT] = kYonderNavigationAccept, [WAY_DEST_IFRAME] = kYonderNavigationAccept}}},
     {"Chrome on Windows",
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-     "Chrome/157.0.0.0 Safari/537.36",
-     {.hints = "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n"
-               "sec-ch-ua-mobile: ?0\r\n"
-               "sec-ch-ua-platform: \"Windows\"\r\n",
+     "Chrome/" YONDER_NUMBER(YONDER_CHROME_MAJOR) ".0.0.0 Safari/537.36",
+     {.hints = s_chrome_hints,
       .language = "en-US,en;q=0.9", .reload_cache_control = "max-age=0", .keep_alive = true,
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
-      // -05 (fetch).
+      // -05 (fetch); a worker's script, workers/capture3.
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
-                 [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*"},
+                 [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*", [WAY_DEST_WORKER] = "*/*"},
       .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_NO_CORS] = kChromeRequest,
-                [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight},
+                [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight,
+                [WAY_ORDER_WORKER] = kChromeWorker},
       .h2 = &kChromeH2,
       .h2_weight = {[WAY_DEST_DOCUMENT] = 256, [WAY_DEST_STYLE] = 256, [WAY_DEST_SCRIPT] = 220,
                     [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220, [WAY_DEST_IFRAME] = 220},
@@ -163,9 +187,27 @@ static const struct {
      "Chrome/154.0.0.0 Safari/537.36", "Chrome on Windows"},
     {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
      "Chrome/156.0.0.0 Safari/537.36", "Chrome on Windows"},
+    {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+     "Chrome/157.0.0.0 Safari/537.36", "Chrome on Windows"},
     {"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0",
      "Firefox on Windows"},
 };
+
+static void chrome_hints(void)
+{
+    int expected = 0;
+    if (!__atomic_compare_exchange_n(&s_chrome_hints_state, &expected, 1, false, __ATOMIC_ACQUIRE,
+                                      __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&s_chrome_hints_state, __ATOMIC_ACQUIRE) != 2)
+            ;
+        return;
+    }
+    char brands[96];
+    way_chrome_brand_list(YONDER_CHROME_MAJOR, brands, sizeof(brands));
+    os64_snprintf(s_chrome_hints, sizeof(s_chrome_hints),
+                  "sec-ch-ua: %s\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"Windows\"\r\n", brands);
+    __atomic_store_n(&s_chrome_hints_state, 2, __ATOMIC_RELEASE);
+}
 
 size_t yonder_agent_npresets(void)
 {
@@ -174,6 +216,7 @@ size_t yonder_agent_npresets(void)
 
 const yonder_agent_preset_t *yonder_agent_preset(size_t i)
 {
+    chrome_hints();
     return i < yonder_agent_npresets() ? &kPresets[i] : NULL;
 }
 
@@ -208,6 +251,7 @@ const char *yonder_agent_current(const char *agent)
 
 const way_identity_t *yonder_agent_identity(const char *agent)
 {
+    chrome_hints();
     for (size_t i = 0; agent != NULL && i < yonder_agent_npresets(); i++)
         if (os64_streq(agent, kPresets[i].agent))
             return &kPresets[i].identity;

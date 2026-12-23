@@ -167,7 +167,7 @@ DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
     r->part = NULL;
     r->network = dom->network;
     r->depart = NULL;
-    r->headed = r->asked = false;
+    r->headed = r->asked = r->cut = false;
     for (int i = 0; i < 3; i++) r->held[i] = JS_UNDEFINED;
     if (!d_provider_begin(dom, ctx)) { d_free(dom, r); return NULL; }
     r->id = r->network.start(r->network.opaque, request, r->token);
@@ -216,7 +216,9 @@ static void request_dispose(os64_dom_t *dom, DRequest *request, bool cancel, boo
      * binding; reentrant delivery cannot rediscover the token. */
     d_provider_hold(dom);
     if (departing && request->depart != NULL) request->depart(dom, request);
-    if (cancel && request->network.cancel != NULL) request->network.cancel(request->network.opaque, request->id);
+    /* A cut request was cancelled with its producer when it was cut. */
+    if (cancel && !request->cut && request->network.cancel != NULL)
+        request->network.cancel(request->network.opaque, request->id);
     for (int i = 0; i < 3; i++) request_hold(dom, request, i, JS_UNDEFINED);
     d_free(dom, request);
     d_provider_leave(dom);
@@ -229,7 +231,9 @@ void d_request_end(os64_dom_t *dom, DRequest *request, bool cancel)
 
 void d_request_more(os64_dom_t *dom, DRequest *request)
 {
-    if (!request->headed || request->asked || request->network.more == NULL || !d_provider_enter(dom)) return;
+    if (!request->headed || request->asked || request->cut || request->network.more == NULL ||
+        !d_provider_enter(dom))
+        return;
     request->asked = true;
     request->network.more(request->network.opaque, request->id);
     d_provider_leave(dom);
@@ -2614,6 +2618,11 @@ void d_fetch_abort(os64_dom_t *dom, JSContext *ctx, uint32_t token, void *answer
         d_request_end(dom, request, true);
         return;
     }
+    /* A request a kept window cut (d_requests_cut) ends by its queued
+     * failure, a network error, as other browsers' ended at the commit:
+     * an abort after the cut, the page's or a timeout signal's, has
+     * nothing left to reach. */
+    if (request != NULL && request->cut) return;
     if (request != NULL && !request->headed) {
         /* Still out: the promise rejects with the reason, and the host
          * stops. */
@@ -2767,7 +2776,8 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
 enum { STEP_WHOLE, STEP_HEAD, STEP_PIECE, STEP_END };
 
 static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, const os64_dom_response_t *response,
-                                     const uint8_t *bytes, size_t length, bool ok, os64_js_outcome_t *outcome)
+                                     const uint8_t *bytes, size_t length, bool ok, bool cut,
+                                     os64_js_outcome_t *outcome)
 {
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     os64_memset(outcome, 0, sizeof(*outcome));
@@ -2783,9 +2793,12 @@ static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, 
     DRequest *request = d_request_find(dom, token);
     /* Nothing waits on the token, or the answer is out of its order: a
      * whole answer or a head for a request whose head came, a piece or an
-     * end for one whose head did not. An empty piece is no piece. */
+     * end for one whose head did not. An empty piece is no piece. A cut
+     * request takes its queued failure, never its producer's answers
+     * (`cut`), and neither an XMLHttpRequest's timeout (xhr.c) nor a
+     * fetch's signal (d_fetch_abort) answers it first. */
     bool body = step == STEP_PIECE || step == STEP_END;
-    if (request == NULL || request->headed != body || (body && request->part == NULL) ||
+    if (request == NULL || request->cut != cut || request->headed != body || (body && request->part == NULL) ||
         (step == STEP_PIECE && length == 0))
         return OS64_JS_OK;
     os64_js_outcome_t begin;
@@ -2820,24 +2833,61 @@ static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, 
 os64_js_status_t os64_dom_fetched(os64_dom_t *dom, uint32_t token, const os64_dom_response_t *response,
                                   os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_WHOLE, response, NULL, 0, false, outcome);
+    return request_step(dom, token, STEP_WHOLE, response, NULL, 0, false, false, outcome);
 }
 
 os64_js_status_t os64_dom_fetch_head(os64_dom_t *dom, uint32_t token, const os64_dom_response_t *head,
                                      os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_HEAD, head, NULL, 0, false, outcome);
+    return request_step(dom, token, STEP_HEAD, head, NULL, 0, false, false, outcome);
 }
 
 os64_js_status_t os64_dom_fetch_body(os64_dom_t *dom, uint32_t token, const void *bytes, size_t length,
                                      os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_PIECE, NULL, bytes, length, false, outcome);
+    return request_step(dom, token, STEP_PIECE, NULL, bytes, length, false, false, outcome);
 }
 
 os64_js_status_t os64_dom_fetch_end(os64_dom_t *dom, uint32_t token, bool ok, os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_END, NULL, NULL, 0, ok, outcome);
+    return request_step(dom, token, STEP_END, NULL, NULL, 0, ok, false, outcome);
+}
+
+/* A cut request's failure, through the door its producer's network error
+ * would have come by: a whole answer that is no response, or, once its head
+ * came, a body that ends unfinished. Each kind of request says what that is
+ * to a cut one (an XMLHttpRequest's are its abort steps). */
+static void request_cut_task(os64_dom_t *dom, JSValueConst held, uint32_t token, os64_js_outcome_t *outcome)
+{
+    (void)held;
+    static const os64_dom_response_t failed = {.ok = false};
+    DRequest *request = d_request_find(dom, token);
+    if (request == NULL || !request->cut) return;
+    if (!request->headed) request_step(dom, token, STEP_WHOLE, &failed, NULL, 0, false, true, outcome);
+    else if (request->part != NULL) request_step(dom, token, STEP_END, NULL, NULL, 0, false, true, outcome);
+    /* A head with nothing to take its body has no one to tell. */
+    else d_request_end(dom, request, false);
+}
+
+bool d_requests_cut(os64_dom_t *dom, DMessage **reserved, size_t count, size_t *used)
+{
+    *used = 0;
+    if (os64_dom_fetches_pending(dom) > count) return false;
+    /* The list is newest first, and the failures are queued in the order
+     * the requests were made, as the network would have failed them: the
+     * oldest not yet cut is the last such in the list. */
+    d_provider_hold(dom);
+    for (;;) {
+        DRequest *oldest = NULL;
+        for (DRequest *r = dom->requests; r != NULL; r = r->next)
+            if (!r->cut) oldest = r;
+        if (oldest == NULL) break;
+        oldest->cut = true;
+        if (oldest->network.cancel != NULL) oldest->network.cancel(oldest->network.opaque, oldest->id);
+        d_message_reserved_post(dom, reserved[(*used)++], "networking", request_cut_task, oldest->token);
+    }
+    d_provider_leave(dom);
+    return true;
 }
 
 /* ── Installation ────────────────────────────────────────────────────── */
@@ -2848,6 +2898,10 @@ int d_iterator_next(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSC
 {
     JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, 0, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
+    if (d_function_name(ctx, function, "", "next") < 0) {
+        JS_FreeValue(ctx, function);
+        return -1;
+    }
     return JS_DefinePropertyValueStr(ctx, prototype, "next", function, JS_PROP_C_W_E);
 }
 

@@ -55,6 +55,10 @@ idlharness.any.html	Performance interface: performance must inherit property "ge
 idlharness.any.html	Performance interface: performance must inherit property "getEntriesByType(DOMString)" with the proper type
 idlharness.any.html	PerformanceEntry interface object length
 idlharness.any.html	PerformanceEntry interface object name
+idlharness.any.html	PerformanceEntry interface: attribute duration
+idlharness.any.html	PerformanceEntry interface: attribute entryType
+idlharness.any.html	PerformanceEntry interface: attribute name
+idlharness.any.html	PerformanceEntry interface: attribute startTime
 idlharness.any.html	PerformanceEntry interface: existence and properties of interface object
 idlharness.any.html	PerformanceEntry interface: existence and properties of interface prototype object
 idlharness.any.html	PerformanceEntry interface: existence and properties of interface prototype object's "constructor" property

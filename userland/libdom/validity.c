@@ -97,8 +97,13 @@ static int match(void *opaque, const char *pattern, const char *value, size_t le
     int result = -1;
     if (!JS_IsException(re)) {
         JSValue text = JS_NewStringLen(ctx, value, len);
+        /* The binding's own match leaves the page's RegExp statics as the
+         * page's last match left them, as a browser's does; the hold is
+         * given back whatever the match did. */
+        JS_BOOL held = JS_HoldRegExpLegacy(ctx, true);
         JSValue found = JS_IsException(text) ? JS_EXCEPTION
             : JS_Call(ctx, m->dom->regexp_exec->value, re, 1, (JSValueConst *)&text);
+        JS_HoldRegExpLegacy(ctx, held);
         JS_FreeValue(ctx, text);
         if (!JS_IsException(found)) result = JS_IsNull(found) ? 0 : 1;
         JS_FreeValue(ctx, found);
@@ -374,12 +379,6 @@ int d_validity_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_method(dom, ctx, form, "checkValidity", control_member, 0, M_FORM_CHECK) < 0 ||
         d_method(dom, ctx, form, "reportValidity", control_member, 0, M_FORM_REPORT) < 0)
         return -1;
-    /* oninvalid is every element's, the document's and window's (HTML's
-     * GlobalEventHandlers). */
-    JSValueConst holders[] = {dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value,
-                              global};
-    for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-        if (d_event_handler(dom, ctx, holders[i], D_EVENT_INVALID) < 0) return -1;
     return 0;
 }
 

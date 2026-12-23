@@ -56,6 +56,19 @@ typedef struct {
     /* Parse as a browser that runs scripts does (THE PARSE THAT STOPS,
      * below). Off, a script is text like any other and no call stops. */
     bool scripting;
+    /* The document's "allow declarative shadow roots" (HTML § 13.2.6.4.4,
+     * a `template` start tag): a document a navigation makes and
+     * Document.parseHTMLUnsafe's have it; DOMParser's, an XHR's and
+     * createHTMLDocument's do not. Not
+     * NULL, a `template` start tag with `shadowrootmode` attaches a root as
+     * os64_html_parse_fragment_declarative's does (below), with this
+     * policy, and a script in that root stops the parse as any other does.
+     * The root's birth goes into the change log as `attach_shadow`'s does
+     * (a CHILDREN entry on the host, nothing added) and is told to no
+     * listener; its children arrive as any the parser inserts. NULL,
+     * every template is an ordinary one. The policy is borrowed: it
+     * is asked during any call that parses, so it outlives the parser. */
+    const struct os64_html_declarative *declarative;
 } os64_html_options_t;
 
 typedef struct os64_html_attr {
@@ -186,7 +199,9 @@ int64_t os64_html_document_keep(os64_html_document_t *doc, os64_html_node_t *doc
 /* Associate a pre-created inert template Document with a Document in this
  * arena. The association is fixed; nested templates reuse the inert record.
  * Call before exposing template document identity. Existing contents are
- * retagged; creation realms and physical allocation owners are unchanged.
+ * retagged, but not an open declarative template's: its contents are its
+ * host's shadow root, in the host's document. Creation realms and physical
+ * allocation owners are unchanged.
  * The host retains these Document records while nodes or associations name them. */
 int64_t os64_html_document_templates(os64_html_document_t *doc,
                                     os64_html_node_t *document, os64_html_node_t *inert);
@@ -305,8 +320,9 @@ os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
 /* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4: document.open, write and
  * close on a document a script made). `document` is a DOCUMENT node of
- * `doc`'s arena other than its own (os64_html_create_document), HTML, not
- * XML; anything else is OS64_HTML_BAD_ARGUMENT. The parser builds in
+ * `doc`'s arena other than the arena's current document (`doc->document`;
+ * os64_html_create_document makes one), HTML, not XML; anything else is
+ * OS64_HTML_BAD_ARGUMENT. The parser builds in
  * place, in that arena: the nodes it makes are the arena's nodes, so an
  * element a verb moves out of the document (into the page) goes on
  * receiving what later appends add, wherever it now is, and a verb's rules
@@ -357,7 +373,69 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * nothing. */
 os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
                                                   uint8_t created_binding, int64_t *status);
+/* As os64_html_parser_for_document, with declarative shadow roots allowed
+ * under `declarative`'s policy, as os64_html_options_t.declarative gives
+ * a page parser (borrowed the same way: it outlives the parser):
+ * Document.parseHTMLUnsafe's parse, and a later open() of the document it
+ * made. A NULL `declarative` is os64_html_parser_for_document. */
+os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document_t *doc, os64_html_node_t *document,
+                                                              uint8_t created_binding,
+                                                              const struct os64_html_declarative *declarative,
+                                                              int64_t *status);
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
+/* AN ARRIVAL, AND THE PROMOTE: an arena that already holds a document takes
+ * another as its own (a frame's first window keeping its about:blank's
+ * arena for the document that arrives; docs/design/pending/WINDOW_KEPT.md).
+ *
+ * `os64_html_parser_for_arrival` makes a new DOCUMENT node in `doc`'s
+ * arena and a parser that builds it with the page parser's behaviour:
+ * `options`' charset label (copied), scripting and declarative policy
+ * (borrowed, as the page parser's is), the sniff, the prescan
+ * and a late meta, and stops at a script; its limits are the arena's own
+ * parser's, counted from zero, and its nodes are charged to the arena's
+ * budget. OS64_HTML_BAD_ARGUMENT for an XML arena, a fragment's staging
+ * arena, an arena whose own parser is still open, and an arena with
+ * another arrival parser not yet promoted or released; NO_MEMORY with
+ * nothing kept. A document of its own's parser in flight blocks neither
+ * this constructor nor the promote: it builds its own document, whose
+ * nodes the promote does not move.
+ *
+ * CONSTRUCTION WRITES NO STATUS. Until the promote the parser's status is
+ * a block of its own (`os64_html_parser_status`), as a document of its
+ * own's is, and `doc`'s status still describes the document it held; only
+ * the arena's accounting (`node_count`, `arena_bytes`) moves, for what the
+ * parser allocated. Abandoning or destroying the parser before the promote
+ * gives all of that back: the arena then reads as it did before. A host
+ * holds nothing an arrival parses before its promote, since the abandon
+ * gives back its document and every node in it.
+ *
+ * `os64_html_document_promote` makes the parser's document the arena's
+ * document and the parser the arena's parser: `doc->document` and
+ * `doc->html` are the arrival's, `head` and `body` NULL, and the parse
+ * status (`quirks`, `refusal`, `truncated`, the charsets, `input_bytes`,
+ * `work`, the parse errors) is the arrival's from then on, so its limits
+ * are counted from zero. The document left behind keeps its mode on its
+ * own node's `quirks`, as a made document's is kept, and stays in the
+ * arena with every node it had. The parser is then the arena's: it is
+ * fed, ended and finished as `os64_html_parser_new`'s is, its finish
+ * seats its own `html` element if the parse made none, and destroying it
+ * is abandoning it (it never owned the arena). The arena's version moves,
+ * its change log is emptied, so every reader's next
+ * `os64_html_changes` answers -1 and rebuilds from the arena's document,
+ * and the placement stamp (`os64_html_iframe_placed`) moves.
+ * THE PROMOTE TELLS THE LISTENER NOTHING (`os64_html_observe`): no node
+ * moved, and DOM records no mutation for a document's replacement. A host
+ * with a listener resets what the listener derived from the old document.
+ *
+ * The promote requires an arrival parser of `doc` not yet promoted, neither
+ * fed nor ended.
+ * `os64_html_document_may_promote` answers whether it would be taken, and
+ * reads only; the promote answers the same verdict and, on any but
+ * OS64_HTML_OK, changes nothing. */
+os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
+                                                 int64_t *status);
+int64_t os64_html_document_may_promote(const os64_html_document_t *doc, const os64_html_parser_t *p);
+int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t *p);
 const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p);
 const os64_html_attr_t *os64_html_attr(const os64_html_node_t *element, const char *name);
 /* The attribute of namespace `ns` (NULL for none) and local name `local`
@@ -465,14 +543,19 @@ void os64_html_set_binding(const os64_html_node_t *node, uint8_t bits);
  * be collected (`pinned`: a snapshot pin keeps it, or the next collection has
  * not come); or in a subtree never inserted (`unattached`: made, or taken
  * out by the parser, and charged until teardown). And the freed node slots
- * `doc`'s own arena keeps for reuse (`free_slots`). A walk of every live
- * node, for a record: not a call to make per frame. */
+ * `doc`'s own arena keeps for reuse (`free_slots`), and the declarative
+ * templates (os64_html_options_t.declarative) that something still
+ * referred to as they left the parser's open stack (`templates_kept`): a
+ * declarative template is in no tree, and unless something referred to it
+ * as it left, it is freed at the end of the token that took it off the
+ * stack, so each kept one is also an `unattached` element. A walk
+ * of every live node, for a record: not a call to make per frame. */
 typedef struct {
     size_t connected, hosted, documents, held, pinned, unattached;
 } os64_html_census_part_t;
 typedef struct {
     os64_html_census_part_t nodes, elements;
-    size_t free_slots;
+    size_t free_slots, templates_kept;
 } os64_html_census_t;
 void os64_html_census(const os64_html_document_t *doc, os64_html_census_t *out);
 /* WHO HOLDS THE DETACHED: the census's `held` units, each counted (units,
@@ -497,6 +580,11 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
+/* The version less the moves a STATE change of the focus bits alone made
+ * (FOCUS, FOCUS_VISIBLE, FOCUS_WITHIN): it moves with every other change,
+ * so a reader that never reads those bits keeps what it derived while it
+ * stands still. NULL answers zero. */
+uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc);
 /* How many times any document of this program has been made or has moved
  * its version: one compare tells a reader holding many documents that none
  * of them has a version it has not seen. */
@@ -545,6 +633,21 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
 uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc);
 bool os64_html_iframe_src_marked(const os64_html_node_t *node);
 void os64_html_iframe_src_clear(const os64_html_node_t *node);
+/* THE INSERTION FACT: whether an HTML iframe was CONNECTED with an address.
+ * It is decided at each link that connects the iframe (its shadow-including
+ * root becomes a document), by the parser's links as by any verb's, from
+ * the `src` in no namespace as it stands then: an address is a value that,
+ * with ASCII whitespace stripped from both ends, is not empty and is not
+ * about:blank (ASCII case-insensitive, with or without a `?` or `#` part
+ * after it). A move within the document is a removal and an insertion, so
+ * it decides again. A link into a disconnected tree decides nothing, and
+ * neither does a `src` set or removed while the iframe stays where it is:
+ * the answer is the insertion's, which a host reading `src` later cannot
+ * recover (a frame's first window may be kept for its first document only
+ * when its iframe was inserted navigating). A removed iframe keeps the
+ * answer of its last insertion. A clone starts undecided. NULL, a node that
+ * is no HTML iframe, and an iframe never connected answer false. */
+bool os64_html_iframe_addressed(const os64_html_node_t *node);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */
@@ -737,6 +840,10 @@ typedef struct {
     /* TEXT: the text before the change, not NUL-terminated. */
     const char *text_old;
     size_t text_old_len;
+    /* STATE: the element state bits that moved (os64_html_set_state), or 0
+     * for a STATE change of anything else (custom state, adopted sheets),
+     * which a reader cannot narrow. */
+    uint8_t state_moved;
 } os64_html_change_t;
 
 /* NULL `changed` takes the listener away. */
@@ -767,6 +874,7 @@ typedef struct os64_html_change_entry {
     size_t nadded, nremoved;
     const os64_html_node_t *previous_sibling, *next_sibling;
     const char *attr_name, *attr_ns, *attr_local;
+    uint8_t state_moved; /* os64_html_change_t's */
     const struct os64_html_change_entry *next;
 } os64_html_change_entry_t;
 os64_html_reader_t *os64_html_reader_new(os64_html_document_t *doc, uint64_t version);
@@ -809,12 +917,21 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
  *
  * Facts about an element that selectors match and no attribute carries,
  * as bits: FULLSCREEN is the element the Fullscreen API put in the top
- * layer (`:fullscreen`). `set_state` replaces the bits, moves the version
- * when they change (the cascade restyles the element's subtree) and tells
- * no listener. An element only, of `doc`, and only bits named here;
- * anything else is OS64_HTML_BAD_ARGUMENT. */
-#define OS64_HTML_STATE_FULLSCREEN (1u << 0)
-#define OS64_HTML_STATE_ALL        OS64_HTML_STATE_FULLSCREEN
+ * layer (`:fullscreen`); FOCUS, FOCUS_VISIBLE and FOCUS_WITHIN are what
+ * `:focus`, `:focus-visible` and `:focus-within` match, which libdom
+ * writes as its focus moves (docs/design/pending/FOCUS.md § 6).
+ * `set_state` replaces the bits, moves the version when they change, logs
+ * a STATE change whose `state_moved` names the bits that moved (the
+ * cascade restyles what reads them) and tells no listener. An element
+ * only, of `doc`, and only bits named here; anything else is
+ * OS64_HTML_BAD_ARGUMENT. */
+#define OS64_HTML_STATE_FULLSCREEN    (1u << 0)
+#define OS64_HTML_STATE_FOCUS         (1u << 1)
+#define OS64_HTML_STATE_FOCUS_VISIBLE (1u << 2)
+#define OS64_HTML_STATE_FOCUS_WITHIN  (1u << 3)
+#define OS64_HTML_STATE_ALL                                                                        \
+    (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE |          \
+     OS64_HTML_STATE_FOCUS_WITHIN)
 int64_t os64_html_set_state(os64_html_document_t *doc, os64_html_node_t *element, uint8_t state);
 bool os64_html_custom_name(const char *name);
 
@@ -897,7 +1014,8 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * renders changed; like `set_ce` it tells no listener, as DOM queues no
  * mutation record for it.
  *
- * `shadow_host` is a shadow root's host, and NULL for any other node.
+ * `shadow_host` is a shadow root's host, and NULL for any other node;
+ * `template_host` is the same for a template's contents and its template.
  * `shadow_including_parent` is a node's parent, or for a shadow root its
  * host: one step of the climb a question about inheritance through hosts
  * (directionality, language) takes. `shadow_including_root` climbs it to
@@ -906,18 +1024,31 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * descendants, a host's shadow root (and its tree) before the host's
  * children, NULL after the last: the standard's shadow-including tree
  * order. A template's contents are no part of it, as they are no part of
- * the tree. */
+ * the tree.
+ *
+ * OS64_HTML_SHADOW_DECLARATIVE marks a root a declarative template made
+ * (os64_html_parse_fragment_declarative); `attach_shadow` refuses it as
+ * an option, so the parser sets it, and a clone of a clonable declarative
+ * root keeps it (DOM's clone sets the copy's root's declarative to the
+ * original's). `shadow_declarative` reads it and
+ * `shadow_undeclare` clears it, which DOM's attachShadow does when it hands
+ * the root back; nothing drawn depends on it, so neither moves the
+ * version. */
 enum {
     OS64_HTML_SHADOW_OPEN = 1,
     OS64_HTML_SHADOW_CLOSED = 2,
     OS64_HTML_SHADOW_DELEGATES_FOCUS = 4,
     OS64_HTML_SHADOW_CLONABLE = 8,
-    OS64_HTML_SHADOW_SERIALIZABLE = 16
+    OS64_HTML_SHADOW_SERIALIZABLE = 16,
+    OS64_HTML_SHADOW_DECLARATIVE = 32
 };
 bool os64_html_valid_shadow_host(const os64_html_node_t *element);
 os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_node_t *host,
                                           uint8_t options, int64_t *status);
+bool os64_html_shadow_declarative(const os64_html_node_t *root);
+void os64_html_shadow_undeclare(os64_html_document_t *doc, os64_html_node_t *root);
 const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *node);
+const os64_html_node_t *os64_html_template_host(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_parent(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_root(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_next(const os64_html_node_t *root,
@@ -1014,6 +1145,37 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
                                                 const os64_html_node_t *context,
                                                 const char *utf8, size_t len,
                                                 bool scripting, int64_t *status);
+/* As os64_html_parse_fragment, with declarative shadow roots allowed: the
+ * HTML standard's fragment parse with "allow declarative shadow roots"
+ * true, which setHTMLUnsafe and its partials ask for. A `template` start
+ * tag whose `shadowrootmode` is `open` or `closed` (ASCII case-insensitive)
+ * attaches a root to the current node instead of inserting the template,
+ * and what the template holds becomes the root's children, when the
+ * current node is not the parse's own root (a template at the fragment's
+ * top level would make the context element, a node outside the parse, the
+ * host, which other browsers never do), has no root yet, is a valid shadow
+ * host, belongs to the parse's own arena (a document parse's script can
+ * move it into another frame's document, as attach_shadow refuses), and
+ * `declarative->refused` (when not NULL) answers false for it.
+ * The root's mode, and DELEGATES_FOCUS, CLONABLE and SERIALIZABLE, come
+ * from `shadowrootmode` and the presence of `shadowrootdelegatesfocus`,
+ * `shadowrootclonable` and `shadowrootserializable`; it is marked
+ * OS64_HTML_SHADOW_DECLARATIVE. Any other template is an ordinary one.
+ * The roots come back attached to their hosts in the fragment, and the
+ * document counts as having shadow roots from then. A NULL `declarative`
+ * is os64_html_parse_fragment. */
+typedef struct os64_html_declarative {
+    /* True when `host`'s custom element definition disables shadow roots,
+     * which only the caller can know: asked once per template that passed
+     * every other test, and the template is then an ordinary one. */
+    bool (*refused)(void *opaque, const os64_html_node_t *host);
+    void *opaque;
+} os64_html_declarative_t;
+os64_html_node_t *os64_html_parse_fragment_declarative(os64_html_document_t *doc,
+                                                       const os64_html_node_t *context,
+                                                       const char *utf8, size_t len, bool scripting,
+                                                       const os64_html_declarative_t *declarative,
+                                                       int64_t *status);
 /* innerHTML when children_only, outerHTML otherwise; document and fragment
  * nodes have no wrapper. HTML template contents are traversed and HTML void
  * elements have no children/end tag in output. Text escapes &, NBSP, <, >
@@ -1025,6 +1187,24 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
  * Do not run this concurrently with a mutation of the node's document. */
 size_t os64_html_serialize(const os64_html_node_t *node, bool children_only,
                            bool scripting, char *out, size_t cap);
+/* getHTML: os64_html_serialize with the shadow roots `pick` asks for
+ * written, each after its host's start tag (or first, when `node` is the
+ * host and children_only) as the declarative template that would make it
+ * again: `<template shadowrootmode="open|closed"`, then
+ * ` shadowrootdelegatesfocus=""`, ` shadowrootserializable=""` and
+ * ` shadowrootclonable=""` as the root has them, `>`, its children,
+ * `</template>`. A root is written when `serializable` is true and the
+ * root is SERIALIZABLE, or it is one of `roots`, which the caller sorts by
+ * address (an unsorted array is the caller's fault: a root it holds may be
+ * missed). A NULL pick is os64_html_serialize: innerHTML, outerHTML and
+ * XMLSerializer write no roots. */
+typedef struct {
+    bool serializable;
+    const os64_html_node_t *const *roots;
+    size_t count;
+} os64_html_shadow_pick_t;
+size_t os64_html_serialize_with(const os64_html_node_t *node, bool children_only, bool scripting,
+                                const os64_html_shadow_pick_t *pick, char *out, size_t cap);
 
 /* XML serialization (DOM Parsing § 3.2.1 with require well-formed false):
  * what XMLSerializer.serializeToString makes of `node` and its subtree, a

@@ -55,12 +55,14 @@ GEOMETRY = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=geometry bash tools/test_yonder_
 
 OWN = 'JS_NewCFunctionDataOwnRealm('
 PLAIN = 'JS_NewCFunctionData('
-# d_method_named's maker, told from d_method's by the name it defines next.
-NAMED = ('magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    JSValue function = {}ctx, fn, argc, '
-         'magic, 1, &dom->anchor->value);\n    if (JS_IsException(function)) return -1;\n'
-         '    name_host_function((const void *)fn, magic, "", name);\n    JSValue text')
-NAMED_OWN = NAMED.format(OWN)
-NAMED_PLAIN = NAMED.format(PLAIN)
+# d_method_held's maker, which d_method's methods are made by too.
+METHOD = ('magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n'
+          '    JSValueConst data[2] = {{dom->anchor->value, held}};\n'
+          '    JSValue function = {}ctx, fn, argc, magic, JS_IsUndefined(held) ? 1 : 2, data);\n'
+          '    if (JS_IsException(function)) return -1;\n'
+          '    name_host_function((const void *)fn, magic, "", name);\n    if (d_function_name')
+METHOD_OWN = METHOD.format(OWN)
+METHOD_PLAIN = METHOD.format(PLAIN)
 # window_cross_descriptor's maker, and the read of the target's own property
 # a mutant puts back in front of it, keeping what it read when {} holds.
 CROSS_MAKER = ('                value = ' + OWN + 'realm, window_cross_call,\n'
@@ -87,10 +89,7 @@ mutants = [
     ('engine-every-data-function-is-own-realm', PATCH,
      '+    s->own_realm = FALSE;', '+    s->own_realm = TRUE;', JS),
     # libdom: each maker the table moves, put back to the caller's context.
-    ('dom-method-runs-in-the-caller', CORE,
-     'magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    JSValue function = ' + OWN + 'ctx, fn, argc, magic, 1, &dom->anchor->value);\n    if (JS_IsException(function)) return -1;\n    name_host_function((const void *)fn, magic, "", name);\n    return',
-     'magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    JSValue function = ' + PLAIN + 'ctx, fn, argc, magic, 1, &dom->anchor->value);\n    if (JS_IsException(function)) return -1;\n    name_host_function((const void *)fn, magic, "", name);\n    return', DOM),
-    ('dom-named-method-runs-in-the-caller', CORE, NAMED_OWN, NAMED_PLAIN, DOM),
+    ('dom-method-runs-in-the-caller', CORE, METHOD_OWN, METHOD_PLAIN, DOM),
     ('dom-getter-runs-in-the-caller', CORE,
      'JSValue get = ' + OWN + 'ctx, fn, 0, get_magic, 1, &dom->anchor->value);',
      'JSValue get = ' + PLAIN + 'ctx, fn, 0, get_magic, 1, &dom->anchor->value);', DOM),
@@ -100,9 +99,11 @@ mutants = [
     ('authority-kept-getter-runs-in-the-caller', CORE,
      OWN + 'ctx, held_get,', PLAIN + 'ctx, held_get,', AUTHORITY),
     ('dom-image-runs-in-the-caller', CLASSIC,
-     OWN + 'ctx,classic,2,C_IMAGE,', PLAIN + 'ctx,classic,2,C_IMAGE,', DOM),
-    ('dom-legacy-arguments-runs-in-the-caller', CLASSIC,
-     OWN + 'ctx,classic,0,C_LEGACY_ARGUMENTS,', PLAIN + 'ctx,classic,0,C_LEGACY_ARGUMENTS,', DOM),
+     OWN + 'ctx,classic,0,C_IMAGE,', PLAIN + 'ctx,classic,0,C_IMAGE,', DOM),
+    ('dom-illegal-interface-runs-in-the-caller', CLASSIC,
+     OWN + 'ctx, illegal_constructor,', PLAIN + 'ctx, illegal_constructor,', DOM),
+    ('dom-legacy-getter-runs-in-the-caller', CLASSIC,
+     OWN + 'ctx,classic,0,kLegacy[i].get,', PLAIN + 'ctx,classic,0,kLegacy[i].get,', DOM),
     ('dom-css-runs-in-the-caller', CSS,
      OWN + 'ctx, css_member,', PLAIN + 'ctx, css_member,', DOM),
     ('dom-event-runs-in-the-caller', EVENT,
@@ -140,10 +141,8 @@ mutants = [
      'os64_js_realm_context(e->dom->realm, OS64_JS_ABI_ID, &out);', PROXY),
     # The two the other suites hold: the refusal of a cross-origin receiver
     # and the parent's matchMedia through a frame's window.
-    ('authority-refusal-runs-in-the-caller', CORE,
-     'magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    JSValue function = ' + OWN + 'ctx, fn, argc, magic, 1, &dom->anchor->value);\n    if (JS_IsException(function)) return -1;\n    name_host_function((const void *)fn, magic, "", name);\n    return',
-     'magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    JSValue function = ' + PLAIN + 'ctx, fn, argc, magic, 1, &dom->anchor->value);\n    if (JS_IsException(function)) return -1;\n    name_host_function((const void *)fn, magic, "", name);\n    return', AUTHORITY),
-    ('geometry-match-media-runs-in-the-caller', CORE, NAMED_OWN, NAMED_PLAIN, GEOMETRY),
+    ('authority-refusal-runs-in-the-caller', CORE, METHOD_OWN, METHOD_PLAIN, AUTHORITY),
+    ('geometry-match-media-runs-in-the-caller', CORE, METHOD_OWN, METHOD_PLAIN, GEOMETRY),
 ]
 
 

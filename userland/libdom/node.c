@@ -70,15 +70,15 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     const DValueMore *more = entry->more;
     if (more == NULL) return;
     const DValue *const records[] = {
-        more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->dataset,
-        more->attributes,
+        more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->part_list,
+        more->dataset, more->attributes, more->aria, more->decodes,
         more->sheet, more->validity, more->files, more->implementation, more->canvas_object,
     };
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++)
         mark_kept(rt, records[i], mark);
     const DQuery *const queries[] = {
         more->children, more->images, more->forms, more->links, more->scripts, more->elements, more->options,
-        more->selected_options, more->labels, more->members, more->bodies, more->style_sheets,
+        more->selected_options, more->labels, more->members, more->bodies, more->style_sheets, more->all,
     };
     for (size_t i = 0; i < sizeof(queries) / sizeof(queries[0]); i++)
         mark_kept_query(rt, queries[i], mark);
@@ -201,6 +201,7 @@ int d_node_kind(const os64_html_node_t *node)
         return kind != 0 ? kind : D_PROTO_HTML_ELEMENT;
     }
     if (node->ns == OS64_HTML_NS_SVG) return D_PROTO_SVG;
+    if (node->ns == OS64_HTML_NS_MATHML) return D_PROTO_MATHML;
     return D_PROTO_ELEMENT;
 }
 
@@ -257,10 +258,17 @@ JSValue d_node_clone(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     if (entry == NULL) return JS_EXCEPTION;
     os64_dom_t *source = d_owner(dom, node);
     os64_html_node_t *copy = os64_page_node_import(dom->state, source->state, node, deep, &status);
-    /* HTML's cloning steps carry a script's ALREADY STARTED to its copy. */
+    /* HTML's cloning steps carry a script's ALREADY STARTED to its copy;
+     * every script of the copy is one a script made (FORCE ASYNC). */
+    if (copy != NULL) d_members_made(copy);
     if (copy != NULL && d_script_copy_marks(dom, node, copy) >= 0 &&
         (status = d_made_in(dom, copy, document)) == OS64_HTML_OK) {
         JSValue made = wrapper_attach(dom, ctx, entry, copy);
+        /* And each element's [[CryptographicNonce]] to its copy's. */
+        if (!JS_IsException(made) && d_members_cloned(dom, ctx, node, copy) < 0) {
+            JS_FreeValue(ctx, made);
+            return JS_EXCEPTION;
+        }
         /* [CEReactions]: the copy's elements with a definition come back
          * upgraded (custom.c), which asks the document just recorded. */
         if (d_custom_upgrade_new(dom, ctx, copy) < 0) {
@@ -322,22 +330,41 @@ const os64_html_node_t *d_node(os64_dom_t *dom, JSContext *ctx, JSValueConst val
 /* Native verbs preflight and migrate state before publishing changes.
  * The borrowed adoption scope lets reactions queue adoption between source
  * removal and destination connection, including an unwrapped detached run. */
-void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node)
+void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node,
+                       const os64_html_node_t *stop, DMoved *moved)
 {
+    *moved = (DMoved){0};
     if (!node || !parent || os64_html_node_document(node) == os64_html_node_document(parent)) return;
     os64_dom_t *from = d_owner(dom, node);
     d_images_moved(dom);
     if (from != dom) d_images_moved(from);
+    /* Decodes kept by wrappers `from` made, not its document's images'
+     * (internal.h, image_decoders). */
+    if (!from->image_decoders) return;
+    /* A fragment is empty once its children are in, so the run they make
+     * under the parent, which ends at `stop`, is remembered. */
+    bool fragment = node->kind == OS64_HTML_FRAGMENT;
+    *moved = (DMoved){fragment ? node->first_child : node, stop, !fragment, from};
+    if (moved->first == NULL) moved->from = NULL;
+}
+void d_documents_committed(const DMoved *moved, int64_t status)
+{
+    if (moved->from == NULL || status != OS64_HTML_OK) return;
+    for (const os64_html_node_t *at = moved->first; at != NULL && at != moved->stop;
+         at = moved->one ? NULL : at->next)
+        d_image_decodes_adopted(moved->from, at);
 }
 int64_t d_insert(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *node,
                   os64_html_node_t *before)
 {
     dom = d_owner(dom, parent);
     d_ranges_sweep(dom);
-    d_documents_moved(dom, parent, node);
+    DMoved moved;
+    d_documents_moved(dom, parent, node, before, &moved);
     DAdopting scope;
     d_adopting_begin(dom, &scope, node, parent);
     int64_t status = os64_page_node_insert(dom->state, parent, node, before);
+    d_documents_committed(&moved, status);
     d_adopting_end(dom, &scope);
     return status;
 }
@@ -352,10 +379,12 @@ int64_t d_replace(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *n
 {
     dom = d_owner(dom, parent);
     d_ranges_sweep(dom);
-    d_documents_moved(dom, parent, node);
+    DMoved moved;
+    d_documents_moved(dom, parent, node, old != NULL ? old->next : NULL, &moved);
     DAdopting scope;
     d_adopting_begin(dom, &scope, node, parent);
     int64_t status = os64_page_node_replace(dom->state, parent, node, old);
+    d_documents_committed(&moved, status);
     d_adopting_end(dom, &scope);
     return status;
 }
@@ -812,6 +841,7 @@ static JSValue method(JSContext *ctx, JSValueConst self, int argc,
         os64_html_create_fragment(dom->document, &status);
     d_string_free(dom, &string);
     if (created == NULL) return d_html_error(ctx, status);
+    d_members_made(created);
     return d_wrap_in(dom, ctx, created, node);
 }
 
@@ -864,7 +894,7 @@ int d_proto_parent(int kind)
     case D_PROTO_FRAGMENT: case D_PROTO_DOCTYPE: case D_PROTO_ATTR:
         return D_PROTO_NODE;
     case D_PROTO_TEXT: case D_PROTO_COMMENT: return D_PROTO_CHARACTER_DATA;
-    case D_PROTO_HTML_ELEMENT: case D_PROTO_SVG: return D_PROTO_ELEMENT;
+    case D_PROTO_HTML_ELEMENT: case D_PROTO_SVG: case D_PROTO_MATHML: return D_PROTO_ELEMENT;
     case D_PROTO_AUDIO: case D_PROTO_VIDEO: return D_PROTO_MEDIA;
     default: return D_PROTO_HTML_ELEMENT;
     }
@@ -921,7 +951,7 @@ int d_node_install(os64_dom_t *dom, JSContext *ctx)
             if ((method_prototypes(methods[i].magic) & D_KIND(kind)) != 0 &&
                 d_method(dom, ctx, prototype, methods[i].name, method, methods[i].argc, methods[i].magic) < 0) return -1;
     }
-    if(d_svg_geometry_prototypes(dom,ctx)<0)return -1;
+    if (d_name_only_prototypes(dom, ctx) < 0 || d_svg_prototypes(dom, ctx) < 0) return -1;
     if (d_shadow_prototypes(dom, ctx) < 0 || d_data_prototypes(dom, ctx) < 0) return -1;
     return d_geometry_install(dom, ctx);
 }
@@ -961,4 +991,94 @@ size_t os64_dom_wrappers(const os64_dom_t *dom, const os64_html_node_t **out, si
             counts->collections_script++;
     }
     return n;
+}
+
+/* ── Namespace lookups (DOM § 4.4, "locate a namespace" and "locate a
+ * namespace prefix") ─────────────────────────────────────────────────── */
+
+#define NS_XML "http://www.w3.org/XML/1998/namespace"
+#define NS_XMLNS "http://www.w3.org/2000/xmlns/"
+
+static const os64_html_node_t *parent_element(const os64_html_node_t *node)
+{
+    const os64_html_node_t *parent = node->parent;
+    return parent != NULL && parent->kind == OS64_HTML_ELEMENT ? parent : NULL;
+}
+
+const os64_html_node_t *d_namespace_start(const os64_html_node_t *node)
+{
+    switch (node->kind) {
+    case OS64_HTML_ELEMENT: return node;
+    case OS64_HTML_DOCUMENT: return d_document_element(node);
+    case OS64_HTML_FRAGMENT: case OS64_HTML_DOCTYPE: return NULL;
+    default: return parent_element(node);
+    }
+}
+
+// An attribute's prefix is the part of its qualified name before the
+// first colon, when it is in a namespace.
+static bool attr_prefix_is(const os64_html_attr_t *attr, const char *prefix)
+{
+    const char *colon = attr->ns != NULL ? os64_strchr(attr->name, ':') : NULL;
+    if (prefix == NULL) return colon == NULL;
+    size_t length = os64_strlen(prefix);
+    return colon != NULL && (size_t)(colon - attr->name) == length && os64_memcmp(attr->name, prefix, length) == 0;
+}
+
+// "Locate a namespace" from `element` for `prefix` (NULL: null): the
+// namespace, or NULL for null.
+static const char *locate_namespace(const os64_html_node_t *element, const char *prefix)
+{
+    if (element != NULL && prefix != NULL && os64_strcmp(prefix, "xml") == 0) return NS_XML;
+    if (element != NULL && prefix != NULL && os64_strcmp(prefix, "xmlns") == 0) return NS_XMLNS;
+    for (const os64_html_node_t *at = element; at != NULL; at = parent_element(at)) {
+        const char *ns = os64_html_namespace_uri(at);
+        if (ns != NULL && (prefix == NULL ? at->prefix == NULL : at->prefix != NULL && os64_strcmp(at->prefix, prefix) == 0))
+            return ns;
+        for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
+            if (attr->ns == NULL || os64_strcmp(attr->ns, NS_XMLNS) != 0) continue;
+            const char *local = d_attr_local(attr->name, attr->ns);
+            bool declares = prefix != NULL ? attr_prefix_is(attr, "xmlns") && os64_strcmp(local, prefix) == 0
+                                           : attr_prefix_is(attr, NULL) && os64_strcmp(local, "xmlns") == 0;
+            if (declares) return attr->value[0] != '\0' ? attr->value : NULL;
+        }
+    }
+    return NULL;
+}
+
+// "Locate a namespace prefix" from `element` for `ns`: the prefix, or NULL.
+static const char *locate_prefix(const os64_html_node_t *element, const char *ns)
+{
+    for (const os64_html_node_t *at = element; at != NULL; at = parent_element(at)) {
+        const char *own = os64_html_namespace_uri(at);
+        if (own != NULL && at->prefix != NULL && os64_strcmp(own, ns) == 0) return at->prefix;
+        for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next)
+            if (attr_prefix_is(attr, "xmlns") && os64_strcmp(attr->value, ns) == 0)
+                return d_attr_local(attr->name, attr->ns);
+    }
+    return NULL;
+}
+
+JSValue d_namespace_lookup(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *start, int magic, int argc,
+                           JSValueConst *argv)
+{
+    if (argc < 1) return JS_ThrowTypeError(ctx, "1 argument required, but only 0 present.");
+    // The argument is a nullable DOMString: undefined and null are null.
+    DString text = {0};
+    bool null = JS_IsNull(argv[0]) || JS_IsUndefined(argv[0]);
+    if (!null && !d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
+    const char *arg = null || text.length == 0 ? NULL : text.data;
+    JSValue result;
+    if (magic == D_NS_LOOKUP_PREFIX) {
+        const char *prefix = arg != NULL ? locate_prefix(start, arg) : NULL;
+        result = prefix != NULL ? JS_NewString(ctx, prefix) : JS_NULL;
+    } else if (magic == D_NS_LOOKUP_URI) {
+        const char *ns = locate_namespace(start, arg);
+        result = ns != NULL ? JS_NewString(ctx, ns) : JS_NULL;
+    } else {
+        const char *ns = locate_namespace(start, NULL);
+        result = JS_NewBool(ctx, ns == NULL ? arg == NULL : arg != NULL && os64_strcmp(ns, arg) == 0);
+    }
+    d_string_free(dom, &text);
+    return result;
 }

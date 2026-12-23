@@ -53,6 +53,7 @@ EVENT_C = 'userland/libdom/event.c'
 UI_TEXT_C = 'userland/libos64/ui_text.c'
 CONTROLS_C = 'userland/libdom/controls.c'
 WINDOW_C = 'userland/libdom/window.c'
+FOCUS_C = 'userland/libdom/focus.c'
 FORMS_C = 'userland/libdom/forms.c'
 RESOLVE_C = 'userland/libpage/resolve.c'
 SHEETS_C = 'userland/libdom/sheets.c'
@@ -163,7 +164,7 @@ mutants = [
      '        {"NodeList", collection}, {"HTMLCollection", dom->static_list->value},', (DOM,)),
     ('hidden-on-element', MIXIN_C, '{"hidden", R_HIDDEN, true, HTML_ELEMENTS}', '{"hidden", R_HIDDEN, true, ELEMENTS}',
      (DOM,)),
-    ('tab-index-html-only', MIXIN_C, '{"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG}',
+    ('tab-index-html-only', MIXIN_C, '{"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG_OR_MATHML}',
      '{"tabIndex", R_TAB_INDEX, true, HTML_ELEMENTS}', (DOM,)),
     ('title-on-element', CLASSIC_C,
      'd_accessor(dom,ctx,dom->prototypes[D_PROTO_HTML_ELEMENT]->value,"title",classic,C_TITLE,true)',
@@ -246,9 +247,9 @@ mutants = [
      '    JSValue event_target = d_interface_new(ctx, "EventTarget", 0, false ? target_construct : NULL, target,\n'
      '                                           JS_UNDEFINED);', (DOM,)),
     ('window-constructible', EVENT_C,
-     '    JSValue window = d_interface_new(ctx, "Window", 0, NULL, dom->window_prototype->value, event_target);',
-     '    JSValue window = d_interface_new(ctx, "Window", 0, target_construct, dom->window_prototype->value,\n'
-     '                                     event_target);', (DOM,)),
+     '        : d_interface_new(ctx, "Window", 0, NULL, dom->window_prototype->value, event_target);',
+     '        : d_interface_new(ctx, "Window", 0, target_construct, dom->window_prototype->value, event_target);',
+     (DOM,)),
     ('interfaces-not-adopted', EVENT_C,
      '                     JS_VALUE_GET_PTR(own) == JS_VALUE_GET_PTR(function) && JS_SetPrototype(ctx, value, parent) < 0)',
      '                     JS_VALUE_GET_PTR(own) == JS_VALUE_GET_PTR(function) && false)', (DOM,)),
@@ -373,8 +374,8 @@ mutants = [
     ('radio-set-any-value', COLLECTION_C,
      '            if (length != wanted.length || os64_memcmp(text, wanted.data != NULL ? wanted.data : "", length) != 0)\n                continue;',
      '            if (false)\n                continue;', (DOM,)),
-    ('node-list-has-names', COLLECTION_C, '        if (!query->elements || query->node_list) return 0;',
-     '        if (!query->elements) return 0;', (DOM,)),
+    ('node-list-has-names', COLLECTION_C, '    if (!query->elements || query->node_list) return 0;',
+     '    if (!query->elements) return 0;', (DOM,)),
     ('output-value-keeps-no-default', FORMS_C,
      '                  keep_default(dom, ctx, entry, kept.data != NULL ? kept.data : "", kept.length);',
      '                  true;', (DOM,)),
@@ -797,9 +798,9 @@ mutants = [
     ('scope-a-string', ELEMENTS_C, '    {"scope", "scope", K_ENUM,', '    {"scope", "scope", K_STRING,', (DOM,)),
     ('title-text-unset', ELEMENTS_C, '    JSValue result = d_content_set(dom, ctx, node, D_TEXT_CONTENT, text);',
      '    JSValue result = JS_UNDEFINED;\n    (void)d_content_set;', (DOM,)),
-    ('window-handlers-off-the-body', ELEMENTS_C,
-     '    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value;',
-     '    JSValueConst body = dom->prototypes[D_PROTO_HTML_ELEMENT]->value;', (DOM,)),
+    ('window-handlers-off-the-body', EVENT_C,
+     'static const HandlerRun kBodyRuns[] = {RUN(kBodyHandlers), RUN(kWindowHandlers), RUN(kGamepadHandlers)};',
+     'static const HandlerRun kBodyRuns[] = {RUN(kBodyHandlers), RUN(kGamepadHandlers)};', (DOM,)),
     # P6b. the tables' collections and tree verbs
     ('rows-in-tree-order', COLLECTION_C, '    unsigned groups = query->kind == D_QUERY_TABLE_ROWS ? 3 : 1;',
      '    unsigned groups = query->kind == D_QUERY_TABLE_ROWS ? 1 : 1;', (DOM,)),
@@ -963,20 +964,27 @@ mutants = [
      '    if (html_element(node, OS64_HTML_TAG_BUTTON)) return false;', (DOM,)),
     ('canceled-box-kept', WINDOW_C, '        if (canceled) {\n            int64_t status = os64_page_node_set_checked',
      '        if (false) {\n            int64_t status = os64_page_node_set_checked', (DOM,)),
-    ('disabled-button-submits', WINDOW_C, '    if (form == NULL || disabled(node)) return 1;', '    if (form == NULL) return 1;', (DOM,)),
-    ('click-plain-with-switch', WINDOW_C, '    if (dom->ui_prototypes[D_UI_MOUSE] != NULL)\n        return fire_made',
-     '    if (false)\n        return fire_made', (DOM,)),
+    # DEFENSIVE, expected MISSED: the dispatch refuses a click on a disabled
+    # control before click_activate, so no path the suites drive reaches
+    # this check with one; it stays so the activation never depends on that.
+    ('disabled-button-submits', WINDOW_C, '    if (form == NULL || d_control_disabled(node)) return 1;',
+     '    if (form == NULL) return 1;', (DOM,)),
+    ('click-plain-with-switch', WINDOW_C,
+     '    if (dom->ui_prototypes[D_UI_MOUSE] != NULL) {\n        JSValue event = d_click_event_new',
+     '    if (false) {\n        JSValue event = d_click_event_new', (DOM,)),
     ('submit-plain-event', WINDOW_C, 'fire_made(dom, ctx, form, d_submit_event_new(dom, ctx, submitter))',
      'fire(dom, ctx, form, "submit", true, true)', (DOM,)),
     ('press-held-on-release', YONDER_C, 'bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;',
      'bool held = pressed;', (SCRIPTS,)),
     ('press-detail-zero', YONDER_C, '    ev.detail = press ? 1 : 0;', '    ev.detail = press ? 0 : 0;', (SCRIPTS,)),
-    ('focus-related-dropped', YONDER_C,
-     '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, in.related);',
-     '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, NULL);', (SCRIPTS,)),
-    ('blur-related-dropped', YONDER_C,
-     '            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);',
-     '            input_queue_in(lp, IN_BLUR, left, NULL, 0, 0, NULL, 0);', (SCRIPTS,)),
+    # A person's focus move names the other element as relatedTarget: the
+    # document's own steps do (focus.c), which yonder's inputs run.
+    ('focus-related-dropped', FOCUS_C,
+     'fire_focus(dom, ctx, target, "focus", false, old, outcome);\n',
+     'fire_focus(dom, ctx, target, "focus", false, NULL, outcome);\n', (SCRIPTS,)),
+    ('blur-related-dropped', FOCUS_C,
+     'fire_focus(dom, ctx, old, "blur", false, target, outcome);\n',
+     'fire_focus(dom, ctx, old, "blur", false, NULL, outcome);\n', (SCRIPTS,)),
     ('submit-no-submitter', YONDER_C, '                           .related = by != NULL ? by->node : NULL};',
      '                           .related = (by != NULL && false) ? by->node : NULL};', (SCRIPTS,)),
     ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),

@@ -50,6 +50,13 @@ struct os64_js_realm {
     unsigned installing;
     int32_t output_handle;
     uint32_t console_depth;
+    /* Line mode (os64_js_install_output_lines): `line` gathers what the
+     * output writes until a line ends, starting with the prefix, so each
+     * line reaches the handle in one write. NULL in the plain mode, which
+     * writes each piece as it comes. A host allocation, freed by destroy. */
+    char *line;
+    size_t line_used, line_prefix;
+    bool line_continues;
 };
 
 typedef struct SetupCall {
@@ -878,6 +885,67 @@ static void discard_exception(JSContext *context)
     JS_FreeValue(context, secondary);
 }
 
+/* Appends a frame's line at *at: each of `parts` (NULL ends them), then
+ * the newline that ends it; false once one did not fit, leaving what did.
+ * A byte of a part below 0x20, and 0x7F, is written as '?': a function's
+ * name is the page's to write, and a line break in one would make a frame
+ * two lines, the first of them in any place it liked. */
+static bool stack_put(char *out, size_t cap, size_t *at, const char *const *parts)
+{
+    for (; *parts != NULL; parts++)
+        for (const char *p = *parts; *p != 0; p++) {
+            if (*at + 1 >= cap) return false;
+            unsigned char c = (unsigned char)*p;
+            out[(*at)++] = c < 0x20 || c == 0x7F ? '?' : (char)c;
+            out[*at] = 0;
+        }
+    if (*at + 1 >= cap) return false;
+    out[(*at)++] = '\n';
+    out[*at] = 0;
+    return true;
+}
+
+JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated)
+{
+    if (truncated != NULL) *truncated = false;
+    if (out == NULL || cap == 0) return false;
+    out[0] = 0;
+    int count = context != NULL ? JS_GetErrorFrames(context, error, 0, NULL, 0) : -1;
+    if (count < 0) return false;
+    size_t at = 0;
+    bool whole = true;
+    for (int i = 0; i < count && whole; i++) {
+        JSErrorFrame frame;
+        JS_GetErrorFrames(context, error, i, &frame, 1);
+        const char *file = frame.file != JS_ATOM_NULL ? JS_AtomToCString(context, frame.file) : NULL;
+        const char *name = JS_IsString(frame.name) ? JS_ToCString(context, frame.name) : NULL;
+        if ((frame.file != JS_ATOM_NULL && file == NULL) || (JS_IsString(frame.name) && name == NULL)) {
+            discard_exception(context);
+            whole = false;
+        }
+        char place[32] = "";
+        if (frame.line != 0)
+            os64_snprintf(place, sizeof(place), ":%d:%d", frame.line, frame.column);
+        const char *shown = name != NULL && name[0] != 0 ? name : "<anonymous>";
+        /* A frame with a function and no script is "f (<anonymous>)", as
+         * V8 writes it, so that a name is never the last thing on a line,
+         * where a reader takes the place from. A host implementation's
+         * frame is written as a script's: the record is the host's, and
+         * keeps the place a page's `stack` does not show. */
+        if (whole && frame.kind == JS_ERROR_FRAME_COMPILE)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", file, place, NULL});
+        else if (whole && frame.kind == JS_ERROR_FRAME_NATIVE)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (native)", NULL});
+        else if (whole)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (",
+                                                                   file != NULL ? file : "<anonymous>", place, ")", NULL});
+        if (file != NULL) JS_FreeCString(context, file);
+        if (name != NULL) JS_FreeCString(context, name);
+    }
+    if (truncated != NULL) *truncated = !whole;
+    return true;
+}
+
 /* Conversion and property access can execute script. Keep the original turn
  * armed and the public entry guard held while extracting diagnostics. */
 static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
@@ -893,24 +961,19 @@ static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueCo
         discard_exception(context);
     }
     if (!JS_IsObject(value) || observe(runtime)) return;
-    JSValue stack = JS_GetPropertyStr(context, value, "stack");
-    if (JS_IsException(stack)) {
-        discard_exception(context);
-    } else if (JS_IsString(stack)) {
-        text = JS_ToCString(context, stack);
-        if (text != NULL) {
-            out->diagnostic_truncated |= copy_text(out->stack_trace, sizeof(out->stack_trace), text);
-            JS_FreeCString(context, text);
-        } else {
-            discard_exception(context);
-        }
-    }
-    JS_FreeValue(context, stack);
+    /* The frames are the engine's capture, which no script can change, and
+     * only those: a host reads a place from this text, and a `stack` is
+     * the page's to write, so a value holding no capture leaves it empty. */
+    bool cut = false;
+    if (os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut))
+        out->diagnostic_truncated |= cut;
 }
 
 /* A checkpoint must not create more jobs by calling a rejection reason's
- * toString. Read string data on a real Error, or render a primitive; other
- * objects keep the fixed fallback. Error proxies do not pass JS_IsError. */
+ * toString. Read string data on a real Error (its own `message`, and its
+ * frames from the engine's capture, os64_js_error_stack, never its
+ * `stack`, as diagnostic says), or render a primitive; other objects keep
+ * the fixed fallback. Error proxies do not pass JS_IsError. */
 static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                                  os64_js_outcome_t *out)
 {
@@ -920,12 +983,10 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
         return;
     }
     if (!JS_IsError(context, value) || observe(runtime)) return;
-    const char *names[] = {"message", "stack"};
-    char *fields[] = {out->message, out->stack_trace};
-    const size_t sizes[] = {sizeof(out->message), sizeof(out->stack_trace)};
-    for (size_t i = 0; i < 2 && !observe(runtime); i++) {
-        JSAtom name = JS_NewAtom(context, names[i]);
-        if (name == JS_ATOM_NULL) { discard_exception(context); break; }
+    JSAtom name = JS_NewAtom(context, "message");
+    if (name == JS_ATOM_NULL) {
+        discard_exception(context);
+    } else {
         JSPropertyDescriptor descriptor = {0};
         int present = JS_GetOwnProperty(context, &descriptor, value, name);
         JS_FreeAtom(context, name);
@@ -934,7 +995,7 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
             if (JS_IsString(descriptor.value)) {
                 const char *text = JS_ToCString(context, descriptor.value);
                 if (text != NULL) {
-                    out->diagnostic_truncated |= copy_text(fields[i], sizes[i], text);
+                    out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
                     JS_FreeCString(context, text);
                 } else discard_exception(context);
             }
@@ -943,6 +1004,9 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
             JS_FreeValue(context, descriptor.setter);
         }
     }
+    bool cut = false;
+    if (!observe(runtime) && os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut))
+        out->diagnostic_truncated |= cut;
 }
 
 static os64_js_status_t enter(os64_js_runtime_t *runtime, os64_js_outcome_t *out)
@@ -2533,12 +2597,27 @@ JS_PUBLIC os64_js_status_t os64_js_query_callback_capture(const os64_js_query_t 
     return OS64_JS_OK;
 }
 
+/* A set slot is read without the lock: it is written once, by the release
+ * store below, so a thread that sees it non-zero sees the id whole, and
+ * the lock's word is shared by every thread that runs script only while a
+ * slot is first assigned (a binding calls this on nearly every host call).
+ * The engine allocates into a local, so the slot has that one writer. A
+ * caller that reads a slot directly is ordered after the store as long as
+ * the slot passed through this function on its own thread first, which is
+ * what a binding's installation does. */
 JS_PUBLIC JSClassID os64_js_class_id(JSClassID *slot)
 {
     if (slot == NULL) return 0;
+    JSClassID id = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (id != 0) return id;
     while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
-    JSClassID id = JS_NewClassID(slot);
+    id = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (id == 0) {
+        JSClassID fresh = 0;
+        id = JS_NewClassID(&fresh);
+        __atomic_store_n(slot, id, __ATOMIC_RELEASE);
+    }
     __atomic_store_n(&class_lock, 0, __ATOMIC_RELEASE);
     return id;
 }
@@ -4072,7 +4151,7 @@ JS_PUBLIC bool os64_js_realm_take_rejection(os64_js_realm_t *realm, const char *
     return true;
 }
 
-static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
+static bool write_handle(os64_js_realm_t *realm, const char *bytes, size_t size)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
     while (size != 0 && !realm->retired && !realm->staged && !observe(runtime)) {
@@ -4085,6 +4164,42 @@ static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
         size -= (size_t)n;
     }
     return !realm->retired && !realm->staged && !observe(runtime);
+}
+
+#define OUTPUT_LINE_CAP 1024u
+#define OUTPUT_PREFIX_MAX 64u
+
+/* What the line holds so far, written in one call; a line longer than the
+ * buffer goes in pieces, only the first carrying the prefix. */
+static bool line_flush(os64_js_realm_t *realm, bool ended)
+{
+    bool written = write_handle(realm, realm->line, realm->line_used);
+    realm->line_used = 0;
+    realm->line_continues = !ended;
+    return written;
+}
+
+/* The output: straight to the handle, or in line mode into the line until
+ * a line ends. The prefix is kept past the line's OUTPUT_LINE_CAP bytes and
+ * copied to the front of each line. */
+static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
+{
+    if (realm->line == NULL) return write_handle(realm, bytes, size);
+    while (size != 0) {
+        if (realm->line_used == 0 && !realm->line_continues) {
+            os64_memcpy(realm->line, realm->line + OUTPUT_LINE_CAP, realm->line_prefix);
+            realm->line_used = realm->line_prefix;
+        }
+        size_t room = OUTPUT_LINE_CAP - realm->line_used, n = 0;
+        while (n < size && n < room && bytes[n] != '\n') n++;
+        bool ended = n < size && n < room;
+        os64_memcpy(realm->line + realm->line_used, bytes, n + (ended ? 1 : 0));
+        realm->line_used += n + (ended ? 1 : 0);
+        bytes += n + (ended ? 1 : 0);
+        size -= n + (ended ? 1 : 0);
+        if ((ended || realm->line_used == OUTPUT_LINE_CAP) && !line_flush(realm, ended)) return false;
+    }
+    return !realm->retired && !realm->staged && !observe(realm->runtime);
 }
 
 /* Deeper console groups still count; their lines stop moving right. */
@@ -4193,8 +4308,12 @@ static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
  * when there is one, each a string the Error holds or, failing that, its
  * prototype does when that is an ordinary object (a Proxy's traps would be
  * page code: DEBTS.md); then its own stack on the lines after, less one
- * line break at its end. -1 with the exception pending when the engine
- * cannot allocate. */
+ * line break at its end. Under the v8 error dialect a `stack` that is a
+ * string is printed alone, less that line break, as Chrome's console
+ * prints it: V8 lays the head out at its start, and one the page wrote is
+ * shown as written. The dialect asked is the realm's now, which is not the
+ * one an Error made before a change of dialect was laid out in (DEBTS.md).
+ * -1 with the exception pending when the engine cannot allocate. */
 static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
 {
     JSValue fields[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
@@ -4211,6 +4330,17 @@ static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
     }
     JS_FreeValue(context, prototype);
     JS_FreeValue(context, plain);
+    if (status == 0 && JS_IsString(fields[2]) && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_V8) {
+        size_t length;
+        const char *text = JS_ToCStringLen(context, &length, fields[2]);
+        if (text == NULL) status = -1;
+        else {
+            error_sink(sink, text, length != 0 && text[length - 1] == '\n' ? length - 1 : length);
+            JS_FreeCString(context, text);
+        }
+        for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
+        return status;
+    }
     if (status == 0 && JS_IsUndefined(fields[0])) error_sink(sink, "Error", 5);
     if (status == 0) status = sink_string(sink, context, fields[0]);
     else JS_FreeValue(context, fields[0]);
@@ -4541,8 +4671,10 @@ static void restore_output_property(os64_js_realm_t *realm, OutputProperty *prop
     }
 }
 
+/* `prefix` NULL installs the plain mode; otherwise line mode, the prefix
+ * copied (OUTPUT_PREFIX_MAX bytes at most). */
 static os64_js_status_t install_output(os64_js_realm_t *realm,
-                                                int32_t handle, uint32_t names,
+                                                int32_t handle, uint32_t names, const char *prefix,
                                                 os64_js_outcome_t *outcome, bool nested)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
@@ -4552,9 +4684,18 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
     const uint32_t valid = OS64_JS_OUTPUT_PRINT | OS64_JS_OUTPUT_CONSOLE;
     if (handle < 0 || names == 0 || (names & ~valid) != 0)
         return setup_refuse(&call, OS64_JS_BAD_ARGUMENT, "output handle and selected names are required");
+    size_t prefix_length = prefix != NULL ? os64_strlen(prefix) : 0;
+    if (prefix_length > OUTPUT_PREFIX_MAX)
+        return setup_refuse(&call, OS64_JS_BAD_ARGUMENT, "output prefix is longer than 64 bytes");
     result = setup_prepare(&call, realm->output_installed, 1, "<output setup>");
     if (result != OS64_JS_OK) return result;
     if (observe(runtime)) return setup_leave(&call);
+    char *line = NULL;
+    if (prefix != NULL) {
+        line = os64_malloc(OUTPUT_LINE_CAP + OUTPUT_PREFIX_MAX);
+        if (line == NULL) return setup_refuse(&call, OS64_JS_HOST_FAILURE, "no memory for the output's line");
+        os64_memcpy(line + OUTPUT_LINE_CAP, prefix, prefix_length);
+    }
     JSContext *context = realm->context;
     JSValue global = JS_GetGlobalObject(context), console = JS_UNDEFINED;
     JSPropertyDescriptor console_descriptor = {0};
@@ -4612,9 +4753,12 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
             diagnostic(runtime, realm->context, error, outcome);
         }
         JS_FreeValue(context, error);
+        os64_free(line);
     } else {
         realm->output_handle = handle;
         realm->output_installed = true;
+        realm->line = line;
+        realm->line_prefix = prefix_length;
     }
     for (size_t i = 0; i < count; i++) {
         OutputProperty *property = &properties[i];
@@ -4694,6 +4838,8 @@ static os64_js_status_t install_intl(os64_js_realm_t *realm, const char *locale,
         JS_FreeValue(context, global);
     }
     JS_FreeValue(context, intl);
+    /* An install that defines no Intl leaves Date's text unnamed too. */
+    if (installed < 0 || observe(runtime)) JS_SetDateZoneNamer(context, NULL);
     if (installed < 0) setup_exception(realm, outcome);
     else if (!observe(runtime)) realm->intl_installed = true;
     return setup_leave(&call);
@@ -5197,6 +5343,7 @@ JS_PUBLIC void os64_js_destroy_report(os64_js_runtime_t *runtime,
     /* Native metadata remains valid through engine finalizers and tracked
      * bailout. Its independent host allocation ends after that unwind. */
     if (runtime->metadata_selected) os64_free(runtime->owner.metadata);
+    for (size_t i = 0; i < runtime->realm_count; i++) os64_free(runtime->realms[i].line);
     os64_free(runtime);
 }
 
@@ -5308,14 +5455,22 @@ JS_PUBLIC os64_js_status_t os64_js_install_output(os64_js_runtime_t *runtime,
                                                 int32_t handle, uint32_t names,
                                                 os64_js_outcome_t *outcome)
 {
-    return install_output(primary(runtime), handle, names, outcome, false);
+    return install_output(primary(runtime), handle, names, NULL, outcome, false);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_install_output_lines(os64_js_runtime_t *runtime,
+                                                int32_t handle, uint32_t names, const char *prefix,
+                                                os64_js_outcome_t *outcome)
+{
+    if (prefix == NULL) prefix = "";
+    return install_output(primary(runtime), handle, names, prefix, outcome, false);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_realm_install_output(os64_js_realm_t *realm,
                                                 int32_t handle, uint32_t names,
                                                 os64_js_outcome_t *outcome)
 {
-    return install_output(realm, handle, names, outcome, true);
+    return install_output(realm, handle, names, NULL, outcome, true);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_install_intl(os64_js_runtime_t *runtime, const char *locale,

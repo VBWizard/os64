@@ -239,6 +239,18 @@ static void dom_event_handler_cases(void)
         "window.dispatchEvent(new Event('load'));assert(fired===1,'load listener on window');}",
         "handler-body-replace.js");
     dom_script(&f, LOG_IS("'replaced'"), "handler-body-replaced.js");
+    // A handler is a callback function, not an EventListener: one holding an
+    // object that cannot be called is kept, and invoking it does nothing,
+    // its handleEvent never read and nothing thrown (WebIDL's
+    // [LegacyTreatNonObjectAsNull]), on script's dispatch and the host's.
+    dom_script(&f, DOM_ASSERT
+        "{const o=document.getElementById('outer'),lure={get handleEvent(){log.push('looked up');return()=>log.push('called')}};"
+        "o.onclick=null;o.onmouseenter=lure;assert(o.onmouseenter===lure,'a non-callable object is kept');"
+        "o.dispatchEvent(new MouseEvent('mouseenter'));o.onclick=lure;}",
+        "handler-noncallable.js");
+    check(host_dispatch(&f, "outer", "click", &prevented) == OS64_JS_OK && !prevented,
+          "a host event at a non-callable handler is no error");
+    dom_script(&f, LOG_IS("'before|after'"), "handler-noncallable-ignored.js");
     fixture_free(&f);
 }
 
@@ -383,7 +395,9 @@ static void dom_ui_host_cases(void)
     check(dispatched, "ui host: every kind dispatches");
     dom_script(&f, DOM_ASSERT
         "const [m,k,fo,i,s,c]=seen;assert(seen.length===6,'six');"
-        "for(const e of seen)assert(Object.keys(e).length===0&&e.isTrusted,e.type+': no own properties, trusted');"
+        "const get=Object.getOwnPropertyDescriptor(new Event('x'),'isTrusted').get;"
+        "for(const e of seen)assert(Object.keys(e).join()==='isTrusted'&&e.isTrusted&&"
+        "Object.getOwnPropertyDescriptor(e,'isTrusted').get===get,e.type+': isTrusted its one own property, trusted');"
         "assert(m.constructor===MouseEvent&&m.view===window&&m.detail===1&&m.clientX===3&&m.clientY===4&&"
         "m.x===3&&m.y===4&&m.pageX===13&&m.pageY===104&&m.screenX===30&&m.screenY===40&&m.button===2&&"
         "m.buttons===2&&m.which===3&&m.ctrlKey&&!m.shiftKey&&m.getModifierState('Control')&&"
@@ -427,9 +441,60 @@ static void dom_ui_host_cases(void)
         "assert(m.hasOwnProperty('clientX')&&m.clientX===3&&m.which===3&&m.ctrlKey&&!('detail' in m)&&"
         "!('buttons' in m)&&!('view' in m),'mouse: its fields as data, as before');"
         "assert(k.hasOwnProperty('key')&&k.keyCode===97&&!('code' in k),'key: its fields as data');"
-        "for(const e of [fo,i,s])assert(Object.keys(e).length===0&&!('relatedTarget' in e)&&!('submitter' in e),"
+        "for(const e of [fo,i,s])assert(Object.keys(e).join()==='isTrusted'&&!('relatedTarget' in e)&&!('submitter' in e),"
         "e.type+': a plain Event');",
         "ui-host-off.js");
+    fixture_free(&f);
+}
+
+/* isTrusted is [LegacyUnforgeable]: every event holds it as an own
+ * accessor, enumerable and not configurable, with the realm's one getter,
+ * and Event.prototype does not. The rows are the reference capture's
+ * dom.eventCtors for the interfaces libdom has, and the descriptor is
+ * Chrome 159's. */
+static void dom_event_trusted_cases(void)
+{
+    DomFixture f = event_fixture("<!doctype html><body><p id=p>trusted</p></body>", "https://example.test/t.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, DOM_ASSERT
+        "function row(e){return 'isTrusted='+e.isTrusted+' own='+Object.getOwnPropertyNames(e).join()}"
+        "for(const C of [Event,MouseEvent,KeyboardEvent,PointerEvent,WheelEvent,InputEvent,FocusEvent,"
+        "CompositionEvent,UIEvent,CustomEvent])"
+        "assert(row(new C('x'))==='isTrusted=false own=isTrusted',C.name+': '+row(new C('x')));"
+        "const d=Object.getOwnPropertyDescriptor(new Event('x'),'isTrusted');"
+        "assert(d.enumerable&&!d.configurable&&d.set===undefined&&!('value' in d),'the descriptor');"
+        "assert(d.get.name==='get isTrusted'&&d.get.length===0&&!('prototype' in d.get),'the getter');"
+        "assert(Object.getOwnPropertyDescriptor(Event.prototype,'isTrusted')===undefined&&"
+        "!Event.prototype.hasOwnProperty('isTrusted'),'not on Event.prototype');"
+        "function same(e,what){assert(Object.getOwnPropertyDescriptor(e,'isTrusted').get===d.get,what)}"
+        "same(new Event('y'),'one getter for every event');same(new KeyboardEvent('k'),'and every interface');"
+        "same(document.createEvent('Event'),'createEvent');same(document.createEvent('MouseEvent'),'createEvent MouseEvent');"
+        "class Mine extends Event{};same(new Mine('m'),'a script\\'s subclass');"
+        "assert(d.get.call(new Event('z'))===false,'the getter answers for another event');"
+        "let threw=false;try{d.get.call({})}catch(e){threw=e instanceof TypeError}assert(threw,'and throws for a non-event');"
+        "const e=new Event('s');"
+        "assert((function(){'use strict';try{delete e.isTrusted;return false}catch(x){return x instanceof TypeError}})(),"
+        "'it cannot be deleted');"
+        "assert((function(){'use strict';try{e.isTrusted=true;return false}catch(x){return x instanceof TypeError}})()&&"
+        "e.isTrusted===false,'or set');"
+        "assert(!Reflect.defineProperty(e,'isTrusted',{value:true}),'or redefined');"
+        "const keys=[];for(const k in new Event('f'))keys.push(k);assert(keys[0]==='isTrusted'&&keys[1]==='type',"
+        "'for-in reaches it first: '+keys.slice(0,2));",
+        "trusted: an own accessor on every event");
+    os64_js_outcome_t outcome;
+    bool prevented = false;
+    os64_dom_event_t key = plain_event("keydown", true, true);
+    key.kind = OS64_DOM_EVENT_KEY;
+    key.key = "a";
+    dom_script(&f, "globalThis.heard=null;document.onkeydown=e=>{heard=e}", "trusted-setup.js");
+    check(os64_dom_dispatch(f.binding, native_id(f.document->document, "p"), &key, &prevented, &outcome) == OS64_JS_OK,
+          "trusted: the host's key dispatches");
+    dom_script(&f, DOM_ASSERT
+        "const own=Object.getOwnPropertyDescriptor(heard,'isTrusted');"
+        "assert(heard.isTrusted===true&&own.enumerable&&!own.configurable&&"
+        "own.get===Object.getOwnPropertyDescriptor(new Event('x'),'isTrusted').get,'the host\\'s event, trusted');"
+        "heard.initEvent('again',true,true);assert(heard.isTrusted===false,'initEvent untrusts it');",
+        "trusted: the host's event");
     fixture_free(&f);
 }
 
@@ -682,10 +747,12 @@ static void dom_script_flag_cases(void)
           "connected scripts are reported once each, a module among them: innerHTML and started scripts are not");
     check(os64_dom_script_start(f.binding, connected_scripts[2]) == 0, "a reported script was marked started");
     /* The classic methods connect scripts as appendChild does, but
-     * insertAdjacentHTML's are born started; and the dynamic loader's
-     * idiom (src set by property, then appended) connects a src script. */
+     * insertAdjacentHTML's and the HTML family's are born started; and the
+     * dynamic loader's idiom (src set by property, then appended) connects
+     * a src script. */
     dom_script(&f, DOM_ASSERT
         "host.insertAdjacentHTML('beforeend','<script id=adjacent>1<\\/script>');"
+        "host.appendHTMLUnsafe('<script id=unsafe>1<\\/script>');"
         "const loader=document.createElement('script');loader.id='loader';loader.src='/cdn/orchestrate.js';"
         "document.head.append(loader);const after=document.createElement('script');after.id='after';after.text='0';"
         "host.after(after);",
@@ -701,7 +768,8 @@ static void dom_script_flag_cases(void)
     check(connected_count == 5 && connected_scripts[3] == native_id((os64_html_node_t *)root, "loader") &&
           os64_html_attr(connected_scripts[3], "src") != NULL &&
           connected_scripts[4] == native_id((os64_html_node_t *)root, "after"),
-          "append and after connect scripts, a src set by property makes a src script, insertAdjacentHTML's never run");
+          "append and after connect scripts, a src set by property makes a src script, insertAdjacentHTML's and "
+          "appendHTMLUnsafe's never run");
     fixture_free(&f);
 }
 
@@ -1026,6 +1094,7 @@ static void dom_event_cases(void)
     dom_event_window_order_cases();
     dom_event_listens_cases();
     dom_ui_host_cases();
+    dom_event_trusted_cases();
     dom_event_reentry_cases();
     dom_timer_cases();
     dom_timer_site_cases();
