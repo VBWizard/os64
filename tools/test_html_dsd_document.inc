@@ -18,11 +18,12 @@ static void dsd_doc_census(os64_html_document_t *doc, size_t kept, const char *n
 }
 
 /* What the at_stop hook does at a script inside a root: nothing, a write,
- * or holding the host and removing it from the tree. */
+ * holding the host and removing it from the tree, holding the template,
+ * or taking the census (`dsd_stop_unattached`). */
 static const char *dsd_stop_write;
-static bool dsd_stop_remove, dsd_stop_hold_template;
+static bool dsd_stop_remove, dsd_stop_hold_template, dsd_stop_census;
 static HNode *dsd_stop_host, *dsd_stop_template;
-static size_t dsd_stops_in_roots;
+static size_t dsd_stops_in_roots, dsd_stop_unattached;
 static void dsd_at_stop(os64_html_parser_t *p)
 {
     HNode *script = os64_html_parser_script(p);
@@ -34,6 +35,11 @@ static void dsd_at_stop(os64_html_parser_t *p)
     if (!host)
         return;
     dsd_stops_in_roots++;
+    if (dsd_stop_census) {
+        os64_html_census_t c;
+        os64_html_census(doc, &c);
+        dsd_stop_unattached = c.nodes.unattached;
+    }
     if (dsd_stop_hold_template && !dsd_stop_template) {
         /* The parser's current node at the stop is the template whose root
          * the script is in. */
@@ -254,6 +260,28 @@ static void dsd_doc_stop_checks(void)
     }
     dsd_stop_template = NULL;
     check(!live, "held-template leak");
+
+    /* A template is freed at the end of the token that took it off the
+     * stack, not when the parse ends: at a stop in the second root the
+     * first template is gone, and the one still open is the document's
+     * only unattached node. */
+    static const char two[] = "<!doctype html><div id=g><template shadowrootmode=open><p>1</p></template></div>"
+                              "<div id=h><template shadowrootmode=open><script>s</script></template></div>";
+    for (size_t c = 0; c < H_ARRAY(chunkings); c++) {
+        dsd_stops_in_roots = 0;
+        dsd_stop_unattached = 0;
+        dsd_stop_census = true;
+        doc = dsd_doc_parse(two, chunkings[c], true, &policy);
+        dsd_stop_census = false;
+        check(doc && !doc->refusal && dsd_stops_in_roots == 1 && dsd_stop_unattached == 1,
+              "at the stop in the second root (chunk %zu): %zu unattached, wanted the open template alone",
+              chunkings[c], dsd_stop_unattached);
+        if (doc) {
+            dsd_doc_census(doc, 0, "freed by the token");
+            os64_html_document_free(doc);
+        }
+        check(!live, "freed-by-the-token leak");
+    }
 }
 
 /* The root's birth is in the change log as attach_shadow's is: a CHILDREN
