@@ -100,13 +100,22 @@ def child_limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(command, log):
+def tool_limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+# A driver runs under LIMIT, which bounds what a mutant can write. The
+# compiler and the linker do not: their files are the source's size, not
+# the mutant's, and the DOM host's assembly under -g and the sanitizers
+# alone is past 8 MiB.
+def run(command, log, limited=True):
     env = dict(os.environ)
     env["ASAN_OPTIONS"] = "detect_leaks=1"
     with log.open("wb") as stream:
         try:
             result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                    env=env, timeout=CASE_SECONDS, preexec_fn=child_limits)
+                                    env=env, timeout=CASE_SECONDS,
+                                    preexec_fn=child_limits if limited else tool_limits)
             status = result.returncode
         except subprocess.TimeoutExpired:
             status = None
@@ -119,7 +128,7 @@ def run(command, log):
 def compile_source(source, output, original, log):
     command = ["cc"] + FLAGS + ["-I" + str(ROOT / path) for path in INCLUDES]
     command += ["-I" + str((ROOT / original).parent), "-c", str(source), "-o", str(output)]
-    status, excerpt = run(command, log)
+    status, excerpt = run(command, log, limited=False)
     return status == 0, excerpt
 
 
@@ -147,7 +156,8 @@ def main():
 
         def link(executable, changed=None):
             paths = [changed[1] if changed and path == changed[0] else objects[path] for path in sources]
-            status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log")
+            status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log",
+                                  limited=False)
             return status == 0, excerpt
 
         driver = work / "baseline"

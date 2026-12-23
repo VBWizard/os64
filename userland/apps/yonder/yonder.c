@@ -1259,7 +1259,11 @@ typedef struct Page {
     // parent's when `frame_inherits` (an about:blank document, a srcdoc
     // one, and the empty one of a frame past the bounds, whose relative
     // references resolve against the parent's base: page_base_address),
-    // its final address's for any other load, opaque for the empty
+    // the asker's for an about:blank a script asked for (`frame_asked`,
+    // below; as its binding was made with, so an opaque one carries the
+    // cluster's token, as do the frames that inherit it; a new opaque one
+    // when the asker's is a file's, frame_blank), its final
+    // address's for any other load, opaque for the empty
     // document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
     // nothing of a frame that never has); `frame_keepable`, whether the
@@ -1290,9 +1294,24 @@ typedef struct Page {
     // ask, which its document.referrer is judged from while it does not
     // inherit (frame_document_of; a srcdoc document's referrer is its
     // parent's origin whoever asked, a reload of one included); NULL when
-    // its parent's attributes loaded it, and for an about:blank document.
+    // its parent's attributes loaded it, and for an about:blank document
+    // nobody asked for.
+    // AN ABOUT:BLANK A SCRIPT ASKED FOR (`frame_asked`; frame_blank)
+    // is the asker's document, as other browsers make it: of its origin as
+    // its binding was made with, an opaque one the same identity
+    // (frame_origin; navigation_source), except that a file's ask makes a
+    // new opaque origin the asker cannot reach (frame_blank, as Chrome
+    // does), and of its encryption (`encrypted`),
+    // its fallback base the asker's document base as it was at the ask
+    // (`frame_base`, a copy, which page_base_address answers), its
+    // referrer judged from the asker's address against about:blank, which
+    // is the asker's origin alone, and its cookies of the address its
+    // parent's are of (the parent's own, or, for a parent that inherits,
+    // the address of the document it inherits from), none while its origin
+    // is not that address's (the cookie door, script_cookie_address).
     // The Page's, freed with it and replaced at each commit.
-    char *frame_asker;
+    char *frame_asker, *frame_base;
+    bool frame_asked;
     // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
     // bits, so a frame owed nothing costs the rotation one compare. A
     // document's own (FRAME_OWES_DOCUMENT: its DOMContentLoaded and its
@@ -1328,7 +1347,8 @@ typedef struct Page {
     bool frames_owed, frame_counted, frame_held, frame_failed, load_begun;
     // The page's document arrived encrypted, as the head of its load said
     // (a root's stream, a frame's FrameLoad); an inheriting frame
-    // document's is its parent's (page_encrypted).
+    // document's is its parent's (page_encrypted); an about:blank a script
+    // asked for is its asker's, as it was at the ask (frame_commit_facts).
     bool encrypted;
     // A frame's document's Last-Modified, epoch seconds, as its load's
     // head said it (frame_commit); 0 for none, and for an empty document.
@@ -4636,6 +4656,8 @@ static void page_child_free(Page *child)
     child->frame_paint_cache = NULL;
     os64_free(child->frame_asker);
     child->frame_asker = NULL;
+    os64_free(child->frame_base);
+    child->frame_base = NULL;
     page_clear(child);
     os64_free(child);
 }
@@ -4805,7 +4827,9 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // and origin of the document that asked as they were at its ask
 // (yonder_navigation_t), its Referer and the request's initiator, which
 // outlive that document (NULL `from`: the target's parent for a frame, the
-// target itself for a root, as they are now);
+// target itself for a root, as they are now), and with them its document
+// base URL (`base`, NULL for none) and encryption, which an about:blank it
+// asks a frame for is made of (Page.frame_asked);
 // `by_person`, a person's input on it asked rather than the page itself,
 // which a root's request carries (WAY_BY_PERSON) and a frame's load does
 // not, its request having no such bit until F.10.3 adds one;
@@ -4818,6 +4842,8 @@ typedef struct {
     const char *from;
     const way_origin_t *origin;
     bool by_person, replace, replace_asked;
+    const char *base;
+    bool encrypted;
 } PageAsk;
 
 static void frame_navigate(Page *c);
@@ -5275,7 +5301,9 @@ static char *page_address(Page *p, size_t *cap)
 // (`frame_inherits`), whose fallback is its creator's document base URL:
 // the parent document's base (moved by a `<base href>` there, or itself
 // inherited when the parent shows such a document too), taken as the
-// parent's document stands now rather than when this one was made. An
+// parent's document stands now rather than when this one was made; and an
+// about:blank a script asked for, whose fallback is the asker's document
+// base as it was at the ask (Page.frame_base). An
 // empty document of an opaque origin (a refused or failed frame's)
 // inherits nothing: its "about:blank" resolves no relative reference. This
 // is a base and not the document's address: a frame's chain, its location
@@ -5290,7 +5318,8 @@ static bool page_base_address(Page *p, char *out, size_t cap)
     Page *top = p;
     for (; top->parent != NULL && top->frame_inherits; top = top->parent)
         up++;
-    if (os64_strcopy(out, cap, page_address(top, &have)) >= cap)
+    const char *own = top->frame_base != NULL ? top->frame_base : page_address(top, &have);
+    if (os64_strcopy(out, cap, own) >= cap)
         return false;
     char fallback[OS64_FETCH_URL_MAX];
     for (; up > 0; up--) {
@@ -5332,18 +5361,20 @@ static bool page_encrypted(Page *p)
 // at `from` by the default policy, strict-origin-when-cross-origin. A
 // fetched document's is way_referrer's; an about:blank one's (`inherits`)
 // is `from` whole, the document it inherits from being of its origin; a
-// srcdoc document's (`srcdoc`, which inherits too) is judged against
-// about:srcdoc, an opaque origin that is potentially trustworthy
-// (way_referrer_for): `from`'s origin alone. So none when `from` is no
-// http or https page. The kept commit's arrival and the member's document
-// both ask here, so the two cannot disagree.
-static void frame_referrer(const char *from, const char *to, bool inherits, bool srcdoc, char *out, size_t cap)
+// srcdoc document's (which inherits too), and an about:blank a script
+// asked for, are judged against their own address (`about`:
+// "about:srcdoc" or "about:blank"), an opaque origin that is potentially
+// trustworthy (way_referrer_for): `from`'s origin alone. So none when
+// `from` is no http or https page. The kept commit's arrival and the
+// member's document both ask here, so the two cannot disagree.
+static void frame_referrer(const char *from, const char *to, bool inherits, const char *about, char *out,
+                           size_t cap)
 {
     out[0] = '\0';
-    if (srcdoc) {
+    if (about != NULL) {
         way_request_t request = {0};
         request.policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-        if (!way_referrer_for(&request, from, "about:srcdoc", out, cap))
+        if (!way_referrer_for(&request, from, about, out, cap))
             out[0] = '\0';
         return;
     }
@@ -5364,20 +5395,26 @@ static void frame_referrer(const char *from, const char *to, bool inherits, bool
 // other browsers' initial about:blank reads "complete"; and in `text` its
 // referrer (frame_referrer: from its parent, or from the document whose
 // script navigated it, Page.frame_asker, when it does not inherit), and
-// an inheriting document's fallback base, its creator's document base as
-// page_base_address reads it now (none when that cannot be read: its
-// scripts then resolve only absolute references, as about:blank does).
+// the fallback base of a document that takes one, an inheriting one's
+// creator's document base as page_base_address reads it now, an asked
+// about:blank's the asker's at its ask (none when that cannot be read:
+// its scripts then resolve only absolute references, as about:blank
+// does). An asked about:blank's cookies are of the address its parent's
+// are of (Page.frame_asked; scripts.c member_asks_as).
 static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text)
 {
     size_t have;
     char *referrer = text->referrer;
     const char *parent = page_address(c->parent, &have);
     const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
-    frame_referrer(from, c->way.url, c->frame_inherits, c->frame_srcdoc, referrer, sizeof(text->referrer));
+    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;
+    frame_referrer(from, c->way.url, c->frame_inherits, about, referrer, sizeof(text->referrer));
     document->serial = c->serial;
     document->initial = !c->frame_navigated && c->frame_keepable;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
-    document->base = c->frame_inherits && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;
+    bool based = c->frame_inherits || c->frame_asked;
+    document->base = based && page_base_address(c, text->base, sizeof(text->base)) ? text->base : NULL;
+    document->cookies_of_holder = c->frame_asked;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
     document->loaded = c->load_begun || !c->frame_navigated;
@@ -5549,6 +5586,16 @@ static void frame_owe(Page *c, uint8_t bits)
     frames_unheard_look(c);
 }
 
+// A copy of `text` of its own, NULL on no memory.
+static char *text_copy(const char *text)
+{
+    size_t n = os64_strlen(text) + 1;
+    char *copy = os64_malloc(n);
+    if (copy != NULL)
+        os64_memcpy(copy, text, n);
+    return copy;
+}
+
 // What every commit of a document into frame `c` says of it, whether the
 // document is in a new arena (frame_commit) or the arena the frame's window
 // keeps (frame_commit_kept): it is the document of `url`, of `origin`
@@ -5556,13 +5603,16 @@ static void frame_owe(Page *c, uint8_t bits)
 // as `head` says (its encryption and its Last-Modified; NULL for an empty
 // document, neither), from a srcdoc navigation or not (Page.frame_srcdoc:
 // a load's commit, `head` given, of a srcdoc load), asked for by the
-// load's asker (Page.frame_asker); the events
+// load's asker (Page.frame_asker), or, for an about:blank a script asked
+// for (`asked`, frame_blank), by `asked`'s asker, whose encryption
+// and base it takes (Page.frame_asked); the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, and its
 // hashchanges), as do its session entries, its load and its wait, and the
 // new document has loaded nothing yet. The frame has navigated, so its
 // window is kept for no later document (frame_keepable), and it has
 // committed one document more (frame_commits).
-static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head)
+static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head,
+                               const PageAsk *asked)
 {
     c->frame_commits++;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
@@ -5575,22 +5625,24 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     c->frame_navigated = true;
     c->frame_keepable = false;
     // Who asked for this document, when a script's navigation did
-    // (FrameLoad.asker):
-    // a load's commit keeps the address; with no memory for it the parent's
-    // address stands in.
+    // (FrameLoad.asker, or the asked about:blank's ask): its address is
+    // kept, and an asked about:blank's base; with no memory for the address
+    // the parent's stands in, and for the base the document's own address.
     os64_free(c->frame_asker);
-    c->frame_asker = NULL;
-    if (head != NULL && c->load != NULL && c->load->asker) {
-        size_t n = os64_strlen(c->load->referrer) + 1;
-        c->frame_asker = os64_malloc(n);
-        if (c->frame_asker != NULL)
-            os64_memcpy(c->frame_asker, c->load->referrer, n);
-    }
+    os64_free(c->frame_base);
+    c->frame_asker = c->frame_base = NULL;
+    c->frame_asked = asked != NULL;
+    const char *asker = asked != NULL ? asked->from
+        : head != NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;
+    if (asker != NULL)
+        c->frame_asker = text_copy(asker);
+    if (asked != NULL && asked->base != NULL)
+        c->frame_base = text_copy(asked->base);
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
     page_session_free(c);
     c->loaded = c->load_begun = c->frame_failed = false;
     c->frames_wait_set = c->frames_wait_due = 0;
-    c->encrypted = head != NULL && head->encrypted;
+    c->encrypted = asked != NULL ? asked->encrypted : head != NULL && head->encrypted;
     if (head == NULL ||
         !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
         c->frame_modified = 0;
@@ -5606,7 +5658,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
 // refused that window goes on without one (frame_windowless). False,
 // nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
-                         const way_origin_t *origin, const way_head_t *head)
+                         const way_origin_t *origin, const way_head_t *head, const PageAsk *asked)
 {
     if (!frames_drop(c))
         return false;
@@ -5620,7 +5672,7 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     page_doc_set(c, doc);
     c->state = state;
     c->frame_doc_cluster = false;
-    frame_commit_facts(c, url, origin, head);
+    frame_commit_facts(c, url, origin, head, asked);
     // A person's touch is the window's (HTML's activation is a Window's): a
     // commit that makes a new window starts it over, and a host made for it
     // later inherits only a touch made after now (frame_join); a commit that
@@ -5677,7 +5729,7 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
     frame_document_leave(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
-    frame_commit_facts(c, url, origin, head);
+    frame_commit_facts(c, url, origin, head, NULL);
     yonder_frame_document_t document;
     frame_document_text_t text;
     frame_document_of(c, &document, &text);
@@ -5686,13 +5738,24 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
 }
 
 // An empty document committed (frame_commit) at about:blank, of `origin`
-// (NULL: the parent's); with no memory, or while its frames cannot go, the
-// frame keeps the one it has, and the answer is false.
-static bool frame_blank(Page *c, const way_origin_t *origin)
+// (NULL: the parent's), or the asker's document when a script asked for it
+// (`asked`, whose origin it is, as its binding was made with; Page.
+// frame_asked); with no memory, or while its frames cannot go, the frame
+// keeps the one it has, and the answer is false.
+// A FILE'S ASK IS THE EXCEPTION, as Chrome 159 makes it: a blank a document
+// of a file's origin asks for (its `file` mark, way_origin_t) is a NEW
+// opaque origin, which the asker cannot reach. That new origin carries no
+// file mark, the answer that grants nothing (no storage): what Chrome gives
+// it there cannot be seen, since the blank runs no script and its asker
+// cannot reach it.
+static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked)
 {
+    static const way_origin_t fresh = {.opaque = true};
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
-    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL)) {
+    if (asked != NULL)
+        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL, asked)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
         return false;
@@ -5712,7 +5775,7 @@ static void frame_fails(Page *c, const char *why, bool inherit)
 {
     static const way_origin_t opaque = {.opaque = true};
     yonder_diag_failed(frames_diag(c), "frame", why);
-    (void)frame_blank(c, inherit ? NULL : &opaque);
+    (void)frame_blank(c, inherit ? NULL : &opaque, NULL);
     c->frame_failed = true;
     frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
 }
@@ -5835,11 +5898,17 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
         // failure. A frame that keeps the document it was born with keeps
         // its window for no later one (Page.frame_keepable; DIVERGENCES.md:
         // other browsers commit a new about:blank on the same window).
-        if (!c->frame_navigated) {
+        // An about:blank a script asked for (by its location: an address
+        // and an asker) is the asker's document, in a new window, whatever
+        // the frame showed, the document it was born with included, as
+        // other browsers make it (Page.frame_asked).
+        if (address != NULL && ask != NULL && ask->from != NULL) {
+            frame_owe(c, frame_blank(c, NULL, ask) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+        } else if (!c->frame_navigated) {
             c->frame_keepable = false;
             c->loaded = c->load_begun = true;
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
-        } else if (frame_blank(c, NULL)) {
+        } else if (frame_blank(c, NULL, NULL)) {
             frame_owe(c, FRAME_OWES_LOAD);
         } else {
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
@@ -6204,7 +6273,7 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
     size_t have;
     const char *from = l->asker && !l->srcdoc ? l->referrer : page_address(c->parent, &have);
     char referrer[OS64_FETCH_URL_MAX];
-    frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc, referrer, sizeof(referrer));
+    frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc ? "about:srcdoc" : NULL, referrer, sizeof(referrer));
     int64_t modified;
     if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
         modified = OS64_DOM_NO_DATE;
@@ -6258,7 +6327,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
         os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
         why = state == NULL ? "no memory to read it"
-            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head)
+            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL)
             ? "the frames in its document could not leave"
             : NULL;
         if (why != NULL) {
@@ -6483,7 +6552,7 @@ static void frame_load_step(Page *c)
             way_origin_t origin;
             way_origin_of(l->head.url, 0, &origin);
             frame_load_end(c, true);
-            frame_owe(c, frame_blank(c, &origin) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            frame_owe(c, frame_blank(c, &origin, NULL) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
             return;
         }
         const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
@@ -12626,7 +12695,9 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // the asking page's own address, which the stop below can let go. The
     // origin it starts from too, for the same reason: `initiator`, the
     // asking document's origin as it was handed down, which an address
-    // cannot always rebuild (an about:blank frame's is its parent's);
+    // cannot always rebuild (an about:blank frame's is its parent's, or
+    // its asker's when a script asked for it, and an opaque one carries its
+    // binding's identity);
     // NULL, the origin of `referrer`, for a navigation the page on screen
     // or the browser asks for, whose origin is its address's.
     char named[OS64_FETCH_URL_MAX];
@@ -12965,13 +13036,16 @@ static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
 }
 
 // WHO `host`'s DOCUMENT ASKS AS, for its scripts' requests (a src script's,
-// fetch's, XMLHttpRequest's) and its document.cookie: the address its
-// cookies are of, the answer, and the origin its requests are made from in
-// `origin` unless that is NULL. A frame's document asks as its member says
+// fetch's, XMLHttpRequest's): the address its cookies are of, the answer,
+// and the origin its requests are made from in `origin` unless that is
+// NULL. A frame's document asks as its member says
 // (yonder_scripts_requester: its frame's origin as bound, an about:blank
 // document's the one it inherited, its cookies the address of the document
-// it inherits from); a page's document as the address its scripts run at,
-// an opaque origin named by `document`.
+// it inherits from, or for an about:blank a script asked for the address
+// its parent's are of); a page's document as the address its scripts run
+// at, an opaque origin named by `document`. Its document.cookie has a door
+// of its own, script_cookie_address, which also refuses an address of
+// another origin than the document's.
 static const char *script_requester(const yonder_scripts_t *host, uint64_t document, way_origin_t *origin)
 {
     const char *address;
@@ -24301,20 +24375,42 @@ static const char *script_user_agent(void *opaque)
     return g.way.agent != NULL ? g.way.agent : YONDER_AGENT;
 }
 
-// document.cookie: the browser's jar, for the address the document asks
-// as (script_requester: the page's own; an about:blank frame's, the one it
-// inherits from), through libway's script door, which keeps HttpOnly
-// cookies from scripts.
+// THE COOKIE DOOR, document.cookie's (script_cookies_get and _set): the
+// browser's jar, for the address the document's cookies are of
+// (yonder_scripts_requester: the page's own; an about:blank frame's, the
+// one it inherits from; an about:blank a script asked for, the address
+// its parent's are of), through libway's script door, which keeps
+// HttpOnly cookies from scripts and serves http and https addresses
+// alone. A frame's document whose origin is not that address's (an
+// about:blank a script of another origin asked for) has none: NULL, so it
+// reads empty and its writes go nowhere, as other browsers' do.
+static const char *script_cookie_address(void *opaque)
+{
+    way_origin_t origin, own;
+    const char *address;
+    if (!yonder_scripts_requester(opaque, &origin, &address))
+        return yonder_scripts_url(opaque);
+    way_origin_of(address, 0, &own);
+    return way_origin_same(&origin, &own) ? address : NULL;
+}
+
 static size_t script_cookies_get(void *opaque, char *out, size_t cap, bool *whole)
 {
-    return way_script_cookies(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque),
-                              out, cap, whole);
+    const char *address = script_cookie_address(opaque);
+    if (address == NULL) {
+        if (cap > 0)
+            out[0] = '\0';
+        *whole = true;
+        return 0;
+    }
+    return way_script_cookies(g.way.jar, address, yonder_scripts_encrypted(opaque), out, cap, whole);
 }
 
 static void script_cookies_set(void *opaque, const char *text, size_t length)
 {
-    way_script_cookie(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque), text,
-                      length);
+    const char *address = script_cookie_address(opaque);
+    if (address != NULL)
+        way_script_cookie(g.way.jar, address, yonder_scripts_encrypted(opaque), text, length);
 }
 
 // navigator.cookieEnabled: false while Settings has cookies off.
@@ -24743,25 +24839,42 @@ static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
 }
 
 // THE ASKER'S RECORD (scripts.h, the options' navigation_source), asked
-// beside navigation_loaded at each ask: the address and origin of
-// `source`'s Page (page_address, page_origin), which the request carries
-// to its perform, so it is performed from them whatever becomes of that
-// Page by then. A host no Page holds answers the empty address and an
-// opaque origin, which send no Referer and claim no origin's authority.
-static bool navigation_source(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
-                              way_origin_t *origin)
+// beside navigation_loaded at each ask: the address, document base URL and
+// encryption of `source`'s Page (page_address, its document's `<base
+// href>` against page_base_address, page_encrypted), and the origin its
+// binding was made with (yonder_scripts_origin: an opaque one is its
+// cluster's token, so an about:blank made of it is the same origin as the
+// asker, which page_origin's untokened opaque answer never is; a file's is
+// the exception frame_blank makes), which the
+// request carries to its perform, so it is performed from them whatever
+// becomes of that Page by then. Only a host with a binding runs the script
+// that asks, so the bound origin is there for a root and for a frame
+// alike; page_origin stands in should it not be. A host no Page holds
+// answers the empty address and base and an opaque origin of no identity,
+// which send no Referer, resolve nothing and claim no origin's authority;
+// a base that cannot be read is empty too.
+static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64_dom_frame_nav_snapshot_t *out)
 {
     (void)opaque;
     Page *p = page_of_host(source);
     size_t have;
+    out->source_base[0] = '\0';
+    out->source_encrypted = false;
     if (p == NULL) {
-        url[0] = '\0';
-        os64_memset(origin, 0, sizeof(*origin));
-        origin->opaque = true;
+        out->source_url[0] = '\0';
+        os64_memset(&out->source_origin, 0, sizeof(out->source_origin));
+        out->source_origin.opaque = true;
         return true;
     }
-    page_origin(p, origin);
-    return os64_strcopy(url, cap, page_address(p, &have)) < cap;
+    if (!yonder_scripts_origin(source, &out->source_origin))
+        page_origin(p, &out->source_origin);
+    out->source_encrypted = page_encrypted(p);
+    char fallback[OS64_FETCH_URL_MAX];
+    os64_html_document_t *doc = frames_doc(p);
+    if (doc == NULL || !page_base_address(p, fallback, sizeof(fallback)) ||
+        !os64_page_base_in(doc, fallback, out->source_base, sizeof(out->source_base)))
+        out->source_base[0] = '\0';
+    return os64_strcopy(out->source_url, sizeof(out->source_url), page_address(p, &have)) < sizeof(out->source_url);
 }
 
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
@@ -26168,7 +26281,8 @@ static void frame_fragment_go(Page *c, const char *url)
 // (frame_navigate_to); a root's is page_go_url's (root_navigate), from the
 // asking document's address and with its origin as the ask recorded them
 // (PageAsk), never rebuilt from the address (an about:blank frame's origin
-// is its parent's), as a frame's load takes them (FrameLoad.initiator). It
+// is its parent's or its asker's, an opaque one of its binding's
+// identity), as a frame's load takes them (FrameLoad.initiator). It
 // carries a GET and nothing more: no method, body or enctype, which a
 // form's POST in a frame needs (F.10.3 adds them). `ask` may be NULL for a
 // frame (asked by its parent), never for a root. It judges nothing about
@@ -26213,8 +26327,10 @@ static void root_navigate(Page *p, const char *url, const PageAsk *ask)
 // ask made of it, through any door (frames.h § NAVIGATION: an accepted
 // request lets go of the page's own ask and of a frame's `src` mark, and
 // each of those lets go of a request). A request carries what it needs of
-// its asker, the address and origin it asked from (yonder_navigation_t),
-// so what becomes of the asker after the ask (removed, emptied, navigated,
+// its asker, the address and origin it asked from and its document base
+// and encryption at the ask (yonder_navigation_t), which an about:blank it
+// asked for is made from (frame_blank), so what becomes of the asker after
+// the ask (removed, emptied, navigated,
 // replaced by a document of another origin) changes nothing about it; only
 // its target's departure voids it. The root's request, which may replace
 // the page and its whole tree, is taken before the frames' walk and
@@ -26258,11 +26374,12 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
     return true;
 }
 
-// `nav`, taken from `p`'s context, performed from the address and origin
-// its asker had at the ask.
+// `nav`, taken from `p`'s context, performed from the address, origin,
+// base and encryption its asker had at the ask.
 static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
-    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};
+    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
+                   nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -37140,8 +37257,12 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     way_origin_t origin;
     way_origin_of(initiator, 0, &origin);
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
+    // The asker's base and encryption do not cross the pipe: an
+    // about:blank it asks a frame here for resolves no relative reference
+    // and reads as in the clear (DEBTS.md).
     PageAsk ask = {from, &origin, false,
-                   replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace};
+                   replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
+                   NULL, false};
     page_navigate(p, address, &ask);
 }
 

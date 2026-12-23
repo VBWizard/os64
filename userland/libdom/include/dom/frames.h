@@ -369,16 +369,24 @@ typedef enum {
 typedef enum { OS64_DOM_FRAME_NAV_ENQUEUE, OS64_DOM_FRAME_NAV_DISPATCH } os64_dom_frame_nav_phase_t;
 /* The host's record of the ask, filled by its `snapshot`: besides the
  * activation and the policy's inputs, what a navigation needs of its source
- * when it is performed, its address (`source_url`, for the Referer) and its
- * origin (the initiator). A request depends on its source at the ask and not
+ * when it is performed, its address (`source_url`, for the Referer), its
+ * origin (the initiator), and its document base URL and encryption
+ * (`source_base`, `source_encrypted`: what an about:blank the source asks
+ * for is made of). A request depends on its source at the ask and not
  * after (A REQUEST OUTLIVES ITS SOURCE, below), so whatever the perform needs
- * of the source travels here. `restrictions` is the source document's
- * sandbox word (way/sandbox.h, os64_dom_options_t's `sandbox`), which the
- * binding writes after the snapshot, whatever the snapshot put there. */
+ * of the source travels here. The host's `snapshot` writes every field but
+ * `restrictions`, which is the source document's sandbox word (way/sandbox.h,
+ * os64_dom_options_t's `sandbox`) and which the binding writes after the
+ * snapshot, whatever the snapshot put there. libdom reads the activation and
+ * `target_loaded` (the navigation authority's policy); the host reads the
+ * `source_` fields back out of the request when it performs it (yonder
+ * scripts.c `navigation_consume`), and `restrictions` when it judges the
+ * navigation (F3.3b). */
 typedef struct {
-    bool transient_activation, target_loaded;
+    bool transient_activation, target_loaded, source_encrypted;
     uint64_t restrictions;
     char source_url[OS64_DOM_URL_MAX];
+    char source_base[OS64_DOM_URL_MAX];
     way_origin_t source_origin;
 } os64_dom_frame_nav_snapshot_t;
 /* Holds no JS values. At the ask it names the source, the entry and the
