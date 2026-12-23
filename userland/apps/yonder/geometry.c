@@ -564,11 +564,7 @@ bool yonder_resizes(const os64_html_document_t *document, const flow_tree_t *tre
         // its pieces of lines are no box of its own.
         if (box == NULL || box->kind == FLOW_BOX_SPAN || box->pseudo != 0) continue;
         it->boxed = true;
-        // A replaced box (an image, a control) has no content rect of its
-        // own in the public tree: its content box is where the painter
-        // draws it (yonder_content_rect).
-        os64_gui_rect_t content = box->kind == FLOW_BOX_ATOMIC || box->kind == FLOW_BOX_REPLACED
-                                      ? yonder_content_rect(box) : box->content;
+        os64_gui_rect_t content = box->content;
         it->border[0] = box->rect.w * scale;
         it->border[1] = box->rect.h * scale;
         it->content[0] = content.w * scale;

@@ -111,6 +111,9 @@ struct HDoc {
      * an ungrouped arena); zero marks a free slot. `retired` holds this
      * arena's replaced blocks that a group snapshot may still point at. */
     uint64_t version;
+    /* The moves of `version` that a STATE change of the focus bits alone
+     * made (os64_html_version_beyond_focus). */
+    uint64_t focus_moves;
     uint64_t pins[H_PINS];
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
@@ -163,6 +166,15 @@ struct HDoc {
     size_t log_bytes, log_limit;
     uint64_t log_floor;
     bool log_limited;
+    /* Plain entries the log let go of (no names, no node arrays: a STATE
+     * or a TEXT change), kept for the next plain change so that a focus
+     * move, a few STATE changes, allocates nothing in steady state
+     * (dom.c log_spare_take). At most LOG_SPARES; past that an entry is
+     * freed, and with none kept log_change allocates as for any entry.
+     * Linked through `prev`; freed when the last reader goes. Their bytes
+     * stay charged to the arena, not to log_bytes. */
+    HChange *log_spares;
+    uint32_t log_nspares;
     /* Each shadow root's slot assignment as last computed, and as last
      * reported to os64_html_slot_changes (shadow.c): open-addressed tables
      * keyed by the root. `slot_dirty` lists the roots a change may have

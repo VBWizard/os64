@@ -1439,7 +1439,10 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     }
     JS_SetClassProto(ctx, dom->collection_class, collection_prototype);
     if (d_static_list_install(dom, ctx) < 0 || d_mixin_install(dom, ctx) < 0) goto fail;
-    if (selected.modern || cluster) d_mutation_start(dom);
+    if (selected.modern || cluster) {
+        d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
+        d_mutation_start(dom);
+    }
     if (selected.url != NULL) {
         size_t size = os64_strlen(selected.url) + 1;
         dom->url = d_alloc(dom, size);

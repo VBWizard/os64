@@ -378,7 +378,7 @@ static void members_undrawn_table_cases(void)
         check(strstr(kUndrawn[i], "transition") == NULL || strstr(kUndrawn[i], "view-transition") != NULL,
               "members: no transition name is undrawn");
     }
-    check(count == 389, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
+    check(count == 387, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
                         "names libgarb has learned since");
     check(unsorted == 0, "members: the undrawn table is in strcmp's order, each name once");
     check(known == 0, "members: libgarb knows no undrawn name");

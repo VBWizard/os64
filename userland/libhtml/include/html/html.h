@@ -580,6 +580,11 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
+/* The version less the moves a STATE change of the focus bits alone made
+ * (FOCUS, FOCUS_VISIBLE, FOCUS_WITHIN): it moves with every other change,
+ * so a reader that never reads those bits keeps what it derived while it
+ * stands still. NULL answers zero. */
+uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc);
 /* How many times any document of this program has been made or has moved
  * its version: one compare tells a reader holding many documents that none
  * of them has a version it has not seen. */
@@ -835,6 +840,10 @@ typedef struct {
     /* TEXT: the text before the change, not NUL-terminated. */
     const char *text_old;
     size_t text_old_len;
+    /* STATE: the element state bits that moved (os64_html_set_state), or 0
+     * for a STATE change of anything else (custom state, adopted sheets),
+     * which a reader cannot narrow. */
+    uint8_t state_moved;
 } os64_html_change_t;
 
 /* NULL `changed` takes the listener away. */
@@ -865,6 +874,7 @@ typedef struct os64_html_change_entry {
     size_t nadded, nremoved;
     const os64_html_node_t *previous_sibling, *next_sibling;
     const char *attr_name, *attr_ns, *attr_local;
+    uint8_t state_moved; /* os64_html_change_t's */
     const struct os64_html_change_entry *next;
 } os64_html_change_entry_t;
 os64_html_reader_t *os64_html_reader_new(os64_html_document_t *doc, uint64_t version);
@@ -907,12 +917,21 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
  *
  * Facts about an element that selectors match and no attribute carries,
  * as bits: FULLSCREEN is the element the Fullscreen API put in the top
- * layer (`:fullscreen`). `set_state` replaces the bits, moves the version
- * when they change (the cascade restyles the element's subtree) and tells
- * no listener. An element only, of `doc`, and only bits named here;
- * anything else is OS64_HTML_BAD_ARGUMENT. */
-#define OS64_HTML_STATE_FULLSCREEN (1u << 0)
-#define OS64_HTML_STATE_ALL        OS64_HTML_STATE_FULLSCREEN
+ * layer (`:fullscreen`); FOCUS, FOCUS_VISIBLE and FOCUS_WITHIN are what
+ * `:focus`, `:focus-visible` and `:focus-within` match, which libdom
+ * writes as its focus moves (docs/design/pending/FOCUS.md § 6).
+ * `set_state` replaces the bits, moves the version when they change, logs
+ * a STATE change whose `state_moved` names the bits that moved (the
+ * cascade restyles what reads them) and tells no listener. An element
+ * only, of `doc`, and only bits named here; anything else is
+ * OS64_HTML_BAD_ARGUMENT. */
+#define OS64_HTML_STATE_FULLSCREEN    (1u << 0)
+#define OS64_HTML_STATE_FOCUS         (1u << 1)
+#define OS64_HTML_STATE_FOCUS_VISIBLE (1u << 2)
+#define OS64_HTML_STATE_FOCUS_WITHIN  (1u << 3)
+#define OS64_HTML_STATE_ALL                                                                        \
+    (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE |          \
+     OS64_HTML_STATE_FOCUS_WITHIN)
 int64_t os64_html_set_state(os64_html_document_t *doc, os64_html_node_t *element, uint8_t state);
 bool os64_html_custom_name(const char *name);
 

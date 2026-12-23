@@ -91,12 +91,23 @@ typedef struct {
     int32_t universal;
 } Index;
 
-// The targets a cascade files for: an element's own rules, ::before's and
-// ::after's, a shadow host's from its own shadow tree (`:host`), and a
-// slotted element's from a slot's tree (`::slotted()`), the last two part
-// of the element's own winners (SHADOW_DOM.md § 6). A rule for another
-// pseudo-element is read and not filed.
-enum { TARGET_ELEMENT, TARGET_BEFORE, TARGET_AFTER, TARGET_HOST, TARGET_SLOTTED, TARGETS };
+// The targets a cascade files for: an element's own rules, ::before's,
+// ::after's and a text control's ::placeholder's, a shadow host's from its
+// own shadow tree (`:host`), and a slotted element's from a slot's tree
+// (`::slotted()`), the last two part of the element's own winners
+// (SHADOW_DOM.md § 6). A rule for another pseudo-element is read and not
+// filed. The pseudo-elements' targets run in a row from TARGET_BEFORE to
+// TARGET_PSEUDO_LAST, each with its winners in the slot's `pseudo`.
+enum {
+    TARGET_ELEMENT,
+    TARGET_BEFORE,
+    TARGET_AFTER,
+    TARGET_PLACEHOLDER,
+    TARGET_HOST,
+    TARGET_SLOTTED,
+    TARGETS,
+    TARGET_PSEUDO_LAST = TARGET_PLACEHOLDER
+};
 
 // The custom properties an element sees: its own, then those of the element
 // it inherits from (inherit_from).
@@ -167,9 +178,9 @@ typedef struct {
 typedef struct {
     const os64_html_node_t *node;
     garb_style_t style;
-    // Its ::before's and ::after's winners (TARGET_BEFORE - 1, TARGET_AFTER
-    // - 1), none when no rule for it matched.
-    garb_style_t pseudo[TARGET_AFTER];
+    // Its pseudo-elements' winners, at their target - 1 (TARGET_BEFORE to
+    // TARGET_PSEUDO_LAST), none when no rule for it matched.
+    garb_style_t pseudo[TARGET_PSEUDO_LAST];
     const CustomMap *customs;
     OwnFrames *frames;
     int32_t nframes;
@@ -196,10 +207,11 @@ typedef struct {
     // What :empty answered at it when the cascade last styled it or asked at
     // a change, kept while the rules hold :empty (empty_turned).
     bool empty;
-    // Its attributes changed in the update being made (mark_attribute): its
-    // record counts as restyled even where its winners come out the same,
-    // since what it lays out may read the attribute itself.
-    bool attr_touched;
+    // Its attributes changed in the update being made (mark_attribute), or
+    // a state bit the host's own styles read (mark_state): its record
+    // counts as restyled even where its winners come out the same, since
+    // what it lays out may read the attribute or the bit itself.
+    bool own_touched;
     // Its `class` and `id` values when the cascade last styled it (the
     // document's own strings: a change retires the old one, and the
     // cascade's pin keeps it), NULL when absent: what a change of either is
@@ -706,7 +718,8 @@ static const char *const kPrefixedRead[] = {
     "-webkit-transition-timing-function", "-webkit-transition",
     "-webkit-box-align", "-webkit-box-flex", "-webkit-box-ordinal-group", "-webkit-box-orient",
     "-webkit-box-pack", "-webkit-text-fill-color", "-webkit-text-stroke-color",
-    "-webkit-text-stroke-width", "-webkit-text-stroke", "-webkit-line-clamp", NULL,
+    "-webkit-text-stroke-width", "-webkit-text-stroke", "-webkit-line-clamp",
+    "-webkit-appearance", NULL,
 };
 
 static bool prefixed_read(const char *name, size_t len)
@@ -1390,6 +1403,8 @@ static void add_style_rule(garb_cascade_t *c, garb_parsed_t *owner, const garb_r
             file_selector(c, index, s, TARGET_BEFORE);
         else if (pseudo == GARB_PSEUDO_AFTER)
             file_selector(c, index, s, TARGET_AFTER);
+        else if (pseudo == GARB_PSEUDO_PLACEHOLDER)
+            file_selector(c, index, s, TARGET_PLACEHOLDER);
     }
 }
 
@@ -3293,6 +3308,15 @@ static const os64_html_node_t *si_next(const os64_html_node_t *x, const os64_htm
     return NULL;
 }
 
+// An HTML element with a ::placeholder: an <input> or a <textarea>. Whether
+// it shows one (its type, its attribute, its value) is its painter's call;
+// the style is ready for it either way.
+static bool has_placeholder(const os64_html_node_t *x)
+{
+    return x->ns == OS64_HTML_NS_HTML &&
+           (x->tag == OS64_HTML_TAG_INPUT || x->tag == OS64_HTML_TAG_TEXTAREA);
+}
+
 // Element `x`'s winners and its pseudo-elements', its custom properties
 // taken from the element it inherits from, which the walks calling this
 // (si_next's order) have already styled; its pseudo-elements take its own.
@@ -3304,8 +3328,8 @@ static void cascade_whole(garb_cascade_t *c, const os64_html_node_t *x, Match **
     cascade_element(c, x, TARGET_ELEMENT, up != NULL ? up->customs : NULL, m, mcap, scratch);
     Slot *self = slot_for(c, x, false);
     if (self != NULL) self->from = from;
-    for (int32_t t = TARGET_BEFORE; t <= TARGET_AFTER; t++)
-        if (targeted(c, t))
+    for (int32_t t = TARGET_BEFORE; t <= TARGET_PSEUDO_LAST; t++)
+        if (targeted(c, t) && (t != TARGET_PLACEHOLDER || has_placeholder(x)))
             cascade_element(c, x, t, self != NULL ? self->customs : NULL, m, mcap, scratch);
 }
 
@@ -3871,6 +3895,11 @@ static bool read_sheets(garb_cascade_t *c, const garb_sheet_in_t *sheets, int32_
         c->dependencies.ancestors |= d.ancestors;
         c->dependencies.ancestors_preceding |= d.ancestors_preceding;
         c->dependencies.style_attribute |= d.style_attribute;
+        c->dependencies.state_subject |= d.state_subject;
+        c->dependencies.state_left |= d.state_left;
+        c->dependencies.state_has |= d.state_has;
+        c->dependencies.state_slotted |= d.state_slotted;
+        c->dependencies.slotted_has |= d.slotted_has;
         c->up_keys |= (uint8_t)((d.up_lang ? UP_LANG : 0) | (d.up_dir ? UP_DIR : 0) | (d.up_disabled ? UP_DISABLED : 0));
         if (d.has_filtered) c->untrackable = GARB_UPDATE_COUNTED_HAS;
         if (c->anchors == NULL) continue;
@@ -4710,7 +4739,7 @@ static bool mark_neighbours(garb_cascade_t *c, const os64_html_change_entry_t *e
 // ── A CHANGE OF AN ATTRIBUTE, by its keys (select.h § A READER's keys) ──
 //
 // What an attribute's change can turn: its element's own match, which it
-// marks alone (and counts as restyled whatever its winners: attr_touched);
+// marks alone (and counts as restyled whatever its winners: own_touched);
 // and through the readers that read one of its keys and whose other tests
 // pass at the element, their reach. Its KEYS: the attribute by its local
 // name; for `class`, the classes the old value and the new one do not
@@ -4845,7 +4874,7 @@ static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e,
     c->mark_now = kind;
     if (!mark_element(c, el)) return false;
     Slot *s = slot_for(c, el, false);
-    if (s) s->attr_touched = true;
+    if (s) s->own_touched = true;
     c->mark_now = GARB_MARK_SIBLINGS;
     if (c->dependencies.filtered && el->parent && !mark_siblings(c, el->parent->first_child)) return false;
     c->mark_now = kind;
@@ -4865,6 +4894,18 @@ static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e,
                        : GARB_ASKED_ATTRIBUTE;
     Reached got = keyed_readers(c, el, twice, asker);
     return mark_reached(c, el, got);
+}
+
+// THE STATE GATE (FOCUS.md § 6): a change of an element's focus bits
+// marks only what the rules' reads of those bits can turn
+// (garb_selector_dependencies_t's state masks, mark_state). Any other
+// STATE change, a bit :fullscreen reads or one that names no bits (custom
+// state, adopted sheets), is not gated, and marks the element's subtree as
+// it always has.
+#define STATE_GATED (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)
+static bool state_gated(const os64_html_change_entry_t *e)
+{
+    return e->kind == OS64_HTML_CHANGE_STATE && e->state_moved != 0 && (e->state_moved & ~STATE_GATED) == 0;
 }
 
 static bool body_hint(const os64_html_change_entry_t *e, const os64_html_document_t *doc)
@@ -4933,6 +4974,9 @@ static bool mark_children(garb_cascade_t *c, const os64_html_change_entry_t *e)
 static bool subjects_live(garb_cascade_t *c, const os64_html_change_entry_t *e)
 {
     if (c->subjects == NULL || c->nsubjects == 0) return true;
+    // A gated state change no :has() argument reads climbs to no :has()
+    // (mark_state), so it asks none.
+    if (state_gated(e) && !(e->state_moved & c->dependencies.state_has)) return true;
     uint32_t w = (uint32_t)(c->nsubjects + 63) / 64;
     if (c->subject_width != w) {
         os64_free(c->subjects_union);
@@ -5025,6 +5069,9 @@ static bool has_visit(garb_cascade_t *c, const os64_html_node_t *a)
     if (s->visited == c->visit_epoch) return true;
     s->visited = c->visit_epoch;
     if (c->dependencies.ancestors && subject_may_turn(c, a) && !mark_element(c, a)) return false;
+    // A :has() in a slot's compound of a `::slotted()` rule turns at the
+    // slot and restyles what is assigned to it.
+    if (c->dependencies.slotted_has && is_slot(a) && !mark_assigned(c, a)) return false;
     if (c->has_width == 0) return true;
     c->bare_work.tested += (uint64_t)c->nbare;
     anchor_bits(c, a, c->has_scratch);
@@ -5080,6 +5127,46 @@ static bool mark_has(garb_cascade_t *c, const os64_html_node_t *from, bool child
             if (is_el(p) && !has_visit(c, p)) return false;
     }
     return true;
+}
+
+// A gated state change at `el` (state_gated): nothing when no rule reads
+// a bit that moved; the element alone when the bits that moved are read
+// only in subject compounds; its subtree and the siblings its change can
+// move (mark_changed) when one is read left of a combinator; and the
+// climb to the :has() anchors above it when one is read inside a :has().
+// A bit read in a slot's compound of a `::slotted()` rule turns the match
+// of what is assigned to the slot and not of the slot itself, so a slot
+// whose bit moved marks its assigned elements, each with what inherits
+// from it (mark_assigned), when a rule of that shape reads the bit, and a
+// slot whose bit is read only in its own subjects still marks itself
+// alone.
+// The host's user-agent styles read FOCUS_VISIBLE at the element (yonder's
+// focus ring, libflow's style.c, FOCUS.md § 6), and they are no rule of
+// the cascade's, so that bit always counts as read in a subject: what the
+// cascade marks is what libflow styles again (garb_style_updated_since).
+#define STATE_UA_SUBJECT OS64_HTML_STATE_FOCUS_VISIBLE
+static bool mark_state(garb_cascade_t *c, const os64_html_change_entry_t *e, const os64_html_node_t *el)
+{
+    if (!is_el(el) || !connected(c, el)) return true;
+    uint8_t moved = e->state_moved;
+    bool marked = true;
+    if (moved & c->dependencies.state_left) {
+        marked = mark_changed(c, el, GARB_MARK_CHANGED);
+    } else {
+        if (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT)) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_element(c, el);
+        }
+        if (marked && (moved & c->dependencies.state_slotted)) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_assigned(c, el);
+        }
+    }
+    // The host's styles read the bit whatever the winners come to.
+    Slot *touched = marked && (moved & STATE_UA_SUBJECT) ? slot_for(c, el, false) : NULL;
+    if (touched) touched->own_touched = true;
+    c->mark_now = GARB_MARK_HAS;
+    return marked && (!(moved & c->dependencies.state_has) || mark_has(c, el, false));
 }
 
 uint64_t garb_cascade_generation(const garb_cascade_t *c) { return c ? c->generation : 0; }
@@ -5554,7 +5641,8 @@ static void moved_slot(garb_cascade_t *c, Slot *s)
 // from (customs_same compares that too, which a change of its `slot` can
 // move), so nothing under it reads anything new from it, and
 // garb_style_updated_since says it did not change, unless its attributes
-// changed (attr_touched: what it lays out may read them); what its winners
+// or a state bit the host reads changed (own_touched: what it lays out
+// may read them); what its winners
 // were derived from is the fresh record's all the same. Nothing under it
 // is marked. Where its custom property map moved (customs_moved; or what it
 // inherits moved and its own map does not declare every moved name; or its
@@ -5605,7 +5693,7 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
     bool same = old.matched == s->matched && styles_same(&old.style, &s->style) &&
                 customs_same(old.customs, s->customs);
     bool pseudo_same = true;
-    for (int32_t t = 0; t < TARGET_AFTER; t++) pseudo_same &= styles_same(&old.pseudo[t], &s->pseudo[t]);
+    for (int32_t t = 0; t < TARGET_PSEUDO_LAST; t++) pseudo_same &= styles_same(&old.pseudo[t], &s->pseudo[t]);
     if (same && pseudo_same) {
         // The old record stands for its winners; what they were derived from
         // is the fresh one's (its map, its var() winners' declarations, its
@@ -5613,7 +5701,7 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
         // and a later recompute derives again from these.
         Slot fresh = *s;
         *s = old;
-        s->dirty = s->dirty_suffix = s->alone_suffix = s->element_only = s->attr_touched = false;
+        s->dirty = s->dirty_suffix = s->alone_suffix = s->element_only = s->own_touched = false;
         s->customs = fresh.customs;
         s->own_customs = fresh.own_customs;
         s->needs_substitution = fresh.needs_substitution;
@@ -5623,11 +5711,12 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
         s->frames = fresh.frames;
         s->nframes = fresh.nframes;
         s->from = fresh.from;
-        // The values it was styled with now; and, where its attributes
-        // changed, a restyle all the same: what it lays out may read them.
+        // The values it was styled with now; and, where its attributes or a
+        // state bit the host reads changed, a restyle all the same: what it
+        // lays out may read them.
         s->klass = attr_value(x, "class");
         s->idv = attr_value(x, "id");
-        if (old.attr_touched) s->changed = c->updates + 1;
+        if (old.own_touched) s->changed = c->updates + 1;
     }
     if (moved) moved_slot(c, s);
     return true;
@@ -5881,6 +5970,12 @@ static bool update(garb_cascade_t *c)
             marked = !asked || !empty_turned(c, parent) || mark_turned(c, parent);
             c->mark_now = GARB_MARK_HAS;
             marked = marked && (!asked || mark_has(c, parent, false));
+        } else if (state_gated(e)) {
+            // An element the batch brought is marked whole as added (below).
+            bool brought = false;
+            for (const os64_html_node_t *x = e->target; x && !brought; x = x->parent)
+                brought = batch_holds(c->batch_added, c->nbatch_added, x);
+            marked = brought || mark_state(c, e, e->target);
         } else {
             const os64_html_node_t *root = e->target;
             if (root && !is_el(root)) root = root->parent;
@@ -6062,7 +6157,10 @@ garb_style_t garb_style_for(const garb_cascade_t *c, const os64_html_node_t *ele
 garb_style_t garb_style_for_pseudo(const garb_cascade_t *c, const os64_html_node_t *element, garb_pseudo_t pseudo)
 {
     garb_style_t none = {NULL, NULL, NULL, 0};
-    int32_t target = pseudo == GARB_PSEUDO_BEFORE ? TARGET_BEFORE : pseudo == GARB_PSEUDO_AFTER ? TARGET_AFTER : -1;
+    int32_t target = pseudo == GARB_PSEUDO_BEFORE        ? TARGET_BEFORE
+                     : pseudo == GARB_PSEUDO_AFTER       ? TARGET_AFTER
+                     : pseudo == GARB_PSEUDO_PLACEHOLDER ? TARGET_PLACEHOLDER
+                                                         : -1;
     if (c == NULL || target < 0)
         return none;
     const Slot *s = slot_for(c, element, false);
@@ -6314,8 +6412,11 @@ bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, 
     if (cap > 0) why[0] = '\0';
     for (const os64_html_node_t *x = doc->document; x != NULL; x = si_next(x, doc->document, true)) {
         if (!is_el(x)) continue;
-        for (int32_t t = 0; t < 3; t++) {
-            garb_pseudo_t pseudo = t == 0 ? GARB_PSEUDO_NONE : t == 1 ? GARB_PSEUDO_BEFORE : GARB_PSEUDO_AFTER;
+        static const garb_pseudo_t kCompared[] = {GARB_PSEUDO_NONE, GARB_PSEUDO_BEFORE, GARB_PSEUDO_AFTER,
+                                                  GARB_PSEUDO_PLACEHOLDER};
+        static const char *const kComparedName[] = {" ", "::before ", "::after ", "::placeholder "};
+        for (int32_t t = 0; t < 4; t++) {
+            garb_pseudo_t pseudo = kCompared[t];
             garb_style_t a = t ? garb_style_for_pseudo(c, x, pseudo) : garb_style_for(c, x);
             garb_style_t b = t ? garb_style_for_pseudo(other, x, pseudo) : garb_style_for(other, x);
             int32_t ia, ib, prop = compare_styles(a, b, &ia, &ib);
@@ -6324,7 +6425,7 @@ bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, 
             if (ia >= 0) garb_val_dump(&a.sets[ia].value, va, sizeof(va));
             if (ib >= 0) garb_val_dump(&b.sets[ib].value, vb, sizeof(vb));
             compare_path(&o, x);
-            puts_(&o, t == 1 ? "::before " : t == 2 ? "::after " : " ");
+            puts_(&o, kComparedName[t]);
             puts_(&o, garb_prop_name((garb_prop_t)prop));
             puts_(&o, ": ");
             puts_(&o, va);
@@ -6365,6 +6466,7 @@ size_t garb_cascade_dump(const garb_cascade_t *c, const os64_html_document_t *do
             dump_winners(&o, x, "", garb_style_for(c, x));
             dump_winners(&o, x, "::before", garb_style_for_pseudo(c, x, GARB_PSEUDO_BEFORE));
             dump_winners(&o, x, "::after", garb_style_for_pseudo(c, x, GARB_PSEUDO_AFTER));
+            dump_winners(&o, x, "::placeholder", garb_style_for_pseudo(c, x, GARB_PSEUDO_PLACEHOLDER));
         }
     return o.len;
 }

@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus: its styles</title>
+<!--
+  FOCUS.md's F2a, judged by eye on light and dark paper. A key from 1 to 9
+  moves the focus by script, and a key clears a press's way, so what is
+  focused shows its ring (:focus-visible); 0 puts it in the frame's field.
+  Other browsers (Chrome 159) show:
+
+  1 the link: a two-tone ring round each line of it, 1px off the text;
+  2 the button, 3 the tabindex box: the ring round the box, the box's
+    corners followed;
+  4 a field: the ring inside its border box, over the border's outer 2px;
+  5 a field whose :focus border is blue: the blue border and the ring;
+  6 a field with outline: none and a :focus border: the blue border and
+    no ring;
+  7 a floating label (input:focus + label): the label small and blue;
+  8 a field in a container (.field:focus-within label): the label red and
+    the container shaded;
+  9 a checkbox: the ring 2px off its box;
+  0 the frame's field: its ring, and the frame's own floating label.
+
+  Tab goes to the button and the fields only, which is yonder's order
+  (FOCUS.md § 11).
+-->
+<style>
+body{margin:12px;font:16px sans-serif}
+.row{display:flex;gap:18px;align-items:center;margin:0 0 14px}
+#lw{width:90px}
+#t{width:120px;height:30px;border-radius:8px;background:#eef;color:#222}
+#q:focus{border-color:rgb(0,0,255)}
+#n{outline:none}
+#n:focus{border-color:rgb(0,0,255)}
+.fl{position:relative;padding-top:14px}
+.fl label{position:absolute;left:4px;top:18px;color:#777;pointer-events:none}
+.fl input:focus + label{top:0;font-size:12px;color:rgb(0,0,255)}
+.field{padding:6px;border:1px solid #999}
+.field:focus-within{background:rgba(255,200,0,.25)}
+.field:focus-within label{color:rgb(200,0,0)}
+iframe{width:360px;height:90px;border:1px solid #999}
+</style>
+<div class=row>
+  <div id=lw><a id=l href="#x">a link that wraps</a></div>
+  <button id=b type=button>Button</button>
+  <div id=t tabindex=0>tabindex box</div>
+  <input id=f value=field>
+</div>
+<div class=row>
+  <input id=q value="focus border">
+  <input id=n value="outline none">
+  <input id=cb type=checkbox>
+</div>
+<div class=row>
+  <div class=fl><input id=fl1><label>floating</label></div>
+  <div class=field><label for=fl2>within</label> <input id=fl2></div>
+</div>
+<iframe id=fr src="focus-styles-frame.html"></iframe>
+<script>
+// A file: page is an origin of its own, so the frame is asked by message.
+const keys={'1':'l','2':'b','3':'t','4':'f','5':'q','6':'n','7':'fl1','8':'fl2','9':'cb'};
+function key(k) {
+  if (k==='0') document.getElementById('fr').contentWindow.postMessage('focus','*');
+  else if (keys[k]) document.getElementById(keys[k]).focus();
+  return k==='0' || !!keys[k];
+}
+document.addEventListener('keydown',e=>{ if (key(e.key)) e.preventDefault(); });
+addEventListener('message',e=>key(e.data));
+</script>

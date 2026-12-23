@@ -91,6 +91,10 @@ static inline uint8_t flow_alpha(uint32_t colour)
     return (uint8_t)(255 - (colour >> 24));
 }
 
+// The user agent's placeholder colour (flow_style_t.placeholder_color):
+// Chrome's grey for a text control's placeholder, #757575.
+#define FLOW_PLACEHOLDER_GREY 0x757575u
+
 // ── The computed style ──────────────────────────────────────────────────
 //
 // EVERY FIELD IS ONE CSS PROPERTY'S COMPUTED VALUE, in the property's own
@@ -287,6 +291,26 @@ typedef enum {
     FLOW_USER_SELECT_AUTO = 0, FLOW_USER_SELECT_TEXT, FLOW_USER_SELECT_NONE,
     FLOW_USER_SELECT_CONTAIN, FLOW_USER_SELECT_ALL,
 } flow_user_select_t;
+
+// `appearance` (CSS UI 4 § 7.2): none, auto, then the compatibility
+// keywords, each kept as written and drawn as auto.
+typedef enum {
+    FLOW_APPEARANCE_NONE = 0, FLOW_APPEARANCE_AUTO, FLOW_APPEARANCE_SEARCHFIELD,
+    FLOW_APPEARANCE_TEXTAREA, FLOW_APPEARANCE_CHECKBOX, FLOW_APPEARANCE_RADIO,
+    FLOW_APPEARANCE_MENULIST, FLOW_APPEARANCE_LISTBOX, FLOW_APPEARANCE_METER,
+    FLOW_APPEARANCE_PROGRESS_BAR, FLOW_APPEARANCE_BUTTON, FLOW_APPEARANCE_TEXTFIELD,
+    FLOW_APPEARANCE_MENULIST_BUTTON,
+} flow_appearance_t;
+
+// Who draws a text field's box (FORMS_PAINT.md § 6), decided once its
+// style is: nobody here (FLOW_FIELD_NONE: not a text field this applies
+// to, and the face's widget draws its whole look), the native well
+// (FLOW_FIELD_WELL: the painter draws it in place of the box the style
+// declares, with that style's background and border colour and its shadows
+// and backdrop filter, but its own 1px edge and 2px corners), or the CSS
+// box (FLOW_FIELD_BOX: frame() draws it, as any box's). In both of the
+// last two the widget paints its content alone.
+typedef enum { FLOW_FIELD_NONE = 0, FLOW_FIELD_WELL, FLOW_FIELD_BOX } flow_field_t;
 
 typedef enum { FLOW_SEPARATE = 0, FLOW_COLLAPSE_BORDERS } flow_border_collapse_t;
 typedef enum { FLOW_CAPTION_TOP = 0, FLOW_CAPTION_BOTTOM } flow_caption_side_t;
@@ -765,6 +789,11 @@ typedef struct {
     // headline does to let its background show through. Decorations,
     // shadows' currentColor and everything else still take `color`.
     uint32_t fill;
+    // The colour a text control's placeholder is drawn in (its ::placeholder,
+    // FORMS_PAINT.md): the user agent's grey unless a rule for it says
+    // otherwise. Only an <input> or a <textarea> has one; it is the initial
+    // value on every other box, and is not inherited.
+    uint32_t placeholder_color;
     bool has_background;            // false = transparent
     uint32_t background;            // a colour
     // An author declaration, a sheet's or the style attribute's, gives the
@@ -774,6 +803,12 @@ typedef struct {
     // keeps a `<button>` from being the face's own button
     // (STYLED_BUTTONS.md § 2). Not inherited.
     bool author_box;
+    // `appearance` (flow_appearance_t), not inherited; auto on a form
+    // control by the chapter's sheet. What it changes is drawn by `field`.
+    uint8_t appearance;
+    // Who draws a text field's box (flow_field_t), from the element, its
+    // appearance and author_box. Not a property; not inherited.
+    uint8_t field;
     // Which of `background`, `border_color` and `fill` the page wrote as
     // currentColor (FLOW_CURRENT_*): resolved against this element's colour
     // above, and kept so that a child taking them by `inherit` — or, for
@@ -962,8 +997,9 @@ typedef struct {
     // over everything painted in it (flow_visitor_t.outline), and taking no
     // room (flow_outline_rect). The width is the computed one (CSS UI 4 §
     // 3.2), kept whatever the style, so `inherit` passes it on; a style of
-    // none draws nothing, the width ignored (§ 3.3). `auto` is drawn solid,
-    // and `outline_auto` says it was asked for. The colour's currentColor, and its `auto`,
+    // none draws nothing, the width ignored (§ 3.3). `auto` keeps the style
+    // solid and sets `outline_auto`, which a painter draws as its focus
+    // ring, whatever the width. The colour's currentColor, and its `auto`,
     // are the element's colour (current_colours). Not inherited.
     flow_unit_t outline_width, outline_offset;
     flow_border_style_t outline_style;
@@ -1230,13 +1266,16 @@ struct flow_box {
     os64_gui_rect_t overflow;
     // How far past `overflow` what it or anything in it paints may reach,
     // in pixels, on each side in CSS's side order: its shadows and its
-    // outline, which are in no box's overflow, and the glyph ink,
+    // outline (flow_outline_ink, the focus ring's white edge included),
+    // which are in no box's overflow, and the glyph ink,
     // decorations and marker shapes the painter draws past it. A group that composites the box
     // must hold it, so this is AT LEAST that far: never less, and more
     // where a shadow paints nothing it is counted for (the bounds
     // contract, PILE3.md § Transforms, the painter, Booked).
     int32_t ink[4];
-    // Content box in the same frame coordinates as rect; set for box nodes.
+    // Content box in the same frame coordinates as rect; set for box nodes
+    // and for an atomic inline (a replaced element, a control, an
+    // inline-block), its border and padding as its line measured them.
     os64_gui_rect_t content;
     int32_t baseline;               // LINE, TEXT, ATOMIC, MARKER: the line's
     // TEXT, MARKER: the fragment's run, owned by the tree, and its bytes.
@@ -1957,6 +1996,15 @@ bool flow_motion_describe(const flow_tree_t *tree, const flow_env_t *env, int32_
 bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,
                       void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx,
                       bool *moved);
+// What `box` of `tree` paints when what it draws changes and its place does
+// not, handed to `mark` in page coordinates at `scroll` as a tick's marks
+// are: its overflow grown by its ink and cut to its clip, spread by every
+// filter it is drawn through and taken out through every matrix
+// (flow.c § WHAT A CHANGE PAINTS, WHERE THE PAGE SHOWS IT). Nothing for a
+// box not painted. For a host that draws into a box itself (a text field's
+// widget), so its edit marks what the page shows of it.
+void flow_box_marks(const flow_tree_t *tree, const flow_box_t *box, flow_point_t scroll,
+                    void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx);
 // Each element the tree's last taken tick (flow_motion_tick) changed,
 // handed to `each` once per longhand its animations set (`prop`, a
 // garb_prop_t), with its node and its pseudo-element (a garb_pseudo_t, 0
@@ -2144,10 +2192,34 @@ os64_gui_rect_t flow_decoration_rect(const flow_box_t *box, uint32_t line);
 // grown on every side by the outline's offset and then its width, the
 // outline the ring between that and the border box grown by the offset
 // alone — or, where a negative offset would make it smaller, twice the
-// width each way, about the box's middle (§ 3.5). False for a box that draws none: no width, a style of none, or a
-// box that paints no frame of its own (a text, a line, an inline box's
-// piece — whose outline is booked).
+// width each way, about the box's middle (§ 3.5). An inline box's piece
+// has a ring of its own, round the piece; one ring round all of an inline
+// box's pieces is booked (DEBTS). False for a box that draws none: no
+// width, a style of none, or a box that paints no frame of its own and is
+// no inline box's piece (a text, a line, a marker).
 bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out);
+
+// `outline-style: auto` as a painter draws it (FOCUS.md § 6): Chrome's
+// focus ring, two tones, a `dark` ring in the outline's colour with a
+// `light` ring of white outside it, 2px and 1px at the zoom `tree` was
+// laid out at (flow_env_t.zoom, 0 for 100%), in device pixels: the zoom
+// the box's ink is measured at, so a painter asking the tree for the ring
+// paints it inside that ink whatever zoom its own view has. `at` is the
+// dark ring's outer edge: the border box on a text field (a control with a field
+// look), the outline's rect (flow_outline_rect) on anything else, pushed
+// out to lie wholly outside the border box on a replaced control whose
+// widget is drawn over its box. `extent` is `at` grown by the light ring:
+// every pixel the ring paints. False for a box with no `auto` outline.
+typedef struct {
+    os64_gui_rect_t at, extent;
+    int32_t dark, light;
+} flow_focus_ring_t;
+bool flow_focus_ring(const flow_tree_t *tree, const flow_box_t *box, flow_focus_ring_t *out);
+// Every pixel `box`'s outline paints in `tree`: the focus ring's extent
+// for `auto`, flow_outline_rect's rect for any other style. What a box's
+// ink, and a walk for the outlines a view meets, measure; false for a box
+// that draws none.
+bool flow_outline_ink(const flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t *out);
 
 // Where a LINE of a block with an ellipsis (flow_box_t.ellipsis) ends in
 // it (CSS Overflow 4 § 4.1), in the line's coordinates: off when the
@@ -2415,11 +2487,29 @@ void flow_visit(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t 
 // it between paints; or wholly, for one laying what it kept or painting
 // nothing of the group — the opens and closes of the groups inside still
 // come, and nothing else.
+// `scratch`, when not NULL, is where a walk with an `open` works out every
+// group's bounds; when NULL, busy with a walk this one runs inside, or
+// unable to grow, the walk allocates storage of its own and frees it at
+// its end.
 typedef enum {
     FLOW_INSIDE_VIEW = 0,
     FLOW_INSIDE_ALL,
     FLOW_INSIDE_NONE,
 } flow_inside_t;
+// Storage a group walk keeps between walks (flow_visitor_t.scratch), so
+// that a face painting one document many times allocates for its groups'
+// bounds only when the document's layers outgrow it. Zeroed is empty;
+// flow_walk_scratch_release frees what it holds. A face keeps one per
+// document it paints, since one document's walk may run inside another's
+// (a frame's, from its parent's paint); a walk handed a scratch another
+// walk is using finds it `busy` and allocates its own.
+typedef struct {
+    void *bounds;                   // a rect for each layer
+    void *open;                     // the stack of open groups, a slot for each layer
+    int32_t cap;                    // layers each holds
+    bool busy;                      // a walk is using it
+} flow_walk_scratch_t;
+void flow_walk_scratch_release(flow_walk_scratch_t *s);
 typedef struct {
     void (*visit)(void *ctx, const flow_box_t *box);
     void (*open)(void *ctx, const flow_box_t *box, os64_gui_rect_t bounds);
@@ -2427,6 +2517,7 @@ typedef struct {
     void *ctx;
     void (*outline)(void *ctx, const flow_box_t *box);
     flow_inside_t (*inside)(void *ctx, const flow_box_t *box);
+    flow_walk_scratch_t *scratch;
 } flow_visitor_t;
 
 void flow_visit_groups(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t scroll,

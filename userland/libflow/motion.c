@@ -2273,6 +2273,11 @@ static void copy_prop(garb_prop_t p, flow_style_t *d, const flow_style_t *s)
     case GARB_BOX_FLEX: d->box_flex = s->box_flex; break;
     case GARB_BOX_ORDINAL_GROUP: d->box_ordinal_group = s->box_ordinal_group; break;
     case GARB_LINE_CLAMP: d->line_clamp = s->line_clamp; break;
+    // A text field's box is drawn by what its appearance says now.
+    case GARB_APPEARANCE:
+        d->appearance = s->appearance;
+        f_field_settle(d);
+        break;
     // An outline's style alone, as a border side's: its width is its own
     // property, and none has no width once every animation is laid over.
     case GARB_OUTLINE_WIDTH: d->outline_width = s->outline_width; break;

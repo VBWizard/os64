@@ -594,9 +594,9 @@ bool flow_replaced_fixed(const flow_box_t *box)
 // false: an audio's controls, unless the page gave one) has each side
 // held alone. The rest of §10.4's table —
 // both limits binding at once against the ratio — is booked (GARB.md §
-// Booked). One door for every replaced box with a side given, whether or
-// not its picture has arrived, so a box flow_replaced_fixed calls fixed
-// sizes the same either way.
+// Booked). One door for every replaced box whose picture has arrived or
+// whose size is a default or the page's, so a box flow_replaced_fixed
+// calls fixed sizes the same either way.
 static void replaced_hold(const flow_style_t *s, Replaced *r, bool w_set, bool h_set, bool carry, int64_t cbw,
                           int64_t cbh, int64_t fw, int64_t fh)
 {
@@ -612,6 +612,68 @@ static void replaced_hold(const flow_style_t *s, Replaced *r, bool w_set, bool h
             r->w = r->w * held / r->h;
         r->h = held;
     }
+}
+
+// A positive integer attribute (HTML's rules for one), else `fallback`.
+static int64_t positive_attr(const os64_html_node_t *node, const char *name, int64_t fallback)
+{
+    const os64_html_attr_t *a = os64_html_attr(node, name);
+    int32_t v;
+    return a != NULL && f_parse_nonnegative(a->value, &v) && v > 0 ? v : fallback;
+}
+
+// A text field's content box (f_text_field; FORMS_PAINT.md § 6), Blink's
+// rule: an input `size` (20) average characters wide plus the face's
+// widest extent less one average where the face has an average of its own
+// (a nonzero max_extent says so), a textarea `cols` (20) averages plus the
+// 15px Chrome keeps for its scrollbar; one line tall, a textarea `rows`
+// (2). The face's metrics are taken at the style's own size, not the whole
+// pixel its face was opened at. The average is ROUNDED to a whole CSS
+// pixel: its error then has one direction, exact at the default size and
+// never wider than Chrome's at any size measured, so a field never
+// overflows a container Chrome's fits. The line is the style's line height,
+// the face's own where it is normal, and the height, a line or a
+// textarea's rows of lines, is ROUNDED to a whole CSS pixel as the
+// average is, because a fractional height has its edges snapped where the
+// box lands: equal fields stacked down a form would differ by a pixel by
+// their place. Chrome's height is a fraction (15.5px), which asks for no
+// direction, only the line as near as a whole pixel comes: within half a
+// pixel of the text line the field holds.
+static void text_field_size(L *l, const os64_html_node_t *node, const flow_style_t *s, Replaced *r)
+{
+    Fonts f;
+    if (!fonts_for(l, s, &f)) {
+        r->w = (int64_t)s->font_size * 10;
+        r->h = s->font_size;
+        return;
+    }
+    int64_t px = (s->font_size + 32) / 64;
+    int64_t opened = (px < 1 ? 1 : px > OS64_FONT_PIXEL_MAX ? OS64_FONT_PIXEL_MAX : px) * 64;
+    int64_t avg = mul_div(f.info.avg_advance, s->font_size, opened);
+    int64_t extent = mul_div(f.info.max_extent, s->font_size, opened);
+    if (avg <= 0)
+        avg = s->font_size / 2;
+    // A face whose average is not its own answers no extent, and gets no
+    // extent term (os64_font_face_info_t).
+    bool extent_term = f.info.max_extent > 0;
+    if (extent < avg)
+        extent = avg;
+    uint32_t z = l->env->zoom != 0 ? l->env->zoom : 1000;
+    int64_t whole = (avg * 1000 / z + 32) / 64;
+    avg = f_css_units(l->env, whole > 0 ? whole : 1);
+    int64_t line;
+    switch (s->line_height.kind) {
+    case FLOW_LINE_PX: line = s->line_height.value; break;
+    case FLOW_LINE_NUMBER: line = mul_div(s->font_size, s->line_height.value, 1000); break;
+    default: line = mul_div(f.info.line_height, s->font_size, opened); break;
+    }
+    bool area = node->tag == OS64_HTML_TAG_TEXTAREA;
+    whole = (mul_div(line, area ? positive_attr(node, "rows", 2) * 1000 : 1000, z) + 32) / 64;
+    r->h = f_css_units(l->env, whole > 0 ? whole : 1);
+    if (area)
+        r->w = positive_attr(node, "cols", 20) * avg + f_css_units(l->env, 15);
+    else
+        r->w = positive_attr(node, "size", 20) * avg + (extent_term ? extent - avg : 0);
 }
 
 // A replaced box's size, against a containing block `cbw` wide and `cbh`
@@ -676,8 +738,10 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     // until it arrives, held by the limits an arrived one is
     // (replaced_hold); anything else keeps its own default on the side the
     // page left unset (the default object size, 300 by 150, a frame's and a
-    // video's, which has no picture here), or the ratio's, and is held the
-    // same way where the page gave a side.
+    // video's, which has no picture here; a text field's from its face,
+    // text_field_size; ten ems by a line for another control the face
+    // gives no size), or the ratio's, and is held the
+    // same way.
     bool img = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IMG;
     if (img && (w_set || h_set)) {
         r.w = w_set ? w : ratio ? ratio_width(s, h, fw, fh) : h;
@@ -703,6 +767,8 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     if (object_sized || (l->env->svg && flow_svg_root(node))) {
         r.w = f_css_units(l->env, 300);
         r.h = f_css_units(l->env, 150);
+    } else if (f_text_field(node)) {
+        text_field_size(l, node, s, &r);
     } else {
         Fonts f;
         r.w = (int64_t)s->font_size * 10;
@@ -718,9 +784,15 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
         r.h = ratio_height(s, r.w, fw, fh);
     // §10.4 holds every replaced element: a side the page gave is held as
     // an arrived picture's is (an <input type=image> takes this path until
-    // its picture comes); the defaults alone are left as they are.
-    if (w_set || h_set)
-        replaced_hold(s, &r, w_set, h_set, true, cbw, cbh, fw, fh);
+    // its picture comes), and a default size too (a field with `max-width:
+    // 100%` in a narrow column), but not the stand-in of a picture still to
+    // come, which its picture's arrival sizes and holds. Each side is held
+    // alone, since nothing here has a ratio of its own: only the page's
+    // carries one side with the other (Chrome keeps a field's, a frame's
+    // and a video's height where their width is held).
+    bool awaiting = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_INPUT && !shapeless;
+    if (w_set || h_set || !awaiting)
+        replaced_hold(s, &r, w_set, h_set, ratio, cbw, cbh, fw, fh);
     return r;
 }
 
@@ -1009,7 +1081,8 @@ typedef struct {
     // — a tab's width depends on the pen it starts from.
     int64_t tab_interval, space_w;
     Replaced atom;          // ATOM: its content box
-    int64_t frame_w, frame_h, ml, mr, mt, mb;   // ATOM: border+padding, margins
+    // ATOM: border+padding across and down, its left and top sides, margins
+    int64_t frame_w, frame_h, frame_l, frame_t, ml, mr, mt, mb;
     // ATOM: its content is laid out; FLOAT: the float is laid out and
     // placed, set waiting, or set to go below its line. Done once, however
     // often its line is broken (lines(): a line broken again in a narrower
@@ -1455,6 +1528,8 @@ static void segments(L *l, FBox *ifc, int64_t cw, Segs *s)
                          len(st->padding[FLOW_TOP], cw) + len(st->padding[FLOW_BOTTOM], cw);
             g->frame_w = fw;
             g->frame_h = fh;
+            g->frame_l = st->border_width[FLOW_LEFT] + len(st->padding[FLOW_LEFT], cw);
+            g->frame_t = st->border_width[FLOW_TOP] + len(st->padding[FLOW_TOP], cw);
             // An atom with content of its own is laid out inside it, which
             // gives its height. A marquee is as wide as the line; any other
             // inline-block is its set width, or shrinks to fit (CSS 2.1 §
@@ -2177,6 +2252,10 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                     content_h = g->item->content->placed ? g->item->content->h - g->frame_h : 0;
                 }
                 fr->h = g->frame_h + content_h;
+                fr->frame_l = g->frame_l;
+                fr->frame_t = g->frame_t;
+                fr->frame_w = g->frame_w;
+                fr->frame_h = g->frame_h;
                 Paint p = paint_for(l, styles, g->item->node, g->item->node);
                 fr->link = g->item->link >= 0 ? g->item->link : p.link;
                 int64_t hm = g->mt + fr->h + g->mb;

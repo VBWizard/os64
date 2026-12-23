@@ -443,6 +443,7 @@ static flow_style_t initial(const Ctx *c)
     s.color = c->env->ink;
     s.fill = s.color;
     s.current_colours = FLOW_CURRENT_FILL;
+    s.placeholder_color = FLOW_PLACEHOLDER_GREY;
     s.backgrounds = kBackgrounds;
     s.masks = kMasks;
     s.opacity = 1000;
@@ -694,6 +695,44 @@ static bool legacy_font_size(const char *v, int32_t *keyword)
 
 // ── The user-agent sheet ────────────────────────────────────────────────
 
+// A text field's user-agent declarations (FORMS_PAINT.md § 6, f_text_field),
+// Chrome's: its box, its colours, and the small-control font, 13.333px
+// (Chrome's `font: -webkit-small-control`), sans-serif on an input and
+// monospace on a textarea. Disabled (garb_element_disabled, the matcher's
+// own `:disabled`) pales the border and background and greys the text.
+static void field_sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
+{
+    flow_style_t *s = &sp->s;
+    bool area = is(n, OS64_HTML_TAG_TEXTAREA);
+    if (area) {
+        border(c, sp, FLOW_BORDER_SOLID, 1);
+        padding_all(sp, px(c, 2));
+        monospace(sp);
+    } else {
+        border(c, sp, FLOW_BORDER_INSET, 2);
+        sp->padding[FLOW_TOP] = sp->padding[FLOW_BOTTOM] = px(c, 1);
+        sp->padding[FLOW_LEFT] = sp->padding[FLOW_RIGHT] = px(c, 2);
+        s->family = (flow_family_list_t){.generic = FLOW_GENERIC_SANS};
+        if (attr_is(n, "type", "search"))
+            s->box_sizing = FLOW_BORDER_BOX;
+    }
+    sp->fs_kind = FS_PX;
+    sp->fs_v = css(c, 40.0 / 3.0);
+    s->font_weight = 400;
+    s->font_style = FLOW_FONT_NORMAL;
+    sp->bolder = false;
+    s->line_height = (flow_line_height_t){FLOW_LINE_NORMAL, 0};
+    if (garb_element_disabled(n)) {
+        border_color(sp, 0xB2767676u);     // rgba(118, 118, 118, 0.3)
+        background(sp, 0xB2EFEFEFu);       // rgba(239, 239, 239, 0.3)
+        s->color = 0x545454u;
+    } else {
+        border_color(sp, 0x767676u);
+        background(sp, 0xFFFFFFu);
+        s->color = 0x000000u;
+    }
+}
+
 static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
 {
     flow_style_t *s = &sp->s;
@@ -928,13 +967,19 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
     // laid out (f_button_faced) and its content centred the chapter's way;
     // the face's own button centres its caption either way.
     // An audio's controls are one too (f_audio_controls); without them it
-    // makes no box at all (f_boxless), whatever its display.
+    // makes no box at all (f_boxless), whatever its display. A control's
+    // appearance is auto (CSS UI 4 § 7.2's "user agent stylesheet"), and a
+    // text field has Chrome's box and font (field_sheet).
     case OS64_HTML_TAG_INPUT: case OS64_HTML_TAG_BUTTON: case OS64_HTML_TAG_SELECT:
     case OS64_HTML_TAG_TEXTAREA: case OS64_HTML_TAG_METER: case OS64_HTML_TAG_PROGRESS:
     case OS64_HTML_TAG_AUDIO:
         s->display = FLOW_DISPLAY_INLINE_BLOCK;
         if (n->tag == OS64_HTML_TAG_BUTTON)
             s->text_align = FLOW_ALIGN_CENTER;
+        if (n->tag != OS64_HTML_TAG_AUDIO)
+            s->appearance = FLOW_APPEARANCE_AUTO;
+        if (f_text_field(n))
+            field_sheet(c, n, sp);
         break;
     // §15.4.1: a video's picture is contained in its box (`object-fit:
     // contain`), its display the inline one every element starts with.
@@ -1065,6 +1110,20 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
             s->list_style_position = FLOW_LIST_INSIDE;
         if (is_list(n) && !in_list && selector_above(c, n) != NULL && selector_above(c, n)->items > 0)
             s->list_style_position = FLOW_LIST_OUTSIDE;
+    }
+
+    // The focus ring (FOCUS.md § 6): Chrome's `:focus-visible { outline:
+    // auto 1px #101010 }`, offset 1px on a link and 2px on a checkbox (its
+    // m3 capture), at this origin so a page's outline wins. The cascade
+    // counts the bit as read here (libgarb cascade.c, STATE_UA_SUBJECT).
+    if (n->state & OS64_HTML_STATE_FOCUS_VISIBLE) {
+        s->outline_style = FLOW_BORDER_SOLID;
+        s->outline_auto = true;
+        sp->outline_px = css(c, 1);
+        sp->outline_color_set = true;
+        s->outline_color = 0x101010u;
+        bool link = (is(n, OS64_HTML_TAG_A) || is(n, OS64_HTML_TAG_AREA)) && has(n, "href");
+        sp->outline_offset = px(c, link ? 1 : is(n, OS64_HTML_TAG_INPUT) && attr_is(n, "type", "checkbox") ? 2 : 0);
     }
 }
 
@@ -1981,6 +2040,7 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
     case GARB_BOX_FLEX: d->box_flex = s->box_flex; break;
     case GARB_BOX_ORDINAL_GROUP: d->box_ordinal_group = s->box_ordinal_group; break;
     case GARB_LINE_CLAMP: d->line_clamp = s->line_clamp; break;
+    case GARB_APPEARANCE: d->appearance = s->appearance; break;
     case GARB_COLOR: d->color = s->color; break;
     case GARB_TEXT_FILL_COLOR:
         d->fill = s->fill;
@@ -3460,6 +3520,13 @@ const char *const f_cursor_words[] = {
     "nwse-resize", "col-resize", "row-resize", "all-scroll", "zoom-in", "zoom-out"};
 _Static_assert(F_ARRAY(f_cursor_words) == FLOW_CURSOR_ZOOM_OUT + 1, "flow_cursor_t");
 
+const char *const f_appearance_words[] = {
+    "none", "auto", "searchfield", "textarea", "checkbox", "radio", "menulist", "listbox",
+    "meter", "progress-bar", "button", "textfield", "menulist-button",
+};
+_Static_assert(F_ARRAY(f_appearance_words) == FLOW_APPEARANCE_MENULIST_BUTTON + 1,
+               "flow_appearance_t");
+
 static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
 {
     const garb_val_t *v = &set->value;
@@ -3731,7 +3798,8 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
         break;
     case GARB_OUTLINE_WIDTH: author_border_width(a, v, &sp->outline_px); break;
     case GARB_OUTLINE_STYLE:
-        // `auto` is the platform's ring; here it is drawn solid.
+        // `auto` is the platform's ring: solid in the style, with
+        // `outline_auto` telling a painter to draw its focus ring.
         s->outline_auto = is_word(v, "auto");
         if (s->outline_auto)
             s->outline_style = FLOW_BORDER_SOLID;
@@ -3869,6 +3937,10 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
     case GARB_LINE_CLAMP:
         // libgarb reads none or an integer from 1.
         s->line_clamp = v->kind == GARB_V_NUMBER ? round_i32(v->number) : 0;
+        break;
+    case GARB_APPEARANCE:
+        if ((i = pick(v, f_appearance_words, F_ARRAY(f_appearance_words))) >= 0)
+            s->appearance = (uint8_t)i;
         break;
     case GARB_GRID_TEMPLATE_COLUMNS: case GARB_GRID_TEMPLATE_ROWS:
     case GARB_GRID_AUTO_COLUMNS: case GARB_GRID_AUTO_ROWS: {
@@ -4106,6 +4178,7 @@ static bool lay_sets(Ctx *c, Spec *sp, const Spec *ua, const flow_style_t *paren
 
 static void medium_widths(Ctx *c, Spec *sp, garb_style_t st);
 static bool author_draws_box(garb_style_t st);
+static const garb_val_t *winner(garb_style_t st, garb_prop_t prop);
 
 static bool author(Ctx *c, const os64_html_node_t *n, Spec *sp, const Spec *ua,
                    const flow_style_t *parent)
@@ -4119,6 +4192,30 @@ static bool author(Ctx *c, const os64_html_node_t *n, Spec *sp, const Spec *ua,
         return false;
     medium_widths(c, sp, st);
     sp->s.author_box = author_draws_box(st);
+    return true;
+}
+
+// An <input>'s or a <textarea>'s placeholder colour
+// (flow_style_t.placeholder_color), from its ::placeholder's author
+// winners laid over the user agent's rule, which declares the grey and so
+// takes over the control's own colour: a `currentColor`, `inherit` or
+// `unset` there reaches the control's colour, a `revert` the grey. Its
+// other properties are not drawn (DEBTS). False on no memory only.
+static bool placeholder_colour(Ctx *c, const os64_html_node_t *n, Spec *el)
+{
+    if (c->env->cascade == NULL || (!is(n, OS64_HTML_TAG_INPUT) && !is(n, OS64_HTML_TAG_TEXTAREA)))
+        return true;
+    garb_style_t st = garb_style_for_pseudo(c->env->cascade, n, GARB_PSEUDO_PLACEHOLDER);
+    if (winner(st, GARB_COLOR) == NULL)
+        return true;
+    Spec sp;
+    os64_memset(&sp, 0, sizeof(sp));
+    sp.s = inherit(c, &el->s);
+    sp.s.color = FLOW_PLACEHOLDER_GREY;
+    Spec ua = sp;
+    if (!lay_sets(c, &sp, &ua, &el->s, st.sets, st.sheet, -1, st.n, NULL))
+        return false;
+    el->s.placeholder_color = sp.s.color;
     return true;
 }
 
@@ -4136,6 +4233,12 @@ static bool author_draws_box(garb_style_t st)
             author_declares(st, GARB_BORDER_TOP_LEFT_RADIUS + i))
             return true;
     return false;
+}
+
+void f_field_settle(flow_style_t *s)
+{
+    if (s->field != FLOW_FIELD_NONE)
+        s->field = s->appearance != FLOW_APPEARANCE_NONE && !s->author_box ? FLOW_FIELD_WELL : FLOW_FIELD_BOX;
 }
 
 // A border style the author drew with no width from any origin has the
@@ -5456,8 +5559,16 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
             image_quirk(c, n, &ua);
             margin_quirks(c, n, &ua);
         }
-        if (!author(c, n, &sp, &ua, parent))
+        if (!author(c, n, &sp, &ua, parent) || !placeholder_colour(c, n, &sp))
             return NULL;
+        // A text field the page gave a box of its own, or `appearance:
+        // none`, is drawn as CSS draws any box; one it left alone, as the
+        // native well (FORMS_PAINT.md § 6). An animated appearance settles
+        // it again as it is taken (motion.c, copy_prop).
+        if (f_text_field(n)) {
+            sp.s.field = FLOW_FIELD_BOX;
+            f_field_settle(&sp.s);
+        }
         // The scripting-mode noscript rule has user-agent importance;
         // author display declarations must not reveal its raw fallback text.
         if (is(n, OS64_HTML_TAG_NOSCRIPT) && c->env->scripting)
@@ -5490,7 +5601,7 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
     const FStyled *was = old != NULL ? old : c->compare ? f_style_of(c->compare, n) : NULL;
     if (c->compare != NULL && !copied && !motion && (was == NULL || !was->motion) &&
         (was == NULL || !f_style_equal(&was->style, &out->style))) {
-        if (was != NULL && f_style_paint_only(&was->style, &out->style))
+        if (was != NULL && f_style_paint_only(n, &was->style, &out->style))
             ++c->out->changed_paint;
         else
             ++c->out->changed_layout;
@@ -6008,7 +6119,7 @@ static void pseudo_changed(Ctx *c, const os64_html_node_t *el, const FStyled *of
                          (a == NULL || (a->text_len == b->text_len && !os64_memcmp(a->text, b->text, a->text_len)));
         if (same_text && f_style_equal(&was->style, &is->style))
             return;
-        if (same_text && f_style_paint_only(&was->style, &is->style)) {
+        if (same_text && f_style_paint_only(now, &was->style, &is->style)) {
             ++c->out->changed_paint;
             return;
         }

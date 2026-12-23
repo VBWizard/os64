@@ -549,7 +549,7 @@ Chrome draws it.
 | Every layer of a list | — | done in S4c, below |
 | `background-clip: text` | — | done in S7c, § The text clip, below (the canvas's background is still drawn across the canvas whatever the clip says, as § 2.11.1 says and Chrome draws it) |
 | An inline box's origin and clip boxes | a piece in the public tree is its content area — inline padding and borders are neither laid out nor drawn — so every box of a piece is the piece itself | a page whose padded inline background matters |
-| A content box with percentage padding | the tree does not carry the width a percentage padding resolved against, so it counts as none, as for an atom's content | a page whose content-box background sits wrong |
+| A content box with percentage padding | done for every box but an inline box's piece, in forms paint P3a: `yonder_box_edge` reads the content box layout placed. A piece has no content box of its own, so a percentage padding still counts as none there | a page whose padded inline background matters, as the row above |
 | A scaled picture's smoothing | — | done in § Zoom, below |
 
 ## Layers (slice S4c)

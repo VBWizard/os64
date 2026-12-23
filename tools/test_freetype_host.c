@@ -621,6 +621,87 @@ static void test_face_shape( fixture *f, uint32_t px )
 }
 
 
+/* The table `tag`'s offset in a TrueType file's directory, or 0. */
+static size_t sfnt_table( const uint8_t *b, size_t length, const char *tag )
+{
+    size_t n;
+
+    if ( length < 12 )
+        return 0;
+    n = (size_t)( b[4] << 8 | b[5] );
+    for ( size_t i = 0; i < n && 12 + 16 * i + 16 <= length; i++ )
+    {
+        const uint8_t *e = b + 12 + 16 * i;
+
+        if ( memcmp( e, tag, 4 ) == 0 )
+            return (size_t)e[8] << 24 | (size_t)e[9] << 16 | (size_t)e[10] << 8 | e[11];
+    }
+    return 0;
+}
+
+
+static void face_widths_at( const uint8_t *bytes, size_t length, uint32_t px,
+                            os64_font_face_info_t *info )
+{
+    test_alloc                 a;
+    os64_font_engine_options_t options;
+    os64_font_engine_t        *engine = NULL;
+    os64_font_face_t          *face = NULL;
+    os64_font_face_options_t   fo = { px, OS64_FONT_HINT_NORMAL };
+
+    memset( info, 0, sizeof( *info ) );
+    alloc_init( &a );
+    options = options_for( &a, 0 );
+    if ( ft->engine_create( &options, &engine ) != OS64_FONT_OK )
+    {
+        check( 0, "engine create failed" );
+        return;
+    }
+    check( ft->face_open( engine, bytes, length, &fo, &face ) == OS64_FONT_OK, "open failed" );
+    if ( face != NULL )
+    {
+        check( ft->face_info( face, info ) == OS64_FONT_OK, "face_info failed" );
+        ft->face_close( face );
+    }
+    check( ft->engine_destroy( engine ) == OS64_FONT_OK, "destroy failed" );
+    check( a.live == 0, "leaked %zu bytes", a.live );
+}
+
+
+/* A text field's widths (os64_font_face_info_t): DejaVu Sans's own average
+ * (OS/2 xAvgCharWidth 1038 of 2048 units) and its box (head's 5763 units
+ * across), at 16px half a unit each in 26.6. The same face with its
+ * average zeroed has none of its own: it answers its '0''s advance (1303
+ * units, about 651 in 26.6) and an extent of 0, which is how a reader
+ * knows to add no extent term. */
+static void test_face_widths( void )
+{
+    os64_font_face_info_t info;
+    size_t                os2 = sfnt_table( SANS->bytes, SANS->length, "OS/2" );
+    uint8_t              *copy;
+
+    begin( "face widths" );
+    face_widths_at( SANS->bytes, SANS->length, 16, &info );
+    check( info.avg_advance >= 518 && info.avg_advance <= 520, "average %d, want 519", info.avg_advance );
+    check( info.max_extent >= 2881 && info.max_extent <= 2883, "extent %d, want 2882", info.max_extent );
+
+    check( os2 != 0 && os2 + 4 <= SANS->length, "no OS/2 table" );
+    copy = malloc( SANS->length );
+    if ( copy == NULL || os2 == 0 )
+    {
+        free( copy );
+        return;
+    }
+    memcpy( copy, SANS->bytes, SANS->length );
+    copy[os2 + 2] = copy[os2 + 3] = 0;
+    face_widths_at( copy, SANS->length, 16, &info );
+    check( info.max_extent == 0, "a face with no average of its own answers an extent of %d", info.max_extent );
+    check( info.avg_advance >= 640 && info.avg_advance <= 660, "its average %d, want the '0''s advance, about 651",
+           info.avg_advance );
+    free( copy );
+}
+
+
 static void test_lookup( void )
 {
     test_alloc                 a;
@@ -2184,6 +2265,7 @@ int main( int argc, char **argv )
         test_render( &fixtures[f], 32 );
     }
 
+    test_face_widths();
     test_lookup();
     test_kerning();
     test_glyph_edges();

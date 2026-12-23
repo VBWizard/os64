@@ -4,8 +4,9 @@
  * person's presses p04, p08, p09 and p10, the f5 and f7 to f14 pages); § 2's test of what is
  * focusable, the style asked last and primed once a call; the person's
  * door (os64_dom_focus_at) with the host's `commit`, and the window's focus
- * adopted (os64_dom_focus_adopt); and the asks the host
- * follows. */
+ * adopted (os64_dom_focus_adopt); the asks the host follows; and F2's state
+ * bits, the window's word on the focus, the removal fixup and the focus
+ * step (dom_focus_state_cases). */
 #include <dom/pointer.h>
 
 /* The host's side, faked: the asks it was given, the style's answers (an
@@ -20,6 +21,18 @@ static const os64_html_node_t *focus_asked;
 static unsigned focus_primes, focus_lookups;
 static unsigned focus_commits_taking, focus_commits_leaving;
 static const char *focus_edited;
+/* The style the fake answers from beyond the document: the id it hides as
+ * a media query would (focus_style_hides), and the generation it says
+ * (focus_style_generation_now), which a case moves by hand or leaves
+ * still. */
+static const char *focus_style_hides;
+static uint64_t focus_style_generation_now;
+
+static uint64_t focus_style_generation(void *opaque)
+{
+    (void)opaque;
+    return focus_style_generation_now;
+}
 
 static void focus_activate(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what)
 {
@@ -49,6 +62,8 @@ static bool focus_text_style(void *opaque, const os64_html_node_t *element, os64
     /* libflow's UA sheet: an area is display: none. */
     if (element->tag == OS64_HTML_TAG_AREA) out->rendered = false;
     if (os64_html_attr(element, "data-invisible") != NULL) out->visible = false;
+    const os64_html_attr_t *id = os64_html_attr(element, "id");
+    if (focus_style_hides != NULL && id != NULL && strcmp(id->value, focus_style_hides) == 0) out->rendered = false;
     if (os64_html_attr(element, "data-contents") != NULL) out->display = OS64_DOM_TEXT_CONTENTS;
     return true;
 }
@@ -101,6 +116,9 @@ static DomFixture focus_fixture(bool modern)
     options.commit = focus_commit;
     DomFixture f = document_fixture(focus_html, "utf-8", &options);
     if (f.binding != NULL) os64_dom_set_text_style(f.binding, focus_text_style, NULL);
+    if (f.binding != NULL) os64_dom_set_style_generation(f.binding, focus_style_generation, NULL);
+    focus_style_hides = NULL;
+    focus_style_generation_now = 1;
     focus_asks_focus = focus_asks_blur = 0;
     focus_asked = NULL;
     focus_primes = focus_lookups = focus_commits_taking = focus_commits_leaving = 0;
@@ -699,8 +717,452 @@ static void dom_focus_table_case(void)
     fixture_free(&f);
 }
 
+/* THE STATE BITS (FOCUS.md § 6, the design state's B, C, E and J rows):
+ * what :focus, :focus-visible and :focus-within match after each kind of
+ * move, read in the events (E) and after them, with the window's focus
+ * taken away and given back (J), and the removal fixup (c14, c15) and the
+ * focus step (a01 to a03) that clear them. `st` spells an element's three
+ * answers as F, V and W. */
+#define FOCUS_STATE \
+    "globalThis.st=x=>{const e=typeof x==='string'?$(x):x;" \
+    "return (e.matches(':focus')?'F':'')+(e.matches(':focus-visible')?'V':'')+(e.matches(':focus-within')?'W':'')};" \
+    "globalThis.hear=e=>{for(const t of ['blur','focusout'])e.addEventListener(t,v=>" \
+    "log.push(t+' '+name(v.target)+' rel '+name(v.relatedTarget)+' act '+name(document.activeElement)),{once:true})};"
+
+static void focus_state_press(DomFixture *f, const char *id)
+{
+    os64_js_outcome_t out;
+    bool ran = false;
+    const os64_html_node_t *at = id != NULL ? native_id(f->document->document, id) : NULL;
+    check((id == NULL || at != NULL) &&
+          os64_dom_focus_at(f->binding, at, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK, "focus state: a press");
+}
+
+static void focus_state_window(DomFixture *f, bool has, const char *name)
+{
+    os64_js_outcome_t out;
+    bool ran = false;
+    check(os64_dom_window_focus(f->binding, has, &ran, &out) == OS64_JS_OK, name);
+}
+
+static void focus_state_step(DomFixture *f, bool want_ran, const char *name)
+{
+    os64_js_outcome_t out;
+    bool ran = false;
+    check(os64_dom_focus_step(f->binding, &ran, &out) == OS64_JS_OK && ran == want_ran, name);
+}
+
+static void dom_focus_state_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "is(st('a')+st(document.body),'','b00');"
+        "$('a').focus();is(st('a'),'FVW','b08 the field');is(st(document.body),'W','b08 its chain');"
+        "is(st(document.documentElement),'W','b08 the root');is(st('b'),'','b08 another field');"
+        /* E: a's bits are gone in its blur, the shared body keeps W (e02);
+         * b's are set in its focus (e01). */
+        "globalThis.seen=[];"
+        "$('a').addEventListener('blur',()=>seen.push('blur a '+st('a')+' body '+st(document.body)),{once:true});"
+        "$('b').addEventListener('focus',()=>seen.push('focus b '+st('b')),{once:true});"
+        "$('b').focus();is(seen.join('|'),'blur a  body W|focus b FVW','e01 e02');"
+        "is(st('a')+'/'+st('b'),'/FVW','after the move');"
+        /* e03: a blur that reaches nothing clears the chain before it. */
+        "seen=[];$('b').addEventListener('blur',()=>seen.push('body '+st(document.body)),{once:true});"
+        "$('b').blur();is(seen.join(),'body ','e03');is(st(document.body)+st(document.documentElement),'','e03 after');"
+        /* b13, b13b, b12: the option decides. */
+        "$('d').focus({focusVisible:false});is(st('d'),'FW','b13 a box');"
+        "$('a').focus({focusVisible:false});is(st('a'),'FW','b13b a field');"
+        "$('b').focus({focusVisible:true});is(st('b'),'FVW','b12');"
+        "$('b').blur();"
+        /* FocusOptions is read as a dictionary. */
+        "let threw=false;try{$('a').focus(5)}catch(e){threw=e instanceof TypeError}is(threw,true,'a number is no FocusOptions');"
+        "threw=false;try{$('a').focus({get focusVisible(){throw new RangeError('x')}})}catch(e){threw=e instanceof RangeError}"
+        "is(threw,true,'a getter throws through');is(document.activeElement,document.body,'and nothing moved');",
+        "focus state: script moves, the events' order and the option");
+    /* C: a press shows the ring on what takes typing only, and makes a
+     * script's next focus() show none until a key comes. */
+    focus_state_press(&f, "btn");
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FW','b04 a button');$('b').focus();is(st('b'),'FW','b11b');",
+               "focus state: a press on a button");
+    focus_state_press(&f, "a");
+    dom_script(&f, STORAGE_ASSERT "is(st('a'),'FVW','b03 a field');$('b').focus();is(st('b'),'FW','b11');",
+               "focus state: a press on a field");
+    focus_state_press(&f, "d");
+    dom_script(&f, STORAGE_ASSERT "is(st('d'),'FW','b06 a box');", "focus state: a press on a box");
+    os64_dom_key_seen(f.binding);
+    dom_script(&f, STORAGE_ASSERT "is(st('d'),'FVW','m10 the key rings the box');$('b').focus();"
+               "is(st('b'),'FVW','b25 a key since');",
+               "focus state: a key after a press");
+    /* m10: a press that focuses nothing leaves the flag as the last focus
+     * made it: a press's (no ring), or a key's (b09, a ring). */
+    focus_state_press(&f, "link");
+    focus_state_press(&f, NULL);
+    dom_script(&f, STORAGE_ASSERT "is(st('link'),'','a press on nothing');$('b').focus();"
+               "is(st('b'),'FW','m10 a press on nothing after a press keeps the flag');$('b').blur();",
+               "focus state: a press on nothing after a press");
+    os64_dom_key_seen(f.binding);
+    focus_state_press(&f, NULL);
+    dom_script(&f, STORAGE_ASSERT "$('b').focus();is(st('b'),'FVW','b09 a press on nothing after a key');",
+               "focus state: a press on nothing");
+    /* m10: a key shows the ring on a pressed button where it stands. */
+    focus_state_press(&f, "btn");
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FW','m10 a pressed button');", "focus state: a pressed button");
+    os64_dom_key_seen(f.binding);
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FVW','m10 a key rings it');$('btn').blur();",
+               "focus state: a key after a press rings the button");
+    /* m10: a press on the element a key focused keeps the key's flag. */
+    os64_js_outcome_t kout;
+    bool kran = false;
+    check(os64_dom_focus_at(f.binding, native_id(f.document->document, "btn"), OS64_DOM_FOCUS_KEY, &kran, &kout) == OS64_JS_OK,
+          "focus state: a key move to the button");
+    focus_state_press(&f, "btn");
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FVW','m10 pressed again, still ringed');$('d').focus();"
+               "is(st('d'),'FVW','m10 a script after it rings');$('d').blur();",
+               "focus state: a press on the element already focused");
+    focus_state_press(&f, "ta");
+    dom_script(&f, STORAGE_ASSERT "is(st('ta'),'FVW','a press on a textarea');", "focus state: a textarea");
+    /* An input whose type is not a text state takes no typing: no ring. */
+    focus_state_press(&f, "radio");
+    dom_script(&f, STORAGE_ASSERT "is(st('radio'),'FW','a press on a radio button');", "focus state: a radio button");
+    focus_state_press(&f, "lab");
+    dom_script(&f, STORAGE_ASSERT "is(document.activeElement,document.body,'a press on a label lets the focus go');",
+               "focus state: a press on a label");
+    focus_state_press(&f, "btn");
+    dom_script(&f, STORAGE_ASSERT "$('lab').click();is(st('a'),'FVW','b07 the label gives its field the ring');$('a').blur();",
+               "focus state: a label after a press");
+    os64_js_outcome_t out;
+    bool ran = false;
+    check(os64_dom_focus_at(f.binding, native_id(f.document->document, "btn"), OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK,
+          "focus state: a key move");
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FVW','b01 Tab');$('btn').blur();", "focus state: a key move shows it");
+    /* B's shadow rows. */
+    dom_script(&f, STORAGE_ASSERT
+        "{const r=$('host').attachShadow({mode:'open'});r.innerHTML='<p id=w><input id=in></p>';"
+        "const inner=r.getElementById('in');inner.focus();"
+        "is(st(inner),'FVW','b14 inside');is(st('host'),'FW','b14 the host');is(st(r.getElementById('w')),'W','b14 the wrapper');"
+        "const r2=$('host2').attachShadow({mode:'open',delegatesFocus:true});r2.innerHTML='<input id=del>';"
+        "$('host2').focus();is(st(r2.getElementById('del')),'FVW','b15 the delegate');is(st('host2'),'FW','b15 the host');"
+        "is(st('host'),'','b15 the old host let go');"
+        "const s=document.createElement('div');s.id='sh';document.body.append(s);"
+        "s.attachShadow({mode:'open'}).innerHTML='<span id=wrap><slot></slot></span>';"
+        "s.innerHTML='<input id=slotted>';$('slotted').focus();"
+        "const slot=s.shadowRoot.querySelector('slot');is(st(slot),'W','b16 the slot');"
+        "is(st(s.shadowRoot.getElementById('wrap')),'W','b16 the wrapper');is(st('sh'),'W','b16 the host: no :focus');"
+        "$('slotted').blur();is(st(slot)+st('sh'),'','b16 let go');"
+        "const fr=document.createElement('iframe');fr.id='fr';document.body.append(fr);fr.focus();"
+        "is(st('fr'),'W','b20 an iframe holds :focus-within alone');fr.blur();fr.remove();}",
+        "focus state: shadow trees, slots and an iframe");
+    /* J: without the window's focus, W alone and no events.
+     * BUILT FROM THE MIRROR, CAPTURE OWED: the loss with an element
+     * focused ("the loss" below) is j04's gain mirrored; a windowed
+     * Chrome's answer for the loss has not been captured (FOCUS.md § 1). */
+    focus_state_window(&f, false, "focus state: the window loses the focus with nothing focused");
+    dom_script(&f, STORAGE_ASSERT "take();$('a').focus();is(take(),'','j03 no events');"
+               "is(document.activeElement,$('a'),'j01 active');is(st('a'),'W','j01');",
+               "focus state: a focus without the window's");
+    focus_state_window(&f, true, "focus state: the window gains the focus");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'focus a rel - act a|focusin a rel - act a','j04');is(st('a'),'FVW','j02');",
+               "focus state: the gain");
+    focus_state_window(&f, false, "focus state: the window loses the focus");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'blur a rel - act a|focusout a rel - act a','the loss, j04 mirrored');"
+               "is(st('a'),'W','the loss keeps W');",
+               "focus state: the loss");
+    focus_state_window(&f, true, "focus state: the window gains it back");
+    /* c14, c15: a script's removal or move of the focused element. */
+    dom_script(&f, STORAGE_ASSERT
+        "take();const a=$('a');const parent=a.parentNode,next=a.nextSibling;hear(a);"
+        "a.addEventListener('blur',()=>seen.push('in blur '+st(a)),{once:true});seen=[];a.remove();"
+        "is(document.activeElement,document.body,'c14 at once');"
+        "is(take(),'blur a rel - act body|focusout a rel - act body','c14 the events');"
+        "is(seen.join(),'in blur ','c14 its :focus already false');"
+        "is(st(a)+st(document.body)+st(document.documentElement),'','c14 every bit cleared');"
+        "parent.insertBefore(a,next);"
+        "$('b').focus();take();document.body.append($('b'));"
+        "is(document.activeElement,document.body,'c15 at once');is(take(),'blur b rel - act body|focusout b rel - act body','c15');"
+        "is(st('b')+st(document.body),'','c15 cleared');"
+        /* A removal of what holds the focus, an ancestor. */
+        "const box=document.createElement('div');box.innerHTML='<input id=inbox>';document.body.append(box);"
+        "$('inbox').focus();take();hear($('inbox'));box.remove();is(take(),'blur inbox rel - act body|focusout inbox rel - act body','an ancestor removed');"
+        "is(st(box)+st(document.body),'','an ancestor removed: cleared');"
+        /* A removal that is not the focus's changes nothing. */
+        "$('c').focus();take();$('plain').remove();is(take(),'','another removal');is(st('c'),'FVW','another removal keeps it');",
+        "focus state: the removal fixup");
+    /* a01 to a03: the focus step lets go of what is no longer focusable,
+     * not before. */
+    focus_state_step(&f, false, "focus state: the step with the focus still focusable runs nothing");
+    focus_state_step(&f, false, "focus state: a step at the same version asks nothing");
+    dom_script(&f, STORAGE_ASSERT "$('c').disabled=true;is(document.activeElement,$('c'),'a01 until the step');take();",
+               "focus state: disabled");
+    focus_state_step(&f, true, "focus state: the step lets a disabled field go");
+    dom_script(&f, STORAGE_ASSERT "is(document.activeElement,document.body,'a01 after');"
+               "is(take(),'blur c rel - act body|focusout c rel - act body','a01 the events');is(st('c'),'','a01 cleared');"
+               "$('c').disabled=false;$('b').focus();$('b').setAttribute('data-hidden','');take();",
+               "focus state: after the disabled step");
+    focus_state_step(&f, true, "focus state: the step lets a hidden field go");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'blur b rel - act body|focusout b rel - act body','a02');"
+               "$('b').removeAttribute('data-hidden');$('b').focus();$('b').parentNode.setAttribute('inert','');take();",
+               "focus state: after the hidden step");
+    focus_state_step(&f, true, "focus state: the step lets an inert field go");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'blur b rel - act body|focusout b rel - act body','a03');"
+               "$('b').parentNode.removeAttribute('inert');",
+               "focus state: after the inert step");
+    /* m14 (Chrome 159): a media query that hides the focused field on a
+     * resize, with no change to the document, blurs it at the next
+     * rendering update. The step keys on the host's style generation as
+     * well as the document's version: with neither moved it asks nothing,
+     * and the style the host changed is judged once its generation moves. */
+    dom_script(&f, STORAGE_ASSERT "$('c').focus();take();", "focus state: m14 the field the media query will hide");
+    focus_state_step(&f, false, "focus state: m14 the step after the focus");
+    unsigned primes = focus_primes, lookups = focus_lookups;
+    focus_style_hides = "c";
+    focus_state_step(&f, false, "focus state: m14 a step with neither the document nor the style moved runs nothing");
+    check(focus_primes == primes && focus_lookups == lookups,
+          "focus state: m14 a step with neither the document nor the style moved asks nothing");
+    focus_style_generation_now++;
+    focus_state_step(&f, true, "focus state: m14 the step after the style moved lets the hidden field go");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'blur c rel - act body|focusout c rel - act body','m14 the events');"
+               "is(document.activeElement,document.body,'m14 after');",
+               "focus state: m14 after the step");
+    focus_style_hides = NULL;
+    /* With no generation to key on, the step asks every time it runs. */
+    os64_dom_set_style_generation(f.binding, NULL, NULL);
+    dom_script(&f, STORAGE_ASSERT "$('c').focus();take();", "focus state: no generation, a field focused");
+    focus_state_step(&f, false, "focus state: no generation, the first step");
+    primes = focus_primes;
+    focus_state_step(&f, false, "focus state: no generation, a second step");
+    check(focus_primes == primes + 1, "focus state: no generation, every step asks the style");
+    fixture_free(&f);
+    /* Q1: the classic reading writes the same bits. */
+    DomFixture c = focus_fixture(false);
+    if (!fixture_ready(&c)) return;
+    dom_script(&c, STORAGE_ASSERT "document.getElementById('a').focus()", "focus state: classic focus()");
+    const os64_html_node_t *a = native_id(c.document->document, "a");
+    const os64_html_node_t *body = a != NULL ? a->parent : NULL;
+    check(a != NULL && a->state == (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN) &&
+          body->state == OS64_HTML_STATE_FOCUS_WITHIN, "focus state: the classic reading writes the bits");
+    if (a != NULL) os64_html_hold(c.document, a);
+    dom_script(&c, STORAGE_ASSERT "document.getElementById('a').remove()", "focus state: classic removal");
+    check(a != NULL && os64_dom_focused(c.binding) == NULL && a->state == 0 && body->state == 0,
+          "focus state: the classic reading clears them when the removed field is let go");
+    if (a != NULL) os64_html_release(c.document, a);
+    fixture_free(&c);
+    /* A document no binding has spoken for (os64_dom_focus_bare): the
+     * window's focus written as a person's, nothing written twice, and the
+     * binding's first word starting from none. */
+    DomFixture n = focus_fixture(true);
+    if (!fixture_ready(&n)) return;
+    const os64_html_node_t *na = native_id(n.document->document, "a"), *nd = native_id(n.document->document, "d"),
+                           *nds = native_id(n.document->document, "ds");
+    const os64_html_node_t *nbody = na != NULL ? na->parent : NULL;
+    const uint8_t FVW = OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN;
+    if (na == NULL || nd == NULL || nds == NULL) {
+        check(false, "focus bare: the page's elements");
+        fixture_free(&n);
+        return;
+    }
+    os64_dom_focus_bare(n.document, na, true, true);
+    check(na->state == FVW && nbody->state == OS64_HTML_STATE_FOCUS_WITHIN,
+          "focus bare: a press on a field shows its ring");
+    uint64_t version = os64_html_version(n.document);
+    os64_dom_focus_bare(n.document, na, true, true);
+    check(os64_html_version(n.document) == version, "focus bare: the same focus writes nothing");
+    os64_dom_focus_bare(n.document, nd, true, true);
+    check(na->state == 0 && nd->state == (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN) &&
+          nbody->state == OS64_HTML_STATE_FOCUS_WITHIN && nds->state == 0,
+          "focus bare: a press on a box moves the bits and shows no ring");
+    os64_dom_focus_bare(n.document, nd, false, true);
+    check(nd->state == FVW, "focus bare: a key's focus shows the ring");
+    os64_dom_focus_bare(n.document, nd, false, false);
+    check(nd->state == OS64_HTML_STATE_FOCUS_WITHIN && nbody->state == OS64_HTML_STATE_FOCUS_WITHIN,
+          "focus bare: without the window's focus, :focus-within alone");
+    os64_dom_focus_bare(n.document, NULL, false, true);
+    check(nd->state == 0 && nbody->state == 0 && nbody->parent->state == 0, "focus bare: no element, no bits");
+    os64_dom_focus_bare(n.document, na, false, true);
+    check(os64_dom_focus_adopt(n.binding, NULL) == false && na->state == 0 && nbody->state == 0,
+          "focus bare: the binding's first word clears what was written bare");
+    fixture_free(&n);
+}
+
+/* FOCUS_WITHIN cleared along the chain it was set along, not the flat
+ * tree as it stands at the loss: a slot removed, a slot attribute
+ * changed, an ancestor given a shadow root and fallback content replaced
+ * by an assigned node each cut the focused element off its flat
+ * ancestors before the blur, and a blur listener removing the common
+ * wrapper takes the foot out of the tree before the fixup that drops it
+ * (focus.c within_move, bits_clear_all). */
+static void dom_focus_within_chain_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "globalThis.none=(m,...els)=>{const all=[...els,document.body,document.documentElement];"
+        "is(all.map(st).join(''),'',m)};"
+        "{const h=document.createElement('div');document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});r.innerHTML='<div id=w><slot></slot></div>';"
+        "h.innerHTML='<input id=s1>';const w=r.getElementById('w');$('s1').focus();"
+        "is(st(w)+st(h)+st(document.body),'WWW','a slot: the chain');"
+        "w.remove();$('s1').blur();none('a slot removed, then the blur',w,h);h.remove();}",
+        "focus within: a slot removed");
+    dom_script(&f, STORAGE_ASSERT
+        "{const h=document.createElement('div');document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});r.innerHTML='<p id=w2><slot name=x></slot></p><slot></slot>';"
+        "h.innerHTML='<input id=s2 slot=x>';const w=r.getElementById('w2');$('s2').focus();"
+        "is(st(w),'W','a named slot: the chain');"
+        "$('s2').setAttribute('slot','y');$('s2').blur();none('the slot attribute changed, then the blur',w,h);h.remove();}",
+        "focus within: the slot attribute changed");
+    dom_script(&f, STORAGE_ASSERT
+        "{const a=document.createElement('div');a.innerHTML='<span id=mid><input id=s3></span>';document.body.append(a);"
+        "$('s3').focus();is(st(a)+st('mid'),'WW','an ancestor: the chain');"
+        "a.attachShadow({mode:'open'});$('s3').blur();none('a shadow root on an ancestor, then the blur',a,$('mid'));a.remove();}",
+        "focus within: an ancestor given a shadow root");
+    dom_script(&f, STORAGE_ASSERT
+        "{const h=document.createElement('div');document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});r.innerHTML='<div id=w4><slot><input id=fb></slot></div>';"
+        "const w=r.getElementById('w4'),fb=r.getElementById('fb');fb.focus();"
+        "is(st(fb)+st(w)+st(h),'FVWWFW','fallback: the chain');"
+        "h.append(document.createElement('b'));fb.blur();none('a node assigned over the fallback, then the blur',w,h,fb);h.remove();}",
+        "focus within: a node assigned over focused fallback content");
+    /* The fixup with no focused element to let go: the blur moved the foot
+     * to the common wrapper, which the blur's listener removes. */
+    dom_script(&f, STORAGE_ASSERT
+        "{const wrap=document.createElement('div');wrap.innerHTML='<input id=x1><input id=x2>';document.body.append(wrap);"
+        "$('x1').focus();$('x1').addEventListener('blur',()=>wrap.remove(),{once:true});"
+        "const x2=$('x2');x2.focus();is(document.activeElement,document.body,'the common wrapper removed in the blur');"
+        "document.body.append(wrap);is(st(wrap)+st('x1')+st(x2),'','the wrapper put back holds no bit');"
+        "none('and nothing above it',wrap);wrap.remove();}",
+        "focus within: the common wrapper removed in the blur");
+    fixture_free(&f);
+}
+
+/* FOCUS_WITHIN follows the flat tree as it stands when it changes above an
+ * element that keeps the focus (Codex #939 round 1): a slot attribute
+ * moved, slots renamed, a slot added before the one it was in, an
+ * ancestor given a shadow root that slots it. The focus step records the
+ * chain again, and the shared tail keeps its bit untouched. Chrome 159
+ * keeps the chain it set at the focus for good (m12: the old wrapper still
+ * matches after a blur and a focus, and after the focus has gone), which
+ * is no answer a page can use; Selectors 4 and moveBefore's own WPT test
+ * want the chain the flat tree has. A step after a change the chain does
+ * not feel writes nothing. */
+static void dom_focus_within_flat_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "{const h=document.createElement('div');h.id='fh';document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});"
+        "r.innerHTML='<div id=wc></div><div id=wa><slot id=sa name=a></slot></div><div id=wb><slot id=sb name=b></slot></div>';"
+        "h.innerHTML='<input id=fi slot=a>';globalThis.W=id=>r.getElementById(id);"
+        "globalThis.chain=()=>['wc','wa','sa','wb','sb'].map(id=>id+':'+st(W(id))).join(' ')+' host:'+st(h)+' body:'+st(document.body);"
+        "$('fi').focus();is(chain(),'wc: wa:W sa:W wb: sb: host:W body:W','the chain through slot a');"
+        "$('fi').slot='b';is(chain(),'wc: wa:W sa:W wb: sb: host:W body:W','a slot attribute moved: as recorded until the step');}",
+        "focus within: the flat tree changes under a kept focus");
+    focus_state_step(&f, false, "focus within: the step after a slot attribute moved runs no task");
+    dom_script(&f, STORAGE_ASSERT
+        "is(chain(),'wc: wa: sa: wb:W sb:W host:W body:W','a slot attribute moved: the step records slot b');"
+        "is(document.activeElement,$('fi'),'still focused');"
+        "W('sb').name='x';W('sa').name='b';",
+        "focus within: after a slot attribute");
+    focus_state_step(&f, false, "focus within: the step after slots renamed");
+    dom_script(&f, STORAGE_ASSERT
+        "is(chain(),'wc: wa:W sa:W wb: sb: host:W body:W','slots renamed: the slot now named b');"
+        "{const s=document.createElement('slot');s.name='b';s.id='sc';W('wc').append(s)}",
+        "focus within: after slots renamed");
+    focus_state_step(&f, false, "focus within: the step after a slot added before");
+    dom_script(&f, STORAGE_ASSERT
+        "is(chain()+' sc:'+st(W('sc')),'wc:W wa: sa: wb: sb: host:W body:W sc:W','a slot added before: the first slot of the name');"
+        "{const a=document.createElement('div');a.id='fa';a.innerHTML='<span id=fm><input id=fj></span>';document.body.append(a);"
+        "$('fj').focus();a.attachShadow({mode:'open'}).innerHTML='<p id=w2><slot></slot></p>';"
+        "globalThis.W2=()=>a.shadowRoot.getElementById('w2');is(st(W2()),'','a shadow root on an ancestor: as recorded')}",
+        "focus within: after a slot added");
+    focus_state_step(&f, false, "focus within: the step after a shadow root on an ancestor");
+    dom_script(&f, STORAGE_ASSERT
+        "is(st(W2())+st('fm')+st('fa')+st(document.body),'WWWW','a shadow root on an ancestor: the step records its slot');"
+        "is(chain(),'wc: wa: sa: wb: sb: host: body:W','the old chain cleared, the shared tail kept');"
+        "$('plain').setAttribute('data-x','1');",
+        "focus within: after a shadow root on an ancestor");
+    uint64_t before = os64_html_version(f.document);
+    focus_state_step(&f, false, "focus within: the step after a change the chain does not feel");
+    check(os64_html_version(f.document) == before, "focus within: a step with the chain unchanged writes nothing");
+    fixture_free(&f);
+}
+
+/* m13 (Chrome 159): the removal fixup runs at the outermost reactions pop
+ * BEFORE the reactions the call queued, so a disconnectedCallback hears
+ * the removed element already blurred and a focus it makes is its own: a
+ * wrapper moved or removed while its input holds the focus, the callback
+ * focusing another input, the same input again, or another input it then
+ * removes; and the moved input's neighbours with no callback (blur() and
+ * focus() after the move or the removal), and two wrappers one call takes
+ * out. An element a removal left out of the tree has its blur heard on
+ * itself (hear): the fixup sends it there after the removal, where
+ * Chrome's is sent before and reaches the document too (DEBTS). Then a
+ * move the host made, which waits for the step. */
+static void dom_focus_fixup_reaction_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "globalThis.onDis=null;"
+        "customElements.define('x-w',class extends HTMLElement{disconnectedCallback(){"
+        "log.push('dcb '+this.id);if(onDis)onDis(this)}});"
+        "globalThis.box=document.createElement('div');globalThis.p3=document.createElement('div');"
+        "document.body.append(box,p3);"
+        "globalThis.build=()=>{onDis=null;box.innerHTML="
+        "'<x-w id=w1><input id=ma></x-w><input id=mb><x-w id=w2><input id=mc></x-w>';p3.textContent='';"
+        "globalThis.ma=$('ma');globalThis.mb=$('mb');globalThis.mc=$('mc');ma.focus();take()};"
+        "const A='blur ma rel - act body|focusout ma rel - act body';"
+        "build();onDis=()=>mb.focus();p3.append($('w1'));"
+        "is(take(),A+'|dcb w1|focus mb rel - act mb|focusin mb rel - act mb','m13 a wrapper moved, its callback focuses b');"
+        "is(document.activeElement,mb,'m13 b keeps the focus');is(st(mb)+'/'+st(ma)+'/'+st(p3)+'/'+st(box),'FVW///W',"
+        "'m13 b holds the bits, a and its new place none');"
+        "build();hear(ma);onDis=()=>mb.focus();$('w1').remove();"
+        "is(take(),A+'|dcb w1|focus mb rel - act mb|focusin mb rel - act mb','m13 a wrapper removed, its callback focuses b');"
+        "is(document.activeElement,mb,'m13 b keeps the focus after a removal');"
+        "build();p3.append($('w1'));is(take(),A+'|dcb w1','m13 a wrapper moved');"
+        "is(document.activeElement,document.body,'m13 a wrapper moved: nothing focused');"
+        "build();onDis=()=>ma.focus();p3.append($('w1'));"
+        "is(take(),A+'|dcb w1|focus ma rel - act ma|focusin ma rel - act ma','m13 the callback focuses a again');"
+        "is(document.activeElement,ma,'m13 a focused again');is(st(p3)+st(box),'W','m13 the chain from its new place');"
+        "build();hear(ma);hear(mb);onDis=w=>{if(w.id==='w1'){mb.focus();mb.remove()}};$('w1').remove();"
+        "is(take(),A+'|dcb w1|focus mb rel - act mb|focusin mb rel - act mb|blur mb rel - act body|focusout mb rel - act body',"
+        "'m13 the callback focuses b, then removes it');"
+        "is(document.activeElement,document.body,'m13 b removed too');"
+        "build();hear(ma);onDis=w=>{if(w.id==='w1')mc.focus()};box.replaceChildren();"
+        "is(take(),A+'|dcb w1|dcb w2','m13 two wrappers one call takes out');"
+        "is(document.activeElement,document.body,'m13 c was out of the tree');"
+        "build();p3.append(ma);ma.focus();"
+        "is(take(),A+'|focus ma rel - act ma|focusin ma rel - act ma','m13 the input moved, then focus() on it');"
+        "is(document.activeElement,ma,'m13 focused in its new place');"
+        "build();hear(ma);ma.remove();p3.append(ma);ma.focus();"
+        "is(take(),A+'|focus ma rel - act ma|focusin ma rel - act ma','m13 removed, put back, focus() on it');"
+        "build();p3.append(ma);ma.blur();is(take(),A,'m13 the input moved, then blur()');"
+        "build();hear(ma);ma.remove();ma.blur();is(take(),A,'m13 the input removed, then blur()');"
+        "box.remove();p3.remove();",
+        "focus: m13, the fixup before the call's reactions");
+    /* A move no script verb made (the host's) is answered at the step: a
+     * focus a script made in between keeps the focus through it, the step
+     * letting go only the element the move took. */
+    dom_script(&f, STORAGE_ASSERT "$('b').focus();", "focus: the field the host will move");
+    const os64_html_node_t *b = native_id(f.document->document, "b"), *c = native_id(f.document->document, "c");
+    check(b != NULL && c != NULL && b->parent != NULL &&
+              os64_html_insert(f.document, (os64_html_node_t *)b->parent, (os64_html_node_t *)b, NULL) >= 0,
+          "focus: the host moves the focused field");
+    dom_script(&f, STORAGE_ASSERT "$('c').focus();take();", "focus: a script focuses another after the move");
+    focus_state_step(&f, true, "focus: the step answers the host's move");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'','the step blurs nothing');is(document.activeElement,$('c'),'c kept');"
+               "is(st('c')+'/'+st('b'),'FVW/','c keeps its bits');",
+               "focus: a focus made after the host's move is not let go for it");
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
+    dom_focus_state_cases();
+    dom_focus_within_chain_cases();
+    dom_focus_within_flat_cases();
+    dom_focus_fixup_reaction_cases();
     dom_focus_detach_case();
     dom_focus_host_blur_case();
     dom_focus_label_origin_case();

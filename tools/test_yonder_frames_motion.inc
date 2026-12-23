@@ -218,18 +218,30 @@ static void frames_motion_refused_entries(void) {
 /* A frame whose trees have all gone holds back none of its page's buried
  * effects: its frame is removed, then the page's own animation is given
  * new keyframes before each of the page's layouts, and those rounds leave
- * the heap as rounds without them do. */
-static size_t frames_motion_page_rounds(bool bury) {
+ * the heap as rounds without them do. What the cascade retains between its
+ * renewals rises and falls with where a renewal lands, and rounds that
+ * bury renew it sooner, so the heap is read at renewals: the rounds run
+ * until the cascade has been renewed twice, and what stayed between the two
+ * is the rounds' own, counted with the rounds it took. */
+typedef struct { size_t blocks; int rounds; } frames_motion_rounds_t;
+static frames_motion_rounds_t frames_motion_page_rounds(bool bury) {
     char code[512];
-    size_t from=live;
-    for (int i=1;i<=FRAMES_MOTION_ROUNDS;i++) {
+    size_t floor=0;
+    int renewed=0, at=0;
+    uint64_t generation=garb_cascade_generation(g.page.cascade);
+    for (int i=1;renewed<2 && i<=FRAMES_MOTION_ROUNDS*4;i++) {
         snprintf(code,sizeof(code),"%sdocument.body.className='r%d'",
                  bury ? "panim.effect.setKeyframes([{backgroundColor:'#ff0000',marginLeft:(document.body.className"
                         "=='r0'?'1px':'2px')},{backgroundColor:'#ff0000'}]);" : "",i%2);
         check(frames_js(code),"frames motion: the page laid out again");
         frames_motion_settle();
+        if (garb_cascade_generation(g.page.cascade)==generation) continue;
+        generation=garb_cascade_generation(g.page.cascade);
+        if (renewed++==0) floor=live, at=i;
+        else return (frames_motion_rounds_t){live-floor,i-at};
     }
-    return live-from;
+    check(false,"frames motion: the rounds renewed the page's cascade twice");
+    return (frames_motion_rounds_t){0,0};
 }
 static size_t frames_motion_gone_frame(void) {
     const char *html_type="Content-Type: text/html\r\n";
@@ -243,10 +255,13 @@ static size_t frames_motion_gone_frame(void) {
     check(frames_js("document.getElementById('a').remove()"),"frames motion: the parent removes the frame");
     frames_motion_settle();
     (void)frames_motion_page_rounds(true);
-    size_t kept=frames_motion_page_rounds(false), buried=frames_motion_page_rounds(true);
-    check(frames_of(&g.page,"a")==NULL && buried==kept,
+    frames_motion_rounds_t kept=frames_motion_page_rounds(false), buried=frames_motion_page_rounds(true);
+    check(frames_of(&g.page,"a")==NULL && kept.rounds>0 && buried.rounds>0 &&
+              buried.blocks*(size_t)kept.rounds==kept.blocks*(size_t)buried.rounds,
           "frames motion: a frame whose trees have gone holds back none of its page's buried effects");
-    if (buried!=kept) printf("  %zu blocks left by burying rounds, %zu by the others\n",buried,kept);
+    if (buried.blocks*(size_t)kept.rounds!=kept.blocks*(size_t)buried.rounds)
+        printf("  %zu blocks left by %d burying rounds, %zu by %d others\n",buried.blocks,buried.rounds,
+               kept.blocks,kept.rounds);
     frames_load_drop();
     return live-before;
 }

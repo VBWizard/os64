@@ -3720,6 +3720,9 @@ int main(int argc, char **argv)
         t_slotchange();
         t_shadow_more();
         t_change_log();
+        t_change_log_state();
+        t_version_beyond_focus();
+        t_change_log_spares();
         t_change_log_merge();
         t_change_log_lost_reader();
         t_change_log_loss();

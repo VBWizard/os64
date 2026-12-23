@@ -823,7 +823,7 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
         const os64_html_node_t *control = d_label_control(node);
         if (control == NULL) return 1;
         os64_html_hold(dom->document, control);
-        int result = d_focus_element(dom, ctx, control) < 0 ? -1 : click(dom, ctx, control, saved);
+        int result = d_focus_element(dom, ctx, control, D_FOCUS_LABEL) < 0 ? -1 : click(dom, ctx, control, saved);
         os64_html_release(dom->document, control);
         return result;
     }
@@ -893,7 +893,7 @@ JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     int result = 1;
     switch (action) {
     case A_CLICK: result = click(dom, ctx, node, NULL); break;
-    case A_FOCUS: result = d_focus_element(dom, ctx, node) < 0 ? -1 : 1; break;
+    case A_FOCUS: result = d_focus_element(dom, ctx, node, D_FOCUS_SCRIPT) < 0 ? -1 : 1; break;
     case A_BLUR: result = d_blur_element(dom, ctx, node) < 0 ? -1 : 1; break;
     case A_SUBMIT: result = submit(dom, ctx, node, NULL, false, false); break;
     case A_REQUEST_SUBMIT: result = submit(dom, ctx, node, NULL, true, false); break;
@@ -922,7 +922,30 @@ static JSValue element_method(JSContext *ctx, JSValueConst self, int argc, JSVal
             return d_error(ctx, "NotFoundError", "The submitter is not this form's");
         return submit(dom, ctx, node, submitter, true, false) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
+    if (magic == A_FOCUS) return d_element_focus(dom, ctx, node, argc, argv);
     return d_element_action(dom, ctx, node, magic);
+}
+
+/* focus(options) (HTML § 6.6.6): a FocusOptions dictionary, its members
+ * read in their order, focusVisible then preventScroll (no scroll is made
+ * for the focus here, but its getter runs and may throw). Absent, null or
+ * undefined, it is the script's plain focus(). */
+JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
+                        JSValueConst *argv)
+{
+    int visible = D_FOCUS_SCRIPT;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");
+        JSValue member = JS_GetPropertyStr(ctx, argv[0], "focusVisible");
+        if (JS_IsException(member)) return JS_EXCEPTION;
+        if (!JS_IsUndefined(member)) visible = JS_ToBool(ctx, member) ? D_FOCUS_SHOWN : D_FOCUS_HIDDEN;
+        JS_FreeValue(ctx, member);
+        member = JS_GetPropertyStr(ctx, argv[0], "preventScroll");
+        if (JS_IsException(member)) return JS_EXCEPTION;
+        if (!JS_IsUndefined(member)) (void)JS_ToBool(ctx, member);
+        JS_FreeValue(ctx, member);
+    }
+    return d_focus_element(dom, ctx, node, visible) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
 typedef struct { const char *name; int magic, argc; bool accessor, writable; } Member;

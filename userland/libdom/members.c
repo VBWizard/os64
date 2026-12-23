@@ -910,11 +910,13 @@ static JSValue steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     }
 }
 
-/* An action of window.c's (d_element_action): the row's magic is its A_*. */
+/* An action of window.c's (d_element_action): the row's magic is its A_*.
+ * focus() reads its FocusOptions there too (d_element_focus). */
 static JSValue action(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
                       int argc, JSValueConst *argv)
 {
-    (void)self, (void)argc, (void)argv;
+    (void)self;
+    if (magic == A_FOCUS) return d_element_focus(dom, ctx, node, argc, argv);
     return d_element_action(dom, ctx, node, magic);
 }
 
