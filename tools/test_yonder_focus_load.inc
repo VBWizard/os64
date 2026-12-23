@@ -332,7 +332,8 @@ static void focus_autofocus_cases(void)
     loop_drop();
     // A constraint report and then a focus() in one task: the window's
     // keyboard follows the asks in the order they were made, so the field
-    // focused last has it, as in Chrome.
+    // focused last has it, as in Chrome 159 (the kit's
+    // `report-focus-chrome.json`: `b` focused, a key typed into it).
     loop_page("<form><input id=a required><input id=b></form><script>setTimeout(function(){"
               "document.getElementById('a').reportValidity();document.getElementById('b').focus();},600);</script>");
     bool report_arrived = loop_settle() && g.page.tree != NULL;
