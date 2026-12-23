@@ -173,10 +173,15 @@ static void tn_rows(void)
     tn_row(&f, "T.onanimationend=5;assert(T.onanimationend===null,'reads null');"
                "T.addEventListener('webkitAnimationEnd',rec('leg'));",
            "animationend", "'leg:webkitAnimationEnd:2'", "transition names n21: a non-object handler is empty");
-    /* The object and the failed attribute are reported when they are
-     * called (DEBTS.md's row on a handler that is no function). */
-    tn_row_answers(&f, "T.onanimationend={};T.addEventListener('webkitAnimationEnd',rec('leg'));", "animationend",
-                   OS64_JS_EXCEPTION, "''", "transition names n22: an object handler is a handler");
+    /* A handler holding an object that is no function reads back as that
+     * object and is found, so the event is not offered by its legacy name;
+     * invoked, it does nothing, throws nothing and reports nothing, and the
+     * listeners after it run (Chrome's answer). */
+    tn_row(&f, "onerror=()=>L.push('onerror');globalThis.H={};T.onanimationend=H;"
+               "if(T.onanimationend!==H)L.push('not read back');"
+               "T.addEventListener('animationend',e=>{L.push('after:'+e.type);onerror=null});"
+               "T.addEventListener('webkitAnimationEnd',rec('leg'));",
+           "animationend", "'after:animationend'", "transition names n22: an object handler is a handler");
     tn_row(&f, "T.onanimationend=rec('h');T.onanimationend=null;T.addEventListener('webkitAnimationEnd',rec('leg'));",
            "animationend", "'leg:webkitAnimationEnd:2'", "transition names n23: a handler set to null is empty");
     tn_row(&f, "T.setAttribute('onanimationend',\"L.push('attr:'+event.type)\");"
@@ -346,7 +351,9 @@ static void tn_handlers(void)
         "assert(d&&d.enumerable&&d.configurable&&typeof d.get==='function'&&typeof d.set==='function',n+' on window');"
         "assert(d.get.name==='get '+n&&d.set.name==='set '+n,n+' accessor names');"
         "assert(Object.getOwnPropertyDescriptor(Document.prototype,n),n+' on Document.prototype');"
-        "assert(Object.getOwnPropertyDescriptor(Element.prototype,n),n+' on Element.prototype');"
+        "assert(Object.getOwnPropertyDescriptor(HTMLElement.prototype,n)&&Object.getOwnPropertyDescriptor(SVGElement.prototype,n),"
+        "n+' on HTMLElement.prototype and SVGElement.prototype');"
+        "assert(!Object.getOwnPropertyDescriptor(Element.prototype,n),n+' not on Element.prototype');"
         "assert(window[n]===null&&document[n]===null&&el[n]===null,n+' reads null');}"
         "for(const n of ['onwebkitAnimationEnd','onwebkitTransitionEnd','onWebkitAnimationStart'])"
         "assert(!(n in window)&&!(n in el),n+' is no property');"

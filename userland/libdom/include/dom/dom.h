@@ -396,13 +396,15 @@ typedef enum {
  * before it calls the provider (`need`): BOXES, the offset and client
  * members and offset_parent, which no transform and no paint-only style
  * moves; REACH, the scroll members as well, which a transform's reach can
- * move; ALL, any member (the rectangles see through transforms). A provider
- * may make current only what the need reads, or ignore it and make
- * everything current. */
+ * move; ALL, any member (the rectangles see through transforms); LAYER,
+ * the BOXES members and the layer origin, the one member a provider fills
+ * only when asked. A provider may make current only what the need reads,
+ * or ignore it and make everything current. */
 typedef enum {
     OS64_DOM_NEED_ALL = 0,
     OS64_DOM_NEED_BOXES,
-    OS64_DOM_NEED_REACH
+    OS64_DOM_NEED_REACH,
+    OS64_DOM_NEED_LAYER
 } os64_dom_geometry_need_t;
 
 /* Numeric snapshot in CSS pixels. Offset/client members are integer pixels;
@@ -426,6 +428,24 @@ typedef struct {
      * provider's layout: what getClientRects answers an empty list without
      * (CSSOM View § 6.1), since a box can be empty and still be one. */
     bool boxed;
+    /* The first box's own left and top border widths, which an inline has
+     * too (client_left and client_top read 0 for one): a mouse event's
+     * offsetX and offsetY are measured from the padding edge they make. */
+    int32_t border_left, border_top;
+    /* The first box's border edge where layout puts it, ignoring
+     * transforms but moved by its containers' scrolls, against the view's
+     * corner (the page position less the view's scroll; a fixed box's
+     * place in the view): an img's x and y (CSSOM View § 9), as Chrome
+     * answers them. */
+    int32_t layout_x, layout_y;
+    /* The layer origin, for NEED_LAYER alone (0 otherwise): the border
+     * edge, in page coordinates (a fixed box's place in the view plus the
+     * view's scroll), ignoring transforms but moved by its containers'
+     * scrolls, of the element's first box if it is positioned, else of its
+     * nearest positioned flat ancestor's, else the page origin. A mouse
+     * event's layerX and layerY are its client position less it, as
+     * Chrome measures them. */
+    int32_t layer_x, layer_y;
 } os64_dom_geometry_t;
 
 typedef bool (*os64_dom_geometry_provider_t)(void *opaque,
@@ -978,6 +998,25 @@ typedef struct {
     bool dark, reduced_motion;
 } os64_dom_view_t;
 
+/* Where scrollIntoView puts an edge of the element in what holds it, on
+ * one axis (CSSOM View's ScrollLogicalPosition). The block axis is the
+ * vertical one and the inline axis the horizontal, as a host that lays out
+ * horizontal-tb left to right has them. */
+typedef enum {
+    OS64_DOM_ALIGN_START,
+    OS64_DOM_ALIGN_CENTER,
+    OS64_DOM_ALIGN_END,
+    OS64_DOM_ALIGN_NEAREST
+} os64_dom_align_t;
+
+/* scrollIntoView's options (ScrollIntoViewOptions), converted: `block` and
+ * `inline_axis` are os64_dom_align_t; `nearest` is `container: "nearest"`.
+ * `behavior` is not here: every scroll is made at once. */
+typedef struct {
+    uint8_t block, inline_axis;
+    bool nearest;
+} os64_dom_reveal_t;
+
 typedef struct {
     /* The view as it is now: no layout, but for a view `told_by_reads`. */
     void (*read)(void *opaque, os64_dom_view_t *out);
@@ -1018,6 +1057,29 @@ typedef struct {
      * their old names screenLeft and screenTop) read. Asked at each read,
      * so a window moved since answers where it is now. NULL: 0 and 0. */
     void (*position)(void *opaque, int32_t *x, int32_t *y);
+    /* scrollIntoView's door (CSSOM View § 7, "scroll an element into
+     * view"): the page's layout made current, then every scroll container
+     * `element` is scrolled inside, innermost first, and the view, each
+     * moved at once to show it as `how` aligns it, each moved where the
+     * ones inside left it; a box that is fixed moves no view. A frame's
+     * host goes on to show the frame's box, the element's rectangle in it,
+     * in the documents above it, to the window's, across origins as the
+     * standard's walk does. `how->nearest` stops at the nearest container
+     * (the view, when there is none). The promise settles at the view step
+     * `step_owed` asks for, whether or not anything moved. The binding asks
+     * only for an element in its window's tree; one
+     * with no box (which the layout is needed to know) moves nothing and
+     * answers true. False when no current layout could be made. NULL: the
+     * view alone is scrolled, by `scroll`, to show the element's
+     * rectangle. */
+    bool (*reveal)(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
+                   os64_dom_geometry_stats_t *cost);
+    /* A view step is owed whatever the view does: a scrollIntoView promise
+     * was kept, whatever its target (one outside the window's tree asks
+     * `reveal` nothing). Called while the script that made it runs; the
+     * host offers os64_dom_view_step for this binding after it, and does
+     * not enter JS here. NULL: the host asks os64_dom_view_owed. */
+    void (*step_owed)(void *opaque);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter
@@ -1028,13 +1090,20 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view);
 /* THE VIEW'S EVENTS (HTML § Update the rendering, the steps CSSOM View
  * adds), at most ONE per call, as one task: `resize` at window when the
  * view's size moved since the last step; else `scroll` at the document,
- * bubbling to window, when the scroll moved; else `change` at the first
+ * bubbling to window, when the scroll moved; else every scrollIntoView
+ * promise made since the last step resolved, in call order, with
+ * `{interrupted: false}` (os64_dom_view_owed); else `change` at the first
  * MediaQueryList, in the order the page made them, whose `matches` moved,
  * as a MediaQueryListEvent. A change nothing could hear is noted and
  * passed over without a task. True when one ran, its outcome filled;
  * false when nothing was owed, the binding has no view, or modern is off.
  * Owner thread, between tasks: the host calls it until it answers false. */
 bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
+/* Whether a view step is owed whatever the view does: a scrollIntoView
+ * promise waits on it. A host that steps only when its view moved offers
+ * a step while this is true, so an otherwise idle page still settles.
+ * Owner thread. */
+bool os64_dom_view_owed(const os64_dom_t *dom);
 
 /* GETCOMPUTEDSTYLE (CSSOM § getComputedStyle): the provider writes an
  * element's resolved style, one text per property of libgarb's table
@@ -1098,12 +1167,13 @@ void os64_dom_computed_cost(os64_dom_computed_t *out, uint64_t layouts, uint64_t
  * element outside it. Install outside callbacks. */
 void os64_dom_set_computed(os64_dom_t *dom, os64_dom_computed_provider_t provider, void *opaque);
 
-/* INNERTEXT'S FACTS (HTML § 3.2.7; dom/text_style.h): four facts about an
- * element's style, which innerText's walk asks of every element it passes.
- * getComputedStyle's provider would answer, but writes every property as
- * text; this one writes four numbers. NULL removes it, and innerText then
- * answers textContent, as a browser without CSS does. Install outside
- * callbacks. */
+/* INNERTEXT'S FACTS (HTML § 3.2.7; dom/text_style.h): a few facts about an
+ * element's style, which innerText's walk asks of every element it passes
+ * and checkVisibility of the element and, for opacity, its flat-tree
+ * ancestors. getComputedStyle's provider would answer, but writes every
+ * property as text; this one writes a few numbers. NULL removes it:
+ * innerText then answers textContent, as a browser without CSS does, and
+ * checkVisibility false. Install outside callbacks. */
 void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t provider, void *opaque);
 
 /* HISTORY (HTML § The History interface; MODERN_WEB.md § Slice 1b): the
@@ -1400,8 +1470,10 @@ bool os64_dom_listens(os64_dom_t *dom, const char *type);
  * 128-bit integer, so `&` and `|` and a test against 0 work on it as on
  * any integer. */
 __extension__ typedef unsigned __int128 os64_dom_handler_mask_t;
-/* Which event types the document's on<type> content attributes name, as a
- * mask os64_dom_handler_bit reads: the walk os64_dom_listens counts with.
+/* Which event types the document's on<type> content attributes name, each
+ * counted where it is a handler (a window-only one, popstate's say, on a
+ * body alone), as a mask os64_dom_handler_bit reads: the walk
+ * os64_dom_listens counts with.
  * It needs no runtime, so a host can ask before making one. It knows no
  * binding, so it names the Modern Web arc's types whatever the switch
  * says; os64_dom_listens counts them only with the switch on. */

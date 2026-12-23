@@ -1,10 +1,14 @@
 PASS	clock.html	timers fire in their order as the clock moves
 EXCLUDED	excluded.html	the selftest proves an excluded page is not run
+PASS	frames.html	requestAnimationFrame's callbacks run, frame after frame
+PASS	frames.html	an animation's ready and finished promises resolve
 HARNESS	harness-error.html	ERROR: Test named 'a pass on a page whose cleanup failed' specified 1 'cleanup' function, and 1 failed. (the page fails whole)
 FAIL	harness-error.html	a pass on a page whose cleanup failed	it passed, on a page whose harness did not end OK
 PASS	long.html	a page that says its timeout is long has the runner's long budget
 PASS	meta.any.html	a .any.js runs in each page WPT makes for it, its META scripts first
 PASS	meta.any.worker.html	a .any.js runs in each page WPT makes for it, its META scripts first
+PASS	now.html	performance.now() is positive in the page's first task
+PASS	now.html	performance.now() advances across a spin on it
 PASS	nul.html	a name with a NUL (\0) in it is reported whole
 PASS	nul.html	a page with a NUL byte in it is fed to the parser whole
 HARNESS	own-error.html	ERROR: Uncaught Error: the page's own (the page's own uncaught error: the tests it completed count)
@@ -24,12 +28,16 @@ PASS	variant.html?first	each variant is a page of its own, at its own address ?f
 PASS	variant.html?second	each variant is a page of its own, at its own address ?second
 PASS	window-only.window.html	a .window.js runs as WPT's window page, which sets no GLOBAL
 PASS	worker-only.any.worker.html	a .any.js whose globals name only a dedicated worker runs there alone
-selftest: 15 pass, 3 fail, 3 timeout, 0 notrun, 0 precondition failed of 21, in 18 pages (2 never reported; 2 harness errors, failing whole, 2 of the fails passes on those pages; 2 ended on the page's own error, counted)
+selftest: 19 pass, 3 fail, 3 timeout, 0 notrun, 0 precondition failed of 25, in 20 pages (2 never reported; 2 harness errors, failing whole, 2 of the fails passes on those pages; 2 ended on the page's own error, counted)
 selftest: not run: 1 pages the expectations exclude
 NEW	clock.html	timers fire in their order as the clock moves
+NEW	frames.html	an animation's ready and finished promises resolve
+NEW	frames.html	requestAnimationFrame's callbacks run, frame after frame
 NEW	long.html	a page that says its timeout is long has the runner's long budget
 NEW	meta.any.html	a .any.js runs in each page WPT makes for it, its META scripts first
 NEW	meta.any.worker.html	a .any.js runs in each page WPT makes for it, its META scripts first
+NEW	now.html	performance.now() advances across a spin on it
+NEW	now.html	performance.now() is positive in the page's first task
 NEW	nul.html	a name with a NUL (\0) in it is reported whole
 NEW	nul.html	a page with a NUL byte in it is fed to the parser whole
 NEW	own-error.html	a pass before the page's own error counts
@@ -41,4 +49,4 @@ NEW	variant.html?first	each variant is a page of its own, at its own address ?fi
 NEW	variant.html?second	each variant is a page of its own, at its own address ?second
 NEW	window-only.window.html	a .window.js runs as WPT's window page, which sets no GLOBAL
 NEW	worker-only.any.worker.html	a .any.js whose globals name only a dedicated worker runs there alone
-wpt: 15 new passes; --update adds them to expect.txt
+wpt: 19 new passes; --update adds them to expect.txt

@@ -11,8 +11,10 @@
 # scratch started once however many rules it reads, and @keyframes at
 # scale held to a sort's cost; then the Modern Web arc's mark,
 # on the names GARB_MODERN_PROBE marks for the purpose, `:defined` with
-# the switch on and off, and the CSS writers (test_garb_writers.inc;
-# test_garb_suite.py runs them over the suite's inputs and the corpus).
+# the switch on and off, the CSS writers (test_garb_writers.inc;
+# test_garb_suite.py runs them over the suite's inputs and the corpus), and
+# the value writer's walk (test_garb_val_write.inc): every longhand value a
+# style split writes reads back as the same value.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -69,3 +71,4 @@ python3 tools/test_garb_suite.py "$work/garb_driver"
 "$work/garb_driver" --modern
 "$work/garb_driver" --defined
 "$work/garb_driver" --writers
+"$work/garb_driver" --val-write

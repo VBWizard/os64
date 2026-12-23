@@ -965,7 +965,8 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * renders changed; like `set_ce` it tells no listener, as DOM queues no
  * mutation record for it.
  *
- * `shadow_host` is a shadow root's host, and NULL for any other node.
+ * `shadow_host` is a shadow root's host, and NULL for any other node;
+ * `template_host` is the same for a template's contents and its template.
  * `shadow_including_parent` is a node's parent, or for a shadow root its
  * host: one step of the climb a question about inheritance through hosts
  * (directionality, language) takes. `shadow_including_root` climbs it to
@@ -974,18 +975,31 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * descendants, a host's shadow root (and its tree) before the host's
  * children, NULL after the last: the standard's shadow-including tree
  * order. A template's contents are no part of it, as they are no part of
- * the tree. */
+ * the tree.
+ *
+ * OS64_HTML_SHADOW_DECLARATIVE marks a root a declarative template made
+ * (os64_html_parse_fragment_declarative); `attach_shadow` refuses it as
+ * an option, so the parser sets it, and a clone of a clonable declarative
+ * root keeps it (DOM's clone sets the copy's root's declarative to the
+ * original's). `shadow_declarative` reads it and
+ * `shadow_undeclare` clears it, which DOM's attachShadow does when it hands
+ * the root back; nothing drawn depends on it, so neither moves the
+ * version. */
 enum {
     OS64_HTML_SHADOW_OPEN = 1,
     OS64_HTML_SHADOW_CLOSED = 2,
     OS64_HTML_SHADOW_DELEGATES_FOCUS = 4,
     OS64_HTML_SHADOW_CLONABLE = 8,
-    OS64_HTML_SHADOW_SERIALIZABLE = 16
+    OS64_HTML_SHADOW_SERIALIZABLE = 16,
+    OS64_HTML_SHADOW_DECLARATIVE = 32
 };
 bool os64_html_valid_shadow_host(const os64_html_node_t *element);
 os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_node_t *host,
                                           uint8_t options, int64_t *status);
+bool os64_html_shadow_declarative(const os64_html_node_t *root);
+void os64_html_shadow_undeclare(os64_html_document_t *doc, os64_html_node_t *root);
 const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *node);
+const os64_html_node_t *os64_html_template_host(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_parent(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_root(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_next(const os64_html_node_t *root,
@@ -1082,6 +1096,35 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
                                                 const os64_html_node_t *context,
                                                 const char *utf8, size_t len,
                                                 bool scripting, int64_t *status);
+/* As os64_html_parse_fragment, with declarative shadow roots allowed: the
+ * HTML standard's fragment parse with "allow declarative shadow roots"
+ * true, which setHTMLUnsafe and its partials ask for. A `template` start
+ * tag whose `shadowrootmode` is `open` or `closed` (ASCII case-insensitive)
+ * attaches a root to the current node instead of inserting the template,
+ * and what the template holds becomes the root's children, when the
+ * current node is not the parse's own root (a template at the fragment's
+ * top level would make the context element, a node outside the parse, the
+ * host, which other browsers never do), has no root yet, is a valid shadow
+ * host, and `declarative->refused` (when not NULL) answers false for it.
+ * The root's mode, and DELEGATES_FOCUS, CLONABLE and SERIALIZABLE, come
+ * from `shadowrootmode` and the presence of `shadowrootdelegatesfocus`,
+ * `shadowrootclonable` and `shadowrootserializable`; it is marked
+ * OS64_HTML_SHADOW_DECLARATIVE. Any other template is an ordinary one.
+ * The roots come back attached to their hosts in the fragment, and the
+ * document counts as having shadow roots from then. A NULL `declarative`
+ * is os64_html_parse_fragment. */
+typedef struct {
+    /* True when `host`'s custom element definition disables shadow roots,
+     * which only the caller can know: asked once per template that passed
+     * every other test, and the template is then an ordinary one. */
+    bool (*refused)(void *opaque, const os64_html_node_t *host);
+    void *opaque;
+} os64_html_declarative_t;
+os64_html_node_t *os64_html_parse_fragment_declarative(os64_html_document_t *doc,
+                                                       const os64_html_node_t *context,
+                                                       const char *utf8, size_t len, bool scripting,
+                                                       const os64_html_declarative_t *declarative,
+                                                       int64_t *status);
 /* innerHTML when children_only, outerHTML otherwise; document and fragment
  * nodes have no wrapper. HTML template contents are traversed and HTML void
  * elements have no children/end tag in output. Text escapes &, NBSP, <, >
@@ -1093,6 +1136,24 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
  * Do not run this concurrently with a mutation of the node's document. */
 size_t os64_html_serialize(const os64_html_node_t *node, bool children_only,
                            bool scripting, char *out, size_t cap);
+/* getHTML: os64_html_serialize with the shadow roots `pick` asks for
+ * written, each after its host's start tag (or first, when `node` is the
+ * host and children_only) as the declarative template that would make it
+ * again: `<template shadowrootmode="open|closed"`, then
+ * ` shadowrootdelegatesfocus=""`, ` shadowrootserializable=""` and
+ * ` shadowrootclonable=""` as the root has them, `>`, its children,
+ * `</template>`. A root is written when `serializable` is true and the
+ * root is SERIALIZABLE, or it is one of `roots`, which the caller sorts by
+ * address (an unsorted array is the caller's fault: a root it holds may be
+ * missed). A NULL pick is os64_html_serialize: innerHTML, outerHTML and
+ * XMLSerializer write no roots. */
+typedef struct {
+    bool serializable;
+    const os64_html_node_t *const *roots;
+    size_t count;
+} os64_html_shadow_pick_t;
+size_t os64_html_serialize_with(const os64_html_node_t *node, bool children_only, bool scripting,
+                                const os64_html_shadow_pick_t *pick, char *out, size_t cap);
 
 /* XML serialization (DOM Parsing § 3.2.1 with require well-formed false):
  * what XMLSerializer.serializeToString makes of `node` and its subtree, a

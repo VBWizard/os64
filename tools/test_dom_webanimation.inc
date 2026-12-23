@@ -322,6 +322,17 @@ static void wa_procedures(void)
         "box.animate([{get marginTop(){seen.push('marginTop')},get opacity(){seen.push('opacity')},"
         "get margin(){seen.push('margin')}}],1);"
         "assert(seen.join()==='margin,marginTop,opacity',seen.join());seen.length=0;"
+        /* a non-animatable property's name is never read, nor `float`,
+         * which names no property here (cssFloat does): in both forms,
+         * and in a setKeyframes */
+        "box.animate([{get transition(){seen.push('transition')},get transitionDuration(){seen.push('td')},"
+        "get animation(){seen.push('animation')},get animationName(){seen.push('an')},"
+        "get willChange(){seen.push('wc')},get float(){seen.push('float')},get cssFloat(){seen.push('cssFloat')}}],1);"
+        "box.animate({get transitionProperty(){seen.push('tp')},get animationDelay(){seen.push('ad')},"
+        "get willChange(){seen.push('wc')},get cssFloat(){seen.push('cf')}},1);"
+        "new KeyframeEffect(null,[{opacity:0}]).setKeyframes([{get transitionDelay(){seen.push('sk')},"
+        "get transitionBehavior(){seen.push('sk')}}]);"
+        "assert(seen.join()==='cssFloat,cf',seen.join());seen.length=0;"
         /* the page's own members are never read, a symbol among them */
         "box.animate([{opacity:0,metadata:Symbol(),get data(){seen.push('data')}},{opacity:1}],1);"
         "box.animate({opacity:[0,1],note:Symbol(),get extra(){seen.push('extra');return [1,2,3]}},1);"

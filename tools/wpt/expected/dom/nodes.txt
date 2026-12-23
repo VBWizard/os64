@@ -771,6 +771,8 @@ ChildNode-replaceWith.html	Text.replaceWith() with undefined as an argument.
 ChildNode-replaceWith.html	Text.replaceWith() without any argument.
 DOMImplementation-createDocument-no-browsing-context.html	createDocument: defaultView is null
 DOMImplementation-createDocument-no-browsing-context.html	createHTMLDocument: defaultView is null
+DOMImplementation-createDocument-no-browsing-context.html	createHTMLDocument: iframe should not load in a document without a browsing context
+DOMImplementation-createDocument-no-browsing-context.html	createHTMLDocument: proxied event handlers on body are null without a window
 DOMImplementation-createDocument-no-browsing-context.html	new DOMImplementation() throws
 DOMImplementation-createDocument.html	DOMImplementation.createDocument(namespace, qualifiedName, doctype)
 DOMImplementation-createDocument.html	createDocument test: "",":foo",null,"INVALID_CHARACTER_ERR"
@@ -1325,8 +1327,10 @@ DOMImplementation-hasFeature.html	hasFeature("xml", null)
 DOMImplementation-hasFeature.html	hasFeature()
 DOMImplementation-hasFeature.html	hasFeature(null, "")
 DOMImplementation-hasFeature.html	hasFeature(undefined, "")
+Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() <template> element: content follows via template adopting steps
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() nested <template> elements: all owner documents update
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() plain DocumentFragment (no host): adopts and returns it
+Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() shadow root: throws HierarchyRequestError
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() template.content into browsing-context document
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() template.content: adopts fragment + children, returns it
 Document-adoptNode-DocumentFragment-with-host.window.html	appendChild() template.content: moves children, fragment ownerDocument stays
@@ -1956,6 +1960,20 @@ Document-getElementsByTagName.html	Shouldn't be able to set unsigned properties 
 Document-getElementsByTagName.html	Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)
 Document-getElementsByTagName.html	getElementsByTagName('*')
 Document-getElementsByTagName.html	getElementsByTagName() should be a live collection
+Document-getElementsByTagNameNS.html	ABC element in html namespace
+Document-getElementsByTagNameNS.html	AÇ, case sensitivity
+Document-getElementsByTagNameNS.html	BODY element in test namespace, no prefix
+Document-getElementsByTagNameNS.html	BODY element in test namespace, prefix
+Document-getElementsByTagNameNS.html	Document.getElementsByTagNameNS
+Document-getElementsByTagNameNS.html	Empty lists
+Document-getElementsByTagNameNS.html	Empty string namespace
+Document-getElementsByTagNameNS.html	abc element in html namespace
+Document-getElementsByTagNameNS.html	body element in test namespace, no prefix
+Document-getElementsByTagNameNS.html	body element in test namespace, prefix
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS('*', '*')
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS('*', 'body')
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS('http://www.w3.org/1999/xhtml', '*')
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS() should be a live collection
 Document-implementation.html	Getting implementation off different documents
 Document-implementation.html	Getting implementation off the same document
 Document-importNode.html	False 'deep' argument.
@@ -3449,6 +3467,22 @@ Element-getElementsByTagName.html	Shouldn't be able to set unsigned properties o
 Element-getElementsByTagName.html	Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)
 Element-getElementsByTagName.html	getElementsByTagName('*')
 Element-getElementsByTagName.html	getElementsByTagName() should be a live collection
+Element-getElementsByTagNameNS.html	ABC element in html namespace
+Element-getElementsByTagNameNS.html	AÇ, case sensitivity
+Element-getElementsByTagNameNS.html	BODY element in test namespace, no prefix
+Element-getElementsByTagNameNS.html	BODY element in test namespace, prefix
+Element-getElementsByTagNameNS.html	Element.getElementsByTagNameNS
+Element-getElementsByTagNameNS.html	Empty lists
+Element-getElementsByTagNameNS.html	Empty string namespace
+Element-getElementsByTagNameNS.html	Matching the context object (specific namespace)
+Element-getElementsByTagNameNS.html	Matching the context object (wildcard namespace)
+Element-getElementsByTagNameNS.html	abc element in html namespace
+Element-getElementsByTagNameNS.html	body element in test namespace, no prefix
+Element-getElementsByTagNameNS.html	body element in test namespace, prefix
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS('*', '*')
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS('*', 'body')
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS('http://www.w3.org/1999/xhtml', '*')
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS() should be a live collection
 Element-hasAttribute.html	hasAttribute should check for attribute presence, irrespective of namespace
 Element-hasAttribute.html	hasAttribute should work with all attribute casings
 Element-hasAttributes.html	element.hasAttributes() must return false when the element does not have attribute.
@@ -3483,8 +3517,11 @@ Element-matches-disabled-pseudo-class.html	querySelectorAll(':disabled') should 
 Element-matches-disabled-pseudo-class.html	querySelectorAll(':enabled') should not select elements in disabled fieldset
 Element-matches-disabled-pseudo-class.html	querySelectorAll('input:disabled') should select inputs with disabled attribute and in disabled fieldset
 Element-matches-namespaced-elements.html	empty string namespace, matches
+Element-matches-namespaced-elements.html	empty string namespace, webkitMatchesSelector
 Element-matches-namespaced-elements.html	has a namespace, *|, matches
+Element-matches-namespaced-elements.html	has a namespace, *|, webkitMatchesSelector
 Element-matches-namespaced-elements.html	has a namespace, matches
+Element-matches-namespaced-elements.html	has a namespace, webkitMatchesSelector
 Element-nextElementSibling.html	nextElementSibling
 Element-previousElementSibling.html	previousElementSibling
 Element-querySelectorAll-context-element.html	Query from document
@@ -3703,6 +3740,7 @@ Node-cloneNode.html	createElement(address)
 Node-cloneNode.html	createElement(area)
 Node-cloneNode.html	createElement(article)
 Node-cloneNode.html	createElement(aside)
+Node-cloneNode.html	createElement(audio)
 Node-cloneNode.html	createElement(b)
 Node-cloneNode.html	createElement(base)
 Node-cloneNode.html	createElement(bdi)
@@ -3782,6 +3820,7 @@ Node-cloneNode.html	createElement(script)
 Node-cloneNode.html	createElement(section)
 Node-cloneNode.html	createElement(select)
 Node-cloneNode.html	createElement(small)
+Node-cloneNode.html	createElement(source)
 Node-cloneNode.html	createElement(spacer)
 Node-cloneNode.html	createElement(span)
 Node-cloneNode.html	createElement(strike)
@@ -3803,6 +3842,7 @@ Node-cloneNode.html	createElement(u)
 Node-cloneNode.html	createElement(ul)
 Node-cloneNode.html	createElement(unknown)
 Node-cloneNode.html	createElement(var)
+Node-cloneNode.html	createElement(video)
 Node-cloneNode.html	createElement(wbr)
 Node-cloneNode.html	createElementNS HTML
 Node-cloneNode.html	createElementNS non-HTML
@@ -6784,6 +6824,8 @@ Node-insertBefore.html	Should check the 'parent' type before checking whether 'c
 Node-insertBefore.html	Should check whether 'child' is a child of 'parent' before checking whether 'node' can be inserted into the document given the kids the document has right now.
 Node-insertBefore.html	Should check whether 'child' is a child of 'parent' before checking whether 'node' is of a type that can have a parent of the type that 'parent' is.
 Node-insertBefore.html	Should check whether 'child' is a child of 'parent' before checking whether 'node' is of a type that can have a parent.
+Node-isConnected-shadow-dom.html	Node.isConnected in a closed shadow tree
+Node-isConnected-shadow-dom.html	Node.isConnected in a open shadow tree
 Node-isConnected.html	Test with ordinary child nodes
 Node-isEqualNode.html	comments should be compared on data
 Node-isEqualNode.html	doctypes should be compared on name, public ID, and system ID
@@ -6803,6 +6845,81 @@ Node-isSameNode.html	elements should be compared on reference (namespaced attrib
 Node-isSameNode.html	elements should be compared on reference (namespaced element)
 Node-isSameNode.html	processing instructions should be compared on reference
 Node-isSameNode.html	text nodes should be compared on reference
+Node-lookupNamespaceURI.html	Child element has namespace URI matching prefix
+Node-lookupNamespaceURI.html	Child element should have XMLNS namespace
+Node-lookupNamespaceURI.html	Child element should have null namespace
+Node-lookupNamespaceURI.html	Child element should inherit baz namespace
+Node-lookupNamespaceURI.html	Comment does not have bar namespace
+Node-lookupNamespaceURI.html	Comment should inherit  baz namespace
+Node-lookupNamespaceURI.html	Comment should inherit bar namespace
+Node-lookupNamespaceURI.html	Comment should inherit baz namespace
+Node-lookupNamespaceURI.html	Comment should inherit namespace URI matching prefix
+Node-lookupNamespaceURI.html	Connected Attr has namespace URI matching "xml"
+Node-lookupNamespaceURI.html	Connected Attr no namespace URI matching "xmlns"
+Node-lookupNamespaceURI.html	Disconnected Attr has no namespace URI matching "xml"
+Node-lookupNamespaceURI.html	Disconnected Attr has no namespace URI matching "xmlns"
+Node-lookupNamespaceURI.html	Document has bar namespace
+Node-lookupNamespaceURI.html	Document has no namespace URI matching prefix
+Node-lookupNamespaceURI.html	Document should have xhtml namespace, prefix ""
+Node-lookupNamespaceURI.html	Document should have xhtml namespace, prefix null
+Node-lookupNamespaceURI.html	Document without documentElement has no namespace URI matching "xml"
+Node-lookupNamespaceURI.html	Document without documentElement has no namespace URI matching "xmlns"
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix null
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix "xml"
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix null
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix null
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix "xml"
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix null
+Node-lookupNamespaceURI.html	Element has bar namespace
+Node-lookupNamespaceURI.html	Element has namespace URI matching prefix
+Node-lookupNamespaceURI.html	Element should have XML namespace
+Node-lookupNamespaceURI.html	Element should have XMLNS namespace
+Node-lookupNamespaceURI.html	Element should have baz namespace, prefix ""
+Node-lookupNamespaceURI.html	Element should have baz namespace, prefix null
+Node-lookupNamespaceURI.html	Element should have namespace with xmlns prefix
+Node-lookupNamespaceURI.html	Element should have null namespace, prefix ""
+Node-lookupNamespaceURI.html	Element should have null namespace, prefix null
+Node-lookupNamespaceURI.html	Element should not have namespace matching prefix with namespaceURI value
+Node-lookupNamespaceURI.html	Empty namespace is not default for child, prefix ""
+Node-lookupNamespaceURI.html	Empty namespace is not default for child, prefix null
+Node-lookupNamespaceURI.html	Empty namespace is not default on fooElem, prefix ""
+Node-lookupNamespaceURI.html	Empty namespace is not default on fooElem, prefix null
+Node-lookupNamespaceURI.html	Empty namespace is not default, prefix ""
+Node-lookupNamespaceURI.html	Empty namespace is not default, prefix null
+Node-lookupNamespaceURI.html	For comment, empty namespace is not default, prefix ""
+Node-lookupNamespaceURI.html	For comment, empty namespace is not default, prefix null
+Node-lookupNamespaceURI.html	For comment, fooNamespace is not default
+Node-lookupNamespaceURI.html	For comment, inherited bar namespace is not default
+Node-lookupNamespaceURI.html	For comment, inherited baz namespace is default
+Node-lookupNamespaceURI.html	For comment, xmlns namespace is not default
+Node-lookupNamespaceURI.html	For document, bar namespace is not default
+Node-lookupNamespaceURI.html	For document, baz namespace is not default
+Node-lookupNamespaceURI.html	For document, empty namespace is not default, prefix ""
+Node-lookupNamespaceURI.html	For document, empty namespace is not default, prefix null
+Node-lookupNamespaceURI.html	For document, fooNamespace is not default
+Node-lookupNamespaceURI.html	For document, xhtml namespace is default
+Node-lookupNamespaceURI.html	For document, xmlns namespace is not default
+Node-lookupNamespaceURI.html	bar namespace is not default
+Node-lookupNamespaceURI.html	bar namespace is not default for child
+Node-lookupNamespaceURI.html	baz namespace is default
+Node-lookupNamespaceURI.html	baz namespace is default for child
+Node-lookupNamespaceURI.html	childNamespace is default for child
+Node-lookupNamespaceURI.html	fooNamespace is not default
+Node-lookupNamespaceURI.html	fooNamespace is not default for child
+Node-lookupNamespaceURI.html	xmlns namespace is not default
+Node-lookupNamespaceURI.html	xmlns namespace is not default for child
 Node-mutation-adoptNode.html	Adopting an element into a different document update's the element's owner doc as well as the owner docs of it's attributes
 Node-mutation-adoptNode.html	simple append of foreign div with text
 Node-nodeName.html	For Comment nodes, nodeName should return "#comment".
@@ -7856,6 +7973,7 @@ ParentNode-querySelector-escapes.html	"🔑nonBMP" should match with "#\\\\1f511
 ParentNode-querySelector-escapes.html	"􀀀00" should match with "#\\\\10000000"
 ParentNode-querySelector-escapes.html	"􏿿" should match with "#\\\\10fFfF"
 ParentNode-querySelector-escapes.html	"􏿿0" should match with "#\\\\10fFfF0"
+ParentNode-querySelector-host-pseudo-class.html	Using :host pseudo-class selector in shadow DOM
 ParentNode-querySelector-hyphen-prefix.html	Class selector with hyphen-prefix followed by letters
 ParentNode-querySelector-hyphen-prefix.html	Class selector with hyphen-prefix followed by numbers
 ParentNode-querySelector-hyphen-prefix.html	ID selector with hyphen-prefix followed by letters
@@ -7883,6 +8001,7 @@ ParentNode-querySelector-scope.html	querySelector with :scope
 ParentNode-querySelector-scope.html	querySelector with id and sibling
 ParentNode-querySelector-scope.html	querySelectorAll with :scope
 ParentNode-querySelector-scope.html	querySelectorAll with id and sibling
+ParentNode-querySelector-shadowroot-nth-child.html	div:nth-child(2) should select #first when preceded by a style inside shadow root
 ParentNode-querySelector-svg-not-root.html	svg:not(:root) in a HTML document
 ParentNode-querySelector-tag-case.html	Case-insensitivity with non-standard tag names
 ParentNode-querySelector-tag-case.html	Mixed case selectors should work correctly
@@ -7935,7 +8054,11 @@ Text-splitText.html	Split text at beginning
 Text-splitText.html	Split text at end
 Text-wholeText.html	wholeText returns text of all Text nodes logically adjacent to the node, in document order.
 adoption.window.html	adoptNode() and DocumentFragment
+adoption.window.html	adoptNode() and DocumentFragment with host
+adoption.window.html	adoptNode() and ShadowRoot
 adoption.window.html	appendChild() and DocumentFragment
+adoption.window.html	appendChild() and DocumentFragment with host
+adoption.window.html	appendChild() and ShadowRoot
 attributes-namednodemap-cross-document.window.html	Moving an attribute between documents
 attributes-namednodemap-cross-document.window.html	Replacing an attribute across documents
 attributes-namednodemap.html	an attribute set by setAttribute should be accessible as a field on the `attributes` field of an Element
@@ -8192,6 +8315,26 @@ case.html	getElementsByTagName a:ä
 case.html	getElementsByTagName abc
 case.html	getElementsByTagName Ä
 case.html	getElementsByTagName ä
+case.html	getElementsByTagNameNS ,ABC
+case.html	getElementsByTagNameNS ,Abc
+case.html	getElementsByTagNameNS ,abc
+case.html	getElementsByTagNameNS ,Ä
+case.html	getElementsByTagNameNS ,ä
+case.html	getElementsByTagNameNS http://FOO,ABC
+case.html	getElementsByTagNameNS http://FOO,Abc
+case.html	getElementsByTagNameNS http://FOO,abc
+case.html	getElementsByTagNameNS http://FOO,Ä
+case.html	getElementsByTagNameNS http://FOO,ä
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,ABC
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,Abc
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,abc
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,Ä
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,ä
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,ABC
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,Abc
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,abc
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,Ä
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,ä
 case.html	setAttribute ABC
 case.html	setAttribute Abc
 case.html	setAttribute abc
@@ -8398,9 +8541,14 @@ namespaced-attribute-mutations.html	remove a namespaced style attribute preserve
 namespaced-attribute-mutations.html	remove a namespaced style attribute preserves SVG inline style
 namespaced-attribute-mutations.html	replace a namespaced event handler attribute preserves an HTML event handler
 namespaced-attribute-mutations.html	replace a namespaced event handler attribute preserves an SVG event handler
+post-connection-steps-shadow-tree.html	Script post-connection steps run in a newly-connected shadow tree
+querySelector-empty-id.html	querySelector attribute matching empty id
+querySelector-id-nth-child.html	querySelector matching #id + constant nth-child()
 querySelector-id-nth-child.html	querySelectorAll matching #id + constant nth-child()
 querySelector-mixed-case.html	Mixed HTML/SVG/MathML tree with various mixed-case attributes
+remove-next-sibling-during-replace-with.html	remove-next-sibling-during-replace-with
 rootNode.html	getRootNode() must return a document fragment when a node is in the fragment
+rootNode.html	getRootNode() must return context object's shadow-including root if options's composed is true, and context object's root otherwise
 rootNode.html	getRootNode() must return the context object when it does not have any parent
 rootNode.html	getRootNode() must return the document when a node is in document
 rootNode.html	getRootNode() must return the parent node of the context object when the context object has a single ancestor not in a document

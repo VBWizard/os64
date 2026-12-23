@@ -420,11 +420,11 @@ int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             d_method(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
                      kMethods[i].magic) < 0)
             return -1;
-    /* Chrome's worker has no ononline or onoffline, the standard's though
-     * they are (WorkerGlobalScope). */
-    return (!worker && d_event_handler(dom, ctx, global, D_EVENT_ONLINE) < 0) ||
-           (!worker && d_event_handler(dom, ctx, global, D_EVENT_OFFLINE) < 0) ||
-           d_event_handler(dom, ctx, global, D_EVENT_LANGUAGECHANGE) < 0 ? -1 : 0;
+    /* A window's ononline, onoffline and onlanguagechange are
+     * WindowEventHandlers', which event.c installs. A worker's
+     * onlanguagechange is WorkerGlobalScope's, installed here; Chrome's
+     * worker has no ononline or onoffline, the standard's though they are. */
+    return worker && d_event_handler(dom, ctx, global, D_EVENT_LANGUAGECHANGE) < 0 ? -1 : 0;
 }
 
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)

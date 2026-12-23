@@ -204,7 +204,7 @@ static void io_element_scroll(void) {
     os64_html_document_t *doc=g.page.way.doc;
     os64_html_quirks_t mode=doc->quirks;
     doc->quirks=OS64_HTML_QUIRKS;
-    os64_dom_geometry_t root;
+    os64_dom_geometry_t root={0};
     bool measured=yonder_geometry_snapshot(doc,g.page.tree,doc->html,800,600,1000,(flow_point_t){0,0},&root);
     doc->quirks=mode;
     check(measured && root.scroll_height>=3000 && root.scroll_top==0,

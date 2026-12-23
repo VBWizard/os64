@@ -1239,8 +1239,11 @@ int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         (!d_is_worker(dom) && d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0) ||
         channel_install(dom, ctx, global) < 0)
         return -1;
-    return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_MESSAGEERROR) < 0 ? -1 : 0;
+    /* A window's onmessage and onmessageerror are WindowEventHandlers',
+     * which event.c installs; a worker's are DedicatedWorkerGlobalScope's,
+     * installed here. */
+    return d_is_worker(dom) && (d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
+                                d_event_handler(dom, ctx, global, D_EVENT_MESSAGEERROR) < 0) ? -1 : 0;
 }
 
 #include "lanes.inc"

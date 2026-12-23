@@ -45,6 +45,9 @@ YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 WRITE = 'userland/libgarb/write.c'
 WRITERS = 'tools/test_garb_host.sh --writers'
+VALW = 'tools/test_garb_host.sh --val-write'
+VALUES = 'userland/libgarb/values.c'
+VALW_INC = 'tools/test_garb_val_write.inc'
 
 # (name, file, old, new, harness). Each breaks one rule the design states.
 mutants = [
@@ -781,6 +784,101 @@ mutants = [
     ('kind-a-face-reads-no-src', CASCADE,
      '{"font-family", "src", "font-weight", "font-style", "unicode-range"}',
      '{"font-family", "font-weight", "font-style", "unicode-range"}', WRITERS),
+    # The value writer (garb_val_write, garb_decl_splits): what it writes
+    # reads back as the same value, and it refuses what it cannot write so.
+    ('val-write-numbers-to-sixteen-digits', PROPS,
+     '    for (int32_t digits = 1; digits <= 19; digits++) {',
+     '    for (int32_t digits = 1; digits <= 16; digits++) {', VALW),
+    ('val-write-numbers-to-six-places', PROPS,
+     '    if (!o->exact)\n        num(o, v);', '    if (true)\n        num(o, v);', VALW),
+    ('val-write-whole-numbers-with-an-exponent', PROPS,
+     '    bool prefer_plain = (k >= 0 && whole) || (exponent >= -4 && exponent < 21);',
+     '    bool prefer_plain = (k >= 0 && whole && false) || (exponent >= -4 && exponent < 21);', VALW),
+    ('val-write-an-infinity-refused', PROPS,
+     '        const char *past = v > 0 ? "1e999" : "-1e999";',
+     '        const char *past = v > 0 ? "1e308" : "-1e308";', VALW),
+    ('val-write-a-grid-name-unescaped', PROPS,
+     '            garb_out_ident(&o->o, v->text, v->len);\n        return;\n    case GARB_ANIMATION_NAME:',
+     '            put_n(o, v->text, v->len);\n        return;\n    case GARB_ANIMATION_NAME:', VALW),
+    ('val-write-an-animation-name-choice-inverted', PROPS,
+     '        else if (ieq(v->text, v->len, "none") || word_in(v->text, v->len, kNotCustom))',
+     '        else if (!(ieq(v->text, v->len, "none") || word_in(v->text, v->len, kNotCustom)))', VALW),
+    ('val-write-a-list-marker-string-as-a-name', PROPS,
+     '    case GARB_LIST_STYLE_TYPE:\n        garb_out_string(&o->o, v->text, v->len);',
+     '    case GARB_LIST_STYLE_TYPE:\n        garb_out_ident(&o->o, v->text, v->len);', VALW),
+    ('val-write-a-counter-style-name-split-at-spaces', PROPS,
+     '    if (o->prop == GARB_LIST_STYLE_TYPE) {', '    if (false) {', VALW),
+    ('val-write-an-image-let-through', PROPS,
+     '    if (o->exact && (v->kind == GARB_V_IMAGE || v->kind == GARB_V_TRACKS ||',
+     '    if (o->exact && (v->kind == GARB_V_TRACKS ||', VALW),
+    ('val-write-colour-range-unchecked', PROPS,
+     '        if (!(ch[k] >= 0 && ch[k] <= (k < 3 ? 255 : 1))) {',
+     '        if (false) {', VALW),
+    ('val-write-layers-and-lists-joins-swapped', PROPS,
+     '                put(o, v->comma ? ", " : " ");', '                put(o, v->comma ? " " : ", ");', VALW),
+    ('val-write-a-lone-calc-leaf-bare', PROPS,
+     '        put(o, o->exact && at == AT_TOP ? "calc(" : "");\n        val(o, &c->leaf);\n'
+     '        put(o, o->exact && at == AT_TOP ? ")" : "");',
+     '        val(o, &c->leaf);', VALW),
+    ('val-write-a-refusal-leaves-text', PROPS,
+     '    if (o.refused) {\n        if (cap > 0)\n            out[0] = \'\\0\';\n        return GARB_WRITE_REFUSED;',
+     '    if (o.refused) {\n        return GARB_WRITE_REFUSED;', VALW),
+    ('val-write-outside-the-families', PROPS,
+     '    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || !written_longhand(prop)))',
+     '    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || (!written_longhand(prop) && false)))', VALW),
+    ('val-write-text-decoration-splits', PROPS,
+     '    return sh == SH_FONT || sh == SH_TEXT_DECORATION ||\n',
+     '    return sh == SH_FONT ||\n', VALW),
+    ('val-write-a-wide-font-refused', PROPS, '    return n > 0;', '    return false;', VALW),
+    # background-attachment: read a word a layer, kept, and approximated.
+    ('background-drops-an-attachment', PROPS,
+     '(sh == SH_BACKGROUND && modern_off && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));',
+     '(sh == SH_BACKGROUND && (modern_off || true) && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));', VALW),
+    # With the Modern Web switch off the longhand is unknown, `background`
+    # takes the word and drops it, and so does not split.
+    ('modern-off-background-splits', PROPS,
+     '(sh == SH_BACKGROUND && modern_off && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));',
+     '(sh == SH_BACKGROUND && modern_off && false);', VALW),
+    ('modern-off-refuses-the-attachment-word', PROPS,
+     '            } else if (!have_att && (att = vc_keyword(c, kAttachment)) != NULL) {',
+     '            } else if (!have_att && knows(s, GARB_BACKGROUND_ATTACHMENT) &&\n'
+     '                       (att = vc_keyword(c, kAttachment)) != NULL) {',
+     'tools/test_garb_host.sh --modern'),
+    ('the-attachment-is-not-modern', PROPS,
+     '    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, true},',
+     '    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, false},',
+     'tools/test_garb_host.sh --supports'),
+    ('a-shorthand-attachment-is-scroll', PROPS, '                l[L_ATTACH] = kw(att);\n', '', GARB),
+    ('a-fixed-attachment-is-supported', PROPS, '    {GARB_BACKGROUND_ATTACHMENT, "fixed"},\n', '',
+     'tools/test_garb_host.sh --supports'),
+    ('a-local-attachment-is-supported', PROPS, '    {GARB_BACKGROUND_ATTACHMENT, "local"},\n', '',
+     'tools/test_garb_host.sh --supports'),
+    ('an-attachment-is-not-kept', STYLE, '        b->attachment = list;\n        b->nattachment = n;\n', '',
+     FLOW_COMPUTED),
+    ('an-attachment-is-not-copied', COPY, '    COPY(attachment,l->nattachment);\n', '', FLOW),
+    ('attachments-always-equal', COPY,
+     '    if(!style_bytes_equal(a->attachment,b->attachment,(size_t)(a->nattachment)*sizeof(*a->attachment)))return false;\n',
+     '', FLOW),
+    # A colour keyword is kept by the reading and written back as the
+    # keyword; any other colour is written as rgb().
+    ('colour-named-keyword-not-kept', VALUES,
+     '                out->keyword = (uint8_t)(GARB_COLOR_KEYWORD_TRANSPARENT + 1 + k);\n', '', VALW),
+    ('colour-transparent-keyword-not-kept', VALUES,
+     '            out->keyword = GARB_COLOR_KEYWORD_TRANSPARENT;\n', '', VALW),
+    ('colour-initial-transparent-not-kept', PROPS,
+     '    v.color.keyword = GARB_COLOR_KEYWORD_TRANSPARENT;\n', '', VALW),
+    ('colour-keyword-written-as-rgb', PROPS,
+     '    if (c->current || keyword != NULL) {', '    if (c->current) {', VALW),
+    ('colour-hex-written-as-a-name', VALUES,
+     '    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)\n        return "transparent";\n',
+     '    for (size_t j = 0; c->keyword == 0 && !c->current && c->a == 1 &&\n'
+     '                       j < sizeof(kNamed) / sizeof(kNamed[0]); j++)\n'
+     '        if (kNamed[j].rgb == ((uint32_t)c->r << 16 | (uint32_t)c->g << 8 | (uint32_t)c->b))\n'
+     '            return kNamed[j].name;\n'
+     '    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)\n        return "transparent";\n', VALW),
+    ('colour-walk-ignores-the-keyword', VALW_INC,
+     '        return a->color.current == b->color.current && a->color.keyword == b->color.keyword &&\n',
+     '        return a->color.current == b->color.current &&\n', VALW),
     # Transitions, parsed and computed (TRANSITIONS.md § 9, slice T1).
     ('transition-none-in-a-list-is-read', PROPS,
      '    ok = ok && !(none && items > 1);    // none is valid only alone\n', '', GARB),

@@ -210,12 +210,20 @@ typedef enum {
     // CSS Overflow 4 § 5.1.1's legacy line clamp: the KEYWORD none, or a
     // NUMBER, an integer from 1, the lines a vertical legacy box shows.
     GARB_LINE_CLAMP,
+    // Backgrounds 3 § 3.5: a KEYWORD a layer, scroll, fixed or local.
+    // `fixed` and `local` are approximated (garb_set_approximated).
+    GARB_BACKGROUND_ATTACHMENT,
     GARB_NPROPS
 } garb_prop_t;
 
 // The longhand's name, and whether it is inherited by default.
 const char *garb_prop_name(garb_prop_t prop);
 bool garb_prop_inherited(garb_prop_t prop);
+// Whether a longhand is animatable: false for one whose definition says
+// "Animation type: not animatable" (the animations' and transitions' own
+// longhands, will-change), true for every other longhand. What an engine
+// declines to animate for its own reasons is its own to add.
+bool garb_prop_animatable(garb_prop_t prop);
 // Whether the Modern Web arc added it: a property so marked is known only
 // to a reading whose `modern_off` is clear (garb_reading_t, garb_env_t), so
 // the arc's switch (MODERN_WEB.md, rule 4) takes it away whole, as if
@@ -230,6 +238,16 @@ bool garb_prop_modern(garb_prop_t prop);
 // marked, are not read with it.
 const char *garb_prop_name_at(int32_t k);
 bool garb_prop_known(const char *name, size_t len, bool modern_off);
+// Whether a name libgarb reads, as garb_prop_known reads it, is
+// animatable: a longhand that is, or a shorthand or alias that sets at
+// least one longhand that is: a shorthand all of whose longhands are not
+// animatable is not animatable either. Web Animations 1's processing of
+// a keyframes argument reads only these names from a keyframe.
+bool garb_prop_animatable_named(const char *name, size_t len, bool modern_off);
+// Whether garb_prop_name_at's name `k` is a shorthand's own: one may set a
+// single longhand and still hold more than it (text-decoration), which an
+// alias or a flow-relative name of a longhand never does.
+bool garb_prop_shorthand_at(int32_t k);
 // The longhands a name sets, matched without case: a longhand's own, a
 // shorthand's every longhand, an alias's standard longhand, into `out`
 // (room for GARB_SETS_MAX); how many, 0 for a name libgarb does not read
@@ -311,10 +329,13 @@ typedef enum {
 
 // sRGB, channels 0..255 kept as written (Color 4 serializes 209.525 as
 // that), alpha 0..1. `current` is currentColor, whose value is the
-// element's `color` — a compute-time question.
+// element's `color` — a compute-time question. `keyword` says which
+// colour keyword it was written as, 0 for none: garb_color_keyword names
+// it, so the writer can give the keyword back as other browsers do.
 typedef struct {
     double r, g, b, a;
     bool current;
+    uint8_t keyword;
 } garb_color_t;
 
 typedef struct garb_calc garb_calc_t;
@@ -412,7 +433,8 @@ static inline double garb_hold(double v, double limit)
 // Modern Web arc added (garb_prop_modern, and the shorthands and aliases
 // marked beside them) one libgarb does not read, answered 0 as any such
 // name is, and reads a shorthand as an engine without its marked longhands
-// would: a part of its value only one of them takes makes it invalid.
+// would: a part of its value only one of them takes makes it invalid,
+// except `background`'s attachment, which that engine took and dropped.
 // Zero for each is a standards-mode reading that knows them all.
 typedef struct {
     bool quirks;
@@ -439,9 +461,39 @@ int32_t garb_area_cells(const char *s, uint32_t len, garb_area_cell_t *out, int3
 // colour files, and anything else that holds exactly one.
 bool garb_read_color(const garb_value_t *v, int32_t n, garb_color_t *out);
 
+// The keyword a colour was written as, lowercase (`transparent`, a named
+// colour), or NULL for one written any other way.
+const char *garb_color_keyword(const garb_color_t *c);
+
 // A value written back in canonical text, for dumps and the harness. Like
 // snprintf.
 size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
+
+// A longhand's value written as CSS text that libgarb reads back, as
+// `prop`, under the reading it was read with, to the same value: the same
+// structure, every number the same double bit for bit, every keyword and
+// text the same bytes. Like snprintf, or GARB_WRITE_REFUSED (with `out`
+// empty) for a value it cannot write so: an image, a colour rgb() would
+// clamp, a NaN, a name the longhand's grammar would not read back as that
+// name (no reading makes one), and any value of a longhand that only a
+// shorthand garb_decl_splits refuses for a reading that knows every
+// property sets (font's, text-decoration's, and every longhand no
+// shorthand sets), which `test_garb_host.sh --val-write` does not prove.
+// A CSS-wide keyword is written for every
+// longhand. Numbers come back with the fewest digits that read back
+// exactly, a colour as the keyword it was written as or else as rgb(),
+// names escaped: what is written is faithful, not canonical.
+#define GARB_WRITE_REFUSED ((size_t)-1)
+size_t garb_val_write(garb_prop_t prop, const garb_val_t *v, char *out, size_t cap);
+
+// Whether a declaration, read into `sets` (`n` of them, its answer from
+// garb_read_declaration), may be taken apart into its longhands, each
+// written by garb_val_write: false for a shorthand whose reading drops a
+// part its grammar accepts (`font`, `text-decoration`, and with
+// `modern_off` `background`, whose attachment that reading drops),
+// unless it was given a CSS-wide keyword, which reaches every longhand
+// whole. The writer may still refuse a longhand's value.
+bool garb_decl_splits(const garb_decl_t *decl, bool modern_off, const garb_set_t *sets, int32_t n);
 
 #pragma GCC visibility pop
 

@@ -28,6 +28,8 @@ DOMParser-parseFromString-html.html	script is found synchronously even when ther
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document should expose multiple style elements in styleSheets
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document should have accessible styleSheets collection with one style element
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document styleSheets should contain CSSStyleSheet objects
+DOMParser-parseFromString-stylesheets.html	DOMParser-created document styleSheets should have accessible cssRules
+DOMParser-parseFromString-stylesheets.html	DOMParser-created document with full HTML structure should have accessible styleSheets
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document without style elements should have empty styleSheets collection
 DOMParser-parseFromString-xml-scripting-support-disabled.html	parseFromString as HTML, append importNode result
 DOMParser-parseFromString-xml-scripting-support-disabled.html	parseFromString as HTML, appendChild
@@ -43,6 +45,7 @@ XMLSerializer-serializeToString.html	Check if start tag serialization takes into
 createContextualFragment.html	<html> and <body> must work the same, 1
 createContextualFragment.html	<html> and <body> must work the same, 2
 createContextualFragment.html	<html> in a different namespace shouldn't be special
+createContextualFragment.html	<script>s should be run when appended to the document (but not before)
 createContextualFragment.html	Don't auto-create <body> when applied to <html>
 createContextualFragment.html	Implicit <body> creation
 createContextualFragment.html	Must not throw INVALID_STATE_ERR for a detached node.
@@ -169,12 +172,126 @@ parsed-document-origin.window.html	DOMParser's parseFromString() with text/html
 parsed-document-origin.window.html	This document has a tuple origin (prerequisite for the tests below)
 parsed-document-origin.window.html	createDocument()
 parsed-document-origin.window.html	createHTMLDocument()
+positional-html-into-script-safe.html	Element.appendHTMLUnsafe() on HTML script element is not a no-op
+positional-html-into-script-safe.html	Element.prependHTMLUnsafe() on HTML script element is not a no-op
+positional-html-into-script-safe.html	Element.setHTMLUnsafe() on HTML script element is not a no-op
+positional-html-into-script-safe.html	NonDocumentTypeChildNode.afterHTMLUnsafe() on child of HTML script element is not a no-op
+positional-html-into-script-safe.html	NonDocumentTypeChildNode.beforeHTMLUnsafe() on child of HTML script element is not a no-op
+positional-html-into-script-safe.html	NonDocumentTypeChildNode.replaceWithHTMLUnsafe() on child of HTML script element is not a no-op
+positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.beforeHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.beforeHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.replaceWithHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.afterHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (template.content) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (template.content) (runScripts=true)
+positional-methods.html	Only unsafe variants should run scripts: Element.beforeHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.beforeHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (template.content) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (template.content) (runScripts=true)
+positional-methods.html	Only unsafe variants should run scripts: Element.replaceWithHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.afterHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.beforeHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.beforeHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.replaceWithHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Position check: Comment.afterHTMLUnsafe (Element)
+positional-methods.html	Position check: Comment.afterHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Comment.beforeHTMLUnsafe (Element)
+positional-methods.html	Position check: Comment.beforeHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Comment.replaceWithHTMLUnsafe (Element)
+positional-methods.html	Position check: Comment.replaceWithHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Element.afterHTMLUnsafe (Element)
+positional-methods.html	Position check: Element.afterHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Element.appendHTMLUnsafe (Element)
+positional-methods.html	Position check: Element.appendHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Element.appendHTMLUnsafe (template.content)
+positional-methods.html	Position check: Element.beforeHTMLUnsafe (Element)
+positional-methods.html	Position check: Element.beforeHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Element.prependHTMLUnsafe (Element)
+positional-methods.html	Position check: Element.prependHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Element.prependHTMLUnsafe (template.content)
+positional-methods.html	Position check: Element.replaceWithHTMLUnsafe (Element)
+positional-methods.html	Position check: Element.replaceWithHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Text.afterHTMLUnsafe (Element)
+positional-methods.html	Position check: Text.afterHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Text.beforeHTMLUnsafe (Element)
+positional-methods.html	Position check: Text.beforeHTMLUnsafe (ShadowRoot)
+positional-methods.html	Position check: Text.replaceWithHTMLUnsafe (Element)
+positional-methods.html	Position check: Text.replaceWithHTMLUnsafe (ShadowRoot)
 positional-methods.html	afterHTML is not available on DocumentType nodes
+positional-methods.html	afterHTMLUnsafe drops <td> when parsed using parent <div> as context
+positional-methods.html	afterHTMLUnsafe is exposed via the NonDocumentTypeChildNode mixin
 positional-methods.html	afterHTMLUnsafe is not available on DocumentType nodes
+positional-methods.html	afterHTMLUnsafe on Comment without a parent returns undefined and does not throw
+positional-methods.html	afterHTMLUnsafe on Element without a parent returns undefined and does not throw
+positional-methods.html	afterHTMLUnsafe on Text without a parent returns undefined and does not throw
+positional-methods.html	afterHTMLUnsafe on disconnected node with a parent inserts content
+positional-methods.html	afterHTMLUnsafe parses using ShadowRoot host as context
+positional-methods.html	afterHTMLUnsafe parses using parent Element (<tr>) as context
+positional-methods.html	afterHTMLUnsafe supports declarative shadow roots
+positional-methods.html	afterHTMLUnsafe throws HierarchyRequestError if parent is a Document (Comment node)
+positional-methods.html	afterHTMLUnsafe throws HierarchyRequestError if parent is a DocumentFragment
+positional-methods.html	afterHTMLUnsafe throws HierarchyRequestError if parent is a disconnected html element
+positional-methods.html	afterHTMLUnsafe throws HierarchyRequestError if parent is an html element
+positional-methods.html	appendHTMLUnsafe drops <td> when parsed using parent <div> as context
+positional-methods.html	appendHTMLUnsafe is exposed on Element and ShadowRoot only
+positional-methods.html	appendHTMLUnsafe on a disconnected html element throws HierarchyRequestError
+positional-methods.html	appendHTMLUnsafe on an html element throws HierarchyRequestError
+positional-methods.html	appendHTMLUnsafe on disconnected node with a parent inserts content
+positional-methods.html	appendHTMLUnsafe parses using <template> host as context
+positional-methods.html	appendHTMLUnsafe parses using ShadowRoot host as context
+positional-methods.html	appendHTMLUnsafe parses using parent Element (<tr>) as context
+positional-methods.html	appendHTMLUnsafe supports declarative shadow roots
 positional-methods.html	beforeHTML is not available on DocumentType nodes
+positional-methods.html	beforeHTMLUnsafe drops <td> when parsed using parent <div> as context
+positional-methods.html	beforeHTMLUnsafe is exposed via the NonDocumentTypeChildNode mixin
 positional-methods.html	beforeHTMLUnsafe is not available on DocumentType nodes
+positional-methods.html	beforeHTMLUnsafe on Comment without a parent returns undefined and does not throw
+positional-methods.html	beforeHTMLUnsafe on Element without a parent returns undefined and does not throw
+positional-methods.html	beforeHTMLUnsafe on Text without a parent returns undefined and does not throw
+positional-methods.html	beforeHTMLUnsafe on disconnected node with a parent inserts content
+positional-methods.html	beforeHTMLUnsafe parses using ShadowRoot host as context
+positional-methods.html	beforeHTMLUnsafe parses using parent Element (<tr>) as context
+positional-methods.html	beforeHTMLUnsafe supports declarative shadow roots
+positional-methods.html	beforeHTMLUnsafe throws HierarchyRequestError if parent is a Document (Comment node)
+positional-methods.html	beforeHTMLUnsafe throws HierarchyRequestError if parent is a DocumentFragment
+positional-methods.html	beforeHTMLUnsafe throws HierarchyRequestError if parent is a disconnected html element
+positional-methods.html	beforeHTMLUnsafe throws HierarchyRequestError if parent is an html element
+positional-methods.html	prependHTMLUnsafe drops <td> when parsed using parent <div> as context
+positional-methods.html	prependHTMLUnsafe is exposed on Element and ShadowRoot only
+positional-methods.html	prependHTMLUnsafe on a disconnected html element throws HierarchyRequestError
+positional-methods.html	prependHTMLUnsafe on an html element throws HierarchyRequestError
+positional-methods.html	prependHTMLUnsafe on disconnected node with a parent inserts content
+positional-methods.html	prependHTMLUnsafe parses using <template> host as context
+positional-methods.html	prependHTMLUnsafe parses using ShadowRoot host as context
+positional-methods.html	prependHTMLUnsafe parses using parent Element (<tr>) as context
+positional-methods.html	prependHTMLUnsafe supports declarative shadow roots
 positional-methods.html	replaceWithHTML is not available on DocumentType nodes
+positional-methods.html	replaceWithHTMLUnsafe drops <td> when parsed using parent <div> as context
+positional-methods.html	replaceWithHTMLUnsafe is exposed via the NonDocumentTypeChildNode mixin
 positional-methods.html	replaceWithHTMLUnsafe is not available on DocumentType nodes
+positional-methods.html	replaceWithHTMLUnsafe on Comment without a parent returns undefined and does not throw
+positional-methods.html	replaceWithHTMLUnsafe on Element without a parent returns undefined and does not throw
+positional-methods.html	replaceWithHTMLUnsafe on Text without a parent returns undefined and does not throw
+positional-methods.html	replaceWithHTMLUnsafe on disconnected node with a parent inserts content
+positional-methods.html	replaceWithHTMLUnsafe parses using ShadowRoot host as context
+positional-methods.html	replaceWithHTMLUnsafe parses using parent Element (<tr>) as context
+positional-methods.html	replaceWithHTMLUnsafe supports declarative shadow roots
+positional-methods.html	replaceWithHTMLUnsafe throws HierarchyRequestError if parent is a Document (Comment node)
+positional-methods.html	replaceWithHTMLUnsafe throws HierarchyRequestError if parent is a DocumentFragment
+positional-methods.html	replaceWithHTMLUnsafe throws HierarchyRequestError if parent is a disconnected html element
+positional-methods.html	replaceWithHTMLUnsafe throws HierarchyRequestError if parent is an html element
+positional-methods.html	setHTMLUnsafe on an html element succeeds
 svg-template.html	document
 svg-template.html	fragment
 tentative/all-stream-methods-with-trusted-types-no-policy.html	streamAfterHTMLUnsafe with trusted types and no default policy throws.
@@ -206,3 +323,5 @@ tentative/stream-positional.html	streamBeforeHTML is not exposed on DocumentType
 tentative/stream-positional.html	streamBeforeHTMLUnsafe is not exposed on DocumentType
 tentative/stream-positional.html	streamReplaceWithHTML is not exposed on DocumentType
 tentative/stream-positional.html	streamReplaceWithHTMLUnsafe is not exposed on DocumentType
+tentative/unclosed-script-already-started.html	Unclosed <script> from innerHTML never runs once connected
+tentative/unclosed-script-already-started.html	Unclosed <script> from setHTMLUnsafe({runScripts: true}) never runs

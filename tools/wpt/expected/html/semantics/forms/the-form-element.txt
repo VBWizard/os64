@@ -107,6 +107,7 @@ form-action-reflection.html	A missing action content attribute should cause the 
 form-action-reflection.html	An action URL should be resolved relative to the document's base URL (= the document's URL in this case)
 form-action-reflection.html	An empty-string action content attribute should cause the IDL attribute to return the document's URL (= the document's base URL in this case)
 form-action.html	Forms
+form-attribute-form-owner.html	The form attribute associates controls within a shadow root
 form-attribute-form-owner.html	clicking a button with .click() should trigger a submit (form connected via 'form' attribute)
 form-autocomplete.html	Serialize combinations of section, mode, contact, and field
 form-autocomplete.html	Serialize combinations of section, mode, contact, field, and credential
@@ -177,6 +178,7 @@ form-autocomplete.html	username is an allowed autocomplete field name
 form-autocomplete.html	webauthn is an allowed autocomplete field name
 form-checkvalidity.html	Forms
 form-elements-filter.html	form.elements must contain all listed elements with the form owner
+form-elements-filter.html	form.elements only includes elements from the same shadow tree
 form-elements-form-owner.html	`form.elements` should update on form ID changes
 form-elements-interfaces-01.html	Testing interface HTMLCollection
 form-elements-interfaces-01.html	Testing interface HTMLFormControlsCollection
