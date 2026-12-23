@@ -1180,25 +1180,145 @@ files.html	files for input type=url
 files.html	files for input type=week
 files.html	setting <input type=file>.files
 focus-dynamic-type-change-on-blur.html?include=from-text-false-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-0	text -> button false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-0	text -> email false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-0	text -> password false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-0	text -> submit false
 focus-dynamic-type-change-on-blur.html?include=from-text-false-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-1	text -> checkbox false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-1	text -> file false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-1	text -> radio false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-1	text -> tel false
 focus-dynamic-type-change-on-blur.html?include=from-text-false-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-2	text -> color false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-2	text -> image false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-2	text -> range false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-2	text -> time false
 focus-dynamic-type-change-on-blur.html?include=from-text-false-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-3	text -> date false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-3	text -> month false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-3	text -> reset false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-3	text -> url false
 focus-dynamic-type-change-on-blur.html?include=from-text-false-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-4	text -> datetime-local false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-4	text -> number false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-4	text -> search false
+focus-dynamic-type-change-on-blur.html?include=from-text-false-4	text -> week false
 focus-dynamic-type-change-on-blur.html?include=from-text-true-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-0	text -> button true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-0	text -> email true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-0	text -> password true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-0	text -> submit true
 focus-dynamic-type-change-on-blur.html?include=from-text-true-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-1	text -> checkbox true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-1	text -> file true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-1	text -> radio true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-1	text -> tel true
 focus-dynamic-type-change-on-blur.html?include=from-text-true-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-2	text -> color true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-2	text -> image true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-2	text -> range true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-2	text -> time true
 focus-dynamic-type-change-on-blur.html?include=from-text-true-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-3	text -> date true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-3	text -> month true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-3	text -> reset true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-3	text -> url true
 focus-dynamic-type-change-on-blur.html?include=from-text-true-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-4	text -> datetime-local true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-4	text -> number true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-4	text -> search true
+focus-dynamic-type-change-on-blur.html?include=from-text-true-4	text -> week true
 focus-dynamic-type-change-on-blur.html?include=to-text-false-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-0	button -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-0	email -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-0	password -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-0	submit -> text false
 focus-dynamic-type-change-on-blur.html?include=to-text-false-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-1	checkbox -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-1	file -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-1	radio -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-1	tel -> text false
 focus-dynamic-type-change-on-blur.html?include=to-text-false-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-2	color -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-2	image -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-2	range -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-2	time -> text false
 focus-dynamic-type-change-on-blur.html?include=to-text-false-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-3	date -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-3	month -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-3	reset -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-3	url -> text false
 focus-dynamic-type-change-on-blur.html?include=to-text-false-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-4	datetime-local -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-4	number -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-4	search -> text false
+focus-dynamic-type-change-on-blur.html?include=to-text-false-4	week -> text false
 focus-dynamic-type-change-on-blur.html?include=to-text-true-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-0	button -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-0	email -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-0	password -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-0	submit -> text true
 focus-dynamic-type-change-on-blur.html?include=to-text-true-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-1	checkbox -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-1	file -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-1	radio -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-1	tel -> text true
 focus-dynamic-type-change-on-blur.html?include=to-text-true-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-2	color -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-2	image -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-2	range -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-2	time -> text true
 focus-dynamic-type-change-on-blur.html?include=to-text-true-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-3	date -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-3	month -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-3	reset -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-3	url -> text true
 focus-dynamic-type-change-on-blur.html?include=to-text-true-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-4	datetime-local -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-4	number -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-4	search -> text true
+focus-dynamic-type-change-on-blur.html?include=to-text-true-4	week -> text true
+focus-dynamic-type-change.html	button -> text
+focus-dynamic-type-change.html	checkbox -> text
+focus-dynamic-type-change.html	color -> text
+focus-dynamic-type-change.html	date -> text
+focus-dynamic-type-change.html	datetime-local -> text
+focus-dynamic-type-change.html	email -> text
+focus-dynamic-type-change.html	file -> text
+focus-dynamic-type-change.html	image -> text
+focus-dynamic-type-change.html	month -> text
+focus-dynamic-type-change.html	number -> text
+focus-dynamic-type-change.html	password -> text
+focus-dynamic-type-change.html	radio -> text
+focus-dynamic-type-change.html	range -> text
+focus-dynamic-type-change.html	reset -> text
+focus-dynamic-type-change.html	search -> text
+focus-dynamic-type-change.html	submit -> text
+focus-dynamic-type-change.html	tel -> text
+focus-dynamic-type-change.html	text -> button
+focus-dynamic-type-change.html	text -> checkbox
+focus-dynamic-type-change.html	text -> color
+focus-dynamic-type-change.html	text -> date
+focus-dynamic-type-change.html	text -> datetime-local
+focus-dynamic-type-change.html	text -> email
+focus-dynamic-type-change.html	text -> file
+focus-dynamic-type-change.html	text -> image
+focus-dynamic-type-change.html	text -> month
+focus-dynamic-type-change.html	text -> number
+focus-dynamic-type-change.html	text -> password
+focus-dynamic-type-change.html	text -> radio
+focus-dynamic-type-change.html	text -> range
+focus-dynamic-type-change.html	text -> reset
+focus-dynamic-type-change.html	text -> search
+focus-dynamic-type-change.html	text -> submit
+focus-dynamic-type-change.html	text -> tel
+focus-dynamic-type-change.html	text -> time
+focus-dynamic-type-change.html	text -> url
+focus-dynamic-type-change.html	text -> week
+focus-dynamic-type-change.html	time -> text
+focus-dynamic-type-change.html	url -> text
+focus-dynamic-type-change.html	week -> text
 hidden.html	Setting value changes the current value for hidden
 hidden.html	Value returns the current value for hidden
 hidden.html	files attribute must return null for hidden
@@ -1295,6 +1415,7 @@ input-type-button.html	default behavior
 input-type-button.html	empty value attribute
 input-type-button.html	immutable element has no activation behavior.
 input-type-button.html	mutable element's activation behavior is to do nothing.
+input-type-change-value.html	With focus
 input-type-change-value.html	Without focus
 input-type-checkbox.html	a checkbox has an indeterminate state set to false onload
 input-type-checkbox.html	changing the checked attribute to a string sets the checkedness state
@@ -1555,6 +1676,7 @@ radio-disconnected-group-owner.html	Disconnected radio buttons should be contain
 radio-disconnected-group-owner.html	Non-HTML elements in disconnected trees can serve as radio group containers.
 radio-disconnected-group-owner.html	Removed elements are moved into separate radio groups.
 radio-disconnected-group-owner.html	Shadow roots in disconnected trees can serve as radio group containers.
+radio-focus-navigation-checked.html	Focusable radio can be focused even with a checked radio in the group.
 radio-form-owner.html	Adding checked radio button to a form updates radio buttons in same group
 radio-groupname-case.html	Among names like blah1, everything must be checkable at the same time
 radio-groupname-case.html	Among names like paSSfield-killroyß, everything must be checkable at the same time
@@ -1705,6 +1827,7 @@ time-2.html	Value <= max attribute
 time-2.html	Value > max attribute
 time-2.html	Value >= min attribute
 time-2.html	empty value
+time-focus-dynamic-value-change.html	Time input handles focus correctly when value changes
 time.html	 empty value of stepUp
 time.html	max  attribute on default value check
 time.html	max attribute support on input element

@@ -689,12 +689,81 @@ first-of-type.html	The second child element of the same type should not match.
 first-of-type.html	There is a prior child element of another type.
 first-of-type.html	Thre is another child element of the same type.
 first-of-type.html	Whitespace nodes should be ignored.
+focus-display-none-001.html	Test ':focus' after 'display:none' on input
+focus-display-none-001.html	Test ':focus' after 'display:none' on input's parent
+focus-in-focus-event-001.html	Checks that ':focus' pseudo-class matches inside 'focus' event handler
+focus-in-focus-event-001.html	Checks that ':focus-visible' pseudo-class matches inside 'focus' event handler
+focus-in-focus-event-001.html	Checks that ':focus-within' pseudo-class matches inside 'focus' event handler
+focus-in-focusin-event-001.html	Checks that ':focus' pseudo-class matches inside 'focusin' event handler
+focus-in-focusin-event-001.html	Checks that ':focus-visible' pseudo-class matches inside 'focusin' event handler
+focus-in-focusin-event-001.html	Checks that ':focus-within' pseudo-class matches inside 'focusin' event handler
+focus-visible-010.html	Programmatic focus on page load should match :focus-visible
+focus-visible-014.html	:focus-visible matches after script focus move
+focus-visible-017-2.html	":focus-visible" should be a valid selector
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element ABBR shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element ADDRESS shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element BDI shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element BLOCKQUOTE shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element CAPTION shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element CODE shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element DD shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element DETAILS shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element DIV shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element DL shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element DT shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element EM shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element FIGCAPTION shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element FIGURE shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element FORM shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element HR shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element IMG shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element LABEL shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element LEGEND shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element LI shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element MARK shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element METER shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element OL shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element P shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element PRE shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element PROGRESS shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element S shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element SMALL shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element STRONG shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element SUB shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element SUMMARY shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element SUP shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element TABLE shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element TD shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element TIME shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element U shows a focus ring with 'outline-style: auto'
+focus-visible-017-2.html	By default initial programatic focus matches ':focus-visible', so the element UL shows a focus ring with 'outline-style: auto'
+focus-visible-017.html	":focus-visible" should be a valid selector
+focus-visible-017.html	By default initial programatic focus matches ':focus-visible', so the element shows a focus ring with 'outline-style: auto'
 focus-visible-020.html	":focus-visible" should be a valid selector
+focus-visible-020.html	:focus-visible doesn't match on ShadowRoot
+focus-visible-023.html	":focus-visible" should be a valid selector
+focus-visible-023.html	:focus-visible stop matching after blur
 focus-visible-024.html	":focus-visible" should be a valid selector
+focus-visible-script-focus-001.html	":focus-visible" should be a valid selector
+focus-visible-script-focus-001.html	Script focus without any previous user interaction matches :focus-visible
+focus-within-009.html	Attach 'container1' in 'container2'
 focus-within-009.html	Detach 'container1' from the document
+focus-within-009.html	Focus 'target1'
+focus-within-009.html	Focus 'target1' again
+focus-within-009.html	Focus 'target1' for the last time
+focus-within-009.html	Focus 'target1' once again
+focus-within-009.html	Focus 'target2'
+focus-within-009.html	Focus 'target2' again
+focus-within-009.html	Focus 'target2' once again
 focus-within-009.html	Initial State
 focus-within-009.html	Move 'target1' in 'container2'
 focus-within-009.html	Try to focus 'target1'
+focus-within-display-none-001.html	Test ':focus-within' after 'display:none' on input
+focus-within-display-none-001.html	Test ':focus-within' after 'display:none' on input's parent
+focus-within-focus-move.html	Moving focus from its own focus() call doesn't leave stale :focus-within state
+focus-within-removal.html	Removing an element from its own focus() call doesn't leave stale :focus-within state
+focus-within.html	:focus-within applies to ancestor
+focus-within.html	:focus-within applies to focused element
 has-argument-with-explicit-scope.html	.a:has(:scope) .c and :is(.a :scope .c) returns same elements on scope2
 has-argument-with-explicit-scope.html	.a:has(:scope) .c matches expected elements on scope2
 has-argument-with-explicit-scope.html	.c:has(:is(:scope .d)) and .c:has(.d) returns same elements on scope1
@@ -2897,12 +2966,16 @@ invalidation/is-pseudo-containing-sibling-relationship-in-has.html	sibling selec
 invalidation/is-pseudo-containing-sibling-relationship-in-has.html	sibling selector in parent selector non-subject position enclosed by :is() no longer matching after removal (1)
 invalidation/is-pseudo-containing-sibling-relationship-in-has.html	sibling selector in parent selector non-subject position enclosed by :is() no longer matching after removal (2)
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject1 color after blur is grey
+invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject1 color after focus is red
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject1 initial color is grey
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject2 color after blur is grey
+invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject2 color after focus is orangered
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject2 initial color is grey
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject3 color after blur is grey
+invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject3 color after focus is darkred
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject3 initial color is grey
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject4 color after blur is grey
+invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject4 color after focus is pink
 invalidation/is-where-pseudo-containing-hard-pseudo-and-never-matching.html	subject4 initial color is grey
 invalidation/is-where-pseudo-containing-hard-pseudo.html	subject1 initial color is grey
 invalidation/is-where-pseudo-containing-hard-pseudo.html	subject1 is orangered when .parent added to parent
