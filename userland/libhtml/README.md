@@ -85,7 +85,9 @@ itself, with the page parser's stops and a document of its own's input
 the arena's own parser is open and links nothing; the host closes that
 parser, empties the document (while it is reopening the verbs let the
 document's element go) and promotes it, which makes it the arena's parser
-and resets the status (the node and the charsets stay). The
+and resets the status (the node and the charsets stay); a document that
+still has an element is refused the promote, and the host abandons the
+reopen. The
 contract is in `html.h` under A REOPEN, beside the arrival's.
 
 Nodes and attributes are read-only views. A document is changed

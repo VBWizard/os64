@@ -139,7 +139,7 @@ mutants = [
      "    m->document = d->node_document ? d->node_document : d->pub.document;",
      "    m->document = d->node_document ? d->node_document : &d->root;"),
     # May promote: this arena's arrival or reopen, not fed, not ended, in an
-    # arena whose own parser is closed.
+    # arena whose own parser is closed; a reopen's document has no element.
     ('promote-no-arena', DOM,
      "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
      "    if (!p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)"),
@@ -158,6 +158,10 @@ mutants = [
     ('reopen-promote-beside-an-open-parse', DOM,
      "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
      "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)"),
+    # A reopen is promoted only from a document with no element left.
+    ('reopen-promote-keeps-an-element', DOM,
+     "    if (p->reopen && child_of_kind((const HNode *)d->pub.document, ELEMENT, NULL, NULL))\n"
+     "        return OS64_HTML_BAD_ARGUMENT;\n", ""),
     # The promote: the document an arrival leaves behind keeps its mode, and
     # a reopen writes none on its node and keeps the arena's charsets; what
     # an emptying left binds the reopen's parse; the block goes, the parser
@@ -226,6 +230,8 @@ mutants = [
     ('reopen-end-before-the-promote', CORE,
      "    if (p->made || (p->reopen && p->d->arrival == p))\n        return OS64_HTML_BAD_ARGUMENT;",
      "    if (p->made)\n        return OS64_HTML_BAD_ARGUMENT;"),
+    ('reopen-finish-before-the-promote-parses', CORE,
+     "    if (p->reopen && p->d->arrival == p)\n        return release(p);\n", ""),
     ('reopen-late-meta-inert', ENCODING,
      "    if (p->fragment_context || p->made || p->reopen)", "    if (p->fragment_context || p->made)"),
     ('reopen-foreign-end-refused', CORE,

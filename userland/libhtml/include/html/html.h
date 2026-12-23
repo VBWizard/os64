@@ -434,7 +434,8 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * with a listener resets what the listener derived from the old document.
  *
  * The promote requires an arrival (or reopen) parser of `doc` not yet
- * promoted, neither fed nor ended, and the arena's own parser closed.
+ * promoted, neither fed nor ended, and the arena's own parser closed; for
+ * a reopen, also a document with no element child (A REOPEN, below).
  * `os64_html_document_may_promote` answers whether it would be taken, and
  * reads only; the promote answers the same verdict and, on any but
  * OS64_HTML_OK, changes nothing.
@@ -465,25 +466,34 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * (os64_html_parser_for_reopen removes nothing), and the verbs let the
  * document's element go (removed, moved or adopted out, or replaced by a
  * node that is no element), which otherwise they refuse with
- * OS64_HTML_ROOT_REQUIRED. While the document has no element, `doc->html`
- * is the parser's own, unlinked, and `head` and `body` are NULL; an element
- * put under the document must still be an `html` one. Before the promote,
- * `append` and `end` are OS64_HTML_BAD_ARGUMENT (its nodes would join the
- * document the host is still emptying), and abandoning or destroying the
- * parser gives back what it allocated and leaves the document as it is,
- * except that a document left with no element is given the parser's
- * `html` element, so the arena's document keeps one. The host closes the
- * arena's own parser (finished or abandoned) BEFORE it empties the
- * document, since that parser's release seats its own `html` element in a
- * document that has none, and after the emptying calls
- * `os64_html_document_promote`, which does for a reopen what it does for
- * an arrival, but for three things: `doc->document` does not change, the
- * node's `quirks` is not written (no document is left behind), and the
- * charsets stay the arena's (document.open() does not change a document's
- * encoding). Nodes left under the document when it is promoted (an
- * emptying the host could not finish) bind the parse as a verb's moves
- * do (see "A verb between two calls" above): it links no second element or
- * doctype beside them.
+ * OS64_HTML_ROOT_REQUIRED. Once a verb has changed the document's children
+ * while it is reopening, and the document has no element, `doc->html` is
+ * the parser's own, unlinked, and `head` and `body` are NULL; until such a
+ * verb, the landmarks are what they were (an arena's own parser that has
+ * not linked its `html` yet leaves `doc->html` naming that unlinked
+ * element). An element put under the document must still be an `html`
+ * one. Before the promote, `append` and `end` are OS64_HTML_BAD_ARGUMENT
+ * (its nodes would join the document the host is still emptying),
+ * `finish` parses nothing and is `abandon`, and abandoning or destroying
+ * the parser gives back what it allocated and leaves the document as it
+ * is, except that a document left with no element whose `doc->html` names
+ * the parser's `html` element is given that element, so the arena's
+ * document keeps one. The host closes the arena's own parser (finished or
+ * abandoned) BEFORE it empties the document, since that parser's release
+ * seats its own `html` element in a document that has none, and after the
+ * emptying calls `os64_html_document_promote`. The promote REFUSES a
+ * reopen (OS64_HTML_BAD_ARGUMENT, nothing changed) while the document
+ * still has an element child: an emptying the host could not finish
+ * leaves the reopen unpromoted, for the host to abandon, and the document
+ * as far as the emptying got, its landmarks those of the element left.
+ * Otherwise it does for a reopen what it does for an arrival, but for
+ * three things: `doc->document` does not change, the node's `quirks` is
+ * not written (no document is left behind), and the charsets stay the
+ * arena's (document.open() does not change a document's encoding).
+ * Children left that are no element (a comment, a doctype the emptying
+ * did not reach) stay, and bind the parse as a verb's moves do (see "A
+ * verb between two calls" above): what it links under the document goes
+ * after them, and it links no second doctype.
  *
  * After the promote it is the arena's parser. `feed` is not its verb
  * (OS64_HTML_BAD_ARGUMENT). `append` puts its text at the end of the

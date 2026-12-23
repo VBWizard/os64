@@ -1858,6 +1858,10 @@ os64_html_document_t *os64_html_parser_finish(os64_html_parser_t *p)
 {
     if (!p)
         return NULL;
+    /* A reopen not yet promoted parses nothing: its nodes would join the
+     * document its host is still emptying. Its finish is its abandon. */
+    if (p->reopen && p->d->arrival == p)
+        return release(p);
     /* The input has ended and finish does not stop: what is written and what
      * is held are parsed straight through, a script in them included. */
     p->moved = false;

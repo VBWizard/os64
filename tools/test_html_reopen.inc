@@ -6,10 +6,11 @@
 //
 // What each case pins (html.h, "A REOPEN"):
 //   - construction writes no status and links nothing, beside an open page
-//     parser too; an abandon or a destroy before the promote gives back
-//     what it took and leaves the document, the live one, where it is;
+//     parser too; an abandon, a destroy or a finish before the promote
+//     gives back what it took and leaves the document, the live one, where
+//     it is;
 //   - the constructor's refusals and the promote's, the arena's own parser
-//     still open among them;
+//     still open and an element left by the emptying among them;
 //   - while reopening the verbs let the document's element go, the
 //     landmarks name the parser's html, and a release before the promote
 //     seats that html in a document left with none;
@@ -20,8 +21,9 @@
 //     and an append refused while the script runs;
 //   - appended text cut anywhere builds what the page parser builds, and so
 //     does a `max_bytes` cut at every length;
-//   - a late meta is inert, the mode is the parse's own, nodes an emptying
-//     left bind the parse, an element adopted away refuses the append and
+//   - a late meta is inert, the mode is the parse's own, nodes that are no
+//     element left by an emptying bind the parse, an element adopted away
+//     refuses the append and
 //     the end, two reopens in a row, and every allocation failed in turn.
 
 static os64_html_parser_t *reopen_parser(os64_html_document_t *doc, bool scripting, int64_t *status)
@@ -92,7 +94,8 @@ static void t_reopen_construction(void)
     check(os64_html_parser_write(p, "<p>", 3) == OS64_HTML_BAD_ARGUMENT, "a write with no script is refused");
     check(os64_html_parser_status(p)->refusal == OS64_HTML_OK && os64_html_parser_status(p)->input_bytes == 0,
           "and none of them refused the parse or took input");
-    check(os64_html_document_may_promote(doc, p) == OS64_HTML_OK, "it may still be promoted");
+    check(os64_html_document_may_promote(doc, p) == OS64_HTML_BAD_ARGUMENT,
+          "it may not be promoted while the document keeps its element");
     // Abandoned before the promote: everything it took is given back, and
     // the document is the arena's still.
     check(os64_html_parser_abandon(p) == doc, "abandon answers the arena");
@@ -114,18 +117,35 @@ static void t_reopen_construction(void)
     d->node_document = NULL;
     check(arena_same(before, arena_read(doc)) && d->writers == 0 && d->arrival == NULL,
           "a refused reopen changes nothing");
-    // Destroying it is abandoning it; a made writer beside it blocks nothing.
+    // Destroying it is abandoning it, and so is finishing it: it parses
+    // nothing into the live document, which moves no version.
     p = reopen_parser(doc, false, &status);
     os64_html_parser_destroy(p);
     check(arena_same(before, arena_read(doc)) && d->writers == 0 && d->arrival == NULL,
           "a destroy before the promote is an abandon");
     p = reopen_parser(doc, false, &status);
+    check(os64_html_parser_finish(p) == doc, "finish answers the arena");
+    check(arena_same(before, arena_read(doc)) && d->writers == 0 && d->arrival == NULL &&
+              os64_html_version(doc) == version,
+          "a finish before the promote is an abandon: nothing parsed, no version moved");
+    now = spelled(doc->document);
+    check(!strcmp(tree, now), "and the document has its one html: %s", now);
+    free(now);
+    // A made writer beside the reopen blocks nothing.
+    p = reopen_parser(doc, false, &status);
     HNode *made = made_document(doc);
     os64_html_parser_t *writer = made_parser(doc, made, 0);
+    reopen_empty(doc);
     check(d->writers == 2 && os64_html_document_may_promote(doc, p) == OS64_HTML_OK,
           "a made writer beside the reopen blocks nothing");
     os64_html_parser_finish(writer);
-    os64_html_parser_abandon(p);
+    // Finished before the promote from the emptied document: its html is
+    // seated, as an abandon seats it, with nothing parsed under it.
+    HNode *own = p->html;
+    os64_html_parser_finish(p);
+    expect_tree(doc->document, "#document[<html>]", "a finish before the promote seats the reopen's html, empty");
+    check(doc->html == own && own->parent == doc->document && d->arrival == NULL, "and it is the arena's html");
+    links_ok(d, doc->document, 0);
     free(tree);
     os64_html_document_free(doc);
 
@@ -290,11 +310,16 @@ static void t_reopen_promote(void)
     os64_html_parser_finish(p);
     os64_html_document_free(doc);
 
-    // A promoted reopen abandoned before any input seats its html.
+    // A promoted reopen abandoned before any input seats its html, which
+    // the landmarks name, linked.
     doc = parse("<p>x");
     p = reopened(doc, false);
+    HNode *seated = p->html;
     os64_html_parser_abandon(p);
     expect_tree(doc->document, "#document[<html>]", "a promoted reopen's release seats the html it reserved");
+    check(doc->html == seated && seated->parent == doc->document && !doc->head && !doc->body,
+          "the landmarks name the seated html, linked, and no head or body");
+    links_ok((HDoc *)doc, doc->document, 0);
     os64_html_document_free(doc);
 
     // A late meta is inert: written text has no encoding to change.
@@ -310,22 +335,47 @@ static void t_reopen_promote(void)
     check(doc->charset_late_meta == NULL, "the late meta changed nothing");
     os64_html_document_free(doc);
 
-    // Nodes an emptying left bind the parse: no second doctype or element.
+    // An emptying that left the element: the promote is refused and
+    // changes nothing, and the reopen, abandoned, leaves the document as
+    // far as the emptying got, its landmarks those of its element.
     doc = parse("<!doctype html><p>old");
     d = (HDoc *)doc;
     check(!d->disturbed, "a plain parse leaves the arena undisturbed");
-    HNode *old_html = doc->html;
+    HNode *old_html = doc->html, *old_head = doc->head, *old_body = doc->body;
     p = reopen_parser(doc, false, &status);
-    check(os64_html_document_promote(doc, p) == OS64_HTML_OK, "promoted with nothing emptied");
-    check(reopen_append(p, "<!doctype html><div>new") == OS64_HTML_OK, "the reopen parses");
+    check(os64_html_remove(doc, doc->document->first_child) == OS64_HTML_OK, "the doctype removed, the html left");
+    version = os64_html_version(doc);
+    check(os64_html_document_may_promote(doc, p) == OS64_HTML_BAD_ARGUMENT &&
+              os64_html_document_promote(doc, p) == OS64_HTML_BAD_ARGUMENT,
+          "a document that keeps its element is refused the promote");
+    check(d->arrival == p && d->parser == NULL && os64_html_version(doc) == version &&
+              os64_html_parser_status(p) != doc,
+          "the refused promote changed nothing: the reopen unpromoted, no version moved");
+    check(doc->html == old_html && doc->head == old_head && doc->body == old_body,
+          "the landmarks are the element's left");
+    os64_html_parser_abandon(p);
+    expect_tree(doc->document, "#document[<html>[<head><body>[<p>[\"old\"]]]]",
+                "abandoned, the reopen leaves the document as far as the emptying got");
+    check(doc->html == old_html && doc->head == old_head && doc->body == old_body && d->arrival == NULL &&
+              d->writers == 0,
+          "and its landmarks, with no reopen left");
+    links_ok(d, doc->document, 0);
+    os64_html_document_free(doc);
+
+    // Children left that are no element do not refuse the promote, and
+    // bind the parse: what it links under the document goes after them,
+    // and no second doctype.
+    doc = parse("<!doctype html><!--c--><p>old");
+    d = (HDoc *)doc;
+    p = reopen_parser(doc, false, &status);
+    check(os64_html_remove(doc, doc->html) == OS64_HTML_OK, "the html removed, the doctype and comment left");
+    check(os64_html_document_promote(doc, p) == OS64_HTML_OK, "promoted with no element left");
+    check(reopen_append(p, "<!doctype html><!--n--><div>new") == OS64_HTML_OK, "the reopen parses");
     os64_html_parser_finish(p);
-    size_t elements = 0, doctypes = 0;
-    for (HNode *c = doc->document->first_child; c; c = c->next) {
-        elements += c->kind == OS64_HTML_ELEMENT;
-        doctypes += c->kind == OS64_HTML_DOCTYPE;
-    }
-    check(elements == 1 && doctypes == 1 && doc->document->last_child == old_html,
-          "the document still has one element and one doctype, the old ones (%zu, %zu)", elements, doctypes);
+    expect_tree(doc->document, "#document[<!html><!--c--><!--n--><html>[<head><body>[<div>[\"new\"]]]]",
+                "the parse's nodes after what was left, no second doctype");
+    check(doc->html == doc->document->last_child && doc->body && doc->body->parent == doc->html,
+          "the landmarks are the new parse's");
     links_ok(d, doc->document, 0);
     os64_html_document_free(doc);
 }

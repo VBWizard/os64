@@ -1661,7 +1661,8 @@ void d_unlink(HDoc *d, HNode *node, uint64_t *steps)
 }
 /* What a finished document promises: it has its `html` element. A parse
  * that ended before it seated one is given the one its parser reserved
- * for it: the embedded pair's, or an arrival's own (release). No control
+ * for it: the embedded pair's, an arrival's own, or a reopen's own when a
+ * reopen is let go from a document its host emptied (release). No control
  * has a form owner yet: the parser ties none before the document has its
  * element. */
 void d_seat_html(HDoc *d, HNode *document, HNode *html)
@@ -1685,11 +1686,16 @@ void d_seat_html(HDoc *d, HNode *document, HNode *html)
  * arena whose parser is closed, and a parser is never opened in an arena
  * after; a reopen may be made while it is open, so the test is asked here.
  * Input is the whole of the begun test: a write needs a script, and work,
- * errors and a refusal all come of input. */
+ * errors and a refusal all come of input. A reopen also needs the document
+ * emptied of its element: the parse builds under its own `html`, which a
+ * document that keeps another could never link, and the promote would name
+ * that unlinked element the document's. */
 int64_t os64_html_document_may_promote(const os64_html_document_t *doc, const os64_html_parser_t *p)
 {
     const HDoc *d = (const HDoc *)doc;
     if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)
+        return OS64_HTML_BAD_ARGUMENT;
+    if (p->reopen && child_of_kind((const HNode *)d->pub.document, ELEMENT, NULL, NULL))
         return OS64_HTML_BAD_ARGUMENT;
     return OS64_HTML_OK;
 }
@@ -1733,9 +1739,10 @@ int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t
         d->pub.first_errors[i] = block->first_errors[i];
     p->status = &d->pub;
     h_free(d, block);
-    /* What an emptying left in a reopened document binds the parse that
-     * builds it again: it checks each link, as after a verb, so it never
-     * links a second element or doctype beside what was left. */
+    /* What an emptying left in a reopened document (no element: the test
+     * above) binds the parse that builds it again: it checks each link, as
+     * after a verb, so what it links under the document goes after what was
+     * left and it never links a second doctype. */
     if (p->reopen && d->pub.document->first_child)
         d->disturbed = true;
     d->writers--;
