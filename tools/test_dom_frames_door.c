@@ -832,14 +832,23 @@ static void door_act_cases(door_settled_fn settled)
     door_clock_us = 3620000;
     door_run(page.realm, "f.setAttribute('srcdoc','<p>a</p>');", "frames door act: its srcdoc set");
     door_check(door_act(&page, "act") == 3620000, "frames door act: a srcdoc set while connected");
-    /* A src set under a srcdoc navigates nothing; the srcdoc's removal is
-     * the act that does, and its instant is the one kept. */
+    /* A src set or removed under a srcdoc navigates nothing and is no act:
+     * a srcdoc navigation not yet taken keeps its own instant, and the
+     * srcdoc's removal is the act that navigates to the src. */
+    door_clock_us = 3630000;
+    door_run(page.realm, "f.setAttribute('srcdoc','<p>b</p>');", "frames door act: its srcdoc set again");
     door_clock_us = 3640000;
     door_run(page.realm, "f.src='https://a.test/w';", "frames door act: its src set under a srcdoc");
+    door_check(door_act(&page, "act") == 3630000 && door_act(&page, "act") == 0,
+        "frames door act: a src set under a srcdoc leaves the srcdoc's act");
+    door_clock_us = 3650000;
+    door_run(page.realm, "f.removeAttribute('src');f.src='https://a.test/v';",
+        "frames door act: its src removed and set under a srcdoc");
+    door_check(door_act(&page, "act") == 0, "frames door act: a src removed or set under a srcdoc is no act");
     door_clock_us = 3660000;
     door_run(page.realm, "f.removeAttribute('srcdoc');", "frames door act: its srcdoc removed");
     door_check(door_act(&page, "act") == 3660000 && door_act(&page, "act") == 0,
-        "frames door act: a srcdoc removed while connected, over the src set under it");
+        "frames door act: a srcdoc removed while connected");
     door_clock_us = 3700000;
     /* Taken by the node the script still holds: once removed, no lookup in
      * the document finds it. */
@@ -862,6 +871,21 @@ static void door_act_cases(door_settled_fn settled)
     door_check(door_act(&page, "parsed") == 0, "frames door act: an iframe no wrapper stands for keeps none");
     door_check(os64_dom_frame_act_take(NULL, door_find(page.document->document, "nested")) == 0 &&
         os64_dom_frame_act_take(page.binding, NULL) == 0, "frames door act: NULL answers 0");
+    /* An iframe connected through a DocumentFragment, and a connected
+     * subtree holding iframes moved: the document tells what left before
+     * what was placed, and the placing is the act. */
+    door_clock_us = 4200000;
+    door_run(page.realm,
+        "const fr=document.createDocumentFragment();const v=document.createElement('iframe');v.id='viafragment';"
+        "fr.appendChild(v);document.body.appendChild(fr);",
+        "frames door act: an iframe appended through a fragment");
+    door_check(door_act(&page, "viafragment") == 4200000,
+        "frames door act: an iframe a fragment connects is stamped at the append");
+    door_clock_us = 4400000;
+    door_run(page.realm, "document.body.appendChild(g.parentNode);",
+        "frames door act: the subtree moved");
+    door_check(door_act(&page, "nested") == 4400000 && door_act(&page, "shadowed") == 4400000,
+        "frames door act: each iframe a moved subtree connects again is stamped at the move");
 
     /* A frame's navigation, asked of a child: accepted at the ask. */
     os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
@@ -3247,6 +3271,35 @@ static void door_keep_classic_cases(door_settled_fn settled)
         "frames door keep classic: the window shows the arrival");
     door_close(&page);
     door_check(settled(), "frames door keep classic: teardown returns every allocation");
+
+    /* An arrival on another origin: the window has no Performance to make
+     * again, and its events' times are read against the arrival's origin
+     * all the same. */
+    os64_dom_timing_t later;
+    for (unsigned i = 0; i < OS64_DOM_TIMING_COUNT; ++i) later.at[i] = OS64_DOM_TIMING_NOT_YET;
+    later.type = OS64_DOM_NAVIGATE;
+    later.redirects = 0;
+    later.origin_us = 1500000;
+    later.origin_epoch_us = 1234500000;
+    door_check(door_open(&page, false, true) && door_root(&page), "frames door keep classic clock: parent");
+    blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep classic clock: an initial context");
+    door_run(blank.child.realm,
+        "assert(typeof performance==='undefined','classic');"
+        "const t=document.createEvent('Event').timeStamp;assert(t===1000,String(t));",
+        "frames door keep classic clock: an event's time on the blank's origin");
+    arrival.timing = &later;
+    keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    parser = door_arrival_parser(blank.document);
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door keep classic clock: a keep on another origin");
+    door_arrival_feed(parser, door_arrived_html);
+    door_run(blank.child.realm,
+        "assert(typeof performance==='undefined','still classic');"
+        "const u=document.createEvent('Event').timeStamp;assert(u===500,String(u));",
+        "frames door keep classic clock: an event's time on the arrival's origin");
+    door_close(&page);
+    door_check(settled(), "frames door keep classic clock: teardown returns every allocation");
 }
 
 /* A cut XMLHttpRequest whose timeout is due before the commit's failure

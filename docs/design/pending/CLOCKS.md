@@ -233,10 +233,11 @@ only libdom sees happen; yonder meets the frame a pass later.
   connected (`DValueMore.frame_act_us`). yonder takes it
   (`os64_dom_frame_act_take`, which forgets it) when it births the frame
   (`frames_birth`) and when it follows the iframe's navigate mark
-  (`frames_follow`). A `src` set under a `srcdoc` navigates nothing and is
-  stamped all the same; the act that does navigate, the `srcdoc`'s removal,
-  stamps over it, so no navigation begins at a stamp older than its own
-  act. A subtree placed with no iframe in it costs one compare of the
+  (`frames_follow`). A `src` set or removed under a `srcdoc` navigates
+  nothing and stamps nothing, so a srcdoc navigation yonder has not
+  followed keeps its own act, and the act that navigates to that `src`,
+  the `srcdoc`'s removal, stamps its own. A subtree placed with no iframe
+  in it costs one compare of the
   placement stamp.
 - **Assigning a frame's `location`.** The request carries the ask's
   instant (`os64_dom_frame_nav_request_t.asked_us`, read in
@@ -279,7 +280,9 @@ as Chrome keeps both. One that is not (a second navigation asked before
 the first committed) gives the window that origin, a new
 `window.performance` with new `timing` and `navigation` objects, and no
 marks or measures (`d_performance_reorigin`), as Chrome makes a new
-Performance for the src set after a blank. The objects it had stay held
+Performance for the src set after a blank. A window with no Performance
+(the modern switch off) is given the origin alone, which its events'
+times are read against. The objects it had stay held
 by the window's registry: a script may hold them, and a Performance's
 listeners hang on its entry. yonder keeps a window only for the
 navigation its element was inserted with (Page.frame_keepable), so a src
