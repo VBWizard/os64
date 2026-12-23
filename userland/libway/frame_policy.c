@@ -108,6 +108,7 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict)
     case WAY_FRAME_ANCESTORS:       return "frame-ancestors";
     case WAY_FRAME_UNREADABLE:      return "policy-unreadable";
     case WAY_FRAME_BLANK:           return "about-blank";
+    case WAY_FRAME_SRCDOC:          return "about-srcdoc";
     case WAY_FRAME_JAVASCRIPT:      return "javascript-address";
     case WAY_FRAME_LOCAL:           return "local-file";
     case WAY_FRAME_LOCAL_REFUSED:   return "local-file-under-web-page";
@@ -181,16 +182,16 @@ static bool local_address(const char *url)
     return url != NULL && os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file");
 }
 
-// HTML's "matches about:blank": scheme about and path "blank", whatever
-// query or fragment follows. `rest` is what follows "about:".
-static bool blank_path(const char *rest)
+// Whether `rest`, what follows "about:", is the path `path` exactly,
+// whatever query or fragment follows: HTML's "matches about:blank" and
+// "matches about:srcdoc".
+static bool about_path(const char *rest, const char *path)
 {
-    static const char kBlank[] = "blank";
-    for (size_t i = 0; i < sizeof(kBlank) - 1; i++)
-        if (rest[i] != kBlank[i])
+    size_t i = 0;
+    for (; path[i] != '\0'; i++)
+        if (rest[i] != path[i])
             return false;
-    char after = rest[sizeof(kBlank) - 1];
-    return after == '\0' || after == '?' || after == '#';
+    return rest[i] == '\0' || rest[i] == '?' || rest[i] == '#';
 }
 
 static bool web_scheme(const char *scheme)
@@ -208,8 +209,12 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
         return WAY_FRAME_UNSUPPORTED;
     // os64_url_scheme_of lowercases what it hands back; the colon follows
     // the scheme's own bytes in `url`, whatever their case.
-    if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))
+    if (os64_streq(scheme, "about") && about_path(url + os64_strlen(scheme) + 1, "blank"))
         return WAY_FRAME_BLANK;
+    // Before the recursion test: a frame in a srcdoc document has
+    // about:srcdoc in its chain, and an about:srcdoc frame fetches nothing.
+    if (os64_streq(scheme, "about") && about_path(url + os64_strlen(scheme) + 1, "srcdoc"))
+        return WAY_FRAME_SRCDOC;
     // The frame's address, parsed once; each ancestor's in turn into one
     // scratch record.
     os64_url_t mine, theirs;

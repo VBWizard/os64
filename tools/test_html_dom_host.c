@@ -2816,26 +2816,31 @@ static void t_form_input_count(void)
 // createElement, clone, a fragment's publication (its staged ledger handed
 // over whole), adoption both ways and between a group's members, and
 // reclamation back to zero. Insertion and removal leave it alone.
-// The src stamp and mark: a verb that sets an HTML iframe's `src` in no
-// namespace, to any value, or removes the one it has, marks that iframe and
-// raises the stamp; nothing else does, and marking allocates nothing.
+// The navigate stamp and mark: a verb that sets an HTML iframe's `srcdoc`
+// in no namespace, to any value, or removes the one it has, marks that
+// iframe and raises the stamp, and so does one that does the same to its
+// `src` while it has no `srcdoc` once the verb is done; nothing else does,
+// and marking allocates nothing.
 static void t_iframe_src(void)
 {
     os64_html_document_t *doc = parse("<iframe id=f src=a.html></iframe><iframe id=g></iframe>"
                                       "<div id=d src=x></div><svg><iframe id=s></iframe></svg>");
     check(doc && !doc->refusal, "iframe src: parsed fixture");
     HNode *f = id_in(doc, "f"), *g = id_in(doc, "g"), *d = id_in(doc, "d"), *s = id_in(doc, "s");
-    check(os64_html_iframe_navigate_stamp(doc) == 0 && !os64_html_iframe_navigate_marked(f) && !os64_html_iframe_navigate_marked(g),
+    check(os64_html_iframe_navigate_stamp(doc) == 0 && !os64_html_iframe_navigate_marked(f) &&
+              !os64_html_iframe_navigate_marked(g),
           "iframe src: the parser marks nothing");
     check(os64_html_iframe_navigate_stamp(NULL) == 0 && !os64_html_iframe_navigate_marked(NULL) &&
           !os64_html_iframe_navigate_marked(f->first_child), "iframe src: NULL and a non-element answer nothing");
     os64_html_iframe_navigate_clear(NULL);
-#define MARKS(what, node, call) do { os64_html_iframe_navigate_clear(node); uint64_t was = os64_html_iframe_navigate_stamp(doc); \
-        bool ok = (call); check(ok && os64_html_iframe_navigate_marked(node) && os64_html_iframe_navigate_stamp(doc) == was + 1, \
-                                "iframe src: %s marks it", what); } while (0)
-#define LEAVES(what, node, call) do { os64_html_iframe_navigate_clear(node); uint64_t was = os64_html_iframe_navigate_stamp(doc); \
-        bool ok = (call); check(ok && !os64_html_iframe_navigate_marked(node) && os64_html_iframe_navigate_stamp(doc) == was, \
-                                "iframe src: %s leaves it", what); } while (0)
+#define MARKS(what, node, call) do { os64_html_iframe_navigate_clear(node); \
+        uint64_t was = os64_html_iframe_navigate_stamp(doc); bool ok = (call); \
+        check(ok && os64_html_iframe_navigate_marked(node) && os64_html_iframe_navigate_stamp(doc) == was + 1, \
+              "iframe src: %s marks it", what); } while (0)
+#define LEAVES(what, node, call) do { os64_html_iframe_navigate_clear(node); \
+        uint64_t was = os64_html_iframe_navigate_stamp(doc); bool ok = (call); \
+        check(ok && !os64_html_iframe_navigate_marked(node) && os64_html_iframe_navigate_stamp(doc) == was, \
+              "iframe src: %s leaves it", what); } while (0)
     MARKS("a new value", f, !os64_html_set_attr(doc, f, "src", "b.html", 6));
     check(!os64_html_iframe_navigate_marked(g), "iframe src: the mark is that iframe's alone");
     os64_html_iframe_navigate_clear(f);
@@ -2910,6 +2915,41 @@ static void t_iframe_src(void)
     HNode *copy = os64_html_clone(doc, made, false, &why);
     check(copy && os64_html_iframe_navigate_marked(made) && !os64_html_iframe_navigate_marked(copy),
           "iframe src: a clone carries no mark");
+
+    // srcdoc wins over src (HTML's "process the iframe attributes"): any set
+    // of it, or its removal, navigates the frame; a src set or removed
+    // under it navigates nothing.
+    HNode *sd = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    MARKS("a srcdoc", sd, sd && !os64_html_set_attr(doc, sd, "srcdoc", "<p>x", 4));
+    MARKS("a srcdoc changed", sd, !os64_html_set_attr(doc, sd, "srcdoc", "<p>y", 4));
+    before = allocations;
+    MARKS("a srcdoc set to the value it has", sd, !os64_html_set_attr(doc, sd, "srcdoc", "<p>y", 4));
+    check(allocations == before, "iframe src: marking for a srcdoc allocates nothing");
+    LEAVES("a src set under a srcdoc", sd, !os64_html_set_attr(doc, sd, "src", "a.html", 6));
+    LEAVES("the src set to the value it has under a srcdoc", sd, !os64_html_set_attr(doc, sd, "src", "a.html", 6));
+    LEAVES("the src removed under a srcdoc", sd, !os64_html_remove_attr(doc, sd, "src"));
+    MARKS("the srcdoc removed", sd, !os64_html_remove_attr(doc, sd, "srcdoc"));
+    LEAVES("the srcdoc removed when it is not there", sd, !os64_html_remove_attr(doc, sd, "srcdoc"));
+    MARKS("an empty srcdoc", sd, !os64_html_set_attr(doc, sd, "srcdoc", "", 0));
+    os64_html_attr_change_t sd_src = {"src", "b.html", 6, false, false, NULL};
+    LEAVES("a batch's src under a srcdoc", sd, !os64_html_set_attrs(doc, sd, &sd_src, 1));
+    os64_html_attr_change_t sd_same = {"srcdoc", "", 0, false, false, NULL};
+    MARKS("a batch's srcdoc set to the value it has", sd, !os64_html_set_attrs(doc, sd, &sd_same, 1));
+    os64_html_attr_change_t sd_swap[2] = {{"srcdoc", NULL, 0, true, false, NULL}, {"src", "c.html", 6, false, false, NULL}};
+    MARKS("a batch removing the srcdoc and setting the src", sd, !os64_html_set_attrs(doc, sd, sd_swap, 2));
+    MARKS("a src set with no srcdoc left", sd, !os64_html_set_attr(doc, sd, "src", "d.html", 6));
+    os64_html_attr_change_t sd_back[2] = {{"src", NULL, 0, true, false, NULL}, {"srcdoc", "<b>", 3, false, false, NULL}};
+    MARKS("a batch removing the src and setting a srcdoc", sd, !os64_html_set_attrs(doc, sd, sd_back, 2));
+    os64_html_attr_change_t sd_both[2] = {{"src", "e.html", 6, false, false, NULL}, {"srcdoc", "<i>", 3, false, false, NULL}};
+    MARKS("a batch setting the src and the srcdoc", sd, !os64_html_set_attrs(doc, sd, sd_both, 2));
+    LEAVES("a removal of the src under a srcdoc", sd, !os64_html_remove_attr(doc, sd, "src"));
+    // A namespaced srcdoc is not the iframe's: it neither marks nor holds
+    // a src's mark back.
+    HNode *sn = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    os64_html_attr_change_t sd_spaced = {"srcdoc", "<p>", 3, false, true, "urn:x"};
+    LEAVES("a namespaced srcdoc", sn, sn && !os64_html_set_attrs(doc, sn, &sd_spaced, 1));
+    MARKS("a src beside a namespaced srcdoc", sn, !os64_html_set_attr(doc, sn, "src", "f.html", 6));
+    LEAVES("a div's srcdoc", d, !os64_html_set_attr(doc, d, "srcdoc", "x", 1));
 #undef MARKS
 #undef LEAVES
     os64_html_document_free(doc);
@@ -2932,8 +2972,8 @@ static void t_iframe_src(void)
 }
 
 // THE INSERTION FACT (os64_html_iframe_addressed): decided at each link that
-// connects an HTML iframe, from its src as it stands then, and by nothing
-// else.
+// connects an HTML iframe, from its srcdoc and src as they stand then, and
+// by nothing else.
 static void t_iframe_addressed(void)
 {
     os64_html_document_t *doc = parse(
@@ -3057,6 +3097,33 @@ static void t_iframe_addressed(void)
           "iframe addressed: inserted in the adopting document, decided");
     os64_html_release(first, m);
     os64_html_group_free(group);
+
+    // A srcdoc is an address whatever its value, and whatever the src: the
+    // frame navigates to its srcdoc document. A namespaced one is not the
+    // iframe's.
+    os64_html_document_t *sdoc = parse(
+        "<div id=box></div><iframe id=x srcdoc=\"<p>hi\"></iframe><iframe id=y srcdoc></iframe>"
+        "<iframe id=z srcdoc=\"\" src=about:blank></iframe><iframe id=v src=\"\"></iframe>");
+    check(sdoc && !sdoc->refusal, "iframe addressed: srcdoc fixture parsed");
+    check(os64_html_iframe_addressed(id_in(sdoc, "x")), "iframe addressed: the parser's iframe with a srcdoc");
+    check(os64_html_iframe_addressed(id_in(sdoc, "y")), "iframe addressed: an empty srcdoc");
+    check(os64_html_iframe_addressed(id_in(sdoc, "z")), "iframe addressed: a srcdoc beside a src of about:blank");
+    HNode *v = id_in(sdoc, "v"), *sbox = id_in(sdoc, "box");
+    os64_html_hold(sdoc, v);
+    check(!os64_html_iframe_addressed(v) && !os64_html_set_attr(sdoc, v, "srcdoc", "", 0) &&
+              !os64_html_iframe_addressed(v),
+          "iframe addressed: a srcdoc set while connected leaves it as inserted");
+    check(!os64_html_insert(sdoc, sbox, v, NULL) && os64_html_iframe_addressed(v),
+          "iframe addressed: a move decides again, from the srcdoc");
+    check(!os64_html_remove_attr(sdoc, v, "srcdoc") && os64_html_iframe_addressed(v) &&
+              !os64_html_insert(sdoc, sdoc->body, v, NULL) && !os64_html_iframe_addressed(v),
+          "iframe addressed: the srcdoc removed and moved, decided again (none)");
+    os64_html_attr_change_t spaced_doc = {"srcdoc", "<p>", 3, false, true, "urn:x"};
+    check(!os64_html_set_attrs(sdoc, v, &spaced_doc, 1) && !os64_html_insert(sdoc, sbox, v, NULL) &&
+              !os64_html_iframe_addressed(v),
+          "iframe addressed: a namespaced srcdoc is no address");
+    os64_html_release(sdoc, v);
+    os64_html_document_free(sdoc);
     check(live == 0, "iframe addressed: teardown");
 }
 

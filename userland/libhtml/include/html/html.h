@@ -69,6 +69,10 @@ typedef struct {
      * every template is an ordinary one. The policy is borrowed: it
      * is asked during any call that parses, so it outlives the parser. */
     const struct os64_html_declarative *declarative;
+    /* The document is an iframe srcdoc document (HTML § 4.8.5): no doctype,
+     * or one that would ask for quirks or limited quirks, leaves it in no
+     * quirks mode, and a missing doctype is no parse error. */
+    bool srcdoc;
 } os64_html_options_t;
 
 typedef struct os64_html_attr {
@@ -612,37 +616,45 @@ size_t os64_html_iframe_count(const os64_html_document_t *doc);
  * walked for an iframe only while the document owns one, and keeping the
  * stamp allocates nothing. NULL answers zero. */
 uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
-/* THE SRC STAMP AND MARK: an attribute verb that sets an HTML iframe's
- * `src` (the attribute in no namespace), to any value or to the one it has,
- * or removes the one it has, MARKS that iframe and raises the document's
- * src stamp. A set to the value it has counts, since HTML navigates the
- * frame again for it (a reload), and so does a removal, which navigates it
- * to about:blank. A refused verb marks nothing. In a batch
+/* THE NAVIGATE STAMP AND MARK: an attribute verb after which an HTML
+ * iframe must navigate again (HTML's "process the iframe attributes") MARKS
+ * that iframe and raises the document's navigate stamp. That is a verb that
+ * sets the iframe's `srcdoc` (the attribute in no namespace), to any value
+ * or to the one it has, or removes the one it has; and one that does the
+ * same to its `src` while it has no `srcdoc` once the verb is done, since
+ * `srcdoc` wins over `src` and a `src` changed under one navigates nothing.
+ * A set to the value it has counts, since HTML navigates the frame again
+ * for it, and so does a removal, which navigates it to its `src`, or to
+ * about:blank. A refused verb marks nothing. In a batch
  * (os64_html_set_attrs), a change by qualified name is judged against the
  * element's attributes as they were before the batch, so a batch that
  * removes a namespaced `src` and then sets `src` does not mark, though it
- * leaves a `src` in no namespace (DEBTS.md). The parser, a clone and a
- * fragment set no mark: a host reads an iframe's `src` when it is placed.
- * The stamp says that some iframe was marked; the mark says which. A host
- * that saw the same stamp last time knows no `src` was set since; one that
- * sees it move clears the mark of each iframe it acts on. A mark stays
- * until it is cleared, through adoption into another document too (whose
- * stamp it does not raise). Marking tests the element's tag before any
- * name, and allocates nothing. NULL answers zero and false; a node that is
- * no HTML iframe is never marked, and clearing it does nothing. */
+ * leaves a `src` in no namespace (DEBTS.md); whether a `srcdoc` remains is
+ * judged on the attributes the batch leaves. The parser, a clone and a
+ * fragment set no mark: a host reads an iframe's attributes when it is
+ * placed. The stamp says that some iframe was marked; the mark says which.
+ * A host that saw the same stamp last time knows no iframe must navigate
+ * again; one that sees it move clears the mark of each iframe it acts on.
+ * A mark stays until it is cleared, through adoption into another document
+ * too (whose stamp it does not raise). Marking tests the element's tag
+ * before any name, and allocates nothing. NULL answers zero and false; a
+ * node that is no HTML iframe is never marked, and clearing it does
+ * nothing. */
 uint64_t os64_html_iframe_navigate_stamp(const os64_html_document_t *doc);
 bool os64_html_iframe_navigate_marked(const os64_html_node_t *node);
 void os64_html_iframe_navigate_clear(const os64_html_node_t *node);
 /* THE INSERTION FACT: whether an HTML iframe was CONNECTED with an address.
  * It is decided at each link that connects the iframe (its shadow-including
  * root becomes a document), by the parser's links as by any verb's, from
- * the `src` in no namespace as it stands then: an address is a value that,
- * with ASCII whitespace stripped from both ends, is not empty and is not
- * about:blank (ASCII case-insensitive, with or without a `?` or `#` part
- * after it). A move within the document is a removal and an insertion, so
- * it decides again. A link into a disconnected tree decides nothing, and
- * neither does a `src` set or removed while the iframe stays where it is:
- * the answer is the insertion's, which a host reading `src` later cannot
+ * its attributes in no namespace as they stand then: a `srcdoc`, whatever
+ * its value, empty included, is an address (the frame navigates to its
+ * srcdoc document); else a `src` is when its value, with ASCII whitespace
+ * stripped from both ends, is not empty and is not about:blank (ASCII
+ * case-insensitive, with or without a `?` or `#` part after it). A move
+ * within the document is a removal and an insertion, so it decides again.
+ * A link into a disconnected tree decides nothing, and neither does a
+ * `src` or `srcdoc` set or removed while the iframe stays where it is:
+ * the answer is the insertion's, which a host reading them later cannot
  * recover (a frame's first window may be kept for its first document only
  * when its iframe was inserted navigating). A removed iframe keeps the
  * answer of its last insertion. A clone starts undecided. NULL, a node that
