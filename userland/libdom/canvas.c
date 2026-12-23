@@ -239,20 +239,64 @@ static int integer(JSContext *ctx, JSValueConst v, int64_t *out)
     return 0;
 }
 static uint8_t byte(double v) { return (uint8_t)(v <= 0 ? 0 : v >= 255 ? 255 : floor(v + .5)); }
-static int color(JSContext *ctx, JSValueConst value, uint32_t *out, bool *current, double *alpha)
+/* Repeated palette assignments can avoid setting up a CSS parser. Keep
+ * short literals by value, including the unrounded alpha used by getters.
+ * Entries belong to the binding and hold no engine or drawing state. */
+enum { COLOR_SLOTS = 32, COLOR_BYTES = 64 };
+typedef struct {
+    double alpha;
+    uint32_t argb;
+    uint8_t length;
+    char text[COLOR_BYTES];
+} DCanvasColor;
+struct DCanvasColors {
+    DCanvasColor entries[COLOR_SLOTS];
+    unsigned next;
+};
+
+static int color(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
+                 uint32_t *out, bool *current, double *alpha)
 {
+    /* Conversion may run script, even for a familiar color. */
     size_t n; const char *s = JS_ToCStringLen(ctx, &n, value);
     if (!s) return -1;
+    bool cacheable = n && n <= COLOR_BYTES;
+    struct DCanvasColors *colors = dom->canvas_colors;
+    if (cacheable && colors) {
+        for (unsigned i = 0; i < COLOR_SLOTS; ++i) {
+            const DCanvasColor *entry = &colors->entries[i];
+            if (!entry->length) break;
+            if (entry->length != n || os64_memcmp(entry->text, s, n)) continue;
+            *current = false;
+            *alpha = entry->alpha;
+            *out = entry->argb;
+            JS_FreeCString(ctx, s);
+            return 1;
+        }
+    }
     garb_parsed_t parsed = {0}; garb_color_t c;
     garb_status_t status = n <= 65536 ? garb_parse_values_limited(s, n, 2u * 1024 * 1024, &parsed) : GARB_TOO_BIG;
     bool valid = status == GARB_OK && !parsed.incomplete && garb_read_color(parsed.values, parsed.nvalues, &c);
-    JS_FreeCString(ctx, s);
     *current = valid && c.current;
     if (valid) *alpha = c.current ? 1 : c.a;
     if (valid) *out = c.current ? 0xff000000 : ((uint32_t)byte(c.a * 255) << 24) |
         ((uint32_t)byte(c.r) << 16) | ((uint32_t)byte(c.g) << 8) | byte(c.b);
     bool refused = status == GARB_NO_MEMORY || status == GARB_TOO_BIG || parsed.incomplete;
     garb_free(&parsed);
+    /* currentColor must consult the element at assignment time. A missed
+     * cache allocation leaves the successful parse usable. */
+    if (valid && !c.current && cacheable) {
+        if (!colors) dom->canvas_colors = colors = d_alloc(dom, sizeof(*colors));
+        if (colors) {
+            DCanvasColor *entry = &colors->entries[colors->next];
+            colors->next = (colors->next + 1) % COLOR_SLOTS;
+            entry->alpha = *alpha;
+            entry->argb = *out;
+            entry->length = (uint8_t)n;
+            os64_memcpy(entry->text, s, n);
+        }
+    }
+    JS_FreeCString(ctx, s);
     if (refused) { d_error(ctx, "QuotaExceededError", "Canvas color parse refused"); return -1; }
     return valid;
 }
@@ -271,7 +315,7 @@ static JSValue gradient_method(JSContext *ctx,JSValueConst self,int argc,JSValue
         JSValue value=JS_NewStringLen(ctx,string,n);JS_FreeCString(ctx,string);
         if(JS_IsException(value))return value;
         if(offset<0||offset>1){JS_FreeValue(ctx,value);return d_error(ctx,"IndexSizeError","Gradient offset is outside [0,1]");}
-        uint32_t argb;bool current;double alpha;int valid=color(ctx,value,&argb,&current,&alpha);JS_FreeValue(ctx,value);
+        uint32_t argb;bool current;double alpha;int valid=color(g->dom,ctx,value,&argb,&current,&alpha);JS_FreeValue(ctx,value);
         if(valid<0)return JS_EXCEPTION;
         if(!valid)return d_error(ctx,"SyntaxError","Invalid gradient color");
         return d_canvas_result(ctx,canvas_gradient_add_stop(d_more_peek(g)->canvas_gradient,offset,argb));
@@ -330,11 +374,11 @@ static JSValue member_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int argc, J
                     return d_more_peek(e)->canvas?d_canvas_result(ctx,canvas_set_gradient(d_more_peek(e)->canvas,d_more_peek(gradient)->canvas_gradient,magic==C_STROKE)):JS_UNDEFINED;
                 }
                 bool current = false;
-                int ok = color(ctx, argc ? argv[0] : JS_UNDEFINED, &fill, &current, &alpha);
+                int ok = color(dom, ctx, argc ? argv[0] : JS_UNDEFINED, &fill, &current, &alpha);
                 if (ok > 0 && current) {
                     JSValue resolved = d_computed_color(dom, ctx, e->node);
                     if (JS_IsException(resolved)) return JS_EXCEPTION;
-                    ok = color(ctx, resolved, &fill, &current, &alpha);
+                    ok = color(dom, ctx, resolved, &fill, &current, &alpha);
                     JS_FreeValue(ctx, resolved);
                 }
                 if (ok < 0) return JS_EXCEPTION;

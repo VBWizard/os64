@@ -154,6 +154,15 @@ static void canvas_window_cases(void)
 #endif
     canvas_image_reading_cases();
     canvas_damage_cases();canvas_shadow_damage_cases();
+    probe_page("<!doctype html><canvas id=c style='color:red'></canvas><p id=result></p>"
+        "<script>var c=document.getElementById('c'),x=c.getContext('2d');"
+        "x.fillStyle='red';x.fillStyle='currentColor';var first=x.fillStyle;"
+        "c.style.color='blue';x.fillStyle='currentColor';"
+        "document.getElementById('result').textContent=first+','+x.fillStyle;</script>",true);
+    script_turn();
+    check(probe_text_is("result","#ff0000,#0000ff"),
+          "Canvas: currentColor follows a style change between identical assignments");
+    probe_drop();
     probe_page("<!doctype html><style>body{margin:0;background:white}canvas{display:block;width:400px;height:200px;border:2px solid black}</style>"
         "<canvas id=c width=200 height=100></canvas><canvas id=b width=200 height=100></canvas>"
         "<script>var c=document.getElementById('c'),x=c.getContext('2d'),b=document.getElementById('b').getContext('2d');"

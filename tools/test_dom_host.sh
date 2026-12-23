@@ -130,6 +130,7 @@ objects+=("$work/frames-door.o")
 for name in "${dom_host_libdom[@]}"; do
     object="$work/dom-$name.o"
     compile cc "${flags[@]}" -Dd_alloc=dom_host_private_alloc -Dos64_malloc=dom_host_malloc -Dos64_calloc=dom_host_calloc \
+        -Dgarb_parse_values_limited=dom_host_parse_values_limited \
         -Dos64_realloc=dom_host_realloc -Dos64_free=dom_host_free \
         -Dos64_malloc_size=dom_host_malloc_size -c "userland/libdom/$name.c" -o "$object"
     objects+=("$object")

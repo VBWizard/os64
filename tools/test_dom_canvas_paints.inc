@@ -19,6 +19,33 @@ static void dom_canvas_paint_cases(void)
     dom_canvas_shadow_cases();dom_path2d_cases();dom_svg_hit_cases();
     DomFixture f=fixture_new(NULL);if(!fixture_ready(&f))return;
     dom_script(&f,STORAGE_ASSERT
+        "var tile=document.createElement('canvas'),pen=tile.getContext('2d'),"
+        "ink='rgba(12,34,56,0.12345)',ramp=pen.createLinearGradient(0,0,1,0);",
+        "canvas: prepare palette");
+    cut_arm(&binding_cut,dom_attempts+1);
+    dom_script(&f,"pen.fillStyle='red';assert(pen.fillStyle==='#ff0000');",
+        "canvas: a refused palette allocation leaves a valid color usable");
+    check(cut_end(&binding_cut),"canvas: refused the first palette allocation");
+    size_t before=dom_value_parses;
+    dom_script(&f,
+        "pen.fillStyle=ink;var original=pen.fillStyle;"
+        "for(let i=0;i<100;i++){pen.fillStyle='red';pen.fillStyle=ink;assert(pen.fillStyle===original)}"
+        "pen.strokeStyle=ink;pen.shadowColor=ink;ramp.addColorStop(0,ink);"
+        "assert(pen.strokeStyle===original&&pen.shadowColor===original);"
+        "pen.fillStyle=ramp;pen.save();pen.fillStyle=ink;assert(pen.fillStyle===original);"
+        "pen.restore();assert(pen.fillStyle===ramp);"
+        "var convertedInk=0;pen.fillStyle={toString(){convertedInk++;tile.width=4;return ink}};"
+        "assert(convertedInk===1&&pen.fillStyle===original&&pen.strokeStyle==='#000000');"
+        "throws('TypeError',()=>{pen.fillStyle={toString(){throw new TypeError()}}});",
+        "canvas: palette reuse preserves alpha, state, reset and conversion side effects");
+    check(dom_value_parses-before==2,"canvas: repeated two-color palette parses twice across paint APIs");
+    dom_script(&f,
+        "var spaces=' '.repeat(64);pen.fillStyle=spaces+'red';pen.fillStyle=spaces+'blue';"
+        "pen.fillStyle='red\\0bad';pen.fillStyle='redd';assert(pen.fillStyle==='#0000ff');"
+        "for(let i=0;i<80;i++){let hex='#'+(0xabc000+i).toString(16);pen.fillStyle=hex;assert(pen.fillStyle===hex)}"
+        "pen.fillStyle=ink;assert(pen.fillStyle===original);",
+        "canvas: exact strings, long inputs, invalid colors and palette replacement");
+    dom_script(&f,STORAGE_ASSERT
         "var c=document.createElement('canvas');c.width=32;c.height=32;var x=c.getContext('2d');"
         "var g=x.createLinearGradient(0,0,32,0);assert(g instanceof CanvasGradient);"
         "throws('TypeError',()=>new CanvasGradient());throws('TypeError',()=>CanvasGradient());"

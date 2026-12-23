@@ -372,9 +372,15 @@ ImageData retains its Uint8ClampedArray identity and participates in
 structured clone, including shared cloned references and buffer transfer.
 Pixel methods use EnforceRange long coordinates, normalize negative extents,
 reacquire byte views after conversions, ignore drawing state and reject
-detached storage. CSS colors use libgarb; currentColor uses the existing
-computed-style provider. Source alpha remains unquantized in drawing state
-for serialization and save/restore, while retained pixels remain ARGB8.
+detached storage. CSS colors use libgarb. Each DOM binding can retain 32
+successful literal parses of up to 64 bytes each in insertion order. After
+JavaScript string conversion, fill, stroke, shadow and gradient stops can
+reuse an exact byte match. The cache stores the packed color and source
+alpha, charged to the binding on first use. A refused cache allocation
+leaves the parse usable. `currentColor` bypasses the cache and consults
+computed style for context properties. Source alpha remains unquantized
+in drawing state for serialization and save/restore, while retained pixels
+remain ARGB8.
 Creation profiles and later methods are tracked in DEBTS.md and the slice
 schedule; a visible gallery is not a claim that arbitrary canvas games work.
 

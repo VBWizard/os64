@@ -2143,6 +2143,7 @@ static void binding_free(os64_dom_t *dom)
     d_rules_free_all(dom);
     d_free(dom, dom->images);
     d_free(dom, dom->canvases);
+    d_free(dom, dom->canvas_colors);
     d_free(dom, dom->sweeps);
     os64_js_query_close(&dom->query);
     if (dom->cluster) dom->cluster->bytes -= sizeof(*dom);

@@ -15236,6 +15236,7 @@ static void file_reader_case(void)
     loop_drop();
 }
 
+#ifndef YONDER_HOST_FAKES_ONLY
 /* A burst straddles the boundary between two groups of 30 frames, then
  * scrolls out of the ring. Each blank is 10 ms apart. */
 static void frame_pacing_case(Page *p)
@@ -15393,6 +15394,7 @@ static void ledger_case(void)
     check(yonder_scripts_ledger(host) == NULL, "ledger: off, a page's runtime keeps none");
     loop_drop();
 }
+#endif
 
 /* The one download job blob_download_case hands the pool. */
 static yonder_download_job_t *door_download;
