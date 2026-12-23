@@ -231,12 +231,28 @@ bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_wo
 void yonder_workers_ran(yonder_workers_t *w, const yonder_worker_item_t *item);
 void yonder_workers_item_free(yonder_worker_item_t *item);
 
-// Whether every worker is at rest at `now` (yonder_now_ms's clock): none
-// mid-task, holding a message, an answer or a request's news, or due a timer, no request
-// waiting for the turn, and no script in hand that the turn would give a
-// thread. For a harness that moves its own clock: it
-// turns the window until this is true before it moves the clock. A parked
-// worker whose timer `now` has reached is rung, so it runs.
+// Where the workers stand at `now` (yonder_now_ms's clock), for a harness
+// that moves its own clock. A parked worker whose timer `now` has reached
+// is rung, so it runs.
+typedef enum {
+    // Every worker at rest, and nothing waits on the window: none mid-task
+    // or closing, holding a message, an answer or a request's news, or due
+    // a timer, no request waiting for the turn, and no script in hand that
+    // the turn would give a thread. The clock may move.
+    YONDER_WORKERS_AT_REST,
+    // None running, and one waits on the window: a request for the turn to
+    // take, a script in hand for it to give a thread, or a synchronous
+    // request or import whose answer only the window can give.
+    YONDER_WORKERS_OWED,
+    // A worker runs: neither at rest nor waiting on the window, or closing,
+    // its thread on its way to its end. What it does next depends on how
+    // its thread is run, so a harness that wants the same record each run
+    // takes no turn until this changes.
+    YONDER_WORKERS_RUNNING,
+} yonder_workers_state_t;
+yonder_workers_state_t yonder_workers_state(yonder_workers_t *w, uint64_t now);
+// yonder_workers_state is YONDER_WORKERS_AT_REST: a harness turns the window
+// until this is true before it moves the clock.
 bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now);
 
 // How many the window has had, for the record's fact line.
