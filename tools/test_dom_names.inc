@@ -52,7 +52,9 @@
     "var p=Object.getPrototypeOf(v);if(p&&p!==Object.prototype)members(p,k+' prototype');}});" \
     "for(var p=Object.getPrototypeOf(window);p&&p!==Object.prototype;p=Object.getPrototypeOf(p))" \
     "members(p,'window prototype');" \
-    "members(document,'document');members(Object.getPrototypeOf(document),'document prototype');"
+    "members(document,'document');" \
+    "for(var q=Object.getPrototypeOf(document);q&&q!==Object.prototype;q=Object.getPrototypeOf(q))" \
+    "members(q,'document prototype');"
 
 /* Chrome's lengths for what libdom makes: the reference's Navigator
  * members (navigatorShape.members) and printed functions (fnPrint), then

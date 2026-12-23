@@ -1234,7 +1234,8 @@ bool os64_dom_finalization_task_fire(os64_dom_t *dom, os64_js_outcome_t *outcome
     return begun || status != OS64_JS_BUSY;
 }
 
-/* Whether a script came from another origin than the page's, which HTML's
+/* Whether a script came from another origin than the document's
+ * (d_document_origin: an about:blank frame's is its parent's), which HTML's
  * muted errors are for: a classic script fetched without CORS, as the host
  * fetches every script. Only a name that is an address with a tuple origin
  * can be another site's script: an opaque one (data:), and a name that is
@@ -1259,7 +1260,7 @@ static bool foreign(const os64_dom_t *dom, const char *address)
 {
     char script[OS64_DOM_URL_MAX], page[OS64_DOM_URL_MAX];
     if (!origin_of(address, script, sizeof(script)) || os64_streq(script, "null")) return false;
-    return !origin_of(dom->url != NULL ? dom->url : "about:blank", page, sizeof(page)) || !os64_streq(page, script);
+    return !d_document_origin_text(dom, page, sizeof(page)) || !os64_streq(page, script);
 }
 
 void d_script_settle(os64_dom_t *dom, const char *name, os64_js_outcome_t *outcome)

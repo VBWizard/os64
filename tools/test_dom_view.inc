@@ -213,8 +213,7 @@ static void dom_view_scrolling_element_cases(void)
     if (!fixture_ready(&f)) return;
     dom_script(&f, VIEW_ASSERT
         "assert(document.scrollingElement===document.documentElement,'standards: the root');"
-        "var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'scrollingElement')||"
-        "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(document)),'scrollingElement');"
+        "var d=Object.getOwnPropertyDescriptor(Document.prototype,'scrollingElement');"
         "assert(d&&d.get&&!d.set,'read-only');throws('TypeError',()=>d.get.call(document.body));",
         "scrollingElement: standards mode");
     fixture_free(&f);
@@ -410,7 +409,7 @@ static void dom_view_computed_cases(void)
         "assert(Object.getPrototypeOf(cs)===CSSStyleDeclaration.prototype&&cs.setProperty===b.style.setProperty,'one prototype');"
         "var own=Object.getOwnPropertyDescriptor(cs,'color');"
         "assert(own&&own.value==='rgb(1, 2, 3)'&&own.writable&&own.enumerable&&own.configurable&&!own.get,'a name is own data');"
-        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'defaultView').get.call(b));"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Document.prototype,'defaultView').get.call(b));"
         "assert(cs.color==='rgb(1, 2, 3)'&&cs.getPropertyValue('COLOR')==='rgb(1, 2, 3)','camel case, any case');"
         "assert(cs.backgroundColor===cs['background-color']&&cs.backgroundColor==='p2','dashed attributes');"
         "assert(cs.WebkitTextFillColor===cs.webkitTextFillColor&&cs['-webkit-text-fill-color']===cs.webkitTextFillColor,'webkit-cased');"
