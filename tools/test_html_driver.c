@@ -1807,8 +1807,11 @@ static void known_scan(os64_html_parser_t *p)
     known_doc = &p->d->pub;
     known_add(&p->d->root);
     known_add(&p->d->html);
+    /* A declarative template is on the stack and in no tree, and no verb
+     * can name it: nothing a host is given leads to it. */
     for (size_t i = 0; i < p->stack.n; i++)
-        known_add(p->stack.v[i]);
+        if (!h_declarative_template(p->stack.v[i]))
+            known_add(p->stack.v[i]);
     for (size_t i = 0; i < p->formatting.n; i++)
         known_add(p->formatting.v[i]);
     known_add(p->form);
@@ -2446,6 +2449,8 @@ static void act_at_random(os64_html_parser_t *p, os64_html_document_t *doc, HNod
     for (unsigned turn = 2 + roll(12); turn; turn--) {
         HNode *a = roll(4) ? any_node() : roll(2) || !p->stack.n ? script
                                                                 : p->stack.v[roll((uint32_t)p->stack.n)];
+        if (h_declarative_template(a))
+            a = script;
         HNode *b = roll(5) ? any_node() : &p->d->root;
         int64_t why = OS64_HTML_OK;
         HNode *fresh = NULL;
@@ -2536,8 +2541,19 @@ static void random_walks(unsigned walks, unsigned first)
         size_t len = roll(2) ? (size_t)snprintf(markup, 2048, "%s", window()) : 0;
         if (!roll(4))
             len += (size_t)sprintf(markup + len, "<!DOCTYPE html>");
-        for (unsigned n = 20 + roll(120); n; n--)
-            len += (size_t)sprintf(markup + len, "%s", pieces[roll(H_ARRAY(pieces))]);
+        /* A quarter of the walks parse with declarative shadow roots, and
+         * half their templates ask for one. Chosen by the walk's number so
+         * the other walks roll what they always rolled. */
+        static const os64_html_declarative_t declarative = {NULL, NULL};
+        bool roots = walk % 4 == 3;
+        if (roots)
+            opt.declarative = &declarative;
+        for (unsigned n = 20 + roll(120); n; n--) {
+            const char *piece = pieces[roll(H_ARRAY(pieces))];
+            if (roots && !strcmp(piece, "<template>") && roll(2))
+                piece = roll(2) ? "<div><template shadowrootmode=open>" : "<template shadowrootmode=closed>";
+            len += (size_t)sprintf(markup + len, "%s", piece);
+        }
         size_t chunk = roll(3) ? 1 + roll(64) : 0;
         size_t abandon_at = roll(5) ? 0 : 1 + roll(6);
         os64_html_document_t *doc =
@@ -2550,6 +2566,12 @@ static void random_walks(unsigned walks, unsigned first)
         if (doc->refusal == OS64_HTML_WORK_EXHAUSTED &&
             opt.max_work == os64_html_options_default().max_work)
             safety_fail("a small document spent the whole work budget");
+        /* Nothing a host can name holds a declarative template, so each
+         * left the stack freed. */
+        os64_html_census_t census;
+        os64_html_census(doc, &census);
+        if (census.templates_kept)
+            safety_fail("a declarative template kept with nothing able to hold it");
         walk_stops += stops;
         walk_refusals += doc->refusal != 0;
         walk_abandoned += abandon_at && stops == abandon_at;
@@ -2635,6 +2657,40 @@ static void read_exact(void *p, size_t n)
 #ifndef HTML_TOKENIZER_ONLY
 #include "test_html_fragment.inc"
 #include "test_html_declarative.inc"
+#include "test_html_dsd_document.inc"
+/* A node freed to its arena's free list is poisoned under AddressSanitizer
+ * (internal.h, h_slot_poison), all but the link that keeps the list, so a
+ * read through a pointer kept to it is a report; the next node made in the
+ * slot is readable again. A build without the sanitizer has nothing to
+ * check. */
+#ifdef H_POISON_SLOTS
+int __asan_address_is_poisoned(void const volatile *addr);
+#endif
+static void freed_slot_checks(void)
+{
+#ifdef H_POISON_SLOTS
+    os64_html_document_t *doc = fragment_document();
+    os64_html_census_t before, after;
+    os64_html_census(doc, &before);
+    HNode *span = os64_html_create_element(doc, OS64_HTML_NS_HTML, "span", NULL);
+    bool placed = span && os64_html_insert(doc, doc->body, span, NULL) == OS64_HTML_OK &&
+                  os64_html_remove(doc, span) == OS64_HTML_OK;
+    os64_html_census(doc, &after);
+    check(placed && after.free_slots == before.free_slots + 1, "a removed node's slot went to the free list (%zu, then %zu)",
+          before.free_slots, after.free_slots);
+    if (placed && after.free_slots == before.free_slots + 1) {
+        check(__asan_address_is_poisoned(&span->kind) && __asan_address_is_poisoned(&span->form_owner) &&
+                  __asan_address_is_poisoned(&h_meta(span)->serial),
+              "a freed node's fields are poisoned");
+        check(!__asan_address_is_poisoned(&span->next), "a freed node's free-list link is readable");
+        HNode *again = os64_html_create_element(doc, OS64_HTML_NS_HTML, "b", NULL);
+        check(again == span && !__asan_address_is_poisoned(&span->kind) &&
+                  !__asan_address_is_poisoned(&h_meta(span)->serial) && span->kind == OS64_HTML_ELEMENT,
+              "the node made in a freed slot is readable");
+    }
+    os64_html_document_free(doc);
+#endif
+}
 #endif
 int main(int argc, char **argv)
 {
@@ -2654,6 +2710,8 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "--checks") == 0) {
         fragment_checks();
         declarative_checks();
+        dsd_document_checks();
+        freed_slot_checks();
         encoding_exports();
         form_owners();
         integration_end_tags();

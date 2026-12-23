@@ -234,7 +234,7 @@ static bool html_refused(void *opaque, const os64_html_node_t *host)
  * Sanitizer, and handing markup a page asked to have filtered back
  * unfiltered would be worse than refusing it, so a sanitizer of any value
  * is NotSupportedError (DEBTS.md). 0, or -1 thrown. */
-static int html_options(JSContext *ctx, int argc, JSValueConst *argv)
+int d_html_options(JSContext *ctx, int argc, JSValueConst *argv)
 {
     JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
     if (JS_IsUndefined(options) || JS_IsNull(options)) return 0;
@@ -353,7 +353,7 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
      * node, so its parent is read after. */
     DString markup = {0};
     if (!d_string(dom, ctx, argv[0], &markup)) return JS_EXCEPTION;
-    if (html_options(ctx, argc, argv) < 0) {
+    if (d_html_options(ctx, argc, argv) < 0) {
         d_string_free(dom, &markup);
         return JS_EXCEPTION;
     }

@@ -638,13 +638,10 @@ Review 1 adds the differences its forms make on purpose:
 18. **`maskPositionX` and `maskPositionY`** are style names yonder draws
     and lists that Chrome 159 has not (libgarb reads the `mask-position-x`
     and `-y` longhands).
-19. **`HTMLTemplateElement.shadowRootMode` is absent**, where Chrome 159
-    reflects it. `hasOwnProperty("shadowRootMode")` is how pages and
-    polyfills learn that the document parser makes declarative shadow
-    roots, and yonder's makes none, so a page that trusted the name would
-    leave its components inside inert templates. It returns with the
-    document parser's declarative roots (DEBTS.md). The other five
-    shadowroot reflections are there.
+19. *None:* `HTMLTemplateElement.shadowRootMode` reflects as Chrome 159's
+    does, now that the document parser makes declarative shadow roots
+    (§ Declarative shadow roots in the document, as built). The number is
+    kept so the others keep theirs.
 
 ## One table, not four hundred functions
 
@@ -1191,7 +1188,9 @@ alone (R10), in R5's order.
    fragment parser's flag, `shadow-dom/declarative` judged first), and
    `moveBefore`, which waits for a design state of its own. The other A,
    K and M rows are 4b. The HTML family is built, the fragment parser's
-   declarative roots with it (§ The HTML family, as built).
+   declarative roots with it (§ The HTML family, as built), and so are the
+   document parser's, with `Document.parseHTMLUnsafe` (§ Declarative
+   shadow roots in the document, as built).
 5. **R3's Chrome-keyed forms.** The 46 rows of § The sampled set's form
    table, gated on the Chrome agent, and their DEBTS rows (the
    NotSupportedError family, `pseudoTarget` on UIEvent beside
@@ -1612,16 +1611,68 @@ what follows is what the code does.
   root still throws it.
 - **Where yonder differs** from the captured Chrome 159 answers, each line
   named in `tools/test_dom_members_html.inc` with its reason: no
-  `parseHTMLUnsafe`; no `outerHTML` setter (difference 9); replace-all
-  records; the sanitizer; manual slots; the template's slot assignment and
-  registry attributes, ignored at parse and not written; `shadowRootMode`
-  held back (difference 19); a custom element in the parsed markup
+  `outerHTML` setter (difference 9); replace-all records; the sanitizer;
+  manual slots; the template's slot assignment and registry attributes,
+  ignored at parse and not written; a custom element in the parsed markup
   upgraded only once it is connected. In an XML document both
   setHTMLUnsafe and innerHTML parse HTML, where Chrome parses innerHTML's
   markup as XML.
-- **What a page sees.** A document's own `<template shadowrootmode>` stays
-  an ordinary template, as before the slice: the document parser makes
-  no declarative roots (DEBTS.md).
+
+### Declarative shadow roots in the document, as built
+
+The design state is the kit's `members/SLICE4B_DSD_DOCUMENT_DESIGN_STATE.md`;
+what follows is what the code does.
+
+- **Which parses allow them.** libhtml's `os64_html_options_t.declarative`
+  is the document's "allow declarative shadow roots": a policy, NULL for
+  none. A navigation's document has it whenever shadow trees are on
+  (yonder's `page_html_options`, from `shadow_dom` alone, scripts on or
+  off), its frames' documents and a document arriving in a kept window
+  included. `Document.parseHTMLUnsafe` has it, and so does a later
+  `open()` of the document it made. DOMParser, an XHR's document,
+  `createHTMLDocument` and innerHTML do not.
+- **The policy** answers whether a host's custom element definition
+  disables shadow roots: yonder asks each window's binding for the one
+  whose document holds the host (`os64_dom_disables_shadow`), so a
+  document whose window has run no script refuses nothing.
+  parseHTMLUnsafe's document has no registry and refuses nothing.
+- **The template.** A `template` start tag with `shadowrootmode` on a
+  valid host of the parse's own arena with no root attaches the root and
+  pushes the template, whose contents are the root, so the parser inserts
+  into it. The root's birth
+  goes to the change log as `attachShadow`'s does and to no listener;
+  its children arrive as ordinary inserts. The template is in no tree,
+  and is freed at the end of the token that takes it off the open stack
+  unless something still holds it as it leaves (`os64_html_census`'s
+  `templates_kept` counts those).
+- **A script in a root runs**, in a document parse with scripting, and
+  the page's verbs act on a host the parser still holds open: removed or
+  moved, the parse goes on into it where it is; adopted into a document of
+  the page's own arena, the same. Adopted into another frame's document,
+  the later links are left out (DEBTS.md, a parser does not build into
+  another frame's arena); adopted there before its template's start tag,
+  the host is no declarative host, as `attachShadow`'s rule for another
+  arena's host has it, so the template is an ordinary one and is left out
+  too. The page's first script may be the root's: the script binding made
+  then associates the page's inert template document, which takes ordinary
+  templates' contents and leaves the open root, and what is parsed into
+  it, in the page's document. `attachShadow` on the open host hands back the
+  root emptied, and the parse goes on into it. `document.write` inside
+  the root writes into it, its own `</template>` included.
+- **`shadowRootMode`** reflects, with shadow trees on, as Chrome 159's
+  does: pages read it as the sign that the document parser makes roots.
+- **`Document.parseHTMLUnsafe(html, options)`** parses `html` as a whole
+  document with libhtml's parser for a document of its own
+  (`os64_html_parser_for_document_declarative`), scripting off, so a
+  doctype decides the mode, a script is kept and never runs, and noscript
+  is markup. Its options are the HTML family's.
+- **Proof.** libhtml's cases are `tools/test_html_dsd_document.inc` (the
+  open stack's doors, the stops, the log, the end, the cost, the census
+  pin); yonder's are `tools/test_yonder_dsd_document.inc`, Chrome 159's
+  trees for each verb on an open host, the policy, scripts off, a root in
+  two feeds, the frames, and `tools/pages/declarative-shadow-document.html`
+  from its file and served; parseHTMLUnsafe's are in
+  `tools/test_dom_members_html.inc`.
 
 ## The first round's questions, as answered (R6)
 
