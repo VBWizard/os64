@@ -108,6 +108,9 @@ clock):
 | src set again 100 ms after its load | the src set +0.4 |
 | no src | the append +0.4, `readyState` complete at once |
 | no src, asked at once, src set 300 ms later | the src set +0.4: the same Window, a NEW Performance, the old object's origin unmoved |
+| srcdoc set, then appended | the append +1.8 |
+| srcdoc set again 100 ms after its load | the srcdoc set +1.0 |
+| srcdoc set while detached, appended 80 ms later | the append +1.1: a detached frame begins nothing |
 
 **The origin is when the navigation that made the document began**, at the
 script's act, synchronously. When the Window is made, or first asked for,
@@ -238,6 +241,10 @@ only libdom sees happen; yonder meets the frame a pass later.
 - **Everything else begins when yonder starts it**: an iframe with no
   wrapper at the act (the parser's, one inserted by markup) begins at its
   birth; form submission into a frame is not built (IFRAME_TRACKER F.10.3).
+- **An iframe with `srcdoc` has no frame** (yonder `frames_iframe`), so
+  nothing begins its clock; its act is Chrome's for `src` (§ 2: the
+  connection, or a `srcdoc` set while connected), and `d_frame_act`
+  stamps a change of `src` and not of `srcdoc`.
 
 **The Page owns the timing**, member or not: `Page.frame_timing` is the
 document shown, `Page.frame_next` the navigation in flight, from
