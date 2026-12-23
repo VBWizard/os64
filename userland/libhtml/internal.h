@@ -386,6 +386,13 @@ struct os64_html_parser {
     size_t templates_n, templates_cap;
     HNode *form, *head;
     const HNode *fragment_context; /* borrowed read-only for this isolated parse */
+    /* A fragment parse that allows declarative shadow roots: its caller's
+     * policy, borrowed for the parse. NULL for every other parse. A
+     * declarative template is on the open stack and in no tree, and its
+     * `template_contents` is the root it made (its host's, not the
+     * template's: the fragment's word names the host). It is cleared as the
+     * template leaves the stack, before the stack's reference to it goes. */
+    const os64_html_declarative_t *declarative;
     bool started, eof_sent, previous_cr, form_borrowed;
     unsigned char prescan[1024];
     size_t prescan_len;
@@ -444,6 +451,8 @@ void h_slots_forget(HDoc *d, const HNode *root);
 /* Marks the shadow roots a change may have reassigned (shadow.c). */
 void h_slots_note(HDoc *d, const os64_html_change_t *c);
 void h_slots_mark(HDoc *d, const HNode *root);
+void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options);
+void d_shadows_arrived(HDoc *d, HNode *root);
 void *d_node_alloc(HDoc *d, size_t size, int64_t *why);
 void d_transfer_blocks(HDoc *to, HDoc *from);
 HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why);
@@ -489,6 +498,10 @@ static inline bool d_iframe(const HNode *node)
 HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
                        const char *utf8, size_t len, bool scripting, bool keep_root,
                        uint64_t max_work, uint64_t *work, int64_t *status);
+/* os64_html_parse_fragment_declarative with its work budget chosen. */
+HNode *h_parse_fragment_declarative(os64_html_document_t *doc, const HNode *context, const char *utf8,
+                                   size_t len, bool scripting, const os64_html_declarative_t *declarative,
+                                   uint64_t max_work, uint64_t *work, int64_t *status);
 void h_fragment_start(os64_html_parser_t *p);
 /* Give up a ledger block something may have borrowed: freed at once when no
  * pinned snapshot is older than the change that replaced it, else kept
@@ -569,6 +582,22 @@ bool h_nodes_push(os64_html_parser_t *p, HNodes *list, HNode *n);
 /* These helpers balance the parser-owned references without collecting
  * transient token-algorithm pointers. */
 void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length);
+/* `n` leaving the open stack of a parse that allows declarative roots (the
+ * callers test os64_html_parser.declarative first, so any other parse pays
+ * one pointer test a pop). A declarative template's contents are its host's
+ * root: it lets go of them here, before the stack's reference to it goes.
+ * A walk or a collection starting at the template would enter the root,
+ * climb from it to the host (the root's word names the host, not the
+ * template), clear host->shadow_root and go on to free the host's tree. No
+ * such walk starts today: the template was never linked, so no removal
+ * queues it as a unit, and no verb hands it out; it is charged, unattached,
+ * until its document goes. The guard keeps a later walk that does reach it
+ * from taking the host with it. */
+static inline void h_stack_leave(HNode *n)
+{
+    if (n && n->template_contents && (const HNode *)*h_word(n->template_contents) != n)
+        n->template_contents = NULL;
+}
 void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *node);
 HNode *h_current(os64_html_parser_t *p);
 /* Keep the ordinary document dispatch to one current-node call. */

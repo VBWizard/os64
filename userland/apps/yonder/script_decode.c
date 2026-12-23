@@ -1,11 +1,13 @@
 // script_decode.c — a script's bytes read as text (script_job.h's
-// yonder_script_decode): pure, so the module map (modules.c), which reads a
-// module's response on the window thread, shares it with the script job.
+// yonder_script_decode), and whether it is muted: pure, so the module map
+// (modules.c), which reads a module's response on the window thread, shares
+// the decoding with the script job, and a replay both.
 
 #include "script_job.h"
 #include "html/html.h"
 #include "os64/mem.h"
 #include "os64/str.h"
+#include "way/origin.h"
 
 // windows-1252's bytes 0x80..0x9F, which are not Latin-1's controls
 // (Encoding Standard, index-windows-1252); zero leaves the byte's own code
@@ -76,6 +78,16 @@ static size_t put(char *out, uint32_t cp)
     return 3;
 }
 
+char *yonder_script_decode_typed(const uint8_t *bytes, size_t length, const char *type,
+                                 const char *fallback, size_t *out_length)
+{
+    char essence[WAY_MIME_ESSENCE_MAX], charset[WAY_MIME_CHARSET_MAX];
+    bool labelled = type != NULL &&
+                    way_mime_parse(type, os64_strlen(type), essence, sizeof(essence), charset, sizeof(charset)) &&
+                    charset[0] != '\0';
+    return yonder_script_decode(bytes, length, labelled ? charset : NULL, fallback, out_length);
+}
+
 char *yonder_script_decode(const uint8_t *bytes, size_t length, const char *label,
                            const char *fallback, size_t *out_length)
 {
@@ -119,4 +131,11 @@ char *yonder_script_decode(const uint8_t *bytes, size_t length, const char *labe
     out[at] = '\0';
     *out_length = at;
     return out;
+}
+
+bool yonder_script_muted(const yonder_script_job_t *job, const char *url)
+{
+    way_origin_t from;
+    way_origin_of(url, 0, &from);
+    return !way_origin_same(&from, &job->hooks.metadata.origin);
 }

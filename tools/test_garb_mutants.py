@@ -45,6 +45,9 @@ YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 WRITE = 'userland/libgarb/write.c'
 WRITERS = 'tools/test_garb_host.sh --writers'
+VALW = 'tools/test_garb_host.sh --val-write'
+VALUES = 'userland/libgarb/values.c'
+VALW_INC = 'tools/test_garb_val_write.inc'
 
 # (name, file, old, new, harness). Each breaks one rule the design states.
 mutants = [
@@ -840,6 +843,176 @@ mutants = [
      '                garb_out_text(o, kPseudoElements[x->pseudo_name].name);',
      '                garb_out_text(o, kPseudoElements[x->pseudo == GARB_PSEUDO_PLACEHOLDER ? 5 : x->pseudo_name].name);',
      WRITERS),
+    # The value writer (garb_val_write, garb_decl_splits): what it writes
+    # reads back as the same value, and it refuses what it cannot write so.
+    ('val-write-numbers-to-sixteen-digits', PROPS,
+     '    for (int32_t digits = 1; digits <= 19; digits++) {',
+     '    for (int32_t digits = 1; digits <= 16; digits++) {', VALW),
+    ('val-write-numbers-to-six-places', PROPS,
+     '    if (!o->exact)\n        num(o, v);', '    if (true)\n        num(o, v);', VALW),
+    ('val-write-whole-numbers-with-an-exponent', PROPS,
+     '    bool prefer_plain = (k >= 0 && whole) || (exponent >= -4 && exponent < 21);',
+     '    bool prefer_plain = (k >= 0 && whole && false) || (exponent >= -4 && exponent < 21);', VALW),
+    ('val-write-an-infinity-refused', PROPS,
+     '        const char *past = v > 0 ? "1e999" : "-1e999";',
+     '        const char *past = v > 0 ? "1e308" : "-1e308";', VALW),
+    ('val-write-a-grid-name-unescaped', PROPS,
+     '            garb_out_ident(&o->o, v->text, v->len);\n        return;\n    case GARB_ANIMATION_NAME:',
+     '            put_n(o, v->text, v->len);\n        return;\n    case GARB_ANIMATION_NAME:', VALW),
+    ('val-write-an-animation-name-choice-inverted', PROPS,
+     '        else if (ieq(v->text, v->len, "none") || word_in(v->text, v->len, kNotCustom))',
+     '        else if (!(ieq(v->text, v->len, "none") || word_in(v->text, v->len, kNotCustom)))', VALW),
+    ('val-write-a-list-marker-string-as-a-name', PROPS,
+     '    case GARB_LIST_STYLE_TYPE:\n        garb_out_string(&o->o, v->text, v->len);',
+     '    case GARB_LIST_STYLE_TYPE:\n        garb_out_ident(&o->o, v->text, v->len);', VALW),
+    ('val-write-a-counter-style-name-split-at-spaces', PROPS,
+     '    if (o->prop == GARB_LIST_STYLE_TYPE) {', '    if (false) {', VALW),
+    ('val-write-an-image-let-through', PROPS,
+     '    if (o->exact && (v->kind == GARB_V_IMAGE || v->kind == GARB_V_TRACKS ||',
+     '    if (o->exact && (v->kind == GARB_V_TRACKS ||', VALW),
+    ('val-write-colour-range-unchecked', PROPS,
+     '        if (!(ch[k] >= 0 && ch[k] <= (k < 3 ? 255 : 1))) {',
+     '        if (false) {', VALW),
+    ('val-write-layers-and-lists-joins-swapped', PROPS,
+     '                put(o, v->comma ? ", " : " ");', '                put(o, v->comma ? " " : ", ");', VALW),
+    ('val-write-a-lone-calc-leaf-bare', PROPS,
+     '        put(o, o->exact && at == AT_TOP ? "calc(" : "");\n        val(o, &c->leaf);\n'
+     '        put(o, o->exact && at == AT_TOP ? ")" : "");',
+     '        val(o, &c->leaf);', VALW),
+    ('val-write-a-refusal-leaves-text', PROPS,
+     '    if (o.refused) {\n        if (cap > 0)\n            out[0] = \'\\0\';\n        return GARB_WRITE_REFUSED;',
+     '    if (o.refused) {\n        return GARB_WRITE_REFUSED;', VALW),
+    ('val-write-outside-the-families', PROPS,
+     '    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || !written_longhand(prop)))',
+     '    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || (!written_longhand(prop) && false)))', VALW),
+    ('val-write-text-decoration-splits', PROPS,
+     '    return sh == SH_FONT || sh == SH_TEXT_DECORATION ||\n',
+     '    return sh == SH_FONT ||\n', VALW),
+    ('val-write-a-wide-font-refused', PROPS, '    return n > 0;', '    return false;', VALW),
+    # background-attachment: read a word a layer, kept, and approximated.
+    ('background-drops-an-attachment', PROPS,
+     '(sh == SH_BACKGROUND && modern_off && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));',
+     '(sh == SH_BACKGROUND && (modern_off || true) && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));', VALW),
+    # With the Modern Web switch off the longhand is unknown, `background`
+    # takes the word and drops it, and so does not split.
+    ('modern-off-background-splits', PROPS,
+     '(sh == SH_BACKGROUND && modern_off && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));',
+     '(sh == SH_BACKGROUND && modern_off && false);', VALW),
+    ('modern-off-refuses-the-attachment-word', PROPS,
+     '            } else if (!have_att && (att = vc_keyword(c, kAttachment)) != NULL) {',
+     '            } else if (!have_att && knows(s, GARB_BACKGROUND_ATTACHMENT) &&\n'
+     '                       (att = vc_keyword(c, kAttachment)) != NULL) {',
+     'tools/test_garb_host.sh --modern'),
+    ('the-attachment-is-not-modern', PROPS,
+     '    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, true},',
+     '    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, false},',
+     'tools/test_garb_host.sh --supports'),
+    ('a-shorthand-attachment-is-scroll', PROPS, '                l[L_ATTACH] = kw(att);\n', '', GARB),
+    ('a-fixed-attachment-is-supported', PROPS, '    {GARB_BACKGROUND_ATTACHMENT, "fixed"},\n', '',
+     'tools/test_garb_host.sh --supports'),
+    ('a-local-attachment-is-supported', PROPS, '    {GARB_BACKGROUND_ATTACHMENT, "local"},\n', '',
+     'tools/test_garb_host.sh --supports'),
+    ('an-attachment-is-not-kept', STYLE, '        b->attachment = list;\n        b->nattachment = n;\n', '',
+     FLOW_COMPUTED),
+    ('an-attachment-is-not-copied', COPY, '    COPY(attachment,l->nattachment);\n', '', FLOW),
+    ('attachments-always-equal', COPY,
+     '    if(!style_bytes_equal(a->attachment,b->attachment,(size_t)(a->nattachment)*sizeof(*a->attachment)))return false;\n',
+     '', FLOW),
+    # A colour keyword is kept by the reading and written back as the
+    # keyword; any other colour is written as rgb().
+    ('colour-named-keyword-not-kept', VALUES,
+     '                out->keyword = (uint8_t)(GARB_COLOR_KEYWORD_TRANSPARENT + 1 + k);\n', '', VALW),
+    ('colour-transparent-keyword-not-kept', VALUES,
+     '            out->keyword = GARB_COLOR_KEYWORD_TRANSPARENT;\n', '', VALW),
+    ('colour-initial-transparent-not-kept', PROPS,
+     '    v.color.keyword = GARB_COLOR_KEYWORD_TRANSPARENT;\n', '', VALW),
+    ('colour-keyword-written-as-rgb', PROPS,
+     '    if (c->current || keyword != NULL) {', '    if (c->current) {', VALW),
+    ('colour-hex-written-as-a-name', VALUES,
+     '    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)\n        return "transparent";\n',
+     '    for (size_t j = 0; c->keyword == 0 && !c->current && c->a == 1 &&\n'
+     '                       j < sizeof(kNamed) / sizeof(kNamed[0]); j++)\n'
+     '        if (kNamed[j].rgb == ((uint32_t)c->r << 16 | (uint32_t)c->g << 8 | (uint32_t)c->b))\n'
+     '            return kNamed[j].name;\n'
+     '    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)\n        return "transparent";\n', VALW),
+    ('colour-walk-ignores-the-keyword', VALW_INC,
+     '        return a->color.current == b->color.current && a->color.keyword == b->color.keyword &&\n',
+     '        return a->color.current == b->color.current &&\n', VALW),
+    # Transitions, parsed and computed (TRANSITIONS.md § 9, slice T1).
+    ('transition-none-in-a-list-is-read', PROPS,
+     '    ok = ok && !(none && items > 1);    // none is valid only alone\n', '', GARB),
+    ('transition-a-negative-time-is-the-duration', PROPS,
+     'got = !have[T_DURATION] && one.number >= 0 ? T_DURATION : T_DELAY;',
+     'got = !have[T_DURATION] ? T_DURATION : T_DELAY;', GARB),
+    ('transition-a-part-twice', PROPS,
+     '            got = T_PROPERTY;\n        }\n        if (got < 0 || have[got])\n            return false;',
+     '            got = T_PROPERTY;\n        }\n        if (got < 0)\n            return false;', GARB),
+    ('transition-an-empty-transition', PROPS,
+     '    return false;                       // a transition is at least one part',
+     '    return true;', GARB),
+    ('transition-names-keep-their-case', PROPS,
+     '    const char *known = prop_spelling(t->text, t->len);', '    const char *known = false ? prop_spelling(t->text, t->len) : NULL;', GARB),
+    ('transition-default-is-a-name', PROPS,
+     '    for (int k = 0; kNotCustom[k] != NULL; k++)\n        if (ieq(t->text, t->len, kNotCustom[k]))\n'
+     '            return false;\n    c->i++;\n    if (ieq(t->text, t->len, "all")) {',
+     '    c->i++;\n    if (ieq(t->text, t->len, "all")) {', GARB),
+    ('transition-none-is-a-name', PROPS,
+     '    if (t == NULL || t->kind != GARB_IDENT || ieq(t->text, t->len, "none"))\n        return false;\n'
+     '    for (int k = 0; kNotCustom[k] != NULL; k++)',
+     '    if (t == NULL || t->kind != GARB_IDENT)\n        return false;\n'
+     '    for (int k = 0; kNotCustom[k] != NULL; k++)', GARB),
+    ('transition-duration-may-be-negative', PROPS,
+     '    case G_TRANS_DURATION: return vc_time(c, false, out);',
+     '    case G_TRANS_DURATION: return vc_time(c, true, out);', GARB),
+    ('transition-behavior-has-a-prefix', PROPS,
+     '    {"-webkit-transition-delay", "transition-delay", false},\n',
+     '    {"-webkit-transition-delay", "transition-delay", false},\n'
+     '    {"-webkit-transition-behavior", "transition-behavior", false},\n', GARB),
+    ('transition-inherit-misses-the-behavior', PROPS,
+     'for (int k = 0; k < T_N; k++) out[n++] = kTransitionProps[k]; break;',
+     'for (int k = 0; k < T_N - 1; k++) out[n++] = kTransitionProps[k]; break;', GARB),
+    ('a-keyframe-keeps-transition-longhands', CASCADE,
+     'props[k] <= GARB_TRANSITION_BEHAVIOR)\n            return true;',
+     'props[k] <= GARB_ANIMATION_FILL_MODE)\n            return true;', GARB),
+    ('transition-property-is-inherited', PROPS,
+     '    [GARB_TRANSITION_PROPERTY] = {"transition-property", false, false},',
+     '    [GARB_TRANSITION_PROPERTY] = {"transition-property", true, false},', FLOW_COMPUTED),
+    ('transitions-run-ignores-the-delay', STYLE,
+     '        if (names && (duration > 0 ? duration : 0) + delay > 0)',
+     '        if (names && ((void)delay, duration > 0))', FLOW_COMPUTED),
+    ('transitions-run-for-none', STYLE,
+     '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
+     '        bool names = true;', FLOW_COMPUTED),
+    ('transitions-run-past-the-names', STYLE,
+     '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;\n'
+     '    for (int32_t i = 0; i < items; i++) {\n'
+     '        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;\n'
+     '        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;\n'
+     '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
+     '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;\n'
+     '    items = items > t->nduration ? items : t->nduration;\n'
+     '    for (int32_t i = 0; i < items; i++) {\n'
+     '        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;\n'
+     '        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;\n'
+     '        bool names = t->nproperty == 0 || t->property[i % t->nproperty].text != NULL;',
+     FLOW_COMPUTED),
+    ('transitions-never-run', STYLE,
+     '    s->transitions.runs = transitions_run(&s->transitions);',
+     '    s->transitions.runs = false && transitions_run(&s->transitions);', FLOW_COMPUTED),
+    ('a-transition-of-none-names-all', STYLE,
+     '                                       : is_word(one, "none") ? (flow_name_t){NULL, 0}',
+     '                                       : false ? (flow_name_t){NULL, 0}', FLOW_COMPUTED),
+    ('allow-discrete-is-never-read', STYLE,
+     '            ((bool *)list)[k] = is_word(one, "allow-discrete");',
+     '            ((bool *)list)[k] = false;', FLOW_COMPUTED),
+    ('computed-transition-initial-names-none', COMPUTED,
+     '        puts_(o, prop == GARB_TRANSITION_PROPERTY ? "all"',
+     '        puts_(o, prop == GARB_TRANSITION_PROPERTY ? "none"', FLOW_COMPUTED),
+    ('computed-transition-delay-is-the-duration', COMPUTED,
+     '        case GARB_TRANSITION_DELAY: seconds(o, t->delay[i]); break;',
+     '        case GARB_TRANSITION_DELAY: seconds(o, t->duration[i]); break;', FLOW_COMPUTED),
+    ('a-copied-style-borrows-its-transition-durations', COPY,
+     '    COPY(transitions.duration,s->transitions.nduration);\n', '', FLOW),
 ]
 
 caught, missed, unbuilt = [], [], []

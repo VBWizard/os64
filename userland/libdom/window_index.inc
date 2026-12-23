@@ -91,11 +91,14 @@ static DWindowName window_name_text(const char *text)
     return (DWindowName){text, text ? os64_strlen(text) : 0};
 }
 
+/* The attributes are in the null namespace: DOM's ID is the id attribute
+ * there, and the name content attribute is too, so one of either name set in
+ * another namespace (setAttributeNS) supplies nothing. */
 static size_t window_names_of(const os64_html_node_t *node, DWindowName out[2])
 {
     if (node->kind != OS64_HTML_ELEMENT) return 0;
-    const os64_html_attr_t *id = os64_html_attr(node, "id");
-    const os64_html_attr_t *name = window_names_by_name(node) ? os64_html_attr(node, "name") : NULL;
+    const os64_html_attr_t *id = os64_html_attr_ns(node, NULL, "id");
+    const os64_html_attr_t *name = window_names_by_name(node) ? os64_html_attr_ns(node, NULL, "name") : NULL;
     return window_names_from(node, window_name_text(id ? id->value : NULL),
         window_name_text(name ? name->value : NULL), out);
 }
@@ -114,7 +117,7 @@ static bool window_is_iframe(const os64_html_node_t *node)
 static DWindowName window_frame_name_of(const os64_html_node_t *node)
 {
     if (!window_is_iframe(node)) return (DWindowName){NULL, 0};
-    const os64_html_attr_t *name = os64_html_attr(node, "name");
+    const os64_html_attr_t *name = os64_html_attr_ns(node, NULL, "name");
     return window_name_text(name ? name->value : NULL);
 }
 

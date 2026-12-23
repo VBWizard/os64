@@ -600,6 +600,7 @@ static JSValue create_document(os64_dom_t *dom, JSContext *ctx, int argc, JSValu
     if (JS_IsUndefined(result) && name.length != 0)
         element = made(ctx, os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                         &status), &status);
+    if (element != NULL) d_members_made(element);
     if (JS_IsUndefined(result) && (name.length == 0 || element != NULL))
         document = document_made(dom, ctx);
     d_string_free(dom, &name);
@@ -789,6 +790,7 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst self, int argc, JS
         int64_t status = OS64_HTML_OK;
         os64_html_node_t *element = os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                                 &status);
+        if (element != NULL) d_members_made(element);
         result = element != NULL ? d_wrap_in(dom, ctx, element, document) : d_html_error(ctx, status);
     }
     d_string_free(dom, &ns);
@@ -828,11 +830,14 @@ static JSValue document_take(JSContext *ctx, JSValueConst self, int argc, JSValu
                                                                    "A document cannot be adopted");
     if (magic == T_IMPORT) return d_node_clone(dom, ctx, node, deep != 0, document);
     const os64_html_node_t *from = d_node_document(dom, node);
+    os64_dom_t *was = d_owner(dom, node);
     int64_t status = os64_page_node_adopt(dom->state, (os64_html_node_t *)document, (os64_html_node_t *)node);
     if (status != OS64_HTML_OK) return d_html_error(ctx, status);
     if (from != document) {
         /* The adopted images now answer to this document's binding, which a
-         * provider's answers for either document need not show. */
+         * provider's answers for either document need not show, and what
+         * their old binding kept of their decodes is rejected. */
+        d_image_decodes_adopted(was, node);
         d_images_moved(dom);
         d_custom_adopted(dom, node, from, document);
     }

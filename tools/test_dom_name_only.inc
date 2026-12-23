@@ -222,7 +222,7 @@ static void dom_name_only_cases(void)
             "assert(k.localName==='clipPath'&&is(k,SVGClipPathElement),'the parser: clippath is clipPath');"
             "assert(u.localName==='circle'&&is(u,SVGCircleElement),'the parser: CIRCLE in HTML text is circle');"
             "assert(is(document.getElementById('p'),HTMLParagraphElement),'the parser: HTML inside foreignObject');"
-            "assert(document.getElementById('m').constructor===Element,'the parser: MathML is unchanged');"
+            "assert(document.getElementById('m').constructor===MathMLElement,'the parser: MathML is MathMLElement');"
             /* createElementNS, exact in case; an HTML element is unchanged. */
             "assert(is(document.createElementNS(NS,'clipPath'),SVGClipPathElement),'createElementNS: clipPath');"
             "assert(is(document.createElementNS(NS,'clippath'),SVGElement)&&is(document.createElementNS(NS,'CIRCLE'),SVGElement),"

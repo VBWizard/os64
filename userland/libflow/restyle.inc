@@ -275,6 +275,12 @@ static bool keep_judge(FKeeps *k, const os64_html_node_t *node, FStyled *was, co
         return true;
     if (was->motion != NULL || is->motion != NULL)
         return keep_declined(k, FLOW_RESTYLE_MOTION, node, "an animated element");
+    // A new value written in place would show its end with no transition,
+    // and the tree it is written into is the next layout's before-change
+    // style (TRANSITIONS.md § 6, A read between writes); a live transition
+    // makes the element's motion, declined above.
+    if (was->style.transitions.runs || is->style.transitions.runs)
+        return keep_declined(k, FLOW_RESTYLE_MOTION, node, "a transition");
     if (derived != NULL) {
         char said[48] = "derived ";
         os64_strcopy(said + 8, sizeof(said) - 8, derived);

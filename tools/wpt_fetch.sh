@@ -84,6 +84,7 @@ WPT_DIRS=(
     WebCryptoAPI
     web-animations
     css/css-animations
+    css/css-transitions
     page-visibility
     html/interaction/focus
     dom/events
@@ -127,6 +128,11 @@ WPT_DIRS=(
     html/webappapis/dynamic-markup-insertion/document-write
     html/webappapis/dynamic-markup-insertion/document-writeln
     html/webappapis/dynamic-markup-insertion/closing-the-input-stream
+    html/semantics/embedded-content/the-img-element/decode
+    images
+    shadow-dom/declarative
+    html/resources
+    workers
 )
 
 top=$(git rev-parse --show-toplevel)

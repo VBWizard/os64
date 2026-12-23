@@ -1379,6 +1379,11 @@ void yonder_scripts_console(int32_t handle)
     s_console_handle = handle;
 }
 
+int32_t yonder_scripts_console_handle(void)
+{
+    return s_console_handle;
+}
+
 static os64_dom_realm_birth_t realm_birth(const yonder_scripts_t *s)
 {
     return (os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE, s_console_handle,
@@ -1491,11 +1496,13 @@ static void binding_presenters(yonder_scripts_t *s)
 
 // The providers of what the document asks of the network and the store:
 // its user agent, its cookies, its storage, its record's census of missing
-// globals, its requests, and the windows it opens.
+// globals, its requests, the windows it opens and the workers it starts.
 static void binding_services(yonder_scripts_t *s)
 {
     if (s->options.windows.open != NULL)
         os64_dom_set_windows(s->dom, &s->options.windows);
+    if (s->options.workers.start != NULL)
+        os64_dom_set_workers(s->dom, &s->options.workers);
     os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
     os64_dom_set_cookies(s->dom, &s->cookies);
     if (s->options.storage != NULL) {
@@ -2596,6 +2603,11 @@ bool yonder_frame_window_message(yonder_frame_t *f, os64_dom_link_t link, const 
 {
     *arrival = OS64_DOM_ARRIVAL_NO_DOCUMENT;
     return frame_task_begin(f, out) && yonder_scripts_window_message(f->own, link, message, arrival, refusal, out);
+}
+
+bool yonder_frame_worker_item(yonder_frame_t *f, yonder_worker_item_t *item, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_worker_item(f->own, item, out);
 }
 
 bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
@@ -4319,6 +4331,41 @@ bool yonder_scripts_window_message(yonder_scripts_t *s, os64_dom_link_t link,
     return true;
 }
 
+bool yonder_scripts_worker_item(yonder_scripts_t *s, yonder_worker_item_t *item, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    if (item->kind == YONDER_WORKER_ITEM_MESSAGE) {
+        os64_dom_arrival_refusal_t refusal;
+        os64_dom_arrival_t arrival =
+            os64_dom_worker_message(s->dom, item->token, item->pack, item->length, &refusal, out);
+        // A refusal asks to be asked again; the item is dropped instead
+        // (the loop runs it between tasks, where none comes), so its lanes
+        // are the caller's to close as an unread pack's.
+        item->unread = refusal.unread || arrival == OS64_DOM_ARRIVAL_REFUSED;
+        item->lane_broken = refusal.lane;
+        // Only these entered the engine.
+        if (arrival != OS64_DOM_ARRIVAL_MESSAGE && arrival != OS64_DOM_ARRIVAL_ERROR &&
+            arrival != OS64_DOM_ARRIVAL_FAILED)
+            return false;
+    } else if (item->kind == YONDER_WORKER_ITEM_ERROR) {
+        // Nobody cancelled it: the record's line (WORKERS.md § What this
+        // settles 8).
+        bool unhandled = false;
+        (void)os64_dom_worker_error(s->dom, item->token, &item->report, &unhandled, out);
+        if (unhandled && item->key != NULL)
+            yonder_diag_failed(yonder_scripts_diag(s), item->key, item->report.message);
+    } else {
+        (void)os64_dom_worker_ended(s->dom, item->token, item->failed, out);
+    }
+    judged(s, out);
+    return true;
+}
+
 uint64_t yonder_scripts_idle_next(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead ? os64_dom_idle_next(s->dom) : UINT64_MAX;
@@ -4794,6 +4841,11 @@ uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *s)
                                                    : UINT64_MAX;
 }
 
+bool yonder_scripts_view_owed(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_view_owed(s->dom);
+}
+
 size_t yonder_scripts_intersections_observed(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead ? os64_dom_intersections_observed(s->dom) : 0;
@@ -5174,7 +5226,13 @@ bool yonder_scripts_image_fire(yonder_scripts_t *s,os64_js_outcome_t *out)
     const os64_html_node_t *node;bool failed;
     if(!s||s->dead||!os64_dom_image_event(s->dom,&node,&failed,true))return false;
     os64_dom_event_t event={.type=failed?"error":"load"};bool prevented=false;
-    yonder_scripts_dispatch(s,node,&event,&prevented,out);return true;
+    yonder_scripts_dispatch(s,node,&event,&prevented,out);
+    // Its decode() promises, after the event, as their own task.
+    os64_js_outcome_t settled;
+    if(!s->dead&&os64_dom_image_settle(s->dom,node,failed,&settled)&&settled.status!=OS64_JS_OK&&
+       out->status==OS64_JS_OK)
+        *out=settled;
+    return true;
 }
 
 bool yonder_scripts_owe(yonder_scripts_t *s, const os64_html_node_t *node, bool failed)

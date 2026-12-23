@@ -792,6 +792,8 @@ void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length)
 {
     while (list->n > length) {
         HNode *n = list->v[--list->n];
+        if (p->declarative && list == &p->stack)
+            h_stack_leave(n);
         if (n)
             d_ref(p->d, n, true, false);
     }

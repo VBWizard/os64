@@ -701,7 +701,9 @@ static JSValue xhr_open(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
             JS_FreeCString(ctx, text);
         }
     DXhr *x = xhr_state(self);
-    if (!async && (x->timeout != 0 || x->response_type != RT_EMPTY)) {
+    /* A window's synchronous request may have neither (XHR § open); a
+     * worker's may have both. */
+    if (!async && !d_is_worker(dom) && (x->timeout != 0 || x->response_type != RT_EMPTY)) {
         d_free(dom, parsed);
         return d_dom_exception(dom, ctx, "InvalidAccessError",
                                "A synchronous request cannot have a timeout or a response type");
@@ -854,27 +856,44 @@ static void request_of(const DXhr *x, os64_dom_t *dom, const char *headers, size
     };
 }
 
-/* A synchronous request's stop: the script task's own budget. libjs's
- * check answers no once the task's deadline has passed or the runtime was
- * cancelled, and latches it, so a request that outlives the task ends the
- * task the way any script out of time ends: one mechanism, not two. */
+/* What a synchronous request's wait asks between its waits: the task's
+ * own stop, and its timeout once that has passed (a worker's alone may
+ * have one, xhr_open). */
+typedef struct {
+    os64_dom_t *dom;
+    uint64_t due;               /* 0: no timeout */
+    bool timed_out;
+} SyncStop;
+
 static bool sync_stop(void *ctx)
 {
-    os64_dom_t *dom = ctx;
-    os64_js_outcome_t outcome;
-    return !d_delivery_active(dom) || os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) != OS64_JS_OK;
+    SyncStop *s = ctx;
+    if (d_task_stop(s->dom)) return true;
+    if (s->due != 0 && now_ms(s->dom) >= s->due) s->timed_out = true;
+    return s->timed_out;
 }
 
-/* A synchronous request: run by the host to its end, then the events a
+/* A synchronous request: run by the host to its end (asking sync_stop
+ * between its waits), then the events a
  * synchronous request fires (none before; readystatechange, load and
- * loadend after), or a NetworkError thrown. */
+ * loadend after), or a NetworkError, or a TimeoutError once its timeout
+ * passed, thrown with no event (the kit's workers/capture13). */
 static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_dom_request_t *request)
 {
     if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
     os64_dom_network_t network = dom->network;
     os64_dom_response_t response = {0};
-    bool ran = network.run != NULL && network.run(network.opaque, request, sync_stop, dom, &response);
+    uint32_t timeout = xhr_state(self)->timeout;
+    SyncStop stop = {.dom = dom, .due = timeout != 0 ? now_ms(dom) + timeout : 0};
+    bool ran = network.run != NULL && network.run(network.opaque, request, sync_stop, &stop, &response);
     DXhr *x = xhr_state(self);
+    /* An answer that came after the timeout, between two of the host's
+     * asks, is a timeout too. */
+    if (ran && stop.due != 0 && now_ms(dom) >= stop.due) stop.timed_out = true;
+    if (stop.timed_out && ran) {
+        if (network.release != NULL) network.release(network.opaque, &response);
+        ran = false;
+    }
     int taken = d_delivery_active(dom) && ran && response.ok ? response_take(dom, ctx, x, &response) : -1;
     if (ran && network.release != NULL) network.release(network.opaque, &response);
     d_provider_leave(dom);
@@ -885,8 +904,8 @@ static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
     }
     x->upload_complete = true;
     if (taken < 0) {
-        (void)request_error(dom, ctx, self, "error", NULL);
-        return d_dom_exception(dom, ctx, "NetworkError", "Failed to load");
+        (void)request_error(dom, ctx, self, stop.timed_out ? "timeout" : "error", NULL);
+        return d_dom_exception(dom, ctx, stop.timed_out ? "TimeoutError" : "NetworkError", "Failed to load");
     }
     x->state = HEADERS_RECEIVED;
     return end_of_body(dom, ctx, self, NULL) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
@@ -1159,7 +1178,7 @@ static JSValue xhr_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
         uint32_t ms;
         if (JS_ToUint32(ctx, &ms, arg) < 0) return JS_EXCEPTION;
         x = xhr_state(self);
-        if (x->sync && x->state == OPENED)
+        if (x->sync && x->state == OPENED && !d_is_worker(dom))
             return d_dom_exception(dom, ctx, "InvalidAccessError", "A synchronous request cannot have a timeout");
         x->timeout = ms;
         return timer_set(dom, ctx, self) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
@@ -1231,12 +1250,13 @@ static JSValue xhr_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
         for (int i = 0; i < 6 && found < 0; i++)
             if (os64_streq(text, kResponseTypes[i])) found = i;
         JS_FreeCString(ctx, text);
-        /* WebIDL: a value the enumeration does not name is ignored. */
-        if (found < 0) return JS_UNDEFINED;
+        /* WebIDL: a value the enumeration does not name is ignored; so is
+         * "document" outside a window (XHR § responseType). */
+        if (found < 0 || (d_is_worker(dom) && found == RT_DOCUMENT)) return JS_UNDEFINED;
         x = xhr_state(self);
         if (x->state == LOADING || x->state == DONE)
             return d_dom_exception(dom, ctx, "InvalidStateError", "The response is already arriving");
-        if (x->sync && x->state == OPENED)
+        if (x->sync && x->state == OPENED && !d_is_worker(dom))
             return d_dom_exception(dom, ctx, "InvalidAccessError", "A synchronous request cannot have a response type");
         x->response_type = found;
         return JS_UNDEFINED;
@@ -1328,12 +1348,15 @@ int d_xhr_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"response", X_RESPONSE, 0, 0}, {"responseText", X_RESPONSE_TEXT, 0, 0},
         {"responseXML", X_RESPONSE_XML, 0, 0},
     };
-    for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++)
+    for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
+        /* responseXML is [Exposed=Window]. */
+        if (kMembers[i].magic == X_RESPONSE_XML && d_is_worker(dom)) continue;
         if ((kMembers[i].kind == 1
                  ? d_method(dom, ctx, xhr->value, kMembers[i].name, xhr_member, kMembers[i].argc, kMembers[i].magic)
                  : d_accessor(dom, ctx, xhr->value, kMembers[i].name, xhr_member, kMembers[i].magic,
                               kMembers[i].kind == 2)) < 0)
             return -1;
+    }
     JSValue base_interface = d_interface_new(ctx, "XMLHttpRequestEventTarget", 0, NULL, base->value, JS_UNDEFINED);
     if (JS_IsException(base_interface)) return -1;
     JSValue upload_interface = d_interface_new(ctx, "XMLHttpRequestUpload", 0, NULL, upload->value, base_interface);

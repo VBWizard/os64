@@ -314,8 +314,10 @@ most of them.
   announces nothing: `HTMLDivElement`, the lists, headings, `HTMLMetaElement`
   (`name`, `content`, `httpEquiv`, `media`, `scheme`), `HTMLTemplateElement`
   (`content` is the template contents libhtml already keeps; its
-  `shadowRoot*` members are declarative shadow DOM, absent, which is how
-  pages detect that), the table elements. They are (p): P6.
+  `shadowRoot*` members are declarative shadow DOM's, reflected, except
+  `shadowRootMode`, which pages test to learn whether the document parser
+  builds declarative roots and so is held back: DEBTS' `shadowRootMode`
+  row), the table elements. They are (p): P6.
 - **`HTMLCanvasElement`** is (p) in P6 although canvas is absent: pages
   detect canvas by `getContext`, not by the interface, and the corpus's
   failures on it are a `toBlob` polyfill reading `HTMLCanvasElement.prototype`
@@ -661,7 +663,8 @@ click a page dispatches is what WPT and pages ask the new constructor for.
   fragment parser, and worth a phase of its own).
 - **The SVG subclasses and SVG's types**, 95 interfaces: slice 6.
 - **The feature-announcing element interfaces** (§ Classification).
-- **`HTMLAllCollection`** (0e's P3c), **`XMLDocument`** (documents of their
+- **`HTMLAllCollection`** (0e's P3c; built 2026-12-22 with `document.all`),
+  **`XMLDocument`** (documents of their
   own share Document's prototype today) and **`MathMLElement`**.
 - **(b)'s deferred members** (Appendix B, class d): `files` (a FileList needs
   the file picker), `list` and `HTMLDataListElement` (§ Rulings, 6),
@@ -841,7 +844,7 @@ FAILED, then MISSING, then the scans.
 | `DOMRectList` | geometry | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | a |  | getClientRects answers a plain list |
 | `DOMStringList` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | d |  | with its API |
 | `DataTransferItemList` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | d |  | with its API |
-| `HTMLAllCollection` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | p |  | P3c of WINDOW_DOCUMENT (document.all) |
+| `HTMLAllCollection` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | p |  | built 2026-12-22 with document.all (WINDOW_DOCUMENT.md § P3c): the object in both profiles, the interface object with the switch |
 | `MediaList` | cssom | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | m |  | CSSOM sheets |
 | `SVGPointList` | SVG | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | p | slice 6 | slice 6 (SVG.md) |
 | `SourceBufferList` | media-source | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | d |  | with its API |

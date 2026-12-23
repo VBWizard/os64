@@ -3,7 +3,17 @@
  * opaque DValue holds the ordinary class-string backing and its document
  * owner through grouped teardown; the exotic itself has no own engine slots.
  * Which elements supply a name is the name index's to answer
- * (window_index.inc); what is visible and what a hit returns is here. */
+ * (window_index.inc); what is visible and what a hit returns is here. Every
+ * binding's Window has the object, with an origin or without: named access
+ * to the document's elements is the Window's own. A binding with no origin
+ * (yonder's frames off) has no browsing context, so no child and no frame
+ * is ever found for it, and its elements alone answer. The object's own
+ * prototype link is immutable in every binding (WebIDL § named properties
+ * object); the links of the prototypes around it are immutable only in an
+ * origin-bearing one (d_global_prototype). The object sits in the global's
+ * chain, and the engine still hears a read of the global that misses on it
+ * (`window.x`: libjs patch 0064 hears a walk that resumed at it as the
+ * global's miss). */
 static JSClassID window_names_slot, global_prototype_slot;
 
 /* The first child with a name decides whether that name is supported. A
@@ -46,7 +56,8 @@ static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *ke
         if (window_frame_by_name(ctx, context, key->text, key->length, child, frame) < 0) return -1;
         if (*frame) return 1;
     }
-    return *count || (*child && way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
+    return *count || (*child && dom->binding_origin && (*child)->window->binding_origin &&
+                      way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
 }
 
 /* Visibility inspects own descriptors, never getters. Named-properties objects
@@ -76,9 +87,14 @@ static int window_names_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
     JSValueConst object, JSAtom key)
 {
     DValue *backing = JS_GetOpaque(object, os64_js_class_id(&window_names_slot));
-    if (!backing || !d_context(backing->dom, ctx, OS64_JS_ABI_ID)) return -1;
+    if (!backing) return -1;
     int own = JS_GetOwnProperty(ctx, desc, backing->value, key);
     if (own != 0) return own;
+    /* A binding that cannot lend its context (closed, cancelled, departed)
+     * names nothing. Throwing would make every read of a global the window
+     * lacks throw with it, the host's reads after a cancelled run included,
+     * since the walk passes through here on its way up. */
+    if (!d_context_usable(backing->dom, ctx)) return 0;
     os64_dom_t *dom = backing->dom;
     DWindowKey name = {.atom = key, .value = JS_UNDEFINED};
     uint32_t count;
@@ -125,8 +141,9 @@ done:
 static int window_names_keys(JSContext *ctx, JSPropertyEnum **keys, uint32_t *count, JSValueConst object)
 {
     DValue *backing = JS_GetOpaque(object, os64_js_class_id(&window_names_slot));
-    if (!backing || !d_context(backing->dom, ctx, OS64_JS_ABI_ID)) return -1;
-    /* OrdinaryOwnPropertyKeys sees the class string, not virtual DOM names. */
+    if (!backing) return -1;
+    /* OrdinaryOwnPropertyKeys sees the class string, not virtual DOM names,
+     * so the list asks nothing of the binding and needs no context. */
     return JS_GetOwnPropertyNames(ctx, keys, count, backing->value, JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK);
 }
 
@@ -189,7 +206,6 @@ JSValue d_global_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst prototy
 
 JSValue d_window_named_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst parent)
 {
-    if (!dom->binding_origin) return JS_NewObjectProto(ctx, parent);
     JSClassID id = os64_js_class_id(&window_names_slot);
     const JSClassDef definition = {.class_name = "WindowProperties", .exotic = &window_names_methods};
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0)

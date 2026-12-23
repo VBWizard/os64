@@ -242,10 +242,11 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
   interfaces.
 - **Q5. A DEBTS row**: Chrome puts element handlers on
   `HTMLElement.prototype` and `SVGElement.prototype`, not
-  `Element.prototype`.
+  `Element.prototype`. Paid by MEMBERS.md's slice 3, which moved them
+  there and onto `MathMLElement.prototype`.
 - **Found** counts a slot in the FUNCTION, UNCOMPILED or ERROR state. A
-  handler holding an object that is no function stays with DEBTS.md's row
-  on it, which now says that it also decides the legacy offer.
+  handler holding an object that is no function is found too, and invoked
+  does nothing (n22).
 
 ## As built (2026-12-20)
 
@@ -266,9 +267,10 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
   (`kHandlerKinds` in webanimation.c), so a kind appended later is not
   installed by accident.
 - A handler holding an object (n22) or text that does not compile (n25)
-  is found, so the legacy pass does not run, and the dispatch reports that
-  handler's error (the DEBTS row above): the host's dispatch answers
-  `OS64_JS_EXCEPTION` for those two rows, which the cases expect.
+  is found, so the legacy pass does not run. The object does nothing when
+  invoked, throws nothing and reports nothing, and the listeners after it
+  run, as in Chrome; the text's compile error is reported, so the host's
+  dispatch answers `OS64_JS_EXCEPTION` for n25, which its case expects.
 - A page with handler attributes and no script never gets a runtime, so it
   gets no CSS animation event by either name. That was so before this
   slice.

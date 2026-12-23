@@ -114,9 +114,14 @@ void os64_bell_close(os64_bell_t *bell) {
 typedef struct { bool used; pthread_t thread; int64_t (*fn)(void *); void *arg; } LinkThread;
 static LinkThread s_link_threads[LINK_THREADS];
 static pthread_mutex_t s_link_threads_lock = PTHREAD_MUTEX_INITIALIZER;
-static void *link_thread_main(void *arg) { LinkThread *t = arg; t->fn(t->arg); return NULL; }
-int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name) {
-    (void)name;
+/* Whether this is one of the threads made here, and how far its own reads
+ * have moved os64_micros past the window's: a worker's budget and task
+ * times run on, and what the window measures is left alone. */
+static __thread bool s_link_thread;
+static __thread uint64_t s_link_thread_us;
+static void *link_thread_main(void *arg) { LinkThread *t = arg; s_link_thread = true; t->fn(t->arg); return NULL; }
+/* A thread made with `stack` bytes of stack, 0 for the default. */
+static int64_t link_thread_start(int64_t (*fn)(void *), void *arg, uint64_t stack) {
     pthread_mutex_lock(&s_link_threads_lock);
     int found = -1;
     for (int i = 0; i < LINK_THREADS && found < 0; i++)
@@ -124,10 +129,31 @@ int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name) {
     if (found >= 0) {
         LinkThread *t = &s_link_threads[found];
         t->used = true; t->fn = fn; t->arg = arg;
-        if (pthread_create(&t->thread, NULL, link_thread_main, t) != 0) { t->used = false; found = -1; }
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        if (stack != 0) pthread_attr_setstacksize(&attr, (size_t)stack);
+        if (pthread_create(&t->thread, &attr, link_thread_main, t) != 0) { t->used = false; found = -1; }
+        pthread_attr_destroy(&attr);
     }
     pthread_mutex_unlock(&s_link_threads_lock);
     return found < 0 ? -1 : LINK_THREAD_BASE + found;
+}
+int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name) {
+    (void)name;
+    return link_thread_start(fn, arg, 0);
+}
+/* A dedicated worker's thread (worker.c), with the stack it asks for. */
+int64_t os64_thread_sized(int64_t (*fn)(void *), void *arg, const char *name, uint64_t stack) {
+    (void)name;
+    return link_thread_start(fn, arg, stack);
+}
+/* The threads made and not yet closed. */
+static unsigned link_threads_open(void) {
+    unsigned n = 0;
+    pthread_mutex_lock(&s_link_threads_lock);
+    for (int i = 0; i < LINK_THREADS; i++) n += s_link_threads[i].used;
+    pthread_mutex_unlock(&s_link_threads_lock);
+    return n;
 }
 int64_t os64_thread_join(int32_t handle, int64_t *retval) {
     if (retval) *retval = 0;

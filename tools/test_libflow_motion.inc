@@ -42,7 +42,7 @@ static flow_timeline_t *motion_meet(const os64_html_document_t *doc, const os64_
                                     double now, bool *ok)
 {
     flow_timeline_t *none = flow_timeline_new(doc);
-    flow_timeline_t *t = none != NULL ? f_timeline_begin(none) : NULL;
+    flow_timeline_t *t = none != NULL ? f_timeline_begin(none, now, false) : NULL;
     *ok = t != NULL && f_timeline_element(t, n, GARB_PSEUDO_NONE, m, now) && f_timeline_end(t, true);
     flow_timeline_free(none);
     return t;
@@ -1492,7 +1492,7 @@ typedef struct {
 
 static bool timeline_layout(flow_timeline_t **shown, double now, bool complete, int count, const Meet *meets)
 {
-    flow_timeline_t *t = f_timeline_begin(*shown);
+    flow_timeline_t *t = f_timeline_begin(*shown, now, false);
     bool ok = t != NULL;
     for (int i = 0; ok && i < count; i++)
         ok = f_timeline_element(t, meets[i].n, GARB_PSEUDO_NONE, meets[i].m, now);
@@ -1543,6 +1543,21 @@ static void motion_timeline_cases(void)
                   (const double[6]){1, 0, 0, 1, 75, 0});
     moving_close(&m);
 
+    // Animations off with the timeline laid, as yonder's face lays it: the
+    // complete layout styles no animation and keeps its record, so turned
+    // on again, the animation runs on from its start.
+    moving_open(&m, MOTION_STYLE
+        "@keyframes mv{from{transform:translateX(0)}to{transform:translateX(100px)}}"
+        "</style><div id=a style='animation:mv 1s linear'></div>", 1000);
+    m.p.env.animations_off = true;
+    moving_again(&m, 1500);
+    expect_matrix("motion: animations off, its rules' style", &m, "a", (const double[6]){1, 0, 0, 1, 0, 0});
+    m.p.env.animations_off = false;
+    moving_again(&m, 1750);
+    expect_matrix("motion: animations on again, it runs on from its start", &m, "a",
+                  (const double[6]){1, 0, 0, 1, 75, 0});
+    moving_close(&m);
+
     // Animations 1 § 2's matching, and the records' lives, told directly:
     // each layout begun from the timeline shown and, when it comes through,
     // shown (timeline_layout); a record's start read as when its ten
@@ -1581,7 +1596,7 @@ static void motion_timeline_cases(void)
     FMotion gm = {.anims = &g, .nanims = 1, .ncss = 1};
     flow_timeline_t *gt = flow_timeline_new(doc);
     ok = timeline_layout(&gt, 20000, true, 1, (Meet[]){{z, &gm}});
-    flow_timeline_t *short_of = f_timeline_begin(gt);
+    flow_timeline_t *short_of = f_timeline_begin(gt, 20000, false);
     allocations = 0;
     fail_single = true;
     fail_at = 1;
@@ -1605,7 +1620,7 @@ static void motion_timeline_cases(void)
     flow_timeline_t *ut = flow_timeline_new(doc);
     ok = timeline_layout(&ut, 40000, true, 1, (Meet[]){{z, &uone}});
     ua[0].timing.paused = true;
-    flow_timeline_t *unshown = f_timeline_begin(ut);
+    flow_timeline_t *unshown = f_timeline_begin(ut, 40500, false);
     ok = ok && unshown != NULL && f_timeline_element(unshown, z, GARB_PSEUDO_NONE, &utwo, 40500) &&
          f_timeline_end(unshown, false);
     flow_timeline_free(unshown);
@@ -1674,7 +1689,7 @@ static void motion_timeline_cases(void)
     ok = timeline_layout(&tl, 18000, true, 2, (Meet[]){{y, &pausing}, {x, &just_a}});
     int32_t kept_records = f_timeline_records(tl), kept_elements = f_timeline_elements(tl);
     u.timing.paused = true;
-    flow_timeline_t *failed = f_timeline_begin(tl);
+    flow_timeline_t *failed = f_timeline_begin(tl, 18200, false);
     ok = ok && failed != NULL && f_timeline_element(failed, y, GARB_PSEUDO_NONE, &pausing, 18200) &&
          f_timeline_element(failed, x, GARB_PSEUDO_NONE, &a_and_b, 18200) && f_timeline_element(failed, z, GARB_PSEUDO_NONE, &one, 18200);
     bool grew = f_timeline_records(failed) == kept_records + 2;

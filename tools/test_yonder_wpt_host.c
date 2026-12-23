@@ -11,8 +11,8 @@
  * clocks, the disk), so a page here takes the path a page from the network
  * takes in yonder: a navigation, a head, the body in the stream's chunks,
  * the verdict, then turns of the loop. Its modern switch is on, as yonder's
- * is unless yonder.conf says otherwise, and so is DOM Range's under it
- * (settings.h); --modern-off turns both off, which is
+ * is unless yonder.conf says otherwise, and so are DOM Range's and shadow
+ * trees' under it (settings.h); --modern-off turns all three off, which is
  * how a slice shows its required tests are its own surface's: then every
  * [required] test that passes is listed as LEAKED and fails the run, the
  * baseline is not compared (it is the switch on's), and --update is
@@ -23,12 +23,16 @@
  * its tests, their types and the pages each script test makes). Without
  * it, the same found by file name: under <dir>, every .html or .htm that
  * names /resources/testharness.js, and every .any.js and .window.js through
- * the page WPT generates for its window variant; nothing under a support,
- * resources, reference, crashtests or tools directory, no -ref, -notref or
- * -manual file, and no .worker.js (there are no workers). A .any.js whose
- * META global= names no window is not run either. Each variant (a META
- * variant= line, a <meta name=variant>) is a page of its own. A page is
- * named as WPT names it, relative to <dir>: `a.html`, `b.any.html?1-10`.
+ * the page WPT generates for its window variant, and every .any.js and
+ * .worker.js through the page it generates to run the test in a dedicated
+ * worker (WPT's serve tool's WorkersHandler, whose worker script for an
+ * .any.js is generated too: wpt_any_worker_js); nothing under a support,
+ * resources, reference, crashtests or tools directory, and no -ref,
+ * -notref or -manual file. An .any.js runs in each of the window and the
+ * dedicated worker that its META global= names (none: both, WPT's
+ * default). Each variant (a META variant= line, a <meta name=variant>) is
+ * a page of its own. A page is named as WPT names it, relative to <dir>:
+ * `a.html`, `b.any.html?1-10`, `b.any.worker.html?1-10`.
  * A test file that cannot be read whole is listed all the same, as the page
  * it would most simply make, so its run is UNJUDGED below, as a
  * manifest-listed page's is. A page the expectation file excludes is not
@@ -64,6 +68,35 @@
  * same order every run. The microsecond clock a script task's deadline is
  * measured against advances by the same wait and by 1 ms at each read, so a script that never ends is
  * ended, and its page has no results.
+ *
+ * The window's own clock, which performance.now(), the document timeline
+ * and an idle deadline read, is one instant with two faces: a read of its
+ * microseconds costs WPT_READ_MS (1 ms) of it, and a read of its
+ * milliseconds costs nothing. Without the cost the clock stood still
+ * through a whole task: performance.now() was 0 in a page's first task
+ * and a spin on it never ended. The cost is a whole millisecond because
+ * the millisecond face holds no fraction: a read that moved the clock
+ * less would leave an instant's millisecond face reading earlier than a
+ * microsecond read made before it, and a time the window takes from one
+ * face (a frame's, an animation's start) would come out later than a time
+ * taken after it from the other (an animation sampled before its start).
+ * It is also what a read of the script deadline's clock costs. What reads
+ * cost passes for time like any other: it brings a timer due sooner and
+ * counts against the budget.
+ *
+ * THE FRAMES: the window's animation work (the Web Animations update,
+ * requestAnimationFrame's callbacks, CSS animations, ResizeObserver) runs
+ * only in a display frame it asked for, and the runner is the display.
+ * After each turn an open frame closes and the window looks, as after its
+ * paint, at whether frame work is due; if it is, it asks, and the request
+ * the stub counts stays out (frame_plan_t's `asked`). A request out is not
+ * something owed, so the loop still comes to rest; the runner answers it
+ * at the clock's next tick (wpt_frame), once, and never answers a frame
+ * nobody asked for. A page with an animation running sees a frame a tick
+ * and still ends by the harness's rules: it reports, or the budget runs
+ * out. The frame's blank is the tick's time and its period the tick's
+ * 10 ms, not a display's 16.7 ms, so a page that measures frames measures
+ * the runner and no timing expectation may be taken from it.
  *
  * THE RESULTS: one line per test, `STATUS<tab>page<tab>name`, and a tab
  * and the harness's message when it gave one; a page that never reported
@@ -126,11 +159,16 @@
 #define WPT_REPORT_PATH "resources/testharnessreport.js"
 #define WPT_RESULTS_ID "os64-wpt-results"
 #define WPT_TICK_MS 10
+/* What a read of the window's microsecond clock costs (THE CLOCK). */
+#define WPT_READ_MS 1
 #define WPT_BUDGET_MS 60000
 #define WPT_LONG_BUDGET_MS 180000
 #define WPT_FILE_MAX (16u * 1024u * 1024u)
 
-typedef enum { WPT_HTML, WPT_ANY, WPT_WINDOW } wpt_kind_t;
+/* A page's kind: a test's own HTML; the page WPT makes for a script test's
+ * window (any, window); the page it makes to run a script test in a
+ * dedicated worker (any.worker: an .any.js's, worker: a .worker.js's). */
+typedef enum { WPT_HTML, WPT_ANY, WPT_WINDOW, WPT_ANY_WORKER, WPT_WORKER } wpt_kind_t;
 
 typedef struct {
     char *name;                 /* as WPT names the page, relative to <dir> */
@@ -301,8 +339,9 @@ static bool wpt_read_pages(const char *path, wpt_list_t *skipped) {
                 ok=false;
                 continue;
             }
-            if(strcmp(field[3],"html") && strcmp(field[3],"any") && strcmp(field[3],"window"))
-                bad="its kind is none of html, any and window";
+            if(strcmp(field[3],"html") && strcmp(field[3],"any") && strcmp(field[3],"window") &&
+               strcmp(field[3],"anyworker") && strcmp(field[3],"worker"))
+                bad="its kind is none of html, any, window, anyworker and worker";
             else if(strcmp(field[4],"long") && strcmp(field[4],"normal"))
                 bad="its timeout is neither long nor normal";
             if(bad!=NULL) {
@@ -310,7 +349,11 @@ static bool wpt_read_pages(const char *path, wpt_list_t *skipped) {
                 ok=false;
                 continue;
             }
-            wpt_kind_t kind=!strcmp(field[3],"any") ? WPT_ANY : !strcmp(field[3],"window") ? WPT_WINDOW : WPT_HTML;
+            wpt_kind_t kind=!strcmp(field[3],"any")       ? WPT_ANY
+                           : !strcmp(field[3],"window")    ? WPT_WINDOW
+                           : !strcmp(field[3],"anyworker") ? WPT_ANY_WORKER
+                           : !strcmp(field[3],"worker")    ? WPT_WORKER
+                                                           : WPT_HTML;
             char *source=wpt_join(wpt_root,field[2]);
             wpt_page_add(wpt_strdup(field[1]),source,field[2],kind,!strcmp(field[4],"long"));
             free(source);
@@ -379,7 +422,7 @@ static bool wpt_html_meta(const char *html, size_t len, const char *name, const 
 typedef struct {
     wpt_list_t scripts, variants;
     char *title;
-    bool long_timeout, any_global, window;
+    bool long_timeout, any_global, window, dedicated;
 } wpt_meta_t;
 static void wpt_script_meta(const char *src, wpt_meta_t *m) {
     memset(m,0,sizeof(*m));
@@ -412,6 +455,8 @@ static void wpt_script_meta(const char *src, wpt_meta_t *m) {
                 size_t tl=strlen(t);
                 while(tl>0 && t[tl-1]==' ') t[--tl]='\0';
                 if(!strcmp(t,"window") || !strcmp(t,"default")) m->window=true;
+                if(!strcmp(t,"dedicatedworker") || !strcmp(t,"worker") || !strcmp(t,"default"))
+                    m->dedicated=true;
             }
         }
         free(key); free(value);
@@ -435,9 +480,9 @@ static bool wpt_skipped_file(const char *name) {
 static void wpt_consider(const char *source, const char *rel) {
     const char *slash=strrchr(rel,'/'), *name=slash ? slash+1 : rel;
     if(wpt_skipped_file(name)) return;
-    bool any=wpt_ends(name,".any.js"), window=wpt_ends(name,".window.js");
+    bool any=wpt_ends(name,".any.js"), window=wpt_ends(name,".window.js"), worker=wpt_ends(name,".worker.js");
     bool html=wpt_ends(name,".html") || wpt_ends(name,".htm");
-    if(!any && !window && !html) return;
+    if(!any && !window && !worker && !html) return;
     size_t len=0;
     char *bytes=wpt_slurp(source,&len);
     char *checkout_rel=wpt_join(wpt_dir,rel);
@@ -446,19 +491,23 @@ static void wpt_consider(const char *source, const char *rel) {
          * page it would most simply make, and its run says UNJUDGED, as a
          * manifest-listed page's does: left out, it would read as a page
          * gone and --update would drop its passes. */
-        int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : ".window.js"));
-        wpt_page_add(any || window ? wpt_fmt("%.*s%s",stem,rel,any ? ".any.html" : ".window.html")
-                                   : wpt_strdup(rel),
-                     source,checkout_rel,any ? WPT_ANY : window ? WPT_WINDOW : WPT_HTML,-1);
-    } else if(any || window) {
+        int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : window ? ".window.js" : ".worker.js"));
+        wpt_page_add(any || window || worker
+                         ? wpt_fmt("%.*s%s",stem,rel,any ? ".any.html" : window ? ".window.html" : ".worker.html")
+                         : wpt_strdup(rel),
+                     source,checkout_rel,any ? WPT_ANY : window ? WPT_WINDOW : worker ? WPT_WORKER : WPT_HTML,-1);
+    } else if(any || window || worker) {
         wpt_meta_t m;
         wpt_script_meta(bytes,&m);
-        if(!any || !m.any_global || m.window) {
-            int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : ".window.js"));
-            if(m.variants.n==0) wpt_list_add(&m.variants,wpt_strdup(""));
-            for(size_t i=0;i<m.variants.n;i++)
+        int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : window ? ".window.js" : ".worker.js"));
+        if(m.variants.n==0) wpt_list_add(&m.variants,wpt_strdup(""));
+        for(size_t i=0;i<m.variants.n;i++) {
+            if(window || (any && (!m.any_global || m.window)))
                 wpt_page_add(wpt_fmt("%.*s%s%s",stem,rel,any ? ".any.html" : ".window.html",m.variants.v[i]),
                     source,checkout_rel,any ? WPT_ANY : WPT_WINDOW,-1);
+            if(worker || (any && (!m.any_global || m.dedicated)))
+                wpt_page_add(wpt_fmt("%.*s%s%s",stem,rel,any ? ".any.worker.html" : ".worker.html",m.variants.v[i]),
+                    source,checkout_rel,any ? WPT_ANY_WORKER : WPT_WORKER,-1);
         }
         wpt_meta_free(&m);
     } else if(wpt_find(bytes,len,"/resources/testharness.js")!=NULL) {
@@ -644,9 +693,11 @@ static char *wpt_substitute(const char *bytes, size_t len, const char *query, si
     return out;
 }
 
+static char *wpt_any_worker_js(const char *src, const char *path);
+
 /* What an address serves, malloc'd with its length: a file of the
- * checkout, or the report script this runner serves in place of the
- * suite's; NULL for anything this runner does not serve, and for a file
+ * checkout, the worker script WPT's server generates for an .any.js, or
+ * the report script this runner serves in place of the suite's; NULL for anything this runner does not serve, and for a file
  * that is there and does not read whole, which sets wpt_serve_broken. */
 static char *wpt_serve(const char *url, size_t *len) {
     const char *from=wpt_path_of(url);
@@ -673,6 +724,24 @@ static char *wpt_serve(const char *url, size_t *len) {
     /* Nothing above the checkout, and no server-side handler. */
     if(!strcmp(path,"..") || !strncmp(path,"../",3) || strstr(path,"/../")!=NULL ||
        wpt_ends(path,"/..") || wpt_ends(path,".py")) {
+    } else if(wpt_ends(path,".any.worker.js")) {
+        /* The worker script WPT's server generates for an .any.js, which
+         * is the file named; nothing when that is not there. */
+        char *any=wpt_fmt("%.*s.any.js",(int)(strlen(path)-strlen(".any.worker.js")),path);
+        char *file=wpt_join(wpt_root,any);
+        struct stat st;
+        if(stat(file,&st)==0 && S_ISREG(st.st_mode)) {
+            size_t src_len=0;
+            char *src=wpt_slurp(file,&src_len);
+            if(src==NULL) wpt_serve_broken=true;
+            else {
+                bytes=wpt_any_worker_js(src,any);
+                *len=strlen(bytes);
+                free(src);
+            }
+        }
+        free(file);
+        free(any);
     } else if(!strcmp(path,WPT_REPORT_PATH)) {
         bytes=wpt_must(malloc(wpt_report_len+1));
         memcpy(bytes,wpt_report_bytes,wpt_report_len+1);
@@ -808,7 +877,27 @@ static bool wpt_answer(void) {
         os64_work_id_t id=script_jobs[0].id; yonder_script_job_t *job=script_jobs[0].job;
         script_jobs[0]=script_jobs[--nscript_jobs];
         size_t len=0;
-        char *bytes=wpt_serve(job->url,&len);
+        /* A blob: script is its entry's bytes and a data: script its URL's
+         * body, as the script job reads them (a worker's may be either);
+         * every other is the checkout's. */
+        char *bytes=NULL;
+        uint8_t *body=NULL;
+        char type[128];
+        if(job->blob!=NULL) {
+            len=os64_dom_blob_length(job->blob);
+            bytes=wpt_must(malloc(len+1));
+            if(len) memcpy(bytes,os64_dom_blob_bytes(job->blob),len);
+            bytes[len]='\0';
+        } else if(strncmp(job->url,"data:",5)==0) {
+            if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
+                bytes=wpt_must(malloc(len+1));
+                if(len) memcpy(bytes,body,len);
+                bytes[len]='\0';
+                os64_free(body);
+            }
+        } else {
+            bytes=wpt_serve(job->url,&len);
+        }
         yonder_script_t *got=wpt_product(sizeof(*got));
         if(bytes!=NULL) {
             got->ok=true; got->length=len; got->source=wpt_product(len+1);
@@ -860,10 +949,25 @@ static bool wpt_answer(void) {
     return any;
 }
 
+/* The window's workers left as yonder's leave leaves them, before the page
+ * departs: every worker told to go, every thread joined and closed. */
+static void workers_leave(void) {
+    yonder_workers_leave_begin(s_workers);
+    yonder_workers_free(s_workers);
+    s_workers=NULL;
+}
+
 /* Turns of the loop until none has anything more to do now: false when
  * they never stop. */
 static bool wpt_turns(void) {
     for(int i=0;i<100000;i++) {
+        /* A page's dedicated workers run on threads of their own, against
+         * this clock: asked before the turns, so whatever one queued
+         * before it came to rest is seen by them, and the loop moves the
+         * clock only once every worker is at rest (a worker's own reads
+         * move it too: s_worker_reads_move). */
+        bool quiet=yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
+        workers_turn();
         bool more=stream_turn();
         more=coming_turn() || more;
         if (s_web_audio) more=media_turn() || more;
@@ -878,9 +982,31 @@ static bool wpt_turns(void) {
          * frame boundary so subsequent animation requests can become due. */
         motion_painted();
         more=wpt_answer() || more;
-        if(wpt_navigated || !more) return true;
+        /* The turn's display frame, if it had one, closes, and the look
+         * after it asks for the next while frame work is due, as the
+         * window's own loop does after its paint (pictures_schedule). A
+         * request that is out is not more to do now: wpt_frame answers it
+         * at the clock's next tick. */
+        frame_close();
+        if(frame_plan_step(&s_frames,frame_work_due(),yonder_now_ms()).ask) frame_ask();
+        if(wpt_navigated || (!more && quiet)) return true;
+        if(!more) link_nap();   /* the workers' threads have the CPU */
     }
     return false;
+}
+
+/* The display frame the window asked for, answered: once a request is out,
+ * at the clock's tick, its blank that tick's time and its period the
+ * tick's, as the compositor answers a request at the next blank. Nothing is
+ * answered when nothing was asked, so a page with no frame work never sees
+ * a frame, and one whose animation runs sees one a tick. */
+static void wpt_frame(void) {
+    if(!s_frames.asked) return;
+    uint64_t number=s_frames.number+1, blank=yonder_now_us();
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_FRAME,
+        .frame={.number_lo=(uint32_t)number,.number_hi=(uint32_t)(number>>32),
+                .blank_lo=(uint32_t)blank,.blank_hi=(uint32_t)(blank>>32),.period_ns=WPT_TICK_MS*1000000u}};
+    frame_answered(&ev);
 }
 
 /* `s` as an attribute's value or a title's text, malloc'd. */
@@ -900,8 +1026,67 @@ static void wpt_append(char **html, char *text) {
     *html=joined;
 }
 
-/* The page WPT generates for a script test's window variant (its serve
- * tool's any.html and window.html), malloc'd. */
+/* The page WPT generates to run a script test in a dedicated worker (its
+ * serve tool's WorkersHandler), malloc'd: the harness, and the test's
+ * worker script, which for an .any.js is generated (wpt_any_worker_js). */
+static char *wpt_worker_wrapper(const wpt_page_t *page, const wpt_meta_t *m) {
+    char *html=wpt_strdup("<!doctype html>\n<meta charset=utf-8>\n"), *esc;
+    if(m->long_timeout) wpt_append(&html,wpt_strdup("<meta name=\"timeout\" content=\"long\">\n"));
+    if(m->title!=NULL) { esc=wpt_escape(m->title); wpt_append(&html,wpt_fmt("<title>%s</title>\n",esc)); free(esc); }
+    const char *query=strchr(page->name,'?');
+    size_t stem=strlen(page->rel)-strlen(page->kind==WPT_ANY_WORKER ? ".any.js" : ".worker.js");
+    char *path=wpt_fmt("/%.*s%s%s",(int)stem,page->rel,page->kind==WPT_ANY_WORKER ? ".any.worker.js" : ".worker.js",
+                       query!=NULL ? query : "");
+    esc=wpt_escape(path);
+    free(path);
+    wpt_append(&html,wpt_fmt("<script src=\"/resources/testharness.js\"></script>\n"
+        "<script src=\"/resources/testharnessreport.js\"></script>\n<div id=log></div>\n"
+        "<script>\nfetch_tests_from_worker(new Worker(\"%s\"));\n</script>\n",esc));
+    free(esc);
+    return html;
+}
+
+/* A string for inside a JavaScript string literal in double quotes, as
+ * WPT's serve tool writes a META value into one: backslash and quote
+ * escaped. Malloc'd. */
+static char *wpt_js_quoted(const char *text) {
+    char *out=wpt_must(malloc(strlen(text)*2+1)), *at=out;
+    for(const char *p=text;*p;p++) {
+        if(*p=='\\' || *p=='"') *at++='\\';
+        *at++=*p;
+    }
+    *at='\0';
+    return out;
+}
+
+/* The worker script WPT generates for an .any.js run in a dedicated worker
+ * (its serve tool's ClassicWorkerHandler), `src` being the .any.js and
+ * `path` its address's path: the harness, the META scripts and title, the
+ * test, done(). Malloc'd. */
+static char *wpt_any_worker_js(const char *src, const char *path) {
+    wpt_meta_t m;
+    wpt_script_meta(src,&m);
+    char *js=wpt_strdup("self.GLOBAL = {\n"
+        "  isWindow: function() { return false; },\n"
+        "  isWorker: function() { return true; },\n"
+        "  isShadowRealm: function() { return false; },\n};\n"
+        "importScripts(\"/resources/testharness.js\");\n"), *q;
+    if(m.title!=NULL) { q=wpt_js_quoted(m.title); wpt_append(&js,wpt_fmt("self.META_TITLE = \"%s\";\n",q)); free(q); }
+    for(size_t i=0;i<m.scripts.n;i++) {
+        q=wpt_js_quoted(m.scripts.v[i]);
+        wpt_append(&js,wpt_fmt("importScripts(\"%s\");\n",q));
+        free(q);
+    }
+    q=wpt_js_quoted(path);
+    wpt_append(&js,wpt_fmt("importScripts(\"/%s\");\ndone();\n",q));
+    free(q);
+    wpt_meta_free(&m);
+    return js;
+}
+
+/* The page WPT generates for a script test (its serve tool's any.html and
+ * window.html for a window, WorkersHandler's for a dedicated worker),
+ * malloc'd. */
 static char *wpt_wrapper(const wpt_page_t *page, bool *long_timeout) {
     size_t len=0;
     char *src=wpt_slurp(page->source,&len);
@@ -910,6 +1095,11 @@ static char *wpt_wrapper(const wpt_page_t *page, bool *long_timeout) {
     wpt_script_meta(src,&m);
     free(src);
     *long_timeout=m.long_timeout;
+    if(page->kind==WPT_ANY_WORKER || page->kind==WPT_WORKER) {
+        char *html=wpt_worker_wrapper(page,&m);
+        wpt_meta_free(&m);
+        return html;
+    }
     char *html=wpt_strdup("<!doctype html>\n<meta charset=utf-8>\n"), *esc;
     if(m.title!=NULL) { esc=wpt_escape(m.title); wpt_append(&html,wpt_fmt("<title>%s</title>\n",esc)); free(esc); }
     if(m.long_timeout) wpt_append(&html,wpt_strdup("<meta name=\"timeout\" content=\"long\">\n"));
@@ -989,16 +1179,26 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     stream_window();
     pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
     g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
+    now_us_read_ms=WPT_READ_MS;
+    /* Each page's frames start from none: the clock starts again, and a
+     * frame plan that remembered the last page's times would hand this
+     * page's animations a time from that page's end. */
+    s_frames=(frame_plan_t){0};
     g.modern=!wpt_modern_off;
     s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
     if (s_web_audio) yonder_audio_graph_init(offline_ready);
     s_ranges=true;
+    s_shadow_dom=true;
     wpt_navigated=false;
+    /* The window's dedicated workers, made as yonder makes them, and left
+     * at the page's end as its leave leaves them. */
+    workers_begin();
+    s_worker_reads_move=true;
     start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     if(pool_work.job==NULL || !g.stream.active) {
         out->unjudged=true;
         out->why="the window did not start the navigation";
-        free(html); free(url); stream_window_drop(); clock_step=0;
+        free(html); free(url); workers_leave(); stream_window_drop(); clock_step=0; now_us_read_ms=0;
         return;
     }
     way_head_t h=stream_head("text/html","",false);
@@ -1042,6 +1242,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
         if (s_web_audio) nanosleep(&(struct timespec){.tv_nsec=100000}, NULL);
         now_ms+=WPT_TICK_MS;
         clock_us+=(int64_t)WPT_TICK_MS*1000;
+        wpt_frame();
     }
     if(text!=NULL) {
         out->reported=true;
@@ -1050,12 +1251,13 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
         free(text);
     }
     while(wpt_answer()) {}
+    workers_leave();
     stream_window_drop();
     pool_submit_hook=NULL;pool_cancel_hook=NULL;
     check(wpt_nimages==0,"wpt: image jobs released");
     check(nscript_jobs==0,"wpt: every script fetch was answered or cancelled");
     nscript_jobs=0;
-    clock_step=0;
+    clock_step=0; now_us_read_ms=0;
     if(wpt_serve_broken) {
         wpt_list_free(&out->lines);
         out->reported=false;
@@ -1410,6 +1612,25 @@ int main(int argc, char **argv) {
     free(wpt_report_bytes);
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
+    /* The unseen canvases' list (unseen_canvas_keep) is yonder's and lives
+     * as long as its process: freed here for the heap's count. */
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
+    /* The window's link table (windows_table), made at a page's first
+     * window.open, is yonder's process's too. A link a page left open
+     * would be read freed under its thread, so it is a check that fails by
+     * name instead, and the table is kept. */
+    if(s_links!=NULL) {
+        links_counts_t c; links_counts(s_links,&c);
+        bool idle=c.live==0;
+        for(uint32_t i=0;i<LINKS_SLOTS && idle;i++) {
+            links_info_t info; links_info(s_links,i,&info);
+            idle=info.state==LINKS_FREE;
+        }
+        check(idle,"wpt: no window a page opened is left linked at the end");
+        if(idle) { links_free(s_links); s_links=NULL; }
+    }
     check(live==0,"native and engine heap is empty");
     /* Written last, and only by a run that can be judged, since the only
      * thing that may change the file is a page run to a verdict: a fault

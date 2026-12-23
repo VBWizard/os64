@@ -48,6 +48,7 @@ idlharness.https.window.html	Document interface: attribute onpointerleave
 idlharness.https.window.html	Document interface: attribute onpointermove
 idlharness.https.window.html	Document interface: attribute onpointerout
 idlharness.https.window.html	Document interface: attribute onpointerover
+idlharness.https.window.html	Document interface: attribute onpointerrawupdate
 idlharness.https.window.html	Document interface: attribute onpointerup
 idlharness.https.window.html	Document interface: document must inherit property "ongotpointercapture" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onlostpointercapture" with the proper type
@@ -58,6 +59,7 @@ idlharness.https.window.html	Document interface: document must inherit property 
 idlharness.https.window.html	Document interface: document must inherit property "onpointermove" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onpointerout" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onpointerover" with the proper type
+idlharness.https.window.html	Document interface: document must inherit property "onpointerrawupdate" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onpointerup" with the proper type
 idlharness.https.window.html	Element includes ChildNode: member names are unique
 idlharness.https.window.html	Element includes NonDocumentTypeChildNode: member names are unique
@@ -72,6 +74,17 @@ idlharness.https.window.html	Element interface: document.body must inherit prope
 idlharness.https.window.html	HTMLElement includes ElementContentEditable: member names are unique
 idlharness.https.window.html	HTMLElement includes GlobalEventHandlers: member names are unique
 idlharness.https.window.html	HTMLElement includes HTMLOrSVGOrMathMLElement: member names are unique
+idlharness.https.window.html	HTMLElement interface: attribute ongotpointercapture
+idlharness.https.window.html	HTMLElement interface: attribute onlostpointercapture
+idlharness.https.window.html	HTMLElement interface: attribute onpointercancel
+idlharness.https.window.html	HTMLElement interface: attribute onpointerdown
+idlharness.https.window.html	HTMLElement interface: attribute onpointerenter
+idlharness.https.window.html	HTMLElement interface: attribute onpointerleave
+idlharness.https.window.html	HTMLElement interface: attribute onpointermove
+idlharness.https.window.html	HTMLElement interface: attribute onpointerout
+idlharness.https.window.html	HTMLElement interface: attribute onpointerover
+idlharness.https.window.html	HTMLElement interface: attribute onpointerrawupdate
+idlharness.https.window.html	HTMLElement interface: attribute onpointerup
 idlharness.https.window.html	MouseEvent interface object length
 idlharness.https.window.html	MouseEvent interface object name
 idlharness.https.window.html	MouseEvent interface: attribute altKey
@@ -80,6 +93,8 @@ idlharness.https.window.html	MouseEvent interface: attribute buttons
 idlharness.https.window.html	MouseEvent interface: attribute clientX
 idlharness.https.window.html	MouseEvent interface: attribute clientY
 idlharness.https.window.html	MouseEvent interface: attribute ctrlKey
+idlharness.https.window.html	MouseEvent interface: attribute layerX
+idlharness.https.window.html	MouseEvent interface: attribute layerY
 idlharness.https.window.html	MouseEvent interface: attribute metaKey
 idlharness.https.window.html	MouseEvent interface: attribute relatedTarget
 idlharness.https.window.html	MouseEvent interface: attribute screenX
@@ -99,6 +114,8 @@ idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "ctrlKey" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "getModifierState(DOMString)" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "initMouseEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long, optional long, optional long, optional long, optional long, optional boolean, optional boolean, optional boolean, optional boolean, optional short, optional EventTarget?)" with the proper type
+idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "layerX" with the proper type
+idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "layerY" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "metaKey" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "relatedTarget" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "screenX" with the proper type
@@ -193,6 +210,7 @@ idlharness.https.window.html	Window interface: attribute onpointerleave
 idlharness.https.window.html	Window interface: attribute onpointermove
 idlharness.https.window.html	Window interface: attribute onpointerout
 idlharness.https.window.html	Window interface: attribute onpointerover
+idlharness.https.window.html	Window interface: attribute onpointerrawupdate
 idlharness.https.window.html	Window interface: attribute onpointerup
 idlharness.https.window.html	Window interface: window must inherit property "ongotpointercapture" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onlostpointercapture" with the proper type
@@ -203,9 +221,63 @@ idlharness.https.window.html	Window interface: window must inherit property "onp
 idlharness.https.window.html	Window interface: window must inherit property "onpointermove" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onpointerout" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onpointerover" with the proper type
+idlharness.https.window.html	Window interface: window must inherit property "onpointerrawupdate" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onpointerup" with the proper type
 idlharness.https.window.html	idl_test setup
 idlharness.https.window.html	idl_test validation
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.offsetX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.offsetX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.offsetY
+pointerevent_pointerrawupdate.https.html	onpointerrawupdate is exposed
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If one of the values in both sets is provided, the other value in the set is initialized with the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If only one of the values (tiltX, tiltY) or (azimuthAngle, altitudeAngle) is available the other one is set to the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	azimuth/altitude to tiltX/tiltY when azimuth=0 and altitude=0
