@@ -4076,7 +4076,9 @@ static void door_sandbox_invariant_cases(door_settled_fn settled)
  * body attribute is the old document's and goes with it, so the arrival's
  * attribute of the same text is a new set, which a word refusing scripts
  * never compiles; one assigned as a function is the kept window's own and
- * still runs. The twin with no sandbox compiles the arrival's attribute. */
+ * still runs. The twin with no sandbox compiles the arrival's attribute.
+ * An arrival with no such attribute leaves the slot empty, sandboxed or
+ * not. */
 static void door_sandbox_handler_keep_cases(door_settled_fn settled)
 {
     static const char arrived[] =
@@ -4108,6 +4110,37 @@ static void door_sandbox_handler_keep_cases(door_settled_fn settled)
                       "assert(globalThis.attr_heard===1,'attribute');assert(globalThis.fn_heard===1,'assigned');",
             flagged ? "frames door sandbox handlers: the old attribute's handler is silent, the assigned one heard"
                     : "frames door sandbox handlers: with no sandbox the arrival's attribute is compiled");
+        door_close(&page);
+        door_check(settled(), "frames door sandbox handlers: teardown returns every allocation");
+    }
+
+    /* The arrival with no such attribute: the compiled handler goes with
+     * the old document and nothing takes its slot, with a sandbox word
+     * and without one. */
+    static const char bare[] = "<!DOCTYPE html><html><head></head><body></body></html>";
+    for (int flagged = 1; flagged >= 0; flagged--) {
+        DoorPage page;
+        os64_js_outcome_t out;
+        door_check(door_open(&page, true, true) && door_root(&page), "frames door sandbox handlers: a parent");
+        DoorBlank blank = door_blank(&page, "one");
+        door_check(blank.context != NULL, "frames door sandbox handlers: a born about:blank with no sandbox");
+        door_run(blank.child.realm,
+            "document.body.setAttribute('onmessage','globalThis.attr_heard=1');"
+            "assert(typeof onmessage==='function','compiled');",
+            "frames door sandbox handlers: one compiled from the body");
+        os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL,
+            flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0};
+        os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+        os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
+        door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+            "frames door sandbox handlers: the keep into a body with no handler");
+        if (parser) door_arrival_feed(parser, bare);
+        else os64_dom_context_keep_abandon(keep);
+        door_run(blank.child.realm,
+            "dispatchEvent(new Event('message'));"
+            "assert(globalThis.attr_heard===undefined,'attribute');assert(onmessage===null,'none');",
+            flagged ? "frames door sandbox handlers: a compiled handler is gone after a keep into a body without it"
+                    : "frames door sandbox handlers: ... and with no sandbox too");
         door_close(&page);
         door_check(settled(), "frames door sandbox handlers: teardown returns every allocation");
     }

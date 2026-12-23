@@ -52,7 +52,7 @@ mutants = [
      '    {"allow-same-site-none-cookies", WAY_SANDBOX_SAME_SITE_NONE},\n'
      '    {"allow-top-navigation-to-custom-protocols", WAY_SANDBOX_CUSTOM_PROTOCOLS},\n'),
     # Matching.
-    ('case-sensitive', 'lower(token[n]) == name[n]', 'token[n] == name[n]'),
+    ('case-sensitive', 'lower(token[n]) == name[n]', 'token[n] == lower(name[n])'),
     ('prefix-matches', 'if (n == length && name[n] == \'\\0\')', 'if (n == length)'),
     ('suffix-matches', 'if (n == length && name[n] == \'\\0\')', "if (name[n] == '\\0')"),
     # The split.
