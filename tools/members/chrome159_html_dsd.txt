@@ -1,6 +1,7 @@
 # Chrome 159's answers to tools/members/html_dsd.js, its six pages in order, one line a
-# log() call, the document parser's own line left out (DEBTS.md: the document parser makes no
-# declarative roots). Read by tools/test_dom_members_html.inc.
+# log() call, the document parser's own line left out (the DOM host's pages are not parsed as
+# a navigation's document; tools/test_yonder_dsd_document.inc holds yonder's document parser to
+# Chrome's trees). Read by tools/test_dom_members_html.inc.
 lengths: setHTMLUnsafe 1 getHTML 0 SR.setHTMLUnsafe 1 parseHTMLUnsafe function 1
 own Element.setHTMLUnsafe length 1
 own Element.getHTML length 0
