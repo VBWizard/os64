@@ -1132,6 +1132,93 @@ IN: -webkit-transform-origin: left
 OUT: transform-origin: 0% 50% 0px
 IN: -moz-animation: spin 1s
 OUT: unknown
+
+# ── Transitions (Transitions 1 § 2, 2 § 3; TRANSITIONS.md) ──
+# Each longhand a list, one item a transition. What a transition names is a
+# STRING: a name libgarb reads in its table's spelling, any other as
+# written (Chrome 159 writes `OPACITY` as opacity, `FooBar` as written, an
+# alias as the alias).
+IN: transition-property: opacity, OPACITY, FooBar, -WEBKIT-TRANSFORM, word-wrap
+OUT: transition-property: "opacity", "opacity", "FooBar", "-webkit-transform", "word-wrap"
+IN: transition-property: all, opacity
+OUT: transition-property: all, "opacity"
+IN: transition-property: none
+OUT: transition-property: none
+IN: transition-property: opacity, none
+OUT: invalid
+IN: transition-property: default
+OUT: invalid
+IN: transition-property: opacity, initial
+OUT: invalid
+IN: transition-property: "opacity"
+OUT: invalid
+IN: transition-property: opacity,
+OUT: invalid
+IN: transition-property: inherit
+OUT: transition-property: inherit
+IN: transition-duration: 1s, 250MS, 0s
+OUT: transition-duration: 1s, 250ms, 0s
+IN: transition-duration: -1s
+OUT: invalid
+IN: transition-duration: 0
+OUT: invalid
+IN: transition-delay: -1s, 2s
+OUT: transition-delay: -1s, 2s
+IN: transition-timing-function: ease-in, steps(2, start), cubic-bezier(0.2, 0, 0.8, 1)
+OUT: transition-timing-function: ease-in, steps(2, start), cubic-bezier(0.2, 0, 0.8, 1)
+IN: transition-behavior: allow-discrete, normal
+OUT: transition-behavior: allow-discrete, normal
+IN: transition-behavior: discrete
+OUT: invalid
+# The shorthand: its parts in any order, each once; a time is the duration
+# while the duration is not given and the time is not negative, else the
+# delay; what is left out is the initial value, `all` among them.
+IN: transition: opacity 1s
+OUT: transition-property: "opacity"; transition-duration: 1s; transition-timing-function: ease; transition-delay: 0s; transition-behavior: normal
+IN: transition: linear 1s color
+OUT: transition-property: "color"; transition-duration: 1s; transition-timing-function: linear; transition-delay: 0s; transition-behavior: normal
+IN: transition: opacity -1s
+OUT: transition-property: "opacity"; transition-duration: 0s; transition-timing-function: ease; transition-delay: -1s; transition-behavior: normal
+IN: transition: all 0s 1s
+OUT: transition-property: all; transition-duration: 0s; transition-timing-function: ease; transition-delay: 1s; transition-behavior: normal
+IN: transition: allow-discrete
+OUT: transition-property: all; transition-duration: 0s; transition-timing-function: ease; transition-delay: 0s; transition-behavior: allow-discrete
+IN: transition: opacity 1s ease-in 2s allow-discrete, transform 3s
+OUT: transition-property: "opacity", "transform"; transition-duration: 1s, 3s; transition-timing-function: ease-in, ease; transition-delay: 2s, 0s; transition-behavior: allow-discrete, normal
+IN: transition: allow-discrete opacity
+OUT: transition-property: "opacity"; transition-duration: 0s; transition-timing-function: ease; transition-delay: 0s; transition-behavior: allow-discrete
+IN: transition: none 1s
+OUT: transition-property: none; transition-duration: 1s; transition-timing-function: ease; transition-delay: 0s; transition-behavior: normal
+# Chrome reads a time written as calc() (1.5s here); libgarb's times take
+# none, an animation's as well (DEBTS.md).
+IN: transition: calc(1s + 500ms)
+OUT: invalid
+IN: transition: opacity 1s, none
+OUT: invalid
+IN: transition: opacity ease ease
+OUT: invalid
+IN: transition: opacity normal normal
+OUT: invalid
+IN: transition: opacity 0
+OUT: invalid
+IN: transition: opacity 1s 2s 3s
+OUT: invalid
+IN: transition: opacity 1s,
+OUT: invalid
+IN: transition: opacity 1s, , color
+OUT: invalid
+IN: transition: initial, opacity
+OUT: invalid
+IN: transition: inherit
+OUT: transition-property: inherit; transition-duration: inherit; transition-timing-function: inherit; transition-delay: inherit; transition-behavior: inherit
+# The prefixed names but -webkit-transition-behavior, which came after the
+# prefix (Chrome 159 reads none).
+IN: -webkit-transition: opacity 1s
+OUT: transition-property: "opacity"; transition-duration: 1s; transition-timing-function: ease; transition-delay: 0s; transition-behavior: normal
+IN: -webkit-transition-delay: 1s
+OUT: transition-delay: 1s
+IN: -webkit-transition-behavior: allow-discrete
+OUT: unknown
 # will-change: auto alone, or what will change, each kept as written.
 IN: will-change: transform, opacity
 OUT: will-change: "transform", "opacity"

@@ -105,7 +105,7 @@ static void dom_animation_retirement_cases(void)
                 .name="retained",.name_len=8,.paused=true,.style_paused=true,.hold_ms=20,.rate=1,
                 .duration_ms=1000,.iterations=1,.fill=GARB_FILL_BOTH};
             os64_dom_css_animations_t host={animation_retiring_count,animation_retiring_at,
-                animation_retiring_drive,animation_retiring_version,&p};
+                animation_retiring_drive,animation_retiring_version,&p,NULL,NULL};
             os64_dom_set_css_animations(bindings[1],&host);
             for (unsigned i=0;i<2;++i) {
                 JSContext *ctx=os64_js_realm_context(realms[i],OS64_JS_ABI_ID,&out);

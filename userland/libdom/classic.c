@@ -1443,13 +1443,15 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * already have (0f's P1b): a NodeList's (collection.c's static list
      * prototype, which childNodes and getElementsByName have too), an
      * HTMLCollection's (every other live collection), classList's and
-     * relList's DOMTokenList, dataset's DOMStringMap. None constructs. */
+     * relList's DOMTokenList, dataset's DOMStringMap, document.all's
+     * HTMLAllCollection (all.c). None constructs. */
     JSValue collection = JS_GetClassProto(ctx, dom->collection_class);
     JSValue tokens = JS_GetClassProto(ctx, dom->token_class);
     JSValue strings = JS_GetClassProto(ctx, dom->map_class);
+    JSValue all = JS_GetClassProto(ctx, d_all_class());
     const struct { const char *name; JSValueConst prototype; } kLists[] = {
         {"NodeList", dom->static_list->value}, {"HTMLCollection", collection},
-        {"DOMTokenList", tokens}, {"DOMStringMap", strings},
+        {"DOMTokenList", tokens}, {"DOMStringMap", strings}, {"HTMLAllCollection", all},
     };
     for (size_t i = 0; result == 0 && i < sizeof(kLists) / sizeof(kLists[0]); i++) {
         JSValue f = d_interface_new(ctx, kLists[i].name, 0, NULL, kLists[i].prototype, JS_UNDEFINED);
@@ -1460,6 +1462,7 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_FreeValue(ctx, collection);
     JS_FreeValue(ctx, tokens);
     JS_FreeValue(ctx, strings);
+    JS_FreeValue(ctx, all);
     return result;
 }
 
@@ -1554,7 +1557,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_accessor(dom,ctx,image,"height",classic,C_HEIGHT,true) < 0 ||
         d_method(dom,ctx,doc,"captureEvents",classic,0,C_CAPTURE) < 0 ||
         d_method(dom,ctx,doc,"releaseEvents",classic,0,C_CAPTURE) < 0 ||
-        d_implementation_classic(dom,ctx) < 0 || d_attr_classic(dom,ctx) < 0) return -1;
+        d_implementation_classic(dom,ctx) < 0 || d_attr_classic(dom,ctx) < 0 || d_all_install(dom,ctx) < 0) return -1;
     const unsigned named_kinds[] = {D_PROTO_IMAGE,D_PROTO_FORM,D_PROTO_INPUT,
         D_PROTO_TEXTAREA,D_PROTO_SELECT,D_PROTO_BUTTON};
     for (unsigned i = 0; i < sizeof(named_kinds)/sizeof(named_kinds[0]); i++)

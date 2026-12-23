@@ -10,6 +10,8 @@ LIBDOM_SRCS += libdom/storage.c libdom/performance.c libdom/url.c libdom/encodin
 LIBDOM_SRCS += libdom/implementation.c
 # Slice 0d: Element.attributes, NamedNodeMap and Attr.
 LIBDOM_SRCS += libdom/attr.c
+# document.all, the HTMLAllCollection.
+LIBDOM_SRCS += libdom/all.c
 # The Modern Web's slice 2: fetch and its objects, XMLHttpRequest, DOMException.
 LIBDOM_SRCS += libdom/fetch.c libdom/abort.c libdom/blob.c libdom/blob_url.c libdom/file_reader.c libdom/xhr.c libdom/exception.c
 # P1-W: window as a browsing context, its BarProps and external; crypto.
@@ -37,6 +39,8 @@ LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c 
 LIBDOM_SRCS += libdom/media_session.c
 # VIDEO.md § 9: the Fullscreen API.
 LIBDOM_SRCS += libdom/fullscreen.c
+# FOCUS.md: the focus, its steps and its events.
+LIBDOM_SRCS += libdom/focus.c
 # P2a: a script's failures, as the window's error and rejection events.
 LIBDOM_SRCS += libdom/report.c
 # P1-Da: the document's state reads and document.body's setter.

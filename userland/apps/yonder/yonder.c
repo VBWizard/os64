@@ -245,7 +245,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_SCRIPTS (1u << 4)    // a page has another script or timer to run
 #define BELL_STREAM (1u << 5)     // an arriving page has more to parse than one slice
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
-#define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
+#define BELL_MEDIA (1u << 7)      // media session update or offline render transition
 #define BELL_AUDIO_DECODE (1u << 10)
 #define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
@@ -622,7 +622,7 @@ static flow_env_t s_env = {
 // THE SETTINGS A LAYOUT IS MADE UNDER, as one word a tree keeps
 // (Page.laid_settings) and compares with now's (laid_view_moved): those
 // its media queries answer (dark pages, reduce motion), whether its
-// animations run (`s_animations`, which hands it a timeline or none), and
+// animations run (`s_animations`, flow_env_t.animations_off), and
 // positioning off (`static_only`). Each is the window's, so a change of
 // one owes every page its layout, a frame's as much as the page on
 // screen's.
@@ -988,6 +988,14 @@ typedef struct Sheet {
     // holds nothing from then on, neither a later script nor the first
     // paint (stream_sheets_hold).
     bool lapsed;
+    // The parser's (TRANSITIONS.md § 6, Sheets): gathered no later than the
+    // gathering made when its document's parse ended (Page.parse_over), a
+    // mark a later table keeps when it takes the entry over, and an
+    // @import's its importer's. And whether the table it was taken over
+    // from had it ready already (`kept_ready`), or had ready the parse it
+    // reuses (sheet_fetch, which is how an @import is taken over): its
+    // readiness then is no sheet arriving.
+    bool parser, kept_ready;
     os64_work_id_t id;
     const os64_html_node_t *node;   // a sheet the page names: its element, held; NULL otherwise
     const char *media;              // a sheet the page names: its element's; NULL otherwise
@@ -1425,6 +1433,10 @@ typedef struct Page {
     // and it is freed when replaced (page_show), when a frame leaves its
     // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
+    // The display frame (s_tr_frame) whose update step for its document
+    // ran and settled what it saw (transitions_stepped), which
+    // transitions_settle then leaves alone.
+    uint64_t tr_stepped;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now), and so does a frame's next document
     // (frame_document_leave). And what its last layout took on the
@@ -1493,6 +1505,12 @@ typedef struct Page {
     Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
+    // Whether its document's parse has ended and the sheets gathered then
+    // are in the table (Sheet.parser), and how many of the parser's sheets
+    // became ready since its shown tree was laid out: a layout that lays
+    // one in is no style change event (TRANSITIONS.md § 6, Sheets).
+    bool parse_over;
+    int32_t parser_fresh;
     garb_cascade_t *cascade;
     uint64_t serial;
     // What names the page to its pictures' and web fonts' jobs, for its
@@ -2261,6 +2279,14 @@ static bool page_rebuild_owed(const Page *p)
 // inside it with no tree given in its place, its own tree freed or its
 // frame marked going.
 static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
+
+// The display frames transitions_ready has served, counted, so a Page can
+// say its update step ran in this one (Page.tr_stepped). A frame closes at
+// the end of the pass that readied it (frame_close), so each is served
+// once. And how often transitions_settle has asked whether a Page's step
+// is owed, which a Page with no transition record never costs it.
+static uint64_t s_tr_frame, s_tr_owed_asked;
+static void transitions_stepped(Page *p, bool listed);
 
 // An animation's work is on the stack: a tick, or a layout an animation
 // asked for, and everything either calls, whatever page it marks. Set
@@ -3510,8 +3536,20 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // in CSS pixels at `zoom`.
     s_env.viewport_height = view.height;
     s_env.zoom = zoom;
-    s_env.timeline = s_animations ? p->timeline : NULL;
-    s_env.ticks = s_env.timeline != NULL;
+    // The timeline whatever the animations switch says: with it off, CSS
+    // animations are carried as they were and a transition is born
+    // finished (TRANSITIONS.md § 6, Animations off).
+    s_env.timeline = p->timeline;
+    s_env.animations_off = !s_animations;
+    s_env.ticks = s_animations && s_env.timeline != NULL;
+    // A style change event (TRANSITIONS.md § 6) compares with the tree on
+    // screen: a staged layout's is the one it restyles from. Not a
+    // measurement's, nor a zoom's, which finishes what runs, nor one that
+    // lays in a sheet of the parser's.
+    bool zoomed = p->laid_zoom != 0 && p->laid_zoom != zoom;
+    const flow_tree_t *shown = p->measuring ? NULL : p->restyle_from != NULL ? p->restyle_from : p->tree;
+    s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;
+    s_env.transitions_finish = zoomed;
     // An open frame's time, which the frame's other samples share.
     s_env.now_ms = animation_time_ms();
     geometry_layout_total++;
@@ -3542,6 +3580,9 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     if (fresh != NULL && flow_incomplete(fresh) && reclaim != NULL && reclaim->tree != NULL) {
         tree_free(fresh);
         if (p->restyle_from == reclaim->tree) p->restyle_from = NULL;
+        // The retry has no tree on screen to compare with: it starts
+        // nothing, and carries the transitions running as they are.
+        if (s_env.transitions_from == reclaim->tree) s_env.transitions_from = NULL;
         if (reclaim->parent != NULL)
             frame_tree_goes(reclaim);
         else
@@ -3563,6 +3604,8 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     s_laying.entries = 0;
     s_env.timeline = NULL;
     s_env.ticks = false;
+    s_env.transitions_from = NULL;
+    s_env.transitions_finish = false;
     if (fresh == NULL) {
         if (cascade != p->cascade)
             garb_cascade_free(cascade);
@@ -3615,6 +3658,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         page_show(p, fresh);
     }
     if (cascade != p->cascade) {
+        garb_cascade_declares_transitions_from(cascade, p->cascade);
         garb_cascade_free(p->cascade);
         p->cascade = cascade;
     }
@@ -3626,6 +3670,13 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
     p->laid_settings = layout_settings_now();
     p->sheets_changed = false;
+    // The parser's sheets that came are in this tree, and a staged one is
+    // the shown page's next tree.
+    if (!p->measuring) {
+        p->parser_fresh = 0;
+        if (reclaim != NULL)
+            reclaim->parser_fresh = 0;
+    }
     return true;
 }
 
@@ -3823,7 +3874,12 @@ typedef struct {
 // A person's input waiting to be dispatched as a DOM event (inputs_run).
 typedef enum {
     IN_MOUSEDOWN, IN_MOUSEUP, IN_CLICK, IN_OVER, IN_OUT, IN_MOVE, IN_BUTTON, IN_IMPLICIT,
-    IN_CHECK, IN_LIST, IN_INPUT, IN_FOCUS, IN_BLUR, IN_CHANGE,
+    IN_CHECK, IN_LIST, IN_INPUT,
+    // A move of the focus in one document (page_focus_in): a person's
+    // (focus_follow), or the let-go a script's focus() into another
+    // document owes the one it leaves (focus_to_dom).
+    IN_FOCUS, IN_BLUR,
+    IN_PRESS,                           // a press's move of the focus off any widget (focus_press)
     IN_WFOCUS, IN_WBLUR                 // at the document's window (focus_page_move)
 } InputKind;
 
@@ -3833,8 +3889,8 @@ typedef struct {
     // frame's (frames_input.inc), NULL once input_scrub let it go.
     struct Page *page;
     const os64_html_node_t *node;       // held, in `doc`; NULL at the window
-    // held: over/out's other node, a click's link, a focus change's other
-    // node, a button's click target (button_clicked)
+    // held: over/out's other node, a click's link, a button's click target
+    // (button_clicked)
     const os64_html_node_t *related;
     const os64_html_document_t *doc;
     int32_t x, y;                       // window coordinates, for a mouse event
@@ -3842,6 +3898,7 @@ typedef struct {
     // in its tree's pixels (page_hit_deep's).
     int32_t view_x, view_y, doc_x, doc_y;
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
+    int8_t tab;                         // IN_FOCUS: 1 a Tab's move, -1 a Shift+Tab's, 0 neither (tab_carry_on)
     bool held;                          // the primary button was down as it was queued
     uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
 } Input;
@@ -3853,6 +3910,11 @@ static uint64_t s_event_tick;
 // Whether the last Tab the window was given was Shift+Tab: a focus that
 // arrives by the keyboard after one came backwards (strips_turn).
 static bool s_tab_back;
+// A Tab's move of the keyboard focus that focus_follow has not yet turned
+// into the document's (1 a Tab, -1 a Shift+Tab, 0 none), and the widget the
+// Tab first found refused (tab_carry_on), where carrying on stops.
+static int8_t s_tab_moved;
+static os64_ui_widget_t *s_tab_first;
 
 // What a box was before its click, which a cancelled click puts back.
 #define WAS_CHECKED 1u
@@ -4194,8 +4256,12 @@ static struct {
     int32_t nasks;
     // INPUT EVENTS (DOM_D7.md § Input events): what waits to be dispatched,
     // the element under the pointer and the one pressed on (each held in
-    // `pointer_doc`), the control holding focus and its value when it got
-    // it (for `change`), and the VT100 burst a key belongs to.
+    // `pointer_doc`), the widget the window last followed (focus_seen), the
+    // element focused in the focused document as the window follows it
+    // (focus_node, held in focus_doc: its document's own focus, FOCUS.md,
+    // widget or none), the control whose value `change` is judged by and
+    // that value (commit_node, held in commit_doc; commit_take), and the
+    // VT100 burst a key belongs to.
     Input inputs[INPUTS_MAX];
     int32_t ninputs;
     const os64_html_node_t *hover_node, *pressed_node;
@@ -4203,6 +4269,8 @@ static struct {
     const os64_ui_widget_t *focus_seen;
     const os64_html_node_t *focus_node;
     const os64_html_document_t *focus_doc;
+    const os64_html_node_t *commit_node;
+    const os64_html_document_t *commit_doc;
     char focus_value[512];
     size_t focus_len;
     uint8_t key_seq;
@@ -6078,6 +6146,7 @@ static void frame_parse_over(Page *c)
     frames_follow(c);
     if (!c->frame_going && !page_root(c)->frames_departed)
         frame_gather(c);
+    c->parse_over = true;
     frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
@@ -6745,6 +6814,8 @@ static void frame_document_leave(Page *c)
     c->frame_fragment[0] = '\0';
     c->frame_fragment_owed = false;
     sheets_free(c);
+    c->parse_over = false;
+    c->parser_fresh = 0;
     c->serial = ++g.pages_made;
     c->model_version = c->forms_doc_at = 0;
     c->frame_sheets_at = c->frame_gathered_at = 0;
@@ -9289,6 +9360,10 @@ static struct {
     uint64_t layouts_in_ticks;              // cycles of PS_LAYOUTS made inside a tick, no script forcing them
     uint64_t layouts_parts;                 // of those, the ones that marked only what they changed
     uint64_t layouts_frames;                // of `layouts`, frames' (frame_lay_out)
+    // An animation's work (s_motion_work) made while its Page held a
+    // transition pending or running: layouts, the longest of them, and
+    // ticks (the reading's `transitions:` line).
+    uint64_t transition_layouts, transition_layout_most_us, transition_ticks;
     // The paints of the whole view, by what marked it (s_whole_by), and the
     // layouts for the animations that marked it, by why (s_parts.why), with
     // the last one's reason and what refused.
@@ -9783,6 +9858,11 @@ static bool s_planes_off_asked;
 // asks; `--mse=off` keeps them off whatever the file says, to compare the
 // fed path against a plain file on one page.
 static bool s_mse;
+static void audio_graph_notify(void)
+{
+    (void)os64_gui_event_ring(g.win, BELL_MEDIA);
+}
+
 static bool s_web_audio;
 static bool s_live_audio;
 
@@ -10029,6 +10109,8 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     uint64_t layout_began = cycles(), own_from = cost_layout_ticks();
     int64_t lt_began = s_lt.on ? os64_micros() : 0;
     cost_begin(PS_LAYOUTS);
+    bool for_transition = s_motion_work && flow_timeline_transitions_live(p->timeline);
+    int64_t transition_began = for_transition ? os64_micros() : 0;
     bool profiled = s_layout_profile && layout_profile_diag(p) && !s_one_open;
     int64_t began = profiled ? os64_micros() : -1;
     if (profiled) {
@@ -10037,6 +10119,12 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
         s_one_open = true;
     }
     bool laid = page_lay_out_run(p, width, height, zoom, reclaim);
+    if (for_transition) {
+        uint64_t us = (uint64_t)(os64_micros() - transition_began);
+        s_cost.transition_layouts++;
+        if (us > s_cost.transition_layout_most_us)
+            s_cost.transition_layout_most_us = us;
+    }
     if (profiled) {
         uint64_t errors = 0;
         s_one.total_us = layout_elapsed(began, &errors);
@@ -10531,11 +10619,50 @@ static void diag_frames(Page *p)
 
 static void diag_windows(Page *p);
 
+// The CSS transitions of the page and of its frames, apart
+// (flow_timeline_transition_counts): started, born finished among them,
+// finished and cancelled as the frames' updates saw them, and live now;
+// then the window's animation layouts and ticks made while their Page held
+// a live transition, since the counters last began (s_cost), and the
+// longest such layout; and the tripwire, transitions whose events went
+// from the list unlisted (os64_dom_transitions_unlisted) in the page's
+// document and its frames', whose expected number is 0.
+static void diag_transitions(Page *p)
+{
+    flow_transition_counts_t own, sum = {0};
+    flow_timeline_transition_counts(p->timeline, &own);
+    uint64_t unlisted = os64_dom_transitions_unlisted(yonder_scripts_binding(page_host(p)));
+    for (const Page *c = frames_next_in(p, p); c != NULL; c = frames_next_in(p, c)) {
+        flow_transition_counts_t one;
+        flow_timeline_transition_counts(c->timeline, &one);
+        sum.started += one.started;
+        sum.born_finished += one.born_finished;
+        sum.finished += one.finished;
+        sum.cancelled += one.cancelled;
+        sum.live += one.live;
+        unlisted += os64_dom_transitions_unlisted(yonder_scripts_binding(page_host(c)));
+    }
+    char v[448];
+    os64_snprintf(v, sizeof(v),
+                  "page: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
+                  "frames: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
+                  "made while one was live: %lu animation layouts (the longest %lu us), %lu ticks; "
+                  "%lu gone unlisted",
+                  (unsigned long)own.started, (unsigned long)own.born_finished, (unsigned long)own.finished,
+                  (unsigned long)own.cancelled, (int)own.live, (unsigned long)sum.started,
+                  (unsigned long)sum.born_finished, (unsigned long)sum.finished, (unsigned long)sum.cancelled,
+                  (int)sum.live, (unsigned long)s_cost.transition_layouts,
+                  (unsigned long)s_cost.transition_layout_most_us, (unsigned long)s_cost.transition_ticks,
+                  (unsigned long)unlisted);
+    yonder_diag_fact(p->diag, "transitions", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
     diag_frames(p);
+    diag_transitions(p);
     diag_mse(p);
     diag_windows(p);
     if (!p->elements_seen_leaving)
@@ -10804,7 +10931,7 @@ static os64_gui_rect_t motion_view(const Page *p)
 #define MOTION_ASKED 1024
 // What the `entry`th animated element's first three animations ARE, on the
 // record beside its `animated N` line (flow_motion_describe): a script's
-// effect or a CSS animation by name, the longhand it sets first and how many
+// effect, a transition or a CSS animation by name, the longhand it sets first and how many
 // more, that longhand at its first and last keyframe, its timing and whether
 // it is held, a script's local time, and the element's clock (the time its
 // style is at, its next phase edge, the layout's time and the last tick's);
@@ -10828,9 +10955,10 @@ static void diag_motion_what(Page *p, int32_t entry, int32_t named, const os64_h
     char key[32], v[320];
     flow_motion_anim_t a;
     for (int32_t k = 0; k < MOTION_DESCRIBED && flow_motion_describe(p->tree, &env, entry, k, &a); k++) {
-        size_t at = a.script ? (size_t)os64_snprintf(v, sizeof(v), "a script's effect")
-                             : (size_t)os64_snprintf(v, sizeof(v), "the CSS animation %.*s", (int)a.name.len,
-                                                     a.name.text != NULL ? a.name.text : "");
+        size_t at = a.script       ? (size_t)os64_snprintf(v, sizeof(v), "a script's effect")
+                    : a.transition ? (size_t)os64_snprintf(v, sizeof(v), "a transition")
+                                   : (size_t)os64_snprintf(v, sizeof(v), "the CSS animation %.*s", (int)a.name.len,
+                                                           a.name.text != NULL ? a.name.text : "");
         if (at < sizeof(v) && a.prop >= 0)
             at += (size_t)os64_snprintf(v + at, sizeof(v) - at, " of %s", garb_prop_name((garb_prop_t)a.prop));
         if (at < sizeof(v) && a.nprops > 1)
@@ -11732,6 +11860,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         return;
     }
     sheets_start(fresh);
+    fresh->parse_over = true;
     if (fresh->sheets_waiting == 0) {
         int64_t lt_from = s_lt.on ? os64_micros() : 0;
         arrive_now(fresh, kind, crumb, fragment);
@@ -13006,6 +13135,10 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             sh->url = final;
             sh->source = source->source;
             ++sh->source->refs;
+            // A parse the replaced table had ready is as ready as it was:
+            // no parser's sheet arriving (Sheet.kept_ready), which an
+            // @import, made again with each table, learns only here.
+            sh->kept_ready = true;
             sheet_ready(p, sh->at);
             return;
         }
@@ -13053,6 +13186,8 @@ static void sheet_ready(Page *p, int32_t e)
     sh->ready = true;
     p->sheets_ready++;
     p->sheets_changed = true;
+    if (sh->parser && !sh->kept_ready)
+        p->parser_fresh++;
     sheet_owe(p, sh, false);
     int32_t n = garb_sheet_imports(&sh->source->parsed, NULL, 0);
     if (n > SHEET_IMPORTS_MAX)
@@ -13092,6 +13227,7 @@ static void sheet_ready(Page *p, int32_t e)
         Sheet *child = looping ? NULL : sheet_new(p, NULL, NULL, e, k);
         if (child == NULL)
             continue;
+        child->parser = sh->parser;
         sh->child[k] = child->at;
         sheet_fetch(p, child, url);
     }
@@ -13204,8 +13340,11 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
         sh->rules_generation = rules.generation;
     }
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
+    sh->parser = !p->parse_over;
     if (was >= 0) {
         const Sheet *old = p->reuse_sheets->sheets[was];
+        sh->parser = old->parser;
+        sh->kept_ready = old->ready;
         sh->told = old->told && (one->linked ? old->asked != NULL && sh->asked != NULL &&
                                                    os64_streq(old->asked, sh->asked) &&
                                                    style_request_same(&old->request, &sh->request)
@@ -17250,16 +17389,13 @@ static uint64_t tick_next(void)
     return tick_next_of(&g.page);
 }
 
-// Script frames use the rendering loop even when CSS animations are disabled:
-// pages also use them to deliver state. Covered windows retain requests but
-// spend no frames. Rebuild retries and unfinished paints precede another batch.
-// Web Animations' update step is on the same rendering step, before the
-// frame callbacks (script_turn), and both wait for a frame of the display;
-// so do the page's frames' update steps and the callbacks they asked for.
-static uint64_t animation_next(void)
+// When the shown page's scripts want their next frame: the earliest of its
+// requested animation frames, its Web Animations' update step, and its
+// frames' update steps and the callbacks they asked for, whatever holds
+// them back now (animation_next says when a frame may answer them).
+static uint64_t animation_asked(void)
 {
-    if (!g.scripts_on || g.covered || g.page.tree == NULL ||
-        page_rebuild_owed(&g.page) || g.raf_painting)
+    if (!g.scripts_on || g.page.tree == NULL)
         return YONDER_NEVER;
     uint64_t due = yonder_scripts_animation_next(g.page.scripts);
     uint64_t step = yonder_scripts_web_animations_next(g.page.scripts);
@@ -17278,6 +17414,19 @@ static uint64_t animation_next(void)
             due = stepped;
     }
     return due;
+}
+
+// Script frames use the rendering loop even when CSS animations are disabled:
+// pages also use them to deliver state. Covered windows retain requests but
+// spend no frames. Rebuild retries and unfinished paints precede another batch.
+// Web Animations' update step is on the same rendering step, before the
+// frame callbacks (script_turn), and both wait for a frame of the display;
+// so do the page's frames' update steps and the callbacks they asked for.
+static uint64_t animation_next(void)
+{
+    if (!g.scripts_on || g.covered || g.page.tree == NULL || page_rebuild_owed(&g.page) || g.raf_painting)
+        return YONDER_NEVER;
+    return animation_asked();
 }
 
 // pictures_schedule asks for the display's next frame when frame work is
@@ -17310,6 +17459,7 @@ typedef struct {
 // moment is the bell's if either is.
 static void deadline_offer(NextDeadline *d, uint64_t due, PastDeadline from);
 static uint64_t resizes_next(void);
+static uint64_t transitions_next(void);
 static uint64_t resizes_due(void);
 static uint64_t videos_next(void);
 static uint64_t strips_next(void);
@@ -17337,8 +17487,9 @@ static uint64_t frames_motion_next(void)
 // The earliest frame work the shown page has: a layout or a tick for its
 // CSS animations, or its frames' (frames_motion_next), the Web Animations
 // step and requestAnimationFrame's callbacks, a ResizeObserver step, the
-// pointer's re-hit, a video's picture or a layer pass it owes. Each runs
-// only in an open frame of the display; FRAME_PLAN_NEVER for none.
+// pointer's re-hit, a video's picture or a layer pass it owes, and its
+// pages' transitions' start or end (transitions_next). Each runs only in
+// an open frame of the display; FRAME_PLAN_NEVER for none.
 static uint64_t frame_work_due(void)
 {
     uint64_t due = motion_next(), next;
@@ -17353,6 +17504,8 @@ static uint64_t frame_work_due(void)
     if ((next = pointer_next()) < due)
         due = next;
     if ((next = resizes_next()) < due)
+        due = next;
+    if ((next = transitions_next()) < due)
         due = next;
     return due;
 }
@@ -17755,6 +17908,7 @@ static void tick_page(uint64_t now, bool frame)
     motion_work_end(was);
     cost_end(PS_TICKS);
     s_cost.ticks++;
+    s_cost.transition_ticks += flow_timeline_transitions_live(g.page.timeline);
     cost_fold(PS_TICKS, PS_TICKS);
 }
 
@@ -17876,6 +18030,7 @@ static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
     bool ticked = flow_motion_tick(c->tree, sample, page_scroll(c), frame_tick_mark, c, &moved);
     cost_end(PS_TICKS);
     s_cost.ticks++;
+    s_cost.transition_ticks += flow_timeline_transitions_live(c->timeline);
     cost_fold(PS_TICKS, PS_TICKS);
     uint64_t own = cost_so_far(PS_TICKS) - own_from;
     if (!ticked) {
@@ -23233,8 +23388,9 @@ static bool rebuild_unchanged(Page *p)
         env.media = p->scripting && p->modern;
         env.viewport_height = (int32_t)css_view(1, p->laid_height, p->laid_zoom).height;
         env.zoom = p->laid_zoom;
-        env.timeline = s_animations ? p->timeline : NULL;
-        env.ticks = env.timeline != NULL;
+        env.timeline = p->timeline;
+        env.animations_off = !s_animations;
+        env.ticks = s_animations && env.timeline != NULL;
         env.now_ms = animation_time_ms();
         tree_checked(p, p->laid_width, &env, "an advanced tree", "unchanged check", &s_unchanged_compared,
                      &s_unchanged_differed);
@@ -23694,12 +23850,15 @@ static bool css_animations_at(void *opaque, int32_t i, os64_dom_css_animation_t 
 static bool css_animations_drive(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms,
                                  double hold_ms, double rate);
 static uint64_t css_animations_version(void *opaque);
+static int32_t css_transitions_count(void *opaque);
+static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 static bool history_update(void *opaque, const char *url, const char *state, size_t length, bool push);
 static bool history_fragment(void *opaque, const char *url, bool replace);
 static uint32_t history_length(void *opaque);
 
-// document.activeElement's and hasFocus()'s answer for the page whose
-// document is `opaque` (focus_chain_answer): the page arriving says it has
+// hasFocus()'s answer for the page whose document is `opaque`, and
+// activeElement's where the binding's own focus names nothing
+// (focus_chain_answer: the frame element the focus is inside): the page arriving says it has
 // the focus, from its first script; with none arriving, the page on screen
 // and the frames holding the focus say they have it; no other page does.
 // Whether the window itself has the person's focus is not followed
@@ -23709,6 +23868,17 @@ static bool script_focus(void *opaque, const os64_html_node_t **focused)
 {
     return focus_chain_answer(opaque, focused);
 }
+// The element of `opaque`'s document the window follows as focused, for a
+// binding made after the person focused it (scripts.h keyboard_at). None
+// while a person's move of the focus admits a frame (page_focus_in): the
+// move, which follows at once, is that binding's first word on the focus,
+// as a root's (yonder_scripts_focus).
+static bool s_focus_admitting;
+static const os64_html_node_t *script_keyboard_at(void *opaque)
+{
+    return !s_focus_admitting && g.focus_node != NULL && g.focus_doc == opaque ? g.focus_node : NULL;
+}
+static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving);
 
 // What the arriving page's document says of its own request: its referrer,
 // the Referer that request carried (way_referrer from the page it was asked
@@ -24120,24 +24290,25 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .fullscreen = {(void *)(uintptr_t)serial, fs_consume, fs_enter_asked, fs_leave_asked},
         .canvas_text={canvas_text_layout,doc},
         .history = {history_update, history_fragment, history_length, doc},
-        .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc},
+        .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc,
+                           css_transitions_count, css_transitions_at},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
-        .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
-        .audio_decode = s_live_audio ? &yonder_audio_decode_ops : NULL,
-        .audio_source_duration = s_live_audio ? yonder_audio_source_duration : NULL,
+        .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
+        .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
         .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .memory = s_memory, .zoom = script_zoom,
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
-        .referrer = referrer, .last_modified = modified, .focus = script_focus,
+        .referrer = referrer, .last_modified = modified, .focus = script_focus, .commit = script_commit,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
         .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
-        .windows = kWindows, .opened = windows_opened, .retiring = windows_retiring};
+        .windows = kWindows, .opened = windows_opened, .retiring = windows_retiring,
+        .keyboard_at = script_keyboard_at};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -24732,7 +24903,8 @@ static bool body_piece(Streamed *e)
 // writer's bell (BELL_BODY) is what wakes the loop for it.
 // The media turn (AUDIO_YONDER.md § How events reach the page): the closed
 // sessions whose threads have ended are freed, and the shown page's media
-// elements brought up to date with their sound, no script running. True
+// elements brought up to date with their sound. Web Audio completions are
+// polled here and during task selection. No script runs in this turn. True
 // when a media task waits, which the loop rings itself to run as one of
 // the page's tasks (scripts_task).
 static bool media_turn(void)
@@ -25589,6 +25761,8 @@ static Page *shown_page_of_doc(const os64_html_document_t *doc)
     return p != NULL && page_root(p) == &g.page && !page_gone_for_input(p) ? p : NULL;
 }
 
+static void focus_to_dom(Page *p, bool take);
+
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
                                        bool shown, const os64_html_node_t *fallback)
 {
@@ -25599,20 +25773,14 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
         if (ap != NULL) {
             int32_t control = os64_page_control_for(page_model(ap), g.asks[i].node);
             FormWidget *fw = control >= 0 ? form_widget(ap, control) : NULL;
-            // What focus() and blur() move: the control's widget, or the
-            // media element's player (the root's alone).
-            os64_ui_widget_t *w = fw != NULL ? fw->w : NULL;
-            for (int32_t k = 0; k < g.nplayers && w == NULL && ap == &g.page; k++)
-                if (g.players[k]->node == g.asks[i].node)
-                    w = &g.players[k]->p.w;
             if (g.asks[i].what == OS64_DOM_ACTIVATE_RESET) {
                 int32_t form = os64_page_form_for(page_model(ap), g.asks[i].node);
                 if (form >= 0)
                     form_reset(ap, form);
-            } else if (w != NULL && !w->hidden && g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS) {
-                os64_ui_set_focus(&g.ui, w);
-            } else if (w != NULL && g.ui.focus == w && g.asks[i].what == OS64_DOM_ACTIVATE_BLUR) {
-                os64_ui_set_focus(&g.ui, &g.view);
+            } else if (g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS || g.asks[i].what == OS64_DOM_ACTIVATE_BLUR) {
+                // The document's focus has already moved (focus.c): the
+                // window's keyboard focus follows it, a focus() taking it.
+                focus_to_dom(ap, g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS);
             } else if (g.asks[i].what == OS64_DOM_ACTIVATE_REPORT) {
                 // A control's constraint problem, reported as a refused
                 // submission is: the control focused, its sentence said.
@@ -25749,7 +25917,7 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 
 // A frame's one task in its turn (realms_task): a ready script of its
 // document's, else a sheet's `load` or `error` owed it (sheet_owe), else
-// its queued task, by queued_task's rule over its binding and the links
+// a ready media task, else its queued task over its binding and the links
 // filed under its context. Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
@@ -25763,6 +25931,11 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
     if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
         *what = "sheet";
         if (yonder_frame_owed_fire(f, out))
+            return true;
+    }
+    if (yonder_scripts_media_pending(yonder_frame_member(f))) {
+        *what = "media";
+        if (yonder_frame_media_fire(f, out))
             return true;
     }
     uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
@@ -28108,6 +28281,34 @@ static uint64_t css_animations_version(void *opaque)
     return s_trees_given;
 }
 
+// Its CSS transitions, for their events, from the same timeline as its
+// page shows it (TRANSITIONS.md § 8).
+static int32_t css_transitions_count(void *opaque)
+{
+    return flow_timeline_transitions(css_animations_of(opaque, false));
+}
+
+static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_t *out)
+{
+    flow_css_transition_t t;
+    if (!flow_timeline_transition_at(css_animations_of(opaque, false), i, &t))
+        return false;
+    *out = (os64_dom_css_transition_t){.id = t.id, .element = t.node, .property = t.property,
+                                       .property_len = t.property_len, .state = (int32_t)t.state,
+                                       .settled = t.reported, .born_finished = t.born_finished,
+                                       .started = t.started, .paused = t.paused, .made_ms = t.made_ms,
+                                       .start_ms = t.start_ms, .hold_ms = t.hold_ms, .rate = t.rate,
+                                       .delay_ms = t.delay_ms, .active_ms = t.active_ms,
+                                       .cancel_ms = t.cancel_ms};
+    (void)flow_easing_text(&t.easing, out->easing, sizeof(out->easing));
+    return true;
+}
+_Static_assert((int)FLOW_TRANSITION_PENDING == OS64_DOM_TRANSITION_PENDING &&
+                   (int)FLOW_TRANSITION_RUNNING == OS64_DOM_TRANSITION_RUNNING &&
+                   (int)FLOW_TRANSITION_FINISHED == OS64_DOM_TRANSITION_FINISHED &&
+                   (int)FLOW_TRANSITION_CANCELLED == OS64_DOM_TRANSITION_CANCELLED,
+               "a transition's state is handed on as it is");
+
 // Whether source `k` of `host` has a task ready now, as far as the source
 // says; for the timed ones, ordinary_task reads the times instead.
 static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
@@ -28261,11 +28462,20 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
             continue;
         os64_js_outcome_t out;
         int64_t began = task_begin(root);
+        const Page *stepping = callbacks ? NULL : page_of_host(yonder_frame_member(f));
+        uint64_t given = stepping != NULL ? stepping->tree_given : 0;
         if (callbacks ? yonder_frame_animation_fire(f, pass_ms(clock), frame_us, &out)
                       : yonder_frame_web_animations_update(f, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
-            if (callbacks)
+            if (callbacks) {
                 g.raf_painting = true;
+            } else {
+                // The Page it stepped, unless the step took it away; one
+                // that came in its place was laid out, never listed.
+                Page *stepped = page_of_host(yonder_frame_member(f));
+                if (stepped != NULL)
+                    transitions_stepped(stepped, stepped == stepping && stepped->tree_given == given);
+            }
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
@@ -28290,9 +28500,12 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
 // in an open frame of the display, the due Web Animations update steps,
 // the root's and then its frames', and the due animation callbacks in the
 // same order; then one rendering step. Each task and callback has its own
-// microtask checkpoint.
+// microtask checkpoint. `s_update_steps_ran` says whether the turn reached
+// the open frame's update steps.
+static bool s_update_steps_ran;
 static bool script_turn(void)
 {
+    s_update_steps_ran = false;
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -28350,10 +28563,13 @@ static bool script_turn(void)
     tr_call(YONDER_TR_FRAMES);
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
     bool framing = s_frames.open && !g.covered && !g.raf_painting;
+    s_update_steps_ran = framing;
     if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
+        uint64_t given = g.page.tree_given;
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
+            transitions_stepped(&g.page, g.page.tree_given == given);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
@@ -28588,7 +28804,7 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
     g.inputs[g.ninputs++] = (Input){kind, p, node, related, doc, x, y,
                                     at != NULL ? at->view_x : 0, at != NULL ? at->view_y : 0,
                                     at != NULL ? at->doc_x : 0, at != NULL ? at->doc_y : 0,
-                                    was, held, s_event_tick};
+                                    was, 0, held, s_event_tick};
 }
 
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
@@ -28672,7 +28888,9 @@ static void inputs_drop(void)
         os64_html_release(g.pointer_doc, g.hover_node);
     if (g.focus_node != NULL)
         os64_html_release(g.focus_doc, g.focus_node);
-    g.hover_node = g.focus_node = NULL;
+    if (g.commit_node != NULL)
+        os64_html_release(g.commit_doc, g.commit_node);
+    g.hover_node = g.focus_node = g.commit_node = NULL;
     g.focus_seen = NULL;
 }
 
@@ -28843,8 +29061,8 @@ static bool plain_event(const char *type, bool bubbles, bool cancelable, const o
     return page_event(&ev, node);
 }
 
-// An event of `kind` (a FocusEvent, an InputEvent, a SubmitEvent) at `node`,
-// `related` its other node: a focus change's, or a submission's submitter.
+// An event of `kind` (an InputEvent, say) at `node`, `related` the other
+// node its kind carries, or NULL.
 static bool kind_event(const char *type, bool bubbles, bool cancelable, os64_dom_event_kind_t kind,
                        const os64_html_node_t *node, const os64_html_node_t *related)
 {
@@ -28880,6 +29098,58 @@ static bool page_event_in(Page *p, const os64_dom_event_t *ev, const os64_html_n
     if (script_rebuild())
         asks_perform(root, page_doc(&g.page), true);
     return prevented;
+}
+
+static void commit_take(const os64_html_document_t *doc, const os64_html_node_t *node);
+
+// A person's move of the focus to `node` in document `p` that no binding
+// heard: with none there, the window took it alone, so `change` is judged
+// from the value the field holds now, as a binding's steps would have
+// recorded it (script_commit), and a binding made later keeps it
+// (os64_dom_focus_adopt). A binding that refused the move keeps its own.
+static void focus_window_takes(Page *p, const os64_html_node_t *node, os64_dom_focus_how_t how)
+{
+    const os64_html_node_t *now;
+    if (how == OS64_DOM_FOCUS_KEY && !yonder_scripts_focused(page_host(p), &now))
+        commit_take(page_doc(p), node);
+}
+
+// A person's move of the focus in document `p` of the tree, `how` at
+// `node`, by the document's own steps (yonder_scripts_focus,
+// os64_dom_focus_at), as one task of the page's or the frame's judged as
+// page_event_in judges one; its asks reach the page on screen as a root
+// task's do. A frame gone for input hears nothing; a move no binding heard
+// is the window's alone (focus_window_takes). True when a task ran.
+static bool page_focus_in(Page *p, const os64_html_node_t *node, os64_dom_focus_how_t how)
+{
+    yonder_scripts_t *root = g.page.scripts;
+    if (!scripts_live() || !os64_html_owns_node(page_doc(p), node))
+        return false;
+    yonder_frame_t *f = NULL;
+    if (p != &g.page && !page_gone_for_input(p)) {
+        s_focus_admitting = true;
+        f = frame_door(p, control_types());
+        s_focus_admitting = false;
+    }
+    if (p != &g.page && f == NULL) {
+        if (!page_gone_for_input(p))
+            focus_window_takes(p, node, how);
+        return false;
+    }
+    forms_flush();
+    os64_js_outcome_t out;
+    int64_t began = task_begin(root);
+    bool ran = f == NULL ? yonder_scripts_focus(root, node, how, &out) : yonder_frame_focus_fire(f, node, how, &out);
+    if (ran) {
+        if (f != NULL)
+            s_task_realm = yonder_frame_member(f);
+        task_said(root, true, how == OS64_DOM_FOCUS_LET_GO ? "blur" : "focus", &out, began);
+    } else {
+        focus_window_takes(p, node, how);
+    }
+    if (script_rebuild())
+        asks_perform(root, page_doc(&g.page), true);
+    return ran;
 }
 
 // The form node `p`'s control belongs to, for its submit and reset events.
@@ -28974,80 +29244,232 @@ static bool editor_text(const os64_html_node_t *node, const char **text, size_t 
     return true;
 }
 
+// Whether `node`, the control `change` is judged by, has a value its
+// editor no longer holds: true, and the editor's value kept from now on,
+// when it changed. A control that is not that one, or no text control, has
+// none.
+static bool commit_edited(const os64_html_node_t *node)
+{
+    const char *text;
+    size_t len;
+    if (node == NULL || node != g.commit_node || !editor_text(node, &text, &len) ||
+        (len == g.focus_len && os64_memcmp(text, g.focus_value, len) == 0))
+        return false;
+    g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
+    os64_memcpy(g.focus_value, text, g.focus_len);
+    return true;
+}
+
+// The focus is taking `node` of the document `doc`: `change` is judged by
+// it from now on, against the value its editor holds now.
+static void commit_take(const os64_html_document_t *doc, const os64_html_node_t *node)
+{
+    if (g.commit_node != NULL)
+        os64_html_release(g.commit_doc, g.commit_node);
+    g.commit_doc = doc;
+    g.commit_node = node;
+    os64_html_hold(g.commit_doc, g.commit_node);
+    const char *text;
+    size_t len = 0;
+    if (!editor_text(node, &text, &len))
+        text = "";
+    g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
+    os64_memcpy(g.focus_value, text, g.focus_len);
+}
+
+// A document's word that the focus is taking `node` (commit_take) or
+// leaving it (whether `change` is owed), os64_dom_options_t.commit's, for
+// the document `opaque`.
+static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving)
+{
+    if (leaving)
+        return commit_edited(node);
+    commit_take(opaque, node);
+    return false;
+}
+
 // HTML's `change` for a text control of `p`'s document: its value now
 // differs from the one it had when it got focus (or when `change` last
 // fired).
 static void change_if_edited(Page *p, const os64_html_node_t *node)
 {
-    const char *text;
-    size_t len;
-    if (node != g.focus_node || !editor_text(node, &text, &len) ||
-        (len == g.focus_len && os64_memcmp(text, g.focus_value, len) == 0))
+    if (!commit_edited(node))
         return;
-    g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
-    os64_memcpy(g.focus_value, text, g.focus_len);
     os64_dom_event_t ev = {.type = "change", .bubbles = true};
     (void)page_event_in(p, &ev, node, control_types());
 }
 
-// The focus moved between libui's widgets: `blur` and `change` for the
-// element it left, `focus` for the one it reached (neither bubbles), each
-// queued in its own document and naming the other as its relatedTarget
-// when both are of one document, none across two, as other browsers do; a
-// form control's widget or a player stands for its element
-// (page_widget_node_in). Between the two, the focused document moves
-// (focus_page_move) when a press asked it to (s_focus_want) or the focus
-// reached a control, to the control's: the order is the control's blur, the
-// window blur of the document left, the window focus of the one reached,
-// the control's focus. A control left in a document no longer on screen
-// (a going frame's) hears nothing.
+// The element the window follows as focused is `node` of `p`'s document,
+// or none.
+static void focus_node_set(Page *p, const os64_html_node_t *node)
+{
+    if (g.focus_node != NULL)
+        os64_html_release(g.focus_doc, g.focus_node);
+    g.focus_node = node;
+    g.focus_doc = node != NULL ? page_doc(p) : NULL;
+    if (node != NULL)
+        os64_html_hold(g.focus_doc, node);
+}
+
+// The focus moved between libui's widgets, a person's move: each document
+// takes it through its own focus's steps (FOCUS.md § 4, os64_dom_focus_at),
+// which send `change`, `blur`, `focusout`, `focus` and `focusin` in other
+// browsers' order, naming the other element as relatedTarget inside one
+// document and none across two. A form control's widget or a player stands
+// for its element (page_widget_node_in). Inside the focused document the
+// move is one input, the focus of the element reached (IN_FOCUS); out of
+// it, the element it left is let go there first (IN_BLUR), the focused
+// document moves (focus_page_move) when a press asked it to (s_focus_want)
+// or the focus reached a control of another, and the element reached is
+// focused in its own: the order is the left element's blur, the window blur
+// of the document left, the window focus of the one reached, the reached
+// element's focus. A document no longer on screen (a going frame's) hears
+// nothing. A press off any widget (focus_press) moves the focus inside its
+// own document by its own steps, which name the element it reaches as the
+// one left's relatedTarget, and leave the focus where it was when its
+// mousedown is cancelled, so the element it leaves there is not let go here.
+// The focus a Tab moved carries its direction (s_tab_moved, Input's `tab`).
 static void focus_follow(void)
 {
+    Page *press = s_focus_press;
+    s_focus_press = NULL;
+    int8_t tab = s_tab_moved;
+    s_tab_moved = 0;
     bool moved = g.ui.focus != g.focus_seen;
     if (!moved && s_focus_want == NULL)
         return;
     g.focus_seen = g.ui.focus;
+    // A widget holding the focus decides the document, moved or not: a
+    // press the window took as the root's (s_focus_want) may have landed on
+    // a frame's widget that already had the focus.
     Page *rp = NULL;
-    const os64_html_node_t *reached = moved && scripts_live() ? page_widget_node_in(g.ui.focus, &rp) : NULL;
-    const os64_html_node_t *left = moved ? g.focus_node : NULL;
-    const os64_html_document_t *left_doc = g.focus_doc;
-    Page *lp = left != NULL ? shown_page_of_doc(left_doc) : NULL;
-    if (left != NULL) {
-        // Judged now, while the value it had at focus is still at hand.
-        const char *text;
-        size_t len;
-        if (lp != NULL && editor_text(left, &text, &len) &&
-            (len != g.focus_len || os64_memcmp(text, g.focus_value, len) != 0))
-            input_queue_in(lp, IN_CHANGE, left, NULL, 0, 0, NULL, 0);
-        if (lp != NULL)
-            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);
-        g.focus_node = NULL;
-    }
-    Page *want = reached != NULL ? rp : s_focus_want;
+    const os64_html_node_t *reached = scripts_live() ? page_widget_node_in(g.ui.focus, &rp) : NULL;
+    Page *from = focus_page();
+    Page *to = reached != NULL ? rp : s_focus_want != NULL ? s_focus_want : from;
     s_focus_want = NULL;
-    if (want != NULL)
-        focus_page_move(want);
-    if (reached != NULL) {
-        g.focus_doc = page_doc(rp);
-        g.focus_node = reached;
-        os64_html_hold(g.focus_doc, g.focus_node);
-        const char *text;
-        size_t len = 0;
-        if (!editor_text(reached, &text, &len))
-            text = "";
-        g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
-        os64_memcpy(g.focus_value, text, g.focus_len);
-        input_queue_in(rp, IN_FOCUS, reached, lp == rp ? left : NULL, 0, 0, NULL, 0);
+    // The focused document loses its focus unless the move stays in it and
+    // reaches an element there.
+    bool leave = moved ? reached == NULL || rp != from : to != from;
+    Page *lp = g.focus_node != NULL ? shown_page_of_doc(g.focus_doc) : NULL;
+    if (leave && lp != NULL && !(reached == NULL && lp == press && to == press))
+        input_queue_in(lp, IN_BLUR, g.focus_node, NULL, 0, 0, NULL, 0);
+    if (leave)
+        focus_node_set(NULL, NULL);
+    if (to != from)
+        focus_page_move(to);
+    if (reached != NULL && (moved || leave)) {
+        focus_node_set(rp, reached);
+        int32_t waiting = g.ninputs;
+        input_queue_in(rp, IN_FOCUS, reached, NULL, 0, 0, NULL, 0);
+        if (g.ninputs > waiting && moved)
+            g.inputs[g.ninputs - 1].tab = tab;
     }
-    // Let go only now: the focus event held it as its relatedTarget.
-    if (left != NULL)
-        os64_html_release(left_doc, left);
+}
+
+// TAB'S REACH IS THE DOCUMENT'S (FOCUS.md § 8): a Tab's move to `node` of
+// `p`'s document that the document refused (no task ran and its focus is
+// elsewhere: an inert control, one that is not focusable) carries on to the
+// next widget in the same direction, as other browsers' Tab passes over
+// what cannot take the focus. It stops when it comes round to the first
+// widget this Tab found refused (every candidate was refused), and the
+// reconcile then gives the keyboard back to the document's focused
+// element. A page with no binding has no answer to give, and Tab lands
+// where libui puts it.
+static os64_ui_widget_t *focus_widget(Page *p, const os64_html_node_t *node);
+static void tab_carry_on(Page *p, const os64_html_node_t *node, bool back)
+{
+    const os64_html_node_t *focused;
+    os64_ui_widget_t *w = focus_widget(p, node);
+    if (!yonder_scripts_focused(page_host(p), &focused) || focused == node || w == NULL || g.ui.focus != w)
+        return;
+    if (s_tab_first == NULL)
+        s_tab_first = w;
+    os64_ui_focus_next(&g.ui, back, true);
+    if (g.ui.focus != s_tab_first)
+        s_tab_moved = back ? -1 : 1;
+}
+
+// A primary press nobody cancelled at `node` of `p`'s document (NULL: on no
+// element, which is a press at the document) that left the keyboard focus
+// off every page widget: the document focuses what holds the point, or lets
+// its focused element go (OS64_DOM_FOCUS_POINTER), after the inputs already
+// waiting. A press that reached a widget is that widget's focus
+// (focus_follow).
+static void focus_press(Page *p, const os64_html_node_t *node)
+{
+    const os64_html_document_t *doc = page_doc(p);
+    if (page_widget_node(g.ui.focus) != NULL || doc == NULL)
+        return;
+    int32_t waiting = g.ninputs;
+    input_queue_in(p, IN_PRESS, node != NULL ? node : doc->document, NULL, 0, 0, NULL, 0);
+    if (g.ninputs > waiting)
+        s_focus_press = p;
+}
+
+// The widget that stands for `node` of `p`'s document, shown: its control's
+// widget, or the root's player for its media element; NULL for none.
+static os64_ui_widget_t *focus_widget(Page *p, const os64_html_node_t *node)
+{
+    int32_t control = node != NULL ? os64_page_control_for(page_model(p), node) : -1;
+    FormWidget *fw = control >= 0 ? form_widget(p, control) : NULL;
+    os64_ui_widget_t *w = fw != NULL ? fw->w : NULL;
+    for (int32_t k = 0; k < g.nplayers && w == NULL && node != NULL && p == &g.page; k++)
+        if (g.players[k]->node == node)
+            w = &g.players[k]->p.w;
+    return w != NULL && !w->hidden ? w : NULL;
+}
+
+// Whether the window's keyboard focus is the page's to move: the view's or
+// a widget of a page's, not the window's own controls (the address field,
+// the bar).
+static bool focus_is_page(void)
+{
+    return g.ui.focus == NULL || g.ui.focus == &g.view || page_widget_node(g.ui.focus) != NULL;
+}
+
+// RECONCILING (FOCUS.md § 3): the window's keyboard focus put where `p`'s
+// document says its focus is, on that element's widget, or on the view for
+// an element with none or for no element. `take` is a script's focus(),
+// which brings the focus to `p`'s document from another (the element left
+// there let go first, then the windows' blur and focus, as a person's
+// move); without it, only the focused document's word is followed. Either
+// way the keyboard moves only while it is the page's: a page never takes
+// it from the window's own controls (the address field, the bar), as in
+// other browsers. There the element is only recorded, and it has the
+// keyboard when the person comes back to the page. Nothing is sent for the
+// widget moved here: the document's steps have run.
+static void focus_to_dom(Page *p, bool take)
+{
+    const os64_html_node_t *focused;
+    if (p == NULL || !yonder_scripts_focused(page_host(p), &focused))
+        return;
+    if (p != focus_page()) {
+        if (!take || focused == NULL)
+            return;
+        Page *lp = g.focus_node != NULL ? shown_page_of_doc(g.focus_doc) : NULL;
+        if (lp != NULL)
+            input_queue_in(lp, IN_BLUR, g.focus_node, NULL, 0, 0, NULL, 0);
+        focus_page_move(p);
+    }
+    if (!focus_is_page()) {
+        if (focused != g.focus_node)
+            focus_node_set(p, focused);
+        return;
+    }
+    os64_ui_widget_t *w = focus_widget(p, focused);
+    os64_ui_widget_t *want = w != NULL ? w : &g.view;
+    if (g.ui.focus != want)
+        os64_ui_set_focus(&g.ui, want);
+    g.focus_seen = g.ui.focus;
+    if (focused != g.focus_node)
+        focus_node_set(p, focused);
 }
 
 // The focused document moved with no page scripts to tell (focus_follow
-// tells them when there are).
+// tells them when there are), and a Tab's mark has nobody to refuse it.
 static void focus_quiet(void)
 {
+    s_tab_moved = 0;
     if (s_focus_want != NULL)
         s_focus_page = s_focus_want == &g.page ? NULL : s_focus_want;
     s_focus_want = NULL;
@@ -29073,19 +29495,19 @@ static void frame_input_run(const Input *in)
     const uint64_t id = p->identity, commits = p->frame_commits;
     const os64_html_document_t *doc = in->doc;
     switch (in->kind) {
-    case IN_INPUT: case IN_FOCUS: case IN_BLUR: {
-        bool focus = in->kind != IN_INPUT;
-        os64_dom_event_t ev = {.type = in->kind == IN_INPUT ? "input" : in->kind == IN_FOCUS ? "focus" : "blur",
-                               .bubbles = !focus, .kind = focus ? OS64_DOM_EVENT_FOCUS : OS64_DOM_EVENT_INPUT,
-                               .related = focus ? in->related : NULL};
+    case IN_INPUT: {
+        os64_dom_event_t ev = {.type = "input", .bubbles = true, .kind = OS64_DOM_EVENT_INPUT};
         (void)page_event_in(p, &ev, in->node, control_types());
         break;
     }
-    case IN_CHANGE: {
-        os64_dom_event_t ev = {.type = "change", .bubbles = true};
-        (void)page_event_in(p, &ev, in->node, control_types());
+    case IN_FOCUS: case IN_BLUR:
+        if (!page_focus_in(p, in->node, in->kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : OS64_DOM_FOCUS_KEY) &&
+            in->tab != 0)
+            tab_carry_on(p, in->node, in->tab < 0);
         break;
-    }
+    case IN_PRESS:
+        page_focus_in(p, in->node, OS64_DOM_FOCUS_POINTER);
+        break;
     case IN_CHECK: case IN_LIST: {
         if (in->kind == IN_CHECK) {
             os64_dom_event_t click = mouse_event("click", true, in);
@@ -29177,8 +29599,10 @@ static void frame_input_run(const Input *in)
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
         bool prevented = page_event_in(p, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER ||
                                        in->kind == IN_OUT ? 0 : press_types());
-        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc))
+        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc)) {
             s_focus_want = p;
+            focus_press(p, in->node);
+        }
         break;
     }
     case IN_CLICK: {
@@ -29200,7 +29624,10 @@ static void frame_input_run(const Input *in)
 // (frame_input_run); one input_scrub let go, one queued for a document the
 // frame no longer shows, and any input of a frame gone for input
 // (page_gone_for_input), its window's focus and blur included, are passed
-// over.
+// over. With all of them run, the window's keyboard focus is reconciled to
+// the focused document's own focus, asked for or not (focus_to_dom,
+// FOCUS.md § 3): a press whose mousedown was cancelled, or a move the
+// document refused, leaves the focus where the document keeps it.
 static void inputs_run(void)
 {
     if (scripts_live())
@@ -29232,9 +29659,13 @@ static void inputs_run(void)
             os64_dom_event_t ev = mouse_event(names[in.kind], in.kind != IN_MOVE, &in);
             ev.related = in.kind == IN_OVER || in.kind == IN_OUT ? in.related : NULL;
             // A mousedown nobody cancelled brings the focus back from a
-            // frame's document (view_press_frames).
-            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)
-                s_focus_want = &g.page;
+            // frame's document (view_press_frames), and moves it in the
+            // root's.
+            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN) {
+                if (s_focus_page != NULL)
+                    s_focus_want = &g.page;
+                focus_press(&g.page, in.node);
+            }
             break;
         }
         case IN_CLICK: {
@@ -29326,14 +29757,13 @@ static void inputs_run(void)
         case IN_INPUT:
             kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);
             break;
-        case IN_FOCUS:
-            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, in.related);
+        case IN_FOCUS: case IN_BLUR:
+            if (!page_focus_in(&g.page, in.node, in.kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : OS64_DOM_FOCUS_KEY) &&
+                in.tab != 0)
+                tab_carry_on(&g.page, in.node, in.tab < 0);
             break;
-        case IN_BLUR:
-            kind_event("blur", false, false, OS64_DOM_EVENT_FOCUS, in.node, in.related);
-            break;
-        case IN_CHANGE:
-            plain_event("change", true, false, in.node);
+        case IN_PRESS:
+            page_focus_in(&g.page, in.node, OS64_DOM_FOCUS_POINTER);
             break;
         case IN_WFOCUS: case IN_WBLUR: {
             // A window's, any document's of the tree (focus_page_move).
@@ -29349,6 +29779,8 @@ static void inputs_run(void)
             focus_follow();
     }
     g.ninputs = 0;
+    if (scripts_live())
+        focus_to_dom(focus_page(), false);
 }
 
 static void input_lost(void)
@@ -29418,14 +29850,18 @@ static bool key_event(const os64_gui_event_t *ev)
     // document, as a native control's are in other browsers: the page hears
     // them, may prevent them, and they are the person's activation, which a
     // play asked by the key needs. With the view holding focus they are the
-    // focused document's (focus_page), a frame's as much as the root's.
+    // focused document's (focus_page), a frame's as much as the root's: at
+    // its focused element, one with no widget (a link, a tabindex box), else
+    // at its body. One nobody prevents is the view's to act on, scrolling
+    // the page (FOCUS.md § 8).
     Page *p = NULL;
     const os64_html_node_t *target = page_widget_node_in(g.ui.focus, &p);
     if (target == NULL && g.ui.focus != NULL && g.ui.focus != &g.view)
         return false;
     if (target == NULL) {
         p = focus_page();
-        target = page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
+        if (!yonder_scripts_focused(page_host(p), &target) || target == NULL)
+            target = page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
     }
     if (down && p != &g.page)
         frames_touch(p);
@@ -33419,6 +33855,107 @@ static void page_timeline(Page *p)
         p->timeline = flow_timeline_new(page_doc(p));
 }
 
+// ── Transitions at the display's frame (TRANSITIONS.md § 7) ─────────────
+//
+// Every Page's timeline is served, the page shown's and each of its
+// frames', seen or not: a frame not on screen keeps its transitions'
+// clock, and its motion waits until it can be seen (frames_motion).
+
+// When the transitions next owe a display frame (flow_timeline_transitions_due):
+// never while the window is covered, which is given no frames.
+static uint64_t transitions_next(void)
+{
+    if (g.covered || g.page.tree == NULL)
+        return YONDER_NEVER;
+    uint64_t now = yonder_now_ms(), due = YONDER_NEVER;
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p)) {
+        uint64_t at = flow_timeline_transitions_due(p->timeline, now);
+        if (at != FLOW_NEVER && at < due)
+            due = at;
+    }
+    return due;
+}
+
+// In an open frame of the display, before its update steps, layouts and
+// ticks: every pending transition takes the frame's time as its start,
+// which changes no value shown. True for a frame whose update steps may
+// run in this pass (script_turn's `framing`).
+static bool transitions_ready(void)
+{
+    if (!s_frames.open || g.covered)
+        return false;
+    uint64_t now = animation_time_ms();
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
+        (void)flow_timeline_ready(p->timeline, now);
+    s_tr_frame++;
+    return !g.raf_painting;
+}
+
+// Whether a Page's document owes an update step it has not had in this
+// frame (yonder_scripts_web_animations_next, a frame's by
+// yonder_frame_rendering_next): with scripts off none ever runs.
+static bool transitions_step_owed(const Page *p, uint64_t now)
+{
+    if (!g.scripts_on || p->tr_stepped == s_tr_frame)
+        return false;
+    if (p->frame_host != NULL) {
+        uint64_t step = YONDER_NEVER;
+        (void)yonder_frame_rendering_next(p->frame_host, &step);
+        return step <= now;
+    }
+    const yonder_scripts_t *s = page_scripts(p);
+    return s != NULL && yonder_scripts_web_animations_next(s) <= now;
+}
+
+// `p`'s update step ran in this frame, and `listed` when `p` holds the
+// tree it held when the step began: every transition cancelled, or
+// finished by the frame's time, has then been listed by the step, and is
+// settled, which the next layout leaves out. Settled at once, because the
+// turn's rendering step comes after the update steps: a layout it makes
+// may cancel a record the step never listed. And not at all when the step
+// itself laid `p` out (a listener that read layout): that layout's records
+// the step never listed either. Either way the records wait, unsettled,
+// for the next frame's step, which sends a cancel at the time it was made;
+// the turn's end leaves a stepped Page alone (transitions_settle).
+static void transitions_stepped(Page *p, bool listed)
+{
+    p->tr_stepped = s_tr_frame;
+    if (listed)
+        flow_timeline_settle(p->timeline, animation_time_ms());
+}
+
+// After the frame's update steps, the Pages whose own step did not run.
+// Owed when the turn reached those steps (`s_update_steps_ran`), which are
+// where a transition's events are sent; on a page no script hears, at
+// every frame transitions_ready opened, as there are no events to lose. A
+// turn that stopped before them (a rebuild retried, a realm's own task, a
+// batch of callbacks waiting for its paint) leaves the transitions for the
+// frame that reaches them. And within a turn that reached them, a Page
+// whose own step is due and did not run in this frame (a task's turn
+// ended the pass, more frames were due than one pass serves, or the
+// turn's layout changed its records) keeps them for the frame whose step
+// does, so its events follow each record's fate.
+static bool transitions_settle_owed(bool ready)
+{
+    return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);
+}
+
+// A Page with no transition record pays nothing here: its timeline is
+// asked first, and the binding (transitions_step_owed: its listeners, a
+// walk, the provider's loan) only for a Page that has records, each
+// question counted in s_tr_owed_asked.
+static void transitions_settle(void)
+{
+    uint64_t now = animation_time_ms();
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p)) {
+        if (flow_timeline_transitions(p->timeline) == 0 || p->tr_stepped == s_tr_frame)
+            continue;
+        s_tr_owed_asked++;
+        if (!transitions_step_owed(p, now))
+            flow_timeline_settle(p->timeline, now);
+    }
+}
+
 // The zoom in force from now on; the page follows once the events queued
 // with this one are drained, so presses in a row lay it out once, and the
 // controls' face with it (lay_out_page).
@@ -33470,10 +34007,13 @@ static void dark_use(bool dark)
 
 // The animations' switches (Settings). Reduce motion changes what
 // `prefers-reduced-motion` answers, so the cascade is judged again, as for
-// dark pages. Run animations off lays the page out with no timeline: its
-// elements take the styles their rules give them, and nothing is due. The
-// page keeps its timeline, so turned on again its animations are as far
-// along as their start times say.
+// dark pages. Run animations off lays the page out with its CSS animations
+// carried and not run (flow_env_t.animations_off): its elements take the
+// styles their rules give them, and no animation is due. Turned on again
+// its animations are as far along as their start times say. A transition
+// running when it is turned off finishes at once, and one that would
+// start is born finished (TRANSITIONS.md § 6), which owes the frame whose
+// update sees it end.
 static void motion_use(bool run, bool reduce)
 {
     if (run == s_animations && reduce == s_reduce_motion)
@@ -33713,6 +34253,9 @@ static void view_press_frames(const os64_gui_event_t *ev)
     } else if (at != NULL) {
         input_queue_in(inner, IN_MOUSEDOWN, at, NULL, ev->mouse.x, ev->mouse.y, &h.at[h.n - 1], 0);
     }
+    // Its mousedown decides the focus in its document (focus_press).
+    if (at != NULL)
+        s_focus_press = inner;
 }
 
 // The release that ends view_press_frames' press. With page scripts it is
@@ -33920,6 +34463,10 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
             if (at != NULL)
                 os64_html_hold(g.pointer_doc, at);
             input_queue(IN_MOUSEDOWN, at, NULL, ev->mouse.x, ev->mouse.y, false);
+            // Its mousedown decides the focus (focus_press), not the view's
+            // taking it.
+            if (at != NULL)
+                s_focus_press = &g.page;
         }
         return true;
     case OS64_GUI_EVENT_MOUSE_BUTTON_UP: {
@@ -37431,6 +37978,7 @@ static void window_event_handle(const os64_gui_event_t *event)
     if (!g.running || g.ui.quit)
         return;
     const os64_gui_event_t ev = *event;
+    os64_ui_widget_t *focus_was = g.ui.focus;
 
     // The display's frame: its work runs in this turn (frame_answered).
     if (ev.type == OS64_GUI_EVENT_FRAME) {
@@ -37521,6 +38069,11 @@ static void window_event_handle(const os64_gui_event_t *event)
     if (ev.type == OS64_GUI_EVENT_WINDOW_RESIZE)
         interface_font_retry();
     interface_font_finish();
+    // A Tab that moved the keyboard focus tells focus_follow so (tab_carry_on).
+    if (ev.type == OS64_GUI_EVENT_KEY_DOWN && ev.key.ascii == '\t' && g.ui.focus != focus_was) {
+        s_tab_moved = (ev.key.modifiers & OS64_GUI_MOD_SHIFT) != 0 ? -1 : 1;
+        s_tab_first = NULL;
+    }
     // What the event became, as DOM events, now libui is done with it.
     inputs_run();
 }
@@ -37838,6 +38391,7 @@ int main(int argc, char **argv)
     downloads_follow();
 
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
+    yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
@@ -37985,7 +38539,10 @@ int main(int argc, char **argv)
         bool coming_more = coming_turn();
         lt_step(YONDER_LT_SCRIPTS);
         tr_call(YONDER_TR_OWED);    // script_turn names its own calls after
+        bool ready = transitions_ready();
         bool scripts_ready = script_turn();
+        if (transitions_settle_owed(ready))
+            transitions_settle();
         lt_step(YONDER_LT_MEDIA);
         tr_call(YONDER_TR_BODIES);
         bodies_turn();

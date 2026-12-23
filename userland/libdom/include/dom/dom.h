@@ -80,7 +80,9 @@ typedef enum {
 #define OS64_DOM_NO_DATE INT64_MIN
 
 /* What a script asked the host to do to a node, after its task. These reach
- * widgets and the model, which a script's task must not. */
+ * widgets and the model, which a script's task must not. FOCUS and BLUR
+ * follow the binding's own focus (os64_dom_focused), which has already
+ * moved: the host puts its keyboard focus where that now is. */
 typedef enum {
     OS64_DOM_ACTIVATE_FOCUS = 1,
     OS64_DOM_ACTIVATE_BLUR,
@@ -271,16 +273,25 @@ typedef struct {
      * last_modified: the response's Last-Modified, seconds since the Unix
      * epoch, OS64_DOM_NO_DATE when it said none (document.lastModified
      * then reads the time it is asked, as HTML says).
-     * focus: what has focus, asked at every read of document.activeElement
-     * and hasFocus(): the element focused in the window's document, or
-     * NULL, into *focused (borrowed for the call), answering whether the
-     * document has the system's focus. On the owner thread, inside a
-     * script's task; it must not enter JS. NULL: nothing has focus, and
-     * neither has the document. */
+     * focus: the window's word on the focus, asked at every read of
+     * hasFocus() and of an activeElement the binding's own focus does not
+     * answer (os64_dom_focused, docs/design/pending/FOCUS.md): an element
+     * in the window's document, or NULL, into *focused (borrowed for the
+     * call; a frame's element when the focus is inside that frame),
+     * answering whether the document has the system's focus. On the owner
+     * thread, inside a script's task; it must not enter JS. NULL: neither
+     * has the document.
+     * commit: the focus is leaving `node` (`leaving`), and the answer is
+     * whether the person changed its value since it took the focus, which
+     * HTML's `change` is owed for (the host keeps the value it has now); or
+     * the focus is taking `node`, and the host keeps the value it has. On
+     * the owner thread, inside the focus's task; it must not enter JS.
+     * NULL: no `change` is ever owed. */
     os64_dom_readiness_t readiness;
     const char *referrer;
     int64_t last_modified;
     bool (*focus)(void *opaque, const os64_html_node_t **focused);
+    bool (*commit)(void *opaque, const os64_html_node_t *node, bool leaving);
     void *host_opaque;
     /* The page's blob URL store (BLOB_URLS.md), the host's, living as long
      * as the binding may name, take or revoke through it: while its scripts
@@ -633,6 +644,7 @@ os64_dom_t *os64_dom_create_with_web_audio(os64_js_runtime_t *, os64_html_docume
 os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *, os64_html_document_t *,
     os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
     const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
+void os64_dom_set_audio_graph(os64_dom_t *, const os64_dom_audio_graph_t *);
 void os64_dom_set_audio_decode(os64_dom_t *, const os64_dom_audio_decode_t *);
 void os64_dom_set_audio_source_duration(os64_dom_t *, os64_dom_audio_source_duration_fn);
 /* Host task selection: one cleanup, DOM reports and microtasks share its
@@ -1364,6 +1376,42 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
  * script ran): `from` replaces `into` when `into` is OK, or when `from` is
  * sticky and `into` is not; an OK or MORE_JOBS `from` changes nothing. */
 void os64_dom_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
+/* THE FOCUS (docs/design/pending/FOCUS.md): the element focused in the
+ * binding's window document, or NULL for none (borrowed; NULL for a NULL
+ * or closed binding too). A script's focus() and blur() move it in the
+ * call; the host follows it after the task (the FOCUS and BLUR asks). */
+const os64_html_node_t *os64_dom_focused(os64_dom_t *dom);
+/* How a person moved the focus (os64_dom_focus_at). KEY: to `node` itself,
+ * as Tab or a widget taking the focus does (a focusable element of the
+ * window's document, or the element a shadow root that delegates focus
+ * gives it to). LET_GO: away from `node`, if it is the one focused, as the
+ * window's view taking the focus from a widget does. POINTER: a primary
+ * press nobody cancelled at `node`, which focuses its nearest focusable
+ * inclusive ancestor in the flat tree, or, with none, lets the focused
+ * element go; `node` may be NULL, a press on no element. The host names
+ * an element it shows (its hit, or a shown widget's element), so `node`
+ * is not asked whether it is rendered and visible; an ancestor the press
+ * climbs to and a shadow root's delegate are asked. */
+typedef enum {
+    OS64_DOM_FOCUS_KEY,
+    OS64_DOM_FOCUS_LET_GO,
+    OS64_DOM_FOCUS_POINTER
+} os64_dom_focus_how_t;
+/* A person's move of the focus, `how` at `node`, as one task of the
+ * page's. The steps are HTML's, with `change`, `blur`, `focusout`, `focus`
+ * and `focusin` in Chrome's order. A move that changes nothing runs no
+ * task. `*ran` says whether one ran, which is when `outcome` is the
+ * task's. */
+os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                                   bool *ran, os64_js_outcome_t *outcome);
+/* The window's focus already stands at `node` (an element of the binding's
+ * window document a person could focus): the binding takes it as its
+ * focused element with no events, no task and no ask, so a binding made
+ * after the person focused a field answers activeElement with it. It asks
+ * no `commit`: the value a field's `change` is judged against is the one
+ * the host kept when its focus reached the field. True when it took it;
+ * false leaves the binding's focus as it was. */
+bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that
@@ -1647,6 +1695,39 @@ typedef struct {
     double duration_ms, delay_ms, iterations;
     int32_t direction, fill;
 } os64_dom_css_animation_t;
+/* A CSS transition as its events see it (TRANSITIONS.md §§ 7, 8): an id,
+ * the same while it lives, never 0, and above every id the host listed
+ * before it was made for the same document (the first step that hears a
+ * listener tells the records a step listed from those made since by it);
+ * its element; its longhand's name (good until the next count); its state
+ * as recorded, so a running one past its end still says RUNNING and its
+ * clock tells; whether the host has settled it (a frame's time passed its
+ * end or its cancel and the frame's step listed it so, or no step was owed
+ * that frame, as none is while nobody listens; a listener that comes after
+ * hears nothing of it), after which it goes at the host's next layout;
+ * when the style change event that made it was; whether that
+ * event made it finished (the host's animations off: it ran at once);
+ * whether it has a start (none while pending, nor for one cancelled then)
+ * and its clock as an animation's is given, which its CSSTransition may
+ * have driven (local time = (now - start_ms) * rate, or hold_ms while
+ * `paused`); its delay, its active duration, its timing function as the
+ * computed style writes it (`easing` has room for the longest, a
+ * `cubic-bezier()` whose y controls the parser held to GARB_EASING_Y_MAX,
+ * each number written to six significant digits and twenty decimals at
+ * most (garb_css_number); `linear()` is not read), and when it was
+ * cancelled. Every time is on now_ms's clock. */
+enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
+       OS64_DOM_TRANSITION_CANCELLED };
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *element;
+    const char *property;
+    size_t property_len;
+    int32_t state;
+    bool settled, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    char easing[160];
+} os64_dom_css_transition_t;
 typedef struct {
     /* How many there are, in composite order, the style made current first
      * when `current` (a script asked: getAnimations); else as the page
@@ -1656,7 +1737,10 @@ typedef struct {
     bool (*at)(void *opaque, int32_t i, os64_dom_css_animation_t *out);
     /* A script drives `id` from now on: its clock is the one given (as
      * `at` reads it), shown at once, and animation-play-state no longer
-     * moves it — the binding answers that property's changes itself. False
+     * moves it — the binding answers that property's changes itself. A
+     * transition's id is driven by its CSSTransition, and its cancel
+     * gives, in start_ms and hold_ms, when it was made and the local time
+     * reached then (TRANSITIONS.md § 7, A script's CSSTransition). False
      * when no animation has that id. */
     bool (*drive)(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms, double hold_ms,
                   double rate);
@@ -1664,6 +1748,14 @@ typedef struct {
      * changed other than by drive (a layout the page shows). */
     uint64_t (*version)(void *opaque);
     void *opaque;
+    /* The CSS transitions as the page shows them, for their events
+     * (TRANSITIONS.md § 8), in composite order (the element's tree order,
+     * then the style change event that made each, then the longhand's
+     * name); NULL for none. version moves with them as with the
+     * animations, but for a pending one's start, which the frame gives in
+     * place: the binding looks again at the next step while one is pending. */
+    int32_t (*transitions)(void *opaque);
+    bool (*transition_at)(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 } os64_dom_css_animations_t;
 /* Copied; NULL removes it, after which active getAnimations queries answer
  * script animations alone and no CSS animation event fires. A CSS snapshot
@@ -1674,6 +1766,12 @@ typedef struct {
  * timeline-scheduling methods refuse with InvalidStateError; exported object
  * identity and pure retained effect/time data remain available. */
 void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_t *css);
+/* A tripwire: how many CSS transitions went from the host's list while
+ * the step that last listed them saw them before or in their active
+ * interval. The host keeps a record until a step has listed it
+ * finished or cancelled (TRANSITIONS.md § 8), so the expected number is 0;
+ * each one counted was sent its cancel at the step that found it gone. */
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom);
 
 /* INTERSECTION OBSERVATIONS (Intersection Observer § 3.2.8, run from HTML's
  * "update the rendering"; INTERSECTION_OBSERVER.md). The binding keeps the

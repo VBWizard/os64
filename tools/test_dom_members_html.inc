@@ -32,7 +32,6 @@ static const struct { const char *test, *reason; } kHtmlDiffer[] = {
     {"Q1 reflections", "shadowRootMode is held back (MEMBERS.md difference 19)"},
     {"L3 detached context: upgrade?", HTML_UPGRADE},
     {"L5 innerHTML detached upgrade", HTML_UPGRADE},
-    {"W7 declarative root focus delegate", "delegatesFocus is reported, and focus is not delegated, for any root (DEBTS.md)"},
 };
 
 /* How much of `line` is compared: all of it, but a thrown exception's

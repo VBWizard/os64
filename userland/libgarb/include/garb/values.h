@@ -101,6 +101,19 @@ typedef enum {
     GARB_ANIMATION_NAME, GARB_ANIMATION_DURATION, GARB_ANIMATION_TIMING_FUNCTION,
     GARB_ANIMATION_ITERATION_COUNT, GARB_ANIMATION_DIRECTION, GARB_ANIMATION_PLAY_STATE,
     GARB_ANIMATION_DELAY, GARB_ANIMATION_FILL_MODE,
+    // Transitions 1 § 2 and 2 § 3 (TRANSITIONS.md), each a list, one item
+    // per transition, right after the animations' so that the range from
+    // GARB_ANIMATION_NAME to GARB_TRANSITION_BEHAVIOR is the longhands no
+    // animation sets, and, but for `animation-timing-function` (a
+    // keyframe's own easing), none a keyframe keeps.
+    // `transition-property`: the KEYWORD none (only alone), the KEYWORD
+    // all, or a STRING: a name this library reads in its table's spelling
+    // (lowercase, an alias kept as the alias), any other identifier as
+    // written. `-duration`: a TIME, never negative. `-timing-function`: an
+    // easing, as an animation's. `-delay`: a TIME. `-behavior`: the
+    // KEYWORD normal or allow-discrete.
+    GARB_TRANSITION_PROPERTY, GARB_TRANSITION_DURATION, GARB_TRANSITION_TIMING_FUNCTION,
+    GARB_TRANSITION_DELAY, GARB_TRANSITION_BEHAVIOR,
     // Will Change 1 § 2: the KEYWORD auto, or what it names, each a STRING
     // in lowercase (a list, as the animations' are).
     GARB_WILL_CHANGE,
@@ -206,6 +219,11 @@ typedef enum {
 // The longhand's name, and whether it is inherited by default.
 const char *garb_prop_name(garb_prop_t prop);
 bool garb_prop_inherited(garb_prop_t prop);
+// Whether a longhand is animatable: false for one whose definition says
+// "Animation type: not animatable" (the animations' and transitions' own
+// longhands, will-change), true for every other longhand. What an engine
+// declines to animate for its own reasons is its own to add.
+bool garb_prop_animatable(garb_prop_t prop);
 // Whether the Modern Web arc added it: a property so marked is known only
 // to a reading whose `modern_off` is clear (garb_reading_t, garb_env_t), so
 // the arc's switch (MODERN_WEB.md, rule 4) takes it away whole, as if
@@ -220,10 +238,22 @@ bool garb_prop_modern(garb_prop_t prop);
 // marked, are not read with it.
 const char *garb_prop_name_at(int32_t k);
 bool garb_prop_known(const char *name, size_t len, bool modern_off);
+// Whether a name libgarb reads, as garb_prop_known reads it, is
+// animatable: a longhand that is, or a shorthand or alias that sets at
+// least one longhand that is: a shorthand all of whose longhands are not
+// animatable is not animatable either. Web Animations 1's processing of
+// a keyframes argument reads only these names from a keyframe.
+bool garb_prop_animatable_named(const char *name, size_t len, bool modern_off);
 // Whether garb_prop_name_at's name `k` is a shorthand's own: one may set a
 // single longhand and still hold more than it (text-decoration), which an
 // alias or a flow-relative name of a longhand never does.
 bool garb_prop_shorthand_at(int32_t k);
+// The longhands a name sets, matched without case: a longhand's own, a
+// shorthand's every longhand, an alias's standard longhand, into `out`
+// (room for GARB_SETS_MAX); how many, 0 for a name libgarb does not read
+// with `modern_off` as garb_prop_known reads it (a custom property's, and
+// `all`, which names no shorthand here).
+int32_t garb_prop_longhands(const char *name, size_t len, bool modern_off, garb_prop_t *out);
 
 // ── Typed values ────────────────────────────────────────────────────────
 
@@ -444,11 +474,12 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // structure, every number the same double bit for bit, every keyword and
 // text the same bytes. Like snprintf, or GARB_WRITE_REFUSED (with `out`
 // empty) for a value it cannot write so: an image, a colour rgb() would
-// clamp, a NaN, and any value of a longhand that only a shorthand
-// garb_decl_splits refuses for a reading that knows every property sets
-// (font's, text-decoration's, and every longhand no shorthand sets), which
-// `test_garb_host.sh
-// --val-write` does not prove. A CSS-wide keyword is written for every
+// clamp, a NaN, a name the longhand's grammar would not read back as that
+// name (no reading makes one), and any value of a longhand that only a
+// shorthand garb_decl_splits refuses for a reading that knows every
+// property sets (font's, text-decoration's, and every longhand no
+// shorthand sets), which `test_garb_host.sh --val-write` does not prove.
+// A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
 // exactly, a colour as the keyword it was written as or else as rgb(),
 // names escaped: what is written is faithful, not canonical.

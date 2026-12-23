@@ -372,12 +372,6 @@ yonder	style	absent	timelineTriggerSource	undrawn, a Chrome agent's name alone (
 yonder	style	absent	touchAction	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	transformBox	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	transformStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	transition	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	transitionBehavior	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	transitionDelay	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	transitionDuration	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	transitionProperty	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	transitionTimingFunction	the transitions builders make it real (MEMBERS.md, rule 6)
 yonder	style	absent	triggerScope	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	types	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
 yonder	style	absent	unicodeBidi	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
@@ -449,11 +443,6 @@ yonder	style	absent	webkitTransformOriginX	undrawn, a Chrome agent's name alone 
 yonder	style	absent	webkitTransformOriginY	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
 yonder	style	absent	webkitTransformOriginZ	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
 yonder	style	absent	webkitTransformStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	webkitTransition	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	webkitTransitionDelay	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	webkitTransitionDuration	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	webkitTransitionProperty	the transitions builders make it real (MEMBERS.md, rule 6)
-yonder	style	absent	webkitTransitionTimingFunction	the transitions builders make it real (MEMBERS.md, rule 6)
 yonder	style	absent	webkitUserDrag	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
 yonder	style	absent	webkitUserModify	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	webkitUserSelect	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
@@ -528,16 +517,5 @@ chrome	style	absent	epubTextOrientation	difference 17: an -epub- spelling, which
 chrome	style	absent	epubTextTransform	difference 17: an -epub- spelling, which no page sets
 chrome	style	absent	epubWordBreak	difference 17: an -epub- spelling, which no page sets
 chrome	style	absent	epubWritingMode	difference 17: an -epub- spelling, which no page sets
-chrome	style	absent	transition	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	transitionBehavior	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	transitionDelay	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	transitionDuration	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	transitionProperty	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	transitionTimingFunction	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	webkitTransition	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	webkitTransitionDelay	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	webkitTransitionDuration	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	webkitTransitionProperty	the transitions builders make it real (MEMBERS.md, rule 6)
-chrome	style	absent	webkitTransitionTimingFunction	the transitions builders make it real (MEMBERS.md, rule 6)
 chrome	style	extra	maskPositionX	difference 18: longhands libgarb reads that Chrome names otherwise
 chrome	style	extra	maskPositionY	difference 18: longhands libgarb reads that Chrome names otherwise

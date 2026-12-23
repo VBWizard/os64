@@ -88,17 +88,18 @@ END
 
 # Blocks at one offset with one easing are one keyframe, the last
 # declaration of a property winning; a block that gives its own easing is
-# another keyframe at that offset. `!important`, the animation properties
-# and the custom properties are not kept; the timing function is the
-# keyframe's easing, its first item, and the last one of a block counts.
+# another keyframe at that offset. `!important`, the animation and
+# transition properties and the custom properties are not kept; the timing
+# function is the keyframe's easing, its first item, and the last one of a
+# block counts.
 VIEWPORT 800x600
 PAGE
 <!doctype html><style>
 @keyframes k {
-  50% { opacity: 0.2; color: red }
+  50% { opacity: 0.2; color: red; transition-duration: 2s }
   50% { opacity: 0.4; margin-top: 1px !important }
   50% { animation-timing-function: steps(2, start), linear; animation-timing-function: ease-in; opacity: 0.9; animation-duration: 5s; --x: 1 }
-  to { opacity: 1; animation: other 1s }
+  to { opacity: 1; animation: other 1s; transition: opacity 1s; -webkit-transition-delay: 1s }
 }
 p { animation-name: k }
 </style>

@@ -228,6 +228,10 @@ int d_proto_parent(int kind);
  * A legacy webkit type is never made: a trusted event of its standard
  * twin is offered by that name where nothing heard it by its own
  * (event.c § THE LEGACY TYPES).
+ * FOCUSIN and FOCUSOUT, which the focus's steps fire (focus.c), have a
+ * content attribute and no IDL property: HTML names no on<type> for
+ * either, and Chrome runs an element's onfocusin and onfocusout
+ * attributes all the same; no accessor is made for either.
  * READYSTATECHANGE, VISIBILITYCHANGE and PRERENDERINGCHANGE are the
  * document's alone: HTML gives them an IDL property on Document and no
  * content attribute, so no element's on<type> attribute is a handler for
@@ -253,7 +257,7 @@ enum {
     D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR,
     D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
     D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
-    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_COUNT
+    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_FOCUSIN, D_EVENT_FOCUSOUT, D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
  * interfaces that inherit it, HTML's SubmitEvent, which inherits Event,
@@ -295,6 +299,8 @@ typedef struct DValueMore {
      * `link`'s CSSStyleSheet: made when first asked for, and made again
      * once that one Detaches (sheets.c, rules.c). */
     DQuery *style_sheets;
+    /* A document's `all`, made at its first read ([SameObject], all.c). */
+    DQuery *all;
     DValue *sheet;
     /* A constructed CSSStyleSheet's own entry: its text (adopted.c). */
     struct DSheetText *constructed;
@@ -453,6 +459,10 @@ struct DQuery {
     /* A NodeList (as_node_list): its entries are reached by index alone,
      * with no named properties, whatever its kind. */
     bool node_list;
+    /* Set while a caller asks the engine for the object's ordinary own
+     * properties alone: the exotic answers none of its own
+     * (d_all_names). */
+    bool ordinary_only;
     /* The next of its form's RadioNodeLists (DValue.radio_lists). */
     DQuery *radio_next;
 };
@@ -726,12 +736,14 @@ struct os64_dom {
     size_t audio_sample_bytes;
     os64_dom_web_audio_provider_t web_audio;
     const os64_dom_audio_live_t *audio_live;
+    const os64_dom_audio_graph_t *audio_graph;
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     struct DAudioDecode *audio_jobs;
     uint64_t audio_decode_owner;
-    struct DLiveContext *audio_contexts;
+    struct DAudioContext *audio_contexts;
     uint32_t audio_handle_id;
+    uint64_t audio_collect_after;
     os64_dom_image_provider_t image_provider;
     os64_dom_draw_image_fn draw_image_observer;
     void *draw_image_opaque;
@@ -1222,17 +1234,23 @@ struct os64_dom {
     const struct garb_effect **wa_index_fx;
     size_t wa_index_n;
     DValue *wa_timeline, *wa_event_prototype, *wa_promise_then;
-    /* CSS animations (CSSAnimation and the CSS animation events): the
-     * host's (count NULL for none); the ones the last step saw, for their
-     * events; CSSAnimation's prototype, AnimationEvent's and
-     * TransitionEvent's. */
+    /* CSS animations and transitions (CSSAnimation and the CSS animation
+     * and transition events): the host's (count NULL for none); the
+     * animations and the transitions the last step saw, for their events;
+     * CSSAnimation's prototype, AnimationEvent's and TransitionEvent's. */
     os64_dom_css_animations_t wa_css;
     struct DWaSeen *wa_seen;
     size_t wa_nseen, wa_seen_cap;
+    struct DWaTrSeen *wa_tr_seen;
+    size_t wa_tr_nseen, wa_tr_seen_cap;
     uint32_t wa_css_pass;
     uint64_t wa_css_version;            /* the host's version as the last step read it */
     bool wa_css_listening;              /* whether the last step heard a CSS animation event's listener */
-    DValue *wa_css_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
+    bool wa_tr_listening;               /* and a transition event's */
+    bool wa_tr_pending;                 /* the last step listed a transition with no start yet */
+    uint64_t wa_tr_unlisted;            /* os64_dom_transitions_unlisted */
+    uint64_t wa_tr_listed;              /* the highest transition id a step has listed (tr_step) */
+    DValue *wa_css_prototype, *wa_tr_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;
     uint32_t idle_handle;
@@ -1267,6 +1285,9 @@ struct os64_dom {
     /* The Fullscreen API's state (fullscreen.c), made by its row; NULL with
      * the Modern Web off. */
     struct DFullscreen *fullscreen;
+    /* The window document's focused element (focus.c), held in the
+     * document, or NULL. */
+    const os64_html_node_t *focused;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */
     struct DWalks *walks;
@@ -1954,8 +1975,10 @@ int d_dispatch(os64_dom_t *dom, JSContext *ctx, JSValueConst event, const os64_h
  * shadow trees pays one test a step. */
 const os64_html_node_t *d_event_parent(const os64_dom_t *dom, const os64_html_node_t *node, bool composed,
                                        const os64_html_node_t *first);
-/* The element the host says has focus, when it is one in the window's
- * tree (a shadow tree's included); else NULL (document.c). */
+/* The focused element (focus.c's d_focus_now) or, with none, the element
+ * the host says has focus (options.focus: the frame element the focus is
+ * inside), when it is one in the window's tree (a shadow tree's
+ * included); else NULL (document.c). */
 const os64_html_node_t *d_focused(os64_dom_t *dom);
 /* Event's `composed` (SHADOW_DOM.md § 8), which d_shadow_install puts on
  * Event's prototype with the rest of the surface. */
@@ -2195,6 +2218,10 @@ enum {
  * a fieldset's listed elements (d_listed) among its descendants. SHEETS is
  * a document's style sheets, by libpage's rule (os64_page_names_sheet),
  * whose entries are each node's CSSStyleSheet (d_sheet), not the node.
+ * DOCUMENT_ALL is every element of a document, in tree order, and
+ * ALL_NAMED those of them that supply `named` to it (all.c,
+ * d_all_named_match): document.all and the collection a lookup of a name
+ * two or more elements supply answers.
  * The table kinds (0f's P6b, d_table_query): TBODIES a table's tbody
  * children; TABLE_ROWS a table's rows, its tr children and its sections'
  * (thead, tbody, tfoot children of it), the thead's first and the tfoot's
@@ -2206,7 +2233,8 @@ enum {
 enum { D_QUERY_GENERIC, D_QUERY_IMAGES, D_QUERY_FORMS, D_QUERY_LINKS, D_QUERY_SCRIPTS, D_QUERY_CONTROLS,
        D_QUERY_DOCUMENT_NAMES,
        D_QUERY_CLASSES, D_QUERY_NAME, D_QUERY_OPTIONS, D_QUERY_SELECTED_OPTIONS, D_QUERY_LABELS,
-       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TAG_NS, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
+       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TAG_NS, D_QUERY_DOCUMENT_ALL,
+       D_QUERY_ALL_NAMED, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
        D_QUERY_CELLS, D_QUERY_AREAS };
 /* The live HTMLCollection of a table kind (above) that `owner` has,
  * made once ([SameObject]) and kept on its entry; NULL with an exception
@@ -2281,6 +2309,32 @@ const os64_html_node_t *d_namespace_start(const os64_html_node_t *node);
 enum { D_NS_LOOKUP_PREFIX, D_NS_LOOKUP_URI, D_NS_IS_DEFAULT };
 JSValue d_classic_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, unsigned kind);
 int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* document.all (all.c, HTML § 2.6.2.1): the HTMLAllCollection class, its
+ * prototype and Document.prototype's `all`, in both profiles. */
+int d_all_install(os64_dom_t *dom, JSContext *ctx);
+/* The class of document.all's objects, registered by d_all_install. */
+JSClassID d_all_class(void);
+/* Whether `node` supplies `name` to a document's `all`: an element whose
+ * id is `name`, or an "all"-named HTML element whose name attribute is. */
+bool d_all_named_match(const os64_html_node_t *node, const char *name);
+/* Whether an element of document.all supplies `name` (a supported property
+ * name), found by a scan that stops at the first. The caller has refreshed
+ * the query. */
+bool d_all_supplied(const DQuery *query, const char *name);
+/* What document.all answers for a name (its named getter's value): null
+ * for none or the empty name, the element when one supplies it, else a new
+ * live HTMLCollection of all of them, made in the document's realm. The
+ * caller has refreshed the query. */
+JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name);
+/* document.all's own keys: its indices, then its visible names in tree
+ * order, unenumerable, leaving out a name the object holds as an ordinary
+ * own property, which the engine lists itself. The caller has refreshed
+ * the query. */
+int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEnum **table, uint32_t *length);
+/* d_collection whose object is of class `id` (d_collection's is
+ * HTMLCollection's). */
+JSValue d_collection_of_class(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, bool descendants,
+                              bool elements, const char *name, const DValue *keeper, JSClassID id);
 /* NEVER SWALLOW A RUNTIME'S FAILURE. Whether the exception pending may be
  * taken (JS_GetException) and replaced, discarded or handed to a page: false
  * once the runtime has failed or its budget says stop (an interrupt at its
@@ -2376,9 +2430,9 @@ uint32_t d_pdf_list_length(const os64_dom_t *dom, bool plugins);
 JSValue d_pdf_list_item(os64_dom_t *dom, JSContext *ctx, bool plugins, uint32_t index);
 JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const char *name);
 void d_audio_contexts_reap(os64_dom_t *dom);
-bool d_audio_decode_poll(os64_dom_t *);
-bool d_audio_decode_due(const os64_dom_t *);
-bool d_audio_decode_fire(os64_dom_t *, os64_js_outcome_t *);
+void d_audio_sweep(os64_dom_t *dom);
+bool d_audio_jobs_poll(const os64_dom_t *);
+bool d_audio_jobs_fire(os64_dom_t *, os64_js_outcome_t *);
 bool d_is_array_buffer(JSValueConst value);
 void d_audio_contexts_close(os64_dom_t *dom);
 int d_audio_context_install(os64_dom_t *, JSContext *, JSValueConst global);
@@ -2421,6 +2475,23 @@ void d_fullscreen_drain(os64_dom_t *dom);
  * is queued. */
 bool d_fullscreen_held(const os64_dom_t *dom);
 void d_fullscreen_free(os64_dom_t *dom);
+/* THE FOCUS (focus.c; dom.h's os64_dom_focused and os64_dom_focus_at are the
+ * host's side). d_focusable: HTML's focusable area test for an element;
+ * `person` says the host's hit or a key named this very element, which is
+ * therefore rendered and visible, so that is not asked of it (focus.c's
+ * d_focusable says what reaches it). d_focus_now: the focused element, or
+ * NULL, letting go of one that left the window's tree. d_focus_element
+ * and d_blur_element: a script's focus() and blur(), the steps run in the
+ * call; -1 with an exception pending when the binding refused its own
+ * storage. d_focus_drain lets the element go with the binding. */
+bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person);
+const os64_html_node_t *d_focus_now(os64_dom_t *dom);
+int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+void d_focus_drain(os64_dom_t *dom);
+/* A form control that is disabled (HTML § 4.10.18.5): its own attribute,
+ * or a disabled fieldset's outside that fieldset's first legend (window.c). */
+bool d_control_disabled(const os64_html_node_t *node);
 void d_media_elements_free(os64_dom_t *dom);
 /* For the media session (media_session.c): the page's AUDIBLE elements
  * (not muted, a volume, no error) as the window's state reads them (one not
@@ -3571,19 +3642,31 @@ bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value);
 /* MouseEvent's numbers members.c's rows carry (event.c), by magic. */
 enum { D_MOUSE_OFFSET_X, D_MOUSE_OFFSET_Y, D_MOUSE_LAYER_X, D_MOUSE_LAYER_Y, D_MOUSE_MOVEMENT_X, D_MOUSE_MOVEMENT_Y };
 DMemberFamily d_mouse_member;
-/* The events a script's own action fires (window.c), untrusted, as HTML
- * makes them: element.click()'s, a MouseEvent whose view is the window when
- * `node` is in the window's document; and a submission's SubmitEvent, its
- * submitter `submitter` (NULL: none). A plain Event of the type with the
- * switch off. */
-JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* The events an element's action fires (window.c), as HTML makes them:
+ * a click at `node`, a PointerEvent whose view is the window when `node`
+ * is in the window's document, untrusted (element.click()'s) unless it
+ * stands for the click `origin` (a label's forwarded to its control): then
+ * it carries that click's trust, its native activation and its pointer's
+ * attributes, as Chrome's simulated click does; JS_UNDEFINED for none. And
+ * a submission's SubmitEvent, its submitter `submitter` (NULL: none). A
+ * plain Event of the type with the switch off. */
+JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst origin);
 JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *submitter);
 /* A click's activation (window.c, which says what each half does): whether
- * an element has activation behaviour, and the halves before and after the
- * click's listeners, the second told whether the click was cancelled and
- * given what the first kept. Each -1 with an exception pending. */
-typedef struct { bool checkable, checkbox, was, was_indeterminate, native; } DActivation;
+ * an element has activation behaviour (d_activation_for: for a click whose
+ * target is `target`, which a label's asks), and the halves before and
+ * after the click's listeners, the second told whether the click was
+ * cancelled and given what the first kept. Each -1 with an exception
+ * pending. `origin` and `host` are the click being dispatched and its
+ * dispatch's host outcome (NULL for a script's), borrowed for the
+ * dispatch's length, which a label hands on to its control's click. */
+typedef struct {
+    bool checkable, checkbox, was, was_indeterminate, native;
+    JSValue origin;
+    os64_js_outcome_t *host;
+} DActivation;
 bool d_activation_has(const os64_html_node_t *node);
+bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target);
 int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DActivation *saved);
 int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool canceled,
                        const DActivation *saved);

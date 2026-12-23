@@ -897,6 +897,7 @@ static bool wpt_turns(void) {
     for(int i=0;i<100000;i++) {
         bool more=stream_turn();
         more=coming_turn() || more;
+        if (s_web_audio) more=media_turn() || more;
         more=script_turn() || more;
         more=bodies_turn() || more;
         motion_tick();
@@ -1046,6 +1047,8 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
      * page's animations a time from that page's end. */
     s_frames=(frame_plan_t){0};
     g.modern=!wpt_modern_off;
+    s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
+    if (s_web_audio) yonder_audio_graph_init(offline_ready);
     s_ranges=true;
     s_shadow_dom=true;
     wpt_navigated=false;
@@ -1094,6 +1097,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
             out->why=stopped ? "its scripts were stopped (time or memory)" : "the harness never reported";
             break;
         }
+        if (s_web_audio) nanosleep(&(struct timespec){.tv_nsec=100000}, NULL);
         now_ms+=WPT_TICK_MS;
         clock_us+=(int64_t)WPT_TICK_MS*1000;
         wpt_frame();

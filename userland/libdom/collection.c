@@ -106,6 +106,8 @@ static bool matches(const DQuery *query, const os64_html_node_t *node)
 {
     if (query->elements && node->kind != OS64_HTML_ELEMENT) return false;
     if (query->kind == D_QUERY_WINDOW_NAMES) return d_window_named_match(node, query->named);
+    if (query->kind == D_QUERY_DOCUMENT_ALL) return true;
+    if (query->kind == D_QUERY_ALL_NAMED) return d_all_named_match(node, query->named);
     if (query->kind >= D_QUERY_TBODIES) return table_member(query, node);
     if (query->kind == D_QUERY_CLASSES) return has_classes(d_owner(query->dom, query->root), node, query->named);
     if (query->kind == D_QUERY_NAME) {
@@ -246,6 +248,12 @@ void d_queries_sweep(os64_dom_t *dom)
 JSValue d_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root,
                      bool descendants, bool elements, const char *name, const DValue *keeper)
 {
+    return d_collection_of_class(dom, ctx, root, descendants, elements, name, keeper, dom->collection_class);
+}
+
+JSValue d_collection_of_class(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, bool descendants,
+                              bool elements, const char *name, const DValue *keeper, JSClassID id)
+{
     if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;
     d_queries_sweep(dom);
     DQuery *query = d_alloc_kind(dom, sizeof(*query), OS64_DOM_MEM_COLLECTION);
@@ -271,7 +279,7 @@ JSValue d_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *ro
     }
     JSValue holder = keeper != NULL ? JS_DupValue(ctx, keeper->value) : d_wrap(dom, ctx, root);
     if (JS_IsException(holder)) { d_query_free(dom, query); return holder; }
-    JSValue object = JS_NewObjectClass(ctx, dom->collection_class);
+    JSValue object = JS_NewObjectClass(ctx, id);
     if (JS_IsException(object)) {
         JS_FreeValue(ctx, holder);
         d_query_free(dom, query);
@@ -429,33 +437,87 @@ int d_index_key(JSContext *ctx, JSAtom atom, uint32_t *result)
     return numeric ? 1 : 0;
 }
 
+/* HTMLCollection's own members, which no element's name stands for, even
+ * on a collection whose prototype no longer has them. */
+static bool named_reserved(const char *name)
+{
+    return !os64_strcmp(name, "length") || !os64_strcmp(name, "item") || !os64_strcmp(name, "namedItem");
+}
+
+/* Whether a collection with named properties has the string `name` as a
+ * supported property name (WebIDL), found by a scan that stops at the
+ * first and makes nothing: for a question and a delete, where a value's
+ * read lets named_item's one walk answer. The caller has refreshed the
+ * query. */
+static bool named_supplied(const DQuery *query, const char *name)
+{
+    if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_supplied(query, name);
+    if (named_reserved(name)) return false;
+    for (size_t i = 0; *name != '\0' && i < query->count; i++)
+        if (d_named_match(query->nodes[i], name)) return true;
+    return false;
+}
+
+/* The start of WebIDL's named property visibility for a collection's key
+ * `atom`, before its query is read: the key as a C string the caller
+ * frees (*name, NULL for a Symbol or a collection with no names), or -1
+ * with an exception. It asks the prototype chain first, and a Proxy there
+ * runs the page's code, which may change the tree and replace the query's
+ * array; so the caller refreshes after this and reads nothing it gathered
+ * before. A name the chain has (`item`, a page's own) is not visible, and
+ * answers *name NULL. */
+static int named_key(DQuery *query, JSContext *ctx, JSValueConst object, JSAtom atom, const char **name)
+{
+    *name = NULL;
+    if (!query->elements || query->node_list) return 0;
+    JSValue key = JS_AtomToValue(ctx, atom);
+    if (JS_IsException(key)) return -1;
+    if (!JS_IsString(key)) { JS_FreeValue(ctx, key); return 0; }
+    JSValue prototype = JS_GetPrototype(ctx, object);
+    int reserved = JS_IsException(prototype) ? -1 : JS_IsNull(prototype) ? 0 : JS_HasProperty(ctx, prototype, atom);
+    JS_FreeValue(ctx, prototype);
+    if (reserved == 0) {
+        *name = JS_ToCString(ctx, key);
+        if (*name == NULL) reserved = -1;
+    }
+    JS_FreeValue(ctx, key);
+    return reserved < 0 ? -1 : 0;
+}
+
 static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
     DQuery *query = query_receiver(ctx, object);
     if (query == NULL) return -1;
+    if (query->ordinary_only) return 0;
     uint32_t index;
     int numeric = d_index_key(ctx, atom, &index);
     if (numeric < 0) return -1;
-    if (!refresh(query, ctx)) return -1;
     JSValue value = JS_UNDEFINED;
     if (!numeric) {
-        if (!query->elements || query->node_list) return 0;
-        JSValue prototype = JS_GetPrototype(ctx, object);
-        if (JS_IsException(prototype)) return -1;
-        int reserved = JS_IsNull(prototype) ? 0 : JS_HasProperty(ctx, prototype, atom);
-        JS_FreeValue(ctx, prototype);
-        if (reserved != 0) return reserved < 0 ? -1 : 0;
-        JSValue key = JS_AtomToValue(ctx, atom);
-        if (JS_IsException(key)) return -1;
-        if (!JS_IsString(key)) { JS_FreeValue(ctx, key); return 0; }
-        const char *name = JS_ToCString(ctx, key);
-        JS_FreeValue(ctx, key);
-        if (name == NULL) return -1;
-        value = os64_strcmp(name, "length") && os64_strcmp(name, "item") && os64_strcmp(name, "namedItem")
-            ? named_item(query, ctx, name, true) : JS_NULL;
+        const char *name;
+        if (named_key(query, ctx, object, atom, &name) < 0) return -1;
+        if (name == NULL) return 0;
+        /* The prototype chain may have run page code: the query is asked
+         * again, after it (query_receiver says whether it still is). */
+        if (query_receiver(ctx, object) != query || !refresh(query, ctx)) {
+            JS_FreeCString(ctx, name);
+            return -1;
+        }
+        /* Asking whether it has a name (`in`, hasOwnProperty) makes
+         * nothing: a wrapper, or the collection a document.all name two
+         * elements share answers, is made only for a value. */
+        if (desc == NULL) {
+            bool supplied = named_supplied(query, name);
+            JS_FreeCString(ctx, name);
+            return supplied ? 1 : 0;
+        }
+        value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)
+            : named_reserved(name) ? JS_NULL : named_item(query, ctx, name, true);
         JS_FreeCString(ctx, name);
         if (JS_IsException(value)) return -1;
         if (JS_IsNull(value)) return 0;
+    } else if (!refresh(query, ctx)) {
+        return -1;
     } else if (index >= query->count) {
         return 0;
     }
@@ -475,6 +537,21 @@ static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst
     desc->getter = JS_UNDEFINED;
     desc->setter = JS_UNDEFINED;
     return 1;
+}
+
+/* Whether an element of document.all supplies the string key `atom`: 1,
+ * 0 (a Symbol too), or -1 with an exception. */
+static int all_supplies(DQuery *query, JSContext *ctx, JSAtom atom)
+{
+    JSValue key = JS_AtomToValue(ctx, atom);
+    if (JS_IsException(key)) return -1;
+    if (!JS_IsString(key)) { JS_FreeValue(ctx, key); return 0; }
+    const char *name = JS_ToCString(ctx, key);
+    JS_FreeValue(ctx, key);
+    if (name == NULL) return -1;
+    int supplied = !refresh(query, ctx) ? -1 : d_all_supplied(query, name) ? 1 : 0;
+    JS_FreeCString(ctx, name);
+    return supplied;
 }
 
 static int define_property(JSContext *ctx, JSValueConst object, JSAtom atom,
@@ -498,9 +575,27 @@ static int define_property(JSContext *ctx, JSValueConst object, JSAtom atom,
         return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,
                                   value, getter, setter, flags | JS_PROP_NO_EXOTIC);
     }
+    if (query->kind == D_QUERY_DOCUMENT_ALL) {
+        /* WebIDL's [[DefineOwnProperty]]: with no named setter, a new
+         * property of a name an element supplies is refused, as the index
+         * above is (Object.defineProperty throws, a strict assignment
+         * too). The engine asks this only for a property the object does
+         * not hold. */
+        int supplied = all_supplies(query, ctx, atom);
+        if (supplied < 0) return -1;
+        if (supplied)
+            return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,
+                                      value, getter, setter, flags | JS_PROP_NO_EXOTIC);
+    }
     return JS_DefineProperty(ctx, object, atom, value, getter, setter, flags | JS_PROP_NO_EXOTIC);
 }
 
+/* WebIDL's [[Delete]], asked by the engine only for a key the object does
+ * not hold as an ordinary property (an expando deletes as one): a
+ * collection has no deleters, so an index in range and a visible supported
+ * name answer false, which a strict `delete` throws for, and anything else
+ * deletes, true. Chrome 159 answers the same for document.all and the
+ * other collections. */
 static int delete_property(JSContext *ctx, JSValueConst object, JSAtom atom)
 {
     DQuery *query = query_receiver(ctx, object);
@@ -508,9 +603,17 @@ static int delete_property(JSContext *ctx, JSValueConst object, JSAtom atom)
     uint32_t index;
     int numeric = d_index_key(ctx, atom, &index);
     if (numeric < 0) return -1;
-    if (numeric == 0) return 1;
-    if (!refresh(query, ctx)) return -1;
-    return index < query->count ? 0 : 1;
+    if (numeric != 0) {
+        if (!refresh(query, ctx)) return -1;
+        return index < query->count ? 0 : 1;
+    }
+    const char *name;
+    if (named_key(query, ctx, object, atom, &name) < 0) return -1;
+    if (name == NULL) return 1;
+    int deleted = query_receiver(ctx, object) != query || !refresh(query, ctx) ? -1
+        : named_supplied(query, name) ? 0 : 1;
+    JS_FreeCString(ctx, name);
+    return deleted;
 }
 
 static int prevent_extensions(JSContext *ctx, JSValueConst object)
@@ -546,6 +649,7 @@ static int own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, J
     DQuery *query = query_receiver(ctx, object);
     if (query == NULL) return -1;
     if (!refresh(query, ctx)) return -1;
+    if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_names(query, ctx, object, table, length);
     return d_index_names(ctx, query->count, table, length);
 }
 
