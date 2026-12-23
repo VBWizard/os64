@@ -2084,8 +2084,10 @@ yonder owns the parser and the load: a frame's `FrameLoad` in the state
 WRITTEN, with no trip, no mail and no running slot, so it is in none of
 the loads' counts and never holds a place under `FRAMES_AT_ONCE`.
 
-**open(), in order.** (1) The entry settings' origin is compared with the
-document's (`binding_origin`): another origin is SecurityError. (2) A
+**open(), in order.** (1) The entry document's origin is compared with the
+document's, each the one its binding stores (`d_document_origin`; a
+document is of its own origin even when that is opaque): another origin
+is SecurityError. (2) A
 script the document's parser is stopped at, or one a written parse is
 running, is running: the document is answered unchanged. (3) The host
 constructs the reopen parser (`frame_reopen_prepare`; scripting is the

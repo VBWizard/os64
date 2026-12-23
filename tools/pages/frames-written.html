@@ -12,10 +12,11 @@ iframe{width:100%;height:150px;border:1px solid #b9b0a0;background:#fff}
 </style>
 <main>
 <p class="eyebrow">YONDER / FRAMES / A FRAME'S DOCUMENT WRITTEN</p>
-<h1>Three frames, written by their parent</h1>
+<h1>Four frames, written by their parent</h1>
 <p>Each frame below starts empty, and this page's script opens its
 document, writes it and closes it (<code>document.open()</code>,
-<code>write()</code>, <code>close()</code>). What each frame should show:</p>
+<code>write()</code>, <code>close()</code>), all but the last, which is
+never closed. What each frame should show:</p>
 <ol>
 <li><b>Styled</b>: a large dark-red heading "Written and styled" on a pale
 yellow band, its style written with it.</li>
@@ -23,6 +24,9 @@ yellow band, its style written with it.</li>
 written script put there while the write was still going on.</li>
 <li><b>Written twice</b>: "second write" in blue, and no "first write"
 anywhere: the second open() replaced the first document.</li>
+<li><b>Never closed</b>: "written, never closed" in purple, then "and
+written again" under it: what was written shows although the document
+is still loading.</li>
 </ol>
 <p>With <code>frames = on</code> and <code>scripts = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code>, as in
@@ -32,6 +36,7 @@ Chrome. Each line goes to the console too, so <code>yonder
 <div><iframe id="styled"></iframe></div>
 <div><iframe id="script"></iframe></div>
 <div><iframe id="twice"></iframe></div>
+<div><iframe id="open"></iframe></div>
 </div>
 <ol id="out"></ol>
 <script>
@@ -87,6 +92,16 @@ td.write('<p id="second" style="font:22px sans-serif;color:#1f4fa0;margin:18px 1
 td.close();
 line('the second open() replaced the first document',
      td.getElementById('first') === null && td.getElementById('second') !== null);
+
+// Written and never closed: it stays loading, and shows what it was given,
+// a second write after a timer included.
+var never = document.getElementById('open'), nd = never.contentDocument;
+nd.open();
+nd.write('<p id="o" style="font:22px sans-serif;color:#5b2a86;margin:18px 12px 4px">written, never closed</p>');
+line('a document never closed stays loading', nd.readyState === 'loading' && nd.getElementById('o') !== null);
+setTimeout(function () {
+    nd.write('<p id="again" style="font:17px sans-serif;color:#5b2a86;margin:0 12px">and written again</p>');
+}, 200);
 
 var finished = false;
 function finish() {

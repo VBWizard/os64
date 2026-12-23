@@ -832,15 +832,21 @@ answers the document unchanged); nowhere, while a script from a file or a
 module of the document runs (the write is ignored and answers `undefined`;
 `open()` takes it as no insertion point); or nowhere. With no insertion
 point, a write goes to the written parse in hand, or, with none, runs the
-document open steps first, as `open()` does: the entry settings' origin
-against the document's (`SecurityError`); the host's `prepare`, which may
+document open steps first, as `open()` does: the entry document's origin
+against the document's, each the one its binding stores
+(`d_document_origin`; `SecurityError`); a table with no `prepare` (a
+document the host never reopens, as yonder's root) throws
+`InvalidStateError` before anything is readied; the host's `prepare`, which may
 still refuse with nothing changed; the listeners and handlers of the
 document and of its window erased (`d_handlers_erase`,
 `d_window_handlers_erase`), the document emptied, its address the entry
 document's (its fragment dropped unless it is this document) and its
 fallback base that address (a base inherited from its creator,
 `options.base_url`, is let go), its readiness `loading`; then the host's
-`commit`. A classic inline script the
+`commit`, told whether the frame element is hearing a load this binding
+fired for the document's end, so the host can keep HTML's mute iframe
+load flag on the document. An emptying that failed is thrown after the
+commit. A classic inline script the
 written parse stops at runs inside the call that wrote it (the inner run,
 `d_script_connected`), and the parse resumes. When a call reaches the end
 (`close()`, or the write after a stopped script's), what fires there and
@@ -850,7 +856,8 @@ window's `load` and the frame element's, in the realm that owns each,
 unless the host holds the load. What is held the host fires later, and its
 dispatch finds the readiness already there. A listener that reopens the
 document ends the sequence, and an open and close inside the element's own
-`load` fires it no second load.
+`load` fires it no second load: the host's end names no element for a
+document it keeps muted, inside the call or after.
 
 ## Documents of their own
 

@@ -8,6 +8,8 @@
  * (chrome_f34.txt, the kit's capture) unless its case says it comes from
  * HTML's text. Frames on alone: with them off a frame has no window. */
 
+static bool frame_land_part(const char *url, const char *body, size_t n);
+
 /* The root page at https://fixture.test/page#top holding `out` and the
  * frame `a` (no src: an about:blank of the page's origin), and `more`,
  * its loads and tasks settled; frame `a`'s Page. */
@@ -273,6 +275,88 @@ static void frames_written_cases(void) {
                "frames written: DOMContentLoaded and the load later, the readiness moved by neither");
     frames_load_drop();
 
+    /* open() on a frame whose fetched load is still arriving (probe_f34's
+     * arriving rows, which QEMU's timing cannot hold mid-load): the
+     * document is answered, the parse abandoned, so nothing still to
+     * arrive is parsed and no script of it runs, and the written document
+     * ends inside close() with one element load. A write with no open()
+     * is the same open (HTML's implicit open). The first part is padded
+     * past the 1024 bytes the encoding's sniff may wait for. */
+    char slow_head[1400], slow_all[1600];
+    int slow_n=snprintf(slow_head,sizeof(slow_head),"<p id=early>early</p><!--%01100d-->",0);
+    snprintf(slow_all,sizeof(slow_all),"%s<p id=late>late</p><script>parent.lateRan=1</script>",slow_head);
+    for (int implicit=0;implicit<2;implicit++) {
+        char name[160];
+        fake_answer(NULL,"https://fixture.test/slow.html",200,html_type,slow_all);
+        frames_load_page("<p id=out>-</p><iframe id=a src=slow.html></iframe>","https://fixture.test/page",true);
+        frames_turn();
+        (void)frames_load_turn();
+        check(frame_land_part("https://fixture.test/slow.html",slow_head,(size_t)slow_n),
+              "frames written: the slow frame's first bytes arrive");
+        (void)frames_load_turn();
+        Page *sa=frames_of(&g.page,"a");
+        check(sa!=NULL && sa->load!=NULL && sa->load->state==FRAME_LOAD_PARSING,
+              "frames written: the slow frame is parsing what arrived");
+        snprintf(name,sizeof(name),"frames written: a %s on a frame still arriving",implicit ? "write" : "open()");
+        written_is(written_run(implicit
+                                   ? WRITTEN_LOG "var was=d.readyState+','+!!d.getElementById('early');"
+                                     "d.write('<p id=sw>sw</p>');listen();var now=d.readyState+','+"
+                                     "!!d.getElementById('early');d.close();r=was+'|'+now+'|'+log.join()"
+                                   : WRITTEN_LOG "var was=d.readyState+','+!!d.getElementById('early');"
+                                     "var same=d.open()===d;listen();d.write('<p id=sw>sw</p>');d.close();"
+                                     "r=was+'|'+same+'|'+log.join()"),
+                   implicit ? "loading,true|loading,false|rs:interactive,dcl,rs:complete,wload,eload"
+                            : "loading,true|true|rs:interactive,dcl,rs:complete,wload,eload",name);
+        frames_scripts_settle();
+        snprintf(name,sizeof(name),"frames written: nothing more of the old load arrives (%s)",
+                 implicit ? "write" : "open()");
+        written_is(written_run("r=[!!d.getElementById('late'),String(window.lateRan),!!d.getElementById('sw'),"
+                               "log.join()].join('|')"),
+                   "false|undefined|true|rs:interactive,dcl,rs:complete,wload,eload",name);
+        frames_load_drop();
+    }
+
+    /* A write on a frame whose parse is stopped at a script still being
+     * fetched (probe_f34's stopped-at-a-script rows): no insertion point,
+     * so the write opens a new document; the stopped script never runs and
+     * what was behind it is never parsed. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=e>e</p><script src=blk.js></script><p id=l>l</p><script>parent.after=1</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    written_is(written_run(WRITTEN_LOG "var was=!!d.getElementById('e')+','+!!d.getElementById('l');"
+                           "d.write('<p id=bw>bw</p>');listen();"
+                           "var now=[!!d.getElementById('e'),!!d.getElementById('bw'),d.readyState].join();"
+                           "d.close();r=was+'|'+now+'|'+log.join()"),
+               "true,false|false,true,loading|rs:interactive,dcl,rs:complete,wload,eload",
+               "frames written: a write on a parse stopped at a script opens a new document");
+    (void)script_land("blk.js","parent.slowRan=1;");
+    frames_scripts_settle();
+    written_is(written_run("r=[String(window.slowRan),String(window.after),!!d.getElementById('l'),log.join()].join('|')"),
+               "undefined|undefined|false|rs:interactive,dcl,rs:complete,wload,eload",
+               "frames written: the stopped script never runs, and what was behind it is never parsed");
+    frames_load_drop();
+
+    /* Every kind of script written at once (probe_f34's kinds row): a
+     * deferred one and an inline module hold DOMContentLoaded and the load
+     * past close(), and both fire once they have run, the async one's
+     * place in the order its own. */
+    (void)written_page("");
+    written_is(written_run(WRITTEN_LOG "d.open();listen();w.order=[];"
+                           "d.write('<script defer src=kd.js><\\/script><script async src=ka.js><\\/script>"
+                           "<script type=module>window.order.push(\"module\")<\\/script>"
+                           "<script>window.order.push(\"inline\")<\\/script>');d.close();r=log.join()"),
+               "rs:interactive,rs:complete","frames written: every kind written, the end held");
+    (void)script_land("kd.js","window.order.push('defer');");
+    (void)script_land("ka.js","window.order.push('async');");
+    fmod_settle();
+    frames_scripts_settle();
+    written_is(written_run("r=w.order.filter(function(k){return k!=='async'}).join()+'|'+w.order.length+'|'+log.join()"),
+               "inline,defer,module|4|rs:interactive,rs:complete,dcl,wload,eload",
+               "frames written: every kind ran, and DOMContentLoaded and the load fired after them");
+    frames_load_drop();
+
     /* The iframe hearing its load from the frame's turn: an open() and
      * close() in its listener ends the written document there, and fires
      * the iframe no second load (HTML's muted iframe load). */
@@ -300,7 +384,7 @@ static void frames_written_cases(void) {
             char code[1024], name[160];
             (void)written_page("");
             snprintf(code,sizeof(code),
-                     "window.loads=0;f.onload=function(){if(++loads<5){var e=f.contentDocument;"
+                     "window.loads=0;f.onload=function(){if(++loads===1){var e=f.contentDocument;"
                      "e.open();e.write('%s');e.close();}};%s",held[h],
                      from==0 ? "f.src='about:blank';r='set'"
                              : "d.open();d.write('<p>first</p>');d.close();r='closed'");
@@ -318,6 +402,18 @@ static void frames_written_cases(void) {
             snprintf(name,sizeof(name),"frames written: and its document's own load reaches nobody (%zu, %s)",h,
                      from==0 ? "turn" : "close");
             check(m!=NULL && m->frame_load_muted && !frames_load_owed(&g.page) && m->loaded,name);
+            if (from==0 && h==0) {
+                /* The flag is that document's: the next one committed is
+                 * heard again. */
+                fake_answer(NULL,"https://fixture.test/next.html",200,html_type,"<p>next</p>");
+                (void)written_run("f.src='next.html';r='set'");
+                (void)frames_load_settle(NULL);
+                frames_scripts_settle();
+                m=frames_of(&g.page,"a");
+                written_is(written_run("r=String(loads)"),"2",
+                           "frames written: the next document committed in the frame is heard again");
+                check(m!=NULL && !m->frame_load_muted,"frames written: its commit cleared the mute flag");
+            }
             frames_load_drop();
         }
 

@@ -362,14 +362,17 @@ static os64_dom_t *entry_binding(os64_dom_t *caller)
  * after them (html.h, A REOPEN). */
 static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
 {
+    /* The two documents' own origins (d_document_origin), the stored ones;
+     * a document is of its own origin even when that is opaque, which no
+     * compare of two opaque values without a token would say. */
     os64_dom_t *entry = entry_binding(caller);
-    if (window->binding_origin != NULL &&
-        (entry == NULL || entry->binding_origin == NULL ||
-         !way_origin_same(entry->binding_origin, window->binding_origin))) {
+    way_origin_t mine, theirs;
+    d_document_origin(window, &mine);
+    if (entry != NULL) d_document_origin(entry, &theirs);
+    if (entry != window && (entry == NULL || !way_origin_same(&theirs, &mine))) {
         d_error(ctx, "SecurityError", OPEN_ORIGIN);
         return -1;
     }
-    if (entry == NULL) entry = window;
     if (reopen_insertion(window) == OS64_DOM_INSERTION_POINT) return 1;
     const os64_dom_reopen_t *reopen = window->options.reopen;
     if (reopen->prepare == NULL || reopen->commit == NULL) {

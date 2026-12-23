@@ -4,7 +4,8 @@
  * host of this file's own (a libhtml reopen parser, the end's verdict
  * chosen by the case), so each rule of the binding's half is seen alone:
  * the routing to the window's own host, the open steps' order, the erase,
- * the address, a refusal before the erase changing nothing, the written
+ * the address, another origin refused, a refusal before the erase
+ * changing nothing, the written
  * inline script run inside the call, the end's events in Chrome's order and
  * in the realm that owns each target, what the host holds, the readiness
  * moved once, the ignored write, the muted element load, a table with no
@@ -155,9 +156,13 @@ static const os64_html_node_t *fw_by_id(const os64_html_node_t *n, const char *i
  * reopens no document of its own hands one (yonder's root). */
 static const os64_dom_reopen_t kFwInsertionOnly = {fw_insertion, NULL, NULL, NULL, NULL, NULL};
 
+/* The child's address when a case sets one (NULL: the parent's origin). */
+static const char *s_fw_kid_url;
+
 /* The parent page (child_install_open's, its document kept so the end can
- * name its #box as the frame element), and the child `kid`, its host the
- * one above with `table` (NULL: none); false when a step failed. */
+ * name its #box as the frame element), and the child `kid` (at
+ * s_fw_kid_url), its host the one above with `table` (NULL: none); false
+ * when a step failed. */
 typedef struct {
     ChildInstallFixture f;
     const os64_html_node_t *box;
@@ -194,7 +199,7 @@ static bool fw_open(FrameWriteFixture *w, const os64_dom_reopen_t *table)
     f->installation.timing.origin_us = 1000000;
     f->installation.timing.origin_epoch_us = 1234000000;
     for (unsigned i = 0; i < OS64_DOM_TIMING_COUNT; ++i) f->installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
-    os64_dom_options_t options = p2b_options("https://write.example/kid.html");
+    os64_dom_options_t options = p2b_options(s_fw_kid_url != NULL ? s_fw_kid_url : "https://write.example/kid.html");
     options.modern = true;
     options.readiness = OS64_DOM_COMPLETE;
     if (table != NULL) {
@@ -304,6 +309,26 @@ static void dom_frame_write_cases(void)
                      "frame write: open() erases the document's and the window's listeners");
         fw_close_fixture(&w);
     }
+
+    /* A document of another origin than the entry document's (each the
+     * origin its binding stores, here its address's) is not opened, and
+     * its host readies nothing. */
+    s_fw_kid_url = "https://elsewhere.example/kid.html";
+    if (fw_open(&w, &kFwReopen)) {
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;throws('SecurityError',function(){d.open()});"
+                     "throws('SecurityError',function(){d.write('x')});"
+                     "assert(d.getElementById('box')&&d.readyState==='complete','nothing changed');",
+                     "frame write: another origin's document is not opened");
+        /* The write asks for a written parse in hand first (append, which
+         * finds none) and only then runs the open steps. */
+        check(strstr(s_fw.log, "prepare") == NULL && strstr(s_fw.log, "commit") == NULL,
+              "frame write: the other origin's host readied nothing");
+        if (strstr(s_fw.log, "prepare") != NULL || strstr(s_fw.log, "commit") != NULL)
+            fprintf(stderr, "frame write: verbs %s\n", s_fw.log);
+        fw_close_fixture(&w);
+    }
+    s_fw_kid_url = NULL;
 
     /* A refusal before the erase leaves the document, its listeners, its
      * address and its readiness as they were: the host's prepare refusing
