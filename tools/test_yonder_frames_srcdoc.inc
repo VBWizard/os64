@@ -1,14 +1,14 @@
-/* A FRAME'S SRCDOC DOCUMENT (IFRAME.md § Load, F.12.3): an iframe with a
- * `srcdoc` navigates to a document of the attribute's bytes, copied when
- * the navigation is asked and read from memory (no request), at
- * about:srcdoc, inheriting its parent's origin and base, parsed as an iframe
- * srcdoc document (no quirks), its referrer the parent's origin alone. The
- * attribute wins over `src`: a `src` set or removed under it navigates
- * nothing, and its removal falls back to `src`. An about:srcdoc address,
- * by `src` or by `location`, is the same document with no bytes. Values
- * are Chrome 159's (the F3.2 captures). Included by
- * test_yonder_scripts_host.c after the keep's cases, whose helpers it
- * uses. */
+/* A FRAME'S SRCDOC DOCUMENT (IFRAME.md, as built in F.12.1 to F.12.3): an
+ * iframe with a `srcdoc` navigates to a document of the attribute's bytes,
+ * copied when the navigation is asked and read from memory (no request),
+ * at about:srcdoc, inheriting its parent's origin and base, parsed as an
+ * iframe srcdoc document (no quirks), its referrer the parent's origin
+ * alone. The attribute wins over `src`: a `src` set or removed under it
+ * navigates nothing, and its removal falls back to `src`. An about:srcdoc
+ * address, by `src` or by `location`, is the same document with no bytes.
+ * Values are Chrome 159's (the F3.2 captures). Included by
+ * test_yonder_scripts_host.c after the modules' and the keep's cases,
+ * whose helpers it uses. */
 
 /* What the root's script reads of frame `a`'s document: its address, its
  * base, its referrer, its mode and the text of its element `x`. */
