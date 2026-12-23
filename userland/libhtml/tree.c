@@ -991,7 +991,12 @@ static const HAttr *token_attr(const HToken *t, const char *name)
  * cheap tests come first, so a policy's `refused` is asked only of a
  * template that passed them; the first, `p->stack.n < 2`, keeps the
  * parse's own root from being the host (a fragment's context element,
- * outside the parse, or a document's html element). */
+ * outside the parse, or a document's html element). A host this parser's
+ * arena does not own (a script moved it into another frame's document) is
+ * no declarative host, as os64_html_attach_shadow refuses one: the root
+ * would be made here and booked against this document while it hangs from
+ * a node of another, and the ordinary template that results is left out of
+ * that document as every later link of this parse under the host is. */
 static bool declarative_template(os64_html_parser_t *p, HToken *t)
 {
     const HAttr *mode = token_attr(t, "shadowrootmode");
@@ -1001,6 +1006,7 @@ static bool declarative_template(os64_html_parser_t *p, HToken *t)
                                                               : 0;
     HNode *host = h_current(p);
     if (!options || p->stack.n < 2 || host->shadow_root || !os64_html_valid_shadow_host(host) ||
+        !os64_html_owns_node(&p->d->pub, host) ||
         (p->declarative->refused && p->declarative->refused(p->declarative->opaque, host)))
         return false;
     if (token_attr(t, "shadowrootdelegatesfocus"))

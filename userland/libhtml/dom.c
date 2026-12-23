@@ -1474,7 +1474,9 @@ int64_t os64_html_document_templates(os64_html_document_t *doc, HNode *document,
     for (HDoc *arena = d->group ? d->group->first : d; arena;
          arena = d->group ? arena->group_next : NULL)
         for (HNode *n = arena->live_nodes; n; n = h_meta(n)->live_next)
-            if (n->template_contents && os64_html_node_document(n) == document)
+            /* An open declarative template's contents are its host's
+             * shadow root, which is in the host's document, not inert. */
+            if (n->template_contents && !h_declarative_template(n) && os64_html_node_document(n) == document)
                 d_document_walk(n->template_contents, inert);
     /* Installing this ownership association changes no rendered tree, style
      * or control state. Do not invalidate a model built before DOM binding. */

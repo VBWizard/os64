@@ -199,7 +199,9 @@ int64_t os64_html_document_keep(os64_html_document_t *doc, os64_html_node_t *doc
 /* Associate a pre-created inert template Document with a Document in this
  * arena. The association is fixed; nested templates reuse the inert record.
  * Call before exposing template document identity. Existing contents are
- * retagged; creation realms and physical allocation owners are unchanged.
+ * retagged, but not an open declarative template's: its contents are its
+ * host's shadow root, in the host's document. Creation realms and physical
+ * allocation owners are unchanged.
  * The host retains these Document records while nodes or associations name them. */
 int64_t os64_html_document_templates(os64_html_document_t *doc,
                                     os64_html_node_t *document, os64_html_node_t *inert);
@@ -544,8 +546,9 @@ void os64_html_set_binding(const os64_html_node_t *node, uint8_t bits);
  * `doc`'s own arena keeps for reuse (`free_slots`), and the declarative
  * templates (os64_html_options_t.declarative) that something still
  * referred to as they left the parser's open stack (`templates_kept`): a
- * declarative template is in no tree, and is freed as it leaves unless
- * that happens, so each kept one is also an `unattached` element. A walk
+ * declarative template is in no tree, and unless something referred to it
+ * as it left, it is freed at the end of the token that took it off the
+ * stack, so each kept one is also an `unattached` element. A walk
  * of every live node, for a record: not a call to make per frame. */
 typedef struct {
     size_t connected, hosted, documents, held, pinned, unattached;
@@ -1132,7 +1135,9 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
  * current node is not the parse's own root (a template at the fragment's
  * top level would make the context element, a node outside the parse, the
  * host, which other browsers never do), has no root yet, is a valid shadow
- * host, and `declarative->refused` (when not NULL) answers false for it.
+ * host, belongs to the parse's own arena (a document parse's script can
+ * move it into another frame's document, as attach_shadow refuses), and
+ * `declarative->refused` (when not NULL) answers false for it.
  * The root's mode, and DELEGATES_FOCUS, CLONABLE and SERIALIZABLE, come
  * from `shadowrootmode` and the presence of `shadowrootdelegatesfocus`,
  * `shadowrootclonable` and `shadowrootserializable`; it is marked

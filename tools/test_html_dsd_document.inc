@@ -5,8 +5,9 @@
  * getHTML({shadowRoots: every root}), in dsd_dump's notation
  * (test_html_declarative.inc), from the html element's children down; the
  * pages' logging script in head is left out. Every case also checks THE
- * CENSUS PIN: a declarative template is freed as it leaves the open stack
- * unless something still refers to it, so a document holds no unattached
+ * CENSUS PIN: a declarative template is freed at the end of the token that
+ * takes it off the open stack unless something still refers to it as it
+ * leaves, so a document holds no unattached
  * node but the templates it counts as kept. */
 
 static void dsd_doc_census(os64_html_document_t *doc, size_t kept, const char *name)
@@ -20,10 +21,12 @@ static void dsd_doc_census(os64_html_document_t *doc, size_t kept, const char *n
 
 /* What the at_stop hook does at a script inside a root: nothing, a write,
  * holding the host and removing it from the tree, holding the template,
- * or taking the census (`dsd_stop_unattached`). */
+ * taking the census (`dsd_stop_unattached`), or associating the page's
+ * inert template document (`dsd_stop_inert`, as a binding made at the
+ * page's first script does). */
 static const char *dsd_stop_write;
-static bool dsd_stop_remove, dsd_stop_hold_template, dsd_stop_census;
-static HNode *dsd_stop_host, *dsd_stop_template;
+static bool dsd_stop_remove, dsd_stop_hold_template, dsd_stop_census, dsd_stop_templates;
+static HNode *dsd_stop_host, *dsd_stop_template, *dsd_stop_inert;
 static size_t dsd_stops_in_roots, dsd_stop_unattached;
 static void dsd_at_stop(os64_html_parser_t *p)
 {
@@ -40,6 +43,13 @@ static void dsd_at_stop(os64_html_parser_t *p)
         os64_html_census_t c;
         os64_html_census(doc, &c);
         dsd_stop_unattached = c.nodes.unattached;
+    }
+    if (dsd_stop_templates && !dsd_stop_inert) {
+        int64_t status = -1;
+        dsd_stop_inert = os64_html_create_document(doc, &status);
+        check(dsd_stop_inert && !status && !os64_html_document_keep(doc, dsd_stop_inert) &&
+                  os64_html_document_templates(doc, doc->document, dsd_stop_inert) == OS64_HTML_OK,
+              "the inert template document associated at the stop");
     }
     if (dsd_stop_hold_template && !dsd_stop_template) {
         /* The parser's current node at the stop is the template whose root
@@ -532,9 +542,52 @@ static void dsd_doc_made_checks(void)
     }
 }
 
+/* The inert template document associated while a declarative template is
+ * open: the root is its host's, in the page's document, before the stop and
+ * after it; an ordinary template's contents in the page's document go
+ * inert, outside the root, inside it before the stop, and inside it after. */
+static void dsd_doc_templates_checks(void)
+{
+    static const char text[] = "<!doctype html><template><b>t</b></template><div id=h><template shadowrootmode=open>"
+                               "<p>a</p><template><i>in</i></template><script>s</script><p>b</p>"
+                               "<template><u>late</u></template></template>l</div>";
+    os64_html_declarative_t policy = {NULL, NULL};
+    static const size_t chunkings[] = {0, 1, PILE};
+    for (size_t c = 0; c < H_ARRAY(chunkings); c++) {
+        dsd_stops_in_roots = 0;
+        dsd_stop_templates = true;
+        dsd_stop_inert = NULL;
+        os64_html_document_t *doc = dsd_doc_parse(text, chunkings[c], true, &policy);
+        dsd_stop_templates = false;
+        check(doc && !doc->refusal && dsd_stops_in_roots == 1 && dsd_stop_inert,
+              "templates (chunk %zu): parsed, stopped in the root", chunkings[c]);
+        if (!doc)
+            continue;
+        validate(doc);
+        HNode *inert = dsd_stop_inert;
+        const HNode *outer = doc->head ? doc->head->first_child : NULL;
+        const HNode *host = doc->body ? doc->body->first_child : NULL;
+        const HNode *root = host ? host->shadow_root : NULL;
+        const HNode *a = root ? root->first_child : NULL, *in = a ? a->next : NULL;
+        const HNode *b = in && in->next ? in->next->next : NULL, *late = b ? b->next : NULL;
+        check(root && os64_html_node_document(root) == doc->document && a && os64_html_node_document(a) == doc->document &&
+                  b && os64_html_node_document(b) == doc->document,
+              "templates (chunk %zu): the root and what was parsed into it before and after the stop are the page's",
+              chunkings[c]);
+        check(outer && outer->template_contents && os64_html_node_document(outer->template_contents->first_child) == inert &&
+                  in && in->template_contents && os64_html_node_document(in->template_contents->first_child) == inert &&
+                  late && late->template_contents && os64_html_node_document(late->template_contents->first_child) == inert,
+              "templates (chunk %zu): ordinary templates' contents, outside the root and in it, are inert", chunkings[c]);
+        dsd_doc_census(doc, 0, "templates");
+        os64_html_document_free(doc);
+        check(!live, "templates (chunk %zu) leak", chunkings[c]);
+    }
+}
+
 static void dsd_document_checks(void)
 {
     dsd_doc_made_checks();
+    dsd_doc_templates_checks();
     dsd_doc_tree_checks();
     dsd_doc_stop_checks();
     dsd_doc_log_checks();

@@ -415,7 +415,9 @@ struct os64_html_parser {
      * `template_contents` is the root it made (its host's, not the
      * template's: the root's word names the host). h_stack_leave clears it
      * as the template leaves the stack, and in a document parse frees the
-     * template at the end of the token (`left_templates`). */
+     * template at the end of the token (`left_templates`) unless something
+     * still refers to it as it leaves, when it is kept charged and counted
+     * (HDoc.templates_kept). */
     const os64_html_declarative_t *declarative;
     /* Declarative templates that have left the open stack in the token
      * being processed and that nothing else refers to, linked through

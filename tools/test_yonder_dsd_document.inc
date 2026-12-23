@@ -4,7 +4,9 @@
  * own stream loop, so a script inside a root stops the parse as it does
  * anywhere and the page's verbs act on a host the parser still holds open.
  * Each case asserts the tree Chrome 159 makes of the same markup, captured
- * (MEMBERS.md § Declarative shadow roots in the document, as built). libhtml's own
+ * (MEMBERS.md § Declarative shadow roots in the document, as built), but
+ * for a host moved into another frame's document, where DEBTS.md books the
+ * difference and the case gives Chrome's tree in a comment. libhtml's own
  * cases of the parse are tools/test_html_dsd_document.inc. */
 
 /* The script every case's page starts with: `log` for the root's scripts,
@@ -106,6 +108,15 @@ static void dsd_document_action_cases(void) {
                  "log.push('owner-same:'+(keep.ownerDocument===document)+' in-d:'+d.body.contains(keep))</script><p>b</p>"
                  " | light:<i>in-h</i> | parent:BODY"),
           "declarative document: a host adopted by a document the page made gets the rest of the root and its light child");
+    /* The same, before the template's start tag: the host is still the
+     * parser's arena's, so the template makes its root. Chrome 159: root
+     * <p>a</p>, light <script/><i>in-h</i>, parent BODY. */
+    check(dsd_is(dsd_page("<div id=h><script>keep=h;var d=document.implementation.createHTMLDocument('');d.body.append(h);"
+                          "window.KD=d;log.push('in-d:'+d.body.contains(keep))</script><template shadowrootmode=open>"
+                          "<p>a</p></template><i>in-h</i></div><p>after</p>"),
+                 "in-d:true | root:<p>a</p> | light:<script>keep=h;var d=document.implementation.createHTMLDocument('');"
+                 "d.body.append(h);window.KD=d;log.push('in-d:'+d.body.contains(keep))</script><i>in-h</i> | parent:BODY"),
+          "declarative document: a host a made document adopts before its template still gets its root");
     /* Into a frame's document, another arena of the lifetime group, the
      * parser does not build (DEBTS.md, "A parser does not build into another
      * frame's arena"): its later links under the adopted host are refused
@@ -132,6 +143,24 @@ static void dsd_document_action_cases(void) {
                               "<i>in-h</i></div><p>after</p>"),
                      "ran | root:- | light:- | parent:-"),
               "declarative document: a host adopted into a frame's document that then goes leaves the parse sound");
+        /* Adopted into the frame's document before its template's start
+         * tag, the host is no declarative host: its template is an
+         * ordinary one, and like every later link of the parse under the
+         * host it is left out, so the frame's host has no root (a root
+         * here would be made in the page's arena and its slot booked on
+         * the page's document). The frame then goes and the page reports a
+         * slot change, under the host build's slot poison. Chrome 159 makes
+         * the root there: root <p>a</p>, light <script/><i>in-h</i>, in
+         * the frame's document. */
+        check(dsd_is(dsd_page("<div id=h><script>keep=h;var f=document.createElement('iframe');document.body.append(f);"
+                              "f.contentDocument.body.append(h);log.push('in-f:'+f.contentDocument.body.contains(keep))"
+                              "</script><template shadowrootmode=open><slot></slot><p>a</p></template><i>in-h</i></div>"
+                              "<p>after</p><script>log.push('root-null:'+(keep.shadowRoot===null));f.remove();f=null;"
+                              "keep=null;var o=document.createElement('div');o.attachShadow({mode:'open'}).innerHTML="
+                              "'<slot></slot>';o.shadowRoot.firstChild.onslotchange=function(){log.push('slotchange')};"
+                              "document.body.append(o);o.append(document.createElement('span'))</script>"),
+                     "in-f:true,root-null:true,slotchange | root:- | light:- | parent:-"),
+              "declarative document: a host adopted into a frame's document before its template gets no root; the page goes on");
     }
     /* A host the root's script removes and nothing holds: the open stack
      * keeps it, and its root, until the template's end tag. */
@@ -284,6 +313,26 @@ static void dsd_document_streamed_cases(void) {
     s_shadow_dom=had;
 }
 
+/* A page whose first script is inside a root: the script binding is made
+ * while the declarative template is open, and the root, what was parsed
+ * into it before the script and what is parsed after, stay in the page's
+ * document, where a handler attribute compiles and a definition the
+ * script made upgrades. No kDsdHead here, since its script would make the
+ * binding first. Chrome 159's is the same. */
+static void dsd_document_binding_cases(void) {
+    check(dsd_is(dsd_page_with(NULL,
+                               "<div id=h><template shadowrootmode=open><p id=b>before</p><script>var LOG=[];"
+                               "var r=document.getElementById('h').shadowRoot;LOG.push('root:'+(r.ownerDocument===document)+"
+                               "' before:'+(r.getElementById('b').ownerDocument===document));customElements.define('x-up',"
+                               "class extends HTMLElement{connectedCallback(){LOG.push('upgraded')}});window.R=r</script>"
+                               "<p id=a onclick=\"LOG.push('clicked')\">after</p><x-up></x-up></template></div>",
+                               "LOG.push('after:'+(R.getElementById('a').ownerDocument===document));R.getElementById('a').click();"
+                               "LOG.push('is-up:'+(R.querySelector('x-up') instanceof customElements.get('x-up')));"
+                               "document.getElementById('out').textContent=LOG.join(',')"),
+                 "root:true before:true,upgraded,after:true,clicked,is-up:true"),
+          "declarative document: a page's first script inside a root leaves the root in the page's document");
+}
+
 /* A frame's document is a navigation's too: in a window of its own, and in
  * the window it was born with (frame_keep), where a definition made in
  * that window before the document arrived holds for it, as Chrome 159's. */
@@ -302,6 +351,24 @@ static void dsd_document_frame_cases(void) {
     Page *a=frames_of(&g.page,"a");
     check(a!=NULL && dsd_is(dsd_root_of(probe_id_in(a->way.doc,"h")),"<p>framed</p>"),
           "declarative document: a frame's document makes its roots");
+    frames_load_drop();
+
+    /* The frame's first script inside a root makes the frame's binding
+     * while the template is open; the root stays in the frame's document. */
+    static const char script_body[]=
+        "<div id=h><template shadowrootmode=open><p>-</p><script>var r=document.getElementById('h').shadowRoot;"
+        "r.firstChild.textContent='own:'+(r.ownerDocument===document)</script><p id=a>-</p></template></div>"
+        "<script>var s=document.getElementById('h').shadowRoot.getElementById('a');"
+        "s.textContent='later:'+(s.ownerDocument===document)</script>";
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,script_body);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    (void)frames_load_settle(NULL);
+    a=frames_of(&g.page,"a");
+    const char *framed=a!=NULL ? dsd_root_of(probe_id_in(a->way.doc,"h")) : "-";
+    bool own=strstr(framed,"<p>own:true</p>")!=NULL && strstr(framed,">later:true</p>")!=NULL;
+    if (!own) printf("declarative document: frame's root [%s]\n",framed);
+    check(own,"declarative document: a frame's first script inside a root leaves the root in the frame's document");
     frames_load_drop();
 
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,frame_body);
@@ -399,6 +466,7 @@ static void dsd_document_page_cases(void) {
 
 static void dsd_document_cases(void) {
     dsd_document_action_cases();
+    dsd_document_binding_cases();
     dsd_document_shape_cases();
     dsd_document_policy_cases();
     dsd_document_scripts_off_cases();

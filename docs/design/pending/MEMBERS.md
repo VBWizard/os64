@@ -1637,18 +1637,26 @@ what follows is what the code does.
   document whose window has run no script refuses nothing.
   parseHTMLUnsafe's document has no registry and refuses nothing.
 - **The template.** A `template` start tag with `shadowrootmode` on a
-  valid host with no root attaches the root and pushes the template, whose
-  contents are the root, so the parser inserts into it. The root's birth
+  valid host of the parse's own arena with no root attaches the root and
+  pushes the template, whose contents are the root, so the parser inserts
+  into it. The root's birth
   goes to the change log as `attachShadow`'s does and to no listener;
   its children arrive as ordinary inserts. The template is in no tree,
-  and is freed as it leaves the open stack unless something still holds
-  it (`os64_html_census`'s `templates_kept` counts those).
+  and is freed at the end of the token that takes it off the open stack
+  unless something still holds it as it leaves (`os64_html_census`'s
+  `templates_kept` counts those).
 - **A script in a root runs**, in a document parse with scripting, and
   the page's verbs act on a host the parser still holds open: removed or
   moved, the parse goes on into it where it is; adopted into a document of
   the page's own arena, the same. Adopted into another frame's document,
   the later links are left out (DEBTS.md, a parser does not build into
-  another frame's arena). `attachShadow` on the open host hands back the
+  another frame's arena); adopted there before its template's start tag,
+  the host is no declarative host, as `attachShadow`'s rule for another
+  arena's host has it, so the template is an ordinary one and is left out
+  too. The page's first script may be the root's: the script binding made
+  then associates the page's inert template document, which takes ordinary
+  templates' contents and leaves the open root, and what is parsed into
+  it, in the page's document. `attachShadow` on the open host hands back the
   root emptied, and the parse goes on into it. `document.write` inside
   the root writes into it, its own `</template>` included.
 - **`shadowRootMode`** reflects, with shadow trees on, as Chrome 159's
