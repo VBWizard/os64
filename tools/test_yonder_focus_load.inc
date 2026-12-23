@@ -288,6 +288,18 @@ static void focus_autofocus_cases(void)
     if (!os64_streq(after_press, "c"))
         printf("  focused '%s', wanted 'c'\n", after_press);
     loop_drop();
+    // A form's reset asked in a frame's turn is no focus ask: the focused
+    // field keeps the document's focus and the keyboard.
+    loop_page("<form id=f><input id=a></form><script>document.getElementById('a').focus();"
+              "setTimeout(function(){document.getElementById('f').reset();},600);</script>");
+    bool reset_arrived = loop_settle() && g.page.tree != NULL;
+    const char *after_reset = "";
+    for (int i = 0; i < 3 && reset_arrived; i++)
+        after_reset = focus_load_focused();
+    FormWidget *reset_field = probe_field("a");
+    check(reset_arrived && os64_streq(after_reset, "a") && reset_field != NULL && g.ui.focus == reset_field->w,
+          "autofocus's turn (a form reset in a frame's turn): the focused field keeps the focus and the keyboard");
+    loop_drop();
     // A host whose scripts never needed a binding: the Modern Web skips a
     // `nomodule` script, and the parse's end binds for the candidate.
     focus_autofocus_case("a script host with no binding at the parse's end",
