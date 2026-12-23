@@ -204,6 +204,13 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define FRAMES_AT_ONCE 4
 #define FRAME_SLICE YONDER_STREAM_CHUNK
 
+// THE FRAGMENT A PAGE IS SCROLLED TO is kept in this many bytes, its NUL
+// included: a new way's arrival, a fragment navigation made before the page
+// is shown, a frame's first layout. The address carries a longer one whole;
+// it is never cut to fit here, since a cut name could name a different
+// element, so one this long or longer scrolls nowhere (fragment_keep).
+#define FRAGMENT_KEPT_MAX 256
+
 // What a page's pictures may cost to keep — a still one's pixels, a moving
 // one's whole sequence, or an SVG's document/styles; past it a picture draws as its frame.
 // Display rasters can be reduced; immutable encoded reconstruction and
@@ -1411,7 +1418,7 @@ typedef struct Page {
     // went to, to be scrolled to at its next layout (frame_lay_out) while
     // `frame_fragment_owed`: an empty one is the document's top (HTML's
     // "scroll to the fragment"), so the flag, not the text, says one is owed.
-    char frame_fragment[256];
+    char frame_fragment[FRAGMENT_KEPT_MAX];
     bool frame_fragment_owed;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
@@ -1639,8 +1646,9 @@ typedef struct Page {
     // shown is made when it is (`scroll_asked`, in CSS pixels). `loaded`
     // is HTML's "completely loaded": false until the page is shown and its
     // `load` task, the navigation that task asked for included, is over
-    // (page_load_fire), and a navigation by address or a form its script
-    // asks for before then replaces its entry (page_navigation_replaces).
+    // (page_load_fire), and a navigation by address, by fragment or by a
+    // form its script asks for before then replaces its entry
+    // (page_navigation_replaces).
     // A frame's is its own document's (frame_load_task). A
     // struct copy of a Page borrows what these point at; page_clear frees
     // it. `asked` is how the navigation that made the document was asked
@@ -4087,8 +4095,15 @@ static struct {
         yonder_mail_t *mail;
         NavKind kind;
         way_position_t crumb;       // BACK, FORWARD: where the person was
+        // What arriving scrolls to (FRAGMENT_KEPT_MAX): a new way's fragment
+        // (stream_fragment), or one its scripts navigate to before it is
+        // shown.
         bool has_fragment;
-        char fragment[256];
+        char fragment[FRAGMENT_KEPT_MAX];
+        // The fragment the trip was asked with, as spelled, which the
+        // document's address takes when its head is taken (stream_join).
+        bool joins;
+        char join[OS64_FETCH_URL_MAX];
         bool scripting;             // the parser mode, captured when the navigation started
         bool modern;                // the modern switch, captured then too
         bool has_head;
@@ -4199,7 +4214,7 @@ static struct {
         NavKind kind;
         way_position_t crumb;
         bool has_fragment;
-        char fragment[256];
+        char fragment[FRAGMENT_KEPT_MAX];
         uint64_t due;
     } coming;
     // A picture arrived whose size may move the page, since the page was
@@ -5169,6 +5184,9 @@ static bool s_frame_loads_owed;
 static const char *trim(const char *s);
 static size_t before_fragment(const char *url);
 static const char *file_path(const char *after);
+static size_t file_name_end(const char *path);
+static void fragment_keep(char *slot, size_t cap, bool *has, const char *name);
+static bool fragment_join(char *url, size_t cap, const char *fragment);
 static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
                                        bool *text_utf8);
 static os64_html_options_t body_options(const way_head_t *head, bool scripting, const void *first, size_t n,
@@ -5827,9 +5845,14 @@ static void frame_load_start(Page *c)
     l->slot = slot;
     l->state = FRAME_LOAD_FETCHING;
     if (l->local) {
+        // The file is named by the path alone; its address keeps the query
+        // and the fragment, as a fetched one's head does (frame_load_step).
         char path[OS64_FETCH_URL_MAX];
         os64_strcopy(path, sizeof(path), file_path(l->url + 7));
-        path[before_fragment(path)] = '\0';
+        size_t name = file_name_end(path);
+        char rest[OS64_FETCH_URL_MAX];
+        os64_strcopy(rest, sizeof(rest), path + name);
+        path[name] = '\0';
         os64_slurp_status_t read = os64_slurp(path, YONDER_FILE_MAX, &l->bytes, &l->bytes_len);
         if (read != OS64_SLURP_OK) {
             frame_load_fails(c, read == OS64_SLURP_NO_FILE ? "no such file" : read == OS64_SLURP_TOO_BIG
@@ -5839,7 +5862,7 @@ static void frame_load_start(Page *c)
         l->head.body = WAY_BODY_HTML;
         if (file_is_utf8(l->bytes, l->bytes_len))
             os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
-        os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s", path);
+        os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s%s", path, rest);
         l->verdict.page = true;
         l->verdict.fetch = OS64_FETCH_OK;
         l->has_verdict = true;
@@ -5874,7 +5897,10 @@ static void frame_load_start(Page *c)
     trip->sounds = true;
     trip->window = g.win;
     trip->mail_bell = BELL_FRAMES;
+    // What is fetched is the address before its fragment, which the
+    // document's address takes back at its head (frame_load_step).
     os64_strcopy(trip->url, sizeof(trip->url), l->url);
+    trip->url[before_fragment(trip->url)] = '\0';
     os64_strcopy(trip->referrer, sizeof(trip->referrer), l->referrer);
     trip->frame = frame;
     // Its messages are its root's record's, its document shown to the cap.
@@ -6107,16 +6133,13 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     }
     body_open(parser, &l->head);
     l->parser = parser;
-    // Its fragment, for its first layout: the final address's, else the
-    // one asked for (a redirect with no fragment keeps the request's, as
-    // HTML's fetch does). One too long to keep is none.
+    // Its fragment, for its first layout: its address's, which is the one
+    // it was asked with (frame_load_step, frame_load_start).
     size_t hash = before_fragment(l->head.url);
-    const char *fragment = l->head.url[hash] == '#' ? l->head.url + hash + 1 : NULL;
-    if (fragment == NULL && l->url[hash = before_fragment(l->url)] == '#')
-        fragment = l->url + hash + 1;
-    c->frame_fragment_owed = fragment != NULL &&
-                             os64_strcopy(c->frame_fragment, sizeof(c->frame_fragment), fragment) <
-                                 sizeof(c->frame_fragment);
+    c->frame_fragment_owed = false;
+    if (l->head.url[hash] == '#')
+        fragment_keep(c->frame_fragment, sizeof(c->frame_fragment), &c->frame_fragment_owed,
+                      l->head.url + hash + 1);
     // Three bytes after <plaintext> cannot stop at a script or refuse.
     if (n != 0)
         (void)frame_parsed(c, os64_html_parser_feed(parser, first, n));
@@ -6293,6 +6316,11 @@ static void frame_load_step(Page *c)
     FrameLoad *l = c->load;
     if (!l->has_head && (l->mail == NULL || yonder_mail_take_head(l->mail, &l->head))) {
         l->has_head = true;
+        // A fetched frame's address is its final address and the fragment it
+        // was asked with (fragment_join); a file's has it already.
+        size_t hash = before_fragment(l->url);
+        if (l->mail != NULL && l->url[hash] == '#')
+            (void)fragment_join(l->head.url, sizeof(l->head.url), l->url + hash + 1);
         l->state = FRAME_LOAD_PARSING;
         if (l->head.body == WAY_BODY_IMAGE) {
             const char *why = frame_open(c, NULL, 0);
@@ -11955,14 +11983,25 @@ static void stream_mark(os64_dom_milestone_t which)
     yonder_scripts_mark(g.stream.scripts, which, timing_mark(&g.stream.timing, which));
 }
 
-static void open_local(const char *path, NavKind kind, const way_position_t *crumb)
+static void stream_fragment(const char *fragment, NavKind kind);
+static void stream_join(void);
+
+// A file read as a page: `where` is a file: address's path with its query,
+// if it has one (file_path's), and `fragment` its fragment as spelled (NULL:
+// none), which stream_fragment and stream_join treat as a fetch's.
+static void open_local(const char *where, const char *fragment, NavKind kind, const way_position_t *crumb)
 {
     // An opened window's held first load is replaced by this one.
     links_hold_supersede(s_links);
     uint8_t *bytes = NULL;
     size_t len = 0;
+    char path[OS64_FETCH_URL_MAX];
+    os64_strcopy(path, sizeof(path), where);
+    char query[OS64_FETCH_URL_MAX];
+    os64_strcopy(query, sizeof(query), path + file_name_end(path));
+    path[file_name_end(path)] = '\0';
     char line[512];
-    os64_snprintf(line, sizeof(line), "file://%s", path);
+    os64_snprintf(line, sizeof(line), "file://%s%s", path, query);
     yonder_diag_t *diag = diag_begin(line);
     // A file's response is its read: the navigation begins before it, the
     // response starts as the read does and ends when it has. The stream is
@@ -12002,7 +12041,9 @@ static void open_local(const char *path, NavKind kind, const way_position_t *cru
     g.stream.page.entry = ++g.entries_made;
     g.stream.has_head = true;
     g.stream.head.body = WAY_BODY_HTML;
-    os64_snprintf(g.stream.head.url, sizeof(g.stream.head.url), "file://%s", path);
+    os64_snprintf(g.stream.head.url, sizeof(g.stream.head.url), "file://%s%s", path, query);
+    stream_fragment(fragment, kind);
+    stream_join();
     // A file sends no policy: its document is unsafe-none, and decides
     // nothing.
     coop_commit(&g.stream.head, false);
@@ -12274,6 +12315,88 @@ static const char *file_path(const char *after)
     return path;
 }
 
+// How much of a file: address's path names the file: what comes before its
+// query or fragment, which stay the document's (location.search, .hash).
+static size_t file_name_end(const char *path)
+{
+    size_t n = 0;
+    while (path[n] != '\0' && path[n] != '?' && path[n] != '#')
+        n++;
+    return n;
+}
+
+// The fragment `text` (no '#') as the URL parser's fragment state writes
+// it into `out`: controls, a space, `"`, `<`, `>`, a backtick and every
+// byte past ASCII as %XX, an escape already written left as it is. False
+// when it does not fit `cap`, which writes nothing a caller may use.
+static bool fragment_spell(const char *text, char *out, size_t cap)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = 0;
+    for (const unsigned char *s = (const unsigned char *)text; *s != '\0'; s++) {
+        bool escape = *s <= 0x20 || *s >= 0x7F || *s == '"' || *s == '<' || *s == '>' || *s == '`';
+        if (n + (escape ? 3 : 1) >= cap)
+            return false;
+        if (!escape) {
+            out[n++] = (char)*s;
+            continue;
+        }
+        out[n++] = '%';
+        out[n++] = hex[*s >> 4];
+        out[n++] = hex[*s & 15];
+    }
+    out[n] = '\0';
+    return true;
+}
+
+// `name` kept in a page's fragment slot (`slot`, `cap` bytes, `*has`) for a
+// scroll to it: one that does not fit is not cut to fit, since the cut
+// name could name a different element, so nothing is owed (FRAGMENT_KEPT_MAX).
+static void fragment_keep(char *slot, size_t cap, bool *has, const char *name)
+{
+    *has = os64_strcopy(slot, cap, name) < cap;
+    if (!*has)
+        slot[0] = '\0';
+}
+
+// THE JOIN: `url`, an address a head carries (`cap` bytes; libfetch renders
+// the final address without a fragment, and a file's head is written
+// without one), given `fragment`, as spelled, behind a '#'. A redirect whose `Location`
+// named no fragment so keeps the request's (Fetch § the location URL). False,
+// and `url` as it was, when there is no fragment, `url` has one of its own,
+// or the two do not fit: the address is then the one fetched, never one with
+// the fragment cut short.
+static bool fragment_join(char *url, size_t cap, const char *fragment)
+{
+    size_t n = os64_strlen(url);
+    if (fragment == NULL || url[before_fragment(url)] == '#' || n + 1 + os64_strlen(fragment) >= cap)
+        return false;
+    url[n] = '#';
+    os64_strcopy(url + n + 1, cap - n - 1, fragment);
+    return true;
+}
+
+// The arriving page's fragment, as spelled (NULL: none), set on the stream
+// the trip has just cleared: the document's address takes it at its head
+// (stream_join), and a new way's arrival scrolls to it. A reload and a
+// traversal restore the entry's scroll position instead (HTML § Restore
+// persisted state), so theirs rides on the address alone.
+static void stream_fragment(const char *fragment, NavKind kind)
+{
+    g.stream.joins = fragment != NULL &&
+                     os64_strcopy(g.stream.join, sizeof(g.stream.join), fragment) < sizeof(g.stream.join);
+    if (g.stream.joins && (kind == NAV_GO || kind == NAV_REFRESH))
+        fragment_keep(g.stream.fragment, sizeof(g.stream.fragment), &g.stream.has_fragment, fragment);
+}
+
+// The arriving page's head taken: its address is the document's, so it takes
+// the trip's fragment. One the address cannot hold is not scrolled to either.
+static void stream_join(void)
+{
+    if (g.stream.joins && !fragment_join(g.stream.head.url, sizeof(g.stream.head.url), g.stream.join))
+        g.stream.has_fragment = false;
+}
+
 // A page not yet shown's place in the session, which the navigation that
 // replaces its entry takes (g.replacing): how it is coming, the entry a
 // traversal arrives at, the entry's own mark (Page.entry_skip), and the
@@ -12420,17 +12543,30 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
     bar_forget();
-    if (os64_strlen(url) >= 7 && os64_memcmp(url, "file://", 7) == 0) {
-        // `url` may be the request's own: the path is taken before it goes.
-        char path[OS64_FETCH_URL_MAX];
-        os64_strcopy(path, sizeof(path), file_path(url + 7));
-        // A fragment names a place in the file, not part of its name, and
-        // the entry a push made ("#b") comes back with one on Back and
-        // Forward. The page arrives without it (DEBTS.md § yonder).
-        path[before_fragment(path)] = '\0';
+    // THE SPLIT (DOM.md § An address's fragment, at every door): what is
+    // fetched is the address before its '#'; the fragment, as spelled, is
+    // the document's address's again where its head is taken (stream_join),
+    // and what a new way's arrival scrolls to. A link's, a form's and a
+    // refresh's come beside a bare address in the request; any other
+    // door's is the text after the address's '#', written as the URL
+    // parser writes a fragment. Taken now: `url` may be the request's own,
+    // or text the stop below lets go.
+    char bare[OS64_FETCH_URL_MAX];
+    char spelled[OS64_FETCH_URL_MAX];
+    os64_strcopy(bare, sizeof(bare), url);
+    size_t hash = before_fragment(bare);
+    bool fragmented = bare[hash] == '#';
+    if (fragmented) {
+        bare[hash] = '\0';
+        fragmented = fragment_spell(bare + hash + 1, spelled, sizeof(spelled));
+    } else if (request != NULL && request->has_fragment) {
+        fragmented = os64_strcopy(spelled, sizeof(spelled), request->fragment != NULL ? request->fragment : "") <
+                     sizeof(spelled);
+    }
+    if (os64_strlen(bare) >= 7 && os64_memcmp(bare, "file://", 7) == 0) {
         os64_page_request_free(request);
         stop_trip();
-        open_local(path, kind, crumb);
+        open_local(file_path(bare + 7), fragmented ? spelled : NULL, kind, crumb);
         return;
     }
     stop_trip();
@@ -12460,7 +12596,7 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     trip->sounds = g.scripts_on && g.modern;
     trip->window = g.win;
     trip->mail_bell = BELL_MAIL;
-    os64_strcopy(trip->url, sizeof(trip->url), url);
+    os64_strcopy(trip->url, sizeof(trip->url), bare);
     os64_strcopy(trip->referrer, sizeof(trip->referrer), named);
     os64_memset(&g.stream, 0, sizeof(g.stream));
     os64_strcopy(g.stream.referrer, sizeof(g.stream.referrer), named);
@@ -12471,11 +12607,8 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
         os64_strcopy(g.stream.kept_referrer, sizeof(g.stream.kept_referrer),
                      yonder_scripts_document_referrer(g.page.scripts));
     timing_start(&g.stream.timing, kind);
+    stream_fragment(fragmented ? spelled : NULL, kind);
     if (request != NULL) {
-        g.stream.has_fragment = request->has_fragment;
-        if (request->has_fragment)
-            os64_strcopy(g.stream.fragment, sizeof(g.stream.fragment),
-                         request->fragment != NULL ? request->fragment : "");
         // The job sends the request; the page that comes back keeps the
         // window's own copy, since it arrives on its own schedule now.
         if (!request_copy(request, &g.stream.sent)) {
@@ -12647,19 +12780,16 @@ static void resend_form(way_initiator_t by, const way_metadata_t *replay)
     g.pending_refused = j.kind == WAY_QUESTION ? j.refused : "The form was not sent again.";
 }
 
-// An address a person gave: a path is a file, anything else libway's.
+// An address a person gave: a path is a file's address, a query and a
+// fragment included, anything else libway's.
 static void open_address(const char *typed, NavKind kind, const way_position_t *crumb,
                          os64_page_request_t *request)
 {
-    if (typed[0] == '/') {
-        bar_forget();           // the page on screen is being left (start_trip)
-        stop_trip();
-        g.leaving_by = WAY_BY_BROWSER;
-        open_local(typed, kind, crumb);
-        return;
-    }
     char url[OS64_FETCH_URL_MAX];
-    if (!way_typed_address(typed, url, sizeof(url))) {
+    bool fits = typed[0] == '/' ? (size_t)os64_snprintf(url, sizeof(url), "file://%s", typed) < sizeof(url)
+                                : way_typed_address(typed, url, sizeof(url));
+    if (!fits) {
+        os64_page_request_free(request);
         status_rest("That address is longer than one may be.");
         return;
     }
@@ -25336,8 +25466,8 @@ static bool unshown_at(const Page *p, int64_t *at)
 // "Location-object navigate", step 3: `activated`, the asker's,
 // yonder_scripts_activation_transient) and by a form whatever the
 // activation (§ 4.10.22.3 Form submission algorithm, step 25: forms pass
-// false). A fragment navigation is not held to it (DEBTS.md § Classic
-// browser scripting). A navigation of the page that a frame's script asks
+// false). A fragment navigation is held to it as well (history_fragment,
+// page_go_url). A navigation of the page that a frame's script asks
 // for is libdom's to judge by the same rule (frames.h § NAVIGATION, the
 // snapshot's target_loaded), and arrives decided (page_navigate).
 static bool page_navigation_replaces(const Page *p, bool activated)
@@ -25505,17 +25635,17 @@ static void page_go_url(const yonder_scripts_t *host, const char *url, bool repl
     // itself (dom.h § HISTORY): its page's events are owed all the same,
     // and are heard when the arc's surface is on. With no memory for the
     // entry it is the scroll alone.
+    // One the page asks for before it has completely loaded replaces its
+    // entry, as an address does (`replaces`).
     if (here != NULL && url[n] == '#' && n == before_fragment(here) && os64_memcmp(url, here, n) == 0) {
-        bool replace = replace_asked || os64_strcmp(url, here) == 0;
+        bool replace = replace_asked || replaces || os64_strcmp(url, here) == 0;
         Page *p = shown ? &g.page : page_of_host(host);
         if (p != NULL)
             (void)page_fragment(p, url, replace, true);
-        if (shown) {
+        if (shown)
             fragment_scroll(NULL, url + n + 1);
-        } else {
-            os64_strcopy(fragment, cap, url + n + 1);
-            *has_fragment = true;
-        }
+        else
+            fragment_keep(fragment, cap, has_fragment, url + n + 1);
         return;
     }
     os64_page_request_t request;
@@ -25668,8 +25798,8 @@ static void frame_fragment_go(Page *c, const char *url)
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
     if (fragments_differ(old, url))
         frame_hashchange_owe(c, old);
-    c->frame_fragment_owed = os64_strcopy(c->frame_fragment, sizeof(c->frame_fragment),
-                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment);
+    fragment_keep(c->frame_fragment, sizeof(c->frame_fragment), &c->frame_fragment_owed,
+                  url + before_fragment(url) + 1);
     if (c->tree != NULL && c->frame_fragment_owed) {
         frame_scroll_to_fragment(c);
         c->frame_fragment_owed = false;
@@ -27698,9 +27828,14 @@ static bool history_update(void *opaque, const char *url, const char *state, siz
     return p != NULL && page_update(p, url, state, length, push, false);
 }
 
+// A fragment navigation the binding made. One from a page not yet
+// completely loaded replaces its entry, as an address does
+// (page_navigation_replaces: HTML's Location-object navigate).
 static bool history_fragment(void *opaque, const char *url, bool replace)
 {
     Page *p = page_of_doc(opaque);
+    if (p != NULL)
+        replace = replace || page_navigation_replaces(p, yonder_scripts_activation_transient(page_scripts(p)));
     if (p == NULL || !page_fragment(p, url, replace, false))
         return false;
     const char *name = url + before_fragment(url);
@@ -27710,10 +27845,8 @@ static bool history_fragment(void *opaque, const char *url, bool replace)
     bool *has;
     if (p == &g.page)
         fragment_scroll(NULL, name);
-    else if (page_fragment_slot(p, &fragment, &cap, &has)) {
-        os64_strcopy(fragment, cap, name);
-        *has = true;
-    }
+    else if (page_fragment_slot(p, &fragment, &cap, &has))
+        fragment_keep(fragment, cap, has, name);
     return true;
 }
 
@@ -30756,6 +30889,7 @@ static bool stream_turn(void)
     yonder_mail_t *mail = g.stream.mail;
     if (mail != NULL && !g.stream.has_head && yonder_mail_take_head(mail, &g.stream.head)) {
         g.stream.has_head = true;
+        stream_join();
         g.stream.page.encrypted = g.stream.head.encrypted;
         // Before the old page departs or any of the new one's scripts run:
         // the links a policy cuts go now, whatever the body does.

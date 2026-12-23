@@ -140,7 +140,35 @@ static void family_a(void)
                 .html = "<h2 id='a name'>h</h2><a href='#a%20name'>x</a>",
                 .link = true,
                 .verdict = OS64_PAGE_FRAGMENT,
-                .fragment = "a name",
+                .fragment = "a%20name",
+                .check_anchor = true,
+                .want_anchor = true});
+    // HTML's first try is the fragment as spelled: `#a%41` names an id
+    // `a%41` before one `aA` (Chrome 159 arrives at the first).
+    run((PCase){.steps = "A14,G5",
+                .name = "A: the fragment as spelled is tried before its decoding",
+                .html = "<p id='aA'>decoded</p><p id='a%41'>spelled</p><a href='#a%41'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "a%41",
+                .check_anchor = true,
+                .want_anchor = true,
+                .anchor_text = "spelled"});
+    run((PCase){.steps = "A14,G5",
+                .name = "A: a fragment's escape that needs none reaches the decoded name",
+                .html = "<p id='aA'>decoded</p><a href='#a%41'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "a%41",
+                .check_anchor = true,
+                .want_anchor = true,
+                .anchor_text = "decoded"});
+    run((PCase){.steps = "A14,G5",
+                .name = "A: a fragment's space is written as the URL parser writes it",
+                .html = "<h2 id='a name'>h</h2><a href='#a name'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "a%20name",
                 .check_anchor = true,
                 .want_anchor = true});
     run((PCase){.steps = "A15",
@@ -203,7 +231,7 @@ static void resolve_in(void)
     os64_html_document_t *doc = parse("<base href=' http://cdn.test/a/ '><p>x</p>", NULL);
     static const struct { const char *ref, *want; } k[] = {
         {" app.js ", "http://cdn.test/a/app.js"},
-        {"caf\xc3\xa9.js#Top Part", "http://cdn.test/a/caf%C3%A9.js#Top Part"},
+        {"caf\xc3\xa9.js#Top Part", "http://cdn.test/a/caf%C3%A9.js#Top%20Part"},
         {"", "http://cdn.test/a/"},
         {"HTTP://Other.test:80/Z", "http://other.test/Z"},
     };

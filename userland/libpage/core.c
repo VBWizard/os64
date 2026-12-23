@@ -1543,34 +1543,48 @@ const os64_page_sheet_t *os64_page_sheet(const os64_page_t *page, int32_t i)
     return &page->sheets[i];
 }
 
-const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *decoded_fragment)
+const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *name)
 {
-    if (page == NULL || page->incomplete || decoded_fragment == NULL)
+    if (page == NULL || page->incomplete || name == NULL)
         return NULL;
     // An id anywhere beats an `<a name>` anywhere: the standard asks the
     // two questions in that order and not in tree order.
-    const void *node = p_strmap_get(&page->id_map, decoded_fragment);
+    const void *node = p_strmap_get(&page->id_map, name);
     if (node == NULL)
-        node = p_strmap_get(&page->aname_map, decoded_fragment);
+        node = p_strmap_get(&page->aname_map, name);
     return node;
 }
 
 os64_page_reason_t os64_page_resolve_fragment(const os64_page_t *page,
-                                             const char *name,
+                                             const char *fragment,
                                              const os64_html_node_t **node)
 {
-    if (node == NULL || name == NULL)
+    if (node == NULL || fragment == NULL)
         return OS64_PAGE_REASON_BAD_ACTION;
     *node = NULL;
     // Empty fragments are unconditionally the top. Every other answer,
     // including a positive match, needs the complete precedence index.
-    if (name[0] == '\0')
+    if (fragment[0] == '\0')
         return OS64_PAGE_REASON_OK;
     if (page == NULL || page->incomplete)
         return OS64_PAGE_REASON_NO_MEMORY;
-    *node = os64_page_anchor(page, name);
-    return *node != NULL || os64_streq_nocase(name, "top")
-        ? OS64_PAGE_REASON_OK : OS64_PAGE_REASON_NO_ANCHOR;
+    // HTML's two tries: the fragment as the address spells it, then its
+    // percent-decoding, which is the one `top` is compared with. A decoded
+    // U+0000 names nothing, since no name holds one.
+    *node = os64_page_anchor(page, fragment);
+    if (*node != NULL)
+        return OS64_PAGE_REASON_OK;
+    size_t length = os64_strlen(fragment);
+    char *decoded = os64_malloc(length + 1);
+    if (decoded == NULL)
+        return OS64_PAGE_REASON_NO_MEMORY;
+    os64_memcpy(decoded, fragment, length + 1);
+    bool whole = p_percent_decode(decoded, length) == os64_strlen(decoded);
+    if (whole)
+        *node = os64_page_anchor(page, decoded);
+    bool top = whole && *node == NULL && os64_streq_nocase(decoded, "top");
+    os64_free(decoded);
+    return *node != NULL || top ? OS64_PAGE_REASON_OK : OS64_PAGE_REASON_NO_ANCHOR;
 }
 
 // ── A person's edits ────────────────────────────────────────────────────

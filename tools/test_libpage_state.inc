@@ -437,7 +437,7 @@ static void state_frames(void)
     state_expect("frames: resolved against the base",
                  link != NULL && link->href.url != NULL &&
                  strcmp(link->href.url, "http://other/dir/menu.html") == 0 &&
-                 link->href.has_fragment && strcmp(link->href.fragment, "top part") == 0);
+                 link->href.has_fragment && strcmp(link->href.fragment, "top%20part") == 0);
     state_expect("frames: an empty or blank src is the blank page, not the base",
                  os64_page_link(page, 1) == NULL);
     os64_page_free(page);
@@ -669,7 +669,7 @@ static void state_sheets(void)
 
 // What a page writes in an href is percent-encoded part by part, as every
 // browser does: a path in UTF-8, a query in the document's encoding, a
-// fragment left for the matcher.
+// fragment in UTF-8 with the URL parser's fragment set escaped.
 static void state_reference_bytes(void)
 {
     static const struct { const char *html, *charset, *url, *fragment; } cases[] = {
@@ -685,7 +685,7 @@ static void state_reference_bytes(void)
          "http://host/s?q=caf%E9%92%26%239731%3B", NULL},
         // ...and its path is UTF-8 all the same.
         {"<a href='/caf\xE9'>x</a>", "windows-1252", "http://host/caf%C3%A9", NULL},
-        {"<a href='/p#H\xC3\xA5kon'>x</a>", "utf-8", "http://host/p", "H\xC3\xA5kon"},
+        {"<a href='/p#H\xC3\xA5kon'>x</a>", "utf-8", "http://host/p", "H%C3%A5kon"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         os64_html_document_t *doc = parse(cases[i].html, cases[i].charset);
