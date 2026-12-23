@@ -1069,6 +1069,10 @@ static void doctype(os64_html_parser_t *p, HToken *t)
                    ascii_ci_prefix(n->public_id, "-//W3C//DTD XHTML 1.0 Transitional//") ||
                    (html4 && t->has_system);
 
+    /* An iframe srcdoc document is in no quirks mode whatever its doctype
+     * asks. */
+    if (p->opt.srcdoc)
+        quirks = limited = false;
     p->status->quirks = quirks    ? OS64_HTML_QUIRKS
                        : limited ? OS64_HTML_LIMITED_QUIRKS
                                  : OS64_HTML_NO_QUIRKS;
@@ -1606,8 +1610,12 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             p->mode = M_BEFORE_HTML;
             return false;
         }
-        h_error(p, "missing-doctype");
-        p->status->quirks = OS64_HTML_QUIRKS;
+        /* An iframe srcdoc document needs none, and stays in no quirks
+         * mode. */
+        if (!p->opt.srcdoc) {
+            h_error(p, "missing-doctype");
+            p->status->quirks = OS64_HTML_QUIRKS;
+        }
         p->mode = M_BEFORE_HTML;
         return true;
 
