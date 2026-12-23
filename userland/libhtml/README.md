@@ -58,7 +58,9 @@ bits, &status)` builds in place in `doc`'s arena, beside the arena's own
 parser and those of other documents (one per document, the caller's rule), and takes UTF-8 text with
 `os64_html_parser_append` until `finish` (close) or `abandon`. It never
 stops, keeps a status block of its own (`os64_html_parser_status`) instead
-of the document's, and takes its limits from the arena's own parser. Inside,
+of the document's, and takes its limits from the arena's own parser.
+`os64_html_parser_for_document_declarative` is the same parser with
+declarative shadow roots allowed (`Document.parseHTMLUnsafe`'s). Inside,
 every parser reaches its status, document and html element through
 `p->status`, `p->root` and `p->html`, which for the parser
 `os64_html_parser_new` makes are `&d->pub`, `&d->root` and `&d->html`. The

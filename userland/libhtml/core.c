@@ -1300,6 +1300,19 @@ os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os6
         *status = why;
     return p;
 }
+/* The same parser with "allow declarative shadow roots": the policy is the
+ * page parser's field, so a made document's templates take the same path
+ * a navigation's do. */
+os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document_t *doc, os64_html_node_t *document,
+                                                              uint8_t created_binding,
+                                                              const os64_html_declarative_t *declarative,
+                                                              int64_t *status)
+{
+    os64_html_parser_t *p = os64_html_parser_for_document(doc, document, created_binding, status);
+    if (p)
+        p->opt.declarative = p->declarative = declarative;
+    return p;
+}
 /* AN ARRIVAL: a second parser with the page parser's behaviour, for a
  * document that comes to a window whose arena already holds one. It makes
  * its document node here, so no caller can hand it one already used, and

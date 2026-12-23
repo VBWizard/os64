@@ -4,7 +4,7 @@
  * own stream loop, so a script inside a root stops the parse as it does
  * anywhere and the page's verbs act on a host the parser still holds open.
  * Each case asserts the tree Chrome 159 makes of the same markup, captured
- * (MEMBERS.md § Declarative shadow roots in the document). libhtml's own
+ * (MEMBERS.md § Declarative shadow roots in the document, as built). libhtml's own
  * cases of the parse are tools/test_html_dsd_document.inc. */
 
 /* The script every case's page starts with: `log` for the root's scripts,

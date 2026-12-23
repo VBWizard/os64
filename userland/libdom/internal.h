@@ -383,6 +383,9 @@ struct DValue {
     DValueMore *more;
     /* What kind of document a document's entry is (D_DOCUMENT_*). */
     uint8_t document_type;
+    /* A document Document.parseHTMLUnsafe made: it allows declarative
+     * shadow roots, its parse's and a later open()'s (implementation.c). */
+    bool declarative_roots;
     /* A DOMTokenList's own entry: the attribute it is over (D_TOKENS_*). */
     uint8_t tokens;
     bool image_reported;
@@ -1725,6 +1728,9 @@ JSValue d_error(JSContext *ctx, const char *name, const char *message);
  * missing is an empty one, any other value that is not an object a
  * TypeError. 1 an object, 0 empty, -1 with the exception pending. */
 int d_dictionary(JSContext *ctx, int argc, JSValueConst *argv, int at);
+/* argv[1] as SetHTMLUnsafeOptions, the HTML family's and
+ * Document.parseHTMLUnsafe's (content.c): 0, or -1 thrown. */
+int d_html_options(JSContext *ctx, int argc, JSValueConst *argv);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
 DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);

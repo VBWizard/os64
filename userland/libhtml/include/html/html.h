@@ -371,6 +371,15 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * nothing. */
 os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
                                                   uint8_t created_binding, int64_t *status);
+/* As os64_html_parser_for_document, with declarative shadow roots allowed
+ * under `declarative`'s policy, as os64_html_options_t.declarative gives
+ * a page parser (borrowed the same way: it outlives the parser):
+ * Document.parseHTMLUnsafe's parse, and a later open() of the document it
+ * made. A NULL `declarative` is os64_html_parser_for_document. */
+os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document_t *doc, os64_html_node_t *document,
+                                                              uint8_t created_binding,
+                                                              const struct os64_html_declarative *declarative,
+                                                              int64_t *status);
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
 /* AN ARRIVAL, AND THE PROMOTE: an arena that already holds a document takes
  * another as its own (a frame's first window keeping its about:blank's

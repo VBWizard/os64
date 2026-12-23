@@ -1,5 +1,6 @@
 /* Declarative shadow roots in the DOCUMENT parse (html.h,
- * os64_html_options_t.declarative). The trees are written as Chrome 159
+ * os64_html_options_t.declarative, and a document of its own's parser with
+ * the policy). The trees are written as Chrome 159
  * described the same documents, each parsed in an iframe and read with
  * getHTML({shadowRoots: every root}), in dsd_dump's notation
  * (test_html_declarative.inc), from the html element's children down; the
@@ -468,8 +469,72 @@ static void dsd_doc_cost_checks(void)
         os64_html_document_free(plain);
 }
 
+/* A document of its own written with the policy
+ * (os64_html_parser_for_document_declarative, Document.parseHTMLUnsafe's
+ * parse): its templates make roots as a page's do, whole or split between
+ * appends; a host whose definition is refused keeps an ordinary template
+ * (the policy's own test: Chrome's parseHTMLUnsafe refuses no host, its
+ * document having no registry, and libdom's policy for it refuses none);
+ * a script in a root is born marked and stops nothing, scripting being
+ * off; the doctype decides the mode. Without the policy every template is
+ * an ordinary one. The page's own document is untouched throughout. */
+static void dsd_doc_made_checks(void)
+{
+    static const char text[] = "<!doctype html><div id=h><template shadowrootmode=open><p>a</p><script>s()</script>"
+                               "</template>l</div><x-no><template shadowrootmode=closed>r</template></x-no>";
+    static const char want[] = "head[],body[div id=h #root(open)[p[\"a\"],script[\"s()\"]][\"l\"],"
+                               "x-no[template shadowrootmode=closed content[\"r\"][]]]";
+    for (int way = 0; way < 3; way++) {
+        bool split = way == 1, policed = way < 2;
+        os64_html_options_t opt = os64_html_options_default();
+        opt.charset = "utf-8";
+        static const char page[] = "<!doctype html><p id=page>page</p>";
+        os64_html_document_t *doc = parse_raw((const unsigned char *)page, strlen(page), 0, &opt);
+        int64_t status = -1;
+        HNode *made = doc ? os64_html_create_document(doc, &status) : NULL;
+        check(made && !status && !os64_html_document_keep(doc, made), "made %d: a document of its own", way);
+        DsdPolicy state = {"x-no", 0};
+        os64_html_declarative_t policy = {dsd_refused, &state};
+        os64_html_parser_t *p = made ? os64_html_parser_for_document_declarative(doc, made, 0x80, policed ? &policy : NULL,
+                                                                                 &status)
+                                     : NULL;
+        check(p && status == OS64_HTML_OK, "made %d: the parser (%lld)", way, (long long)status);
+        if (!p) {
+            if (doc)
+                os64_html_document_free(doc);
+            continue;
+        }
+        for (size_t at = 0; at < strlen(text); at += split ? 1 : strlen(text))
+            check(os64_html_parser_append(p, text + at, split ? 1 : strlen(text)) == OS64_HTML_OK,
+                  "made %d: an append parses", way);
+        check(!os64_html_parser_status(p)->refusal && os64_html_parser_status(p)->quirks == OS64_HTML_NO_QUIRKS,
+              "made %d: no refusal, and the doctype's mode", way);
+        os64_html_parser_finish(p);
+        validate(doc);
+        const HNode *html = made->last_child;
+        char *got = html ? dsd_describe(html->first_child) : NULL;
+        if (policed)
+            check(got && !strcmp(got, want) && state.asked == 2, "made %d: wanted [%s] got [%s], asked %u", way, want,
+                  got ? got : "-", state.asked);
+        else
+            check(got && !strstr(got, "#root(") && state.asked == 0, "made %d: no root without the policy [%s]", way,
+                  got ? got : "-");
+        free(got);
+        const HNode *host = html && html->last_child && html->last_child->first_child ? html->last_child->first_child : NULL;
+        const HNode *script = policed && host && host->shadow_root ? host->shadow_root->last_child : NULL;
+        check(!policed || (script && (script->binding & 0x80)), "made %d: the root's script is born marked", way);
+        check(made->quirks == OS64_HTML_NO_QUIRKS && doc->body && doc->body->first_child &&
+              !doc->body->first_child->next && !doc->refusal,
+              "made %d: the mode is the made document's, and the page is untouched", way);
+        dsd_doc_census(doc, 0, "made");
+        os64_html_document_free(doc);
+        check(!live, "made %d leak", way);
+    }
+}
+
 static void dsd_document_checks(void)
 {
+    dsd_doc_made_checks();
     dsd_doc_tree_checks();
     dsd_doc_stop_checks();
     dsd_doc_log_checks();
