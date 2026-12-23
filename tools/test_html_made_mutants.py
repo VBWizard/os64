@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """A second parser of an arena: the negative proofs of libhtml's document
 of its own, written (os64_html_parser_for_document; html.h's A DOCUMENT OF
-ITS OWN, WRITTEN) and of an arrival and its promote
+ITS OWN, WRITTEN), of an arrival and its promote
 (os64_html_parser_for_arrival, os64_html_document_promote; html.h's AN
-ARRIVAL, AND THE PROMOTE), using isolated source files and bounded logs.
+ARRIVAL, AND THE PROMOTE) and of a reopen (os64_html_parser_for_reopen;
+html.h's A REOPEN), using isolated source files and bounded logs.
 
 Each mutant breaks one rule in a copy of one libhtml source file, outside
-the tree, and runs the made-document cases (test_html_made.inc) and then
-the arrival cases (test_html_arrival.inc) built against it, stopping at the
+the tree, and runs the made-document cases (test_html_made.inc), the
+arrival cases (test_html_arrival.inc) and the reopen cases
+(test_html_reopen.inc) built against it, in that order, stopping at the
 first that catches it. A mutant is caught when the driver fails with a
-check's FAIL, a sanitizer's report or libhtml's fatal; MISSED when both
-pass or one dies of anything else; "did not build" when its copy does not
-compile. The driver is the DOM suite's, built here with
+check's FAIL, a sanitizer's report or libhtml's fatal; MISSED when every
+suite passes or one dies of anything else; "did not build" when its copy
+does not compile. The driver is the DOM suite's, built here with
 `-DHTML_RECLAIM_TEST` at -O1 under the sanitizers, and
-tools/mutants_parallel.py runs both suites unmutated first:
+tools/mutants_parallel.py runs the suites unmutated first:
     bash tools/test_html_dom_host.sh --made
     bash tools/test_html_dom_host.sh --arrival
+    bash tools/test_html_dom_host.sh --reopen
 --only runs the mutants whose name contains it; --logs keeps each mutant's
 log."""
 import argparse
@@ -38,6 +41,7 @@ HTML = ["userland/libhtml/" + name + ".c" for name in
 CORE = "userland/libhtml/core.c"
 TREE = "userland/libhtml/tree.c"
 DOM = "userland/libhtml/dom.c"
+ENCODING = "userland/libhtml/encoding.c"
 mutants = [
     # The status is the parser's own, in both directions: what a made parse
     # meets is not said of the page...
@@ -62,22 +66,31 @@ mutants = [
      "        n->binding |= p->created_binding;", "        (void)p;"),
     # It takes text by append alone.
     ('feed-is-not-the-made-parsers', CORE,
-     "    if (p->ended || p->made)", "    if (p->ended)"),
-    # The tell's owner: an append with an element it may link under in
-    # another arena is refused whole, and so is the end, however it is
-    # reached; an open template's contents count; `end` is not its verb.
+     "    if (p->ended || p->made || p->reopen)", "    if (p->ended || p->reopen)"),
+    # The tell's owner: with an element it may link under in another arena,
+    # nothing more is parsed: an append or a write is refused before it
+    # takes its text, a pump before it parses what waits (a resume's, a
+    # finish's), and the end however it is reached; an open template's
+    # contents count; `end` is not its verb.
     ('foreign-append-refused', CORE,
-     "    if (foreign(p)) {", "    if (false && foreign(p)) {"),
+     "    if (refuse_foreign(p))\n        return p->status->refusal;\n    p->moved = false;\n"
+     "    /* `max_bytes` bounds the text",
+     "    p->moved = false;\n    /* `max_bytes` bounds the text"),
+    ('foreign-write-refused', CORE,
+     "    if (refuse_foreign(p))\n        return p->status->refusal;\n    p->moved = false;\n"
+     "    /* The first write of a run",
+     "    p->moved = false;\n    /* The first write of a run"),
+    ('foreign-pump-refused', CORE,
+     "    if (!p->status->refusal && !stopped(p) && waiting && !refuse_foreign(p))",
+     "    if (!p->status->refusal && !stopped(p) && waiting)"),
     ('foreign-end-refused', CORE,
-     "    if ((p->cut || p->ended) && !p->status->refusal && p->made && foreign(p))\n"
-     "        h_refuse(p, OS64_HTML_NOT_SUPPORTED);",
-     ""),
+     "    if (p->cut || p->ended)\n        refuse_foreign(p);\n", ""),
     ('foreign-template-contents', CORE,
      "            (open->template_contents && !os64_html_owns_node(doc, open->template_contents)))",
      "            false)"),
     ('end-is-not-the-made-parsers', CORE,
-     "    if (p->made)\n        return OS64_HTML_BAD_ARGUMENT;\n    p->moved = false;\n    p->ended = true;",
-     "    p->moved = false;\n    p->ended = true;"),
+     "    if (p->made || (p->reopen && p->d->arrival == p))\n        return OS64_HTML_BAD_ARGUMENT;",
+     "    if (p->reopen && p->d->arrival == p)\n        return OS64_HTML_BAD_ARGUMENT;"),
     # Every way out releases the writer: the count, the references it took,
     # and destroy as abandon.
     ('release-drops-the-writer', CORE,
@@ -125,7 +138,8 @@ mutants = [
     # An abandon before the promote gives back everything: the document it
     # made, and the arena's arrival.
     ('arrival-abandon-keeps-its-document', CORE,
-     "    if (!arenas && !p->made && !(h_meta(p->root)->flags & H_NODE_PENDING))\n        d_detached(d, p->root);\n",
+     "    if (!arenas && !p->made && !p->reopen && !(h_meta(p->root)->flags & H_NODE_PENDING))\n"
+     "        d_detached(d, p->root);\n",
      ""),
     ('arrival-abandon-stays-the-arrival', CORE,
      "        if (d->arrival == p)\n            d->arrival = NULL;\n", ""),
@@ -133,31 +147,49 @@ mutants = [
     ('arrival-new-node-the-born-documents', CORE,
      "    m->document = d->node_document ? d->node_document : d->pub.document;",
      "    m->document = d->node_document ? d->node_document : &d->root;"),
-    # May promote: this arena's arrival, not fed, not ended.
+    # May promote: this arena's arrival or reopen, not fed, not ended, in an
+    # arena whose own parser is closed; a reopen's document has no element.
     ('promote-no-arena', DOM,
-     "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)",
-     "    if (!p || d->arrival != p || p->status->input_bytes || p->ended)"),
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
+     "    if (!p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)"),
     ('promote-no-parser', DOM,
-     "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)",
-     "    if (!d || d->arrival != p || p->status->input_bytes || p->ended)"),
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
+     "    if (!d || d->arrival != p || d->parser || p->status->input_bytes || p->ended)"),
     ('promote-any-parser', DOM,
-     "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)",
-     "    if (!d || !p || p->status->input_bytes || p->ended)"),
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
+     "    if (!d || !p || d->parser || p->status->input_bytes || p->ended)"),
     ('promote-a-begun-parse', DOM,
-     "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)",
-     "    if (!d || !p || d->arrival != p || p->ended)"),
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
+     "    if (!d || !p || d->arrival != p || d->parser || p->ended)"),
     ('promote-an-ended-parse', DOM,
-     "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)",
-     "    if (!d || !p || d->arrival != p || p->status->input_bytes)"),
-    # The promote: the document left behind keeps its mode, the block goes,
-    # the parser stops being a writer and the arrival and becomes the
-    # arena's, and the version, every reader and the placement stamp move.
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes)"),
+    ('reopen-promote-beside-an-open-parse', DOM,
+     "    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)",
+     "    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)"),
+    # A reopen is promoted only from a document with no element left.
+    ('reopen-promote-keeps-an-element', DOM,
+     "    if (p->reopen && child_of_kind((const HNode *)d->pub.document, ELEMENT, NULL, NULL))\n"
+     "        return OS64_HTML_BAD_ARGUMENT;\n", ""),
+    # The promote: the document an arrival leaves behind keeps its mode, and
+    # a reopen writes none on its node and keeps the arena's charsets; what
+    # an emptying left binds the reopen's parse; the block goes, the parser
+    # stops being a writer and the arrival and becomes the arena's, and the
+    # version, every reader and the placement stamp move.
     ('promote-left-behind-mode', DOM,
-     "    d->pub.document->quirks = (uint8_t)d->pub.quirks;\n", ""),
+     "    if (!p->reopen)\n        d->pub.document->quirks = (uint8_t)d->pub.quirks;\n", ""),
+    ('reopen-promote-writes-no-mode', DOM,
+     "    if (!p->reopen)\n        d->pub.document->quirks = (uint8_t)d->pub.quirks;\n",
+     "    d->pub.document->quirks = (uint8_t)d->pub.quirks;\n"),
+    ('reopen-promote-keeps-the-charsets', DOM,
+     "    if (!p->reopen) {\n        d->pub.charset = block->charset;",
+     "    {\n        d->pub.charset = block->charset;"),
+    ('reopen-leftovers-bind-the-parse', DOM,
+     "    if (p->reopen && d->pub.document->first_child)\n        d->disturbed = true;\n", ""),
     ('promote-keeps-the-block', DOM,
-     "    h_free(d, block);\n    d->writers--;", "    (void)block;\n    d->writers--;"),
+     "    h_free(d, block);\n", "    (void)block;\n"),
     ('promote-stays-a-writer', DOM,
-     "    h_free(d, block);\n    d->writers--;", "    h_free(d, block);"),
+     "    d->writers--;\n    d->arrival = NULL;", "    d->arrival = NULL;"),
     ('promote-stays-the-arrival', DOM,
      "    d->arrival = NULL;\n    d->parser = p;", "    d->parser = p;"),
     ('promote-moves-no-version', DOM,
@@ -167,8 +199,77 @@ mutants = [
      "    d_version_advance(d);\n    d->iframe_placed++;"),
     ('promote-moves-no-stamp', DOM,
      "    log_lost(d);\n    d->iframe_placed++;\n    return OS64_HTML_OK;", "    log_lost(d);\n    return OS64_HTML_OK;"),
+    # A reopen: one at a time, and only in an HTML arena that is no
+    # fragment's staging; the arena's arrival until its promote, born
+    # started, with the scripting it was asked for.
+    ('reopen-a-second', CORE,
+     "    if (!d || d->pub.is_xml || d->node_document || d->arrival) {",
+     "    if (!d || d->pub.is_xml || d->node_document) {"),
+    ('reopen-xml-arena', CORE,
+     "    if (!d || d->pub.is_xml || d->node_document || d->arrival) {",
+     "    if (!d || d->node_document || d->arrival) {"),
+    ('reopen-staging-arena', CORE,
+     "    if (!d || d->pub.is_xml || d->node_document || d->arrival) {",
+     "    if (!d || d->pub.is_xml || d->arrival) {"),
+    ('reopen-born-started', CORE,
+     "    p->started = true;\n    p->opt.scripting = asked.scripting;",
+     "    p->opt.scripting = asked.scripting;"),
+    ('reopen-takes-the-scripting', CORE,
+     "    p->started = true;\n    p->opt.scripting = asked.scripting;",
+     "    p->started = true;"),
+    ('reopen-is-the-arenas-arrival', CORE,
+     "    p->opt.declarative = p->declarative = asked.declarative;\n"
+     "    d->arrival = p;\n    if (status)\n        *status = OS64_HTML_OK;\n    return p;\n}\nconst",
+     "    p->opt.declarative = p->declarative = asked.declarative;\n"
+     "    if (status)\n        *status = OS64_HTML_OK;\n    return p;\n}\nconst"),
+    # Its input: text appended once it is the arena's parser and never while
+    # a script it stopped at runs, never fed; an end only after the promote;
+    # a late meta inert; an element adopted away refuses the end too.
+    ('reopen-append-while-running', CORE,
+     "    if (p->reopen && (p->d->arrival == p || p->running))",
+     "    if (p->reopen && p->d->arrival == p)"),
+    ('reopen-append-before-the-promote', CORE,
+     "    if (p->reopen && (p->d->arrival == p || p->running))",
+     "    if (p->reopen && p->running)"),
+    ('reopen-append-refused', CORE,
+     "    if ((!p->made && !p->reopen) || p->ended || (!utf8 && len))",
+     "    if (!p->made || p->ended || (!utf8 && len))"),
+    ('reopen-feed-refused', CORE,
+     "    if (p->ended || p->made || p->reopen)", "    if (p->ended || p->made)"),
+    ('reopen-end-before-the-promote', CORE,
+     "    if (p->made || (p->reopen && p->d->arrival == p))\n        return OS64_HTML_BAD_ARGUMENT;",
+     "    if (p->made)\n        return OS64_HTML_BAD_ARGUMENT;"),
+    ('reopen-finish-before-the-promote-parses', CORE,
+     "    if (p->reopen && p->d->arrival == p)\n        return release(p);\n", ""),
+    ('reopen-late-meta-inert', ENCODING,
+     "    if (p->fragment_context || p->made || p->reopen)", "    if (p->fragment_context || p->made)"),
+    ('reopen-foreign-refused', CORE,
+     "    if (!p->status->refusal && (p->made || p->reopen) && foreign(p))",
+     "    if (!p->status->refusal && p->made && foreign(p))"),
+    # The release never detaches the live document, and one before the
+    # promote seats its html in a document left with none.
+    ('reopen-release-keeps-the-root', CORE,
+     "    if (!arenas && !p->made && !p->reopen && !(h_meta(p->root)->flags & H_NODE_PENDING))",
+     "    if (!arenas && !p->made && !(h_meta(p->root)->flags & H_NODE_PENDING))"),
+    ('reopen-release-seats-its-html', CORE,
+     "    else if (p->reopen && d->pub.html == p->html)\n        d_seat_html(d, p->root, p->html);", ""),
+    # While reopening the verbs let the document's element go, and the
+    # landmarks name the reopen's html.
+    ('reopen-emptying-remove', DOM,
+     "node->kind == ELEMENT && !reopening(d))\n        return OS64_HTML_ROOT_REQUIRED;\n    bool touched",
+     "node->kind == ELEMENT)\n        return OS64_HTML_ROOT_REQUIRED;\n    bool touched"),
+    ('reopen-emptying-replace', DOM,
+     "        if (replacing && child->kind == ELEMENT && !element && !reopening(d))",
+     "        if (replacing && child->kind == ELEMENT && !element)"),
+    ('reopen-emptying-move-out', DOM,
+     "        parent != source->pub.document && !reopening(source))",
+     "        parent != source->pub.document)"),
+    ('reopen-emptying-adopt', DOM,
+     "node->kind == ELEMENT && !reopening(from))", "node->kind == ELEMENT)"),
+    ('reopen-landmarks-name-its-html', DOM,
+     "    else if (reopening(d))\n        d->pub.html = d->arrival->html;\n", ""),
 ]
-ARGUMENTS = ["--made", "--arrival"]
+ARGUMENTS = ["--made", "--arrival", "--reopen"]
 # What a caught mutant's log shows. A timeout, the file-size signal or an
 # arbitrary crash is no evidence that a check recognized the defect.
 MARKS = ["FAIL", "ERROR: AddressSanitizer", "runtime error:", "libhtml: "]
@@ -236,7 +337,7 @@ def main():
             if status != 0:
                 print("baseline failed (" + argument + ")\n" + excerpt[:4096], file=sys.stderr)
                 return 2
-        print("made and arrival baseline: PASS", flush=True)
+        print("made, arrival and reopen baseline: PASS", flush=True)
         caught, missed, unbuilt = [], [], []
         for name, filename, old, new in selected:
             source = (ROOT / filename).read_text()

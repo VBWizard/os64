@@ -567,10 +567,23 @@ static bool kind_precedes(const HNode *child, os64_html_node_kind_t kind, uint64
     return false;
 }
 
+/* Whether `d` has a reopen parser made and neither promoted nor released
+ * (its `arrival`, os64_html_parser_for_reopen). Its host is
+ * emptying the arena's document for the parse to build again
+ * (document.open()'s "replace all with null"), so the document may lose
+ * its element until the promote or the release: `landmarks` then names the
+ * reopen's own html element, unlinked, as the promote will, and a release
+ * seats it (core.c, release). */
+static bool reopening(const HDoc *d)
+{
+    return d->arrival && d->arrival->reopen;
+}
+
 /* The DOM Standard's "ensure pre-insertion validity", and with `replacing`
  * its twin inside "replace", where `child` is the node being replaced. Then
  * the rules that are this library's own: an HTML document keeps its
- * `html` element, and the tree stays as shallow as a parse would keep it. */
+ * `html` element (except while it is reopening, above), and the tree stays as
+ * shallow as a parse would keep it. */
 static int64_t may_insert(HDoc *d, HNode *parent, HNode *node, HNode *child, bool replacing,
                           uint64_t *steps)
 {
@@ -617,12 +630,12 @@ static int64_t may_insert(HDoc *d, HNode *parent, HNode *node, HNode *child, boo
         if (element && !is_html(element, OS64_HTML_TAG_HTML))
             return OS64_HTML_ROOT_REQUIRED;
         /* Replacing the html element with anything that brings no element. */
-        if (replacing && child->kind == ELEMENT && !element)
+        if (replacing && child->kind == ELEMENT && !element && !reopening(d))
             return OS64_HTML_ROOT_REQUIRED;
     }
     HDoc *source = d_node_document_owner(node);
     if (!source->pub.is_xml && node->parent == source->pub.document && node->kind == ELEMENT &&
-        parent != source->pub.document)
+        parent != source->pub.document && !reopening(source))
         return OS64_HTML_ROOT_REQUIRED;     /* moving the html element out of the document */
 
     size_t under = depth_of(parent, steps) + 1, limit = h_depth_limit(d);
@@ -646,6 +659,8 @@ static void landmarks(HDoc *d, uint64_t *steps)
     HNode *html = child_of_kind(d->pub.document, ELEMENT, NULL, steps);
     if (html)
         d->pub.html = html;
+    else if (reopening(d))
+        d->pub.html = d->arrival->html;
     d->pub.head = d->pub.body = NULL;
     for (HNode *c = d->pub.html->first_child; c; c = c->next) {
         step(steps);
@@ -1467,7 +1482,7 @@ int64_t os64_html_remove(os64_html_document_t *doc, HNode *node)
         return OS64_HTML_BAD_ARGUMENT;
     if (!node->parent)
         return OS64_HTML_OK;
-    if (!d->pub.is_xml && node->parent == d->pub.document && node->kind == ELEMENT)
+    if (!d->pub.is_xml && node->parent == d->pub.document && node->kind == ELEMENT && !reopening(d))
         return OS64_HTML_ROOT_REQUIRED;
     bool touched = is_landmark_parent(d, node->parent);
     HNode *parent = node->parent, *prev = node->prev, *next = node->next;
@@ -1533,7 +1548,7 @@ int64_t os64_html_may_adopt(const os64_html_document_t *destination, const HNode
     if (node->kind == DOCUMENT || os64_html_shadow_host(node))
         return OS64_HTML_HIERARCHY;
     HDoc *from = d_node_document_owner(node);
-    if (!from->pub.is_xml && node->parent == from->pub.document && node->kind == ELEMENT)
+    if (!from->pub.is_xml && node->parent == from->pub.document && node->kind == ELEMENT && !reopening(from))
         return OS64_HTML_ROOT_REQUIRED;
     if (height_of((HNode *)node, NULL) > h_depth_limit(to)) return OS64_HTML_TOO_DEEP;
     return OS64_HTML_OK;
@@ -1646,7 +1661,8 @@ void d_unlink(HDoc *d, HNode *node, uint64_t *steps)
 }
 /* What a finished document promises: it has its `html` element. A parse
  * that ended before it seated one is given the one its parser reserved
- * for it: the embedded pair's, or an arrival's own (release). No control
+ * for it: the embedded pair's, an arrival's own, or a reopen's own when a
+ * reopen is let go from a document its host emptied (release). No control
  * has a form owner yet: the parser ties none before the document has its
  * element. */
 void d_seat_html(HDoc *d, HNode *document, HNode *html)
@@ -1662,27 +1678,39 @@ void d_seat_html(HDoc *d, HNode *document, HNode *html)
     d_tell_placed(d, document, html, NULL, NULL, &seen, true);
 }
 
-/* THE PROMOTE (html.h). Whether `p` is `doc`'s arrival parser, not yet
- * promoted, and neither fed nor ended. Reads only. Being the arena's
- * `arrival` is the whole of the parser's test: the constructor sets it
- * only in an arena whose own parser is closed, on a second parser that is
- * never `made`, and the promote clears it. Input is the whole of the
- * begun test: a write needs a script, and work, errors and a refusal all
- * come of input. */
+/* THE PROMOTE (html.h). Whether `p` is `doc`'s arrival or reopen parser,
+ * not yet promoted, and neither fed nor ended, in an arena whose own parser
+ * is closed. Reads only. Being the arena's `arrival` is the whole of the
+ * parser's kind test: the constructors set it on a second parser that is
+ * never `made`, and the promote clears it. An arrival is only made in an
+ * arena whose parser is closed, and a parser is never opened in an arena
+ * after; a reopen may be made while it is open, so the test is asked here.
+ * Input is the whole of the begun test: a write needs a script, and work,
+ * errors and a refusal all come of input. A reopen also needs the document
+ * emptied of its element: the parse builds under its own `html`, which a
+ * document that keeps another could never link, and the promote would name
+ * that unlinked element the document's. */
 int64_t os64_html_document_may_promote(const os64_html_document_t *doc, const os64_html_parser_t *p)
 {
     const HDoc *d = (const HDoc *)doc;
-    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)
+    if (!d || !p || d->arrival != p || d->parser || p->status->input_bytes || p->ended)
+        return OS64_HTML_BAD_ARGUMENT;
+    if (p->reopen && child_of_kind((const HNode *)d->pub.document, ELEMENT, NULL, NULL))
         return OS64_HTML_BAD_ARGUMENT;
     return OS64_HTML_OK;
 }
 /* The arrival's document becomes the arena's and its parser the arena's
- * parser. The status moves: what the arena block said of the document it
- * held is replaced by the arrival's (nothing yet, as the test above
- * requires), and the block's own goes. The document left behind keeps its
- * mode on its own node, where a made document's is read. No node moves, so
- * no listener is told; the log is emptied after the version moves, so every
- * reader rebuilds from the document the arena now has. */
+ * parser; a reopen's document already is, and its parser becomes the
+ * arena's. The status moves: what the arena block said of the document it
+ * held is replaced by the parser's (nothing yet, as the test above
+ * requires), and the block's own goes. The document left behind by an
+ * arrival keeps its mode on its own node, where a made document's is read;
+ * a reopen leaves no document behind, and its node's mode is the new
+ * parse's, so nothing is written there. A reopen keeps the arena's
+ * charsets: document.open() does not change a document's encoding, and
+ * written text has none. No node moves, so no listener is told; the log is
+ * emptied after the version moves, so every reader rebuilds from the
+ * document the arena now has. */
 int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t *p)
 {
     int64_t verdict = os64_html_document_may_promote(doc, p);
@@ -1690,7 +1718,8 @@ int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t
         return verdict;
     HDoc *d = (HDoc *)doc;
     os64_html_document_t *block = p->status;
-    d->pub.document->quirks = (uint8_t)d->pub.quirks;
+    if (!p->reopen)
+        d->pub.document->quirks = (uint8_t)d->pub.quirks;
     d->pub.document = p->root;
     d->pub.html = p->html;
     d->pub.head = block->head;
@@ -1698,9 +1727,11 @@ int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t
     d->pub.quirks = block->quirks;
     d->pub.refusal = block->refusal;
     d->pub.truncated = block->truncated;
-    d->pub.charset = block->charset;
-    d->pub.charset_unsupported = block->charset_unsupported;
-    d->pub.charset_late_meta = block->charset_late_meta;
+    if (!p->reopen) {
+        d->pub.charset = block->charset;
+        d->pub.charset_unsupported = block->charset_unsupported;
+        d->pub.charset_late_meta = block->charset_late_meta;
+    }
     d->pub.input_bytes = block->input_bytes;
     d->pub.work = block->work;
     d->pub.parse_errors = block->parse_errors;
@@ -1708,6 +1739,12 @@ int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t
         d->pub.first_errors[i] = block->first_errors[i];
     p->status = &d->pub;
     h_free(d, block);
+    /* What an emptying left in a reopened document (no element: the test
+     * above) binds the parse that builds it again: it checks each link, as
+     * after a verb, so what it links under the document goes after what was
+     * left and it never links a second doctype. */
+    if (p->reopen && d->pub.document->first_child)
+        d->disturbed = true;
     d->writers--;
     d->arrival = NULL;
     d->parser = p;
