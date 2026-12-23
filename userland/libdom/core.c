@@ -1029,6 +1029,8 @@ static os64_dom_options_t worker_options(const os64_dom_options_t *page)
     selected.zoom = NULL;
     os64_memset(&selected.readiness, 0, sizeof(selected.readiness));
     selected.referrer = NULL;
+    /* A worker's base is its own URL (import_base). */
+    selected.base_url = NULL;
     selected.last_modified = 0;
     selected.focus = NULL;
     return selected;
@@ -1451,6 +1453,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (selected.modern || cluster) {
         d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
         d_mutation_start(dom);
+        d_focus_gather(dom);
     }
     if (selected.url != NULL) {
         size_t size = os64_strlen(selected.url) + 1;
@@ -1458,9 +1461,15 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
         if (dom->url == NULL) goto fail;
         os64_memcpy(dom->url, selected.url, size);
     }
-    /* The page's address is the binding's own copy from here on, and so is
-     * its referrer (document.c). */
-    dom->options.url = NULL;
+    if (selected.base_url != NULL) {
+        size_t size = os64_strlen(selected.base_url) + 1;
+        dom->base_url = d_alloc(dom, size);
+        if (dom->base_url == NULL) goto fail;
+        os64_memcpy(dom->base_url, selected.base_url, size);
+    }
+    /* The page's address and fallback base are the binding's own copies
+     * from here on, and so is its referrer (document.c). */
+    dom->options.url = dom->options.base_url = NULL;
     if (d_document_setup(dom) < 0) goto fail;
     JSValue global = JS_GetGlobalObject(ctx);
     if (JS_IsException(global)) goto fail;
@@ -1795,7 +1804,7 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
     d_windows_drain(dom);
     d_mutation_stop(dom);
     departure_detach(dom);
-    dom->options.url = dom->options.referrer = NULL;
+    dom->options.url = dom->options.base_url = dom->options.referrer = NULL;
     for (size_t b = 0; b < D_BUCKETS; ++b)
         for (DValue **at = &cluster->buckets[b]; *at;) {
             DValue *entry = *at;

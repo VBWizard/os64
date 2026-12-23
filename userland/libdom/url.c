@@ -1513,10 +1513,12 @@ int d_url_parse(os64_dom_t *dom, JSContext *ctx, JSValueConst input, char **out)
         d_error(ctx, "QuotaExceededError", "URL quota exceeded");
         return -1;
     }
-    /* The document's base URL (its <base href> as the tree stands), then
-     * the API's parse against it: UTF-8, whatever the document's own
-     * encoding, which only its links' queries are written in. */
-    bool parsed = os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", "", *out,
+    /* The document's base URL (its <base href> as the tree stands, against
+     * its fallback base), then the API's parse against it: UTF-8, whatever
+     * the document's own encoding, which only its links' queries are
+     * written in. */
+    const char *fallback = d_fallback_base(dom);
+    bool parsed = os64_dom_resolve(dom->document, fallback != NULL ? fallback : "about:blank", "", *out,
                                    OS64_DOM_URL_MAX);
     char *base = parsed ? d_alloc_kind(dom, OS64_DOM_URL_MAX, OS64_DOM_MEM_URL) : NULL;
     if (parsed && base == NULL) {

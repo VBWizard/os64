@@ -518,7 +518,8 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
     const char *text = attr != NULL ? attr->value : "";
     if (magic == C_SRC && attr != NULL) {
         char absolute[OS64_DOM_URL_MAX];
-        if (os64_dom_resolve(dom->document,dom->url,text,absolute,sizeof(absolute))) return JS_NewString(ctx,absolute);
+        if (os64_dom_resolve(dom->document,d_fallback_base(dom),text,absolute,sizeof(absolute)))
+            return JS_NewString(ctx,absolute);
     }
     if (magic == C_WIDTH || magic == C_HEIGHT) {
         return d_image_dimension(dom,ctx,node,magic == C_HEIGHT);

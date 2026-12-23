@@ -432,7 +432,7 @@ static JSValue mixin_method(JSContext *ctx, JSValueConst this_value, int argc,
 /* ── Reflected attributes ─────────────────────────────────────────────── */
 
 enum { R_HIDDEN, R_LANG, R_DIR, R_TAB_INDEX, R_URL, R_CLASS_LIST, R_DATASET, R_CONNECTED,
-       R_TYPE, R_DEFER, R_NO_MODULE, R_REL, R_REL_LIST };
+       R_TYPE, R_DEFER, R_NO_MODULE, R_REL, R_REL_LIST, R_AUTOFOCUS };
 
 /* An element that can take focus without a tabindex: its tabIndex reads 0
  * where any other reads -1 (HTML § The tabindex attribute). */
@@ -500,7 +500,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     const char *name = magic == R_HIDDEN ? "hidden" : magic == R_LANG ? "lang" : magic == R_DIR ? "dir" :
                        magic == R_TAB_INDEX ? "tabindex" : magic == R_CLASS_LIST ? "class" :
                        magic == R_TYPE ? "type" : magic == R_DEFER ? "defer" : magic == R_NO_MODULE ? "nomodule" :
-                       magic == R_REL || magic == R_REL_LIST ? "rel" :
+                       magic == R_REL || magic == R_REL_LIST ? "rel" : magic == R_AUTOFOCUS ? "autofocus" :
                        is_html(self, OS64_HTML_TAG_SCRIPT) || is_html(self, OS64_HTML_TAG_IFRAME) ? "src" : "href";
     if (magic == R_CLASS_LIST || magic == R_REL_LIST) {
         if (!set) return magic == R_CLASS_LIST ? d_class_list(dom, ctx, self) : d_rel_list(dom, ctx, self);
@@ -515,7 +515,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     const os64_html_attr_t *attr = os64_html_attr(self, name);
     if (!set) {
         switch (magic) {
-        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: return JS_NewBool(ctx, attr != NULL);
+        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: case R_AUTOFOCUS: return JS_NewBool(ctx, attr != NULL);
         case R_DIR: return d_dir_value(ctx, self);
         case R_TAB_INDEX: {
             int32_t index;
@@ -528,7 +528,8 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
             if (attr == NULL) return JS_NewString(ctx, "");
             char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
             if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
-            JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX)
+            JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,
+                                              OS64_DOM_URL_MAX)
                 ? JS_NewString(ctx, absolute) : JS_NewString(ctx, attr->value);
             d_free(dom, absolute);
             return result;
@@ -536,7 +537,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
         default: return JS_NewString(ctx, attr != NULL ? attr->value : "");
         }
     }
-    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE) {
+    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE || magic == R_AUTOFOCUS) {
         int on = JS_ToBool(ctx, value);
         if (on < 0) return JS_EXCEPTION;
         return set_attribute(dom, ctx, self, name, "", 0, !on);
@@ -591,7 +592,7 @@ static JSValue hyperlink_member(JSContext *ctx, JSValueConst this_value, int arg
         result = d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
     } else {
         bool resolved = attr != NULL &&
-                        os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX);
+                        os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute, OS64_DOM_URL_MAX);
         if (!set) {
             result = resolved ? d_url_component(ctx, absolute, os64_strlen(absolute), magic)
                      : JS_NewString(ctx, magic == D_URL_PROTOCOL ? ":"
@@ -1246,6 +1247,7 @@ int d_mixin_install(os64_dom_t *dom, JSContext *ctx)
         // became the attribute hidden="false", which hides.
         {"hidden", R_HIDDEN, true, HTML_ELEMENTS}, {"lang", R_LANG, true, HTML_ELEMENTS},
         {"dir", R_DIR, true, HTML_ELEMENTS}, {"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG_OR_MATHML},
+        {"autofocus", R_AUTOFOCUS, true, HTML_OR_SVG_OR_MATHML},
         {"classList", R_CLASS_LIST, true, ELEMENTS}, {"dataset", R_DATASET, false, HTML_OR_SVG_OR_MATHML},
         {"src", R_URL, true, D_KIND(D_PROTO_SCRIPT)},
         // What a loader sets before it connects a script (`type = 'module'`
@@ -1461,13 +1463,15 @@ static JSValue element_names(JSContext *ctx, JSValueConst this_value, int argc, 
 
 /* Node's `baseURI` (DOM § 4.4): its node document's base URL, the `<base
  * href>` as that document's tree stands now, its fragment kept (libpage's
- * os64_page_base_url_in). A document with no window has no URL of its
- * own, so about:blank is its fallback, and a base in it still counts. */
+ * os64_page_base_url_in), resolved against the window's document's
+ * fallback base (d_fallback_base). A document with no window has no URL of
+ * its own, so about:blank is its fallback, and a base in it still counts. */
 JSValue d_base_uri(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self)
 {
     dom = d_owner(dom, self);
     bool window = d_window_document(dom, self);
-    const char *url = window && dom->url != NULL ? dom->url : "about:blank";
+    const char *fallback = d_fallback_base(dom);
+    const char *url = window && fallback != NULL ? fallback : "about:blank";
     char *base = d_alloc(dom, OS64_DOM_URL_MAX);
     if (base == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
     JSValue result = os64_page_base_url_in(dom->document, window ? NULL : d_node_document(dom, self), url, base,

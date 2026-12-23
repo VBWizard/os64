@@ -17,11 +17,14 @@ enclosing call is using; and the keep (window_keep.inc, dom/frames.h § THE
 KEEP): the refusals of its prepare and of its commit a host can reach, the
 parts of the window it gives the arrived document, the Selection and timing
 entry made only for a window that has them, and its requests cut oldest
-first, each ending by its queued failure alone (fetch.c, xhr.c). And the
-document's origin (url.c d_document_origin): each check that asks it put
-back on the address's origin, the refusal of storage and cookies to an
-opaque origin and its exception for a file's, the file mark libway sets and
-a re-tokening keeps, the HTMLDocument and XMLDocument prototypes, and
+first, each ending by its queued failure alone (fetch.c, xhr.c); and the
+fallback base a host hands (os64_dom_options_t.base_url): its copy at
+install and at the keep, and each resolver's use of it in place of the
+document's address, where a form's missing action still reads the address.
+And the document's origin (url.c d_document_origin): each check that asks
+it put back on the address's origin, the refusal of storage and cookies to
+an opaque origin and its exception for a file's, the file mark libway sets
+and a re-tokening keeps, the HTMLDocument and XMLDocument prototypes, and
 object's and embed's members.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
@@ -63,6 +66,12 @@ MESSAGE = 'userland/libdom/message.c'
 SHADOW = 'userland/libdom/shadow.c'
 IMPLEMENTATION = 'userland/libdom/implementation.c'
 ORIGIN = 'userland/libway/origin.c'
+WINDOW = 'userland/libdom/window.c'
+MIXIN = 'userland/libdom/mixin.c'
+CONTROLS = 'userland/libdom/controls.c'
+SHEETS = 'userland/libdom/sheets.c'
+AUTHORITY = 'userland/libdom/navigation_authority.inc'
+OPEN = 'userland/libdom/window_open.inc'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
            '        !os64_dom_context_keeps(context, expected, arrival->origin)) {\n')
 COMMIT = ('    if (!arrival || !keep_context_fit(context, keep->expected) || context->active != dom ||\n'
@@ -280,6 +289,55 @@ mutants = [
      '    if ((on & D_KIND(kind)) == 0) return JS_ThrowTypeError(ctx, "Illegal invocation");\n'
      '    if (magic >= E_CONTENT_WINDOW)',
      '    (void)on;\n    (void)kind;\n    if (magic >= E_CONTENT_WINDOW)'),
+    # The fallback base (os64_dom_options_t.base_url): copied at install,
+    # given by the keep, and what every resolver takes before the
+    # document's <base href>, its address left to location and the URL.
+    ('base-not-copied', CORE, '    if (selected.base_url != NULL) {\n', '    if (false) {\n'),
+    ('base-fallback-is-address', WINDOW,
+     '    return dom->base_url != NULL ? dom->base_url : dom->url;\n', '    return dom->url;\n'),
+    ('base-resolve-by-address', WINDOW,
+     '    return os64_dom_resolve(dom->document, page_base(dom), reference, out, cap);\n',
+     '    return os64_dom_resolve(dom->document, page_url(dom), reference, out, cap);\n'),
+    ('base-uri-by-address', MIXIN,
+     '    const char *url = window && fallback != NULL ? fallback : "about:blank";\n',
+     '    const char *url = window && dom->url != NULL ? dom->url : "about:blank";\n'),
+    ('base-reflection-by-address', MIXIN,
+     '            JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,',
+     '            JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute,'),
+    ('base-hyperlink-by-address', MIXIN,
+     '                        os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,',
+     '                        os64_dom_resolve(dom->document, dom->url, attr->value, absolute,'),
+    ('base-url-parse-by-address', URL,
+     '    bool parsed = os64_dom_resolve(dom->document, fallback != NULL ? fallback : "about:blank", "", *out,\n',
+     '    bool parsed = os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", "", *out,\n'),
+    ('base-control-url-by-address', CONTROLS,
+     '    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), text, absolute, OS64_DOM_URL_MAX)\n',
+     '    JSValue result = os64_dom_resolve(dom->document, dom->url, text, absolute, OS64_DOM_URL_MAX)\n'),
+    ('base-base-href-by-address', CONTROLS,
+     '    const char *own = d_window_document(dom, node) && fallback != NULL ? fallback : "about:blank";\n',
+     '    const char *own = d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank";\n'),
+    ('base-form-action-by-base', CONTROLS,
+     '            return JS_NewString(ctx, d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank");\n',
+     '            return JS_NewString(ctx, d_window_document(dom, node) && d_fallback_base(dom) != NULL\n'
+     '                                     ? d_fallback_base(dom) : "about:blank");\n'),
+    ('base-sheet-href-by-address', SHEETS,
+     '    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,',
+     '    JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute,'),
+    ('base-image-src-by-address', CLASSIC,
+     'os64_dom_resolve(dom->document,d_fallback_base(dom),text,absolute,sizeof(absolute))',
+     'os64_dom_resolve(dom->document,dom->url,text,absolute,sizeof(absolute))'),
+    ('base-authority-by-address', AUTHORITY,
+     'os64_dom_resolve(entry->document, page_base(entry), text.data, request.url,',
+     'os64_dom_resolve(entry->document, page_url(entry), text.data, request.url,'),
+    ('base-open-by-address', OPEN,
+     '        !os64_dom_resolve(entry->document, page_base(entry), url.data, address, sizeof(address))) {\n',
+     '        !os64_dom_resolve(entry->document, page_url(entry), url.data, address, sizeof(address))) {\n'),
+    ('base-keep-not-copied', KEEP,
+     '        (!arrival->base_url || (keep->base_url = keep_copy(binding, arrival->base_url))) &&\n', ''),
+    ('base-keep-old-kept', KEEP,
+     '    char *url = dom->url, *referrer = dom->referrer, *base_url = dom->base_url;\n',
+     '    char *url = dom->url, *referrer = dom->referrer, *base_url = keep->base_url;\n'
+     '    keep->base_url = dom->base_url;\n'),
 ]
 
 caught, missed, unbuilt = [], [], []

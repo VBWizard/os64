@@ -880,14 +880,127 @@ static bool taken(os64_dom_t *dom, const os64_html_node_t *node, const os64_html
     return false;
 }
 
-/* The removal consumer, inside libhtml's listener, which may not change
- * the document: it notes a CHILDREN change that took the focused element,
- * or FOCUS_WITHIN's foot, out of the tree, moved or not, and holds the
- * focused element it took (a hold allocates nothing; a release could
- * collect, so the fixup releases it). */
+/* ── AUTOFOCUS (FOCUS.md § 4) ───────────────────────────────────────── */
+
+/* HTML's autofocus insertion steps for the subtree at `root`, shadow
+ * trees included: each element with an `autofocus` attribute is appended
+ * to the candidates, held, or moved to their end if it is one already,
+ * while there is room (D_AUTOFOCUS). The list is the binding's share of
+ * its top-level document's: the host makes the shares one list and keeps
+ * the top-level document's processed flag (FOCUS.md § 4). */
+static void autofocus_take(os64_dom_t *dom, const os64_html_node_t *root)
+{
+    for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at)) {
+        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;
+        size_t k = 0;
+        while (k < dom->nautofocus && dom->autofocus[k] != at) k++;
+        if (k < dom->nautofocus) {
+            os64_memmove(&dom->autofocus[k], &dom->autofocus[k + 1],
+                         (dom->nautofocus - k - 1) * sizeof(dom->autofocus[0]));
+            dom->autofocus[dom->nautofocus - 1] = at;
+        } else if (dom->nautofocus < D_AUTOFOCUS) {
+            os64_html_hold(dom->document, at);
+            dom->autofocus[dom->nautofocus++] = at;
+        }
+    }
+}
+
+/* An insertion, inside libhtml's listener: each run that comes into the
+ * window's tree is taken until the host closes the share (its tree's
+ * flush is done, os64_dom_autofocus_close). Setting the attribute
+ * on an element already in the tree is no insertion, so it adds nothing,
+ * as in other browsers. */
+static void autofocus_inserted(os64_dom_t *dom, const os64_html_change_t *change)
+{
+    if (dom->autofocus_closed || !d_in_window_tree(dom, change->target)) return;
+    const os64_html_node_t *n = change->added;
+    for (size_t i = 0; i < change->nadded && n != NULL; i++, n = n->next) autofocus_take(dom, n);
+}
+
+/* A binding made for a document already parsed in part, or whole (the
+ * runtime comes at the page's first need of it): the elements inserted
+ * before it with `autofocus` are its first candidates, in tree order,
+ * which is the order the parser inserted them. */
+void d_focus_gather(os64_dom_t *dom)
+{
+    if (dom->document != NULL && dom->document->document != NULL) autofocus_take(dom, dom->document->document);
+}
+
+/* The candidates let go. */
+static void autofocus_empty(os64_dom_t *dom)
+{
+    for (uint8_t k = 0; k < dom->nautofocus; k++) os64_html_release(dom->document, dom->autofocus[k]);
+    dom->nautofocus = 0;
+}
+
+/* Owed only where the flush's door is open (door_open), so a share that
+ * cannot run its task now is not a reason for the host to ask for frame
+ * after frame. */
+bool os64_dom_autofocus_owed(const os64_dom_t *dom)
+{
+    return dom != NULL && !dom->autofocus_closed && dom->nautofocus > 0 && d_delivery_active(dom);
+}
+
+void os64_dom_autofocus_drop(os64_dom_t *dom)
+{
+    if (dom != NULL) autofocus_empty(dom);
+}
+
+void os64_dom_autofocus_close(os64_dom_t *dom)
+{
+    if (dom == NULL) return;
+    autofocus_empty(dom);
+    dom->autofocus_closed = true;
+}
+
+static int autofocus_task(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_outcome_t *outcome)
+{
+    return steps(dom, ctx, arg, !dom->focus_pointer, outcome);
+}
+
+/* HTML's flush autofocus candidates, from the host's walk over its
+ * top-level document's list, for this binding's share: the host has
+ * already asked the questions HTML asks of the top-level document and of
+ * the candidate's ancestor documents. The first candidate still in the
+ * window's tree with a focusable area (its own, or its shadow root's
+ * delegate, as focus() finds it) is found (`*took`), the share emptied,
+ * and the candidate focused as a script's focus() focuses, its ring shown
+ * unless a press made the last focus; a candidate gone or not focusable is
+ * passed over and let go. Whether this document already has a focused
+ * element is not asked: HTML asks only the top-level document's. */
+os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool *took, bool *ran, os64_js_outcome_t *outcome)
+{
+    if (took != NULL) *took = false;
+    if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (!door_open(dom, ran, outcome, false) || !os64_dom_autofocus_owed(dom)) return outcome->status;
+    const os64_html_node_t *target = NULL;
+    while (dom->nautofocus > 0 && target == NULL) {
+        const os64_html_node_t *at = dom->autofocus[0];
+        target = d_in_window_tree(dom, at) ? focus_target(dom, at, false) : NULL;
+        if (target != NULL) os64_html_hold(dom->document, target);
+        os64_html_release(dom->document, at);
+        os64_memmove(&dom->autofocus[0], &dom->autofocus[1], (dom->nautofocus - 1) * sizeof(dom->autofocus[0]));
+        dom->nautofocus--;
+    }
+    if (target == NULL) return outcome->status;
+    if (took != NULL) *took = true;
+    autofocus_empty(dom);
+    os64_js_status_t status = in_task(dom, "focus", (FocusTask){autofocus_task, target}, ran, outcome);
+    os64_html_release(dom->document, target);
+    return status;
+}
+
+/* The mutation consumer, inside libhtml's listener, which may not change
+ * the document: it takes an insertion's autofocus candidates, and notes a
+ * CHILDREN change that took the focused element, or FOCUS_WITHIN's foot,
+ * out of the tree, moved or not, holding the focused element it took (a
+ * hold allocates nothing; a release could collect, so the fixup releases
+ * it). */
 void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change)
 {
-    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0) return;
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN) return;
+    if (change->nadded != 0) autofocus_inserted(dom, change);
+    if (change->nremoved == 0) return;
     if (dom->focus_taken == NULL && taken(dom, dom->focused, change)) {
         os64_html_hold(dom->document, dom->focused);
         dom->focus_taken = dom->focused;
@@ -994,6 +1107,23 @@ os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome
     return in_task(dom, "blur", (FocusTask){focus_lost, NULL}, ran, outcome);
 }
 
+/* The step's own tests, asked without judging or changing anything: what
+ * it would answer or judge again, where its door is open (door_open). A
+ * step that judges records what it judged, so this turns false after the
+ * update that ran it, and with no element focused the step has nothing to
+ * do. The focused element is read as kept, not through d_focus_now, which
+ * lets one that left the tree go: its leaving moved the document's
+ * version, which is owed by itself. */
+bool os64_dom_focus_step_owed(os64_dom_t *dom)
+{
+    if (dom == NULL || !d_delivery_active(dom)) return false;
+    if (dom->focus_removed) return true;
+    if (dom->focused == NULL) return false;
+    if (os64_html_version_beyond_focus(dom->document) != dom->focus_step_version) return true;
+    uint64_t style;
+    return style_now(dom, &style) && (!dom->focus_step_judged || style != dom->focus_step_style);
+}
+
 void d_focus_drain(os64_dom_t *dom)
 {
     if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
@@ -1006,4 +1136,5 @@ void d_focus_drain(os64_dom_t *dom)
     dom->focus_chain_n = dom->focus_chain_cap = 0;
     dom->focused = dom->focus_gone = dom->focus_within = dom->focus_taken = NULL;
     dom->focus_removed = false;
+    os64_dom_autofocus_close(dom);
 }
