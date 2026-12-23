@@ -1337,6 +1337,17 @@ UBSan, then ThreadSanitizer); the scripted-page host's
 waiting message, `terminate()` with ports live, the record line); and
 WPT's worker port pages.
 
+**Played by:** Lamplighter's Beacon Chain level
+(`tools/pages/lamplighter.html`). Every lamp is a worker from a `data:`
+address that imports a script and fetches before it lights, and a beacon
+out of the keeper's reach is lit by the worker a MessagePort joins it to;
+a boat terminates every lamp's worker. Its self-check reads a probe of
+two such workers, one row a slice. A lamp's flicker is composed by its
+worker and run by the page as one animation, not restyled at each
+message: in yonder a style changed at every message is a layout at every
+message, and five lamps doing that held a QEMU run to 5 frames a second
+against 25.
+
 ## The cut
 
 | Cut | Builds | Oracle | Owner |
