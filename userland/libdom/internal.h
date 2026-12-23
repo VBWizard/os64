@@ -2967,8 +2967,10 @@ bool d_origin(const char *url, char *out, size_t cap);
  * query and fragment, which name no part of an origin and which the
  * address parser may refuse (a space a host left unescaped); opaque
  * without a token. NULL is about:blank's. It parses, and allocates for the
- * parse, so a binding asks it once, at creation (address_origin). */
-void d_address_origin(const char *url, way_origin_t *out);
+ * parse, so a binding asks it once, at creation (address_origin); false
+ * when there was no memory for the parse, which refuses the binding, since
+ * the opaque origin it would otherwise keep is a wrong answer forever. */
+bool d_address_origin(const char *url, way_origin_t *out);
 /* The origin a binding's document HAS (HTML § origin is a document's, not
  * its address's): the origin it was bound with, which an about:blank
  * document inherits from its creator and which a host may make opaque

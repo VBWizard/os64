@@ -54,8 +54,10 @@ typedef struct {
 // The origin of `url`: a tuple for the special schemes but file (ftp, http,
 // https, ws, wss), a blob: URL's inner http(s) origin, else opaque with
 // identity `opaque_id` (0 for "equal to nothing"), marked `file` for a
-// file: URL. Out of memory reads as opaque, the answer that grants nothing.
-void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out);
+// file: URL. Out of memory reads as opaque, the answer that grants nothing,
+// and is the one false answer, for a caller that must tell it from an
+// address that has no tuple origin.
+bool way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out);
 // The same, for an address already parsed (libfetch hands a hop's so).
 void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *out);
 bool way_origin_same(const way_origin_t *a, const way_origin_t *b);

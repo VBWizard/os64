@@ -126,11 +126,11 @@ static void opaque(way_origin_t *out, uint64_t id)
     out->id = id;
 }
 
-void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
+bool way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
 {
     if (url == NULL) {
         opaque(out, opaque_id);
-        return;
+        return true;
     }
     char scheme[OS64_URL_SCHEME_MAX];
     bool schemed = os64_url_scheme_of(url, scheme, sizeof(scheme));
@@ -139,7 +139,7 @@ void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
     if (schemed && os64_streq(scheme, "file")) {
         opaque(out, opaque_id);
         out->file = true;
-        return;
+        return true;
     }
     // URL § origin: a blob: URL has its inner URL's origin when that is
     // http or https, and an opaque one otherwise.
@@ -148,20 +148,22 @@ void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
         char inner_scheme[OS64_URL_SCHEME_MAX];
         if (os64_url_scheme_of(inner, inner_scheme, sizeof(inner_scheme)) &&
             (os64_streq(inner_scheme, "http") || os64_streq(inner_scheme, "https"))) {
-            way_origin_of(inner, opaque_id, out);
-            return;
+            return way_origin_of(inner, opaque_id, out);
         }
         opaque(out, opaque_id);
-        return;
+        return true;
     }
     os64_url_t *parsed = os64_malloc(sizeof(*parsed));
-    if (parsed == NULL || os64_url_parse(url, parsed) != OS64_URL_OK) {
-        os64_free(parsed);
+    if (parsed == NULL) {
         opaque(out, opaque_id);
-        return;
+        return false;
     }
-    way_origin_of_url(parsed, opaque_id, out);
+    if (os64_url_parse(url, parsed) != OS64_URL_OK)
+        opaque(out, opaque_id);
+    else
+        way_origin_of_url(parsed, opaque_id, out);
     os64_free(parsed);
+    return true;
 }
 
 void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *out)

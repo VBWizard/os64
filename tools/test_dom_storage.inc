@@ -969,6 +969,23 @@ static void dom_storage_stored_origin_cases(void)
     fail_size = 0;
     fixture_free(&f);
     fake_store_free(&store);
+    /* With no memory for that one parse the binding is refused: an opaque
+     * origin kept for the document's life would be a wrong answer. */
+    DomFixture bare = fixture_base(0, 0, 0);
+    if (bare.runtime == NULL || bare.state == NULL) return;
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/page";
+    os64_js_outcome_t outcome;
+    fail_size = sizeof(os64_url_t);
+    os64_dom_t *refused = os64_dom_create(bare.runtime, bare.document, bare.state, &options, &outcome);
+    fail_size = 0;
+    check(refused == NULL && outcome.status == OS64_JS_HOST_FAILURE,
+          "storage: no memory to work out the address's origin refuses the binding");
+    if (refused != NULL) { os64_dom_drain(refused); os64_dom_free(refused); }
+    os64_js_destroy(bare.runtime);
+    os64_page_state_free(bare.state);
+    os64_html_document_free(bare.document);
+    check(live == 0 && dom_live == 0, "storage: a refused binding leaves nothing behind");
 }
 
 static void dom_storage_cases(void)

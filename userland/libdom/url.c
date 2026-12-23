@@ -82,7 +82,7 @@ bool d_origin(const char *url, char *out, size_t cap)
     return way_origin_serialize(&origin, out, cap);
 }
 
-void d_address_origin(const char *url, way_origin_t *out)
+bool d_address_origin(const char *url, way_origin_t *out)
 {
     const char *address = url != NULL ? url : "about:blank";
     char head[OS64_DOM_URL_MAX];
@@ -92,7 +92,7 @@ void d_address_origin(const char *url, way_origin_t *out)
         n++;
     }
     head[n] = '\0';
-    way_origin_of(head, 0, out);
+    return way_origin_of(head, 0, out);
 }
 
 void d_document_origin(const os64_dom_t *dom, way_origin_t *out)
