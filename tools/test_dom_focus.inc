@@ -822,6 +822,9 @@ static void dom_focus_state_cases(void)
                "focus state: a press on the element already focused");
     focus_state_press(&f, "ta");
     dom_script(&f, STORAGE_ASSERT "is(st('ta'),'FVW','a press on a textarea');", "focus state: a textarea");
+    /* An input whose type is not a text state takes no typing: no ring. */
+    focus_state_press(&f, "radio");
+    dom_script(&f, STORAGE_ASSERT "is(st('radio'),'FW','a press on a radio button');", "focus state: a radio button");
     focus_state_press(&f, "lab");
     dom_script(&f, STORAGE_ASSERT "is(document.activeElement,document.body,'a press on a label lets the focus go');",
                "focus state: a press on a label");
