@@ -9,7 +9,7 @@ cd "$(git rev-parse --show-toplevel)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-sources="userland/apps/yonder/worker.c tools/host_bell.c tools/host_thread.c tools/test_yonder_workers_host.c"
+sources="userland/apps/yonder/worker.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c tools/host_bell.c tools/host_thread.c tools/test_yonder_workers_host.c"
 includes="-I tools -I userland/apps/yonder -I abi/include"
 for lib in libos64 libdom libjs libtls libway libfetch libhtml libpage libgzip libflow libgarb libdraw2d \
            libimage libcanvas libsvg libxml libmedia; do

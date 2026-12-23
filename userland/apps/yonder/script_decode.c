@@ -1,6 +1,7 @@
 // script_decode.c — a script's bytes read as text (script_job.h's
-// yonder_script_decode): pure, so the module map (modules.c), which reads a
-// module's response on the window thread, shares it with the script job.
+// yonder_script_decode), and whether it is muted: pure, so the module map
+// (modules.c), which reads a module's response on the window thread, shares
+// the decoding with the script job, and a replay both.
 
 #include "script_job.h"
 #include "html/html.h"
@@ -130,4 +131,11 @@ char *yonder_script_decode(const uint8_t *bytes, size_t length, const char *labe
     out[at] = '\0';
     *out_length = at;
     return out;
+}
+
+bool yonder_script_muted(const yonder_script_job_t *job, const char *url)
+{
+    way_origin_t from;
+    way_origin_of(url, 0, &from);
+    return !way_origin_same(&from, &job->hooks.metadata.origin);
 }

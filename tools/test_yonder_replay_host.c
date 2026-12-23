@@ -1046,8 +1046,8 @@ static bool rp_answers(const RpJob *j) {
     return !j->unknown && (j->kind==YONDER_JOB_TRIP || j->kind==YONDER_JOB_SCRIPT || j->kind==YONDER_JOB_SHEET);
 }
 
-/* A script's product as script_job.c makes it: the source as text, or a
- * fetch that failed. */
+/* A script's product as script_job.c makes it: the source as text, muted
+ * by its final address as the job judges it, or a fetch that failed. */
 static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_script_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
@@ -1055,6 +1055,7 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
         got->ok=true; got->length=a->len;
         got->source=os64_malloc(a->len+1); memcpy(got->source,a->bytes,a->len); got->source[a->len]='\0';
         os64_strcopy(got->url,sizeof(got->url),a->final);
+        got->muted=yonder_script_muted(job,got->url);
     }
     return got;
 }
@@ -3864,6 +3865,13 @@ static int rp_self_test(const char *work) {
         /* A dedicated worker's script, kept as a page's script is and so
          * answered again in the replay (WORKERS.md § The binding). */
         {"http://fixture.test/w.js","onmessage=function(e){postMessage('worker:'+e.data)}",NULL,NULL},
+        /* A worker's importScripts, kept under the worker's token as its
+         * own script is: one of its origin's, and one of another origin's
+         * whose throw is muted to a NetworkError. */
+        {"http://fixture.test/wi.js","var r=[];importScripts('wl.js');r.push(self.lib);"
+         "try{importScripts('http://other.fixture.test/wt.js')}catch(e){r.push(e.name)}postMessage(r.join(' '))",NULL,NULL},
+        {"http://fixture.test/wl.js","self.lib='from lib'",NULL,NULL},
+        {"http://other.fixture.test/wt.js","throw new Error('boom')",NULL,NULL},
         {NULL,NULL,NULL,NULL}};
     static char deep[16384];
     size_t at=(size_t)snprintf(deep,sizeof(deep),"<p id=t>deep</p>");
@@ -3881,6 +3889,12 @@ static int rp_self_test(const char *work) {
          "w.postMessage('ping')</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/worker",false,WAY_BODY_HTML),
          "workerUnheard FAILED","workers: 1 started",0,false,false,false},
+        {"a worker's imported scripts, kept and answered again","http://fixture.test/worker-import",
+         "<!doctype html><p id=out></p><script>var w=new Worker('wi.js');"
+         "w.onmessage=function(e){if(e.data!='from lib NetworkError')importUnheard();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-import",false,WAY_BODY_HTML),
+         "importUnheard FAILED","workers: 1 started",0,false,false,false},
         /* A worker's script that carries its bytes, labelled windows-1252:
          * the replay reads it under its label as the live job does. */
         {"a carried worker script in windows-1252","http://fixture.test/worker-1252",

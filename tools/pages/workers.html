@@ -77,4 +77,19 @@ function line(name) {
   };
   w.postMessage('before');
 }
+
+// A worker's own requests: each line its answer, as the worker saw it.
+{
+  const lines = {
+    fetch: line("a worker's fetch reads a file of the page's"),
+    stream: line("a worker reads a response's body as a stream"),
+    xhr: line("a worker's XMLHttpRequest loads"),
+    sync: line("a worker's synchronous XMLHttpRequest loads"),
+    import: line('importScripts runs a library in the worker'),
+    missing: line('importScripts of a missing script throws NetworkError'),
+  };
+  const w = new Worker('workers-net.js');
+  w.onmessage = e => { const [name, ok, said] = e.data; lines[name](ok, said); };
+  w.onerror = e => { for (const name in lines) lines[name](false, 'error ' + e.message); };
+}
 </script>

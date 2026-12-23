@@ -24324,6 +24324,21 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
 
 static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
 {
+    // A worker's importScripts goes to the worker that waits for it, the
+    // source with it, kept first as the worker's own script is: under the
+    // worker's token and the import's address.
+    if (job->worker != 0 && job->import) {
+        bool came = got != NULL && got->ok;
+        yonder_scripts_t *host = scripts_for_window(job->page);
+        if (host != NULL)
+            diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
+                      came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
+        yonder_workers_imported(s_workers, job->worker, job->relay, came, came ? got->source : NULL,
+                                came ? got->length : 0, came ? got->url : NULL, came && got->muted);
+        if (came)
+            got->source = NULL;
+        return;
+    }
     // A worker's script goes to its record, the source with it, kept first
     // as a page's script is (WORKERS.md § The binding): under its address,
     // a blob: URL's as it was read, so a kept page replays its workers.
@@ -24629,20 +24644,18 @@ static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_
 // sends a preflight every time one is needed.
 static way_preflight_t *s_preflight;
 
-// A job for a page's request, its bytes its own, from the page its serial
-// names (scripts_for_request). NULL on no memory, for an address longer than a
-// data: URL may be (fetch_job.h), and for a serial no page has, each of
-// which the page sees as a network error.
-static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os64_dom_request_t *q)
+// A job for a request `host`'s page makes, or one of its workers does, its
+// bytes its own: made from `origin`, its Referer naming `referrer` under
+// the request's policy. NULL on no memory and for an address longer than
+// a data: URL may be (fetch_job.h), each of which the script sees as a
+// network error.
+static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t serial, uint32_t token,
+                                          const os64_dom_request_t *q, const way_origin_t *origin,
+                                          const char *referrer)
 {
     size_t url_len = os64_strlen(q->url);
-    yonder_scripts_t *host = scripts_for_request(serial, (token & YONDER_MODULE_TOKEN) != 0);
-    if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
+    if (url_len > YONDER_FETCH_DATA_URL_MAX)
         return NULL;
-    // The origin the document asks as (script_requester); a page's opaque
-    // one is this page's own, named by its serial.
-    way_origin_t origin;
-    (void)script_requester(host, serial != 0 ? serial : 1, &origin);
     yonder_fetch_job_t *job = os64_calloc(1, sizeof(*job));
     if (job == NULL)
         return NULL;
@@ -24666,7 +24679,7 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     if (q->body != NULL && q->body_length != 0)
         os64_memcpy(job->body, q->body, q->body_length);
     job->body_len = q->body != NULL ? q->body_length : 0;
-    job->request.origin = origin;
+    job->request.origin = *origin;
     job->request.mode = q->mode;
     job->request.credentials = q->credentials;
     job->request.redirect = q->redirect;
@@ -24674,12 +24687,7 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     job->request.preflight_flag = q->preflight;
     os64_strcopy(job->request.method, sizeof(job->request.method), q->method);
     // A referrer too long to keep whole goes as none: a cut address would
-    // name a page that is not this one. The page's own address is one when
-    // the host kept only its start (yonder_scripts_referrer), which is the
-    // address the binding names for "about:client".
-    const char *referrer = q->referrer != NULL ? q->referrer : "";
-    if (yonder_scripts_referrer(host) == NULL && os64_streq(referrer, yonder_scripts_url(host)))
-        referrer = "";
+    // name a page that is not this one.
     os64_strcopy(job->referrer, sizeof(job->referrer),
                  os64_strlen(referrer) < sizeof(job->referrer) ? referrer : "");
     job->jar = g.way.jar;
@@ -24700,6 +24708,26 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     job->tap = job->module ? net_tap(diag, YONDER_NET_MODULE, net_body_in_d(diag, "a module", words, sizeof(words)))
                : net_tap(diag, q->initiator == OS64_DOM_BY_XHR ? YONDER_NET_XHR : YONDER_NET_FETCH, NULL);
     return job;
+}
+
+// A job for a page's request, from the page its serial names
+// (scripts_for_request); NULL, a network error, for a serial no page has too.
+static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os64_dom_request_t *q)
+{
+    yonder_scripts_t *host = scripts_for_request(serial, (token & YONDER_MODULE_TOKEN) != 0);
+    if (host == NULL)
+        return NULL;
+    // The origin the document asks as (script_requester); a page's opaque
+    // one is this page's own, named by its serial.
+    way_origin_t origin;
+    (void)script_requester(host, serial != 0 ? serial : 1, &origin);
+    // The page's own address goes as no referrer when the host kept only
+    // its start (yonder_scripts_referrer), which is the address the binding
+    // names for "about:client".
+    const char *referrer = q->referrer != NULL ? q->referrer : "";
+    if (yonder_scripts_referrer(host) == NULL && os64_streq(referrer, yonder_scripts_url(host)))
+        referrer = "";
+    return request_job_as(host, serial, token, q, &origin, referrer);
 }
 
 // ── A script's requests whose answers stream (fetch_pipe.h) ─────────────
@@ -24849,7 +24877,6 @@ static void script_more(void *opaque, uint64_t id)
     s_bodies_asked = true;
 }
 
-static void request_response(const yonder_fetched_t *got, os64_dom_response_t *out);
 static const os64_html_document_t *scripts_doc(const yonder_scripts_t *host);
 
 enum { BODY_HEAD, BODY_PIECE, BODY_END };
@@ -24870,7 +24897,7 @@ static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length
     bool ran;
     if (step == BODY_HEAD) {
         os64_dom_response_t head;
-        request_response(yonder_fetch_pipe_headed(e->pipe), &head);
+        yonder_fetched_response(yonder_fetch_pipe_headed(e->pipe), &head);
         ran = yonder_scripts_head(host, e->token, &head, &out);
     } else if (step == BODY_PIECE) {
         ran = yonder_scripts_piece(host, e->token, bytes, length, &out);
@@ -25020,27 +25047,11 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
     return id;
 }
 
-// The job's answer as the binding reads it, borrowed from `got`. A network
-// error's reason stays here, for the page's record (request_record): the
-// binding is handed none, and the page learns only that it failed.
-static void request_response(const yonder_fetched_t *got, os64_dom_response_t *out)
-{
-    if (got == NULL) {
-        *out = (os64_dom_response_t){.ok = false};
-        return;
-    }
-    *out = (os64_dom_response_t){
-        .ok = got->ok, .type = got->type, .status = got->status,
-        .status_text = got->status_text, .url = got->url != NULL ? got->url : "", .redirected = got->redirected,
-        .headers = got->headers, .headers_length = got->headers_len, .has_body = got->has_body,
-        .body = got->body, .body_length = got->body_len,
-    };
-}
-
 // The page's record of a request: a line per address with what came back,
 // how many redirects it took (each was a dial), and what it cost — the
 // body's bytes and the fetch's time — and a failure said as one. A
-// synchronous one says so: it stopped the page while it ran.
+// synchronous one says so: it stopped the page while it ran. A worker's
+// is its owner's line, marked (worker).
 static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job, const yonder_fetched_t *got,
                            bool sync)
 {
@@ -25051,8 +25062,9 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         diag_cookies_short(diag, &got->cookies_short);
     if (got == NULL || !got->ok) {
         char line[OS64_FETCH_URL_MAX + 320];
-        os64_snprintf(line, sizeof(line), "%s %s: %s%s", job->request.method, job->url,
-                      got != NULL ? got->why : "out of memory", sync ? " (synchronous)" : "");
+        os64_snprintf(line, sizeof(line), "%s %s%s: %s%s", job->request.method, job->url,
+                      job->worker != 0 ? " (worker)" : "", got != NULL ? got->why : "out of memory",
+                      sync ? " (synchronous)" : "");
         yonder_diag_failed(diag, "request", line);
         return;
     }
@@ -25069,7 +25081,8 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         at += (size_t)os64_snprintf(took + at, sizeof(took) - at, ", queued %ld ms", (long)(got->queued_us / 1000));
     if (heard >= 1000 && at < sizeof(took))
         os64_snprintf(took + at, sizeof(took) - at, ", heard %ld ms later", (long)(heard / 1000));
-    os64_snprintf(key, sizeof(key), "request %s %s", job->request.method, job->url);
+    os64_snprintf(key, sizeof(key), "request %s %s%s", job->request.method, job->url,
+                  job->worker != 0 ? " (worker)" : "");
     // An answer the cache gave says so (SCRIPT_CACHE.md § 9): kept, served
     // without asking; confirmed, served after a 304.
     const char *from = got->served == WAY_SERVED_KEPT        ? ", kept"
@@ -25127,7 +25140,7 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
     if (e != NULL)
         streamed_free(e);
     os64_dom_response_t response;
-    request_response(got, &response);
+    yonder_fetched_response(got, &response);
     yonder_bytecode_t *bytecode = got != NULL ? got->bytecode : NULL;
     if (got != NULL)
         got->bytecode = NULL;
@@ -25168,7 +25181,7 @@ static bool script_run(void *opaque, uint64_t serial, const os64_dom_request_t *
         request_record(host, job, product, true);
     s_sync_job = job;
     s_sync_got = product;
-    request_response(product, response);
+    yonder_fetched_response(product, response);
     return true;
 }
 
@@ -29822,6 +29835,8 @@ static bool coming_turn(void)
 // for it. A navigation's fetch said everything it had to say down
 // the mailbox before it returned, so its job is only let go, and one
 // finished before its cancel was noticed is let go the same way.
+static void workers_reaped(const yonder_fetch_job_t *job, yonder_fetched_t *got);
+
 static void reaped(os64_work_id_t id, void *job, void *product)
 {
     // Work came back: an `--exit-when-loaded` run's quiet starts again.
@@ -29868,6 +29883,12 @@ static void reaped(os64_work_id_t id, void *job, void *product)
         return;
     }
     if (*(const uint32_t *)job == YONDER_JOB_FETCH) {
+        // A worker's request's answer is the worker's from here.
+        if (((const yonder_fetch_job_t *)job)->worker != 0) {
+            workers_reaped(job, product);
+            yonder_fetch_release(job, NULL);
+            return;
+        }
         request_arrived(job, product);
         yonder_fetch_release(job, product);
         return;
@@ -30827,6 +30848,7 @@ static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
             os64_work_pool_destroy(g.pool);
             g.pool = NULL;
             streamed_orphaned();
+            yonder_workers_orphaned(s_workers);
             frames_orphaned();
             pictures_orphaned(&g.page);
             webfonts_orphaned();
@@ -36204,6 +36226,100 @@ static void workers_cancel(void *opaque, uint64_t job)
     script_cancel(opaque, job);
 }
 
+// A worker's request (WORKERS.md § Fetch), submitted as its owner's page
+// submits its own (request_job_as), with what is the worker's: its origin,
+// its address's (a blob: address's inner origin, a data: address's
+// opaque), and the referrer its binding resolved against its own address.
+// Its answer comes back to the workers at the reap (workers_reaped).
+static uint64_t workers_request(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
+                                const char *worker_url, const os64_dom_request_t *q, yonder_fetch_pipe_t *pipe)
+{
+    (void)opaque;
+    yonder_scripts_t *host = workers_host(owner);
+    way_origin_t origin;
+    way_origin_of(worker_url, 0, &origin);
+    yonder_fetch_job_t *job = host != NULL && g.pool != NULL
+        ? request_job_as(host, yonder_scripts_window_serial(host), 0, q, &origin,
+                         q->referrer != NULL ? q->referrer : "")
+        : NULL;
+    if (job == NULL) {
+        yonder_fetch_pipe_release(pipe);
+        return 0;
+    }
+    job->worker = token;
+    job->relay = relay;
+    job->pipe = pipe;
+    os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job, YONDER_FETCH_RESERVE};
+    job->submitted_us = os64_micros();
+    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    if (id == 0)
+        yonder_fetch_release(job, NULL);
+    return id;
+}
+
+// A worker's request's job, reaped: said on its owner's page record as a
+// page's request is (request_record), then its answer handed to the
+// worker; one whose head went down its pipe is carried the rest of the
+// way there.
+static void workers_reaped(const yonder_fetch_job_t *job, yonder_fetched_t *got)
+{
+    yonder_scripts_t *host = scripts_for_window(job->page);
+    if (host != NULL)
+        request_record(host, job, got, false);
+    bool headed = job->pipe != NULL && yonder_fetch_pipe_headed(job->pipe) != NULL;
+    yonder_workers_reaped(s_workers, job->worker, job->relay, headed, got);
+}
+
+// importScripts' fetch: HTML's classic worker-imported script, a script
+// job as the worker's own script's (workers_fetch), with destination
+// script and mode no-cors, from the worker's origin and with its address
+// as the referrer (the kit's workers/capture11), the cookies sent to any
+// origin, as Chrome sends them (capture14). A blob:
+// address's entry is the owner's store's, as the worker's binding parsed
+// it against.
+static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
+                               const char *worker_url, const char *url)
+{
+    (void)opaque;
+    yonder_scripts_t *host = workers_host(owner);
+    os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url) : NULL;
+    bool data = os64_strlen(url) > 5 && os64_memcmp(url, "data:", 5) == 0;
+    yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL || data) && g.pool != NULL &&
+                                       os64_strlen(url) < sizeof(job->url)
+        ? os64_calloc(1, sizeof(*job)) : NULL;
+    if (job == NULL) {
+        os64_dom_blob_release(blob);
+        return 0;
+    }
+    job->blob = blob;
+    job->kind = YONDER_JOB_SCRIPT;
+    job->page = yonder_scripts_window_serial(host);
+    job->token = (uint32_t)token;
+    job->worker = token;
+    job->import = true;
+    job->relay = relay;
+    job->agent = g.way.agent;
+    os64_strcopy(job->url, sizeof(job->url), url);
+    os64_strcopy(job->fallback, sizeof(job->fallback), "utf-8");
+    job->hooks.jar = g.way.jar;
+    job->hooks.cache = g.cache;
+    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer),
+                 os64_strlen(worker_url) < sizeof(job->hooks.referrer) ? worker_url : "");
+    way_origin_t from;
+    way_origin_of(worker_url, 0, &from);
+    job->hooks.identity = g.way.identity;
+    way_metadata_request(&job->hooks.metadata, &from, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    char words[160];
+    yonder_diag_t *diag = yonder_scripts_diag(host);
+    job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a worker's imported script", words, sizeof(words)));
+    job->hooks.tap = yonder_net_tap_calls(job->tap);
+    os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
+    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    if (id == 0)
+        yonder_script_release(job, NULL);
+    return id;
+}
+
 // A worker's lines, on its owner's page record: none once the page is gone.
 static void workers_failed(void *opaque, os64_dom_t *owner, const char *key, const char *message)
 {
@@ -36273,7 +36389,8 @@ static void workers_begin(void)
 {
     const yonder_workers_env_t env = {.ring = workers_ring, .fetch = workers_fetch, .cancel = workers_cancel,
                                       .failed = workers_failed, .fact = workers_fact,
-                                      .missing = workers_missing};
+                                      .missing = workers_missing, .request = workers_request,
+                                      .import = workers_import};
     s_workers = yonder_workers_new(&env);
 }
 

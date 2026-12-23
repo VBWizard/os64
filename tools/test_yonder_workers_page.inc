@@ -203,6 +203,84 @@ static void workers_frame_case(void) {
     workers_page_drop();
 }
 
+/* The window's turns until a worker's request ending with `tail` is out,
+ * then that request run for real against the fake network and reaped
+ * (request_land). A worker asks from its own thread, so the request
+ * arrives at some turn: false when it never did. */
+static bool workers_request_land(const char *tail) {
+    for(int i=0;i<200000;i++) {
+        windows_turn(); workers_turn();
+        if(request_land(tail)) return true;
+        link_nap();
+    }
+    return false;
+}
+
+/* The same for a worker's importScripts, landed as a script's fetch is. */
+static bool workers_import_land(const char *tail, const char *source) {
+    for(int i=0;i<200000;i++) {
+        windows_turn(); workers_turn();
+        if(script_land(tail,source)) return true;
+        link_nap();
+    }
+    return false;
+}
+
+/* A worker's fetch(), end to end: the real fetch job against the fake
+ * network, from the worker's origin with its address as the referrer, its
+ * body streamed to the worker, and the request on its owner's record. */
+static void workers_fetch_case(void) {
+    fake_fetch_reset();
+    fake_answer("GET","https://fixture.test/data.txt",200,"Content-Type: text/plain\r\n","from the wire");
+    workers_page("<p id=out>before</p><script>var w=new Worker('fetcher.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    check(script_land("/fetcher.js","fetch('data.txt').then(function(r){return r.text().then(function(t){"
+        "postMessage(r.status+' '+r.url+' '+t)})},function(e){postMessage('failed '+e)})"),
+        "workers fetch: the fetching script is landed");
+    check(workers_request_land("/data.txt"),"workers fetch: the worker's request reaches the pool and runs");
+    check(workers_settle(),"workers fetch: the answer comes to rest");
+    check(probe_text_is("out","200 https://fixture.test/data.txt from the wire"),
+        "workers fetch: the worker reads the answer and its body");
+    char referer[96];
+    check(nfake_requests==1 && strcmp(fake_field(0,"Referer",referer,sizeof(referer)),"https://fixture.test/fetcher.js")==0,
+        "workers fetch: its referrer is the worker's address");
+    check(javascript_record_has("request GET https://fixture.test/data.txt (worker): 200 basic"),
+        "workers fetch: the owner's record has the request's line, marked the worker's");
+    workers_page_drop();
+    fake_fetch_reset();
+}
+
+/* A worker's synchronous XMLHttpRequest: its task waits on its own thread
+ * while the window runs the request, and goes on with the answer. */
+static void workers_sync_case(void) {
+    fake_fetch_reset();
+    fake_answer("GET","https://fixture.test/sync.txt",200,"Content-Type: text/plain\r\n","synchronous");
+    workers_page("<p id=out>before</p><script>var w=new Worker('sync.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    check(script_land("/sync.js","var x=new XMLHttpRequest();x.open('GET','sync.txt',false);x.send();"
+        "postMessage(x.status+' '+x.responseText)"),"workers sync: the script is landed");
+    check(workers_request_land("/sync.txt"),"workers sync: the waiting worker's request runs");
+    check(workers_settle(),"workers sync: the worker comes to rest");
+    check(probe_text_is("out","200 synchronous"),"workers sync: the task goes on with the answer");
+    workers_page_drop();
+    fake_fetch_reset();
+}
+
+/* importScripts: the script fetched as a worker's script is, run in the
+ * worker's global before the next line; one that fails is NetworkError. */
+static void workers_import_case(void) {
+    workers_page("<p id=out>before</p><script>var w=new Worker('importer.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    check(script_land("/importer.js","importScripts('lib.js');var said=libValue;"
+        "try{importScripts('gone.js')}catch(e){said+=' '+e.name}postMessage(said)"),
+        "workers import: the importing script is landed");
+    check(workers_import_land("/lib.js","var libValue='from lib'"),"workers import: the import is fetched");
+    check(workers_import_land("/gone.js",NULL),"workers import: the failing import is fetched");
+    check(workers_settle(),"workers import: the worker comes to rest");
+    check(probe_text_is("out","from lib NetworkError"),"workers import: the script ran, and the missing one threw");
+    workers_page_drop();
+}
+
 static void worker_page_cases(void) {
     workers_close_case();
     workers_echo_case();
@@ -213,4 +291,7 @@ static void worker_page_cases(void) {
     workers_blob_case();
     workers_missing_case();
     workers_leave_case();
+    workers_fetch_case();
+    workers_sync_case();
+    workers_import_case();
 }

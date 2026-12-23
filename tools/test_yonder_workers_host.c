@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "dom/workers.h"
+#include "fetch_pipe.h"
 #include "host_bell.h"
 #include "host_thread.h"
 #include "os64/js.h"
@@ -77,6 +78,11 @@ int32_t os64_snprintf(char *out, size_t cap, const char *fmt, ...)
     return n;
 }
 int64_t os64_micros(void) { return (int64_t)now_us(); }
+int64_t os64_sleep(uint64_t ms)
+{
+    usleep((useconds_t)(ms * 1000u));
+    return 0;
+}
 void os64_yield(void) { sched_yield(); }
 int64_t os64_close(int32_t handle)
 {
@@ -94,7 +100,10 @@ size_t yonder_script_stack_limit(size_t stack) { return stack - (256u << 10); }
 
 // ── libjs and libdom, stood in for ──────────────────────────────────────
 
-typedef enum { RUN_QUIET, RUN_ECHO, RUN_THROW, RUN_CLOSE, RUN_BUDGET, RUN_SPIN } RunMode;
+typedef enum { RUN_QUIET, RUN_ECHO, RUN_THROW, RUN_CLOSE, RUN_BUDGET, RUN_SPIN, RUN_FETCH } RunMode;
+
+// A "fetch" worker's requests: their binding tokens, 1 to FETCHES.
+#define FETCHES 3u
 
 struct os64_js_runtime {
     int cancelled;      // os64_js_cancel's, from the window's thread
@@ -104,10 +113,13 @@ struct os64_js_runtime {
 
 struct os64_dom {
     os64_dom_workers_t provider;
+    os64_dom_network_t network;
     os64_dom_link_t token;
     os64_js_runtime_t *runtime;     // NULL once the runtime is destroyed
     RunMode mode;
     bool closed;
+    uint64_t ids[FETCHES + 1];      // a "fetch" worker's: each request's id from start, by token
+    uint32_t waiting;               // the tokens whose answers are owed, a bit each
 };
 
 static int s_runtimes, s_doms, s_stores, s_spinning;
@@ -148,7 +160,7 @@ void os64_js_cancel(os64_js_runtime_t *runtime)
     __atomic_store_n(&runtime->cancelled, 1, __ATOMIC_RELEASE);
 }
 
-size_t os64_js_heap_bytes(const os64_js_runtime_t *runtime)
+size_t os64_js_heap_peak(const os64_js_runtime_t *runtime)
 {
     (void)runtime;
     return (size_t)3 << 20;
@@ -181,6 +193,76 @@ os64_js_status_t os64_js_drain_jobs(os64_js_runtime_t *runtime, uint64_t slice_j
     return OS64_JS_OK;
 }
 
+// What the stand-in's binding tells its page: a line, as a message.
+static void tell_page(os64_dom_t *dom, const char *fmt, ...)
+{
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    uint8_t *pack = malloc((size_t)n);
+    memcpy(pack, line, (size_t)n);
+    os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_POST, .pack = pack, .pack_length = (size_t)n};
+    if (dom->provider.link(dom->provider.opaque, dom->token, &ask) != OS64_DOM_LINK_OK)
+        free(pack);
+}
+
+static os64_dom_request_t request_of(const char *url, const char *body)
+{
+    return (os64_dom_request_t){.url = url, .method = "POST", .headers = "x-a: 1\r\n", .headers_length = 8,
+                                .body = body, .body_length = body != NULL ? strlen(body) : 0,
+                                .referrer = "http://test/w.js"};
+}
+
+// "fetch": FETCHES requests out, each answered later as a task.
+static void fetch_start(os64_dom_t *dom)
+{
+    dom->mode = RUN_FETCH;
+    for (uint32_t token = 1; token <= FETCHES; token++) {
+        char url[32];
+        snprintf(url, sizeof(url), "http://test/r%u", token);
+        os64_dom_request_t q = request_of(url, "body");
+        dom->ids[token] = dom->network.start(dom->network.opaque, &q, token);
+        check(dom->ids[token] != 0, "a worker's request is started");
+        dom->waiting |= 1u << token;
+    }
+}
+
+// The task's stop, as libdom's: the runtime cancelled.
+static bool stand_in_stop(void *ctx)
+{
+    os64_dom_t *dom = ctx;
+    return __atomic_load_n(&dom->runtime->cancelled, __ATOMIC_ACQUIRE) != 0;
+}
+
+// "sync": one synchronous request, its answer told.
+static void fetch_sync(os64_dom_t *dom)
+{
+    os64_dom_request_t q = request_of("http://test/sync", NULL);
+    os64_dom_response_t response;
+    bool ran = dom->network.run(dom->network.opaque, &q, stand_in_stop, dom, &response);
+    if (!ran) {
+        tell_page(dom, "S:0");
+        return;
+    }
+    tell_page(dom, "S:1:%d:%.*s", (int)response.status, (int)response.body_length,
+              response.body != NULL ? (const char *)response.body : "");
+    dom->network.release(dom->network.opaque, &response);
+}
+
+// "import": one script imported, what came told.
+static void fetch_import(os64_dom_t *dom)
+{
+    os64_dom_import_t script;
+    if (!dom->provider.import(dom->provider.opaque, "http://test/i.js", stand_in_stop, dom, &script)) {
+        tell_page(dom, "I:0");
+        return;
+    }
+    tell_page(dom, "I:1:%.*s:%s:%d", (int)script.length, script.source, script.url, script.muted);
+    dom->provider.import_release(dom->provider.opaque, &script);
+}
+
 // The script is one word: what its run does.
 os64_js_status_t os64_js_run(os64_js_runtime_t *runtime, const void *source, size_t length, const char *name,
                              os64_js_outcome_t *outcome)
@@ -198,6 +280,12 @@ os64_js_status_t os64_js_run(os64_js_runtime_t *runtime, const void *source, siz
         dom->closed = true;
     else if (strcmp(word, "budget") == 0)
         outcome->status = OS64_JS_LIMIT;
+    else if (strcmp(word, "fetch") == 0)
+        fetch_start(dom);
+    else if (strcmp(word, "sync") == 0)
+        fetch_sync(dom);
+    else if (strcmp(word, "import") == 0)
+        fetch_import(dom);
     else if (strcmp(word, "spin") == 0) {
         __atomic_add_fetch(&s_spinning, 1, __ATOMIC_ACQ_REL);
         while (!__atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE))
@@ -227,6 +315,63 @@ os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *runtime, const os64_dom_wo
 }
 
 void os64_dom_set_workers(os64_dom_t *dom, const os64_dom_workers_t *workers) { dom->provider = *workers; }
+void os64_dom_set_network(os64_dom_t *dom, const os64_dom_network_t *network) { dom->network = *network; }
+
+bool os64_dom_fetch_waiting(const os64_dom_t *dom, uint32_t token)
+{
+    return token <= FETCHES && (dom->waiting & (1u << token)) != 0;
+}
+
+// Each answer step, a task, told to the page.
+os64_js_status_t os64_dom_fetched(os64_dom_t *dom, uint32_t token, const os64_dom_response_t *response,
+                                  os64_js_outcome_t *outcome)
+{
+    memset(outcome, 0, sizeof(*outcome));
+    dom->waiting &= ~(1u << token);
+    tell_page(dom, "W%u:%d:%d:%.*s", token, response->ok, (int)response->status, (int)response->body_length,
+              response->body != NULL ? (const char *)response->body : "");
+    return OS64_JS_OK;
+}
+
+os64_js_status_t os64_dom_fetch_head(os64_dom_t *dom, uint32_t token, const os64_dom_response_t *head,
+                                     os64_js_outcome_t *outcome)
+{
+    memset(outcome, 0, sizeof(*outcome));
+    tell_page(dom, "H%u:%d:%s", token, (int)head->status, head->url);
+    dom->network.more(dom->network.opaque, dom->ids[token]);
+    return OS64_JS_OK;
+}
+
+os64_js_status_t os64_dom_fetch_body(os64_dom_t *dom, uint32_t token, const void *bytes, size_t length,
+                                     os64_js_outcome_t *outcome)
+{
+    memset(outcome, 0, sizeof(*outcome));
+    tell_page(dom, "P%u:%.*s", token, (int)length, (const char *)bytes);
+    dom->network.more(dom->network.opaque, dom->ids[token]);
+    return OS64_JS_OK;
+}
+
+os64_js_status_t os64_dom_fetch_end(os64_dom_t *dom, uint32_t token, bool ok, os64_js_outcome_t *outcome)
+{
+    memset(outcome, 0, sizeof(*outcome));
+    dom->waiting &= ~(1u << token);
+    tell_page(dom, "E%u:%d", token, ok);
+    return OS64_JS_OK;
+}
+
+os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }
+void os64_dom_blob_release(os64_dom_blob_t *blob) { (void)blob; }
+
+// fetch_job.c's, which this build does not link.
+void yonder_fetched_free(yonder_fetched_t *got)
+{
+    if (got == NULL)
+        return;
+    free(got->url);
+    free(got->headers);
+    free(got->body);
+    free(got);
+}
 void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaque), void *opaque)
 {
     (void)dom;
@@ -274,6 +419,12 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
     (void)refusal;
     memset(outcome, 0, sizeof(*outcome));
     check(worker == dom->token, "a message reaches the worker it was posted to");
+    // A "fetch" worker sent 100 + n cancels its request n.
+    uint32_t n = 0;
+    if (dom->mode == RUN_FETCH && pack_length == 4 && (memcpy(&n, pack, 4), n > 100 && n - 100 <= FETCHES)) {
+        dom->waiting &= ~(1u << (n - 100));
+        dom->network.cancel(dom->network.opaque, dom->ids[n - 100]);
+    }
     if (dom->mode == RUN_ECHO) {
         uint8_t *copy = malloc(pack_length);
         memcpy(copy, pack, pack_length);
@@ -392,7 +543,56 @@ static void env_missing(void *opaque, os64_dom_t *owner, const char *kind, const
     say("missing", kind, line);
 }
 
-static const yonder_workers_env_t kEnv = {NULL, env_ring, env_fetch, env_cancel, env_failed, env_fact, env_missing};
+// A worker's request as the window was handed it, and what it holds of
+// the job's: the writer side of its pipe.
+typedef struct {
+    os64_dom_link_t token;
+    uint64_t relay, job;
+    bool import;
+    char url[64], referrer[64], worker_url[64], method[8], body[16], headers[16];
+    yonder_fetch_pipe_t *pipe;
+} Asked;
+static Asked s_asked[64];
+static unsigned s_nasked;
+static bool s_pool_gone;
+
+static uint64_t env_request(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
+                            const char *worker_url, const os64_dom_request_t *q, yonder_fetch_pipe_t *pipe)
+{
+    (void)opaque;
+    (void)owner;
+    if (s_pool_gone || s_nasked == sizeof(s_asked) / sizeof(s_asked[0])) {
+        yonder_fetch_pipe_release(pipe);
+        return 0;
+    }
+    Asked *a = &s_asked[s_nasked++];
+    *a = (Asked){.token = token, .relay = relay, .job = ++s_jobs, .pipe = pipe};
+    snprintf(a->url, sizeof(a->url), "%s", q->url);
+    snprintf(a->referrer, sizeof(a->referrer), "%s", q->referrer);
+    snprintf(a->worker_url, sizeof(a->worker_url), "%s", worker_url);
+    snprintf(a->method, sizeof(a->method), "%s", q->method);
+    snprintf(a->body, sizeof(a->body), "%.*s", (int)q->body_length, q->body != NULL ? (const char *)q->body : "");
+    snprintf(a->headers, sizeof(a->headers), "%.*s", (int)q->headers_length, q->headers);
+    return a->job;
+}
+
+static uint64_t env_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
+                           const char *worker_url, const char *url)
+{
+    (void)opaque;
+    (void)owner;
+    if (s_pool_gone || s_nasked == sizeof(s_asked) / sizeof(s_asked[0]))
+        return 0;
+    Asked *a = &s_asked[s_nasked++];
+    *a = (Asked){.token = token, .relay = relay, .job = ++s_jobs, .import = true};
+    snprintf(a->url, sizeof(a->url), "%s", url);
+    snprintf(a->worker_url, sizeof(a->worker_url), "%s", worker_url);
+    return a->job;
+}
+
+static const yonder_workers_env_t kEnv = {.ring = env_ring, .fetch = env_fetch, .cancel = env_cancel,
+                                          .failed = env_failed, .fact = env_fact, .missing = env_missing,
+                                          .request = env_request, .import = env_import};
 
 static os64_dom_link_t start(yonder_workers_t *w, os64_dom_t *owner, const char *url)
 {
@@ -451,6 +651,69 @@ static uint8_t *pack_of(uint32_t n)
     uint8_t *p = malloc(4);
     memcpy(p, &n, 4);
     return p;
+}
+
+// The window's loop, until `n` requests have been handed it.
+static bool wait_asked(yonder_workers_t *w, unsigned n)
+{
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (now_us() < deadline) {
+        (void)yonder_workers_turn(w);
+        if (s_nasked >= n)
+            return true;
+        usleep(200);
+    }
+    return false;
+}
+
+// The window's loop until `owner` hears a message, which is checked
+// against `want`: true when it was that.
+static bool hear(yonder_workers_t *w, os64_dom_t *owner, const char *want)
+{
+    yonder_worker_item_t item;
+    bool got = next_item(w, owner, &item);
+    bool ok = got && item.kind == YONDER_WORKER_ITEM_MESSAGE && item.length == strlen(want) &&
+              memcmp(item.pack, want, item.length) == 0;
+    if (!ok)
+        fprintf(stderr, "heard %.*s, wanted %s\n", got && item.pack != NULL ? (int)item.length : 4,
+                got && item.pack != NULL ? (const char *)item.pack : "none", want);
+    yonder_workers_item_free(&item);
+    return ok;
+}
+
+static yonder_fetched_t *fetched(int32_t status, const char *url, const char *body)
+{
+    yonder_fetched_t *got = calloc(1, sizeof(*got));
+    got->ok = true;
+    got->status = status;
+    got->url = strdup(url);
+    got->headers = strdup("");
+    got->has_body = true;
+    got->body = (uint8_t *)strdup(body);
+    got->body_len = strlen(body);
+    return got;
+}
+
+// The job's half of a streamed answer, on the window's thread here as on a
+// pool thread there: the head, the body in two pieces, the end, and the
+// writer side let go.
+static void stream(yonder_fetch_pipe_t *pipe, const char *url, const char *body, bool ok)
+{
+    yonder_fetched_t head = {.ok = true, .status = 200, .url = (char *)url, .headers = "", .has_body = true};
+    check(yonder_fetch_pipe_head(pipe, &head), "the head goes down the pipe");
+    for (size_t at = 0, len = strlen(body); at < len;) {
+        size_t room = 0;
+        uint8_t *space = yonder_fetch_pipe_lend(pipe, &room, NULL, NULL);
+        if (space == NULL)
+            break;
+        size_t n = len - at < 2 ? len - at : 2;
+        n = n < room ? n : room;
+        memcpy(space, body + at, n);
+        yonder_fetch_pipe_commit(pipe, n);
+        at += n;
+    }
+    yonder_fetch_pipe_end(pipe, ok);
+    yonder_fetch_pipe_release(pipe);
 }
 
 // ── The cases ───────────────────────────────────────────────────────────
@@ -658,6 +921,160 @@ static void case_owner_gone(yonder_workers_t *w)
     check(yonder_workers_next(w, kOther) == UINT64_MAX, "and their records are freed");
 }
 
+// A worker's requests (WORKERS.md § Fetch): each reaches the window with
+// what the worker asked, a whole answer and a streamed one each reach the
+// worker's binding as tasks, a cancel reaches the job, and a request out
+// when the worker ends is cancelled.
+static void case_fetch(yonder_workers_t *w)
+{
+    s_nasked = 0;
+    os64_dom_link_t t = start(w, kOwner, "http://test/fetch.js");
+    give_script(w, t, "fetch");
+    check(wait_asked(w, FETCHES), "a worker's requests reach the window");
+    Asked *a = s_asked;
+    check(a[0].token == t && strcmp(a[0].url, "http://test/r1") == 0 && strcmp(a[0].method, "POST") == 0 &&
+          strcmp(a[0].body, "body") == 0 && strcmp(a[0].headers, "x-a: 1\r\n") == 0,
+          "a request's address, method, headers and body are the worker's");
+    check(strcmp(a[0].referrer, "http://test/w.js") == 0 && strcmp(a[0].worker_url, "http://test/w.js") == 0,
+          "it names the worker's address as referrer, and the worker's own");
+    check(a[0].pipe != NULL && a[1].relay != a[0].relay, "each streams into a pipe of its own");
+    // The first answered whole: its pipe's writer let go, as the job's
+    // release does, and nothing went down it.
+    yonder_fetch_pipe_release(a[0].pipe);
+    yonder_workers_reaped(w, t, a[0].relay, false, fetched(200, "http://test/r1", "one"));
+    check(hear(w, kOwner, "W1:1:200:one"), "a whole answer reaches the worker as a task");
+    // The second streamed, then reaped with its head down the pipe.
+    stream(a[1].pipe, "http://test/r2", "abcde", true);
+    yonder_workers_reaped(w, t, a[1].relay, true, NULL);
+    check(hear(w, kOwner, "H2:200:http://test/r2"), "a streamed answer's head reaches the worker");
+    char want[32] = "P2:", heard_body[16] = "";
+    for (int i = 0; i < 6 && strlen(heard_body) < 5; i++) {
+        yonder_worker_item_t item;
+        if (!next_item(w, kOwner, &item))
+            break;
+        if (item.length > 3 && memcmp(item.pack, "P2:", 3) == 0)
+            strncat(heard_body, (const char *)item.pack + 3, item.length - 3);
+        yonder_workers_item_free(&item);
+    }
+    strcat(want, "abcde");
+    check(strcmp(heard_body, "abcde") == 0, "its body reaches the worker in order, piece by piece");
+    check(hear(w, kOwner, "E2:1"), "and its end, whole");
+    // The third cancelled by the worker: the job is cancelled at the turn.
+    uint64_t cancels = s_cancels;
+    check(yonder_workers_post(w, t, pack_of(103), 4) == OS64_DOM_LINK_OK, "the page asks for a cancel");
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (s_cancels == cancels && now_us() < deadline) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    check(s_cancels == cancels + 1, "a request the worker cancels has its job cancelled");
+    yonder_fetch_pipe_release(a[2].pipe);
+    // A late answer for it, had its job been reaped first, is dropped.
+    yonder_workers_reaped(w, t, a[2].relay, false, fetched(200, "http://test/r3", "late"));
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "a worker with its requests answered ends");
+}
+
+// A synchronous request: the worker waits inside its task for the answer;
+// one never answered is given up when the worker is terminated, and its
+// job cancelled.
+static void case_sync(yonder_workers_t *w)
+{
+    s_nasked = 0;
+    os64_dom_link_t t = start(w, kOwner, "http://test/sync.js");
+    give_script(w, t, "sync");
+    check(wait_asked(w, 1), "a synchronous request reaches the window");
+    check(s_asked[0].pipe == NULL && strcmp(s_asked[0].url, "http://test/sync") == 0,
+          "it is answered whole, with no pipe");
+    check(!yonder_workers_quiet(w, now_us() / 1000u), "a worker waiting on its request is not quiet");
+    yonder_workers_reaped(w, t, s_asked[0].relay, false, fetched(200, "http://test/sync", "sync"));
+    check(hear(w, kOwner, "S:1:200:sync"), "the synchronous answer is the task's own");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "the synchronous worker ends");
+
+    s_nasked = 0;
+    t = start(w, kOwner, "http://test/sync2.js");
+    give_script(w, t, "sync");
+    check(wait_asked(w, 1), "a second synchronous request reaches the window");
+    uint64_t cancels = s_cancels;
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "a worker waiting on its request is terminated");
+    check(s_cancels == cancels + 1, "the request it waited on has its job cancelled");
+}
+
+// importScripts: the script asked for, and what came, muted or not.
+static void case_import(yonder_workers_t *w)
+{
+    s_nasked = 0;
+    os64_dom_link_t t = start(w, kOwner, "http://test/import.js");
+    give_script(w, t, "import");
+    check(wait_asked(w, 1), "an import reaches the window");
+    check(s_asked[0].import && strcmp(s_asked[0].url, "http://test/i.js") == 0 &&
+          strcmp(s_asked[0].worker_url, "http://test/w.js") == 0, "it names the script and the worker");
+    yonder_workers_imported(w, t, s_asked[0].relay, true, strdup("x=1"), 3, "http://other/i.js", true);
+    check(hear(w, kOwner, "I:1:x=1:http://other/i.js:1"), "the imported script reaches the worker, muted");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "the importing worker ends");
+
+    s_nasked = 0;
+    t = start(w, kOwner, "http://test/import2.js");
+    give_script(w, t, "import");
+    check(wait_asked(w, 1), "a second import reaches the window");
+    yonder_workers_imported(w, t, s_asked[0].relay, false, NULL, 0, NULL, false);
+    check(hear(w, kOwner, "I:0"), "a script that could not be had fails the import");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "it ends");
+}
+
+// The window's pool broken: each request out answers as a network error,
+// and one asked after answers so at the turn.
+static void case_orphaned(yonder_workers_t *w)
+{
+    s_nasked = 0;
+    os64_dom_link_t t = start(w, kOwner, "http://test/orphan.js");
+    give_script(w, t, "fetch");
+    check(wait_asked(w, FETCHES), "the requests are out");
+    // The pool's destroy releases each job, its pipe's writer side with it.
+    for (unsigned i = 0; i < FETCHES; i++)
+        yonder_fetch_pipe_release(s_asked[i].pipe);
+    s_pool_gone = true;
+    yonder_workers_orphaned(w);
+    // Separate requests' answers keep no order among themselves.
+    uint32_t heard = 0;
+    for (unsigned i = 1; i <= FETCHES; i++) {
+        yonder_worker_item_t item;
+        unsigned n = 0;
+        char tail[8] = "";
+        if (next_item(w, kOwner, &item) && item.kind == YONDER_WORKER_ITEM_MESSAGE && item.length < 16) {
+            char line[16];
+            memcpy(line, item.pack, item.length);
+            line[item.length] = '\0';
+            if (sscanf(line, "W%u:%7s", &n, tail) == 2 && strcmp(tail, "0:0:") == 0 && n >= 1 && n <= FETCHES)
+                heard |= 1u << n;
+        }
+        yonder_workers_item_free(&item);
+    }
+    bool each = heard == (((1u << FETCHES) - 1u) << 1);
+    check(each, "each request out answers as a network error");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "its worker ends");
+    // A worker whose requests are asked after: the window can make no job.
+    s_nasked = 0;
+    t = start(w, kOwner, "http://test/orphan2.js");
+    give_script(w, t, "fetch");
+    each = true;
+    for (unsigned i = 1; i <= FETCHES; i++) {
+        char want[16];
+        snprintf(want, sizeof(want), "W%u:0:0:", i);
+        each = hear(w, kOwner, want) && each;
+    }
+    check(each, "a request asked with no pool answers as a network error");
+    check(s_nasked == 0, "and no job is made for it");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "that worker ends too");
+    s_pool_gone = false;
+}
+
 // The window's leave with workers mid-task: every one told to go, every
 // thread joined, nothing left alive.
 static void case_leave(void)
@@ -698,6 +1115,10 @@ int main(void)
     case_refusals(w);
     case_bound(w);
     case_owner_gone(w);
+    case_fetch(w);
+    case_sync(w);
+    case_import(w);
+    case_orphaned(w);
     yonder_workers_counts_t c = yonder_workers_counts(w);
     check(c.started == c.ended && c.live == 0, "every worker started has ended");
     check(said("fact workers: "), "the workers: line is said");

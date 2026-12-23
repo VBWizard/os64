@@ -72,6 +72,7 @@ struct DPending {
 #define D_REJECTIONS_TOLD 16
 
 static bool sticky(os64_js_status_t status);
+static void escape_release(os64_dom_t *dom);
 
 /* The strings remain borrowed through the callback. Recheck for each notice:
  * an earlier notice may retire this document while the task closes. */
@@ -92,6 +93,7 @@ static void task_close_one(os64_dom_t *dom, const char *task, os64_js_outcome_t 
     dom->rejections_told = 0;
     dom->rejections_untold = 0;
     dom->task_script = dom->thrown_script = D_NO_SCRIPT;
+    escape_release(dom);
     if (!d_delivery_active(dom)) return;
     bool tell = !sticky(outcome->status);
     /* The binding's own report (d_report's first error) is this task's,
@@ -604,6 +606,32 @@ bool d_script_page_name(char *out, size_t cap)
     return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_PAGE) < cap;
 }
 
+uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char *out, size_t cap)
+{
+    uint32_t script = script_record(dom, address, muted);
+    if (script == D_NO_SCRIPT) script = muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
+    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", script);
+    return script;
+}
+
+/* The escaped error let go of: heard, or its task closed. */
+static void escape_release(os64_dom_t *dom)
+{
+    if (!dom->escape_held) return;
+    dom->escape_held = false;
+    JS_FreeValueRT(dom->engine, dom->escape_error);
+}
+
+void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script)
+{
+    if (!JS_IsObject(error)) return;
+    if (dom->escape_held && JS_VALUE_GET_PTR(dom->escape_error) == JS_VALUE_GET_PTR(error)) return;
+    escape_release(dom);
+    dom->escape_error = JS_DupValue(ctx, error);
+    dom->escape_script = script;
+    dom->escape_held = true;
+}
+
 static void nested_hold(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running);
 
 /* THE SCRIPT HOST'S HOOKS, called inside the wrapper's guard: each keeps
@@ -613,6 +641,10 @@ static void host_exception(void *opaque, JSContext *ctx, JSValue error)
     os64_dom_t *dom = opaque;
     uint32_t script = dom->thrown_script != D_NO_SCRIPT ? dom->thrown_script : current_script(dom);
     dom->thrown_script = D_NO_SCRIPT;
+    if (dom->escape_held && JS_IsObject(error)
+        && JS_VALUE_GET_PTR(dom->escape_error) == JS_VALUE_GET_PTR(error))
+        script = dom->escape_script;
+    escape_release(dom);
     if (!d_delivery_active(dom) || !dom->options.modern) return;
     if (dom->reporting_error) {
         nested_hold(dom, ctx, error, script, false);
@@ -654,6 +686,7 @@ void d_report_drain(os64_dom_t *dom)
     (void)os64_js_realm_set_script_host(dom->realm, OS64_JS_ABI_ID, NULL, &outcome);
     while (dom->errors != NULL) JS_FreeValueRT(dom->engine, pending_pop(dom, true, NULL));
     while (dom->handled != NULL) JS_FreeValueRT(dom->engine, pending_pop(dom, false, NULL));
+    escape_release(dom);
     os64_memset(&dom->report, 0, sizeof(dom->report));
     dom->rejections_told = dom->rejections_untold = 0;
 }

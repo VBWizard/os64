@@ -23,12 +23,16 @@
  * its tests, their types and the pages each script test makes). Without
  * it, the same found by file name: under <dir>, every .html or .htm that
  * names /resources/testharness.js, and every .any.js and .window.js through
- * the page WPT generates for its window variant; nothing under a support,
- * resources, reference, crashtests or tools directory, no -ref, -notref or
- * -manual file, and no .worker.js (there are no workers). A .any.js whose
- * META global= names no window is not run either. Each variant (a META
- * variant= line, a <meta name=variant>) is a page of its own. A page is
- * named as WPT names it, relative to <dir>: `a.html`, `b.any.html?1-10`.
+ * the page WPT generates for its window variant, and every .any.js and
+ * .worker.js through the page it generates to run the test in a dedicated
+ * worker (WPT's serve tool's WorkersHandler, whose worker script for an
+ * .any.js is generated too: wpt_any_worker_js); nothing under a support,
+ * resources, reference, crashtests or tools directory, and no -ref,
+ * -notref or -manual file. An .any.js runs in each of the window and the
+ * dedicated worker that its META global= names (none: both, WPT's
+ * default). Each variant (a META variant= line, a <meta name=variant>) is
+ * a page of its own. A page is named as WPT names it, relative to <dir>:
+ * `a.html`, `b.any.html?1-10`, `b.any.worker.html?1-10`.
  * A test file that cannot be read whole is listed all the same, as the page
  * it would most simply make, so its run is UNJUDGED below, as a
  * manifest-listed page's is. A page the expectation file excludes is not
@@ -130,7 +134,10 @@
 #define WPT_LONG_BUDGET_MS 180000
 #define WPT_FILE_MAX (16u * 1024u * 1024u)
 
-typedef enum { WPT_HTML, WPT_ANY, WPT_WINDOW } wpt_kind_t;
+/* A page's kind: a test's own HTML; the page WPT makes for a script test's
+ * window (any, window); the page it makes to run a script test in a
+ * dedicated worker (any.worker: an .any.js's, worker: a .worker.js's). */
+typedef enum { WPT_HTML, WPT_ANY, WPT_WINDOW, WPT_ANY_WORKER, WPT_WORKER } wpt_kind_t;
 
 typedef struct {
     char *name;                 /* as WPT names the page, relative to <dir> */
@@ -301,8 +308,9 @@ static bool wpt_read_pages(const char *path, wpt_list_t *skipped) {
                 ok=false;
                 continue;
             }
-            if(strcmp(field[3],"html") && strcmp(field[3],"any") && strcmp(field[3],"window"))
-                bad="its kind is none of html, any and window";
+            if(strcmp(field[3],"html") && strcmp(field[3],"any") && strcmp(field[3],"window") &&
+               strcmp(field[3],"anyworker") && strcmp(field[3],"worker"))
+                bad="its kind is none of html, any, window, anyworker and worker";
             else if(strcmp(field[4],"long") && strcmp(field[4],"normal"))
                 bad="its timeout is neither long nor normal";
             if(bad!=NULL) {
@@ -310,7 +318,11 @@ static bool wpt_read_pages(const char *path, wpt_list_t *skipped) {
                 ok=false;
                 continue;
             }
-            wpt_kind_t kind=!strcmp(field[3],"any") ? WPT_ANY : !strcmp(field[3],"window") ? WPT_WINDOW : WPT_HTML;
+            wpt_kind_t kind=!strcmp(field[3],"any")       ? WPT_ANY
+                           : !strcmp(field[3],"window")    ? WPT_WINDOW
+                           : !strcmp(field[3],"anyworker") ? WPT_ANY_WORKER
+                           : !strcmp(field[3],"worker")    ? WPT_WORKER
+                                                           : WPT_HTML;
             char *source=wpt_join(wpt_root,field[2]);
             wpt_page_add(wpt_strdup(field[1]),source,field[2],kind,!strcmp(field[4],"long"));
             free(source);
@@ -379,7 +391,7 @@ static bool wpt_html_meta(const char *html, size_t len, const char *name, const 
 typedef struct {
     wpt_list_t scripts, variants;
     char *title;
-    bool long_timeout, any_global, window;
+    bool long_timeout, any_global, window, dedicated;
 } wpt_meta_t;
 static void wpt_script_meta(const char *src, wpt_meta_t *m) {
     memset(m,0,sizeof(*m));
@@ -412,6 +424,8 @@ static void wpt_script_meta(const char *src, wpt_meta_t *m) {
                 size_t tl=strlen(t);
                 while(tl>0 && t[tl-1]==' ') t[--tl]='\0';
                 if(!strcmp(t,"window") || !strcmp(t,"default")) m->window=true;
+                if(!strcmp(t,"dedicatedworker") || !strcmp(t,"worker") || !strcmp(t,"default"))
+                    m->dedicated=true;
             }
         }
         free(key); free(value);
@@ -435,9 +449,9 @@ static bool wpt_skipped_file(const char *name) {
 static void wpt_consider(const char *source, const char *rel) {
     const char *slash=strrchr(rel,'/'), *name=slash ? slash+1 : rel;
     if(wpt_skipped_file(name)) return;
-    bool any=wpt_ends(name,".any.js"), window=wpt_ends(name,".window.js");
+    bool any=wpt_ends(name,".any.js"), window=wpt_ends(name,".window.js"), worker=wpt_ends(name,".worker.js");
     bool html=wpt_ends(name,".html") || wpt_ends(name,".htm");
-    if(!any && !window && !html) return;
+    if(!any && !window && !worker && !html) return;
     size_t len=0;
     char *bytes=wpt_slurp(source,&len);
     char *checkout_rel=wpt_join(wpt_dir,rel);
@@ -446,19 +460,23 @@ static void wpt_consider(const char *source, const char *rel) {
          * page it would most simply make, and its run says UNJUDGED, as a
          * manifest-listed page's does: left out, it would read as a page
          * gone and --update would drop its passes. */
-        int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : ".window.js"));
-        wpt_page_add(any || window ? wpt_fmt("%.*s%s",stem,rel,any ? ".any.html" : ".window.html")
-                                   : wpt_strdup(rel),
-                     source,checkout_rel,any ? WPT_ANY : window ? WPT_WINDOW : WPT_HTML,-1);
-    } else if(any || window) {
+        int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : window ? ".window.js" : ".worker.js"));
+        wpt_page_add(any || window || worker
+                         ? wpt_fmt("%.*s%s",stem,rel,any ? ".any.html" : window ? ".window.html" : ".worker.html")
+                         : wpt_strdup(rel),
+                     source,checkout_rel,any ? WPT_ANY : window ? WPT_WINDOW : worker ? WPT_WORKER : WPT_HTML,-1);
+    } else if(any || window || worker) {
         wpt_meta_t m;
         wpt_script_meta(bytes,&m);
-        if(!any || !m.any_global || m.window) {
-            int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : ".window.js"));
-            if(m.variants.n==0) wpt_list_add(&m.variants,wpt_strdup(""));
-            for(size_t i=0;i<m.variants.n;i++)
+        int stem=(int)(strlen(rel)-strlen(any ? ".any.js" : window ? ".window.js" : ".worker.js"));
+        if(m.variants.n==0) wpt_list_add(&m.variants,wpt_strdup(""));
+        for(size_t i=0;i<m.variants.n;i++) {
+            if(window || (any && (!m.any_global || m.window)))
                 wpt_page_add(wpt_fmt("%.*s%s%s",stem,rel,any ? ".any.html" : ".window.html",m.variants.v[i]),
                     source,checkout_rel,any ? WPT_ANY : WPT_WINDOW,-1);
+            if(worker || (any && (!m.any_global || m.dedicated)))
+                wpt_page_add(wpt_fmt("%.*s%s%s",stem,rel,any ? ".any.worker.html" : ".worker.html",m.variants.v[i]),
+                    source,checkout_rel,any ? WPT_ANY_WORKER : WPT_WORKER,-1);
         }
         wpt_meta_free(&m);
     } else if(wpt_find(bytes,len,"/resources/testharness.js")!=NULL) {
@@ -644,9 +662,11 @@ static char *wpt_substitute(const char *bytes, size_t len, const char *query, si
     return out;
 }
 
+static char *wpt_any_worker_js(const char *src, const char *path);
+
 /* What an address serves, malloc'd with its length: a file of the
- * checkout, or the report script this runner serves in place of the
- * suite's; NULL for anything this runner does not serve, and for a file
+ * checkout, the worker script WPT's server generates for an .any.js, or
+ * the report script this runner serves in place of the suite's; NULL for anything this runner does not serve, and for a file
  * that is there and does not read whole, which sets wpt_serve_broken. */
 static char *wpt_serve(const char *url, size_t *len) {
     const char *from=wpt_path_of(url);
@@ -673,6 +693,24 @@ static char *wpt_serve(const char *url, size_t *len) {
     /* Nothing above the checkout, and no server-side handler. */
     if(!strcmp(path,"..") || !strncmp(path,"../",3) || strstr(path,"/../")!=NULL ||
        wpt_ends(path,"/..") || wpt_ends(path,".py")) {
+    } else if(wpt_ends(path,".any.worker.js")) {
+        /* The worker script WPT's server generates for an .any.js, which
+         * is the file named; nothing when that is not there. */
+        char *any=wpt_fmt("%.*s.any.js",(int)(strlen(path)-strlen(".any.worker.js")),path);
+        char *file=wpt_join(wpt_root,any);
+        struct stat st;
+        if(stat(file,&st)==0 && S_ISREG(st.st_mode)) {
+            size_t src_len=0;
+            char *src=wpt_slurp(file,&src_len);
+            if(src==NULL) wpt_serve_broken=true;
+            else {
+                bytes=wpt_any_worker_js(src,any);
+                *len=strlen(bytes);
+                free(src);
+            }
+        }
+        free(file);
+        free(any);
     } else if(!strcmp(path,WPT_REPORT_PATH)) {
         bytes=wpt_must(malloc(wpt_report_len+1));
         memcpy(bytes,wpt_report_bytes,wpt_report_len+1);
@@ -936,8 +974,67 @@ static void wpt_append(char **html, char *text) {
     *html=joined;
 }
 
-/* The page WPT generates for a script test's window variant (its serve
- * tool's any.html and window.html), malloc'd. */
+/* The page WPT generates to run a script test in a dedicated worker (its
+ * serve tool's WorkersHandler), malloc'd: the harness, and the test's
+ * worker script, which for an .any.js is generated (wpt_any_worker_js). */
+static char *wpt_worker_wrapper(const wpt_page_t *page, const wpt_meta_t *m) {
+    char *html=wpt_strdup("<!doctype html>\n<meta charset=utf-8>\n"), *esc;
+    if(m->long_timeout) wpt_append(&html,wpt_strdup("<meta name=\"timeout\" content=\"long\">\n"));
+    if(m->title!=NULL) { esc=wpt_escape(m->title); wpt_append(&html,wpt_fmt("<title>%s</title>\n",esc)); free(esc); }
+    const char *query=strchr(page->name,'?');
+    size_t stem=strlen(page->rel)-strlen(page->kind==WPT_ANY_WORKER ? ".any.js" : ".worker.js");
+    char *path=wpt_fmt("/%.*s%s%s",(int)stem,page->rel,page->kind==WPT_ANY_WORKER ? ".any.worker.js" : ".worker.js",
+                       query!=NULL ? query : "");
+    esc=wpt_escape(path);
+    free(path);
+    wpt_append(&html,wpt_fmt("<script src=\"/resources/testharness.js\"></script>\n"
+        "<script src=\"/resources/testharnessreport.js\"></script>\n<div id=log></div>\n"
+        "<script>\nfetch_tests_from_worker(new Worker(\"%s\"));\n</script>\n",esc));
+    free(esc);
+    return html;
+}
+
+/* A string for inside a JavaScript string literal in double quotes, as
+ * WPT's serve tool writes a META value into one: backslash and quote
+ * escaped. Malloc'd. */
+static char *wpt_js_quoted(const char *text) {
+    char *out=wpt_must(malloc(strlen(text)*2+1)), *at=out;
+    for(const char *p=text;*p;p++) {
+        if(*p=='\\' || *p=='"') *at++='\\';
+        *at++=*p;
+    }
+    *at='\0';
+    return out;
+}
+
+/* The worker script WPT generates for an .any.js run in a dedicated worker
+ * (its serve tool's ClassicWorkerHandler), `src` being the .any.js and
+ * `path` its address's path: the harness, the META scripts and title, the
+ * test, done(). Malloc'd. */
+static char *wpt_any_worker_js(const char *src, const char *path) {
+    wpt_meta_t m;
+    wpt_script_meta(src,&m);
+    char *js=wpt_strdup("self.GLOBAL = {\n"
+        "  isWindow: function() { return false; },\n"
+        "  isWorker: function() { return true; },\n"
+        "  isShadowRealm: function() { return false; },\n};\n"
+        "importScripts(\"/resources/testharness.js\");\n"), *q;
+    if(m.title!=NULL) { q=wpt_js_quoted(m.title); wpt_append(&js,wpt_fmt("self.META_TITLE = \"%s\";\n",q)); free(q); }
+    for(size_t i=0;i<m.scripts.n;i++) {
+        q=wpt_js_quoted(m.scripts.v[i]);
+        wpt_append(&js,wpt_fmt("importScripts(\"%s\");\n",q));
+        free(q);
+    }
+    q=wpt_js_quoted(path);
+    wpt_append(&js,wpt_fmt("importScripts(\"/%s\");\ndone();\n",q));
+    free(q);
+    wpt_meta_free(&m);
+    return js;
+}
+
+/* The page WPT generates for a script test (its serve tool's any.html and
+ * window.html for a window, WorkersHandler's for a dedicated worker),
+ * malloc'd. */
 static char *wpt_wrapper(const wpt_page_t *page, bool *long_timeout) {
     size_t len=0;
     char *src=wpt_slurp(page->source,&len);
@@ -946,6 +1043,11 @@ static char *wpt_wrapper(const wpt_page_t *page, bool *long_timeout) {
     wpt_script_meta(src,&m);
     free(src);
     *long_timeout=m.long_timeout;
+    if(page->kind==WPT_ANY_WORKER || page->kind==WPT_WORKER) {
+        char *html=wpt_worker_wrapper(page,&m);
+        wpt_meta_free(&m);
+        return html;
+    }
     char *html=wpt_strdup("<!doctype html>\n<meta charset=utf-8>\n"), *esc;
     if(m.title!=NULL) { esc=wpt_escape(m.title); wpt_append(&html,wpt_fmt("<title>%s</title>\n",esc)); free(esc); }
     if(m.long_timeout) wpt_append(&html,wpt_strdup("<meta name=\"timeout\" content=\"long\">\n"));

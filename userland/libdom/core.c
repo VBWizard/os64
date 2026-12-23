@@ -307,6 +307,13 @@ bool d_provider_busy(const os64_dom_t *dom)
     return dom && (dom->provider_borrows || (dom->cluster && dom->cluster->provider_borrows));
 }
 
+bool d_task_stop(void *ctx)
+{
+    os64_dom_t *dom = ctx;
+    os64_js_outcome_t outcome;
+    return !d_delivery_active(dom) || os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) != OS64_JS_OK;
+}
+
 uint64_t d_host_now_ms(const os64_dom_t *dom)
 {
     if (dom == NULL) return 0;

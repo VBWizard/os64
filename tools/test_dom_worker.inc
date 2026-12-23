@@ -156,7 +156,8 @@ static void dom_worker_cases(void)
          * (the kit's capture), each as the window's global has it. */
         "var order=['self','location','onerror','onlanguagechange','navigator','onrejectionhandled',"
         "'onunhandledrejection','origin','isSecureContext','crossOriginIsolated','performance','crypto','atob','btoa',"
-        "'clearInterval','clearTimeout','queueMicrotask','reportError','setInterval','setTimeout','structuredClone',"
+        "'clearInterval','clearTimeout','fetch','importScripts','queueMicrotask','reportError','setInterval','setTimeout',"
+        "'structuredClone',"
         "'constructor'];"
         "assert(Object.getOwnPropertyNames(W.prototype).join()===order.join(),'the scope\\'s members, in order: '+"
         "Object.getOwnPropertyNames(W.prototype).join());"
@@ -194,8 +195,8 @@ static void dom_worker_cases(void)
         "assert(!('cookieEnabled' in navigator)&&!('plugins' in navigator)&&!('javaEnabled' in navigator)&&"
         "!('doNotTrack' in navigator),'WorkerNavigator has only what Chrome\\'s has');"
         "assert(typeof close==='function'&&close.length===0&&globalThis.hasOwnProperty('close'));"
-        "assert(typeof fetch==='undefined'&&typeof XMLHttpRequest==='undefined'&&typeof FileReader==='undefined',"
-        "'the relay\\'s surface waits for it');"
+        "assert(typeof fetch==='function'&&typeof XMLHttpRequest==='function'&&typeof FileReader==='function',"
+        "'a worker\\'s requests are its own (the relay)');"
         "assert(typeof postMessage==='function'&&globalThis.hasOwnProperty('postMessage')&&postMessage.length===1);"
         "postMessage({unheard:1});"
         "assert('onmessage' in globalThis&&'onerror' in globalThis&&'onunhandledrejection' in globalThis);"
@@ -638,4 +639,247 @@ static void dom_worker_chrome_cases(void)
         "worker chrome: another agent takes them away");
     worker_fixture_free(&k);
     chrome_agent = NULL;
+}
+
+/* A WORKER'S REQUESTS (WORKERS.md § Fetch): fetch, XMLHttpRequest and
+ * FileReader on a worker's binding against the fetch cases' fake network,
+ * named from the worker's own address; and importScripts against a host
+ * that has a few scripts, as Chrome runs it (the kit's workers/capture11). */
+
+typedef struct {
+    int imports, releases;
+    bool stopped;                      /* a stop asked said yes */
+    int reports;                       /* the worker's errors told to its owner */
+    char message[160], filename[96];
+    uint32_t line;
+} ImportHost;
+
+static const struct {
+    const char *url, *source, *final;
+    bool muted;
+} kImports[] = {
+    {"https://page.test/a.js", "self.A=(self.A||0)+1", NULL, false},
+    {"https://page.test/b.js", "self.B=1", NULL, false},
+    {"https://page.test/throw.js", "throw new Error('boom')", NULL, false},
+    {"https://page.test/syntax.js", "var = ;", NULL, false},
+    {"https://other.test/throw.js", "throw new Error('boom')", NULL, true},
+    {"https://other.test/syntax.js", "var = ;", NULL, true},
+    {"https://other.test/ok.js", "self.C=6", NULL, true},
+    {"https://page.test/nest.js", "importScripts('b.js');self.N=1", NULL, false},
+    {"https://page.test/where.js", "self.W=new Error().stack", "https://page.test/moved.js", false},
+    {"https://page.test/deep.js", "importScripts('throw.js')", NULL, false},
+    {"https://page.test/deeper.js", "\n\nimportScripts('syntax.js')", NULL, false},
+    {"https://other.test/later.js", "self.later=function(){throw new Error('secret')}", NULL, true},
+};
+
+static bool import_host_import(void *opaque, const char *url, bool (*stop)(void *), void *stop_ctx,
+                               os64_dom_import_t *script)
+{
+    ImportHost *h = opaque;
+    h->imports++;
+    if (stop(stop_ctx)) h->stopped = true;
+    for (size_t i = 0; i < sizeof(kImports) / sizeof(kImports[0]); i++)
+        if (!strcmp(kImports[i].url, url)) {
+            *script = (os64_dom_import_t){kImports[i].source, strlen(kImports[i].source),
+                                          kImports[i].final != NULL ? kImports[i].final : kImports[i].url,
+                                          kImports[i].muted};
+            return true;
+        }
+    return false;
+}
+
+static void import_host_release(void *opaque, os64_dom_import_t *script)
+{
+    ImportHost *h = opaque;
+    (void)script;
+    h->releases++;
+}
+
+static void import_host_report(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report)
+{
+    ImportHost *h = opaque;
+    (void)worker;
+    h->reports++;
+    snprintf(h->message, sizeof(h->message), "%s", report->message);
+    snprintf(h->filename, sizeof(h->filename), "%s", report->filename);
+    h->line = report->line;
+}
+
+/* `source` run as the worker's script at its own address is, named as the
+ * host names it, and ended. */
+static void import_named_run(DomFixture *k, const char *source, const char *what)
+{
+    char name[32];
+    os64_js_outcome_t out;
+    check(os64_dom_script_name(k->binding, "https://page.test/worker.js", name, sizeof(name)), what);
+    os64_js_run(k->runtime, source, strlen(source), name, &out);
+    (void)os64_dom_script_ended(k->binding, name, &out);
+}
+
+static void dom_worker_fetch_cases(void)
+{
+    os64_js_outcome_t out;
+    os64_js_config_t config = fixture_config();
+    DomFixture k = {.runtime = create_fixture(&config)};
+    os64_dom_options_t options = worker_options_for_test();
+    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK};
+    k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+    check(k.binding != NULL, "worker fetch: the worker's binding is made");
+    if (k.binding == NULL) {
+        worker_fixture_free(&k);
+        return;
+    }
+    ImportHost imports = {0};
+    const os64_dom_workers_t provider = {.opaque = &imports, .report = import_host_report,
+                                         .import = import_host_import, .import_release = import_host_release};
+    os64_dom_set_workers(k.binding, &provider);
+    FakeNet net = {0};
+    const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more};
+    os64_dom_set_network(k.binding, &network);
+
+    dom_script(&k, WORKER_ASSERT
+        "var S=WorkerGlobalScope.prototype;"
+        "assert(typeof importScripts==='function'&&importScripts.length===0);"
+        "assert(S.hasOwnProperty('importScripts')&&!self.hasOwnProperty('importScripts'),'importScripts is the scope\\'s');"
+        "assert(S.hasOwnProperty('fetch')&&!self.hasOwnProperty('fetch'),'fetch is the scope\\'s');"
+        "assert([XMLHttpRequest,XMLHttpRequestUpload,ProgressEvent,FileReader,Headers,Request,Response]"
+        ".every(function(f){return typeof f==='function'}));"
+        "assert(importScripts()===undefined);"
+        "importScripts('a.js');assert(A===1);"
+        "importScripts('a.js','/a.js');assert(A===3,'each runs, in order, one named twice twice');"
+        "function err(f){try{f()}catch(e){return e.name+':'+e.message}return 'none'}"
+        "var F=\"Failed to execute 'importScripts' on 'WorkerGlobalScope': \";"
+        "var e=err(function(){importScripts('missing.js')});"
+        "assert(e==='NetworkError:'+F+\"The script at 'https://page.test/missing.js' failed to load.\",e);"
+        "e=err(function(){importScripts('http://[')});"
+        "assert(e==='SyntaxError:'+F+\"The URL 'http://[' is invalid.\",e);"
+        "assert(err(function(){importScripts('throw.js')})==='Error:boom','a script\\'s own exception');"
+        "e=err(function(){importScripts('syntax.js')});"
+        "assert(e.indexOf('SyntaxError:'+F)===0&&e.length>('SyntaxError:'+F).length,e);"
+        "e=err(function(){importScripts('https://other.test/throw.js')});"
+        "assert(e==='NetworkError:'+F+\"The script at 'https://other.test/throw.js' failed to load.\",e);"
+        "e=err(function(){importScripts('https://other.test/syntax.js')});"
+        "assert(e.indexOf('NetworkError:')===0,'a muted script\\'s compile error says nothing of it: '+e);"
+        "importScripts('https://other.test/ok.js');assert(C===6,'a muted script runs');"
+        "self.A=0;self.B=0;e=err(function(){importScripts('a.js','missing.js','b.js')});"
+        "assert(e.indexOf('NetworkError:')===0&&A===1&&B===0,'a failure stops the rest');"
+        "self.A=0;e=err(function(){importScripts('a.js','http://[')});"
+        "assert(e.indexOf('SyntaxError:')===0&&A===0,'every URL is parsed before any is fetched');"
+        "importScripts('nest.js');assert(N===1&&B===1,'an imported script imports');"
+        "importScripts('where.js');assert(W.indexOf('moved.js')>=0,'its errors name its final address: '+W);"
+        "e=err(function(){importScripts({toString:function(){throw new TypeError('t')}})});"
+        "assert(e==='TypeError:t',e);",
+        "worker fetch: importScripts");
+    check(imports.imports == 14 && imports.releases == 12,
+          "worker fetch: each URL is asked once in order, and each script had is given back");
+    check(!imports.stopped, "worker fetch: an active task's stop says no");
+
+    /* An error that leaves an imported script uncaught is that script's:
+     * the error event names its address and its place, however deep the
+     * import (the kit's workers/capture12); one caught there and another
+     * thrown after are the worker's own. */
+    import_named_run(&k, "importScripts('deep.js')", "worker fetch: a nested import's throw");
+    check(imports.reports == 1 && !strcmp(imports.message, "Uncaught Error: boom") &&
+          !strcmp(imports.filename, "https://page.test/throw.js") && imports.line == 1,
+          "worker fetch: an import's uncaught throw names the import");
+    import_named_run(&k, "importScripts('deeper.js')", "worker fetch: a nested import's compile error");
+    check(imports.reports == 2 && strstr(imports.message, "Uncaught SyntaxError: Failed to execute 'importScripts'") ==
+          imports.message && !strcmp(imports.filename, "https://page.test/syntax.js") && imports.line == 1,
+          "worker fetch: an import's uncaught compile error names the import");
+    import_named_run(&k, "try{importScripts('throw.js')}catch(e){}\nthrow new Error('mine')",
+                     "worker fetch: an import's error caught, then the worker's own");
+    check(imports.reports == 3 && !strcmp(imports.message, "Uncaught Error: mine") &&
+          !strcmp(imports.filename, "https://page.test/worker.js") && imports.line == 2,
+          "worker fetch: a caught import error leaves the next one the worker's");
+    /* A muted import's code is another origin's wherever it runs later: a
+     * callback of its own that throws is "Script error." (HTML's muted
+     * errors). */
+    import_named_run(&k, "importScripts('https://other.test/later.js');queueMicrotask(later)",
+                     "worker fetch: a muted import's callback throws");
+    check(imports.reports == 4 && !strcmp(imports.message, "Script error.") && imports.filename[0] == '\0',
+          "worker fetch: a muted import's later throw says nothing of it");
+
+    const os64_dom_workers_t none = {0};
+    os64_dom_set_workers(k.binding, &none);
+    dom_script(&k, WORKER_ASSERT
+        "var e;try{importScripts('a.js')}catch(x){e=x}assert(e&&e.name==='NetworkError');",
+        "worker fetch: with no host import, a script cannot be had");
+
+    dom_script(&k, WORKER_ASSERT
+        "globalThis.got=null;fetch('x.txt').then(function(r){return r.text()}).then(function(t){got=t});"
+        "globalThis.piece=null;fetch('s.txt').then(function(r){return r.body.getReader().read()})"
+        ".then(function(c){piece=new TextDecoder().decode(c.value)});",
+        "worker fetch: fetch asks the host");
+    check(net.count == 2 && !strcmp(net.seen[0].url, "https://page.test/x.txt") &&
+          !strcmp(net.seen[0].referrer, "https://page.test/worker.js") && net.seen[0].mode == WAY_MODE_CORS,
+          "worker fetch: the request is named from the worker's address");
+    os64_dom_response_t whole = net_answer_of(200, "https://page.test/x.txt", "", "hi");
+    check(net_answer(&k, &net, 0, &whole) == OS64_JS_OK, "worker fetch: a whole answer is a task");
+    os64_dom_response_t head = net_answer_of(200, "https://page.test/s.txt", "", NULL);
+    head.has_body = true;
+    check(net_head(&k, &net, 1, &head) == OS64_JS_OK && net_piece(&k, &net, 1, "ab") == OS64_JS_OK &&
+          net_end(&k, &net, 1, true) == OS64_JS_OK, "worker fetch: a streamed answer's steps are tasks");
+    check(net.seen[1].mores > 0, "worker fetch: the body's reader asks for more");
+    dom_script(&k, WORKER_ASSERT "assert(got==='hi',String(got));assert(piece==='ab',String(piece));",
+               "worker fetch: both answers reach the script");
+
+    net.run_ok = true;
+    net.run_answer = net_answer_of(200, "https://page.test/y.txt", "", "sync");
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest();x.open('GET','y.txt',false);x.send();"
+        "assert(x.status===200&&x.responseText==='sync',x.status+' '+x.responseText);",
+        "worker fetch: a synchronous XMLHttpRequest");
+    check(net.runs == 1 && net.releases == 1 && !strcmp(net.seen[net.count - 1].referrer, "https://page.test/worker.js"),
+          "worker fetch: the synchronous request is run by the host and given back");
+    /* A worker's synchronous request may have a response type and a
+     * timeout; "document" and responseXML are a window's (the kit's
+     * workers/capture13). */
+    dom_script(&k, WORKER_ASSERT
+        "assert(!('responseXML' in XMLHttpRequest.prototype),'responseXML');"
+        "var x=new XMLHttpRequest();x.open('GET','y.txt',false);x.responseType='arraybuffer';x.send();"
+        "assert(x.response instanceof ArrayBuffer&&x.response.byteLength===4,String(x.response));"
+        "x=new XMLHttpRequest();x.open('GET','y.txt',false);x.responseType='document';"
+        "assert(x.responseType==='',x.responseType);x.timeout=300;assert(x.timeout===300);",
+        "worker fetch: a synchronous request with a response type");
+    net.run_stalls = true;
+    net.run_ms = &p2b_ms;
+    unsigned runs = net.runs, releases = net.releases;
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest(),ev=[],e=null;"
+        "['readystatechange','timeout','error','loadend'].forEach(function(n){"
+        "x.addEventListener(n,function(){ev.push(n+x.readyState)})});"
+        "x.open('GET','y.txt',false);x.timeout=300;try{x.send()}catch(c){e=c}"
+        "assert(e&&e.name==='TimeoutError',String(e));"
+        "assert(x.readyState===4&&x.status===0,x.readyState+' '+x.status);"
+        "assert(ev.join()==='readystatechange1',ev.join());",
+        "worker fetch: a synchronous request's timeout");
+    check(net.run_stopped && net.runs == runs + 1 && net.releases == releases,
+          "worker fetch: the timed-out request was stopped, nothing to give back");
+    net.run_stalls = net.run_stopped = false;
+    /* An answer that arrives after the timeout, before the host asked
+     * again, is a timeout and is given back; one that arrives before it
+     * is the response. */
+    net.run_late_ms = 1000;
+    releases = net.releases;
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest(),e=null;x.open('GET','y.txt',false);x.timeout=300;"
+        "try{x.send()}catch(c){e=c}"
+        "assert(e&&e.name==='TimeoutError',String(e));assert(x.status===0,String(x.status));",
+        "worker fetch: an answer after the timeout is a timeout");
+    check(net.releases == releases + 1, "worker fetch: the late answer was given back");
+    net.run_late_ms = 100;
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest();x.open('GET','y.txt',false);x.timeout=300;x.send();"
+        "assert(x.status===200&&x.responseText==='sync',x.status+' '+x.responseText);",
+        "worker fetch: an answer before the timeout is the response");
+    net.run_late_ms = 0;
+    net.run_ms = NULL;
+
+    dom_script(&k, WORKER_ASSERT
+        "globalThis.read=null;var fr=new FileReader();fr.onload=function(){read=fr.result};"
+        "fr.readAsText(new Blob(['fr']));",
+        "worker fetch: FileReader reads");
+    for (int i = 0; i < 4 && os64_dom_message_fire(k.binding, &out); i++) {}
+    dom_script(&k, WORKER_ASSERT "assert(read==='fr',String(read));", "worker fetch: FileReader's answer");
+    worker_fixture_free(&k);
 }

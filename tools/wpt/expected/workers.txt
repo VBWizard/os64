@@ -6,9 +6,12 @@
 # A dedicated worker (WORKERS.md, W1): its constructor, its messages both
 # ways and the clone they carry, close() and terminate(), its errors at
 # its global and at the Worker, WorkerLocation, WorkerNavigator and the
-# timers. importScripts and the .any.js pages' worker variants are W2's,
-# a MessagePort sent to a worker W3's; module, nested and shared workers
+# timers; importScripts (W2): its errors, nested imports, blob: imports,
+# and what an import's error tells. importscripts_mime's passes are not
+# here: the runner runs no .py handler, so every type there fails to load.
+# A MessagePort sent to a worker is W3's; module, nested and shared workers
 # are out of the design (WORKERS.md § What this settles, item 10).
+Worker-nested-importScripts-error.html	Tests that errors from the import scripts come from the expected file.
 Worker-simultaneous-errors.html	Test simultaneous errors on workers.
 Worker-structure-message.html	Tests sending structure message to/from worker.
 Worker-terminate-forever.html	Tests terminating a worker that is trying to run forever.
@@ -23,6 +26,9 @@ WorkerGlobalScope_ErrorEvent_colno.htm	 WorkerGlobalScope onerror event handler 
 WorkerGlobalScope_ErrorEvent_filename.htm	 WorkerGlobalScope onerror event handler argument: location 
 WorkerGlobalScope_ErrorEvent_lineno.htm	 WorkerGlobalScope onerror event handler argument: line 
 WorkerGlobalScope_ErrorEvent_message.htm	 WorkerGlobalScope onerror event handler argument: message 
+WorkerGlobalScope_importScripts.htm	 WorkerGlobalScope API: importScripts() 
+WorkerGlobalScope_importScripts_NetworkErr.htm	 importScripts() with non-existent script file 
+WorkerGlobalScope_importScripts_NosniffErr.htm	importScripts throws on 'nosniff' violation
 WorkerGlobalScope_setInterval.htm	 WorkerGlobalScope API: setInterval() 
 WorkerGlobalScope_setTimeout.htm	 WorkerGlobalScope API: setTimeout() 
 WorkerLocation.htm	 WorkerLocation object 
@@ -137,6 +143,39 @@ interfaces/WorkerUtils/WindowTimers/002.html	clearTimeout
 interfaces/WorkerUtils/WindowTimers/003.html	setInterval
 interfaces/WorkerUtils/WindowTimers/004.html	clearInterval
 interfaces/WorkerUtils/WindowTimers/005.html	setInterval when closing
+interfaces/WorkerUtils/importScripts/001.worker.html	001
+interfaces/WorkerUtils/importScripts/002.worker.html	002
+interfaces/WorkerUtils/importScripts/003.html	importScripts running scripts
+interfaces/WorkerUtils/importScripts/004.html	importScripts broken script
+interfaces/WorkerUtils/importScripts/005.html	importScripts separate scripts
+interfaces/WorkerUtils/importScripts/006.html	importScripts uncaught exception
+interfaces/WorkerUtils/importScripts/007.html	postMessage in importScripts
+interfaces/WorkerUtils/importScripts/008.html	variables and functions crossing importScripts boundary
+interfaces/WorkerUtils/importScripts/009.html	variables and functions crossing importScripts boundary, take 2
+interfaces/WorkerUtils/importScripts/010.html	importScripts(undefined)
+interfaces/WorkerUtils/importScripts/011.html	importScripts(null)
+interfaces/WorkerUtils/importScripts/012.html	importScripts(1)
+interfaces/WorkerUtils/importScripts/blob-url.worker.html	A revoked blob URL will fail
+interfaces/WorkerUtils/importScripts/blob-url.worker.html	Blob URLs work on importScripts
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Redirect-to-Cross-origin throw
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Redirect-to-cross-origin syntax error
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Same-origin syntax error
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Same-origin throw
+interfaces/WorkerUtils/importScripts/report-error-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: filename
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: lineno
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: filename
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: filename
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: lineno
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: message
 interfaces/WorkerUtils/navigator/002.html	navigator.appName
 interfaces/WorkerUtils/navigator/003.html	navigator.appVersion
 interfaces/WorkerUtils/navigator/004.html	navigator.platform
@@ -302,6 +341,11 @@ same-site-cookies/third-party.none.tentative.sub.https.window.html	opens a windo
 shared-worker-partitioned-cookies.tentative.https.html	opens a window (window.open), which the WPT runner does not run
 shared-worker-partitioned.tentative.html	opens a window (window.open), which the WPT runner does not run
 [passing]
+Worker-base64.any.worker.html	Tests that atob() / btoa() functions are exposed to workers
+Worker-call.worker.html	Test calling functions from WorkerContext.
+Worker-constructor-proto.any.worker.html	Tests that setting the proto of a built in constructor is not reset.
+Worker-custom-event.any.worker.html	Test CustomEvents on workers.
+Worker-formdata.any.worker.html	Test FormData interface object
 Worker-messageport.html	Test sending messages to workers with no port.
 Worker-multi-port.html	Test empty postMessage throws exception.
 Worker-multi-port.html	Test postMessage with incorrect ports throws exception
@@ -310,8 +354,14 @@ Worker-multi-port.html	Test postMessage with no port.
 Worker-multi-port.html	Test postMessage with no ports and empty array.
 Worker-multi-port.html	Test postMessage with null ports throws exception.
 Worker-multi-port.html	Test postMessage without sequence throws exception
+Worker-nested-importScripts-error.html	Tests that errors from the import scripts come from the expected file.
+Worker-replace-event-handler.any.worker.html	Tests that repeatedly setting 'onmessage' within a worker doesn't crash.
+Worker-replace-global-constructor.any.worker.html	Test replacing global constructors in a worker context.
+Worker-replace-self.any.worker.html	Test that self is not replaceable.
 Worker-simultaneous-errors.html	Test simultaneous errors on workers.
 Worker-structure-message.html	Tests sending structure message to/from worker.
+Worker-terminate-forever-during-evaluation.html	Worker is terminated during importScripts() call
+Worker-terminate-forever-during-evaluation.html	Worker is terminated during nested importScripts() call
 Worker-terminate-forever-during-evaluation.html	Worker is terminated during top-level script evaluation
 Worker-terminate-forever.html	Tests terminating a worker that is trying to run forever.
 Worker-timeout-cancel-order.html	Tests setting and canceling timeout in workers.
@@ -325,6 +375,9 @@ WorkerGlobalScope_ErrorEvent_colno.htm	 WorkerGlobalScope onerror event handler 
 WorkerGlobalScope_ErrorEvent_filename.htm	 WorkerGlobalScope onerror event handler argument: location 
 WorkerGlobalScope_ErrorEvent_lineno.htm	 WorkerGlobalScope onerror event handler argument: line 
 WorkerGlobalScope_ErrorEvent_message.htm	 WorkerGlobalScope onerror event handler argument: message 
+WorkerGlobalScope_importScripts.htm	 WorkerGlobalScope API: importScripts() 
+WorkerGlobalScope_importScripts_NetworkErr.htm	 importScripts() with non-existent script file 
+WorkerGlobalScope_importScripts_NosniffErr.htm	importScripts throws on 'nosniff' violation
 WorkerGlobalScope_setInterval.htm	 WorkerGlobalScope API: setInterval() 
 WorkerGlobalScope_setTimeout.htm	 WorkerGlobalScope API: setTimeout() 
 WorkerLocation.htm	 WorkerLocation object 
@@ -341,6 +394,8 @@ WorkerLocation_search.htm	 WorkerLocation URL decomposition IDL attribute: searc
 WorkerLocation_search_empty.htm	 WorkerLocation.search with empty <query> 
 WorkerLocation_search_fragment.htm	 WorkerLocation.search with <fragment> in <query> 
 WorkerLocation_search_nonexist.htm	 WorkerLocation.search  with no <query> component 
+WorkerNavigator-hardware-concurrency.any.worker.html	Test worker navigator hardware concurrency.
+WorkerNavigator.any.worker.html	Testing Navigator properties on workers.
 WorkerNavigator_appName.htm	 WorkerNavigator appName 
 WorkerNavigator_appVersion.htm	 WorkerNavigator appVersion 
 WorkerNavigator_onLine.htm	 WorkerNavigator.onLine 
@@ -369,6 +424,23 @@ Worker_script_mimetype.htm	data: URLs should load, despite the wrong MIME type
 Worker_terminate_event_queue.htm	 AbstractWorker terminate(): clear event queue 
 constructors/Worker/AbstractWorker.onerror.html	AbstractWorker.onerror
 constructors/Worker/Blob-url.html	Worker supports Blob url
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of addEventListener
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of atob
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of btoa
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of clearInterval
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of clearTimeout
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of close
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of dispatchEvent
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of importScripts
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of location
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of navigator
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of onerror
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of onmessage
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of postMessage
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of removeEventListener
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of self
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of setInterval
+constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of setTimeout
 constructors/Worker/Worker-constructor.html	Test Worker creation with empty script URL.
 constructors/Worker/Worker-constructor.html	Test invalid script URL.
 constructors/Worker/Worker-constructor.html	Test not existent script URL.
@@ -381,17 +453,127 @@ constructors/Worker/constructor-utf16-bom.html	Worker with UTF-16LE BOM
 constructors/Worker/ctor-1.html	1 as argument
 constructors/Worker/ctor-null.html	null as argument
 constructors/Worker/ctor-undefined.html	undefined as argument
+constructors/Worker/expected-self-properties.worker.html	existence of MessageChannel
+constructors/Worker/expected-self-properties.worker.html	existence of Worker
+constructors/Worker/expected-self-properties.worker.html	existence of XMLHttpRequest
 constructors/Worker/same-origin.html	data_url
 constructors/Worker/same-origin.html	non-parsable URL
+constructors/Worker/unexpected-self-properties.worker.html	existence of Audio
+constructors/Worker/unexpected-self-properties.worker.html	existence of ByteArray
+constructors/Worker/unexpected-self-properties.worker.html	existence of DOMParser
+constructors/Worker/unexpected-self-properties.worker.html	existence of Image
+constructors/Worker/unexpected-self-properties.worker.html	existence of Option
+constructors/Worker/unexpected-self-properties.worker.html	existence of Packages
+constructors/Worker/unexpected-self-properties.worker.html	existence of SVGUnitTypes
+constructors/Worker/unexpected-self-properties.worker.html	existence of SVGZoomAndPan
+constructors/Worker/unexpected-self-properties.worker.html	existence of SharedWorker
+constructors/Worker/unexpected-self-properties.worker.html	existence of XMLSerializer
+constructors/Worker/unexpected-self-properties.worker.html	existence of XPathEvaluator
+constructors/Worker/unexpected-self-properties.worker.html	existence of XSLTProcessor
+constructors/Worker/unexpected-self-properties.worker.html	existence of addEventStream
+constructors/Worker/unexpected-self-properties.worker.html	existence of alert
+constructors/Worker/unexpected-self-properties.worker.html	existence of attachEvent
+constructors/Worker/unexpected-self-properties.worker.html	existence of back
+constructors/Worker/unexpected-self-properties.worker.html	existence of captureEvents
+constructors/Worker/unexpected-self-properties.worker.html	existence of closed
+constructors/Worker/unexpected-self-properties.worker.html	existence of confirm
+constructors/Worker/unexpected-self-properties.worker.html	existence of defaultStatus
+constructors/Worker/unexpected-self-properties.worker.html	existence of detachEvent
+constructors/Worker/unexpected-self-properties.worker.html	existence of document
+constructors/Worker/unexpected-self-properties.worker.html	existence of event
+constructors/Worker/unexpected-self-properties.worker.html	existence of forward
+constructors/Worker/unexpected-self-properties.worker.html	existence of frameElement
+constructors/Worker/unexpected-self-properties.worker.html	existence of frames
+constructors/Worker/unexpected-self-properties.worker.html	existence of getComputedStyle
+constructors/Worker/unexpected-self-properties.worker.html	existence of getSelection
+constructors/Worker/unexpected-self-properties.worker.html	existence of history
+constructors/Worker/unexpected-self-properties.worker.html	existence of innerHeight
+constructors/Worker/unexpected-self-properties.worker.html	existence of innerWidth
+constructors/Worker/unexpected-self-properties.worker.html	existence of java
+constructors/Worker/unexpected-self-properties.worker.html	existence of length
+constructors/Worker/unexpected-self-properties.worker.html	existence of navigate
+constructors/Worker/unexpected-self-properties.worker.html	existence of netscape
+constructors/Worker/unexpected-self-properties.worker.html	existence of open
+constructors/Worker/unexpected-self-properties.worker.html	existence of opener
+constructors/Worker/unexpected-self-properties.worker.html	existence of opera
+constructors/Worker/unexpected-self-properties.worker.html	existence of outerHeight
+constructors/Worker/unexpected-self-properties.worker.html	existence of outerWidth
+constructors/Worker/unexpected-self-properties.worker.html	existence of pageXOffset
+constructors/Worker/unexpected-self-properties.worker.html	existence of pageYOffset
+constructors/Worker/unexpected-self-properties.worker.html	existence of parent
+constructors/Worker/unexpected-self-properties.worker.html	existence of print
+constructors/Worker/unexpected-self-properties.worker.html	existence of prompt
+constructors/Worker/unexpected-self-properties.worker.html	existence of releaseEvents
+constructors/Worker/unexpected-self-properties.worker.html	existence of removeEventStream
+constructors/Worker/unexpected-self-properties.worker.html	existence of screen
+constructors/Worker/unexpected-self-properties.worker.html	existence of screenLeft
+constructors/Worker/unexpected-self-properties.worker.html	existence of screenTop
+constructors/Worker/unexpected-self-properties.worker.html	existence of screenX
+constructors/Worker/unexpected-self-properties.worker.html	existence of screenY
+constructors/Worker/unexpected-self-properties.worker.html	existence of status
+constructors/Worker/unexpected-self-properties.worker.html	existence of stop
+constructors/Worker/unexpected-self-properties.worker.html	existence of sun
+constructors/Worker/unexpected-self-properties.worker.html	existence of top
+constructors/Worker/unexpected-self-properties.worker.html	existence of window
 constructors/Worker/use-base-url.html	Use the document base url when resolving worker URLs
+data-url.html	application/javascript MIME allowed
+data-url.html	communication goes both ways
+data-url.html	cross-origin worker
+data-url.html	empty MIME allowed
+data-url.html	indexedDB is inaccessible
+data-url.html	invalid javascript produces error
+data-url.html	text/plain MIME allowed
+data-url.html	worker has opaque origin
 dedicated-worker-from-blob-url.window.html	Blob URLs should not resolve relative to document base URL.
 dedicated-worker-from-blob-url.window.html	Creating a dedicated worker from a blob URL works immediately before revoking.
 dedicated-worker-from-blob-url.window.html	Creating a dedicated worker from a blob URL works.
 dedicated-worker-runtime-error-is-not-parse-error.html	JSON.parse() error dispatches ErrorEvent at Worker
 dedicated-worker-runtime-error-is-not-parse-error.html	eval() with syntax error dispatches ErrorEvent at Worker
+examples/fetch_tests_from_worker.html	Test that should pass
+examples/general.any.worker.html	Test that should pass
+examples/general.any.worker.html	Worker top-level script is a generated script.
+examples/general.worker.html	Test that should pass
+examples/general.worker.html	Worker top-level script is the .worker.js file itself.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: TEXT/HTML is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: TeXt/HtMl is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: Text/html is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: aaa/aaa is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: application/octet-stream is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: application/xml is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: image/png is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: potato/text is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/Html is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/csv is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/csv; charset=utf-8 is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/csv;bla;bla is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/csv;charset=utf-8 is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/html is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/plain is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: text/potato is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: video/mpeg is blocked.
+importscripts_mime.any.worker.html	importScripts() requires scripty MIME types: zzz/zzz is blocked.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for blob: URLs: application/javascript is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for blob: URLs: text/ecmascript is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for blob: URLs: text/javascript is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for blob: URLs: text/javascript; charset=utf-8 is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for blob: URLs: text/javascript;bla;bla is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for blob: URLs: text/javascript;charset=utf-8 is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for data: URLs: application/javascript is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for data: URLs: text/ecmascript is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for data: URLs: text/javascript is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for data: URLs: text/javascript; charset=utf-8 is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for data: URLs: text/javascript;bla;bla is allowed.
+importscripts_mime_local.any.worker.html	importScripts() requires scripty MIME types for data: URLs: text/javascript;charset=utf-8 is allowed.
+interfaces/DedicatedWorkerGlobalScope/EventTarget.worker.html	removeEventListener
+interfaces/DedicatedWorkerGlobalScope/EventTarget.worker.html	target
+interfaces/DedicatedWorkerGlobalScope/onmessage.worker.html	Setting onmessage to 1
+interfaces/DedicatedWorkerGlobalScope/onmessage.worker.html	Setting onmessage to 1 (again)
+interfaces/DedicatedWorkerGlobalScope/onmessage.worker.html	Setting onmessage to a function
+interfaces/DedicatedWorkerGlobalScope/onmessage.worker.html	Setting onmessage to an object
 interfaces/DedicatedWorkerGlobalScope/postMessage/event-ports-dedicated.html	e.ports in dedicated worker
 interfaces/DedicatedWorkerGlobalScope/postMessage/imagedata-cloned-canvas-in-array.html	posting an imagedata (from a cloned canvas) in an array
 interfaces/DedicatedWorkerGlobalScope/postMessage/message-event.html	Properties of the 'message' event
+interfaces/DedicatedWorkerGlobalScope/postMessage/return-value.worker.html	return value of postMessage
 interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-dictionary.html	Using dictionary as postMessage's second argument
 interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null-in-array.html	Using [null] in postMessage's second argument
 interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null.html	Using null in postMessage's second argument
@@ -418,6 +600,7 @@ interfaces/WorkerGlobalScope/close/sending-messages.html	close() and sending mes
 interfaces/WorkerGlobalScope/close/setInterval.html	close() and setInterval
 interfaces/WorkerGlobalScope/close/setTimeout.html	close() and setTimeout
 interfaces/WorkerGlobalScope/location/members.html	members of WorkerLocation
+interfaces/WorkerGlobalScope/location/returns-same-object.any.worker.html	location === location
 interfaces/WorkerGlobalScope/location/setting-members.html	setting members of WorkerLocation
 interfaces/WorkerGlobalScope/location/worker-separate-file.html	location with a worker in separate file
 interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html	Throw in message handler: classic: handler
@@ -452,23 +635,63 @@ interfaces/WorkerGlobalScope/onerror/message-classic-Error.html	Throw Error in t
 interfaces/WorkerGlobalScope/onerror/not-handled.html	Not handled evaluation error => Worker error listener
 interfaces/WorkerGlobalScope/onerror/not-handled.html	Not handled evaluation error => Worker.onerror handler
 interfaces/WorkerGlobalScope/onerror/propagate-to-window-onerror.html	onerror, "not handled" with only window.onerror defined
+interfaces/WorkerGlobalScope/self.any.worker.html	'self' in self
+interfaces/WorkerGlobalScope/self.any.worker.html	self = 1
+interfaces/WorkerGlobalScope/self.any.worker.html	self === self
+interfaces/WorkerGlobalScope/self.any.worker.html	self instanceof WorkerGlobalScope
 interfaces/WorkerUtils/WindowTimers/001.html	setTimeout
 interfaces/WorkerUtils/WindowTimers/002.html	clearTimeout
 interfaces/WorkerUtils/WindowTimers/003.html	setInterval
 interfaces/WorkerUtils/WindowTimers/004.html	clearInterval
 interfaces/WorkerUtils/WindowTimers/005.html	setInterval when closing
+interfaces/WorkerUtils/importScripts/001.worker.html	001
+interfaces/WorkerUtils/importScripts/002.worker.html	002
+interfaces/WorkerUtils/importScripts/003.html	importScripts running scripts
+interfaces/WorkerUtils/importScripts/004.html	importScripts broken script
 interfaces/WorkerUtils/importScripts/005.html	importScripts separate scripts
+interfaces/WorkerUtils/importScripts/006.html	importScripts uncaught exception
+interfaces/WorkerUtils/importScripts/007.html	postMessage in importScripts
+interfaces/WorkerUtils/importScripts/008.html	variables and functions crossing importScripts boundary
+interfaces/WorkerUtils/importScripts/009.html	variables and functions crossing importScripts boundary, take 2
+interfaces/WorkerUtils/importScripts/010.html	importScripts(undefined)
+interfaces/WorkerUtils/importScripts/011.html	importScripts(null)
+interfaces/WorkerUtils/importScripts/012.html	importScripts(1)
+interfaces/WorkerUtils/importScripts/blob-url.worker.html	A revoked blob URL will fail
+interfaces/WorkerUtils/importScripts/blob-url.worker.html	Blob URLs work on importScripts
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Redirect-to-Cross-origin throw
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Redirect-to-cross-origin syntax error
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Same-origin syntax error
+interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html	Same-origin throw
+interfaces/WorkerUtils/importScripts/report-error-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: filename
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: lineno
+interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: filename
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html	WorkerGlobalScope error event: message
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: error
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: filename
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: lineno
+interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html	WorkerGlobalScope error event: message
 interfaces/WorkerUtils/navigator/002.html	navigator.appName
 interfaces/WorkerUtils/navigator/003.html	navigator.appVersion
 interfaces/WorkerUtils/navigator/004.html	navigator.platform
 interfaces/WorkerUtils/navigator/005.html	navigator.userAgent
 interfaces/WorkerUtils/navigator/006.html	navigator.onLine
 interfaces/WorkerUtils/navigator/007.html	readonlyness of members of Navigator
+interfaces/WorkerUtils/navigator/008.worker.html	navigator properties are read-only
 interfaces/WorkerUtils/navigator/language.html	navigator.language
 modules/dedicated-worker-options-type.html	Test worker construction with an empty worker type.
 modules/dedicated-worker-options-type.html	Test worker construction with an unknown worker type.
 modules/dedicated-worker-options-type.html	Test worker construction with the "classic" worker type.
 modules/dedicated-worker-options-type.html	Test worker construction with the default worker type.
+name-property.html	Declaring name as an accidental global must not cause a harness error for DedicatedWorkerGlobalScope
+name-property.html	name property is replaceable for DedicatedWorkerGlobalScope
+name-property.html	name property value for DedicatedWorkerGlobalScope
 postMessage_DataCloneErr.htm	 postMessage() with WorkerNavigator 
 postMessage_clone_port.htm	 postMessage(): clone a port 
 postMessage_clone_port_error.htm	 postMessage(): cloning source port 
@@ -492,9 +715,83 @@ same-origin-check.sub.html	Worker: same-origin-to-cross-origin-redirect (module)
 same-origin-check.sub.html	Worker: same-origin-to-cross-origin-to-same-origin-redirect (classic)
 same-origin-check.sub.html	Worker: same-origin-to-cross-origin-to-same-origin-redirect (module)
 semantics/encodings/001.html	encoding, dedicated worker
+semantics/interface-objects/001.worker.html	The ArrayBuffer interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Blob interface object should be exposed.
+semantics/interface-objects/001.worker.html	The ByteLengthQueuingStrategy interface object should be exposed.
+semantics/interface-objects/001.worker.html	The CountQueuingStrategy interface object should be exposed.
+semantics/interface-objects/001.worker.html	The CustomEvent interface object should be exposed.
+semantics/interface-objects/001.worker.html	The DOMException interface object should be exposed.
+semantics/interface-objects/001.worker.html	The DataView interface object should be exposed.
+semantics/interface-objects/001.worker.html	The DedicatedWorkerGlobalScope interface object should be exposed.
+semantics/interface-objects/001.worker.html	The ErrorEvent interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Event interface object should be exposed.
+semantics/interface-objects/001.worker.html	The EventTarget interface object should be exposed.
+semantics/interface-objects/001.worker.html	The File interface object should be exposed.
+semantics/interface-objects/001.worker.html	The FileList interface object should be exposed.
+semantics/interface-objects/001.worker.html	The FileReader interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Float16Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Float32Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Float64Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The FormData interface object should be exposed.
+semantics/interface-objects/001.worker.html	The ImageData interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Int16Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Int32Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Int8Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The MessageChannel interface object should be exposed.
+semantics/interface-objects/001.worker.html	The MessageEvent interface object should be exposed.
+semantics/interface-objects/001.worker.html	The MessagePort interface object should be exposed.
+semantics/interface-objects/001.worker.html	The ProgressEvent interface object should be exposed.
+semantics/interface-objects/001.worker.html	The PromiseRejectionEvent interface object should be exposed.
+semantics/interface-objects/001.worker.html	The ReadableStream interface object should be exposed.
+semantics/interface-objects/001.worker.html	The URL interface object should be exposed.
+semantics/interface-objects/001.worker.html	The URLSearchParams interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Uint16Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Uint32Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Uint8Array interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Uint8ClampedArray interface object should be exposed.
+semantics/interface-objects/001.worker.html	The Worker interface object should be exposed.
+semantics/interface-objects/001.worker.html	The WorkerGlobalScope interface object should be exposed.
+semantics/interface-objects/001.worker.html	The WorkerLocation interface object should be exposed.
+semantics/interface-objects/001.worker.html	The WorkerNavigator interface object should be exposed.
+semantics/interface-objects/001.worker.html	The WritableStream interface object should be exposed.
+semantics/interface-objects/001.worker.html	The XMLHttpRequest interface object should be exposed.
+semantics/interface-objects/001.worker.html	The XMLHttpRequestEventTarget interface object should be exposed.
+semantics/interface-objects/001.worker.html	The XMLHttpRequestUpload interface object should be exposed.
+semantics/interface-objects/002.worker.html	The AbstractView interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The AbstractWorker interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The ApplicationCache interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The Audio interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The BeforeUnloadEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The CanvasPath interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The CanvasProxy interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The CanvasRenderingContext2D interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The CompositionEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The DOMImplementation interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The Database interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The DrawingStyle interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The FocusEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The HTMLCanvasElement interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The HashChangeEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The IDBEnvironment interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The InputEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The KeyboardEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The Location interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The MouseEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The Navigator interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The PageTransitionEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The Path interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The PopStateEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The SharedWorker interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The SharedWorkerGlobalScope interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The UIEvent interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The VTTCue interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The VTTRegion interface object should not be exposed.
+semantics/interface-objects/002.worker.html	The WheelEvent interface object should not be exposed.
 semantics/multiple-workers/001.html	dedicated
 semantics/multiple-workers/002.html	creating 3 sibling dedicated workers
 semantics/multiple-workers/exposure.any.html	Worker exposure
+semantics/multiple-workers/exposure.any.worker.html	SharedWorker exposure
+semantics/multiple-workers/exposure.any.worker.html	Worker exposure
 semantics/run-a-worker/001.html	worker global scope, dedicated worker
 semantics/run-a-worker/003.html	worker
 semantics/structured-clone/dedicated.html	A detached ArrayBuffer cannot be transferred
@@ -631,4 +928,17 @@ semantics/structured-clone/dedicated.html	primitive string, lone high surrogate
 semantics/structured-clone/dedicated.html	primitive string, lone low surrogate
 semantics/structured-clone/dedicated.html	primitive true
 semantics/structured-clone/dedicated.html	primitive undefined
+worker-performance.worker.html	Can use clearMarks and clearMeasures in workers
+worker-performance.worker.html	Can use performance.getEntriesByName in workers
+worker-performance.worker.html	Can use performance.getEntriesByType in workers
+worker-performance.worker.html	Can use performance.mark in workers
+worker-performance.worker.html	Can use performance.measure in workers
+worker-performance.worker.html	Can use performance.now in workers
+worker-performance.worker.html	Performance marks and measures seem to be working correctly in workers
+worker-performance.worker.html	There are no navigation type performance entries in workers
+worker-performance.worker.html	performance.clearResourceTimings in workers
+worker-performance.worker.html	performance.navigation is not available in workers
+worker-performance.worker.html	performance.setResourceTimingBufferSize in workers
+worker-performance.worker.html	performance.timing is not available in workers
+worker-performance.worker.html	performance.toJSON is available in workers
 worker-url-encoding.html	Worker URL is parsed using document encoding
