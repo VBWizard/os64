@@ -157,7 +157,7 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
      * later refused or goes stale, as HTML does not restart an aborted
      * navigation. */
     if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
-    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);
+    else if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);
     return JS_UNDEFINED;
 }
 

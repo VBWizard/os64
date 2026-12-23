@@ -17982,7 +17982,7 @@ static void frames_load_cases(void) {
     frames_turn();
     Page *a=frames_of(&g.page,"a");
     check(frame_cancels==cancels+1 && a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED &&
-          os64_streq(a->load->url,"https://fixture.test/two.html") && !os64_html_iframe_src_marked(a->frame),
+          os64_streq(a->load->url,"https://fixture.test/two.html") && !os64_html_iframe_navigate_marked(a->frame),
           "frames load: a src set mid-fetch cancels the trip and queues the new address, the mark cleared");
     (void)frames_load_settle(NULL);
     check(os64_streq(frames_text_in(a,"x"),"two") && !frames_requested("https://fixture.test/one.html"),
@@ -23056,7 +23056,7 @@ static void frames_navigation_review_cases(void) {
     check(frames_js("var f=document.getElementById('t');f.src='k3.html';f.contentWindow.location.href='t2.html'"),
           "frame navigation doors: the page sets frame t's src, then asks it to go to t2.html");
     tf=frames_of(&g.page,"t");
-    check(tf!=NULL && !os64_html_iframe_src_marked(tf->frame),
+    check(tf!=NULL && !os64_html_iframe_navigate_marked(tf->frame),
           "frame navigation doors: the request unmarked the src at its ask");
     fnav_rounds();
     tf=frames_of(&g.page,"t");

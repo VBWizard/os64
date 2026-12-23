@@ -1253,7 +1253,7 @@ typedef struct Page {
     // last looked at (frames_follow), and at a root its cluster's removal
     // count. At a root, `turn_last` is the realm that ran the last task of
     // its rotation (realms_task): a frame's Page `identity`, 0 for the root.
-    uint64_t frames_placed, frames_src, frames_removed, turn_last;
+    uint64_t frames_placed, frames_navigate, frames_removed, turn_last;
     // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
     // for none (FrameLoad); the origin of the document it shows, its
     // parent's when `frame_inherits` (an about:blank document, and the
@@ -4825,7 +4825,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->frame_seen = true;
     page_origin(p, &child->frame_origin);
     child->frame_inherits = true;
-    os64_html_iframe_src_clear(element);
+    os64_html_iframe_navigate_clear(element);
     frame_navigate(child);
     child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
@@ -4940,12 +4940,12 @@ static void frames_follow(Page *p)
         // A `src` set is the frame's last ask, so its request still waiting
         // goes (os64_dom_context_navigation_cancel): a request asked after
         // the set would have cleared the mark.
-        uint64_t src = os64_html_iframe_src_stamp(doc);
-        if (src != p->frames_src) {
-            p->frames_src = src;
+        uint64_t src = os64_html_iframe_navigate_stamp(doc);
+        if (src != p->frames_navigate) {
+            p->frames_navigate = src;
             for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
-                if (!c->frame_going && os64_html_iframe_src_marked(c->frame)) {
-                    os64_html_iframe_src_clear(c->frame);
+                if (!c->frame_going && os64_html_iframe_navigate_marked(c->frame)) {
+                    os64_html_iframe_navigate_clear(c->frame);
                     os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));
                     frame_navigate(c);
                 }
@@ -5533,7 +5533,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     if (head == NULL ||
         !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
         c->frame_modified = 0;
-    c->frames_placed = c->frames_src = 0;
+    c->frames_placed = c->frames_navigate = 0;
 }
 
 // `c` shows `doc` and `state` from now on (a parse's document, which may

@@ -2825,21 +2825,21 @@ static void t_iframe_src(void)
                                       "<div id=d src=x></div><svg><iframe id=s></iframe></svg>");
     check(doc && !doc->refusal, "iframe src: parsed fixture");
     HNode *f = id_in(doc, "f"), *g = id_in(doc, "g"), *d = id_in(doc, "d"), *s = id_in(doc, "s");
-    check(os64_html_iframe_src_stamp(doc) == 0 && !os64_html_iframe_src_marked(f) && !os64_html_iframe_src_marked(g),
+    check(os64_html_iframe_navigate_stamp(doc) == 0 && !os64_html_iframe_navigate_marked(f) && !os64_html_iframe_navigate_marked(g),
           "iframe src: the parser marks nothing");
-    check(os64_html_iframe_src_stamp(NULL) == 0 && !os64_html_iframe_src_marked(NULL) &&
-          !os64_html_iframe_src_marked(f->first_child), "iframe src: NULL and a non-element answer nothing");
-    os64_html_iframe_src_clear(NULL);
-#define MARKS(what, node, call) do { os64_html_iframe_src_clear(node); uint64_t was = os64_html_iframe_src_stamp(doc); \
-        bool ok = (call); check(ok && os64_html_iframe_src_marked(node) && os64_html_iframe_src_stamp(doc) == was + 1, \
+    check(os64_html_iframe_navigate_stamp(NULL) == 0 && !os64_html_iframe_navigate_marked(NULL) &&
+          !os64_html_iframe_navigate_marked(f->first_child), "iframe src: NULL and a non-element answer nothing");
+    os64_html_iframe_navigate_clear(NULL);
+#define MARKS(what, node, call) do { os64_html_iframe_navigate_clear(node); uint64_t was = os64_html_iframe_navigate_stamp(doc); \
+        bool ok = (call); check(ok && os64_html_iframe_navigate_marked(node) && os64_html_iframe_navigate_stamp(doc) == was + 1, \
                                 "iframe src: %s marks it", what); } while (0)
-#define LEAVES(what, node, call) do { os64_html_iframe_src_clear(node); uint64_t was = os64_html_iframe_src_stamp(doc); \
-        bool ok = (call); check(ok && !os64_html_iframe_src_marked(node) && os64_html_iframe_src_stamp(doc) == was, \
+#define LEAVES(what, node, call) do { os64_html_iframe_navigate_clear(node); uint64_t was = os64_html_iframe_navigate_stamp(doc); \
+        bool ok = (call); check(ok && !os64_html_iframe_navigate_marked(node) && os64_html_iframe_navigate_stamp(doc) == was, \
                                 "iframe src: %s leaves it", what); } while (0)
     MARKS("a new value", f, !os64_html_set_attr(doc, f, "src", "b.html", 6));
-    check(!os64_html_iframe_src_marked(g), "iframe src: the mark is that iframe's alone");
-    os64_html_iframe_src_clear(f);
-    check(!os64_html_iframe_src_marked(f), "iframe src: clearing it");
+    check(!os64_html_iframe_navigate_marked(g), "iframe src: the mark is that iframe's alone");
+    os64_html_iframe_navigate_clear(f);
+    check(!os64_html_iframe_navigate_marked(f), "iframe src: clearing it");
     size_t before = allocations;
     MARKS("the value it has (a reload)", f, !os64_html_set_attr(doc, f, "src", "b.html", 6));
     check(allocations == before, "iframe src: marking allocates nothing");
@@ -2880,20 +2880,20 @@ static void t_iframe_src(void)
     MARKS("and setting it again", g, !os64_html_set_attr(doc, g, "src", "e.html", 6));
     // Clearing a node that is no iframe changes nothing, the iframe's mark
     // and the stamp included.
-    uint64_t stamp = os64_html_iframe_src_stamp(doc);
+    uint64_t stamp = os64_html_iframe_navigate_stamp(doc);
     HNode *text = os64_html_create_text(doc, "t", 1, NULL);
-    os64_html_iframe_src_clear(d);
-    os64_html_iframe_src_clear(text);
-    os64_html_iframe_src_clear(doc->document);
-    check(text && !os64_html_iframe_src_marked(d) && !os64_html_iframe_src_marked(text) &&
-              os64_html_iframe_src_marked(g) && os64_html_iframe_src_stamp(doc) == stamp,
+    os64_html_iframe_navigate_clear(d);
+    os64_html_iframe_navigate_clear(text);
+    os64_html_iframe_navigate_clear(doc->document);
+    check(text && !os64_html_iframe_navigate_marked(d) && !os64_html_iframe_navigate_marked(text) &&
+              os64_html_iframe_navigate_marked(g) && os64_html_iframe_navigate_stamp(doc) == stamp,
           "iframe src: clearing a div, a text node or the document changes nothing");
     // A parsed fragment (innerHTML) is the parser's: no mark.
     const char *inner = "<iframe id=inner src=a.html></iframe>";
     int64_t parsed_as = 0;
     HNode *frag = os64_html_parse_fragment(doc, d, inner, strlen(inner), false, &parsed_as);
-    check(frag && frag->first_child && !os64_html_iframe_src_marked(frag->first_child) &&
-              os64_html_iframe_src_stamp(doc) == stamp,
+    check(frag && frag->first_child && !os64_html_iframe_navigate_marked(frag->first_child) &&
+              os64_html_iframe_navigate_stamp(doc) == stamp,
           "iframe src: a parsed fragment marks nothing");
 
     // A namespaced `src` is not the iframe's, and a set by qualified name
@@ -2908,7 +2908,7 @@ static void t_iframe_src(void)
     MARKS("then a set by name, in none", made, !os64_html_set_attr(doc, made, "src", "i.html", 6));
     // A clone is not marked: a host reads its src when it is placed.
     HNode *copy = os64_html_clone(doc, made, false, &why);
-    check(copy && os64_html_iframe_src_marked(made) && !os64_html_iframe_src_marked(copy),
+    check(copy && os64_html_iframe_navigate_marked(made) && !os64_html_iframe_navigate_marked(copy),
           "iframe src: a clone carries no mark");
 #undef MARKS
 #undef LEAVES
@@ -2921,10 +2921,10 @@ static void t_iframe_src(void)
     check(!os64_html_group_add(group, first, 0) && !os64_html_group_add(group, second, 1), "iframe src: group made");
     HNode *m = id_in(second, "m");
     os64_html_hold(second, m);
-    check(!os64_html_set_attr(second, m, "src", "a.html", 6) && os64_html_iframe_src_marked(m), "iframe src: marked");
-    uint64_t joined = os64_html_iframe_src_stamp(first);
-    check(!os64_html_adopt(first, first->document, m) && os64_html_iframe_src_marked(m) &&
-              os64_html_iframe_src_stamp(first) == joined,
+    check(!os64_html_set_attr(second, m, "src", "a.html", 6) && os64_html_iframe_navigate_marked(m), "iframe src: marked");
+    uint64_t joined = os64_html_iframe_navigate_stamp(first);
+    check(!os64_html_adopt(first, first->document, m) && os64_html_iframe_navigate_marked(m) &&
+              os64_html_iframe_navigate_stamp(first) == joined,
           "iframe src: adoption keeps the mark and raises nothing in the new document");
     os64_html_release(first, m);
     os64_html_group_free(group);

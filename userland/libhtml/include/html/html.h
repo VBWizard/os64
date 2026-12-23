@@ -630,9 +630,9 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
  * stamp it does not raise). Marking tests the element's tag before any
  * name, and allocates nothing. NULL answers zero and false; a node that is
  * no HTML iframe is never marked, and clearing it does nothing. */
-uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc);
-bool os64_html_iframe_src_marked(const os64_html_node_t *node);
-void os64_html_iframe_src_clear(const os64_html_node_t *node);
+uint64_t os64_html_iframe_navigate_stamp(const os64_html_document_t *doc);
+bool os64_html_iframe_navigate_marked(const os64_html_node_t *node);
+void os64_html_iframe_navigate_clear(const os64_html_node_t *node);
 /* THE INSERTION FACT: whether an HTML iframe was CONNECTED with an address.
  * It is decided at each link that connects the iframe (its shadow-including
  * root becomes a document), by the parser's links as by any verb's, from

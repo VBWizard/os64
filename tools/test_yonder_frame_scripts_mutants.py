@@ -615,7 +615,7 @@ mutants = [
      '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if',
      '    if (0) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if', NAV),
     ('nav-request-keeps-the-src-mark', NAVAUTH,
-     '    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);',
+     '    else if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);',
      '', NAV),
     ('nav-src-keeps-the-request', YONDER,
      '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',

@@ -551,18 +551,18 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->iframe_placed : 0;
 }
-uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc)
+uint64_t os64_html_iframe_navigate_stamp(const os64_html_document_t *doc)
 {
-    return doc ? ((const HDoc *)doc)->iframe_src : 0;
+    return doc ? ((const HDoc *)doc)->iframe_navigate : 0;
 }
-bool os64_html_iframe_src_marked(const os64_html_node_t *node)
+bool os64_html_iframe_navigate_marked(const os64_html_node_t *node)
 {
-    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_SRC);
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_NAVIGATE);
 }
-void os64_html_iframe_src_clear(const os64_html_node_t *node)
+void os64_html_iframe_navigate_clear(const os64_html_node_t *node)
 {
     if (node && d_iframe(node))
-        *h_word(node) &= ~H_IFRAME_SRC;
+        *h_word(node) &= ~H_IFRAME_NAVIGATE;
 }
 bool os64_html_iframe_addressed(const os64_html_node_t *node)
 {
