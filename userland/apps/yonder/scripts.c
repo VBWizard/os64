@@ -215,10 +215,10 @@ struct yonder_scripts {
     // kept, which then resolves only absolute references.
     char *base;
     // A member whose document inherits its origin (about:blank or
-    // about:srcdoc): the address of the document it inherits from, its
-    // holder's or the root's, a copy, which its document.cookie is of
-    // (requester_address); NULL for any other host, whose cookies are its
-    // own address's.
+    // about:srcdoc), or is an about:blank a script asked for: the address
+    // its holder's cookies are of, or the root's, a copy, which its
+    // document.cookie is of (requester_address, member_asks_as); NULL for
+    // any other host, whose cookies are its own address's.
     char *requester;
     // The document's module map when the Modern Web surface is on, its
     // realm's loader (modules.h): a root's made with its runtime, a
@@ -1944,10 +1944,10 @@ static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_n
 }
 
 // The snapshot, at the ask: the source's activation, whether the target
-// has loaded, and the source's address and origin (the options'
-// navigation_source), which the request carries to its perform, so it is
-// performed from the document that asked whatever becomes of that
-// document's window before its turn. The source's authority is judged here
+// has loaded, and the source's address, origin, base and encryption (the
+// options' navigation_source), which the request carries to its perform,
+// so it is performed from the document that asked whatever becomes of
+// that document's window before its turn. The source's authority is judged here
 // and at no later point: a source allowed now and replaced, even by a
 // document of another origin, before the frames' turn is still performed,
 // from this record, as HTML starts a navigation at its ask; and no later
@@ -1977,16 +1977,18 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
         return false;
     }
     bool fits = s->options.navigation_source != NULL
-        ? s->options.navigation_source(s->options.opaque, from, out->source_url, sizeof(out->source_url),
-                                       &out->source_origin)
-        : os64_strcopy(out->source_url, sizeof(out->source_url), from->url) < sizeof(out->source_url);
+        ? s->options.navigation_source(s->options.opaque, from, out)
+        : os64_strcopy(out->source_url, sizeof(out->source_url), from->url) < sizeof(out->source_url) &&
+          os64_strcopy(out->source_base, sizeof(out->source_base), from->url) < sizeof(out->source_base);
     if (!fits) {
         yonder_diag_failed(s->options.diag, "navigation",
             "refused: the asking document's address is too long to carry");
         return false;
     }
-    if (s->options.navigation_source == NULL)
+    if (s->options.navigation_source == NULL) {
         out->source_origin = from->origin;
+        out->source_encrypted = false;
+    }
     out->transient_activation = yonder_scripts_activation_transient(from);
     out->target_loaded = s->options.navigation_loaded == NULL || s->options.navigation_loaded(s->options.opaque, to);
     out->restrictions = 0;
@@ -2033,7 +2035,9 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->activated = r->snapshot.transient_activation;
     os64_strcopy(out->url, sizeof(out->url), r->url);
     os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);
+    os64_strcopy(out->base, sizeof(out->base), r->snapshot.source_base);
     out->origin = r->snapshot.source_origin;
+    out->encrypted = r->snapshot.source_encrypted;
     take->taken = true;
 }
 
@@ -2091,24 +2095,25 @@ static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, cons
     return !out->opaque || os64_dom_cluster_opaque_origin_for(s->kept->cluster, out, out);
 }
 
-// The address a host's document.cookie is of: a member's that inherits its
-// origin, the address of the document it inherits from (Scripts.requester);
-// any other's, its own.
+// The address a host's document.cookie is of: a member's whose cookies are
+// its holder's, the address of that document (Scripts.requester); any
+// other's, its own.
 static const char *requester_address(const yonder_scripts_t *s)
 {
     return s->requester != NULL ? s->requester : s->url;
 }
 
 // Member `m` of root `s`'s page asks as its frame's origin `bound`
-// (frame_origin's): its requests are made from it, and a document that
-// `inherits` its origin (about:blank or about:srcdoc) has its cookies of
-// the address of the document it inherits from, `holder`'s or the root's.
-// False on no memory for that address.
+// (frame_origin's): its requests are made from it, and a document whose
+// cookies are its holder's (`holders`: one that inherits its origin,
+// about:blank or about:srcdoc, or an about:blank a script asked for,
+// yonder_frame_document_t.cookies_of_holder) has them of the address
+// `holder`'s are of, or the root's. False on no memory for that address.
 static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const yonder_frame_t *holder,
-                           bool inherits, const way_origin_t *bound)
+                           bool holders, const way_origin_t *bound)
 {
     m->origin = *bound;
-    if (!inherits)
+    if (!holders)
         return true;
     m->requester = keep(requester_address(holder != NULL ? holder->own : s));
     return m->requester != NULL;
@@ -2301,8 +2306,9 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     if (f == NULL)
         return result;
     f->own = member_new(s, f, doc, state, url, document);
+    bool holders = origin == NULL || (document != NULL && document->cookies_of_holder);
     if (f->own == NULL || !frame_origin(s, holder, origin, &f->origin) ||
-        !member_asks_as(f->own, s, holder, origin == NULL, &f->origin)) {
+        !member_asks_as(f->own, s, holder, holders, &f->origin)) {
         member_free(f->own);
         os64_free(f);
         return result;
@@ -2368,8 +2374,8 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     way_origin_t bound;
     os64_dom_child_t child = {0};
     yonder_scripts_t *next = member_new(s, f, doc, state, url, document);
-    if (next != NULL && frame_origin(s, holder, origin, &bound) &&
-        member_asks_as(next, s, holder, origin == NULL, &bound))
+    bool holders = origin == NULL || (document != NULL && document->cookies_of_holder);
+    if (next != NULL && frame_origin(s, holder, origin, &bound) && member_asks_as(next, s, holder, holders, &bound))
         child = frame_binding(s, next, &bound, &result.why);
     result.consumed = child.consumed;
     os64_js_outcome_t out;

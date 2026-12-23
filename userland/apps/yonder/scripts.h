@@ -153,13 +153,15 @@ typedef struct {
     // that no activation asks for replaces while it has not. NULL answers
     // loaded.
     bool (*navigation_loaded)(void *opaque, const yonder_scripts_t *target);
-    // With `frames`, asked as navigation_loaded is: the address (`url`,
-    // `cap` bytes) and origin of the document of `source` (the root host
-    // or a member) as it asks, which the navigation it asks is performed
-    // from whatever becomes of `source` before then. False when the address
-    // does not fit `cap`. NULL answers the host's own `url` and origin.
-    bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
-                              way_origin_t *origin);
+    // With `frames`, asked as navigation_loaded is: the record of the
+    // document of `source` (the root host or a member) as it asks, which
+    // the navigation it asks is performed from whatever becomes of
+    // `source` before then: its address, origin, document base URL and
+    // encryption (`out`'s source_url, source_origin, source_base,
+    // source_encrypted). False when an address does not fit. NULL
+    // answers the host's own `url` and origin, its `url` the base, and
+    // not encrypted.
+    bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, os64_dom_frame_nav_snapshot_t *out);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -413,12 +415,18 @@ typedef struct {
     // born about:blank and its window may be kept for the frame's first
     // same-origin document (os64_dom_context_create_initial).
     bool initial;
-    const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
-    // HTML's fallback base URL when the document inherits its creator's
-    // (an about:blank document of its parent's origin), copied: what its
+    const char *referrer;   // document.referrer, copied, as the host judged it; NULL for none
+    // HTML's fallback base URL when the document takes its creator's (an
+    // about:blank document of its parent's origin, or the base a script
+    // that asked for an about:blank had at its ask), copied: what its
     // scripts and its binding resolve relative references against before
     // its own `<base href>`, as the host read it now. NULL: its address.
     const char *base;
+    // Its cookies are of the address its holder's are of, though its
+    // origin is not its holder's: an about:blank a script asked for, of
+    // the asker's origin. The host's cookie door gives such a document
+    // none while its origin is not that address's.
+    bool cookies_of_holder;
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     bool loaded;            // its load has begun as well: its readiness starts "complete"
@@ -596,15 +604,18 @@ void yonder_frame_free(yonder_frame_t *frame);
 // the frames' turn takes it: what was asked and the address it resolved
 // to, whether libdom made it a replacement (the target not yet loaded and
 // no activation, or `replace()`), the source's transient activation when
-// it asked, and the asking document's address (`from`, the Referer) and
-// origin (the initiator) as they were at the ask. It names no window of
-// the source's: a request outlives its source (frames.h § NAVIGATION),
-// which may have been removed, replaced or navigated since.
+// it asked, and the asking document's address (`from`, the Referer),
+// origin (the initiator), document base URL (`base`) and encryption as
+// they were at the ask, which an about:blank it asks for is made of. It
+// names no window of the source's: a request outlives its source
+// (frames.h § NAVIGATION), which may have been removed, replaced or
+// navigated since.
 typedef struct {
     os64_dom_frame_nav_action_t action;
-    bool replace, activated;
+    bool replace, activated, encrypted;
     char url[OS64_DOM_URL_MAX];
     char from[OS64_DOM_URL_MAX];
+    char base[OS64_DOM_URL_MAX];
     way_origin_t origin;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
