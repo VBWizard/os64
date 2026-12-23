@@ -12,7 +12,8 @@
 //     the arrival's, the document left behind keeps its mode, the version
 //     and the placement stamp move, and every reader answers -1;
 //   - the promoted parser parses as the page parser does and finishes
-//     into the arena it does not own, its declarative policy included;
+//     into the arena it does not own, its declarative policy and srcdoc
+//     flag included (the flag the page parser's too);
 //   - each verb that says "the arena's document" means the current one,
 //     with both documents in the arena;
 //   - in an arena a verb disturbed before the arrival, the arrived document
@@ -552,12 +553,63 @@ static void t_arrival_declarative(void)
     }
 }
 
+// An iframe srcdoc document is in no quirks mode whatever its doctype asks,
+// and needs none (HTML § 13.2.6.4.1): the page parser and an arrival both
+// take the flag from `options`.
+static void t_arrival_srcdoc(void)
+{
+    static const struct {
+        const char *markup;
+        os64_html_quirks_t plain;
+        bool missing; // a plain parse reports missing-doctype
+    } cases[] = {
+        {"<p>x", OS64_HTML_QUIRKS, true},
+        {"<!doctype html><p>x", OS64_HTML_NO_QUIRKS, false},
+        {"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\"><p>x", OS64_HTML_QUIRKS, false},
+        {"<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"x\"><p>x", OS64_HTML_LIMITED_QUIRKS,
+         false},
+        {"<!doctype frameset><p>x", OS64_HTML_QUIRKS, false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        for (int srcdoc = 0; srcdoc < 2; srcdoc++)
+            for (int arrived = 0; arrived < 2; arrived++) {
+                os64_html_options_t opt = os64_html_options_default();
+                opt.charset = "utf-8";
+                opt.srcdoc = srcdoc;
+                os64_html_document_t *doc = NULL, *arena = NULL;
+                if (arrived) {
+                    arena = parse("");
+                    int64_t status = -1;
+                    os64_html_parser_t *p = os64_html_parser_for_arrival(arena, &opt, &status);
+                    if (p && !os64_html_document_promote(arena, p)) {
+                        os64_html_parser_feed(p, cases[i].markup, strlen(cases[i].markup));
+                        os64_html_parser_finish(p);
+                        doc = arena;
+                    }
+                } else {
+                    doc = parse_with(cases[i].markup, &opt);
+                }
+                bool missing = false;
+                for (size_t e = 0; doc && e < doc->parse_errors && e < 16; e++)
+                    missing |= !strcmp(doc->first_errors[e].name, "missing-doctype");
+                os64_html_quirks_t want = srcdoc ? OS64_HTML_NO_QUIRKS : cases[i].plain;
+                check(doc && doc->quirks == want && missing == (cases[i].missing && !srcdoc),
+                      "srcdoc %d, %s, case %zu: mode %d, missing-doctype %d", srcdoc,
+                      arrived ? "arrived" : "page parser", i, doc ? (int)doc->quirks : -1, missing);
+                if (arena)
+                    os64_html_document_free(arena);
+                else if (doc)
+                    os64_html_document_free(doc);
+            }
+}
+
 static void t_arrival(void)
 {
     t_arrival_construction();
     t_arrival_refused_promotes();
     t_arrival_promote();
     t_arrival_declarative();
+    t_arrival_srcdoc();
     t_arrival_two_documents();
     t_arrival_disturbed();
     t_arrival_out_of_memory();

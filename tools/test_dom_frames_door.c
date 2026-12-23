@@ -3677,6 +3677,9 @@ static const char door_base_reads[] =
     "globalThis.read={url:document.URL,href:location.href,baseURI:document.baseURI,a:a.href,"
     "pathname:a.pathname,img:img.src,link:link.href,base:base.href,input:input.src,action:form.action,"
     "sent:sent.action};form.remove();sent.remove();"
+    "const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href='t.css';document.body.append(sheet);"
+    "read.sheet=document.styleSheets.length?document.styleSheets[document.styleSheets.length-1].href:'none';"
+    "sheet.remove();"
     "try{read.request=new Request('r').url}catch(e){read.request=e.name}"
     "let threw='';try{new XMLHttpRequest().open('GET','x')}catch(e){threw=e.name}read.xhr=threw;";
 /* The resolutions a framed document's navigations make, through the door: a
@@ -3745,6 +3748,7 @@ static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "assert(read.baseURI==='https://a.test/dir/page#frag',read.baseURI);"
         "assert(read.a==='https://a.test/dir/x.html'&&read.pathname==='/dir/x.html',read.a);"
         "assert(read.img==='https://a.test/dir/p.png'&&read.link==='https://a.test/dir/s.css',read.img+' '+read.link);"
+        "assert(read.sheet==='https://a.test/dir/t.css','a sheet\\'s href: '+read.sheet);"
         "assert(read.base==='https://a.test/dir/page',read.base);"
         "assert(read.input==='https://a.test/dir/i.png'&&read.sent==='https://a.test/dir/go',read.input+' '+read.sent);"
         "assert(read.action==='about:blank','a form with no action reads the document\\'s address: '+read.action);"

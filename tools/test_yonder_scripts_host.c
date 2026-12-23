@@ -16685,16 +16685,17 @@ static void frames_child_cases(void) {
         return;
     }
 
-    /* A sandboxed or srcdoc iframe gets no Page, and no window when touched. */
+    /* A sandboxed iframe gets no Page, and no window when touched; a srcdoc
+     * one is born as any other (the srcdoc cases, test_yonder_frames_srcdoc.inc). */
     probe_page("<p id=out>-</p><iframe id=sb sandbox></iframe><iframe id=sd srcdoc='<p>x</p>'></iframe>"
                "<iframe id=ok></iframe>",true);
     frames_turn();
-    check(frames_children(&g.page)==1 && frames_of(&g.page,"ok")!=NULL,
-          "frames child: a sandboxed or srcdoc iframe is born no Page");
+    check(frames_children(&g.page)==2 && frames_of(&g.page,"ok")!=NULL && frames_of(&g.page,"sd")!=NULL,
+          "frames child: a sandboxed iframe is born no Page, a srcdoc one is");
     check(frames_js("document.getElementById('out').textContent=[document.getElementById('sb').contentWindow===null,"
                     "document.getElementById('sd').contentWindow===null].join(',')") &&
-          probe_text_is("out","true,true") && frames_children(&g.page)==1,
-          "frames child: and touched, it is refused a window");
+          probe_text_is("out","true,false") && frames_children(&g.page)==2,
+          "frames child: and touched, the sandboxed one is refused a window");
     probe_drop();
 
     /* The agent changed in Settings reaches the page and its live frame at
@@ -18007,7 +18008,7 @@ static void frames_load_cases(void) {
     frames_turn();
     Page *a=frames_of(&g.page,"a");
     check(frame_cancels==cancels+1 && a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED &&
-          os64_streq(a->load->url,"https://fixture.test/two.html") && !os64_html_iframe_src_marked(a->frame),
+          os64_streq(a->load->url,"https://fixture.test/two.html") && !os64_html_iframe_navigate_marked(a->frame),
           "frames load: a src set mid-fetch cancels the trip and queues the new address, the mark cleared");
     (void)frames_load_settle(NULL);
     check(os64_streq(frames_text_in(a,"x"),"two") && !frames_requested("https://fixture.test/one.html"),
@@ -19484,6 +19485,59 @@ static void frames_load_event_cases(void) {
     fload_settle();
     check(os64_streq(load_log(),"g,g element,f,a,page") && load_count_true(load_root()),
           "frame load: nested, the inner window, its iframe, the outer window, its iframe, then the page");
+    load_drop();
+
+    /* SRCDOC (F.12.1): a srcdoc frame, in the markup and made by the
+     * page's script, holds the page's load like a fetched one: its
+     * document parsed, its script run and its window loaded first. */
+    load_open(FLOAD_LOG "<iframe id=s srcdoc=\"<p id=x>s</p>" FRAME_NOTES("S") "\"></iframe>"
+              "<script>hear('s');var d=document.createElement('iframe');d.id='d';"
+              "d.srcdoc=\"<p>d</p><script>addEventListener('load',function(){parent.note('D')})<\\/script>\";"
+              "document.body.appendChild(d);hear('d')</script>");
+    fload_settle();
+    check(os64_streq(load_log(),"S,D,s,d,page") && load_count_true(load_root()),
+          "frame load: srcdoc frames, in the markup and made by script, each load before the page's load");
+    load_drop();
+
+    /* A srcdoc load's step does not spend the loads' turn: eight srcdoc
+     * frames, four slots, so two turns load them all, where a turn a
+     * frame held the page's load eight. */
+    frames_load_page("<p id=out>-</p>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>"
+                     "<iframe srcdoc='<p>s</p>'></iframe><iframe srcdoc='<p>s</p>'></iframe>",
+                     "http://fixture.test/page",true);
+    frames_turn();
+    int32_t queued=s_frame_queued, turns=0;
+    while (s_frame_loads>0 && turns<50) {
+        (void)frames_load_turn();
+        turns++;
+    }
+    int32_t shown=0;
+    for (Page *k=g.page.first_child;k!=NULL;k=k->next_sibling)
+        shown+=os64_streq(k->way.url,"about:srcdoc") && k->load==NULL;
+    check(queued==8 && turns==2 && shown==8 && nframe_jobs==0,
+          "frame load: eight srcdoc frames load in two of the loads' turns, four slots each, no trip");
+    if (turns!=2) printf("  %d turns, %d shown\n",(int)turns,(int)shown);
+    frames_load_drop();
+
+    /* The about:blank a frame is born with reads "complete" whatever load
+     * is queued behind it, a fetched one or a srcdoc one, as other
+     * browsers' initial about:blank does (chrome_f32_c2.txt), and so does
+     * the srcdoc document once loaded. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    load_open("<p id=out>-</p><script>var r=[];"
+              "function made(s){var f=document.createElement('iframe');s(f);document.body.appendChild(f);return f}"
+              "var p=made(function(f){f.src='f.html'}),s=made(function(f){f.srcdoc='<p>x</p>'});"
+              "function rs(f){try{return f.contentDocument.readyState+' '+f.contentDocument.URL}catch(e){return e.name}}"
+              "r.push(rs(p),rs(s));"
+              "addEventListener('load',function(){r.push(rs(p),rs(s));"
+              "document.getElementById('out').textContent=r.join('|')})</script>");
+    fload_settle();
+    check(probe_text_is("out","complete about:blank|complete about:blank|complete http://fixture.test/f.html|"
+                              "complete about:srcdoc"),
+          "frame load: the born about:blank reads complete with a fetched or a srcdoc load queued behind it");
     load_drop();
 
     /* ABOUT:BLANK (Q1): an iframe with no src, or about:blank, hears one
@@ -21793,6 +21847,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
 #include "test_yonder_frames_keep.inc"
+#include "test_yonder_frames_srcdoc.inc"
 #include "test_yonder_dsd_document.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -23097,7 +23152,7 @@ static void frames_navigation_review_cases(void) {
     check(frames_js("var f=document.getElementById('t');f.src='k3.html';f.contentWindow.location.href='t2.html'"),
           "frame navigation doors: the page sets frame t's src, then asks it to go to t2.html");
     tf=frames_of(&g.page,"t");
-    check(tf!=NULL && !os64_html_iframe_src_marked(tf->frame),
+    check(tf!=NULL && !os64_html_iframe_navigate_marked(tf->frame),
           "frame navigation doors: the request unmarked the src at its ask");
     fnav_rounds();
     tf=frames_of(&g.page,"t");
@@ -23134,13 +23189,16 @@ int main(void)
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
-         * load, its modules and its navigations alone; =input the input a
-         * frame takes alone; =nav a frame's navigations alone; =modules a
+         * load, its modules, its navigations and its srcdoc documents alone;
+         * =input the input a frame takes alone; =nav a frame's navigations
+         * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
          * frame's request answered after its realm retired, =keep a
-         * frame's first document in the window it was born with, =dsd the
+         * frame's first document in the window it was born with, =srcdoc a
+         * frame's srcdoc document, =events a frame's load and its
+         * parent's, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, and =all
@@ -23156,6 +23214,10 @@ int main(void)
             document_all_frame_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
+        } else if (os64_streq(only,"srcdoc")) {
+            frames_srcdoc_cases();
+        } else if (os64_streq(only,"events")) {
+            frames_load_event_cases();
         } else if (os64_streq(only,"dsd")) {
             declarative_shadow_page_cases();
             dsd_document_cases();
@@ -23194,6 +23256,7 @@ int main(void)
             frames_navigation_fairness_cases();
             frames_navigation_asker_cases();
             frames_navigation_review_cases();
+            frames_srcdoc_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -23613,6 +23676,7 @@ int main(void)
     forms_cost_cases();
     frames_motion_cases();
     frames_keep_cases();
+    frames_srcdoc_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
