@@ -1761,6 +1761,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.script_ran = NULL;
     dom->options.activate = NULL;
     dom->options.write = NULL;
+    dom->options.reopen = NULL;
     dom->options.timing = NULL;
     dom->options.zoom = NULL;
     dom->options.broken = NULL;
