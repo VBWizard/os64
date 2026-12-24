@@ -233,8 +233,8 @@ mutants = [
     ('hash-fragment', 'events', 'window', 'return set ? ask_url(dom, ctx, OS64_DOM_NAVIGATE_URL, value, true) : location_part(dom, ctx, magic);', 'return set ? ask_url(dom, ctx, OS64_DOM_NAVIGATE_URL, value, false) : location_part(dom, ctx, magic);'),
     ('checkbox-put-back', 'events', 'window', '        if (result == 0) {\n            int64_t status = os64_page_node_set_checked(dom->state, node, was);', '        if (false) {\n            int64_t status = os64_page_node_set_checked(dom->state, node, was);'),
     ('submit-event', 'events', 'window', 'return submit(dom, ctx, form, node, true);', 'return submit(dom, ctx, form, node, false);'),
-    ('write-no-insertion-point-throws', 'events', 'window', '    if (status == OS64_HTML_BAD_ARGUMENT) return d_error(ctx, "InvalidStateError", WRITE_ENDED);\n    return JS_UNDEFINED;', '    if (false && status == OS64_HTML_BAD_ARGUMENT) return d_error(ctx, "InvalidStateError", WRITE_ENDED);\n    return JS_UNDEFINED;'),
-    ('write-refusal-is-the-pages', 'events', 'window', '    if (status == OS64_HTML_BAD_ARGUMENT) return d_error(ctx, "InvalidStateError", WRITE_ENDED);\n    return JS_UNDEFINED;', '    if (status < 0) return d_error(ctx, "InvalidStateError", WRITE_ENDED);\n    return JS_UNDEFINED;'),
+    ('write-no-insertion-point-throws', 'events', 'window', '        if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT)\n            return d_error(ctx, "InvalidStateError", WRITE_ENDED);', '        if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT && false)\n            return d_error(ctx, "InvalidStateError", WRITE_ENDED);'),
+    ('write-refusal-is-the-pages', 'events', 'window', '        if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT)\n            return d_error(ctx, "InvalidStateError", WRITE_ENDED);', '        if (host_write(window, text, length) < 0)\n            return d_error(ctx, "InvalidStateError", WRITE_ENDED);'),
     ('write-joins-every-argument', 'events', 'window', '    for (; done < argc && ok; done++) {', '    for (; done < argc && done < 1 && ok; done++) {'),
     ('writeln-newline', 'events', 'window', "        if (line) text[at++] = '\\n';", '        (void)line;'),
     ('write-budget-before-host', 'events', 'window', '    if (ok && text == NULL) {\n        d_error(ctx, "QuotaExceededError", "document.write quota exceeded");\n        ok = false;\n    }', '    if (ok && text == NULL) return JS_UNDEFINED;'),
@@ -245,7 +245,7 @@ mutants = [
     ('innerhtml-born-started', 'events', 'content', 'if (fragment != NULL && d_script_mark_tree(dom, fragment) < 0) status = OS64_HTML_NO_MEMORY;\n        else if', 'if (false) status = OS64_HTML_NO_MEMORY;\n        else if'),
     ('clone-carries-started', 'events', 'node', 'if (copy != NULL && d_script_copy_marks(dom, node, copy) >= 0 &&', 'if (copy != NULL &&'),
     ('script-attribute-slot', 'events', 'node', '} else if (d_handler_attribute_set(dom, ctx, node, name.data) < 0) {', '} else if (false) {'),
-    ('script-mixins-connect', 'events', 'node', '    int ran = status >= 0 ? d_script_connected(dom, scripts, found) : 0;', '    int ran = 0;'),
+    ('script-mixins-connect', 'events', 'node', '    int ran = status >= 0 ? d_connected_run(dom, connects, found) : 0;', '    int ran = 0;'),
     ('round9-intersection-root-owner', 'realms', 'intersection', '    dom = d_owner(dom, o->root);\n    if (!d_window_document(dom, o->root)) return NULL;', '    if (!d_window_document(dom, o->root)) return NULL;'),
     ('round9-intersection-provider', 'realms', 'intersection', 'owner->intersections_provider != NULL &&\n            owner->intersections_provider(owner->intersections_opaque, s->batch + groups[i].at, count, &cost)', 'dom->intersections_provider != NULL &&\n            dom->intersections_provider(dom->intersections_opaque, s->batch + groups[i].at, count, &cost)'),
     ('round9-intersection-viewport', 'realms', 'intersection', 'if (owner->view.read != NULL) owner->view.read(owner->view.opaque, &view);', 'if (dom->view.read != NULL) dom->view.read(dom->view.opaque, &view);'),
@@ -1142,7 +1142,7 @@ with tempfile.TemporaryDirectory(prefix='os64-dom-mutants.') as directory:
             if result.returncode: print(f'COMPILE ERROR {name}\n{name}: did not build',flush=True);continue
             replaced=f'userland_libpage_{page_unit}.c.o' if page_unit else f'dom-{unit}.o'
             selected=[p for p in objects if p.name!=replaced]
-            result=subprocess.run(['cc','-fsanitize=address,undefined','-pthread','-Wl,-z,noexecstack','-Wl,--wrap=d_location_exotic_install','-Wl,--wrap=d_window_named_prototype',*maths,*map(str,selected),str(obj),'-o',str(binary)],cwd=root,stdout=log,stderr=log)
+            result=subprocess.run(['cc','-fsanitize=address,undefined','-pthread','-Wl,-z,noexecstack','-Wl,--wrap=d_location_exotic_install','-Wl,--wrap=d_window_named_prototype','-Wl,--wrap=os64_html_iframe_birth_owed',*maths,*map(str,selected),str(obj),'-o',str(binary)],cwd=root,stdout=log,stderr=log)
             if result.returncode: print(f'LINK ERROR {name}\n{name}: did not build',flush=True);continue
             compiled+=1
             result=subprocess.run(['timeout',PROBE_SECONDS,str(binary),run_mode],stdout=log,stderr=log,preexec_fn=child_limits)

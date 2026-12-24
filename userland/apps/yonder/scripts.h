@@ -561,6 +561,9 @@ bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
 bool yonder_frame_owed_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+// The birth loads the frame's document is owed (yonder_scripts_births),
+// run as those fires run a task.
+bool yonder_frame_births_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // One of the view's events for the frame's document (os64_dom_view_step on
 // its member's binding: the root's door, yonder_scripts_view_step, refuses
 // a member), run as those fires run a task. It stamps the member's view
@@ -909,6 +912,15 @@ void yonder_scripts_tree_gone(const void *tree);
 // for the census (os64_dom_custom_failure).
 bool yonder_scripts_reactions_owed(const yonder_scripts_t *scripts);
 bool yonder_scripts_reactions_run(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+// THE BORN BLANKS' LOADS (frames.h, os64_dom_births), with `frames` on:
+// due when an iframe was placed in the document since they were last
+// turned, and turned at each stop of the document's parser before any
+// script of its window runs (the root's parser calls, a frame's turn):
+// true when a load was dispatched, which runs as one task, counted and
+// judged. A page with no binding makes its runtime for them only when an
+// `onload` attribute could hear one, and otherwise takes the debts unheard.
+bool yonder_scripts_births_due(const yonder_scripts_t *scripts);
+bool yonder_scripts_births(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_scripts_custom_failure(const yonder_scripts_t *scripts, const char *name, char *out, size_t cap);
 // The page's posted messages and the binding's own tasks on their queue
 // (os64_dom_message_next/_fire/_kind): when the oldest was queued, on

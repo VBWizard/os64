@@ -48,6 +48,13 @@ and two forms you press Send in, one without <code>allow-forms</code>
 is another origin, which the page may not read, so its first two lines
 say they are not checked (the frame's own text says what it did) and the
 title counts the other lines.</li>
+<li><a href="frames-born-load.html">frames-born-load.html</a>: an
+iframe with no address (none, empty, spaces or <code>about:blank</code>)
+hears its blank document's load where it is inserted, one inserted with an
+address the script then removes hears its one load later, and a frame no
+script touched runs its body's <code>onload</code>. The left frame at the
+foot turns green; the right one stays plain. It reads the same served or
+as a file.</li>
 </ul>
 
 <h2>The frames these build on</h2>

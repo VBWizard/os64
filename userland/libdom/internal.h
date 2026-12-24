@@ -624,6 +624,10 @@ os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
 
 #define D_REALMS 65
+/* Birth loads dispatched inside one another, at most: Chrome 159's depth,
+ * measured with each load's listener inserting the next iframe (the kit's
+ * chrome_f35_bound.txt; the same with 200 frames of script between). */
+#define D_BIRTH_DEPTH_MAX 43
 /* How many of a member's refusals in a row an intersection or resize step
  * waits for, whole, before it passes that member's targets over and
  * commits the rest (intersection.c, resize.c). The count is each member's
@@ -713,6 +717,14 @@ struct os64_dom_cluster {
      * contentDocument for an iframe that holds no context. */
     os64_dom_frame_wanted_fn frame_wanted;
     void *frame_wanted_opaque;
+    /* The iframes whose birth loads are being dispatched, outermost first
+     * (birth_load.inc): the depth bound, and what d_birth_hearing asks. */
+    const os64_html_node_t *births[D_BIRTH_DEPTH_MAX];
+    size_t births_firing;
+    /* How many lists of connected nodes are being turned (birth_load.inc):
+     * while one is, an iframe still owed its birth load has not had its
+     * turn, and is given no window (d_frame_ask). */
+    size_t connects_turning;
     bool recovery_enabled, recovering, recovery_running, recovery_completed;
     bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
     uint64_t recovery_generation;
@@ -1273,6 +1285,9 @@ struct os64_dom {
     os64_dom_readiness_t readiness;
     uint32_t reopened;
     bool written_muted, window_loading;
+    /* The window's document's placement stamp at its last whole walk for
+     * birth loads (d_births_nested), which a stamp unmoved since skips. */
+    uint64_t births_placed;
     char *referrer;
     const os64_html_node_t *current_script;
     DValue *custom_prototype;
@@ -2284,8 +2299,44 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
-size_t d_script_collect(const os64_html_node_t *node,
-                        const os64_html_node_t **out, size_t cap);
+size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
+                         const os64_html_node_t **out, size_t cap);
+/* THE BIRTH LOAD (birth_load.inc; html.h § THE BIRTH LOAD has the debt). An
+ * HTML iframe that is owed its load and connected in the active document
+ * of a context of a cluster with frames (os64_dom_frames_wanted) hears it
+ * at its insertion: a verb's, after the move (d_tree_change, through
+ * d_connected_run; innerHTML's and setHTMLUnsafe's, which replace the
+ * children without it, through d_births_under); a written parse's, inside
+ * write() and close() (d_births_nested); the document's own parser's, at
+ * the host's next stop (os64_dom_births). The debt is taken first,
+ * whatever happens next, and a door that stops early takes the rest it
+ * holds; the load is dispatched only when the take answers that it is the
+ * iframe's (its attributes at the turn still keep the born document) and
+ * something could hear it (a `load` listener
+ * or handler property in any member of the cluster, or the iframe's own
+ * `onload` attribute) and fewer than D_BIRTH_DEPTH_MAX birth loads are
+ * being dispatched in the cluster, which is Chrome 159's depth (the kit's
+ * chrome_f35_bound.txt): a 44th inserted by the 43rd's listener is
+ * connected and hears nothing, and nothing is thrown. No window is made
+ * for the dispatch; a listener's touch of contentWindow makes it. */
+bool d_birth_iframe(const os64_html_node_t *node);
+/* What a verb collected, after the move, in tree order: each script through
+ * d_script_connected, each iframe through its birth load. -1 with an
+ * exception pending when the runtime's turn was stopped for good, every
+ * iframe after the stop's debt taken unheard. */
+int d_connected_run(os64_dom_t *dom, const os64_html_node_t *const *nodes, size_t count);
+/* The birth loads owed the iframes under `root` (its descendants) in
+ * `dom`'s document, or in the whole of `window`'s, inside the script now
+ * running, with frames on. -1 as d_connected_run. The whole document is
+ * walked only when its placement stamp has moved since the window's last
+ * such walk (os64_dom_t.births_placed), so a write that placed no iframe
+ * pays one compare. */
+int d_births_under(os64_dom_t *dom, const os64_html_node_t *root);
+int d_births_nested(os64_dom_t *window);
+/* Whether `window`'s frame element is hearing its birth load: an open()
+ * of the window's document inside that load mutes the reopened document's
+ * loads, as one inside the written end's element load does. */
+bool d_birth_hearing(const os64_dom_t *window);
 /* TWO KINDS OF CONNECTED. d_connected is DOM's: the node's tree hangs from
  * a document, any document, a document of its own (implementation.c)
  * included; isConnected and a `form` attribute's lookup ask it.

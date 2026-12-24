@@ -24,6 +24,7 @@ static struct {
     uint8_t end;                        /* the end's verdict: OS64_DOM_WRITTEN_* */
     const os64_html_node_t *element;    /* the frame element the end names */
     char log[2048];                     /* the verbs, in order */
+    char ends[8];                       /* each end: L inside the window's load (window_loading), n not */
 } s_fw;
 
 static void fw_log(const char *what)
@@ -73,6 +74,8 @@ static void fw_over(os64_dom_written_t *out)
 {
     out->end = s_fw.end;
     out->element = s_fw.muted ? NULL : s_fw.element;
+    size_t n = strlen(s_fw.ends);
+    if (n + 1 < sizeof(s_fw.ends)) s_fw.ends[n] = out->window_loading ? 'L' : 'n';
     (void)os64_html_parser_abandon(s_fw.parser);
     s_fw.parser = NULL;
     s_fw.promoted = false;
@@ -141,6 +144,24 @@ static os64_dom_script_answer_t fw_connected(void *opaque, const os64_html_node_
 }
 
 static const os64_dom_reopen_t kFwReopen = {fw_insertion, fw_prepare, fw_commit, fw_append, fw_resume, fw_close};
+
+/* A frame hook that makes no frame: frames on for the walk's case, whose
+ * iframe needs no window. */
+static void fw_no_frame(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)opaque; (void)holder; (void)element;
+}
+
+/* How many times libdom asked libhtml whether an iframe is owed its turn:
+ * one ask a node a birth walk visits (the link wraps the call). */
+static unsigned long s_fw_owed_asked;
+bool __real_os64_html_iframe_birth_owed(const os64_html_node_t *node);
+bool __wrap_os64_html_iframe_birth_owed(const os64_html_node_t *node);
+bool __wrap_os64_html_iframe_birth_owed(const os64_html_node_t *node)
+{
+    s_fw_owed_asked++;
+    return __real_os64_html_iframe_birth_owed(node);
+}
 
 static const os64_html_node_t *fw_by_id(const os64_html_node_t *n, const char *id)
 {
@@ -311,6 +332,19 @@ static void dom_frame_write_cases(void)
         fw_close_fixture(&w);
     }
 
+    /* The erase forgets the body's text in window's slots: a body written
+     * with the same `onload` as the document had feeds window's again. */
+    if (fw_open(&w, &kFwReopen)) {
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document,b='<body onload=\"window.h=1\">x</body>';"
+                     "d.open();d.write(b);d.close();var first=kid.onload!==null&&d.body.onload!==null;"
+                     "d.open();d.write(b);d.close();"
+                     "assert(first&&kid.onload!==null&&d.body.onload!==null,'the same text written again');"
+                     "d.open();d.write('<body>y</body>');d.close();assert(kid.onload===null,'and none without it');",
+                     "frame write: a body's onload written again with the same text feeds window's slot");
+        fw_close_fixture(&w);
+    }
+
     /* A document of another origin than the entry document's (each the
      * origin its binding stores, here its address's) is not opened, and
      * its host readies nothing. */
@@ -456,13 +490,15 @@ static void dom_frame_write_cases(void)
 
     /* A listener of the end before the window's load that reopens the
      * document ends the sequence: what was left belongs to a document
-     * that is gone. At readiness "interactive" Chrome 159 stops too; at
-     * DOMContentLoaded and "complete" it carries the old end on (DEBTS.md,
-     * a kept difference). */
+     * that is gone. At readiness "interactive" Chrome 159 stops too, its
+     * listeners added again after the reopen hearing nothing more (the
+     * kit's chrome_f35_mut.txt); at DOMContentLoaded and "complete" it
+     * carries the old end on (DEBTS.md, a kept difference). */
     static const struct {
         const char *at, *listener, *log;
     } fw_stops[] = {
-        {"interactive", "d.addEventListener('readystatechange',function(){if(d.readyState==='interactive')d.open()});",
+        {"interactive",
+         "d.addEventListener('readystatechange',function(){if(d.readyState==='interactive'){d.open();listen();}});",
          "rs:interactive"},
         {"DOMContentLoaded", "d.addEventListener('DOMContentLoaded',function(){d.open()});", "rs:interactive,dcl@kid"},
         {"complete", "d.addEventListener('readystatechange',function(){if(d.readyState==='complete')d.open()});",
@@ -507,6 +543,10 @@ static void dom_frame_write_cases(void)
         realm_script(w.f.parent, script,
                      closes ? "frame write: a document reopened and closed inside the window's load fires no load"
                             : "frame write: a reopen inside the window's load leaves the element its load");
+        /* The host is told which end ran inside the window's load, so a
+         * load it holds there is owed as one nobody hears. */
+        check(!strcmp(s_fw.ends, closes ? "nL" : "n"), "frame write: the end inside the window's load says so");
+        if (strcmp(s_fw.ends, closes ? "nL" : "n")) fprintf(stderr, "frame write: ends %s\n", s_fw.ends);
         fw_close_fixture(&w);
     }
 
@@ -551,6 +591,33 @@ static void dom_frame_write_cases(void)
                      "frame write: an ignored write with no prepare");
         check(strcmp(s_fw.log, "") == 0, "frame write: the insertion-only host was asked no verb");
         if (strcmp(s_fw.log, "")) fprintf(stderr, "frame write: verbs %s\n", s_fw.log);
+        fw_close_fixture(&w);
+    }
+
+    /* THE WALK'S COST: with frames on and an iframe in the written
+     * document, a write at the insertion point that places no iframe walks
+     * nothing for birth loads (the placement stamp, d_births_nested): two
+     * hundred writes after three hundred nodes ask libhtml's debt of a few
+     * hundred nodes in all, where a walk a write would ask it sixty
+     * thousand times. The iframe placed is still turned: its debt is
+     * taken by the walk after the write that placed it. Who hears that
+     * load is the frames door host's to prove; this fixture's child is
+     * made outside a frame and hears nothing. */
+    if (fw_open(&w, &kFwReopen)) {
+        os64_js_outcome_t out;
+        check(os64_dom_frames_wanted(w.f.cluster, fw_no_frame, NULL, &out) == OS64_JS_OK, "frame write walk: frames on");
+        unsigned long before = s_fw_owed_asked;
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;d.open();var h='<iframe id=f></iframe>';"
+                     "for(var i=0;i<300;i++)h+='<p>x</p>';"
+                     "d.write(h+'<script>for(var i=0;i<200;i++)document.write(\"<b>w</b>\")<\\/script>');d.close();"
+                     "assert(d.getElementsByTagName('b').length===200,'written: '+d.getElementsByTagName('b').length);",
+                     "frame write walk: two hundred writes beside an iframe");
+        unsigned long asked = s_fw_owed_asked - before;
+        const os64_html_node_t *placed = fw_by_id(s_fw.doc->document, "f");
+        check(placed != NULL && !__real_os64_html_iframe_birth_owed(placed), "frame write walk: the iframe placed was turned");
+        check(asked >= 1 && asked < 2000, "frame write walk: a write that placed no iframe walks nothing");
+        if (asked >= 2000) fprintf(stderr, "frame write walk: the debt was asked %lu times\n", asked);
         fw_close_fixture(&w);
     }
 

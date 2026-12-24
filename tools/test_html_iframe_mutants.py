@@ -66,10 +66,10 @@ mutants = [
      'iframe_attr_touched(had, changes, count, "src")))'),
     # The insertion fact: a srcdoc in no namespace, any value, is an address.
     ('addressed-ignores-srcdoc', CORE,
-     '            if (os64_html_attr_ns(at, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value)))',
-     '            if (src && src->value && iframe_src_addresses(src->value))'),
+     '    return os64_html_attr_ns(iframe, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value));',
+     '    return src && src->value && iframe_src_addresses(src->value);'),
     ('addressed-namespaced-srcdoc', CORE,
-     'os64_html_attr_ns(at, NULL, "srcdoc")', 'os64_html_attr(at, "srcdoc")'),
+     'os64_html_attr_ns(iframe, NULL, "srcdoc")', 'os64_html_attr(iframe, "srcdoc")'),
     # The iframe srcdoc document: no quirks whatever the doctype, and no
     # missing-doctype error or quirks without one; an arrival keeps the flag.
     ('srcdoc-quirks-doctype', TREE,
