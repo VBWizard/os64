@@ -902,15 +902,15 @@ root is never marked.
 
 **Decided here.**
 
-- **`window.name`** needs no libdom change. A root context's name is
-  already `os64_dom_context_create`'s argument; WO.3's opened window
-  passes the name the opener asked for. With frames off there is no
-  context and the window has no `name`, and a name a script sets does not
-  carry across the window's navigations (DEBTS.md). A root context whose
-  document has a parent link it has not disowned keeps its name when it
-  commits a document of another origin, as HTML keeps an auxiliary
-  window's ("finalize a cross-document navigation", step 4); any other
-  root's name is cleared there, as before.
+- **`window.name`** is the window's (IFRAME.md § The window's name): WO.3's
+  opened window starts with the name the opener asked for, and yonder
+  carries a name a script sets to the window's next document, frames off
+  (the binding's own store, libdom `browsing_context.inc` § THE WINDOW'S
+  NAME) or on (the root context's). A root keeps its name whatever the
+  origin of the document it commits, as Chrome 159 does where HTML clears
+  a non-auxiliary window's (DIVERGENCES.md); a navigation the opener
+  policy moves into another browsing context group clears it
+  (`coop_departs`).
 - **The host's `state` is a plain read of its table on the page's
   thread**: no lock, no allocation, no clock, since a page polls it.
 - **The host's take of a MESSAGE is the task**: libdom does not queue

@@ -2485,7 +2485,10 @@ case, an opener-policy switch committed with a document (`w_coop`,
 navigation that ends with no page clears nothing (`t_coop_204`'s load1,
 read after a 204 carrying the policy). The name a page sets is carried as
 it stands when the page is left, so a traversal shows the current name,
-not the one its entry was left with (`t_hist`).
+not the one its entry was left with (`t_hist`). HTML clears a top-level,
+non-auxiliary window's name on an origin-changing commit; yonder follows
+the capture, and a name a page sets is readable by the next site the
+window visits (DIVERGENCES.md § Windows a page opens).
 
 **The carry** (yonder.c § The window's name). yonder makes a cluster, and
 a binding, for each top document, so the name passes between them through
@@ -2493,9 +2496,9 @@ the window: HELLO gives an opened window its first; a top document's
 binding takes it before any author script (scripts.h `window_name_take`),
 into its root context's name with frames on or the binding's own with
 frames off; the binding's retire gives it back (`retiring`,
-`yonder_scripts_window_name`), at `page_departs` or whenever a failed
-runtime is retired. A document that makes no binding (scripts off, a
-text body) takes nothing, so the name passes it by.
+`yonder_scripts_window_name`), whatever the retire's cause, and the window
+lets its name go at exit only after every page is cleared. A document that
+makes no binding (scripts off, a text body) takes nothing, so the name passes it by.
 The clear moved from the head (`coop_commit`, where the sever stays) to
 the departure (`coop_departs`).
 
@@ -2531,7 +2534,8 @@ yonder's `YONDER_WINDOW_NAME_ONLY` (frames off and on: the probe's carry
 rows, a reload, a link, a replace, another origin and site, a redirect,
 Back,
 a 204, the policy, the opened window, the memory cuts, a retired root,
-the four leaving events) and `YONDER_WINDOWS_ONLY`'s policy and exchange
+the four leaving events, the window closed with a coming page holding the
+name) and `YONDER_WINDOWS_ONLY`'s policy and exchange
 cases; their mutants are `tools/test_window_name_mutants.py`. Page read
 by eye: `tools/pages/frames-name.html`. Booked with it:
 "A navigation answered 204 or 205 replaces the page with a blank
