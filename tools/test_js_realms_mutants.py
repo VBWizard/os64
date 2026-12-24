@@ -3,7 +3,8 @@
 
 Use tools/mutants_parallel.py test_js_realms_mutants.py:12 for isolated
 workers, each with an unmodified passing baseline. Direct execution restores
-the exact original runtime bytes after each case, including on interruption.
+the mutated source's exact original bytes after each case, including on
+interruption.
 """
 import argparse
 import pathlib
@@ -80,8 +81,8 @@ mutants = [
      'JS_Call(context, primary(realm->runtime)->promise_then, promise, 2, args)'),
     ('output-handle-primary', 'os64_write(realm->output_handle, bytes, size)',
      'os64_write(primary(runtime)->output_handle, bytes, size)'),
-    ('console-depth-primary', 'realm->console_depth != UINT32_MAX) realm->console_depth++;',
-     'realm->console_depth != UINT32_MAX) primary(realm->runtime)->console_depth++;'),
+    ('console-depth-primary', 'console_text_open(&s, realm, indent_size(realm->console_depth));',
+     'console_text_open(&s, realm, indent_size(primary(realm->runtime)->console_depth));'),
     ('exception-host-primary', 'os64_js_realm_t *realm = realm_for_context(runtime, context);\n    if (realm == NULL) jsport_fatal("exception context membership", __FILE__, __LINE__);',
      'os64_js_realm_t *realm = primary(runtime);\n    if (realm == NULL) jsport_fatal("exception context membership", __FILE__, __LINE__);'),
     ('late-module-owner-primary', 'caught(runtime, module->realm->context, reason);',
@@ -97,12 +98,14 @@ mutants = [
     ('console-owner-caller', 'os64_js_realm_t *realm = data_realm(context, data[2]);',
      'os64_js_realm_t *realm = JS_GetContextOpaque(context);'),
 ]
-source = root / RUNTIME
-original = source.read_bytes()
+# The mutants whose site is in a file runtime.c includes, not in runtime.c.
+ELSEWHERE = {'console-depth-primary': 'userland/libjs/runtime/console.inc'}
 failed = False
 for name, old, new in mutants:
     if args.only and args.only not in name:
         continue
+    source = root / ELSEWHERE.get(name, RUNTIME)
+    original = source.read_bytes()
     text = original.decode()
     if text.count(old) != 1:
         raise SystemExit(f'{name}: expected one mutation site, got {text.count(old)}')
@@ -129,5 +132,5 @@ for name, old, new in mutants:
     finally:
         source.write_bytes(original)
         if source.read_bytes() != original:
-            raise SystemExit('runtime restoration failed')
+            raise SystemExit(f'{source.name} restoration failed')
 raise SystemExit(failed)
