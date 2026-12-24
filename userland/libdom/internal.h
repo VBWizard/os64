@@ -1896,8 +1896,11 @@ bool d_same_object(JSValueConst value, const DValue *held);
  *     pointer compares, no allocation, no engine entry).
  *   - d_receiver_admit, for an object whose record names its binding
  *     (`owner`, read from the record by the caller in one load).
- * Either way, another binding than `dom` is admitted only when it is of
- * `dom`'s cluster and the caller's settings are of its origin (core.c
+ * (A node is the other case: its members, a document's makers among them,
+ * take the binding the node was made in, d_owner or d_creation_owner, as
+ * d_wrap does, and keep the node rules' own checks.)
+ * Through either function, another binding than `dom` is admitted only
+ * when it is of `dom`'s cluster and the caller's settings are of its origin (core.c
  * says why WebIDL asks no such question and this tripwire does). NULL,
  * with a TypeError pending, when there is no such binding
  * (d_throw_receiver's words, `expected` for d_receiver_admit: Blink's
@@ -1907,14 +1910,15 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * close together, and one whose install failed holds no object to be
  * found by. A receiver whose window has gone is answered as that
  * window's own member answers it (History's inactive document refuses,
- * for one); what its member reads through a provider is refused there
+ * for one, and a Storage refuses with a SecurityError, storage.c
+ * receiver); what its member reads through a provider is refused there
  * once its document has departed, as for its own member.
  * d_receiver_realm is where a member makes what it hands back: the
  * receiver's binding's realm, or `ctx` when that realm has been retired
  * (an object made there could never run). */
 typedef enum {
     D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES,
-    D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO
+    D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO, D_RECEIVER_SUBTLE
 } DReceiver;
 os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
 os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected);

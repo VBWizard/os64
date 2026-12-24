@@ -1007,7 +1007,9 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     DRange *r = range_of(dom, ctx, self, magic > M_COLLAPSED);
-    if (r == NULL) return JS_EXCEPTION;
+    /* The range's own binding, whichever window's member is called
+     * (internal.h § d_receiver_binding): a clone is made there. */
+    if (r == NULL || (dom = d_receiver_admit(dom, ctx, r->dom, "Expected a Range")) == NULL) return JS_EXCEPTION;
     Bounds b = bounds_of(r);
     switch (magic) {
     case M_START_CONTAINER: return d_wrap(dom, ctx, b.start);
@@ -1031,7 +1033,7 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         return result;
     }
     case M_CLONE_RANGE: {
-        JSValue copy = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);
+        JSValue copy = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);
         DRange *c = JS_IsException(copy) ? NULL : JS_GetOpaque(copy, dom->ranges->range_class);
         if (c != NULL) {
             (void)range_set(c, 0, b.start, b.start_offset);
@@ -1145,7 +1147,10 @@ static JSValue range_constructor(JSContext *ctx, JSValueConst new_target, int ar
     return object;
 }
 
-/* document.createRange(): both points at (this document, 0). */
+/* document.createRange(): both points at (this document, 0), the range
+ * the document's own binding's and made in its realm (DOM's "this's
+ * relevant realm"), whichever window's Document.prototype the member was
+ * taken from: the binding the document was made in, as d_wrap reads it. */
 static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                             JSValue *data)
 {
@@ -1155,7 +1160,11 @@ static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValue
     const os64_html_node_t *document = d_node(dom, ctx, self);
     if (document == NULL) return JS_EXCEPTION;
     if (document->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
-    return range_new(dom, ctx, JS_UNDEFINED, document);
+    if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+        return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+    os64_dom_t *owner = d_creation_owner(dom, document);
+    if (owner->ranges == NULL) return JS_ThrowTypeError(ctx, "Expected a document");
+    return range_new(owner, d_receiver_realm(owner, ctx), JS_UNDEFINED, document);
 }
 
 /* One member of StaticRangeInit, required. */

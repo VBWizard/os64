@@ -954,6 +954,18 @@ static JSValue frozen_empty_array(JSContext *ctx)
     return array;
 }
 
+/* The receiver's binding (internal.h § d_receiver_binding) of a
+ * Performance, a PerformanceTiming or a PerformanceNavigation: each holds
+ * its own record (d_performance_fresh), which names its binding, whichever
+ * window's member it is called with. NULL, with the receiver TypeError
+ * thrown, for another kind of object or a binding not admitted. */
+static os64_dom_t *performance_owner(os64_dom_t *dom, JSContext *ctx, JSValueConst self, JSClassID id,
+                                     const char *expected)
+{
+    const DValue *held = JS_GetOpaque(self, id);
+    return d_receiver_admit(dom, ctx, held != NULL ? held->dom : NULL, expected);
+}
+
 static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                   JSValue *data)
 {
@@ -974,7 +986,7 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     }
     if (magic >= N_TYPE && magic <= N_TIMING_JSON) {
         JSClassID want = magic == N_TIMING_JSON ? os64_js_class_id(&timing_slot) : os64_js_class_id(&navigation_slot);
-        if (JS_GetOpaque(self, want) == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+        if ((dom = performance_owner(dom, ctx, self, want, "Illegal invocation")) == NULL) return JS_EXCEPTION;
         if (magic == N_TIMING_JSON) return timing_json(dom, ctx);
         if (magic == N_TO_JSON) return navigation_json(dom, ctx);
         os64_dom_timing_t t;
@@ -982,8 +994,8 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
         return magic == N_TYPE ? JS_NewInt32(ctx, (int32_t)t.type) : JS_NewUint32(ctx, t.redirects);
     }
     if (magic >= T_ATTRIBUTE) {
-        if (JS_GetOpaque(self, os64_js_class_id(&timing_slot)) == NULL)
-            return JS_ThrowTypeError(ctx, "Illegal invocation");
+        if ((dom = performance_owner(dom, ctx, self, os64_js_class_id(&timing_slot), "Illegal invocation")) == NULL)
+            return JS_EXCEPTION;
         os64_dom_timing_t t;
         timing_read(dom, &t);
         return JS_NewInt64(ctx, (int64_t)timing_epoch(dom, &t, (size_t)(magic - T_ATTRIBUTE)));
@@ -1017,8 +1029,9 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
             return JS_UNDEFINED;
         }
     }
-    if (JS_GetOpaque(self, os64_js_class_id(&performance_slot)) == NULL)
-        return JS_ThrowTypeError(ctx, "Expected the Performance object");
+    if ((dom = performance_owner(dom, ctx, self, os64_js_class_id(&performance_slot),
+                                 "Expected the Performance object")) == NULL)
+        return JS_EXCEPTION;
     switch (magic) {
     case M_NOW: {
         double time;

@@ -2837,10 +2837,21 @@ static JSValue create_event(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCo
 static JSValue event_construct(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                                int magic, JSValue *data)
 {
-    (void)self;
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (magic == 1) return create_event(dom, ctx, argc, argv);
+    if (magic == 1) {
+        /* createEvent makes the event in its document's realm (DOM's "this's
+         * relevant realm"), whichever window's Document.prototype the
+         * member was taken from: the binding the document was made in
+         * (d_creation_owner, as d_wrap reads it). */
+        const os64_html_node_t *document = d_node(dom, ctx, self);
+        if (document == NULL) return JS_EXCEPTION;
+        if (document->kind != OS64_HTML_DOCUMENT) return d_throw_receiver(ctx, "Expected a document");
+        if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+            return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+        os64_dom_t *owner = d_creation_owner(dom, document);
+        return create_event(owner, d_receiver_realm(owner, ctx), argc, argv);
+    }
     return d_event_construct(dom, ctx, argc, argv, JS_UNDEFINED);
 }
 

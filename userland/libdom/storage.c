@@ -785,6 +785,14 @@ static DStorageArea *receiver(JSContext *ctx, JSValueConst object)
         JS_ThrowTypeError(ctx, "Expected a Storage");
         return NULL;
     }
+    /* A Storage is its own window's, whichever window's member or code
+     * reaches it; one whose window has gone (closed, or its realm retired:
+     * a removed frame's, held by its parent) refuses with a SecurityError,
+     * as Chrome 159's does. */
+    if (!d_activity_eligible(area->dom)) {
+        d_error(ctx, "SecurityError", "The storage's window has gone");
+        return NULL;
+    }
     return d_context(area->dom, ctx, OS64_JS_ABI_ID) ? area : NULL;
 }
 

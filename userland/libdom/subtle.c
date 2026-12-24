@@ -2030,10 +2030,20 @@ static JSValue subtle_method(JSContext *ctx, JSValueConst self, int argc, JSValu
     SubtleCall c = {.format = -1};
     SubtleParams p;
     params_init(&p);
-    if (JS_GetOpaque(self, os64_js_class_id(&subtle_slot)) == NULL) {
+    bool branded = JS_GetOpaque(self, os64_js_class_id(&subtle_slot)) != NULL;
+    if (!branded)
         JS_ThrowTypeError(ctx, "SubtleCrypto.%s called on something that is not a SubtleCrypto",
                           kMethods[magic].name);
-    } else if (convert(dom, ctx, magic, argc, argv, &c) == 0) {
+    os64_dom_t *owner = branded ? d_receiver_binding(dom, ctx, self, D_RECEIVER_SUBTLE) : NULL;
+    if (owner != NULL) {
+        /* The receiver's window's SubtleCrypto (d_receiver_binding): the
+         * promise, and what it settles with, are made in that window's
+         * realm and settled by its task (WebCrypto's "the relevant realm of
+         * this"). A refusal before here is the member's own window's. */
+        dom = owner;
+        ctx = d_receiver_realm(owner, ctx);
+    }
+    if (owner != NULL && convert(dom, ctx, magic, argc, argv, &c) == 0) {
         switch (magic) {
         case S_DIGEST: result = digest(dom, ctx, &c, &p); break;
         case S_ENCRYPT: result = crypt(dom, ctx, &c, &p, true); break;

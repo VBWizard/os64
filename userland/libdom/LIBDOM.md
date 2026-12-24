@@ -226,15 +226,22 @@ interface and called on another same-origin window's object (a frame's
 `History.prototype.pushState` called on the page's `history`), acts on
 the window of the object it is called on, as Chrome 159 does, and makes
 what it hands back in that window's realm (the state object, a
-selection's Range). The member's own window is the default receiver of a
-Window member called with no `this`, and nothing else. The member checks
-its receiver's brand, finds that object's window once (its own object,
-one compare; another's, a walk of the cluster bounded by its count) and
-acts on it. History, the Selection API's members, `crypto.subtle`,
-Navigator, Screen and the two plugin lists resolve this way. A
-receiver whose window is gone is answered by that window's own rules
-(History's refuse an inactive document: a removed frame's `history`
-refuses with a SecurityError, as Chrome's does). WebIDL asks no
+selection's Range, a SubtleCrypto method's promise, a `matchMedia`
+list, a `structuredClone` copy). The member's own window is the default
+receiver of a Window member called with no `this`, and nothing else. The
+member checks its receiver's brand, finds that object's window once (its
+own object, one compare; another's, a walk of the cluster bounded by its
+count) and acts on it. History, the Selection API's members,
+`crypto.subtle` and its methods, Navigator, Screen and the two plugin
+lists resolve this way. An object that keeps a record naming its window
+(Performance and its timing objects, a Range, a TreeWalker or
+NodeIterator, a MediaQueryList, a Storage) answers for that window, and
+a document's makers (`createEvent`, `createRange`, `createTreeWalker`,
+`createNodeIterator`) make in the realm the document was made in, as
+`d_wrap` does. A receiver whose window is gone is answered by that
+window's own rules (History's refuse an inactive document: a removed
+frame's `history` refuses with a SecurityError, as Chrome's does, and so
+does its Storage). WebIDL asks no
 security question of these objects, since a script reaches another
 window's only through a read of that window that was itself checked; a
 tripwire of libdom's refuses, with the receiver TypeError, a call whose

@@ -606,11 +606,14 @@ static void provider_native_retirement_cases(void)
             unsigned calls[RP_COUNT]; memcpy(calls, p[1].calls, sizeof(calls));
             realm_script(realms[0],
                 "assert(refused(()=>B.localStorage));assert(refused(()=>B.sessionStorage));"
-                "assert(refused(()=>B.storeRead.call(B.store,'seed')));"
-                "assert(refused(()=>B.storeKey.call(B.store,0)));assert(refused(()=>B.storeLength.call(B.store)));"
-                "assert(refused(()=>B.storeClear.call(B.store)));assert(refused(()=>{B.store.x='late'}));"
-                "assert(refused(()=>{delete B.store.seed}));assert(refused(()=>Object.keys(B.store)));"
-                "assert(refused(()=>Storage.prototype.getItem.call(B.store,'seed')));"
+                /* A Storage whose window has gone refuses with a
+                 * SecurityError, whichever window's member reaches it. */
+                "let gone=f=>{try{f();return false}catch(e){return e.name==='SecurityError'}};"
+                "assert(gone(()=>B.storeRead.call(B.store,'seed')));"
+                "assert(gone(()=>B.storeKey.call(B.store,0)));assert(gone(()=>B.storeLength.call(B.store)));"
+                "assert(gone(()=>B.storeClear.call(B.store)));assert(gone(()=>{B.store.x='late'}));"
+                "assert(gone(()=>{delete B.store.seed}));assert(gone(()=>Object.keys(B.store)));"
+                "assert(gone(()=>Storage.prototype.getItem.call(B.store,'seed')));"
                 "assert(B.storeRead.call(localStorage,'seed')==='kept');"
                 "assert(B.storeKey.call(localStorage,0)==='seed'&&B.storeLength.call(localStorage)===1);"
                 "B.storeClear.call(localStorage);assert(localStorage.length===0);",

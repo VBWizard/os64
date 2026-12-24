@@ -1531,7 +1531,10 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         const os64_html_node_t *node = d_node(dom, ctx, self);
         if (node == NULL) return JS_EXCEPTION;
         if (node->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
-        if (node == dom->document->document) return scrolling_element(dom, ctx);
+        /* A window's document answers by its own window's mode, whichever
+         * window's getter is called (d_owner). */
+        os64_dom_t *owner = d_owner(dom, node);
+        if (owner != NULL && node == owner->document->document) return scrolling_element(owner, ctx);
         /* A document made by document.implementation is in no-quirks mode,
          * so its scrolling element is its root element (CSSOM View). */
         for (const os64_html_node_t *n = node->first_child; n != NULL; n = n->next)
@@ -1593,6 +1596,10 @@ int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
  * and its finalizer only marks the record, which matchMedia frees. */
 typedef struct DMedia {
     struct DMedia *next;
+    /* The binding whose list it is, matchMedia's receiver's, which every
+     * member acts on whichever window's member is called (internal.h
+     * § d_receiver_binding). */
+    os64_dom_t *dom;
     char *query, *media;
     DValue *entry;
     bool matches, owed, collected;
@@ -1725,7 +1732,10 @@ static int media_entry(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
         JS_ThrowTypeError(ctx, "This MediaQueryList belongs to no page");
         return -1;
     }
-    if (m->entry == NULL && make && (m->entry = d_retain(dom, ctx, JS_DupValue(ctx, self))) == NULL) return -1;
+    /* The entry is the list's binding's, whichever window's EventTarget
+     * member asked. */
+    if (d_receiver_admit(dom, ctx, m->dom, "Expected a MediaQueryList") == NULL) return -1;
+    if (m->entry == NULL && make && (m->entry = d_retain(m->dom, ctx, JS_DupValue(ctx, self))) == NULL) return -1;
     *entry = m->entry;
     return 1;
 }
@@ -1761,7 +1771,9 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
             if (media != NULL) os64_strcopy(media, length + 1, "not all");
         }
         DMedia *m = media != NULL ? d_alloc(dom, sizeof(*m)) : NULL;
-        JSValue object = m != NULL ? JS_NewObjectClass(ctx, dom->media_class) : JS_UNDEFINED;
+        /* Made in the receiver window's realm (d_receiver_realm), the
+         * window d_member_callback answered. */
+        JSValue object = m != NULL ? JS_NewObjectClass(d_receiver_realm(dom, ctx), dom->media_class) : JS_UNDEFINED;
         if (m == NULL || JS_IsException(object)) {
             d_free(dom, media);
             d_free(dom, m);
@@ -1770,6 +1782,7 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
                                           : d_error(ctx, "QuotaExceededError", "No room for a MediaQueryList");
         }
         m->unread = unread;
+        m->dom = dom;
         m->query = query.data;         // the DString's storage is the binding's, and moves here
         m->media = media;
         os64_dom_view_t v = view_now(dom);
@@ -1782,7 +1795,8 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         return object;
     }
     DMedia *m = media_of(dom, ctx, self);
-    if (m == NULL) return JS_EXCEPTION;
+    if (m == NULL || (dom = d_receiver_admit(dom, ctx, m->dom, "Expected a MediaQueryList")) == NULL)
+        return JS_EXCEPTION;
     switch (magic) {
     case M_MEDIA: return JS_NewString(ctx, m->media);
     case M_MATCHES: {

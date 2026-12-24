@@ -632,6 +632,7 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
     case D_RECEIVER_HISTORY: return dom->history;
     case D_RECEIVER_SELECTION: return dom->selection;
     case D_RECEIVER_CRYPTO: return dom->crypto;
+    case D_RECEIVER_SUBTLE: return dom->subtle;
     default: return dom->navigator;
     }
 }
@@ -677,7 +678,7 @@ os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst sel
         [D_RECEIVER_NAVIGATOR] = "Expected a Navigator", [D_RECEIVER_SCREEN] = "Expected a Screen",
         [D_RECEIVER_PLUGINS] = "Expected a PluginArray", [D_RECEIVER_MIME_TYPES] = "Expected a MimeTypeArray",
         [D_RECEIVER_HISTORY] = "Illegal invocation", [D_RECEIVER_SELECTION] = "Expected a Selection",
-        [D_RECEIVER_CRYPTO] = "Expected a Crypto"};
+        [D_RECEIVER_CRYPTO] = "Expected a Crypto", [D_RECEIVER_SUBTLE] = "Expected a SubtleCrypto"};
     if (d_same_object(self, receiver_object(dom, kind))) return dom;
     os64_dom_t *owner = NULL;
     for (size_t i = 0; dom->cluster && i < dom->cluster->count; ++i) {

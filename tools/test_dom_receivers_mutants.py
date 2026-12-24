@@ -10,9 +10,9 @@ and gets written. A build failure is neither.
 
 What is broken: the resolver answering the member's own window, the
 tripwire gone and admitting a caller with no settings, a kind's object
-left out of the walk, and each member that resolves its receiver (History,
-the Selection API, crypto.subtle) asking its own window again, or making
-what it hands back in the member's realm.
+left out of the walk, each member that resolves its receiver asking its
+own window again or making what it hands back in the member's realm, and
+a Storage whose window has gone answering.
 
 The shape is test_interfaces_mutants.py's: each mutant names the suites
 that judge it, is applied to the tree's copy of its file, the suites are
@@ -40,6 +40,12 @@ CORE_C = 'userland/libdom/core.c'
 WINDOW_C = 'userland/libdom/window.c'
 RANGE_C = 'userland/libdom/range.c'
 SUBTLE_C = 'userland/libdom/subtle.c'
+PERFORMANCE_C = 'userland/libdom/performance.c'
+EVENT_C = 'userland/libdom/event.c'
+WALKER_C = 'userland/libdom/walker.c'
+VIEW_C = 'userland/libdom/view.c'
+CLONE_C = 'userland/libdom/clone.c'
+STORAGE_C = 'userland/libdom/storage.c'
 
 mutants = [
     ('receiver-own-window-answered', CORE_C,
@@ -76,6 +82,46 @@ mutants = [
     ('subtle-getter-own-window', SUBTLE_C,
      '        if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_CRYPTO)) == NULL) return JS_EXCEPTION;',
      '        if (!d_same_object(self, dom->crypto)) return JS_ThrowTypeError(ctx, "Expected a Crypto");', (DOOR,)),
+    ('receiver-subtle-not-walked', CORE_C, '    case D_RECEIVER_SUBTLE: return dom->subtle;\n', '', (DOOR,)),
+    ('subtle-method-member-realm', SUBTLE_C,
+     '        dom = owner;\n        ctx = d_receiver_realm(owner, ctx);\n', '        dom = owner;\n', (DOOR,)),
+    ('performance-own-window', PERFORMANCE_C,
+     '    return d_receiver_admit(dom, ctx, held != NULL ? held->dom : NULL, expected);',
+     '    return held != NULL ? dom : d_receiver_admit(dom, ctx, NULL, expected);', (DOOR,)),
+    ('create-event-member-window', EVENT_C,
+     '        os64_dom_t *owner = d_creation_owner(dom, document);',
+     '        os64_dom_t *owner = dom;', (DOOR,)),
+    ('create-event-member-realm', EVENT_C,
+     '        return create_event(owner, d_receiver_realm(owner, ctx), argc, argv);',
+     '        return create_event(owner, ctx, argc, argv);', (DOOR,)),
+    ('create-range-member-window', RANGE_C,
+     '    os64_dom_t *owner = d_creation_owner(dom, document);',
+     '    os64_dom_t *owner = dom;', (DOOR,)),
+    ('create-range-member-realm', RANGE_C,
+     '    return range_new(owner, d_receiver_realm(owner, ctx), JS_UNDEFINED, document);',
+     '    return range_new(owner, ctx, JS_UNDEFINED, document);', (DOOR,)),
+    ('range-member-own-window', RANGE_C,
+     '    if (r == NULL || (dom = d_receiver_admit(dom, ctx, r->dom, "Expected a Range")) == NULL) return JS_EXCEPTION;',
+     '    if (r == NULL) return JS_EXCEPTION;', (DOOR,)),
+    ('clone-range-member-realm', RANGE_C,
+     '        JSValue copy = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);',
+     '        JSValue copy = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);', (DOOR,)),
+    ('walker-member-window', WALKER_C, '    dom = d_creation_owner(dom, document);\n', '', (DOOR,)),
+    ('walker-member-realm', WALKER_C,
+     '    JSValue object = JS_NewObjectClass(d_receiver_realm(dom, ctx),\n',
+     '    JSValue object = JS_NewObjectClass(ctx,\n', (DOOR,)),
+    ('media-list-member-realm', VIEW_C,
+     'JS_NewObjectClass(d_receiver_realm(dom, ctx), dom->media_class)', 'JS_NewObjectClass(ctx, dom->media_class)',
+     (DOOR,)),
+    ('media-member-own-window', VIEW_C,
+     '    if (m == NULL || (dom = d_receiver_admit(dom, ctx, m->dom, "Expected a MediaQueryList")) == NULL)\n',
+     '    if (m == NULL)\n', (DOOR,)),
+    ('clone-copy-member-realm', CLONE_C,
+     'd_clone_read(dom, d_receiver_realm(dom, ctx), clone)', 'd_clone_read(dom, ctx, clone)', (DOOR,)),
+    ('scrolling-element-own-window', VIEW_C,
+     '        os64_dom_t *owner = d_owner(dom, node);\n', '        os64_dom_t *owner = dom;\n', (DOOR,)),
+    ('storage-gone-admitted', STORAGE_C,
+     '    if (!d_activity_eligible(area->dom)) {\n', '    if (false) {\n', (DOOR,)),
 ]
 
 caught, missed, unbuilt = [], [], []

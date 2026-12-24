@@ -217,14 +217,16 @@ static void dom_own_realm_cases(void)
             realm_script(child.realm, STORAGE_ASSERT OWN_REALM_FAMILIES("window"),
                          "own realm: the frame's own call of its members, unchanged");
             /* A parent member applied to the frame's objects runs in the
-             * parent's realm: the body's realm is the function's. */
+             * parent's realm, the body's realm being the function's, so
+             * it throws the parent's; what it makes is its receiver's
+             * window's (libdom internal.h § d_receiver_binding). */
             realm_script(f.parent, STORAGE_ASSERT
                 "var made=Document.prototype.createRange.call(W.document);"
-                "assert(made instanceof Range&&!(made instanceof W.Range),'the parent member makes the parent\\'s');"
+                "assert(made instanceof W.Range&&!(made instanceof Range),'the parent member makes the frame\\'s');"
                 "try{Document.prototype.createElement.call(W.document,'');assert(false,'no throw')}catch(e){"
                 "assert(e instanceof DOMException&&!(e instanceof W.DOMException),"
                 "'the parent member throws the parent\\'s')}",
-                "own realm: a parent member called on the frame's document makes and throws the parent's");
+                "own realm: a parent member called on the frame's document throws the parent's, makes the frame's");
             dom_own_realm_left_behind(&f, child);
         }
         child_install_close(&f, policy);
