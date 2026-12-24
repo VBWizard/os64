@@ -884,6 +884,70 @@ names a `diagnostics` directory, each reading adds five lines:
   The checks' count is libdom's, kept always too: one addition per check.
   libdom counts the timer list only while the sites are on.
 
+### Slow Window tasks (slow_task.h and slow_observer.h)
+
+With a usable diagnostics directory, the paint reading, slow turns and
+load timeline carry extra detail beside their longest task if that task
+lasted at least 100 ms. A long turn made of short tasks can have no such
+detail. The name identifies the dispatch. It can cover several callbacks
+and their promise reactions. Frames run on this Window thread too. A
+message from a dedicated Worker measures delivery here.
+
+**Elapsed time.** The fields after `task us` are in microseconds unless
+otherwise marked. Selection includes setup before the first instrumented
+entry, which can include constructing the runtime. Callback includes
+delivery and execution. Finish covers checkpoints, including promise
+jobs, and the tail after execution. A listener after a checkpoint resumes
+callback time. Close measures native audio graph teardown excluding its
+thread join. Join measures that wait separately. Other covers time with
+no observed phase. These six fields partition elapsed time. Forced
+layouts and the runtime's collector ticks overlap that partition. Runtime
+deltas require the same instrumented runtime at both ends.
+
+**Offline worker.** Each running segment ends at suspension or completion.
+The frame count is the requested output length. Worker elapsed time runs
+from its first quantum of the segment to publication of the transition.
+It can include work on other graphs or descheduling. Deliberate pauses
+and the wait for Window delivery fall outside it. It is separate from
+the receiving task.
+
+**Sampling.** One observer requests 50 ms waits while idle and 10 ms
+waits while sampling. Dispatch can be late. After the
+first 100 ms of a task, adjacent observations share their measured gap
+equally, with an odd microsecond assigned to the later one. The prefix,
+tail, missed intervals and gaps over 30 ms stay unsampled. Time outside a
+known marker is unclassified. Fewer than two observations yield no
+duration estimates. Periodic work can line up with the poll interval and
+bias the estimates. A marker describes the enclosing operation even while
+descheduled. Engine includes built-ins and compilation. Generic native
+covers instrumented native calls and can include implicit script reentry.
+GC marks cycle collection. Marker overflow contributes to unclassified
+time. The ledger and its profile setting are independent of this observer.
+
+**Thread CPU.** At startup the observer requires an unambiguous Window
+thread ID. The first eligible poll and the end of a sampled task each
+open that thread's procfs status. Offsets are the midpoints of the open
+calls relative to task start. The final open follows the frozen task end.
+The record gives the open widths and total read cost. Within this interval
+charged time splits into user and system, with syscall and fault time
+included in system when available. The remainder estimates off-CPU time,
+which includes both blocked time and runnable time awaiting dispatch.
+Kernel accounting can lag. Missing, inconsistent or ambiguous readings
+leave the estimate unavailable. Neither the sample weights nor the CPU
+interval should be added to elapsed time.
+
+For a local check, open `/tests/pages/slow-tasks.html` with scripts,
+modern mode, diagnostics and Web Audio enabled. Compare the page's
+completion listener and promise continuation with the two render records.
+The host observer suite also checks generation changes, sparse coverage,
+counter validity and periodic sampling bias.
+
+Build the separate guest control with `tools/slow_observer/build_guest.sh`.
+Run `/tests/slowcpu` to compare three busy intervals with three sleeps
+while another thread stays busy. The last pair starts the observer with
+more than one thread present. It should still sample but decline CPU
+accounting. The test prints its verdict and exits.
+
 ### Built differently from the brief, and why
 
 - **The sequence continues across runs.** A per-run sequence restarts at

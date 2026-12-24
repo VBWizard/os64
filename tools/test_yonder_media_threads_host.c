@@ -194,7 +194,12 @@ int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, 
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }
 void os64_dom_blob_release(os64_dom_blob_t *blob) { (void)blob; }
 os64_url_result_t os64_url_parse(const char *text, os64_url_t *out) { (void)text; memset(out, 0, sizeof(*out)); return OS64_URL_OK; }
-void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out) { (void)url; (void)opaque_id; memset(out, 0, sizeof(*out)); }
+bool way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
+{
+    (void)url; (void)opaque_id;
+    memset(out, 0, sizeof(*out));
+    return true;
+}
 bool way_referrer(const char *page, const os64_url_t *to, char *out, size_t cap) { (void)page; (void)to; if (cap > 0) out[0] = '\0'; return true; }
 
 /* ── the cases ────────────────────────────────────────────────────────── */
@@ -454,10 +459,19 @@ static void buffer_wakes(bool late, int16_t *reference)
 
 static void audio_notify(void) {}
 
+static yonder_slow_render_t selected;
+static unsigned audio_trace;
+static void record_transition(yonder_slow_audio_t event, const yonder_slow_render_t *render)
+{
+    if (event == SLOW_AUDIO_RENDER) selected = *render;
+    else audio_trace = audio_trace * 10 + event;
+}
+
 static void offline_driver(void)
 {
     int before = s_started;
     yonder_audio_graph_init(audio_notify);
+    yonder_audio_graph_trace(record_transition);
     Context *c = context_open(44100, 1, 257);
     Context *idle = context_open(48000, 2, 0);
     check(c && idle && before == s_started && !live.output, "construction needs no renderer or mixer");
@@ -473,7 +487,7 @@ static void offline_driver(void)
     samples[257] = 22;
     check(pause_at(c, 1./44100) && !pause_at(c, 2./44100), "one pause per quantum");
     s_refuse_threads = true;
-    check(!submit_render(c, out), "worker admission failure permits retry");
+    check(!submit_render(c, out) && !c->segment && !c->measuring, "worker admission failure permits retry");
     s_refuse_threads = false;
     check(submit_render(c, out) && s_started == before + 1 && !live.output, "bounded offline worker");
     bool ring = false;
@@ -481,6 +495,10 @@ static void offline_driver(void)
     check(!ring && c->cursor == 128, "first quantum");
     render_offline(c, &ring);
     check(ring && transition(c) == 2 && !transition(c) && !c->running, "pause relinquishes worker");
+    yonder_audio_graph_selected(c, 2);
+    check(selected.segment == 1 && selected.elapsed_us == tick_us && selected.status == 2,
+          "the pause reports one segment with no per-quantum clock reads");
+    for (int i = 0; i < 30; ++i) (void)os64_micros();
     check(!pause_at(c, 1./44100) && !pause_at(c, 127.75/44100),
           "past times cannot round up to the current pause boundary");
     context_run(c, true);
@@ -489,7 +507,24 @@ static void offline_driver(void)
     render_offline(c, &ring);
     check(ring && transition(c) == 1 && c->cursor == 384 && samples[257] == 22,
         "complete clock rounds up while the last output copy stops at length");
+    Context *second = context_open(48000, 1, 1);
+    float tiny[1], *one[] = {tiny};
+    check(second && submit_render(second, one), "two renders share the offline thread");
+    render_offline(second, &ring);
+    check(transition(second) == 1, "the second transition can be polled before either delivery");
+    yonder_audio_graph_selected(c, 1);
+    check(selected.segment == 2 && selected.elapsed_us == tick_us && selected.rate == 44100 &&
+          selected.frames == 257, "resumption excludes the pause and retains the correct graph");
+    audio_trace = 0;
     context_close(c);
+    check(audio_trace == 14, "closing the first of two graphs does not join");
+    yonder_audio_graph_selected(second, 1);
+    check(selected.segment == 1 && selected.rate == 48000 && selected.frames == 1,
+          "the second graph retained its own segment");
+    audio_trace = 0;
+    context_close(second);
+    check(audio_trace == 1234, "the final close brackets its join");
+    yonder_audio_graph_trace(NULL);
     check(!contexts && !offline.contexts && offline.thread < 0, "offline renderer teardown");
 }
 

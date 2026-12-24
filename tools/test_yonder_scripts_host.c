@@ -9497,6 +9497,38 @@ static void web_audio_page_cases(void)
         free(html);
     }
     yonder_audio_graph_init(offline_ready);
+    // Same task name, two different locations for the time. The host clock
+    // advances by 250 ms on one forced layout in the selected handler.
+    yonder_slow_start();
+    yonder_audio_graph_trace(yonder_slow_audio);
+    for (int promise = 0; promise < 2; ++promise) {
+        probe_page("<p id=out>waiting</p>", true);
+        char script[768];
+        snprintf(script, sizeof(script),
+                 "const c=new OfflineAudioContext(1,4800,48000);"
+                 "function work(){let o=document.getElementById('out');o.style.width='8px';"
+                 "void o.offsetWidth;o.textContent='done'}"
+                 "c.oncomplete=()=>{%s};c.startRendering().then(()=>{%s})",
+                 promise ? "" : "work()", promise ? "work()" : "");
+        check(frames_js(script), "start a timed offline render");
+        cost_reset();
+        geometry_layout_delay = 250000;
+        for (unsigned i = 0; i < 300 && probe_text_is("out","waiting"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        geometry_layout_delay = 0;
+        bool measured = probe_text_is("out","done") &&
+            strstr(s_cost.task_detail, "offline worker complete segment 1 (4800 frames 1 ch 48000 Hz)") &&
+            strstr(s_cost.task_detail, promise ? "finish 250000" : "callback 250000");
+        check(measured, "render reports the delay in the event or the promise checkpoint");
+        if (!measured) fprintf(stderr, "render %d: %s %s\n", promise, s_cost.task_longest_what, s_cost.task_detail);
+        probe_drop();
+    }
+    yonder_audio_graph_trace(NULL);
+    yonder_slow_stop();
+    cost_reset();
     probe_page("<p id=out>waiting</p>", true);
     // Both sources are scheduled for frame 256. Assign a before
     // rendering and b at frame 128. Check PCM and event order.
@@ -20244,6 +20276,7 @@ static void frames_load_event_cases(void) {
      * (page_clear takes it before they go), not as the empty tree after. */
     {
         __typeof__(s_diag) diag_was=s_diag;
+        fake_reset();  // Supply /tmp even when the frame events suite runs in isolation.
         snprintf(saved_diagnostics,sizeof(saved_diagnostics),"/tmp/diag/");
         (void)diag_dir_open();
         saved_diagnostics[0]='\0';

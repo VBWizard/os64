@@ -198,10 +198,11 @@ void yonder_tr_inside(yonder_tr_t *t, yonder_tr_in_t in, uint64_t ticks)
     }
 }
 
-void yonder_tr_task(yonder_tr_t *t, const char *what, uint64_t ticks, uint64_t layouts, uint64_t layout_ticks)
+void yonder_tr_task(yonder_tr_t *t, const char *what, uint64_t ticks, uint64_t layouts, uint64_t layout_ticks, const char *detail)
 {
     if (!t->on || (t->turn.task[0] != '\0' && ticks <= t->turn.task_ticks))
         return;
+    copy_text(t->turn.detail, sizeof(t->turn.detail), detail);
     copy_text(t->turn.task, sizeof(t->turn.task), what != NULL && what[0] != '\0' ? what : "a task");
     t->turn.task_ticks = ticks;
     t->turn.task_layouts = layouts;
@@ -565,6 +566,7 @@ static void put_turn(Out *o, const yonder_tr_t *t, const yonder_tr_turn_t *u, ui
             put_ms(o, u->task_layout_ticks, per_ms);
             put(o, " ms");
         }
+        put(o, u->detail);
     }
 }
 

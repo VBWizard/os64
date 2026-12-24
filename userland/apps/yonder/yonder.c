@@ -10550,6 +10550,7 @@ static struct {
     // its script's name), and the layouts it forced and their time.
     uint64_t task_longest, task_longest_layouts, task_longest_layout_us;
     char task_longest_what[96];
+    char task_detail[YONDER_SLOW_TEXT];
     // With the profile on, the longest task's forced layouts by phase, and
     // every forced layout of the reading's (forced_phases_t).
     forced_phases_t task_longest_phases, forced_phases;
@@ -17344,6 +17345,7 @@ static bool paint_lines(DiagText *t, DiagText *u)
                (unsigned long)(s_cost.task_longest / rate / 1000), (unsigned long)(s_cost.task_longest / rate % 1000 / 100),
                (unsigned long)s_cost.task_longest_layouts, (unsigned long)(s_cost.task_longest_layout_us / 1000),
                (unsigned long)(s_cost.task_longest_layout_us % 1000 / 100));
+    if (s_cost.task_detail[0]) dt_put(t, "%s", s_cost.task_detail);
     dt_phases(t, "the longest task's", &s_cost.task_longest_phases);
     dt_phases(t, "the reading's", &s_cost.forced_phases);
     if (s_cost.mark_most.w > 0)
@@ -25932,6 +25934,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
                            css_transitions_count, css_transitions_at},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
+        .task_marker = yonder_slow_marker(), .task_phase = yonder_slow_phase,
+        .audio_render_observer = yonder_slow_marker() ? yonder_audio_graph_selected : NULL,
         .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
         .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
@@ -26052,9 +26056,8 @@ static void script_keep_bytecode(void *opaque, const yonder_bytecode_t *where, u
 // begun task that finds nothing to run never reaches task_said, and the
 // next task_begin starts it again.
 static uint64_t s_task_began;
-// The same moment on the clock, for the load's timeline while it runs
-// (0 while it does not).
-static int64_t s_lt_task_began;
+// Shared microsecond clock for timeline, audit and slow-task detail.
+static int64_t s_task_began_us;
 // The member host of the frame whose task just ran, set once the frame's
 // task has run and before task_said, NULL for the root's own: task_said
 // reads the task's records and its name from it, and the page's from the
@@ -26064,7 +26067,8 @@ static yonder_scripts_t *s_task_realm;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
-// and the timeline's. Every task kind begins here and ends at task_said.
+// and the timeline's. A task that runs ends at task_said. Unused
+// selections discard their sampling generation before the loop moves on.
 // A task may write into any same-origin frame's document, so the frames
 // may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
@@ -26074,8 +26078,10 @@ static int64_t task_begin(yonder_scripts_t *host)
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
     s_task_began = cycles();
-    s_lt_task_began = s_lt.on ? os64_micros() : 0;
-    return s_script_audit ? os64_micros() : 0;
+    bool measure = yonder_slow_marker() != NULL;
+    s_task_began_us = (s_lt.on || s_script_audit || measure) ? os64_micros() : 0;
+    if (measure) yonder_slow_begin(s_task_began_us, yonder_scripts_slow_counters(host));
+    return s_script_audit ? s_task_began_us : 0;
 }
 
 // A task ran (task_said): its run into the paint counts, by its kind — a
@@ -26113,6 +26119,10 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
     s_task_realm = NULL;
     task_cost(what);
+    // Freeze both clocks before a final procfs read or report formatting.
+    bool measure = yonder_slow_marker() != NULL;
+    int64_t now = (s_lt.on || s_script_audit || measure) ? os64_micros() : 0;
+    const char *detail = measure ? yonder_slow_end(now, yonder_scripts_slow_counters(host)) : "";
 
     os64_dom_geometry_stats_t forced = yonder_scripts_geometry_stats(host, false);
     if (s_tr.on) {
@@ -26130,17 +26140,17 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
             os64_snprintf(named, sizeof(named), "a timer set by %s", site);
         else
             os64_snprintf(named, sizeof(named), "%s%s%s", what, out->source_name[0] ? " " : "", out->source_name);
-        yonder_tr_task(&s_tr, named, spent, forced.layouts, forced_ticks);
+        yonder_tr_task(&s_tr, named, spent, forced.layouts, forced_ticks, detail);
     }
     if (s_lt.on) {
         char named[YONDER_LT_TASK_MAX];
         os64_snprintf(named, sizeof(named), "%s%s%s", what, out->source_name[0] ? " " : "", out->source_name);
-        int64_t now = os64_micros();
-        uint64_t us = s_lt_task_began != 0 && now > s_lt_task_began ? (uint64_t)(now - s_lt_task_began) : 0;
-        yonder_lt_task(&s_lt, now, named, us, (uint32_t)forced.layouts, forced.elapsed_us);
+        uint64_t us = s_task_began_us > 0 && now > s_task_began_us ? (uint64_t)(now - s_task_began_us) : 0;
+        yonder_lt_task(&s_lt, now, named, us, (uint32_t)forced.layouts, forced.elapsed_us, detail);
     }
     if (spent > s_cost.task_longest) {
         s_cost.task_longest = spent;
+        os64_strcopy(s_cost.task_detail, sizeof(s_cost.task_detail), detail);
         s_cost.task_longest_layouts = forced.layouts;
         s_cost.task_longest_layout_us = forced.elapsed_us;
         s_cost.task_longest_phases = s_task_phases;
@@ -26151,7 +26161,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         char line[OS64_JS_SOURCE_NAME_CAP + 160];
         os64_snprintf(line, sizeof(line), "yonder: task %s %s: status %d in %ld us, wrote %lu bytes, "
                       "forced %lu layouts in %lu us",
-                      what, out->source_name, (int)out->status, (long)(os64_micros() - began),
+                      what, out->source_name, (int)out->status, (long)(now - began),
                       (unsigned long)yonder_scripts_written(realm), (unsigned long)forced.layouts,
                       (unsigned long)forced.elapsed_us);
         os64_debug_log(line);
@@ -26553,6 +26563,8 @@ static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length
             asks_perform(host, doc, false);
         else if (script_rebuild())
             asks_perform(host, doc, true);
+    } else {
+        yonder_slow_cancel();
     }
     e->busy = false;
     return ran && !e->cancelled;
@@ -26785,8 +26797,10 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
         got->bytecode = NULL;
     os64_js_outcome_t out;
     int64_t began = task_begin(host);
-    if (!yonder_scripts_answered(host, job->token, &response, bytecode, &out))
+    if (!yonder_scripts_answered(host, job->token, &response, bytecode, &out)) {
+        yonder_slow_cancel();
         return;
+    }
     task_said(host, true, "request", &out, began);
     const os64_html_document_t *doc = scripts_doc(host);
     if (host != g.page.scripts)
@@ -28218,8 +28232,10 @@ static bool scripts_task(yonder_scripts_t *host, const os64_html_document_t *doc
     os64_js_outcome_t out;
     const char *what = "script";
     realms_ran_t r = realms_task(page_of_host(host), host, false, shown, &clock, &what, &out);
-    if (r != REALMS_RAN)
+    if (r != REALMS_RAN) {
+        yonder_slow_cancel();
         return r == REALMS_SAID;
+    }
     task_said(host, true, what, &out, began);
     asks_perform(host, doc, shown);
     return true;
@@ -28722,6 +28738,8 @@ static bool resizes_turn(void)
             if (page_doc(&g.page) == doc)
                 (void)pointer_turn();
         }
+    } else {
+        yonder_slow_cancel();
     }
     return ran;
 }
@@ -30323,6 +30341,8 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     r->ran = r->ran || ran;
@@ -30464,6 +30484,8 @@ static bool autofocus_steps(PassClock *clock)
         pass_after_task(clock);
         ran = true;
         task_said(root, true, "focus", &out, began);
+    } else {
+        yonder_slow_cancel();
     }
     uint64_t freed = s_frames_freed;
     for (Page *c = (Page *)frames_next_in(&g.page, &g.page);
@@ -30481,6 +30503,8 @@ static bool autofocus_steps(PassClock *clock)
             ran = true;
             s_task_realm = share;
             task_said(root, true, "focus", &out, began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     // The task may have taken the page or its frames; the flag is the page
@@ -30506,6 +30530,8 @@ static bool focus_steps(PassClock *clock)
         pass_after_task(clock);
         ran = true;
         task_said(root, true, "blur", &out, began);
+    } else {
+        yonder_slow_cancel();
     }
     uint64_t freed = s_frames_freed;
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL && s_frames_freed == freed && g.page.scripts == root;
@@ -30519,6 +30545,8 @@ static bool focus_steps(PassClock *clock)
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, "blur", &out, began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     return ran;
@@ -30616,8 +30644,10 @@ static bool script_turn(void)
     PassClock pass = {0}, *clock = &pass;
     const char *what = "view";
     realms_ran_t r = realms_task(&g.page, g.page.scripts, true, true, clock, &what, &out);
-    if (r == REALMS_SAID)
+    if (r == REALMS_SAID) {
+        yonder_slow_cancel();
         return true;
+    }
     bool ran = r == REALMS_RAN;
     // And when no realm ran a task, an idle callback (MODERN_WEB.md
     // § P2b): the loop is idle. The loop comes back for the next while one
@@ -30640,6 +30670,8 @@ static bool script_turn(void)
     }
     if (ran)
         task_said(g.page.scripts, true, what, &out, began);
+    else
+        yonder_slow_cancel();
     // The task may have changed the DOM; those changes and this batch share
     // the rebuild below. Only a failed rebuild from an earlier turn blocks
     // callbacks (the entry guard), not the task's fresh mutations.
@@ -30675,6 +30707,8 @@ static bool script_turn(void)
             transitions_stepped(&g.page, g.page.tree_given == given);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     FramesRendering rendering = {0};
@@ -30688,6 +30722,8 @@ static bool script_turn(void)
             ran = true;
             rendering.ran = true;
             task_said(g.page.scripts, true, "animation-frame", &out, frame_began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     if (framing && frames_animation_frames(clock, frame_us, &rendering))
@@ -31204,6 +31240,8 @@ static bool page_event_in(Page *p, const os64_dom_event_t *ev, const os64_html_n
     if (yonder_frame_input_fire(f, node, ev, &prevented, &out)) {
         s_task_realm = yonder_frame_member(f);
         task_said(root, true, ev->type, &out, began);
+    } else {
+        yonder_slow_cancel();
     }
     if (script_rebuild())
         asks_perform(root, page_doc(&g.page), true);
@@ -31259,6 +31297,7 @@ static bool page_focus_in(Page *p, const os64_html_node_t *node, os64_dom_focus_
             s_task_realm = yonder_frame_member(f);
         task_said(root, true, how == OS64_DOM_FOCUS_LET_GO ? "blur" : "focus", &out, began);
     } else {
+        yonder_slow_cancel();
         focus_window_takes(p, node, how);
     }
     if (script_rebuild())
@@ -31341,6 +31380,8 @@ static bool page_validates_in(Page *p, int32_t control, os64_page_activation_t h
         task_said(host, true, "invalid", &out, began);
         if (script_rebuild())
             asks_perform(host, page_doc(&g.page), true);
+    } else {
+        yonder_slow_cancel();
     }
     return valid;
 }
@@ -31644,6 +31685,8 @@ static void focus_state_sync(void)
                     s_task_realm = yonder_frame_member(p->frame_host);
                 task_said(root, true, has ? "focus" : "blur", &out, began);
                 ran = true;
+            } else {
+                yonder_slow_cancel();
             }
             continue;
         }
@@ -32705,6 +32748,8 @@ static void stream_reactions(void)
     int64_t began = task_begin(host);
     if (yonder_scripts_reactions_run(host, &out))
         task_said(host, true, "custom element reactions", &out, began);
+    else
+        yonder_slow_cancel();
 }
 
 // The born blanks' loads a parser call or the page's first host left owed
@@ -32719,6 +32764,8 @@ static void stream_births(void)
     int64_t began = task_begin(host);
     if (yonder_scripts_births(host, &out))
         task_said(host, true, "load", &out, began);
+    else
+        yonder_slow_cancel();
 }
 
 // A parser call's answer, acted on: a stop at a script the page does not
@@ -32768,8 +32815,10 @@ static bool stream_connected(void)
     uint64_t serial = g.stream.serial;
     os64_js_outcome_t out;
     int64_t began = task_begin(host);
-    if (!yonder_scripts_step_connected(host, &out))
+    if (!yonder_scripts_step_connected(host, &out)) {
+        yonder_slow_cancel();
         return false;
+    }
     task_said(host, true, "script", &out, began);
     asks_perform(host, os64_html_parser_document(g.stream.parser), false);
     return g.stream.active && g.stream.serial == serial;
@@ -32977,6 +33026,8 @@ static bool stream_turn(void)
                 asks_perform(host, os64_html_parser_document(g.stream.parser), false);
                 if (!g.stream.active || g.stream.serial != serial)
                     return false;
+            } else {
+                yonder_slow_cancel();
             }
             g.stream.ran = true;
             // A classic inline script it connected ran inside the verb
@@ -41299,6 +41350,10 @@ int main(int argc, char **argv)
     interface_font_finish();
     downloads_follow();
 
+    if (s_diag.dir[0]) {
+        yonder_slow_start();
+        yonder_audio_graph_trace(yonder_slow_audio);
+    }
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
     yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
@@ -41607,6 +41662,10 @@ int main(int argc, char **argv)
     // Every page's unload has run and queued what it said: the links end
     // after it.
     windows_leave();
+    if (yonder_slow_marker()) {
+        yonder_audio_graph_trace(NULL);
+        yonder_slow_stop();
+    }
     leave_mark(LEAVE_PAGES);
     // Every page's binding has closed its media sessions by here, and a
     // video whose plane was placed has its hide owed (video_remove): made

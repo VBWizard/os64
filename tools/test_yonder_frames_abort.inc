@@ -304,17 +304,26 @@ static void frames_abort_cases(void) {
      * harness cannot make, so the case owes it by hand), goes first and
      * runs in the frame's own realm, so its listener's error is filed
      * under the frame (realms_frame). */
+    yonder_slow_start();
     a=fa_open(NC_KID_LOG "document.addEventListener('readystatechange',function(){"
               "if(document.readyState=='complete')throw new Error('rs threw')})</script>" FA_HELD);
-    (void)frames_js("document.getElementById('a').src='nc.php'");
+    (void)frames_js("let a=document.getElementById('a');"
+                    "a.addEventListener('load',()=>{a.remove();throw new Error('parent load threw')});"
+                    "a.src='nc.php'");
     frames_turn();
     a=frames_of(&g.page,"a");
     if (a!=NULL) frame_owe(a,FRAME_OWES_ELEMENT_LOAD);
     check(a!=NULL && (a->frame_events_owed&FRAME_OWES_ABORTED) && (a->frame_events_owed&FRAME_OWES_ELEMENT_LOAD),
           "frame abort: the abort's readystatechange and an iframe's load owed together");
-    fa_settle();
+    check(script_turn() && a && frames_of(&g.page,"a")==a && !(a->frame_events_owed & FRAME_OWES_ABORTED) &&
+          (a->frame_events_owed & FRAME_OWES_ELEMENT_LOAD),
+          "frame abort: the child hears the abort first");
     check(frames_member_record_has("FAILED script readystatechange event in https://fixture.test/kid.html: Error: rs threw"),
           "frame abort: the readystatechange's error is filed under the frame");
+    check(script_turn() && frames_member_record_has("FAILED script load event: Error: parent load threw"),
+          "frame abort: the next task belongs to the parent even when its listener removes the frame");
+    fa_settle();
     (void)script_land("held.js","");
     frames_load_drop();
+    yonder_slow_stop();
 }
