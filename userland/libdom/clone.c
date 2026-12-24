@@ -1373,8 +1373,13 @@ static JSValue clone_method(JSContext *ctx, JSValueConst self, int argc, JSValue
         d_sequence_free(ctx, transfer, count);
         return JS_EXCEPTION;
     }
-    DClone *clone = d_clone_write(dom, ctx, argv[0], transfer, count);
-    JSValue copy = clone != NULL ? d_clone_read(dom, ctx, clone) : JS_EXCEPTION;
+    /* The copy is made in the receiver window's realm (HTML's "this's
+     * relevant realm"; d_receiver_realm), the window d_member_callback
+     * answered, whichever window's function was called; so is the
+     * DataCloneError a refused value throws, as Chrome 159 makes it. */
+    JSContext *made = d_receiver_realm(dom, ctx);
+    DClone *clone = d_clone_write(dom, made, argv[0], transfer, count);
+    JSValue copy = clone != NULL ? d_clone_read(dom, made, clone) : JS_EXCEPTION;
     /* The transfer list is detached, and its ports shipped, only when the
      * copy was made whole; then each port's state moves to its copy. */
     if (!JS_IsException(copy)) {

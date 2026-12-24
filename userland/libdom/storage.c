@@ -778,13 +778,27 @@ static bool area_clear(DStorageArea *area)
     return true;
 }
 
-static DStorageArea *receiver(JSContext *ctx, JSValueConst object)
+/* The area `object` is, for `member`'s member (a Storage method, called
+ * with whichever window's Storage), or with `member` NULL for the object's
+ * own named-property doors, which no window's member stands between. */
+static DStorageArea *receiver(JSContext *ctx, JSValueConst object, os64_dom_t *member)
 {
     DStorageArea *area = JS_GetOpaque(object, os64_js_class_id(&storage_slot));
     if (area == NULL) {
         JS_ThrowTypeError(ctx, "Expected a Storage");
         return NULL;
     }
+    /* A Storage is its own window's, whichever window's member or code
+     * reaches it; one whose window has gone (closed, or its realm retired:
+     * a removed frame's, held by its parent) refuses with a SecurityError,
+     * as Chrome 159's does. */
+    if (!d_activity_eligible(area->dom)) {
+        d_error(ctx, "SecurityError", "The storage's window has gone");
+        return NULL;
+    }
+    /* A member's receiver is admitted as every record-keyed kind's is
+     * (internal.h § d_receiver_binding), the tripwire with it. */
+    if (member != NULL) return d_receiver_admit(member, ctx, area->dom, "Expected a Storage") ? area : NULL;
     return d_context(area->dom, ctx, OS64_JS_ABI_ID) ? area : NULL;
 }
 
@@ -834,7 +848,7 @@ static JSValue item_value(JSContext *ctx, const DItem *item)
 
 static int storage_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
-    DStorageArea *area = receiver(ctx, object);
+    DStorageArea *area = receiver(ctx, object, NULL);
     if (area == NULL) return -1;
     bool symbol;
     ptrdiff_t at = named(area, ctx, atom, &symbol);
@@ -856,7 +870,7 @@ static int storage_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSVa
 
 static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
 {
-    DStorageArea *area = receiver(ctx, object);
+    DStorageArea *area = receiver(ctx, object, NULL);
     if (area == NULL || area_touch(area->dom, ctx, area->which) == NULL) return -1;
     size_t count = area->map.count;
     JSPropertyEnum *names = count != 0 ? js_malloc(ctx, count * sizeof(*names)) : NULL;
@@ -932,7 +946,7 @@ static JSValue remove_item(DStorageArea *area, JSContext *ctx, const DString *ke
 static int storage_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                           JSValueConst getter, JSValueConst setter, int flags)
 {
-    DStorageArea *area = receiver(ctx, object);
+    DStorageArea *area = receiver(ctx, object, NULL);
     if (area == NULL) return -1;
     DString key = {0};
     int is = key_text(area->dom, ctx, atom, &key);
@@ -964,7 +978,7 @@ static int storage_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSVa
 static int storage_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                        JSValueConst receiver_object, int flags)
 {
-    DStorageArea *area = receiver(ctx, object);
+    DStorageArea *area = receiver(ctx, object, NULL);
     if (area == NULL) return -1;
     DString key = {0};
     int is = key_text(area->dom, ctx, atom, &key);
@@ -999,7 +1013,7 @@ static int storage_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValue
  * there deletes. */
 static int storage_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
 {
-    DStorageArea *area = receiver(ctx, object);
+    DStorageArea *area = receiver(ctx, object, NULL);
     if (area == NULL) return -1;
     bool symbol;
     ptrdiff_t at = named(area, ctx, atom, &symbol);
@@ -1045,7 +1059,7 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         area->object = held;
         return JS_DupValue(ctx, object);
     }
-    DStorageArea *area = receiver(ctx, self);
+    DStorageArea *area = receiver(ctx, self, dom);
     if (area == NULL) return JS_EXCEPTION;
     dom = area->dom;
     static const int kNeeds[] = {0, 1, 1, 2, 1, 0};

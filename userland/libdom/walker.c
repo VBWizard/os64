@@ -563,7 +563,11 @@ static JSValue walk_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     DWalk *w = walk_of(dom, ctx, self, kind);
-    if (w == NULL) return JS_EXCEPTION;
+    /* The walker's own binding, whichever window's member is called
+     * (internal.h § d_receiver_binding): its records are kept there. */
+    if (w == NULL || (dom = d_receiver_admit(dom, ctx, w->dom, kind == W_WALKER ? "Expected a TreeWalker"
+                                                                              : "Expected a NodeIterator")) == NULL)
+        return JS_EXCEPTION;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     if (set) {
@@ -626,6 +630,14 @@ static JSValue create_walk(JSContext *ctx, JSValueConst self, int argc, JSValueC
     const os64_html_node_t *document = d_node(dom, ctx, self);
     if (document == NULL) return JS_EXCEPTION;
     if (document->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
+    /* The walker is the document's binding's and made in its realm (DOM's
+     * "this's relevant realm"), whichever window's Document.prototype the
+     * member was taken from: the binding the document was made in, as
+     * d_wrap reads it. */
+    if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+        return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+    dom = d_creation_owner(dom, document);
+    if (dom->walks == NULL) return JS_ThrowTypeError(ctx, "Expected a document");
     if (argc < 1) return JS_ThrowTypeError(ctx, "Missing root argument");
     const os64_html_node_t *root = d_node(dom, ctx, argv[0]);
     if (root == NULL) return JS_EXCEPTION;
@@ -638,7 +650,8 @@ static JSValue create_walk(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (!d_synchronous_capture(dom, ctx, JS_IsObject(filter) ? filter : JS_NULL, &callback)) return JS_EXCEPTION;
     struct DWalks *s = dom->walks;
     sweep(dom);
-    JSValue object = JS_NewObjectClass(ctx, (int)(magic == W_WALKER ? s->walker_class : s->iterator_class));
+    JSValue object = JS_NewObjectClass(d_receiver_realm(dom, ctx),
+                                       (int)(magic == W_WALKER ? s->walker_class : s->iterator_class));
     if (JS_IsException(object)) { d_synchronous_clear(dom->engine, &callback); return object; }
     DWalk *w = d_alloc(dom, sizeof(*w));
     if (w == NULL) {

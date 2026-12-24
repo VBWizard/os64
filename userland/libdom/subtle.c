@@ -2030,10 +2030,22 @@ static JSValue subtle_method(JSContext *ctx, JSValueConst self, int argc, JSValu
     SubtleCall c = {.format = -1};
     SubtleParams p;
     params_init(&p);
-    if (JS_GetOpaque(self, os64_js_class_id(&subtle_slot)) == NULL) {
+    bool branded = JS_GetOpaque(self, os64_js_class_id(&subtle_slot)) != NULL;
+    if (!branded)
         JS_ThrowTypeError(ctx, "SubtleCrypto.%s called on something that is not a SubtleCrypto",
                           kMethods[magic].name);
-    } else if (convert(dom, ctx, magic, argc, argv, &c) == 0) {
+    os64_dom_t *owner = branded ? d_receiver_binding(dom, ctx, self, D_RECEIVER_SUBTLE) : NULL;
+    if (owner != NULL) {
+        /* The receiver's window's SubtleCrypto (d_receiver_binding): the
+         * promise, and what it settles with, are made in that window's
+         * realm and settled by its task (WebCrypto's "the relevant realm of
+         * this"). A refusal before here is the member's own window's; a
+         * rejection's reason from here on is made in the receiver's realm
+         * too, where Chrome 159 makes it in the member's (DEBTS.md). */
+        dom = owner;
+        ctx = d_receiver_realm(owner, ctx);
+    }
+    if (owner != NULL && convert(dom, ctx, magic, argc, argv, &c) == 0) {
         switch (magic) {
         case S_DIGEST: result = digest(dom, ctx, &c, &p); break;
         case S_ENCRYPT: result = crypt(dom, ctx, &c, &p, true); break;
@@ -2077,8 +2089,11 @@ static JSValue key_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (magic == W_SUBTLE) {
-        if (!d_same_object(self, dom->crypto)) return JS_ThrowTypeError(ctx, "Expected a Crypto");
-        return JS_DupValue(ctx, dom->subtle->value);
+        /* The receiver's window's SubtleCrypto (d_receiver_binding);
+         * undefined for a window that is no secure context, which makes
+         * none. */
+        if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_CRYPTO)) == NULL) return JS_EXCEPTION;
+        return dom->subtle != NULL ? JS_DupValue(ctx, dom->subtle->value) : JS_UNDEFINED;
     }
     DKey *key = JS_GetOpaque(self, os64_js_class_id(&key_slot));
     if (key == NULL) return JS_ThrowTypeError(ctx, "Expected a CryptoKey");

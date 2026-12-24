@@ -1007,7 +1007,9 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     DRange *r = range_of(dom, ctx, self, magic > M_COLLAPSED);
-    if (r == NULL) return JS_EXCEPTION;
+    /* The range's own binding, whichever window's member is called
+     * (internal.h § d_receiver_binding): a clone is made there. */
+    if (r == NULL || (dom = d_receiver_admit(dom, ctx, r->dom, "Expected a Range")) == NULL) return JS_EXCEPTION;
     Bounds b = bounds_of(r);
     switch (magic) {
     case M_START_CONTAINER: return d_wrap(dom, ctx, b.start);
@@ -1023,15 +1025,18 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_DETACH: return JS_UNDEFINED;
     case M_TO_STRING: return stringify(dom, ctx, r);
     case M_CLIENT_RECTS: case M_BOUNDING: {
+        /* The list and the rect are made in the range's binding's realm
+         * (d_receiver_realm), whichever window's member is called. */
         Rects rects = {.dom = dom};
+        JSContext *made = d_receiver_realm(dom, ctx);
         JSValue result = range_rects(dom, ctx, r, &rects) < 0 ? JS_EXCEPTION
-                       : magic == M_CLIENT_RECTS ? d_rect_list_new(dom, ctx, rects.v, rects.count)
-                                                 : bounding(dom, ctx, &rects);
+                       : magic == M_CLIENT_RECTS ? d_rect_list_new(dom, made, rects.v, rects.count)
+                                                 : bounding(dom, made, &rects);
         d_free(dom, rects.v);
         return result;
     }
     case M_CLONE_RANGE: {
-        JSValue copy = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);
+        JSValue copy = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);
         DRange *c = JS_IsException(copy) ? NULL : JS_GetOpaque(copy, dom->ranges->range_class);
         if (c != NULL) {
             (void)range_set(c, 0, b.start, b.start_offset);
@@ -1145,7 +1150,10 @@ static JSValue range_constructor(JSContext *ctx, JSValueConst new_target, int ar
     return object;
 }
 
-/* document.createRange(): both points at (this document, 0). */
+/* document.createRange(): both points at (this document, 0), the range
+ * the document's own binding's and made in its realm (DOM's "this's
+ * relevant realm"), whichever window's Document.prototype the member was
+ * taken from: the binding the document was made in, as d_wrap reads it. */
 static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                             JSValue *data)
 {
@@ -1155,7 +1163,11 @@ static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValue
     const os64_html_node_t *document = d_node(dom, ctx, self);
     if (document == NULL) return JS_EXCEPTION;
     if (document->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
-    return range_new(dom, ctx, JS_UNDEFINED, document);
+    if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+        return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+    os64_dom_t *owner = d_creation_owner(dom, document);
+    if (owner->ranges == NULL) return JS_ThrowTypeError(ctx, "Expected a document");
+    return range_new(owner, d_receiver_realm(owner, ctx), JS_UNDEFINED, document);
 }
 
 /* One member of StaticRangeInit, required. */
@@ -1310,12 +1322,13 @@ static int selection_set(os64_dom_t *dom, JSContext *ctx, JSValue range, uint8_t
     return JS_SetPropertyStr(ctx, dom->ranges->held->value, "r", range) < 0 ? -1 : 0;
 }
 
-/* A new Range at the window's document with both points given; JS_EXCEPTION
- * with the set's refusal thrown. */
+/* A new Range at the window's document with both points given, made in
+ * the window's realm whichever window's member asked (d_receiver_realm);
+ * JS_EXCEPTION with the set's refusal thrown. */
 static JSValue selection_new_range(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *sn, uint32_t so,
                                    const os64_html_node_t *en, uint32_t eo)
 {
-    JSValue object = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);
+    JSValue object = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);
     DRange *r = JS_IsException(object) ? NULL : JS_GetOpaque(object, dom->ranges->range_class);
     if (r == NULL) return object;
     if (set_both(ctx, r, sn, so) < 0 || (en != sn || eo != so ? set_point(ctx, r, 1, en, eo) : 0) < 0) {
@@ -1370,7 +1383,10 @@ static JSValue selection_ranges_member(JSContext *ctx, JSValueConst self, int ar
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (!d_same_object(self, dom->selection)) return JS_ThrowTypeError(ctx, "Expected a Selection");
+    /* The receiver's window's selection (d_receiver_binding); a window made
+     * without ranges has the plain Selection, whose members these are not. */
+    if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_SELECTION)) == NULL) return JS_EXCEPTION;
+    if (dom->ranges == NULL) return d_throw_receiver(ctx, "Expected a Selection");
     JSValue range = JS_UNDEFINED;
     DRange *r;
     Bounds b;
