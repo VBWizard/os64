@@ -381,10 +381,28 @@ bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *c
            (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));
 }
 
+/* What a synchronous callback that can never run throws: Chrome 159's plain
+ * Error with its words (frames-f3 kit chrome_f36b_ce.txt, `A TreeWalker
+ * filter`; Blink's own for every callback it will not run), though Chrome
+ * makes it in the callback's realm and this one is the caller's: a retired
+ * realm makes nothing here. */
+static JSValue not_runnable(JSContext *ctx)
+{
+    JSValue error = JS_NewError(ctx);
+    if (JS_IsException(error)) return error;
+    JSValue text = JS_NewString(ctx, "The provided callback is no longer runnable.");
+    if (JS_IsException(text) ||
+        JS_DefinePropertyValueStr(ctx, error, "message", text, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, error);
+        return JS_EXCEPTION;
+    }
+    return JS_Throw(ctx, error);
+}
+
 bool d_synchronous_live(JSContext *ctx, const DSynchronousCallback *record)
 {
     if (d_capture_retired(record->entry, &record->captured)) {
-        d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired");
+        not_runnable(ctx);
         return false;
     }
     return true;
@@ -404,7 +422,7 @@ JSValue d_synchronous_invoke(os64_dom_t *dom, JSContext *ctx, const DSynchronous
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED
-                ? d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired")
+                ? not_runnable(ctx)
                 : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||

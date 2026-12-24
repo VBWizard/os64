@@ -101,6 +101,7 @@ IDLE = 'userland/libdom/idle.c'
 OBSERVER = 'userland/libdom/observer.c'
 RESIZE = 'userland/libdom/resize.c'
 INTERSECTION = 'userland/libdom/intersection.c'
+MEDIA_SESSION = 'userland/libdom/media_session.c'
 # A registration of a callback that can never run (report.c
 # d_capture_retired) refused again, at each door that answers it quietly.
 QUIET_REFUSAL = 'd_error(ctx, "InvalidStateError", "refused"); goto fail;'
@@ -482,6 +483,12 @@ mutants = [
     ('quiet-mutation-observer-refuses', OBSERVER, OBSERVER_QUIET, OBSERVER_REFUSED),
     ('quiet-resize-observer-refuses', RESIZE, OBSERVER_QUIET, OBSERVER_REFUSED),
     ('quiet-intersection-observer-refuses', INTERSECTION, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-media-session-refuses', MEDIA_SESSION,
+     '            if (!d_require_active(dom, ctx) ||\n                (script',
+     '            if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback) ||\n                (script'),
+    ('quiet-filter-invalid-state', REPORT,
+     '    JSValue error = JS_NewError(ctx);\n',
+     '    return d_error(ctx, "InvalidStateError", "refused");\n    JSValue error = JS_NewError(ctx);\n'),
     ('quiet-retired-runs', REPORT,
      '    return captured->runtime != NULL &&\n           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));',
      '    (void)entry;\n    return captured->runtime != NULL && os64_js_realm_is_retired(captured->incumbent);'),

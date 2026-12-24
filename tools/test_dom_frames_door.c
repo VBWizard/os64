@@ -788,7 +788,9 @@ static void door_departure_cases(door_settled_fn settled)
  * rows): a timer, a frame and an idle callback their handles, the rest
  * undefined, a handler read back as set. A remove finds nothing, an
  * aborted signal stays quiet, and the ones the page registered while the
- * frame lived are refused when they would run (libjs realm_call). */
+ * frame lived are refused when they would run (libjs realm_call). A
+ * NodeFilter, whose answer the call needs at once, throws Chrome's Error
+ * (chrome_f36b_ce.txt, `A TreeWalker filter`). */
 static void door_retired_callback_cases(door_settled_fn settled)
 {
     DoorPage page;
@@ -826,6 +828,10 @@ static void door_retired_callback_cases(door_settled_fn settled)
         "const mc=new MessageChannel(),pm=dead('port');mc.port1.onmessage=pm;assert(mc.port1.onmessage===pm,'the port handler reads back');"
         "mc.port2.postMessage(1);"
         "const xhr=new XMLHttpRequest(),xl=dead('xhr');xhr.onload=xl;assert(xhr.onload===xl,'the request handler reads back');"
+        "assert(navigator.mediaSession.setActionHandler('play',dead('session'))===undefined,'setActionHandler');"
+        "let walked;try{document.createTreeWalker(document.body,1,dead('filter')).nextNode()}catch(e){walked=e}"
+        "assert(walked&&walked.name==='Error'&&walked.message==='The provided callback is no longer runnable.',"
+        "'a filter that can never run throws as Chrome does: '+walked);"
         "dispatchEvent(new Event('x'));dispatchEvent(new Event('early'));"
         "document.body.dispatchEvent(new Event('click'));"
         "document.body.appendChild(document.createElement('p'));",

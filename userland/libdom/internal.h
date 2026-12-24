@@ -3011,16 +3011,23 @@ typedef struct {
  * only while both live (Blink's IsCallbackFunctionRunnable, asked at
  * invoke), and takes a registration of one that cannot run with its
  * ordinary answer. So a registration that finds this gives that answer
- * and keeps either nothing or a record that is refused where it would be
- * invoked (libjs realm_call, "callback realm is no longer executable";
- * an observer's d_captured_eligible), the refusal that also meets a
- * callback stored while both lived whose realm retires later. False for
- * a record kept without settings. */
+ * and keeps nothing when nothing it answers later depends on the record (a
+ * timer, a frame, an idle callback, a microtask, a listener), and keeps the
+ * record when something does (a handler attribute reads it back, an
+ * observer observes, a media session's handler stands in the action's
+ * place); a kept record is refused where it would be invoked (libjs
+ * realm_call, "callback realm is no longer executable"; an observer's
+ * d_captured_eligible), the refusal that also meets a callback stored
+ * while both lived whose realm retires later. A page sees the same either
+ * way: the answer, and nothing run. False for a record kept without
+ * settings. */
 bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *captured);
 bool d_synchronous_capture(os64_dom_t *, JSContext *, JSValueConst, DSynchronousCallback *);
 void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
-/* d_capture_retired as a refusal, InvalidStateError, for a caller that
- * refuses rather than answering quietly. */
+/* d_capture_retired as the throw of a call that needs the callback's
+ * answer now (a NodeFilter, a forEach): Chrome's plain Error, "The
+ * provided callback is no longer runnable.", which d_synchronous_invoke
+ * throws too for a callback whose realm retired after its capture. */
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
 /* The binding is any of the runtime's: its pass is what the call needs. */
 JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
@@ -3039,8 +3046,9 @@ bool d_scheduled_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCall
 bool d_observer_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCallback *);
 bool d_custom_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCallback *);
 int d_captured_eligible(os64_dom_t *, JSContext *, const DScheduledCallback *);
-/* d_capture_retired as a refusal, InvalidStateError, for a caller that
- * refuses rather than answering quietly. */
+/* d_capture_retired as a refusal, InvalidStateError, where Chrome answers
+ * otherwise (DEBTS.md, "customElements.define refuses a retired realm's
+ * constructor"). */
 bool d_scheduled_live(JSContext *, const DScheduledCallback *);
 void d_scheduled_clear(os64_dom_t *, DScheduledCallback *);
 void d_scheduled_call(os64_dom_t *, const DScheduledCallback *, JSValueConst,
