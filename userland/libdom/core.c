@@ -629,15 +629,56 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
     case D_RECEIVER_SCREEN: return dom->screen;
     case D_RECEIVER_PLUGINS: return dom->plugins;
     case D_RECEIVER_MIME_TYPES: return dom->mime_types;
+    case D_RECEIVER_HISTORY: return dom->history;
+    case D_RECEIVER_SELECTION: return dom->selection;
+    case D_RECEIVER_CRYPTO: return dom->crypto;
+    case D_RECEIVER_SUBTLE: return dom->subtle;
     default: return dom->navigator;
     }
+}
+
+/* THE RECEIVER'S WINDOW (internal.h § d_receiver_binding is the rule).
+ * The cross-window half both resolvers share: `owner`, another binding
+ * than the member's own, is admitted when it is of the member's cluster
+ * and, a tripwire of ours, when the caller's settings are of its origin.
+ * WebIDL asks no security question of a History, a Storage or a
+ * Performance: a script holds another window's only through a read of
+ * that window that was itself checked, so a caller of another origin
+ * cannot be here by the rule. The tripwire fails closed if it ever is:
+ * one origin compare, after a walk of the cluster (at most its count of
+ * bindings, pointer compares) for the caller's binding. A caller with no
+ * settings the cluster can name (its realm was retired, or the settings
+ * are not open) is refused with it. A binding with no origin carries no
+ * policy, as member_access says of the Window members. */
+static bool receiver_caller_admitted(os64_dom_t *owner)
+{
+    if (!owner->binding_origin) return true;
+    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);
+    for (size_t i = 0; realm && i < owner->cluster->count; ++i) {
+        os64_dom_t *caller = owner->cluster->members[i];
+        if (caller->realm == realm)
+            return caller->binding_origin && way_origin_same(caller->binding_origin, owner->binding_origin);
+    }
+    return false;
+}
+
+os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected)
+{
+    if (owner == dom) return dom;
+    if (owner == NULL || !d_same_cluster(owner, dom) || !receiver_caller_admitted(owner)) {
+        d_throw_receiver(ctx, expected);
+        return NULL;
+    }
+    return owner;
 }
 
 os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind)
 {
     static const char *const kExpected[] = {
         [D_RECEIVER_NAVIGATOR] = "Expected a Navigator", [D_RECEIVER_SCREEN] = "Expected a Screen",
-        [D_RECEIVER_PLUGINS] = "Expected a PluginArray", [D_RECEIVER_MIME_TYPES] = "Expected a MimeTypeArray"};
+        [D_RECEIVER_PLUGINS] = "Expected a PluginArray", [D_RECEIVER_MIME_TYPES] = "Expected a MimeTypeArray",
+        [D_RECEIVER_HISTORY] = "Illegal invocation", [D_RECEIVER_SELECTION] = "Expected a Selection",
+        [D_RECEIVER_CRYPTO] = "Expected a Crypto", [D_RECEIVER_SUBTLE] = "Expected a SubtleCrypto"};
     if (d_same_object(self, receiver_object(dom, kind))) return dom;
     os64_dom_t *owner = NULL;
     for (size_t i = 0; dom->cluster && i < dom->cluster->count; ++i) {
@@ -648,8 +689,13 @@ os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst sel
         if (member->options.modern == dom->options.modern && d_same_object(self, receiver_object(member, kind)))
             owner = member;
     }
-    if (owner == NULL) d_throw_receiver(ctx, kExpected[kind]);
-    return owner;
+    return d_receiver_admit(dom, ctx, owner, kExpected[kind]);
+}
+
+JSContext *d_receiver_realm(os64_dom_t *owner, JSContext *ctx)
+{
+    JSContext *own = os64_js_query_realm_context(&owner->query, owner->realm);
+    return own != NULL ? own : ctx;
 }
 
 DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const char *name)

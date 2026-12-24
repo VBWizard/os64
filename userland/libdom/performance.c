@@ -262,14 +262,15 @@ static DEntry *entry_of(JSContext *ctx, JSValueConst value)
 
 /* StructuredSerialize then StructuredDeserialize, which `detail` is given
  * as: the binding's structured clone (clone.c), so what it refuses is a
- * DataCloneError and what a getter throws is thrown. Undefined and null
- * are null. */
+ * DataCloneError and what a getter throws is thrown, in `ctx`. The copy is
+ * made in `dom`'s realm (d_receiver_realm), the entry's buffer's, whichever
+ * window's member made the entry. Undefined and null are null. */
 static JSValue detail_clone(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
     if (JS_IsUndefined(value) || JS_IsNull(value)) return JS_NULL;
     DClone *clone = d_clone_write(dom, ctx, value, NULL, 0);
     if (clone == NULL) return JS_EXCEPTION;
-    JSValue copy = d_clone_read(dom, ctx, clone);
+    JSValue copy = d_clone_read(dom, d_receiver_realm(dom, ctx), clone);
     d_clone_free(dom->engine, clone);
     return copy;
 }
@@ -391,7 +392,9 @@ static JSValue entries_query(os64_dom_t *dom, JSContext *ctx, int kind, JSValueC
         from = to;
         to = swap;
     }
-    result = JS_NewArray(ctx);
+    /* The Array is `dom`'s realm's (d_receiver_realm): the buffer's or the
+     * list's binding's, whichever window's member asked. */
+    result = JS_NewArray(d_receiver_realm(dom, ctx));
     for (uint32_t i = 0; !JS_IsException(result) && i < used; i++) {
         if (JS_DefinePropertyValueUint32(ctx, result, i, from[i].value, JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, result);
@@ -437,7 +440,7 @@ static JSValue query_by(os64_dom_t *dom, JSContext *ctx, bool by_name, int argc,
     bool known = JS_IsUndefined(type) || kind >= 0;
     JS_FreeValue(ctx, type);
     JSValue result = kind == -2 ? JS_EXCEPTION
-                   : !known ? JS_NewArray(ctx)
+                   : !known ? JS_NewArray(d_receiver_realm(dom, ctx))
                    : entries_query(dom, ctx, kind, by_name ? first : JS_UNDEFINED, list, list_count);
     JS_FreeValue(ctx, first);
     return result;
@@ -954,6 +957,18 @@ static JSValue frozen_empty_array(JSContext *ctx)
     return array;
 }
 
+/* The receiver's binding (internal.h § d_receiver_binding) of a
+ * Performance, a PerformanceTiming or a PerformanceNavigation: each holds
+ * its own record (d_performance_fresh), which names its binding, whichever
+ * window's member it is called with. NULL, with the receiver TypeError
+ * thrown, for another kind of object or a binding not admitted. */
+static os64_dom_t *performance_owner(os64_dom_t *dom, JSContext *ctx, JSValueConst self, JSClassID id,
+                                     const char *expected)
+{
+    const DValue *held = JS_GetOpaque(self, id);
+    return d_receiver_admit(dom, ctx, held != NULL ? held->dom : NULL, expected);
+}
+
 static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                   JSValue *data)
 {
@@ -974,7 +989,7 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     }
     if (magic >= N_TYPE && magic <= N_TIMING_JSON) {
         JSClassID want = magic == N_TIMING_JSON ? os64_js_class_id(&timing_slot) : os64_js_class_id(&navigation_slot);
-        if (JS_GetOpaque(self, want) == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+        if ((dom = performance_owner(dom, ctx, self, want, "Illegal invocation")) == NULL) return JS_EXCEPTION;
         if (magic == N_TIMING_JSON) return timing_json(dom, ctx);
         if (magic == N_TO_JSON) return navigation_json(dom, ctx);
         os64_dom_timing_t t;
@@ -982,8 +997,8 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
         return magic == N_TYPE ? JS_NewInt32(ctx, (int32_t)t.type) : JS_NewUint32(ctx, t.redirects);
     }
     if (magic >= T_ATTRIBUTE) {
-        if (JS_GetOpaque(self, os64_js_class_id(&timing_slot)) == NULL)
-            return JS_ThrowTypeError(ctx, "Illegal invocation");
+        if ((dom = performance_owner(dom, ctx, self, os64_js_class_id(&timing_slot), "Illegal invocation")) == NULL)
+            return JS_EXCEPTION;
         os64_dom_timing_t t;
         timing_read(dom, &t);
         return JS_NewInt64(ctx, (int64_t)timing_epoch(dom, &t, (size_t)(magic - T_ATTRIBUTE)));
@@ -1017,8 +1032,9 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
             return JS_UNDEFINED;
         }
     }
-    if (JS_GetOpaque(self, os64_js_class_id(&performance_slot)) == NULL)
-        return JS_ThrowTypeError(ctx, "Expected the Performance object");
+    if ((dom = performance_owner(dom, ctx, self, os64_js_class_id(&performance_slot),
+                                 "Expected the Performance object")) == NULL)
+        return JS_EXCEPTION;
     switch (magic) {
     case M_NOW: {
         double time;
@@ -1030,7 +1046,10 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     case M_NAVIGATION: return JS_DupValue(ctx, dom->performance_navigation->value);
     case M_TO_JSON: {
         /* A worker's Performance has timeOrigin alone: timing and
-         * navigation are a window's. */
+         * navigation are a window's. WebIDL's default toJSON makes its
+         * object in the member's own realm (`ctx`), as Chrome 159 does
+         * when another window's toJSON is called; so do timing's and
+         * navigation's. */
         int count = d_is_worker(dom) ? 1 : 3;
         JSValue object = JS_NewObject(ctx);
         JSValue parts[3] = {JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us)),

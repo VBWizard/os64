@@ -572,6 +572,66 @@ same-origin sibling handed it, that sibling's:
 | reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
 | reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
 
+**As built, F.21.15 (F3.7): a member called on another window's object acts
+on that window.** The realm a member RUNS in is its own (F.7.21); the
+window it ACTS on, and the realm it MAKES what it hands back in, are its
+receiver's. A page that takes a member from one same-origin window's
+interface and calls it on another window's object (a frame's
+`History.prototype.pushState` on the page's `history`, the regression
+that found the class) gets what Chrome 159 gives: the page's history
+moves, and its state object is the page's. libdom resolves the receiver
+once a call (libdom internal.h § d_receiver_binding, LIBDOM.md § The
+receiver's window): an object each window holds one of by identity
+(`history`, a selection, `crypto`, `crypto.subtle`, and Navigator,
+Screen and the plugin lists, which already did) is found by a walk of
+the cluster bounded by its count, one compare for the member's own;
+an object whose record names its binding (Performance and its timing
+objects, a Range, a TreeWalker or NodeIterator, a MediaQueryList, a
+Storage) is read from the record; a document's makers (`createEvent`,
+`createRange`, `createTreeWalker`, `createNodeIterator`) and
+`scrollingElement` take the binding the document was made in, as
+`d_wrap` does. What the member makes is made in the receiver's realm
+(`d_receiver_realm`, retired or not: the state object, a selection's
+Range, a SubtleCrypto method's promise, Performance's entry lists and a
+mark's or measure's detail, a Range's rects, a `getComputedStyle`
+declaration, the event, the range, the walker, the `matchMedia` list,
+the `structuredClone` copy); what it throws is made in its own realm,
+as Chrome 159 makes it, with Chrome's two exceptions kept (a WebIDL
+default `toJSON`'s object is the member's, `structuredClone`'s
+DataCloneError the receiver's). A Window member called
+with no `this` keeps its own window as the default receiver, and Window
+and Location keep their own checks (`d_member_access`). WebIDL asks no
+security question of these objects, since a script reaches another
+window's only through a checked read of that window; libdom adds one
+TRIPWIRE, asked by every member that finds its window from its receiver
+when that window is another's (`d_receiver_admit`, which
+`d_receiver_binding` ends in): the receiver's binding must be of the
+member's cluster, and the caller's settings of its origin, else the
+receiver TypeError, a caller with no settings included. A node's
+members keep the node rules instead. A receiver whose window has gone,
+its departure finished or not, answers by its own window's rules, as
+Chrome's do: History's and a Storage refuse with a SecurityError, and
+a Selection, a Range's clone, a Performance's clock and entry list and
+a document's makers answer, made in the removed frame's realm. Where it
+differs, the DEBTS.md rows booked with F3.7 say what: what asks a
+removed document's host service (Navigator, Screen, a mark, a Range's
+rects, a MediaQueryList's match), a SubtleCrypto method's rejection
+made in the receiver's realm, a cross-origin window's `postMessage` called
+on another window, a navigation entry's members, `location` on
+`Document.prototype`, a removed frame's interfaces, the
+members the sweep did not read (named there, with what it did read), the
+secure-context members proved on the host alone, and `visualViewport`
+and `document.fonts`, which are not built. The proof:
+`test_dom_host.sh --frames-door` (each member both ways, page to frame
+and frame to page, the realm of what it makes and of what it throws, a
+plain object refused, and a removed frame's objects after its departure
+has finished), `--binding-authority` (the tripwire against another
+origin's caller, History's and Storage's, a forged state of no
+settings, and an opaque origin's sibling admitted), and
+`tools/test_dom_receivers_mutants.py`; the kit's `f37_probe.html` and
+`f37r_probe.html` (what is made, what is thrown, a removed frame's
+objects) read in Chrome 159 and in yonder under QEMU.
+
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its
 own serial and identity, so every arrival finds the frame
