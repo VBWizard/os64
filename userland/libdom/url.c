@@ -100,6 +100,11 @@ void d_document_origin(const os64_dom_t *dom, way_origin_t *out)
     *out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;
 }
 
+const way_origin_t *d_document_origin_at(const os64_dom_t *dom)
+{
+    return dom->binding_origin != NULL ? dom->binding_origin : &dom->address_origin;
+}
+
 bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap)
 {
     way_origin_t origin;

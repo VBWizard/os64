@@ -1712,11 +1712,14 @@ has but `SVGElement`, which `classic.c` makes and which is the rows' root.
 
 Six rows, a file each (MODERN_WEB.md § Slice 1a, as built).
 
-**`localStorage`, `sessionStorage`, `Storage`** (`storage.c`; HTML §
-12.2). Each area is a map of strings for the page's origin (`d_origin`,
-libway's `way_origin_serialize`:
-scheme, host and a port that is not the scheme's own; anything else is an
-opaque origin, `null`, whose areas work and are kept nowhere). Strings keep
+**`localStorage`, `sessionStorage`, `Storage`, `StorageEvent`**
+(`storage.c`, `event.c`; HTML § 12.2). Each area is a map of strings for
+one origin and kind, which the cluster holds one of for every same-origin
+document of the page, each window's Storage a view of it (§ One area for
+the page, below). The origin is the document's (`d_document_origin`; the
+provider is given libway's `way_origin_serialize` of it: scheme, host and
+a port that is not the scheme's own); an opaque one is refused both areas,
+save a file document's, whose areas work and are kept nowhere. Strings keep
 every code unit, a lone surrogate and U+0000 included, as WTF-8: browsers
 keep them, WPT's webstorage holds a binding to it, and pages that pack
 binary into UTF-16 strings break otherwise. An area holds at most 5 MiB,
@@ -1751,10 +1754,40 @@ list down for the early commit) is refused with `QuotaExceededError` as a
 full store's is. A `clear()` of a map another window grew past the keys'
 cap can pass it, until the next commit. A host that unloads a page
 (yonder's departure) drains it, which is that page's last commit.
-`os64_dom_storage_forget` drops both maps for "Clear page storage". The
+`os64_dom_storage_forget` drops both maps for "Clear page storage", for
+every view of the area. The
 image format is `os64 storage 1\n`, then `+<key bytes> <value bytes>\n` and
 the key, the value and `\n` for a set, `-<key bytes>\n`, the key and `\n`
 for a removal.
+
+**One area for the page** (storage.c § ONE AREA FOR THE PAGE, IFRAME.md
+§ The `storage` event, As built). The cluster holds one area per origin
+value and kind, and each member window's Storage is a view of it, so the
+page's same-origin documents read each other's writes in the same task and
+the quota is counted once. A binding in no cluster holds its own. The
+provider stays the binding's: the area calls the provider of the member
+making the call (a first touch through the touching view's binding, a
+commit through the settling or draining one), so a host gives a cluster's
+members providers that reach one store (`dom.h`), and a member with none
+is skipped. A first touch while its provider is out on a loan reads the
+map and asks at the next task. A view whose window has gone
+(`d_window_gone`, what `closed` answers from) refuses with SecurityError
+from that moment; its owed changes are committed by another member's
+settle or its own binding's drain.
+
+**The `storage` event**: a write that changes an area while another
+window of the page could hear it keeps a record (key, old and new values,
+the writer's address) on the cluster, and at the close of the writer's
+task (`d_task_close`) each window that hears it and listens for `storage`
+gets a task on its own queue (`d_message_native`) that fires a trusted
+StorageEvent at it, its `storageArea` that window's own Storage. A window
+hears a write when it is another window of the page, not gone, and its
+document's origin is the area's. A write with no such window allocates
+nothing for events, a write whose record cannot be made throws
+QuotaExceededError and changes nothing, and one task's records hold at
+most twice the quota per area (past it, a write has no event; DEBTS.md).
+`StorageEvent` is an interface with its constructor, `initStorageEvent`
+and `createEvent('StorageEvent')`, installed with Storage's row.
 
 Storage access refuses inactive document services with InvalidStateError,
 including retained Storage objects and areas that keep only a memory map.
@@ -2317,14 +2350,14 @@ the document's handler slots (§ Events).
 detail held in the Event's own record and traced with it. With the switch
 on, `document.createEvent` reads DOM's table without regard to ASCII case:
 `Event` (and `Events`, `HTMLEvents`, `SVGEvents`), `CustomEvent`,
-`HashChangeEvent`, `MessageEvent` (§ P2b's rows) and the UI events (§ 0f
-P1a's rows, the UI events row) are made as
-themselves, a name off the table is a
+`HashChangeEvent`, `MessageEvent` (§ P2b's rows), `StorageEvent` (§ Slice
+1a's rows) and the UI events (§ 0f P1a's rows, the UI events row) are made
+as themselves, a name off the table is a
 NotSupportedError, `TouchEvent` too (a desktop does not expose the legacy
 touch APIs), and the table's names whose interfaces are not built
-(BeforeUnloadEvent, DragEvent, StorageEvent, TextEvent and the device
-events) make a plain Event, as every name did before (MODERN_WEB.md §
-P1-Da, as built, says why).
+(BeforeUnloadEvent, DragEvent, TextEvent and the device events) make a
+plain Event, as every name did before (MODERN_WEB.md § P1-Da, as built,
+says why).
 
 The classic fix beside them is every page's, the switch on or off:
 `document.body`'s setter (HTML § 3.1.4), which replaces the body or appends

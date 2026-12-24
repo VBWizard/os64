@@ -125,6 +125,7 @@ void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome)
         for (size_t i = 0; i < dom->cluster->count; ++i)
             task_close_one(dom->cluster->members[i], task, outcome);
     } else task_close_one(dom, task, outcome);
+    d_storage_events_flush(dom);
     d_safe_point(dom);
 }
 
