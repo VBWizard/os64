@@ -325,6 +325,21 @@ static void csp_root_mixed_cases(const char *mode) {
         const yonder_picture_job_t *pic=frames_picture_out();
         snprintf(what,sizeof(what),"csp sandbox (%s): and %s its picture's",mode,says);
         check(pic!=NULL && os64_streq(pic->url,"http://plain.test/p.png") && pic->prohibits_mixed==(https==1),what);
+        if (pic!=NULL) {
+            /* Run and reaped as the pool would (picture.c carries the
+             * flag into the fetch's request): an https page's refuses
+             * before it dials, an http page's asks. */
+            int asked=nfake_requests;
+            yonder_picture_job_t *job=pool_work.job;
+            os64_work_id_t id=pool_work_id;
+            memset(&pool_work,0,sizeof(pool_work));
+            void *out=NULL;
+            (void)yonder_picture_run(job,NULL,NULL,&out);
+            snprintf(what,sizeof(what),"csp sandbox (%s): its picture's fetch is %s",mode,
+                     https ? "refused before any request" : "asked");
+            check((nfake_requests==asked)==(https==1),what);
+            reaped(id,job,out);
+        }
         if (s_frames_switch) {
             frames_turn();
             (void)frames_load_turn();   /* the frame's trip asked for, not landed */
@@ -342,7 +357,6 @@ static void csp_root_mixed_cases(const char *mode) {
             check(frame!=NULL && frame->frame->n==1 && frame->frame->chain[0].opaque &&
                   frame->frame->prohibits_mixed==(https==1),what);
         }
-        if (pic!=NULL) frames_picture_fails();
         frames_load_drop();
     }
 }
