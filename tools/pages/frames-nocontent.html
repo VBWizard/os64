@@ -186,6 +186,7 @@ function finish() {
     document.title = 'Frames - no content ' + passed + '/' + counted;
     console.log('RESULT ' + document.title);
     stepText.textContent = 'finished';
+    try { stepText.scrollIntoView(); } catch (e) {}
 }
 function run(i) {
     if (i >= steps.length) { finish(); return; }
