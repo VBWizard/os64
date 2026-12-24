@@ -70,9 +70,9 @@ mutants = [
     # The storage event.
     ('event-writer-hears', STORAGE_C,
      '    if (member == writer || member->kind != D_KIND_WINDOW',
-     '    if (member->kind != D_KIND_WINDOW', (DOOR,)),
+     '    if ((void)writer, member->kind != D_KIND_WINDOW', (DOOR,)),
     ('event-other-origin-hears', STORAGE_C,
-     '    return way_origin_same(&origin, key);\n}', '    return true;\n}', (DOOR,)),
+     '    return way_origin_same(&origin, key);\n}', '    return (void)key, true;\n}', (DOOR,)),
     ('event-gone-hears', STORAGE_C,
      '|| !d_activity_eligible(member) || d_window_gone(member))', '|| !d_activity_eligible(member))', (DOOR,)),
     ('event-record-without-peer', STORAGE_C,
