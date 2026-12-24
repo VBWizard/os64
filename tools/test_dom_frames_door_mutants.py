@@ -427,10 +427,14 @@ mutants = [
     # against the frames door's kept-context case: the caller not held to
     # the window shown now, and the old window answering for itself.
     ('context-member-unheld', CORE,
-     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n', ''),
+     '    return shown_access(shown, ctx, cross) ? shown : NULL;\n', '    return shown;\n'),
     ('context-member-old-window', CORE,
-     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return shown;\n',
-     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return dom;\n'),
+     '    return shown_access(shown, ctx, cross) ? shown : NULL;\n',
+     '    return shown_access(shown, ctx, cross) ? dom : NULL;\n'),
+    # The old code's bare call (core.c d_member_callback), not held to the
+    # window its proxy shows now.
+    ('context-bare-call-unheld', CORE,
+     '        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;\n', ''),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
      '--window-identity'),

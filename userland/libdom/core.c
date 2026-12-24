@@ -508,6 +508,29 @@ bool d_location_access(os64_dom_t *relevant, JSContext *ctx, bool cross_origin)
     return member_access(relevant, ctx, cross_origin, relevant->browsing_context != NULL);
 }
 
+/* The window a context's proxy holds, NULL with no proxy published. It is
+ * the window the context shows (its `active`) until a discard, and stays
+ * the last one shown after it, when `active` is NULL: a removed frame's
+ * proxy still names the window it closed on. */
+static os64_dom_t *proxy_window(const DBrowsingContext *context)
+{
+    return context && context->proxy ? context->window : NULL;
+}
+
+/* A caller held to the window a context's proxy shows: by that window's
+ * origin, and refused outright when the window has no authority settings,
+ * as d_member_callback refuses such a receiver. A context admits only a
+ * window with them (context_candidate), so the refusal fails closed and
+ * costs nothing. */
+static bool shown_access(os64_dom_t *shown, JSContext *ctx, bool cross)
+{
+    if (!shown->binding_origin) {
+        d_error(ctx, "SecurityError", "Window receiver has no authority settings");
+        return false;
+    }
+    return d_member_access(shown, ctx, cross);
+}
+
 /* Null/undefined receivers use the function's defining global, once the
  * window its proxy shows admits the caller (below). Raw Window identity or a private
  * proxy's current target selects other Windows without getters, coercion or
@@ -543,9 +566,8 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
      * window shown now. For a window not navigated away from, the window
      * shown is the owner. */
     if (JS_IsNull(self) || JS_IsUndefined(self)) {
-        os64_dom_t *shown = owner->browsing_context && owner->browsing_context->proxy
-            ? owner->browsing_context->window : NULL;
-        if (shown && shown != owner && shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;
+        os64_dom_t *shown = proxy_window(owner->browsing_context);
+        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;
         target = owner;
     } else if (target == owner) {}
     else if (target && owner->browsing_context && d_same_object(self, owner->browsing_context->proxy))
@@ -577,11 +599,9 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
 os64_dom_t *d_context_window(os64_dom_t *dom, JSContext *ctx, bool cross)
 {
     DBrowsingContext *context = dom->browsing_context;
-    if (!context || !context->proxy || context->discarded || !context->active || context->active == dom)
-        return dom;
-    os64_dom_t *shown = context->active;
-    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;
-    return shown;
+    os64_dom_t *shown = context && !context->discarded ? proxy_window(context) : NULL;
+    if (!shown || shown == dom) return dom;
+    return shown_access(shown, ctx, cross) ? shown : NULL;
 }
 
 JSValue d_binding_global(os64_dom_t *dom, JSContext *ctx)

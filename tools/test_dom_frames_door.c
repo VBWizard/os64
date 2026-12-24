@@ -733,12 +733,17 @@ static void door_change_cases(door_settled_fn settled)
  * (window.c location_member), so across origins the page is refused it
  * and within one it reads the new address and its hash setter asks the
  * frame's navigation, where Chrome reads the old address and navigates
- * nothing (DIVERGENCES.md). */
+ * nothing (DIVERGENCES.md). The last row is a member answered from the old
+ * window's own binding, called bare (core.c d_member_callback): across
+ * origins the window shown now refuses the old code, and within one the
+ * retired old window refuses it itself, where Chrome takes the timer and
+ * never runs it (DEBTS.md, "A retired realm's code is refused what Chrome
+ * takes and never runs"). */
 static const char door_kept_leave[] =
     "const d=n=>{for(let o=window;o;o=Object.getPrototypeOf(o)){const x=Object.getOwnPropertyDescriptor(o,n);if(x)return x}};"
     "parent.oldF={name:()=>name,setName:v=>{name=v;return name},length:()=>length,parent:()=>parent,top:()=>top,"
     "frameElement:()=>frameElement,closed:()=>closed,opener:()=>opener,close:()=>close(),href:()=>location.href,"
-    "setHash:v=>{location.hash=v;return location.hash},loc:location,closeM:close,g:{}};"
+    "setHash:v=>{location.hash=v;return location.hash},loc:location,closeM:close,timer:()=>typeof setTimeout(()=>{},0),g:{}};"
     "for(const n of ['name','length','parent','top','frameElement','closed','opener','location'])parent.oldF.g[n]=d(n);";
 static const char door_kept_rows[] =
     "const o=oldF,P=frames[keptIndex];"
@@ -749,7 +754,7 @@ static const char door_kept_rows[] =
     "t(()=>o.g.top.get.call(P)),t(o.frameElement),t(()=>o.g.frameElement.get.call(P)),t(o.closed),"
     "t(()=>o.g.closed.get.call(P)),t(o.opener),t(()=>o.g.opener.get.call(P)),t(o.href),"
     "t(()=>o.g.location.get.call(P).href),t(()=>o.loc.href),t(()=>{o.loc.hash='h1';return 'set'}),"
-    "t(()=>o.setHash('h2')),t(()=>o.closeM.call(P)),t(o.close),t(()=>P.closed)].join(',');";
+    "t(()=>o.setHash('h2')),t(()=>o.closeM.call(P)),t(o.close),t(()=>P.closed),t(o.timer)].join(',');";
 
 /* The holder departs: script stops seeing the frame element at the
  * departure mark, and the finish lets it go. */
@@ -1121,9 +1126,9 @@ static void door_kept_context_cases(door_settled_fn settled)
         door_run(page.realm, cross
             ? "assert(keptRows==='SecurityError,SecurityError,SecurityError,SecurityError,0,0,page,page,page,page,"
               "SecurityError,SecurityError,false,false,null,null,SecurityError,SecurityError,SecurityError,SecurityError,"
-              "SecurityError,undefined,undefined,false',keptRows);"
+              "SecurityError,undefined,undefined,false,SecurityError',keptRows);"
             : "assert(keptRows==='r1,r2,r2,undefined,0,0,page,page,page,page,IFRAME,IFRAME,false,false,null,null,"
-              "https://a.test/again,https://a.test/again,https://a.test/again,set,,undefined,undefined,false',keptRows);",
+              "https://a.test/again,https://a.test/again,https://a.test/again,set,,undefined,undefined,false,InvalidStateError',keptRows);",
             name);
         snprintf(name, sizeof(name), "frames door kept context %s: the window shown now keeps its name, or takes the set", how);
         door_run(next.realm, cross ? "assert(name==='r1',name);" : "assert(name==='r3',name);", name);

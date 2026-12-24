@@ -643,7 +643,9 @@ struct os64_dom_context {
     os64_dom_cluster_t *cluster;
     DBrowsingContext *registry_next, *parent, *first_child, *last_child;
     DBrowsingContext *previous_sibling, *next_sibling;
-    os64_dom_t *active, *window; /* Last Window survives context discard. */
+    /* The Window shown: both name it until a discard, which clears `active`
+     * and leaves `window` naming the last one shown. */
+    os64_dom_t *active, *window;
     DValue *proxy;
     uint64_t generation;
     size_t charged_bytes;
