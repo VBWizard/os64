@@ -136,10 +136,44 @@ typedef struct {
 } os64_js_collector_t;
 void os64_js_collector(const os64_js_runtime_t *runtime, os64_js_collector_t *out);
 
+/* Execution marker for an external sampler. The runtime owner attaches a
+ * byte between calls and keeps it alive until detach (NULL) or destruction.
+ * The owner may share the byte across runtimes on that thread. Access the
+ * byte atomically, e.g. __atomic_load_n(marker, __ATOMIC_RELAXED). There is
+ * no synchronization of runtime state through the byte.
+ *
+ * Entering the runtime or calling script explicitly from C marks ENGINE,
+ * including built-ins and compilation. Native functions with data and cycle
+ * collections mark NATIVE and GC. As with the ledger below, implicit
+ * reentry such as conversion inside a native call can retain NATIVE. Exit
+ * restores the enclosing byte, including host-defined categories. Nesting
+ * beyond the saved stack marks UNKNOWN and counts each excess frame.
+ * Installation may fail with HOST_FAILURE if allocating the saved bytes
+ * fails. Neither installation nor detachment changes the current byte.
+ *
+ * Optional phase callback on the owner thread while attached. It receives
+ * false at task admission, on entry to a host callback or module in a
+ * task, and before a direct script or scoped execution. It receives true
+ * on return from direct execution and before checkpoints and job drains.
+ * Notifications can repeat, e.g. a checkpoint between listeners followed
+ * by another callback. The observer must not reenter the runtime. */
+enum {
+    OS64_JS_MARK_UNKNOWN = 0,
+    OS64_JS_MARK_ENGINE = 1,
+    OS64_JS_MARK_GC = 2,
+    OS64_JS_MARK_NATIVE = 3
+};
+os64_js_status_t os64_js_marker_set(os64_js_runtime_t *runtime, uint8_t *marker,
+                                    void (*phase)(bool finishing));
+/* Owner thread, since the last attachment. Zero for NULL or detached. */
+uint64_t os64_js_marker_overflows(const os64_js_runtime_t *runtime);
+
 /* THE LEDGER: where the runtime's script time goes, for measuring a page
  * (JS_SPEED measurement; runtime/ledger.h holds the arithmetic). Off unless
- * enabled, when it costs the engine one pointer test at each native call,
- * call into script from C and collection. On, each of those is a frame
+ * enabled explicitly. The ledger shares engine hooks with the execution
+ * marker. With both disabled, the engine tests a pointer at each observed
+ * native call, call into script from C and collection. With the ledger on,
+ * each of those is a frame
  * timed by os64_js_ledger_now()'s clock, as are the runtime's own: ENGINE
  * from a call making the runtime active (a run, an eval, a call, a task, a
  * drain of jobs) to its end, and COMPILE around each compile or bytecode

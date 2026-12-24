@@ -62,8 +62,142 @@ static uint64_t ledger_sum(const os64_js_ledger_totals_t *t)
     return sum;
 }
 
+/* A plain C function reads the caller's marker without opening another
+ * NATIVE bracket. The data function exercises that bracket and reentry. */
+static uint8_t marker_byte, marker_collected;
+static unsigned marker_phases;
+static uint8_t marker_read(void) { return __atomic_load_n(&marker_byte, __ATOMIC_RELAXED); }
+
+static JSValue marker_peek(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, marker_read());
+}
+
+static JSValue marker_native(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
+                             int magic, JSValue *data)
+{
+    (void)self; (void)data;
+    uint8_t before = marker_read();
+    if (magic) {
+        os64_js_ledger_disable(ledger_fixture);
+        check(os64_js_ledger_enable(ledger_fixture, 0, 0) == OS64_JS_BUSY &&
+              os64_js_marker_set(ledger_fixture, NULL, NULL) == OS64_JS_BUSY,
+              "marker: raw engine brackets reject observer replacement");
+    }
+    if (!argc) return JS_NewInt32(ctx, before);
+    check(os64_js_marker_set(ledger_fixture, NULL, NULL) == OS64_JS_BUSY,
+          "marker: detach refused in an observed call");
+    JSValue value = JS_Call(ctx, argv[0], JS_UNDEFINED, 0, NULL);
+    check(marker_read() == before, "marker: reentry restores its caller");
+    return value;
+}
+
+static void marker_finalizer(JSRuntime *rt, JSValue value)
+{
+    (void)rt; (void)value;
+    marker_collected = marker_read();
+}
+
+static void marker_phase(bool finishing)
+{
+    marker_phases = marker_phases * 10 + (finishing ? 2 : 1);
+}
+
+static void marker_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    config.limits.stack_bytes = 2u << 20;
+    os64_js_outcome_t out;
+    os64_js_runtime_t *runtime = NULL;
+    if (os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) != OS64_JS_OK) {
+        check(0, "marker: fixture runtime"); return;
+    }
+    ledger_fixture = runtime;
+    JSContext *ctx = os64_js_context(runtime, OS64_JS_ABI_ID, &out);
+    JSValue global = JS_GetGlobalObject(ctx);
+    check(JS_SetPropertyStr(ctx, global, "peek", JS_NewCFunction(ctx, marker_peek, "peek", 0)) == 1 &&
+          JS_SetPropertyStr(ctx, global, "native", JS_NewCFunctionData(ctx, marker_native, 1, 0, 0, NULL)) == 1,
+          "marker: fixture functions");
+    JS_FreeValue(ctx, global);
+
+    __atomic_store_n(&marker_byte, 42, __ATOMIC_RELAXED);
+    cut_arm(&engine_cut, attempts + 1);
+    os64_js_status_t status = os64_js_marker_set(runtime, &marker_byte, marker_phase);
+    check(cut_end(&engine_cut) && status == OS64_JS_HOST_FAILURE && marker_read() == 42,
+          "marker: failed allocation leaves host category alone");
+    check(os64_js_marker_set(runtime, &marker_byte, marker_phase) == OS64_JS_OK,
+          "marker: attach without ledger");
+    os64_js_ledger_totals_t totals;
+    check(execute_fixture(runtime, "if(peek()!==1||native()!==3||native(()=>peek())!==1)throw 1", &out)
+          == OS64_JS_OK && marker_read() == 42 && !os64_js_ledger_totals(runtime, &totals),
+          "marker: engine, native and explicit reentry without ledger");
+    check(execute_fixture(runtime, "native(()=>{throw 1})", &out) == OS64_JS_EXCEPTION &&
+          marker_read() == 42, "marker: unwind after throw");
+
+    static JSClassID slot;
+    JSClassID id = os64_js_class_id(&slot);
+    JSClassDef def = {.class_name = "MarkerCycle", .finalizer = marker_finalizer};
+    check(JS_NewClass(JS_GetRuntime(ctx), id, &def) == 0, "marker: finalizer installed");
+    JSValue cycle = JS_NewObjectClass(ctx, id);
+    check(JS_SetPropertyStr(ctx, cycle, "self", JS_DupValue(ctx, cycle)) == 1, "marker: self cycle");
+    JS_FreeValue(ctx, cycle);
+    JS_RunGC(JS_GetRuntime(ctx));
+    check(marker_collected == OS64_JS_MARK_GC && marker_read() == 42,
+          "marker: collector bracket and restoration outside a wrapper call");
+
+    marker_phases = 0;
+    check(execute_fixture(runtime, "Promise.resolve().then(()=>peek())", &out) == OS64_JS_OK &&
+          marker_phases == 122, "marker: direct script, return and job drain");
+    marker_phases = 0;
+    JSValue listener = JS_NewCFunction(ctx, marker_peek, "listener", 0);
+    check(os64_js_checkpoint(runtime, OS64_JS_ABI_ID, &out) == OS64_JS_BAD_ARGUMENT &&
+          os64_js_task_begin(runtime, OS64_JS_ABI_ID, "marker", &out) == OS64_JS_OK &&
+          os64_js_task_begin(runtime, OS64_JS_ABI_ID, "refused", &out) == OS64_JS_BUSY &&
+          os64_js_call(runtime, OS64_JS_ABI_ID, listener, JS_UNDEFINED, 0, NULL, NULL, &out) == OS64_JS_OK &&
+          os64_js_checkpoint(runtime, OS64_JS_ABI_ID, &out) == OS64_JS_OK &&
+          os64_js_call(runtime, OS64_JS_ABI_ID, listener, JS_UNDEFINED, 0, NULL, NULL, &out) == OS64_JS_OK &&
+          os64_js_task_end(runtime, OS64_JS_ABI_ID, &out) == OS64_JS_OK &&
+          marker_phases == 11212 && marker_read() == 42,
+          "marker: a second listener resumes callback time after the first checkpoint");
+    JS_FreeValue(ctx, listener);
+
+    check(os64_js_marker_overflows(runtime) == 0 &&
+          execute_fixture(runtime, "function dive(n){return n?native(()=>dive(n-1)):peek()}"
+                          "if(dive(70)!==0||native()!==3)throw 1", &out) == OS64_JS_OK &&
+          os64_js_marker_overflows(runtime) > 0 && marker_read() == 42,
+          "marker: bounded overflow marks unknown and unwinds to known callers");
+    check(os64_js_ledger_enable(runtime, 0, 0) == OS64_JS_OK &&
+          execute_fixture(runtime, "if(native()!==3)throw 1", &out) == OS64_JS_OK &&
+          os64_js_ledger_totals(runtime, &totals) && totals.open == 0 &&
+          totals.count[OS64_JS_LEDGER_NATIVE] == 1, "marker: ledger coexists");
+    check(os64_js_marker_set(runtime, NULL, NULL) == OS64_JS_OK &&
+          execute_fixture(runtime, "if(native()!==42)throw 1", &out) == OS64_JS_OK &&
+          os64_js_ledger_totals(runtime, &totals) && totals.count[OS64_JS_LEDGER_NATIVE] == 2,
+          "marker: detach leaves ledger running");
+    check(os64_js_marker_set(runtime, &marker_byte, NULL) == OS64_JS_OK &&
+          os64_js_marker_overflows(runtime) == 0, "marker: reattach resets counters");
+    JSValue disable = JS_NewCFunctionData(ctx, marker_native, 0, 1, 0, NULL);
+    JSValue result = JS_Call(ctx, disable, JS_UNDEFINED, 0, NULL);
+    check(JS_IsNumber(result) && JS_VALUE_GET_INT(result) == OS64_JS_MARK_NATIVE &&
+          marker_read() == 42 && !os64_js_ledger_totals(runtime, &totals) &&
+          execute_fixture(runtime, "if(native()!==3)throw 1", &out) == OS64_JS_OK,
+          "marker: disabling ledger inside a raw call leaves marker attached");
+    JS_FreeValue(ctx, result);
+    JS_FreeValue(ctx, disable);
+    fixture_runtime = runtime;
+    check(install_native(runtime, "cancel", native_cancel) >= 0 &&
+          execute_fixture(runtime, "native(()=>cancel())", &out) == OS64_JS_CANCELLED &&
+          marker_read() == 42, "marker: cancellation unwinds the category");
+    fixture_runtime = NULL;
+    os64_js_destroy(runtime);
+    ledger_fixture = NULL;
+    check(marker_read() == 42, "marker: destroy with marker attached");
+}
+
 static void ledger_cases(void)
 {
+    marker_cases();
     os64_js_config_t config = fixture_config();
     config.limits.execution_ms = 60000;
     os64_js_runtime_t *runtime = NULL;
