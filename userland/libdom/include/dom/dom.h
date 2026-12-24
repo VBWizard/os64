@@ -911,7 +911,10 @@ void os64_dom_set_cookies(os64_dom_t *dom, const os64_dom_cookies_t *cookies);
  * member viewing them. A Storage whose window has gone (closed, its frame
  * removed, its document replaced) refuses with a SecurityError from that
  * moment; what it changed stays for another member's settle or its own
- * binding's drain.
+ * binding's drain. A write that changes an area tells the cluster's other
+ * windows of the area's origin that listen for `storage`: as the writer's
+ * task closes (os64_dom_script_ended, or any task libdom opens), each is
+ * given a task of its own (os64_dom_message_fire) that fires the event.
  *
  * Strings keep every code unit a script gave them, a lone surrogate and
  * U+0000 included, as WTF-8; the store is bytes the host moves and does

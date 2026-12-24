@@ -51,6 +51,10 @@
  * costs the quota two bytes and the heap a record, and a page could
  * otherwise make millions of them.
  *
+ * THE STORAGE EVENT. A write that changes the map tells the page's other
+ * same-origin windows with a `storage` event, queued as a task of each at
+ * the close of the writer's task (THE STORAGE EVENT, below).
+ *
  * A view whose window has gone refuses (receiver); the changes it made
  * stay in the area's list for another view's settle or its own binding's
  * drain. Retired documents refuse Storage service access, including
@@ -114,6 +118,9 @@ typedef struct DStorageArea {
      * (hand_over). */
     bool memory, loaded, asked, committed, committing, unkept;
     uint64_t identity, committed_at;
+    /* The bytes the task's writes' records for their `storage` events hold
+     * (THE STORAGE EVENT; the records are the cluster's). */
+    size_t record_bytes;
 } DStorageArea;
 
 /* A window's view of an area: the Storage object its getter hands out,
@@ -159,6 +166,16 @@ static uint64_t s_steps;
 uint64_t d_storage_steps(void)
 {
     return s_steps;
+}
+
+/* The storage events' records made since the process began (THE STORAGE
+ * EVENT), for the DOM host to tell a record from the map's own work. Not
+ * synchronized, as s_steps. */
+static uint64_t s_records;
+
+uint64_t d_storage_records(void)
+{
+    return s_records;
 }
 
 /* The slot that holds `key`, or the empty slot where it would go. */
@@ -790,10 +807,16 @@ int64_t d_storage_drain(os64_dom_t *dom)
     return error;
 }
 
+static void records_forget_writer(os64_dom_cluster_t *cluster, const os64_dom_t *dom);
+static void records_drop(os64_dom_cluster_t *cluster);
+
 /* Each of `dom`'s views gone from its area, and an area with no view left
- * gone from its list, with its maps. */
+ * gone from its list, with its maps. The cluster's records outlive their
+ * areas until the task's close, and go with the last area: every record
+ * was written through a view of one. */
 void d_storage_free(os64_dom_t *dom)
 {
+    if (dom->cluster != NULL) records_forget_writer(dom->cluster, dom);
     for (int i = 0; i < OS64_DOM_STORAGE_AREAS; i++) {
         DStorageView *view = dom->storage[i];
         if (view == NULL) continue;
@@ -811,6 +834,7 @@ void d_storage_free(os64_dom_t *dom)
         map_free(&area->changes);
         os64_free(area);
     }
+    if (dom->cluster != NULL && dom->cluster->storage_areas == NULL) records_drop(dom->cluster);
 }
 
 /* ── The Storage interface ───────────────────────────────────────────── */
@@ -1048,6 +1072,199 @@ static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *l
     return 0;
 }
 
+/* THE STORAGE EVENT (HTML § 12.2.1's "broadcast"). A write that changes an
+ * area makes a RECORD of it, its key, old and new values and the writer's
+ * document's address, and the cluster keeps it until the task ends
+ * (d_storage_events_flush, at d_task_close); each window that hears it then
+ * gets a task of its own that fires the event, so a listener added later in
+ * the writer's task hears it, and one whose window went in that task does
+ * not, as in Chrome 159. A window hears a write when it is another window
+ * of the page, not gone, and its document's origin is the area's; that is
+ * asked again at the flush, and only of a window that listens for
+ * `storage`. A record is made only when some window could hear it at the
+ * write: a page with no other window of its origin allocates nothing for
+ * its events, however much it writes.
+ *
+ * The records are the cluster's, in the order written whatever area each
+ * changed, so a window hears its page's writes in that order. A record is
+ * made before the write changes anything, so a write whose record cannot
+ * be made (no memory) throws and changes nothing. The records one task's
+ * writes leave for an area hold at most RECORDS_MAX bytes; a write past
+ * that has no event, counted in the cluster's storage_events_dropped. That bounds a long task's writes in a page whose
+ * same-origin frames never listen as well as one whose frames do, since
+ * whether a window listens is asked at the flush: twice the quota is a
+ * whole area rewritten in one task, every value's old and new together
+ * (ASCII's, which is one byte a code unit where the quota counts two). */
+#define RECORDS_MAX ((size_t)2 * OS64_DOM_STORAGE_QUOTA)
+
+typedef struct DStorageRecord {
+    struct DStorageRecord *next;
+    /* The window that wrote, which does not hear it: NULL once its
+     * binding is freed. */
+    os64_dom_t *writer;
+    size_t refs, size;              /* the cluster's list and each queued task hold one */
+    way_origin_t key;               /* the area's, which may go before the record does */
+    os64_dom_storage_area_t which;
+    bool has_key, has_old, has_new; /* false: null (a clear's key and values) */
+    size_t key_length, old_length, new_length, url_length;
+    char bytes[];                   /* the key, the old value, the new value, the url */
+} DStorageRecord;
+
+/* Whether `member` hears a write of `writer`'s to an area of `key`. */
+static bool hears(os64_dom_t *member, const os64_dom_t *writer, const way_origin_t *key)
+{
+    if (member == writer || member->kind != D_KIND_WINDOW || !d_activity_eligible(member) || d_window_gone(member))
+        return false;
+    way_origin_t origin;
+    d_document_origin(member, &origin);
+    return way_origin_same(&origin, key);
+}
+
+static void record_release(void *native)
+{
+    DStorageRecord *record = native;
+    if (record != NULL && --record->refs == 0) os64_free(record);
+}
+
+/* The record of a write through `view` (a NULL `key` is clear()'s, a NULL
+ * value null), in `*out`; NULL with no window to hear it, or with
+ * `*dropped` set when its area's room for records is spent. False on no
+ * memory. */
+static bool record_make(DStorageView *view, const char *key, size_t key_length, const char *old, size_t old_length,
+                        const char *value, size_t value_length, DStorageRecord **out, bool *dropped)
+{
+    *out = NULL;
+    *dropped = false;
+    os64_dom_cluster_t *cluster = view->dom->cluster;
+    bool heard = false;
+    for (size_t i = 0; cluster != NULL && !heard && i < cluster->count; i++)
+        heard = hears(cluster->members[i], view->dom, &view->area->key);
+    if (!heard) return true;
+    const char *url = view->dom->url != NULL ? view->dom->url : "about:blank";
+    size_t url_length = os64_strlen(url);
+    if (key == NULL) key_length = 0;
+    if (old == NULL) old_length = 0;
+    if (value == NULL) value_length = 0;
+    size_t size = sizeof(DStorageRecord) + key_length + old_length + value_length + url_length;
+    if (size > RECORDS_MAX - view->area->record_bytes) {
+        *dropped = true;
+        return true;
+    }
+    DStorageRecord *record = os64_malloc(size);
+    if (record == NULL) return false;
+    s_records++;
+    *record = (DStorageRecord){NULL, view->dom, 1, size, view->area->key, view->area->which, key != NULL, old != NULL,
+                               value != NULL, key_length, old_length, value_length, url_length};
+    char *at = record->bytes;
+    if (key_length != 0) os64_memcpy(at, key, key_length);
+    at += key_length;
+    if (old_length != 0) os64_memcpy(at, old, old_length);
+    at += old_length;
+    if (value_length != 0) os64_memcpy(at, value, value_length);
+    at += value_length;
+    os64_memcpy(at, url, url_length);
+    *out = record;
+    return true;
+}
+
+/* A write made: its record on the cluster's list, counted against its
+ * area's room, or its drop counted. */
+static void record_post(DStorageView *view, DStorageRecord *record, bool dropped)
+{
+    os64_dom_cluster_t *cluster = view->dom->cluster;
+    if (dropped) cluster->storage_events_dropped++;
+    if (record == NULL) return;
+    if (cluster->storage_records_last != NULL) cluster->storage_records_last->next = record;
+    else cluster->storage_records = record;
+    cluster->storage_records_last = record;
+    view->area->record_bytes += record->size;
+}
+
+static JSValue storage_object(os64_dom_t *dom, JSContext *ctx, os64_dom_storage_area_t which);
+
+/* The event a record's task makes for `dom`: its Storage of the record's
+ * kind is the storageArea (made now, if the window never asked for it). */
+static JSValue storage_event_make(os64_dom_t *dom, JSContext *ctx, void *arg)
+{
+    const DStorageRecord *record = arg;
+    JSValue area = storage_object(dom, ctx, record->which);
+    if (JS_IsException(area)) return JS_EXCEPTION;
+    const char *at = record->bytes;
+    JSValue fields[4];
+    fields[0] = record->has_key ? JS_NewStringLen(ctx, at, record->key_length) : JS_NULL;
+    at += record->key_length;
+    fields[1] = record->has_old ? JS_NewStringLen(ctx, at, record->old_length) : JS_NULL;
+    at += record->old_length;
+    fields[2] = record->has_new ? JS_NewStringLen(ctx, at, record->new_length) : JS_NULL;
+    at += record->new_length;
+    fields[3] = JS_NewStringLen(ctx, at, record->url_length);
+    JSValue event = d_storage_event_new(dom, ctx, fields, area);
+    JS_FreeValue(ctx, area);
+    return event;
+}
+
+/* A record's task at one window: the event fired unless the window has
+ * gone, or stopped listening, since the task was queued. */
+static void storage_event_run(os64_dom_t *dom, void *native, os64_js_outcome_t *outcome)
+{
+    if (!d_delivery_active(dom) || d_window_gone(dom) || !d_event_listens(dom, D_EVENT_STORAGE)) return;
+    (void)d_host_dispatch(dom, NULL, NULL, "storage", storage_event_make, native, NULL, outcome);
+}
+
+/* `dom` freed: the records it wrote no longer name it (the flush passes
+ * over the writer by its address, which another binding may later have). */
+static void records_forget_writer(os64_dom_cluster_t *cluster, const os64_dom_t *dom)
+{
+    for (DStorageRecord *record = cluster->storage_records; record != NULL; record = record->next)
+        if (record->writer == dom) record->writer = NULL;
+}
+
+/* The cluster's records taken off its list, which is left empty, and every
+ * area's room for them restored: the list, to walk. */
+static DStorageRecord *records_take(os64_dom_cluster_t *cluster)
+{
+    DStorageRecord *records = cluster->storage_records;
+    cluster->storage_records = cluster->storage_records_last = NULL;
+    for (DStorageArea *area = cluster->storage_areas; area != NULL; area = area->next) area->record_bytes = 0;
+    return records;
+}
+
+/* Each of the cluster's records released, unheard. */
+static void records_drop(os64_dom_cluster_t *cluster)
+{
+    for (DStorageRecord *record = records_take(cluster), *next; record != NULL; record = next) {
+        next = record->next;
+        record->next = NULL;
+        record_release(record);
+    }
+}
+
+void d_storage_events_flush(os64_dom_t *dom)
+{
+    os64_dom_cluster_t *cluster = dom->cluster;
+    if (cluster == NULL || cluster->storage_records == NULL) return;
+    for (DStorageRecord *record = records_take(cluster), *next; record != NULL; record = next) {
+        next = record->next;
+        record->next = NULL;
+        /* The windows hear it in the cluster's order, each a task. */
+        for (size_t i = 0; i < cluster->count; i++) {
+            os64_dom_t *member = cluster->members[i];
+            if (!hears(member, record->writer, &record->key) || !d_event_listens(member, D_EVENT_STORAGE)) continue;
+            record->refs++;
+            if (!d_message_native(member, "storage", storage_event_run, record, record_release)) {
+                record->refs--;
+                cluster->storage_events_unqueued++;
+            }
+        }
+        record_release(record);
+    }
+}
+
+bool d_storage_is(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&storage_slot)) != NULL;
+}
+
 /* setItem's steps (HTML § 12.2.1), the named setter's too: the same value
  * is no change, and a value that would pass the quota changes nothing. */
 static JSValue set_item(DStorageView *view, JSContext *ctx, const DString *key, const DString *value)
@@ -1068,8 +1285,17 @@ static JSValue set_item(DStorageView *view, JSContext *ctx, const DString *key, 
     size_t cost = item_cost(key->length, key->data, value->length, value->data);
     if (area->map.used - old > OS64_DOM_STORAGE_QUOTA || cost > OS64_DOM_STORAGE_QUOTA - (area->map.used - old))
         return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
-    if (!area_change(view, key->data, key->length, value->data, value->length))
+    const DItem *was = at >= 0 ? &area->map.items[at] : NULL;
+    DStorageRecord *record;
+    bool dropped;
+    if (!record_make(view, key->data, key->length, was ? was->bytes + was->key_length : NULL,
+                     was ? was->value_length : 0, value->data, value->length, &record, &dropped))
+        return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
+    if (!area_change(view, key->data, key->length, value->data, value->length)) {
+        record_release(record);
         return d_require_active(view->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+    }
+    record_post(view, record, dropped);
     return JS_UNDEFINED;
 }
 
@@ -1077,9 +1303,19 @@ static JSValue remove_item(DStorageView *view, JSContext *ctx, const DString *ke
 {
     DStorageArea *area = area_touch(view, ctx);
     if (area == NULL) return JS_EXCEPTION;
-    if (map_find(&area->map, key->data, key->length, hash_of(key->data, key->length)) < 0) return JS_UNDEFINED;
-    if (!area_change(view, key->data, key->length, NULL, 0))
+    ptrdiff_t at = map_find(&area->map, key->data, key->length, hash_of(key->data, key->length));
+    if (at < 0) return JS_UNDEFINED;
+    const DItem *was = &area->map.items[at];
+    DStorageRecord *record;
+    bool dropped;
+    if (!record_make(view, key->data, key->length, was->bytes + was->key_length, was->value_length, NULL, 0,
+                     &record, &dropped))
+        return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
+    if (!area_change(view, key->data, key->length, NULL, 0)) {
+        record_release(record);
         return d_require_active(view->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+    }
+    record_post(view, record, dropped);
     return JS_UNDEFINED;
 }
 
@@ -1231,8 +1467,17 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         DStorageArea *area = area_touch(view, ctx);
         if (area == NULL) return JS_EXCEPTION;
         if (magic == S_LENGTH) return JS_NewInt64(ctx, (int64_t)area->map.count);
-        if (!area_clear(view))
+        /* A clear of an empty area is no change, and tells nobody. */
+        if (area->map.count == 0) return JS_UNDEFINED;
+        DStorageRecord *record;
+        bool dropped;
+        if (!record_make(view, NULL, 0, NULL, 0, NULL, 0, &record, &dropped))
+            return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
+        if (!area_clear(view)) {
+            record_release(record);
             return d_require_active(dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+        }
+        record_post(view, record, dropped);
         return JS_UNDEFINED;
     }
     DString key = {0}, value = {0};
@@ -1261,9 +1506,9 @@ static void storage_finalizer(JSRuntime *rt, JSValue value)
     JS_SetOpaque(value, NULL);
 }
 
-/* The row: `Storage`, an interface that constructs nothing, and window's
+/* The row: `Storage`, an interface that constructs nothing, window's
  * localStorage and sessionStorage, each this window's view's one object,
- * made at its first read. */
+ * made at its first read, and StorageEvent (event.c). */
 int d_storage_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSClassID id = os64_js_class_id(&storage_slot);
@@ -1288,5 +1533,6 @@ int d_storage_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         JS_DefinePropertyValueStr(ctx, global, "Storage", f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
     return d_accessor(dom, ctx, global, "localStorage", storage_member, S_LOCAL, false) < 0 ||
-           d_accessor(dom, ctx, global, "sessionStorage", storage_member, S_SESSION, false) < 0 ? -1 : 0;
+           d_accessor(dom, ctx, global, "sessionStorage", storage_member, S_SESSION, false) < 0 ||
+           d_storage_event_install(dom, ctx, global) < 0 ? -1 : 0;
 }

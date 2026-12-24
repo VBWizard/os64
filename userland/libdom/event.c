@@ -24,7 +24,7 @@ static const char *const kinds[D_EVENT_COUNT] = {
     "pause", "ratechange", "volumechange", "fullscreenchange", "fullscreenerror",
     "transitionrun", "transitionstart", "transitionend", "transitioncancel",
     "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd",
-    "focusin", "focusout"
+    "focusin", "focusout", "storage"
 };
 /* A page's handler attributes are a bit per kind in an
  * os64_dom_handler_mask_t (os64_dom_handler_attributes, attribute_mask). */
@@ -53,7 +53,7 @@ enum {
     T_SCROLLEND, T_SECURITYPOLICYVIOLATION, T_SELECT, T_SELECTSTART, T_SELECTIONCHANGE, T_TOGGLE, T_WHEEL,
     T_COPY, T_CUT, T_PASTE, T_POINTERRAWUPDATE,
     T_POINTERLOCKCHANGE, T_POINTERLOCKERROR,
-    T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, T_PAGEHIDE, T_PAGESHOW, T_STORAGE, T_UNLOAD,
+    T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, T_PAGEHIDE, T_PAGESHOW, T_UNLOAD,
     T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED,
     T_PAGEREVEAL, T_PAGESWAP, T_DEVICEMOTION, T_DEVICEORIENTATION,
     T_ENCRYPTED, T_WAITINGFORKEY, T_ENTERPICTUREINPICTURE, T_LEAVEPICTUREINPICTURE,
@@ -89,7 +89,7 @@ static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KIND
     U(T_BEFOREPRINT) = {"beforeprint", T_ATTRIBUTE | T_WINDOW},
     U(T_BEFOREUNLOAD) = {"beforeunload", T_ATTRIBUTE | T_WINDOW},
     U(T_PAGEHIDE) = {"pagehide", T_ATTRIBUTE | T_WINDOW}, U(T_PAGESHOW) = {"pageshow", T_ATTRIBUTE | T_WINDOW},
-    U(T_STORAGE) = {"storage", T_ATTRIBUTE | T_WINDOW}, U(T_UNLOAD) = {"unload", T_WINDOW},
+    U(T_UNLOAD) = {"unload", T_WINDOW},
     U(T_GAMEPADCONNECTED) = {"gamepadconnected", T_WINDOW},
     U(T_GAMEPADDISCONNECTED) = {"gamepaddisconnected", T_WINDOW},
     /* Window's alone, in Chrome: no body property and no attribute. */
@@ -116,7 +116,7 @@ enum { PHASE_NONE, PHASE_CAPTURING, PHASE_AT_TARGET, PHASE_BUBBLING };
 enum { U_VIEW, U_RELATED, U_TEXT, U_TEXT2 };
 
 /* The most values an Event interface keeps in its record (a MessageEvent's
- * five). */
+ * five, a StorageEvent's five). */
 #define D_EVENT_DETAILS 5
 
 /* An Event's state lives in engine memory and its references are traced by
@@ -163,8 +163,11 @@ typedef struct {
      * colno; a PromiseRejectionEvent's: its promise and reason as detail[0]
      * and [1]; a MessageEvent's (HTML § 9.3.2): its data, origin,
      * lastEventId, source and ports as detail[0] to [4] (origin and
-     * lastEventId strings, ports a frozen array). Traced with the event. */
-    bool error_event, rejection_event, message_event;
+     * lastEventId strings, ports a frozen array); a StorageEvent's (HTML
+     * § 12.2.4): its key, oldValue, newValue, url and storageArea as
+     * detail[0] to [4] (the first three a string or null, url a string,
+     * storageArea a Storage or null). Traced with the event. */
+    bool error_event, rejection_event, message_event, storage_event;
     uint32_t lineno, colno;
     JSValue detail[D_EVENT_DETAILS];
     /* A CustomEvent's (DOM § 2.4): its detail, null until set. Traced with
@@ -294,7 +297,8 @@ static bool window_handler(int kind)
     if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_WINDOW) != 0;
     return kind == D_EVENT_POPSTATE || kind == D_EVENT_HASHCHANGE || kind == D_EVENT_ONLINE ||
         kind == D_EVENT_OFFLINE || kind == D_EVENT_LANGUAGECHANGE || kind == D_EVENT_UNHANDLEDREJECTION ||
-        kind == D_EVENT_REJECTIONHANDLED || kind == D_EVENT_MESSAGE || kind == D_EVENT_MESSAGEERROR;
+        kind == D_EVENT_REJECTIONHANDLED || kind == D_EVENT_MESSAGE || kind == D_EVENT_MESSAGEERROR ||
+        kind == D_EVENT_STORAGE;
 }
 
 /* HTML's "window-reflecting body element event handler set" and the body's
@@ -391,7 +395,7 @@ static const int kGlobalLate[] = {T_POINTERRAWUPDATE};
 static const int kWindowHandlers[] = {
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,
     D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, T_PAGEHIDE, T_PAGESHOW, D_EVENT_POPSTATE,
-    D_EVENT_REJECTIONHANDLED, T_STORAGE, D_EVENT_UNHANDLEDREJECTION, T_UNLOAD,
+    D_EVENT_REJECTIONHANDLED, D_EVENT_STORAGE, D_EVENT_UNHANDLEDREJECTION, T_UNLOAD,
 };
 static const int kGamepadHandlers[] = {T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED};
 /* Window's own, in the three places Chrome lists them. */
@@ -2732,12 +2736,13 @@ JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
  * that initEvent (or its interface's own init) must set up first. A name
  * not on the table is a NotSupportedError. A name on it is made as the
  * interface it names where this binding has that interface: Event,
- * CustomEvent, HashChangeEvent, MessageEvent, TransitionEvent (where Web
- * Animations' install made it), and the UI events (UIEvent,
- * MouseEvent, KeyboardEvent, FocusEvent, CompositionEvent). Every other
- * name on the table names an interface this browser has not built
- * (BeforeUnloadEvent, DragEvent, StorageEvent, TextEvent and the device
- * events), and makes a plain Event, which is what every name made before
+ * CustomEvent, HashChangeEvent, MessageEvent, StorageEvent (where Web
+ * storage's install made it), TransitionEvent (where Web Animations'
+ * install made it), and the UI events (UIEvent, MouseEvent,
+ * KeyboardEvent, FocusEvent, CompositionEvent). Every other name on the
+ * table names an interface this browser has not built
+ * (BeforeUnloadEvent, DragEvent, TextEvent and the device events), and
+ * makes a plain Event, which is what every name made before
  * the table was read: createEvent followed by initEvent is how pages have
  * long made their events, and refusing a name would break them where today
  * they work (MODERN_WEB.md § P1-Da, as built, says how many). TouchEvent is the exception: DOM puts
@@ -2749,9 +2754,10 @@ JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
  * Web switch off the argument is not read and every call makes a plain
  * Event, as before the arc. */
 /* C_UI is a UI event, the table's `ui` naming which. */
-enum { C_REFUSED, C_EVENT, C_CUSTOM, C_HASHCHANGE, C_MESSAGE, C_UNBUILT, C_UI, C_TRANSITION };
+enum { C_REFUSED, C_EVENT, C_CUSTOM, C_HASHCHANGE, C_MESSAGE, C_UNBUILT, C_UI, C_TRANSITION, C_STORAGE };
 
 static int message_defaults(os64_dom_t *dom, JSContext *ctx, DEvent *event);
+static void storage_defaults(JSContext *ctx, DEvent *event);
 static int ui_defaults(os64_dom_t *dom, JSContext *ctx, DEvent *event, int kind);
 
 static int creatable(const char *name, int *ui)
@@ -2762,7 +2768,7 @@ static int creatable(const char *name, int *ui)
         {"deviceorientationevent", C_UNBUILT, 0}, {"dragevent", C_UNBUILT, 0}, {"event", C_EVENT, 0},
         {"events", C_EVENT, 0}, {"focusevent", C_UI, D_UI_FOCUS}, {"hashchangeevent", C_HASHCHANGE, 0},
         {"htmlevents", C_EVENT, 0}, {"keyboardevent", C_UI, D_UI_KEYBOARD}, {"messageevent", C_MESSAGE, 0},
-        {"mouseevent", C_UI, D_UI_MOUSE}, {"mouseevents", C_UI, D_UI_MOUSE}, {"storageevent", C_UNBUILT, 0},
+        {"mouseevent", C_UI, D_UI_MOUSE}, {"mouseevents", C_UI, D_UI_MOUSE}, {"storageevent", C_STORAGE, 0},
         {"svgevents", C_EVENT, 0}, {"textevent", C_UNBUILT, 0}, {"touchevent", C_REFUSED, 0},
         {"transitionevent", C_TRANSITION, 0}, {"uievent", C_UI, D_UI_EVENT}, {"uievents", C_UI, D_UI_EVENT},
     };
@@ -2805,6 +2811,8 @@ static JSValue create_event(os64_dom_t *dom, JSContext *own, JSContext *ctx, int
     JSValueConst prototype = as == C_CUSTOM && dom->custom_prototype != NULL ? dom->custom_prototype->value
                            : as == C_HASHCHANGE && dom->hashchange_prototype != NULL ? dom->hashchange_prototype->value
                            : as == C_MESSAGE && dom->message_prototype != NULL ? dom->message_prototype->value
+                           : as == C_STORAGE && dom->storage_event_prototype != NULL
+                               ? dom->storage_event_prototype->value
                            : as == C_TRANSITION && dom->wa_transition_event_prototype != NULL
                                ? dom->wa_transition_event_prototype->value
                            : JS_UNDEFINED;
@@ -2822,6 +2830,7 @@ static JSValue create_event(os64_dom_t *dom, JSContext *own, JSContext *ctx, int
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    if (as == C_STORAGE && dom->storage_event_prototype != NULL) storage_defaults(ctx, event);
     /* HashChangeEvent's members are its own data properties, as its
      * constructor makes them (window.c), here their defaults. */
     if (as == C_HASHCHANGE) {
@@ -3952,6 +3961,143 @@ int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     JS_FreeValue(ctx, event_interface);
     if (JS_IsException(interface)) return -1;
     return JS_DefinePropertyValueStr(ctx, global, "MessageEvent", interface, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+}
+
+/* STORAGEEVENT (HTML § 12.2.4): what a `storage` event says of a write to
+ * a Storage the window shares with the writer, the event a write's task
+ * fires (storage.c § THE STORAGE EVENT) and one a page makes itself. Its
+ * record is the event's detail[] (DEvent). Installed with Storage's row,
+ * so with the Modern Web switch off neither exists. */
+
+enum { SE_KEY, SE_OLD, SE_NEW, SE_URL, SE_AREA, SE_INIT };
+
+/* A StorageEvent's record set: the values taken. */
+static void storage_fields(JSContext *ctx, DEvent *event, JSValue fields[D_EVENT_DETAILS])
+{
+    event->storage_event = true;
+    for (int i = 0; i < D_EVENT_DETAILS; i++) {
+        JS_FreeValue(ctx, event->detail[i]);
+        event->detail[i] = fields[i];
+    }
+}
+
+/* A member as WebIDL converts it, JS_UNDEFINED being its default: key,
+ * oldValue and newValue are DOMString? (null by default), url a USVString
+ * ("" by default), storageArea a Storage? (null by default; anything else
+ * a TypeError). JS_EXCEPTION with an exception pending. */
+static JSValue storage_member_value(os64_dom_t *dom, JSContext *ctx, int member, JSValueConst value)
+{
+    if (member == SE_AREA) {
+        if (JS_IsUndefined(value) || JS_IsNull(value)) return JS_NULL;
+        if (!d_storage_is(value)) return JS_ThrowTypeError(ctx, "A StorageEvent's storageArea is a Storage or null");
+        return JS_DupValue(ctx, value);
+    }
+    if (member == SE_URL) return message_text(dom, ctx, value, true);
+    if (JS_IsUndefined(value) || JS_IsNull(value)) return JS_NULL;
+    return JS_ToString(ctx, value);
+}
+
+static JSValue storage_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                    JSValue *data)
+{
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (event == NULL || !event->storage_event) return JS_ThrowTypeError(ctx, "Expected a StorageEvent");
+    if (magic != SE_INIT) return JS_DupValue(ctx, event->detail[magic]);
+    /* initStorageEvent(type, bubbles, cancelable, key, oldValue, newValue,
+     * url, storageArea): every argument converted, in order, before the
+     * event changes, so one that throws leaves it as it was; during a
+     * dispatch it then does nothing. */
+    DInit init;
+    if (event_init_read(ctx, argc, argv, "initStorageEvent", &init) < 0) return JS_EXCEPTION;
+    JSValue fields[D_EVENT_DETAILS] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
+    for (int i = 0; i < D_EVENT_DETAILS; i++) {
+        fields[i] = storage_member_value(dom, ctx, i, 3 + i < argc ? argv[3 + i] : JS_UNDEFINED);
+        if (!JS_IsException(fields[i])) continue;
+        for (int j = 0; j < i; j++) JS_FreeValue(ctx, fields[j]);
+        js_free(ctx, init.type);
+        return JS_EXCEPTION;
+    }
+    if (event->dispatching) {
+        js_free(ctx, init.type);
+        for (int i = 0; i < D_EVENT_DETAILS; i++) JS_FreeValue(ctx, fields[i]);
+        return JS_UNDEFINED;
+    }
+    event_init_set(ctx, event, &init);
+    storage_fields(ctx, event, fields);
+    return JS_UNDEFINED;
+}
+
+JSValue d_storage_event_new(os64_dom_t *dom, JSContext *ctx, JSValue fields[4], JSValueConst area)
+{
+    JSValue object = d_event_new_proto(dom, ctx, dom->storage_event_prototype->value, "storage", false, false, true);
+    bool failed = JS_IsException(object);
+    for (int i = 0; i < 4; i++) failed = failed || JS_IsException(fields[i]);
+    if (failed) {
+        for (int i = 0; i < 4; i++) JS_FreeValue(ctx, fields[i]);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    JSValue all[D_EVENT_DETAILS] = {fields[0], fields[1], fields[2], fields[3], JS_DupValue(ctx, area)};
+    storage_fields(ctx, JS_GetOpaque(object, dom->event_class), all);
+    return object;
+}
+
+/* An event createEvent('StorageEvent') makes: the record's defaults (an
+ * empty string is the engine's atom, which allocates nothing). */
+static void storage_defaults(JSContext *ctx, DEvent *event)
+{
+    JSValue fields[D_EVENT_DETAILS] = {JS_NULL, JS_NULL, JS_NULL, JS_NewString(ctx, ""), JS_NULL};
+    storage_fields(ctx, event, fields);
+}
+
+/* new StorageEvent(type, init): StorageEventInit's members after
+ * EventInit's, in name order as WebIDL reads them: key, newValue,
+ * oldValue, storageArea, url. */
+static JSValue storage_event_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return JS_EXCEPTION;
+    JSValue object = constructed_event(dom, ctx, new_target, argc, argv, dom->storage_event_prototype->value);
+    if (JS_IsException(object)) return object;
+    static const char *const names[] = {"key", "newValue", "oldValue", "storageArea", "url"};
+    static const int members[] = {SE_KEY, SE_NEW, SE_OLD, SE_AREA, SE_URL};
+    JSValue fields[D_EVENT_DETAILS] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
+    /* Each member is read and converted before the next is read. */
+    for (int i = 0; i < D_EVENT_DETAILS; i++) {
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue got = JS_IsException(value) ? JS_EXCEPTION : storage_member_value(dom, ctx, members[i], value);
+        JS_FreeValue(ctx, value);
+        if (JS_IsException(got)) {
+            for (int j = 0; j < D_EVENT_DETAILS; j++) JS_FreeValue(ctx, fields[j]);
+            JS_FreeValue(ctx, object);
+            return JS_EXCEPTION;
+        }
+        fields[members[i]] = got;
+    }
+    storage_fields(ctx, JS_GetOpaque(object, dom->event_class), fields);
+    return object;
+}
+
+int d_storage_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSValue event_prototype = JS_GetClassProto(ctx, dom->event_class);
+    dom->storage_event_prototype = d_retain(dom, ctx, JS_NewObjectProto(ctx, event_prototype));
+    JS_FreeValue(ctx, event_prototype);
+    if (dom->storage_event_prototype == NULL) return -1;
+    JSValueConst prototype = dom->storage_event_prototype->value;
+    static const char *const names[] = {"key", "oldValue", "newValue", "url", "storageArea"};
+    for (int i = 0; i < D_EVENT_DETAILS; i++)
+        if (d_accessor(dom, ctx, prototype, names[i], storage_event_member, i, false) < 0) return -1;
+    if (d_method(dom, ctx, prototype, "initStorageEvent", storage_event_member, 1, SE_INIT) < 0) return -1;
+    JSValue event_interface = JS_GetPropertyStr(ctx, global, "Event");
+    if (JS_IsException(event_interface)) return -1;
+    JSValue interface = d_interface_new(ctx, "StorageEvent", 1, storage_event_constructor, prototype,
+                                        event_interface);
+    JS_FreeValue(ctx, event_interface);
+    if (JS_IsException(interface)) return -1;
+    return JS_DefinePropertyValueStr(ctx, global, "StorageEvent", interface, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
 }
 
 /* UI EVENTS (UI Events § 3 to 5 and its legacy § 8; HTML § 4.10.21.3's

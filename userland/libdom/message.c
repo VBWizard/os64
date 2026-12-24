@@ -112,7 +112,8 @@
  * THE BINDING'S OWN TASKS ride the same queue (d_message_task): a node
  * with a `run` holds the object its task is for (a FileReader), as a
  * port's message holds its port, freed with the node, and runs in its turn
- * whoever listens. */
+ * whoever listens; a native one (d_message_native) holds native state
+ * instead, released with the node (a storage event's record). */
 
 /* What a message's targetOrigin asked for. An opaque origin is the same
  * as itself only, by its token (way_origin_same): "/" from an
@@ -148,6 +149,11 @@ struct DMessage {
     JSValue held;
     uint32_t token;
     const char *kind;
+    /* A native task (d_message_native): run with what it holds, released
+     * with the node; NULL for every other. */
+    DMessageNative native_run;
+    void *native;
+    void (*native_release)(void *native);
 };
 
 /* A post to another window or a worker (lanes.inc, A PORT CROSSES A LINK):
@@ -189,6 +195,7 @@ static void message_origin(const os64_dom_t *dom, way_origin_t *out)
 static void message_free(os64_dom_t *dom, DMessage *message)
 {
     if (message->run != NULL) JS_FreeValueRT(dom->engine, message->held);
+    if (message->native_release != NULL) message->native_release(message->native);
     JS_FreeValueRT(dom->engine, message->port);
     if (!JS_IsUndefined(message->source)) {
         JS_FreeValueRT(dom->engine, message->source);
@@ -548,6 +555,17 @@ void d_message_reserved_free(os64_dom_t *dom, DMessage *message)
     if (message != NULL) d_free(dom, message);
 }
 
+bool d_message_native(os64_dom_t *dom, const char *kind, DMessageNative run, void *native,
+                      void (*release)(void *native))
+{
+    DMessage *message = d_alloc(dom, sizeof(*message));
+    if (message == NULL) return false;
+    *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .held = JS_UNDEFINED, .posted = now_ms(dom),
+                          .kind = kind, .native_run = run, .native = native, .native_release = release};
+    message_enqueue(dom, message);
+    return true;
+}
+
 bool os64_dom_message_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
 {
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
@@ -565,6 +583,12 @@ bool os64_dom_message_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
         if (message->run != NULL) {
             dom->message_ran = message->kind;
             message->run(dom, message->held, message->token, outcome);
+            message_free(dom, message);
+            return true;
+        }
+        if (message->native_run != NULL) {
+            dom->message_ran = message->kind;
+            message->native_run(dom, message->native, outcome);
             message_free(dom, message);
             return true;
         }
