@@ -753,23 +753,38 @@ void os64_html_iframe_navigate_clear(const os64_html_node_t *node);
  * is no HTML iframe, and an iframe never connected answer false. */
 bool os64_html_iframe_addressed(const os64_html_node_t *node);
 /* THE BIRTH LOAD: an HTML iframe connected with no address (the insertion
- * fact above false) and no fragment in its `src` is OWED the `load` other
- * browsers fire for the about:blank document it is born with, at its
- * insertion (about:blank#x is a fragment navigation of that document,
- * which they answer with no load). Each link that
- * connects it owes it again, so a moved iframe and a clone inserted are
- * owed one each; an unlink that takes it out of its tree, connected or
- * not, ends the debt, as does a `srcdoc`, an addressing `src` or a
- * fragment it has when asked (the same rule, applied to the attributes as
- * they stand then). The firer TAKES the debt before it dispatches anything, so
- * a listener that moves the iframe makes a new one. Owed and take test the
- * element's tag first and allocate nothing; NULL and a node that is no
- * HTML iframe answer false, and taking them does nothing. Drop takes every
- * debt of the document's tree, shadow trees included, for a host whose
- * document nobody could hear; it walks nothing while the document owns no
- * iframe. */
+ * fact above false) and no fragment in its `src` is BORN: the about:blank
+ * document it is born with is its document, and other browsers fire that
+ * document's `load` at it at its insertion (about:blank#x is a fragment
+ * navigation of that document, which they answer with no load). Such an
+ * iframe is OWED A TURN, HTML's post-connection steps, at which other
+ * browsers judge its attributes as they stand THEN: until it, a `srcdoc`
+ * or `src` set or removed does nothing by itself, since their frame does
+ * not exist yet. Each link that connects it owes it again, so a moved
+ * iframe and a clone inserted are owed one each; an unlink that takes it
+ * out of its tree, connected or not, ends the debt and the born fact.
+ *
+ * Owed answers the debt alone, whatever the attributes say. Take ENDS it,
+ * and answers whether the load is the iframe's: true while it is still
+ * born with its attributes as they stand (a `srcdoc`, an addressing `src`
+ * or a fragment ends the born fact here). A turn takes every debt it
+ * visits, heard or not, and one that stops early takes the rest of what
+ * it holds, so no debt waits for a later turn; a firer takes before it
+ * dispatches anything, so a listener that moves the iframe makes a new
+ * one. Born is the fact a host asks when it decides whether the frame's
+ * first navigation is that birth, and so owes its element no `load` of
+ * its own: set at the connection, settled at the turn, and ended by a
+ * `srcdoc` or `src` set or removed after the turn (the verbs that mark it,
+ * os64_html_iframe_navigate_marked), after which the frame navigates and
+ * its load is that navigation's. It never reads the attributes of a later
+ * moment. Owed, take and born test the element's tag first and allocate
+ * nothing; NULL and a node that is no HTML iframe answer false, and taking
+ * them does nothing. Drop takes every debt of the document's tree, shadow
+ * trees included, as a turn would, for a host whose document nobody could
+ * hear; it walks nothing while the document owns no iframe. */
 bool os64_html_iframe_birth_owed(const os64_html_node_t *node);
-void os64_html_iframe_birth_take(const os64_html_node_t *node);
+bool os64_html_iframe_birth_take(const os64_html_node_t *node);
+bool os64_html_iframe_born(const os64_html_node_t *node);
 void os64_html_iframe_births_drop(os64_html_document_t *doc);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.

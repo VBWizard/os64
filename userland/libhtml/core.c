@@ -918,8 +918,8 @@ static bool iframe_addresses(const HNode *iframe)
     const HAttr *src = os64_html_attr_ns(iframe, NULL, "src");
     return os64_html_attr_ns(iframe, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value));
 }
-/* Whether an iframe keeps the about:blank it is born with and is owed that
- * document's load (os64_html_iframe_birth_owed): it addresses nothing
+/* Whether an iframe's attributes keep the about:blank it is born with, whose
+ * load is then its own (os64_html_iframe_born): it addresses nothing
  * (iframe_addresses) and its `src`, if any, has no fragment, since
  * about:blank#x is a fragment navigation of the born document, which other
  * browsers answer with no load. Its value is then empty or about:blank
@@ -939,44 +939,63 @@ static bool iframe_born_blank(const HNode *iframe)
  * If the link connected it (its shadow-including root is a document), each
  * HTML iframe in its subtree, shadow trees included and a template's
  * contents not, is decided now from its `srcdoc` and `src` as they stand:
- * addressed, or owed its birth load (iframe_born_blank), or, for an
+ * addressed, or born (iframe_born_blank) and owed its turn, or, for an
  * about:blank with a fragment, neither; a link into a disconnected tree
- * decides nothing, and nothing else changes the first answer. */
+ * decides nothing. The insertion fact keeps this answer; the born fact is
+ * settled at the turn (iframe_birth_settle). */
 static void iframe_addressed_decide(HNode *n)
 {
     if (os64_html_shadow_including_root(n)->kind != OS64_HTML_DOCUMENT)
         return;
     for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
         if (d_iframe(at)) {
+            *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN);
             if (iframe_addresses(at))
-                *h_word(at) = (*h_word(at) | H_IFRAME_ADDRESSED) & ~H_IFRAME_BIRTH;
+                *h_word(at) |= H_IFRAME_ADDRESSED;
             else if (iframe_born_blank(at))
-                *h_word(at) = (*h_word(at) | H_IFRAME_BIRTH) & ~H_IFRAME_ADDRESSED;
-            else
-                *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH);
+                *h_word(at) |= H_IFRAME_BIRTH | H_IFRAME_BORN;
         }
 }
-/* `n`, about to be unlinked, holds an iframe: a birth load its iframes are
- * owed is owed no more, wherever the subtree goes. */
+/* `n`, about to be unlinked, holds an iframe: its iframes are owed no turn
+ * and keep no born document, wherever the subtree goes. */
 static void iframe_births_end(HNode *n)
 {
     for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
         if (d_iframe(at))
-            *h_word(at) &= ~H_IFRAME_BIRTH;
+            *h_word(at) &= ~(H_IFRAME_BIRTH | H_IFRAME_BORN);
+}
+/* An iframe's turn: its debt taken, and its born fact kept only while its
+ * attributes as they stand still address nothing and carry no fragment
+ * (iframe_born_blank), as other browsers judge them at that turn. True
+ * when the born fact stands. */
+static bool iframe_birth_settle(HNode *iframe)
+{
+    size_t word = *h_word(iframe) & ~H_IFRAME_BIRTH;
+    if ((word & H_IFRAME_BORN) && !iframe_born_blank(iframe))
+        word &= ~H_IFRAME_BORN;
+    *h_word(iframe) = word;
+    return (word & H_IFRAME_BORN) != 0;
 }
 bool os64_html_iframe_birth_owed(const os64_html_node_t *node)
 {
-    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_BIRTH) && iframe_born_blank(node);
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_BIRTH);
 }
-void os64_html_iframe_birth_take(const os64_html_node_t *node)
+bool os64_html_iframe_birth_take(const os64_html_node_t *node)
 {
-    if (node && d_iframe(node))
-        *h_word(node) &= ~H_IFRAME_BIRTH;
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_BIRTH) && iframe_birth_settle((HNode *)node);
+}
+bool os64_html_iframe_born(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_BORN);
 }
 void os64_html_iframe_births_drop(os64_html_document_t *doc)
 {
-    if (doc && ((HDoc *)doc)->iframes)
-        iframe_births_end(&((HDoc *)doc)->root);
+    if (!doc || !((HDoc *)doc)->iframes)
+        return;
+    HNode *root = &((HDoc *)doc)->root;
+    for (HNode *at = root; at; at = (HNode *)os64_html_shadow_including_next(root, at))
+        if (d_iframe(at) && (*h_word(at) & H_IFRAME_BIRTH))
+            (void)iframe_birth_settle(at);
 }
 void h_detach(HDoc *d, HNode *n)
 {

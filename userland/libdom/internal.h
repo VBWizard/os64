@@ -1285,6 +1285,9 @@ struct os64_dom {
     os64_dom_readiness_t readiness;
     uint32_t reopened;
     bool written_muted, window_loading;
+    /* The window's document's placement stamp at its last whole walk for
+     * birth loads (d_births_nested), which a stamp unmoved since skips. */
+    uint64_t births_placed;
     char *referrer;
     const os64_html_node_t *current_script;
     DValue *custom_prototype;
@@ -2306,8 +2309,10 @@ size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframe
  * children without it, through d_births_under); a written parse's, inside
  * write() and close() (d_births_nested); the document's own parser's, at
  * the host's next stop (os64_dom_births). The debt is taken first,
- * whatever happens next; the load is dispatched only when something could
- * hear it (a `load` listener
+ * whatever happens next, and a door that stops early takes the rest it
+ * holds; the load is dispatched only when the take answers that it is the
+ * iframe's (its attributes at the turn still keep the born document) and
+ * something could hear it (a `load` listener
  * or handler property in any member of the cluster, or the iframe's own
  * `onload` attribute) and fewer than D_BIRTH_DEPTH_MAX birth loads are
  * being dispatched in the cluster, which is Chrome 159's depth (the kit's
@@ -2317,11 +2322,15 @@ size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframe
 bool d_birth_iframe(const os64_html_node_t *node);
 /* What a verb collected, after the move, in tree order: each script through
  * d_script_connected, each iframe through its birth load. -1 with an
- * exception pending when the runtime's turn was stopped for good. */
+ * exception pending when the runtime's turn was stopped for good, every
+ * iframe after the stop's debt taken unheard. */
 int d_connected_run(os64_dom_t *dom, const os64_html_node_t *const *nodes, size_t count);
 /* The birth loads owed the iframes under `root` (its descendants) in
  * `dom`'s document, or in the whole of `window`'s, inside the script now
- * running, with frames on. -1 as d_connected_run. */
+ * running, with frames on. -1 as d_connected_run. The whole document is
+ * walked only when its placement stamp has moved since the window's last
+ * such walk (os64_dom_t.births_placed), so a write that placed no iframe
+ * pays one compare. */
 int d_births_under(os64_dom_t *dom, const os64_html_node_t *root);
 int d_births_nested(os64_dom_t *window);
 /* Whether `window`'s frame element is hearing its birth load: an open()

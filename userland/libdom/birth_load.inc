@@ -4,9 +4,11 @@
  * Every door turns each iframe the same way: the debt is read again at the
  * iframe's turn (a listener of an earlier load may have removed it, which
  * ended the debt, or moved it, whose own insertion took the new one), taken
- * before anything is dispatched, and then the load dispatched or not. The
- * lists are held across the dispatches, so a listener can free nothing a
- * later turn reads. */
+ * before anything is dispatched, and then the load dispatched when the take
+ * answers that it is the iframe's and something hears it. A door that stops
+ * early takes the debts left in what it holds (birth_rest_take), so none
+ * waits for a later turn. The lists are held across the dispatches, so a
+ * listener can free nothing a later turn reads. */
 
 bool d_birth_iframe(const os64_html_node_t *node)
 {
@@ -44,8 +46,7 @@ static JSValue birth_event(os64_dom_t *dom, JSContext *ctx, void *arg)
  * the binding whose document holds it, which need not be the caller's. */
 static int birth_fire(os64_dom_t *dom, const os64_html_node_t *iframe)
 {
-    if (!os64_html_iframe_birth_owed(iframe)) return 0;
-    os64_html_iframe_birth_take(iframe);
+    if (!os64_html_iframe_birth_take(iframe)) return 0;
     os64_dom_t *owner = d_owner(dom, iframe);
     if (owner == NULL || !birth_heard(owner, iframe)) return 0;
     os64_js_outcome_t access;
@@ -79,13 +80,23 @@ static void connects_end(os64_dom_cluster_t *cluster)
     if (cluster != NULL) cluster->connects_turning--;
 }
 
+/* A door stopped before the end of what it holds: each iframe left there
+ * has its debt taken unheard (a script left is not an iframe and is
+ * passed over: its door has rules of its own). */
+static void birth_rest_take(const os64_html_node_t *const *nodes, size_t from, size_t count)
+{
+    for (size_t i = from; i < count; i++) (void)os64_html_iframe_birth_take(nodes[i]);
+}
+
 int d_connected_run(os64_dom_t *dom, const os64_html_node_t *const *nodes, size_t count)
 {
     int result = 0;
+    size_t i = 0;
     os64_dom_cluster_t *turning = connects_begin(dom);
-    for (size_t i = 0; i < count && result == 0; i++)
+    for (; i < count && result == 0; i++)
         if (frame_iframe(nodes[i]) ? birth_fire(dom, nodes[i]) < 0 : d_script_connected(dom, &nodes[i], 1) < 0)
             result = -1;
+    birth_rest_take(nodes, i, count);
     connects_end(turning);
     return result;
 }
@@ -145,15 +156,27 @@ int d_births_under(os64_dom_t *dom, const os64_html_node_t *root)
     if (dom->closed || dom->cluster == NULL || dom->cluster->frame_wanted == NULL || !births_list(dom, root, &b))
         return 0;
     int result = 0;
+    size_t i = 0;
     os64_dom_cluster_t *turning = connects_begin(dom);
-    for (size_t i = 0; i < b.count && result == 0; i++) result = birth_fire(dom, b.list[i]);
+    for (; i < b.count && result == 0; i++) result = birth_fire(dom, b.list[i]);
+    birth_rest_take(b.list, i, b.count);
     connects_end(turning);
     births_unlist(dom, &b);
     return result;
 }
 
+/* A walk of the whole document only when the placement stamp has moved
+ * since this window's last one: a debt is made only by a link that moves
+ * the stamp, and a walk takes every debt it lists, so a write that placed
+ * no iframe pays one compare. The stamp is kept before the walk, so an
+ * iframe placed by a listener during it moves the stamp past it; a door
+ * that walks a subtree keeps none, and the next whole walk looks again. */
 int d_births_nested(os64_dom_t *window)
 {
+    if (window->closed || window->cluster == NULL || window->cluster->frame_wanted == NULL) return 0;
+    uint64_t placed = os64_html_iframe_placed(window->document);
+    if (placed == window->births_placed) return 0;
+    window->births_placed = placed;
     return d_births_under(window, window->document->document);
 }
 
@@ -176,9 +199,7 @@ bool os64_dom_births(os64_dom_t *dom, os64_js_outcome_t *outcome)
     os64_dom_cluster_t *turning = connects_begin(dom);
     for (size_t i = 0; i < b.count; i++) {
         const os64_html_node_t *iframe = b.list[i];
-        if (!os64_html_iframe_birth_owed(iframe)) continue;
-        os64_html_iframe_birth_take(iframe);
-        if (stopped || !birth_heard(dom, iframe)) continue;
+        if (!os64_html_iframe_birth_take(iframe) || stopped || !birth_heard(dom, iframe)) continue;
         os64_dom_cluster_t *cluster = dom->cluster;
         os64_js_outcome_t one;
         cluster->births[cluster->births_firing++] = iframe;

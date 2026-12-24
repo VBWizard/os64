@@ -157,6 +157,17 @@ static bool door_run(os64_js_realm_t *realm, const char *body, const char *name)
     return status == OS64_JS_OK;
 }
 
+/* A script run for its answer and counted as no check: whether it ran to
+ * the end without throwing. */
+static bool door_quiet(os64_js_realm_t *realm, const char *body)
+{
+    os64_js_outcome_t out;
+    door_running_outcome = &out;
+    os64_js_status_t status = os64_js_realm_run(realm, body, strlen(body), "frames door quiet", &out);
+    door_running_outcome = NULL;
+    return status == OS64_JS_OK;
+}
+
 /* A parent of origin a.test showing door_parent_html, with its context. */
 typedef struct {
     os64_js_runtime_t *runtime;
@@ -4584,23 +4595,24 @@ static bool door_birth_open(DoorPage *page, DoorReader *r, bool frames, const ch
     return false;
 }
 
-static void door_birth_cases(door_settled_fn settled, door_cut_fn cut)
+static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     DoorPage page;
     DoorReader r;
     os64_js_outcome_t out;
 
-    /* The kinds (K1-K5): no src, an empty one, about:blank with or without
-     * a query, sandboxed or not, each heard inside appendChild; a fragment
+    /* The kinds (K1-K5): no src, an empty one or spaces (Chrome strips them:
+     * kit chrome_f35_class.txt), about:blank with or without a query,
+     * sandboxed or not, each heard inside appendChild; a fragment
      * of about:blank, a fetched address, javascript:, srcdoc (empty
      * included) and about:srcdoc heard nothing inside it. */
     if (door_birth_open(&page, &r, true, door_birth_html, "frames door births: the page")) {
         door_run(page.realm,
-            "const rows={none:{},empty:{src:''},blank:{src:'about:blank'},spaced:{src:' about:blank '},"
+            "const rows={none:{},empty:{src:''},spaces:{src:'  '},blank:{src:'about:blank'},spaced:{src:' about:blank '},"
             "query:{src:'about:blank?x'},sandbox:{sandbox:''},scripts:{sandbox:'allow-scripts'},"
             "frag:{src:'about:blank#x'},queryfrag:{src:'about:blank?x#y'},real:{src:'https://a.test/x'},"
             "js:{src:'javascript:void 0'},srcdoc:{srcdoc:'<p>x</p>'},emptydoc:{srcdoc:''},docurl:{src:'about:srcdoc'}};"
-            "const fires=['none','empty','blank','spaced','query','sandbox','scripts'];"
+            "const fires=['none','empty','spaces','blank','spaced','query','sandbox','scripts'];"
             "for(const id in rows){const got=once(()=>st.appendChild(mk(id,rows[id])));"
             "assert(got===(fires.includes(id)?id:''),id+' heard '+got);}",
             "frames door births: which iframes are born blank (K1-K5)");
@@ -4654,6 +4666,50 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut)
             "for(let i=0;i<12;i++){fr.append(mk('m'+i));ids.push('m'+i);}"
             "assert(once(()=>st.append(fr))===ids.join(),'twelve: '+log);",
             "frames door births: fragments (K9)");
+        /* The turn judges the attributes as they stand AT IT (Chrome 159,
+         * kit chrome_f35_class.txt): a second whose src the first's
+         * listener sets to an address hears nothing, and its debt is
+         * TAKEN, so removing that src later owes nothing to any turn; one
+         * set to about:blank?x hears its load at its turn. An address
+         * removed after the insertion makes no load here either: the frame
+         * owes its element's own, which is the host's. */
+        door_run(page.realm,
+            "st.textContent='';let fr=document.createDocumentFragment(),a=mk('ha'),b=mk('hb');fr.append(a,b);"
+            "a.addEventListener('load',()=>{b.src='https://a.test/q'});"
+            "assert(once(()=>st.append(fr))==='ha','an address set before its turn: '+log);"
+            "globalThis.hb=b;"
+            "fr=document.createDocumentFragment();a=mk('qa');const q=mk('qb');fr.append(a,q);"
+            "a.addEventListener('load',()=>{q.src='about:blank?x'});"
+            "assert(once(()=>st.append(fr))==='qa,qb','about:blank?x set before its turn: '+log);"
+            "const rm=mk('rm',{src:'https://a.test/x'});"
+            "assert(once(()=>{st.append(rm);rm.removeAttribute('src')})==='','an address removed after: '+log);"
+            "log.length=0;hb.removeAttribute('src');",
+            "frames door births: the attributes at the turn");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births: a debt the turn passed over stays taken");
+        door_run(page.realm, "assert(log.length===0,'nothing heard later: '+log);",
+            "frames door births: a removed src brings no load back");
+        /* A turn stopped early (no memory for a load's event) takes the
+         * debts after the stop: nothing waits for the host's next turn.
+         * The sweep finds the cut that stops the turn wherever the verb's
+         * own allocations put it. */
+        bool stopped = false;
+        for (size_t k = 1; k <= 16 && !stopped; k++) {
+            door_run(page.realm,
+                "st.textContent='';log.length=0;globalThis.stop=document.createDocumentFragment();"
+                "for(let i=0;i<3;i++){const f=mk('s'+i);f.addEventListener('load',()=>{});stop.append(f);}",
+                "frames door births, early stop: the fragment");
+            cut(k);
+            bool ran = door_quiet(page.realm,
+                "let threw=false;try{st.append(stop)}catch(x){threw=true}"
+                "globalThis.before=log.length;globalThis.early=threw&&st.childNodes.length===3&&before<3;");
+            (void)cut_end();
+            if (!ran || !door_quiet(page.realm, "if(!early)throw 0;")) continue;
+            stopped = true;
+            door_check(!os64_dom_births(page.binding, &out), "frames door births, early stop: the rest were taken");
+            door_run(page.realm, "assert(log.length===before,'nothing heard at a later turn: '+log);",
+                "frames door births, early stop: nothing heard later");
+        }
+        door_check(stopped, "frames door births, early stop: a cut stopped the turn");
         /* Disconnected then connected (K10), moved (K11, K12), cloned
          * (K13): one load a connection. */
         door_run(page.realm,
@@ -4820,7 +4876,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_reader_removal_cases(settled);
     door_reader_nested_cases(settled);
     door_reader_move_cases(settled);
-    door_birth_cases(settled, cut);
+    door_birth_cases(settled, cut, cut_end);
     door_reader_enum_cases(settled);
     door_reader_cap_cases(settled);
     door_observer_cases(settled);

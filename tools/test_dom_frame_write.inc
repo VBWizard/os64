@@ -145,6 +145,24 @@ static os64_dom_script_answer_t fw_connected(void *opaque, const os64_html_node_
 
 static const os64_dom_reopen_t kFwReopen = {fw_insertion, fw_prepare, fw_commit, fw_append, fw_resume, fw_close};
 
+/* A frame hook that makes no frame: frames on for the walk's case, whose
+ * iframe needs no window. */
+static void fw_no_frame(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)opaque; (void)holder; (void)element;
+}
+
+/* How many times libdom asked libhtml whether an iframe is owed its turn:
+ * one ask a node a birth walk visits (the link wraps the call). */
+static unsigned long s_fw_owed_asked;
+bool __real_os64_html_iframe_birth_owed(const os64_html_node_t *node);
+bool __wrap_os64_html_iframe_birth_owed(const os64_html_node_t *node);
+bool __wrap_os64_html_iframe_birth_owed(const os64_html_node_t *node)
+{
+    s_fw_owed_asked++;
+    return __real_os64_html_iframe_birth_owed(node);
+}
+
 static const os64_html_node_t *fw_by_id(const os64_html_node_t *n, const char *id)
 {
     for (const os64_html_node_t *c = n->first_child; c != NULL; c = c->next) {
@@ -573,6 +591,29 @@ static void dom_frame_write_cases(void)
                      "frame write: an ignored write with no prepare");
         check(strcmp(s_fw.log, "") == 0, "frame write: the insertion-only host was asked no verb");
         if (strcmp(s_fw.log, "")) fprintf(stderr, "frame write: verbs %s\n", s_fw.log);
+        fw_close_fixture(&w);
+    }
+
+    /* THE WALK'S COST: with frames on and an iframe in the written
+     * document, a write at the insertion point that places no iframe walks
+     * nothing for birth loads (the placement stamp, d_births_nested): two
+     * hundred writes after three hundred nodes ask libhtml's debt of a few
+     * hundred nodes in all, where a walk a write would ask it sixty
+     * thousand times. The iframe placed is still turned. */
+    if (fw_open(&w, &kFwReopen)) {
+        os64_js_outcome_t out;
+        check(os64_dom_frames_wanted(w.f.cluster, fw_no_frame, NULL, &out) == OS64_JS_OK, "frame write walk: frames on");
+        unsigned long before = s_fw_owed_asked;
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;d.open();var h='<iframe id=f onload=\"parent.fl=(parent.fl||0)+1\"></iframe>';"
+                     "for(var i=0;i<300;i++)h+='<p>x</p>';"
+                     "d.write(h+'<script>for(var i=0;i<200;i++)document.write(\"<b>w</b>\")<\\/script>');d.close();"
+                     "assert(d.getElementsByTagName('b').length===200&&window.fl===1,'written, the iframe heard once: '"
+                     "+d.getElementsByTagName('b').length+' '+window.fl);",
+                     "frame write walk: two hundred writes beside an iframe");
+        unsigned long asked = s_fw_owed_asked - before;
+        check(asked < 2000, "frame write walk: a write that placed no iframe walks nothing");
+        if (asked >= 2000) fprintf(stderr, "frame write walk: the debt was asked %lu times\n", asked);
         fw_close_fixture(&w);
     }
 

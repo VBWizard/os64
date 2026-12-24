@@ -19552,6 +19552,91 @@ static void frames_birth_cases(void) {
         load_drop();
     }
 
+    /* Whether the birth's load was the element's is decided at its
+     * connection and settled at its turn, never read from the attributes
+     * of a later moment (Chrome 159, kit chrome_f35_class.txt): a src of
+     * spaces is about:blank, born, one load; an address removed, emptied,
+     * or a srcdoc removed after the insertion leaves a frame that was not
+     * born, which owes its one load; anything set or removed after the
+     * turn is a navigation that owes its own, so two. The frame's address
+     * after it all, `-` with no window. */
+    static const struct { const char *what, *pre, *post, *want; } changed[] = {
+        {"a src of spaces","f.setAttribute('src','  ');","","1|1|about:blank"},
+        {"its address removed after","f.src='f.html';","f.removeAttribute('src');","0|1|about:blank"},
+        {"its address emptied after","f.src='f.html';","f.src='';","0|1|about:blank"},
+        {"its srcdoc removed after","f.srcdoc='<p>s</p>';","f.removeAttribute('srcdoc');","0|1|about:blank"},
+        {"about:blank set after","","f.src='about:blank';","1|2|about:blank"},
+        {"about:blank?x set after","","f.src='about:blank?x';","1|2|about:blank?x"},
+        {"spaces set after","","f.src='  ';","1|2|about:blank"},
+        {"an address set and removed after","","f.src='f.html';f.removeAttribute('src');","1|2|about:blank"},
+    };
+    for (size_t i=0;i<sizeof changed/sizeof changed[0];i++) {
+        char html[1024];
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+        snprintf(html,sizeof(html),
+                 "<p id=out>-</p><script>var n=0,f=document.createElement('iframe');"
+                 "function at(f){try{return f.contentWindow?f.contentWindow.location.href:'-'}catch(e){return 'x'}}"
+                 "f.onload=function(){n++};%sdocument.body.appendChild(f);%swindow.inside=String(n);"
+                 "addEventListener('load',function(){setTimeout(function(){"
+                 "document.getElementById('out').textContent=inside+'|'+n+'|'+at(f)},50)})</script>",
+                 changed[i].pre,changed[i].post);
+        load_open(html);
+        fload_settle();
+        now_ms+=100;
+        fload_settle();
+        const char *want=on ? changed[i].want : "0|0|-";
+        snprintf(name,sizeof(name),"frames born (%s): decided at the turn, %s",on ? "on" : "off",changed[i].what);
+        check(os64_streq(load_log(),want),name);
+        if (!os64_streq(load_log(),want)) printf("  heard %s, wanted %s\n",load_log(),want);
+        load_drop();
+    }
+    /* The parser's src of spaces: born, one load. */
+    load_open("<p id=out>-</p><iframe id=a src=\" \" onload=\"window.n=(window.n||0)+1\"></iframe>"
+              "<script>addEventListener('load',function(){setTimeout(function(){var w=document.getElementById('a')"
+              ".contentWindow;document.getElementById('out').textContent=window.n+'|'+(w?w.location.href:'-')},50)})"
+              "</script>");
+    fload_settle();
+    now_ms+=100;
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): the parser's src of spaces is born, one load",on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "1|about:blank" : "undefined|-"),name);
+    if (!os64_streq(load_log(),on ? "1|about:blank" : "undefined|-")) printf("  heard %s\n",load_log());
+    load_drop();
+    /* A fragment's second, its src set by the first's listener before its
+     * turn: an address hears nothing at the turn, loads it, and a later
+     * removal is the navigation to about:blank, its own load (0, 1, 2);
+     * about:blank?x is heard at the turn and nothing after (1, 1). */
+    static const struct { const char *what, *set, *want; } turned[] = {
+        {"an address","f.html","0|1|2|about:blank"},
+        {"about:blank?x","about:blank?x","1|1|1|"},
+    };
+    for (size_t i=0;i<sizeof turned/sizeof turned[0];i++) {
+        char html[1400];
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+        snprintf(html,sizeof(html),
+                 "<p id=out>-</p><script>var n=0,fr=document.createDocumentFragment(),"
+                 "a=document.createElement('iframe'),b=document.createElement('iframe'),k=0;"
+                 "function at(f){try{return f.contentWindow?f.contentWindow.location.href:'-'}catch(e){return 'x'}}"
+                 "a.onload=function(){if(!k++)b.src='%s'};b.onload=function(){n++};fr.append(a,b);"
+                 "document.body.appendChild(fr);var inside=n;"
+                 "addEventListener('load',function(){setTimeout(function(){var mid=n;if(%d)b.removeAttribute('src');"
+                 "setTimeout(function(){document.getElementById('out').textContent=inside+'|'+mid+'|'+n+'|'+"
+                 "(%d?at(b):'')},50)},50)})</script>",
+                 turned[i].set,i==0,i==0);
+        load_open(html);
+        for (int step=0;step<4;step++) {
+            fload_settle();
+            now_ms+=100;
+        }
+        fload_settle();
+        const char *want=on ? turned[i].want : (i==0 ? "0|0|0|-" : "0|0|0|");
+        snprintf(name,sizeof(name),"frames born (%s): a fragment's second, %s set before its turn",on ? "on" : "off",
+                 turned[i].what);
+        check(os64_streq(load_log(),want),name);
+        if (!os64_streq(load_log(),want)) printf("  heard %s, wanted %s\n",load_log(),want);
+        load_drop();
+    }
+
     /* The born window's timing at the insertion's return (K22): its
      * DOMContentLoaded and its load are behind it, as in Chrome. */
     if (on) {

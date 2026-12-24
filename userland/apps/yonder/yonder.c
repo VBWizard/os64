@@ -5991,11 +5991,25 @@ static void frames_loads_end(Page *p)
     }
 }
 
+// Whether an iframe's `src` value is empty once ASCII whitespace is taken
+// from both ends, as libhtml judges it (os64_html_iframe_addressed): it
+// names nothing, so the frame navigates to about:blank, as other browsers
+// strip it, and not to its parent's own address, which resolving the
+// spaces would give.
+static bool frame_src_empty(const char *value)
+{
+    for (; *value != '\0'; value++)
+        if (*value != ' ' && *value != '\t' && *value != '\n' && *value != '\f' && *value != '\r')
+            return false;
+    return true;
+}
+
 // `c` NAVIGATES to `address`, or with NULL by its element's attributes as
 // they stand (HTML's "process the iframe attributes"): its `srcdoc` in no
 // namespace when it has one, a srcdoc document of the attribute's bytes,
 // copied now; else its `src` resolved in its parent's document (that
-// document's `<base href>`, else its fallback base, page_base_address). An
+// document's `<base href>`, else its fallback base, page_base_address),
+// about:blank when it is empty or spaces (frame_src_empty). An
 // about:srcdoc address is a srcdoc document of no bytes. Asked as `ask`
 // says (NULL: by its parent's document, its page's own ask): judged, then
 // committed now or QUEUED (this section's head), a QUEUED load superseding
@@ -6024,7 +6038,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     bool resolved = srcdoc != NULL ? os64_strcopy(url, sizeof(url), "about:srcdoc") < sizeof(url)
         : address != NULL
         ? address[0] != '\0' && os64_strcopy(url, sizeof(url), address) < sizeof(url)
-        : src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
+        : src != NULL && !frame_src_empty(src->value) && page_base_address(c->parent, base, sizeof(base)) &&
           os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
     const char *urls[WAY_FRAME_DEPTH_MAX];
     way_origin_t origins[WAY_FRAME_DEPTH_MAX];
@@ -6034,12 +6048,17 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         verdict = srcdoc != NULL ? WAY_FRAME_SRCDOC : way_frame_address(resolved ? url : NULL, urls, origins, depth);
     const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
     char line[64 + OS64_FETCH_URL_MAX];
-    // The frame's birth asking for nothing but the about:blank it is born
-    // with: its iframe's birth load is libdom's, fired at the insertion or
-    // taken unheard (os64_dom_births; about:blank#x is owed none), so the
-    // birth owes its element no `load` of its own, whatever the bounds say.
-    bool born = address == NULL && srcdoc == NULL && !c->frame_navigated && c->load == NULL && !c->load_begun &&
-                way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;
+    // The frame's birth keeping the about:blank it is born with: its
+    // iframe's birth load is libdom's, fired at the insertion or taken
+    // unheard (os64_dom_births; about:blank#x is owed none), so the birth
+    // owes its element no `load` of its own, whatever the bounds say. That
+    // is libhtml's fact about this connection, settled at the iframe's turn
+    // (os64_html_iframe_born), never the attributes as they stand now: an
+    // address removed since the insertion leaves a frame that was not born
+    // and owes its load, and one set since the turn is a navigation that
+    // owes its own.
+    bool born = address == NULL && !c->frame_navigated && c->load == NULL && !c->load_begun &&
+                os64_html_iframe_born(c->frame);
     // A `javascript:` address runs nothing here. Asked at the frame's
     // birth, before anything else, it leaves the frame on the blank
     // document it was born with, which is the no-src case; asked later it

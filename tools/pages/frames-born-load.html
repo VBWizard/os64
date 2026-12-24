@@ -14,11 +14,13 @@ iframe{width:100%;height:90px;border:1px solid #b9b0a0;background:#fff}
 <main>
 <p class="eyebrow">YONDER / FRAMES / THE BORN BLANK'S LOAD</p>
 <h1>An iframe with no address loads where it is inserted</h1>
-<p>An iframe with no <code>src</code> (or an empty one, or
-<code>about:blank</code>) keeps the blank document it is born with, and
+<p>An iframe with no <code>src</code> (or an empty one, one of only
+spaces, or <code>about:blank</code>) keeps the blank document it is born with, and
 other browsers fire that document's <code>load</code> at the iframe at
 once: inside the <code>appendChild</code> that inserted it, or, for one in
-the page's own markup, before the page's next script. A frame whose
+the page's own markup, before the page's next script. One inserted with
+an address that the same script then removes was never born: it hears
+nothing at the insertion, then the one load it owes. A frame whose
 document has a <code>&lt;body onload&gt;</code> runs it even when no script
 ever touched the frame. Each line below checks one of these.</p>
 <p>The two frames at the foot: the left one's body says
@@ -61,10 +63,23 @@ function inside(f, insert) {
     return n;
 }
 
-var kinds = {'no src': {}, 'an empty src': {src: ''}, 'src about:blank': {src: 'about:blank'},
-             'src about:blank?x': {src: 'about:blank?x'}};
+var kinds = {'no src': {}, 'an empty src': {src: ''}, 'a src of spaces': {src: '  '},
+             'src about:blank': {src: 'about:blank'}, 'src about:blank?x': {src: 'about:blank?x'}};
 for (var k in kinds)
     line(k + ': its load inside appendChild', inside(mk(kinds[k]), function (f) { stage.appendChild(f); }) === 1);
+
+// A src of spaces is about:blank, born: one load in all, at the insertion.
+var spaces = mk({src: '  '}), spacesCount = 0;
+spaces.addEventListener('load', function () { spacesCount++; });
+stage.appendChild(spaces);
+
+// An address removed in the script that inserted it: the frame was not
+// born, so nothing inside, and then the one load it owes.
+var removed = mk({src: 'never-fetched.html'}), removedCount = 0;
+removed.addEventListener('load', function () { removedCount++; });
+stage.appendChild(removed);
+removed.removeAttribute('src');
+line('an address removed after the insertion: no load inside appendChild', removedCount === 0);
 
 var late = {'src about:blank#x': {src: 'about:blank#x'}, 'a srcdoc': {srcdoc: '<p>x</p>'}};
 var lateCounts = {};
@@ -142,6 +157,10 @@ function finish() {
     line('src about:blank#x and a srcdoc: the srcdoc\'s load later, the fragment\'s never',
          lateCounts['src about:blank#x'] === 0 && lateCounts['a srcdoc'] === 1);
     line('a frame no script touched runs its body\'s onload, before its iframe\'s load', bodyLog === 'ba');
+    line('a src of spaces: one load in all, its document about:blank',
+         spacesCount === 1 && spaces.contentWindow.location.href === 'about:blank');
+    line('an address removed after the insertion: one load later, its document about:blank',
+         removedCount === 1 && removed.contentWindow.location.href === 'about:blank');
     var out = document.getElementById('out');
     for (var i = 0; i < results.length; i++) {
         var item = document.createElement('li');

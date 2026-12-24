@@ -343,8 +343,10 @@ os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wan
  * each of its parser's stops, before any script of the binding's window
  * runs (the next parser-inserted script, the end of a parse slice, any
  * task): every owed iframe of the binding's document, in tree order, has
- * its debt taken, and hears its load, one task each, when the cluster has
- * a hook and something could hear it (the binding's window active; a
+ * its debt taken, and hears its load, one task each, when its attributes
+ * as they stand then still keep the born document (html.h § THE BIRTH
+ * LOAD), the cluster has a hook and something could hear it (the
+ * binding's window active; a
  * `load` listener or handler property in any member, or the iframe's own
  * `onload` attribute; fewer than Chrome's 43 birth loads under way). A
  * listener sees later siblings the parse inserted before the stop, where
