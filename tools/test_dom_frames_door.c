@@ -10,6 +10,7 @@
 #include <dom/canvas.h>
 #include <dom/dom.h>
 #include <dom/frames.h>
+#include <dom/windows.h>
 #include <html/html.h>
 #include <page/page.h>
 #include <way/origin.h>
@@ -554,20 +555,19 @@ static void door_element_cases(door_settled_fn settled)
     r = os64_dom_context_create(page.cluster, page.context, candidate.binding, own, "", &out);
     door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
         "frames door elements: an iframe of another document is refused, nothing consumed");
-    char name[258];
-    memset(name, 'n', sizeof(name) - 1);
-    name[sizeof(name) - 1] = 0;
-    r = os64_dom_context_create(page.cluster, page.context, candidate.binding,
-        door_find(page.document->document, "before"), name, &out);
-    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
-        "frames door elements: a name over 255 bytes is refused, nothing consumed");
     door_run(page.realm,
         "document.body.append(loose);assert(loose.isConnected&&loose.contentWindow===null,'put back, no context');",
         "frames door elements: the refused iframe is put back");
-    name[255] = 0;
+    /* A frame's name has no cap of libdom's own (the cluster's budget is the
+     * limit): 300 bytes are taken whole. */
+    char name[301];
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
     r = os64_dom_context_create(page.cluster, page.context, candidate.binding, loose, name, &out);
-    door_check(r.context && r.consumed,
-        "frames door elements: the refusals held nothing, and a name of 255 bytes is taken");
+    size_t name_length = 0;
+    const char *held = r.context ? os64_dom_window_name(candidate.binding, &name_length) : NULL;
+    door_check(r.context && r.consumed && held && name_length == 300 && !memcmp(held, name, 300),
+        "frames door elements: the refusals held nothing, and a name of 300 bytes is taken whole");
 
     /* Made out of order, the frames land in shadow-including tree order. */
     static const char *const order[] = {"after", "light", "shadowed", "before"};

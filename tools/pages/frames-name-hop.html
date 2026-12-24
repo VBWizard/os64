@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - the window's name, the second page</title>
+<style>body{margin:24px;background:#efece6;color:#2f2b25;font:17px sans-serif}</style>
+<p>The second page of <code>frames-name.html</code>: it reads the notes
+in the window's name, adds its line and a mark, and links back to it.</p>
+<p id="said">-</p>
+<script>
+var PAD = new Array(401).join('x'), said = document.getElementById('said');
+var n = window.name, s = null;
+if (n.length > 1 && n.charCodeAt(0) === 0) { try { s = JSON.parse(n.slice(1)); } catch (e) { s = null; } }
+if (s === null || s.m !== 'frames-name' || s.step !== 'hop' || typeof s.home !== 'string') {
+    // With no notes this page cannot know where frames-name.html is; that
+    // page, opened again, says the name was lost.
+    said.textContent = 'The name holds no notes from frames-name.html: the name was lost on the way here. ' +
+                       'Open frames-name.html again to see its line.';
+} else {
+    var origin = location.protocol === 'file:' ? 'a local file, another origin' :
+                 location.port === '8769' ? 'another origin (port 8769)' : 'the same origin';
+    s.log.push(['the second page, at ' + origin + ', read the notes whole (' + n.length + ' characters)',
+                s.pad === PAD]);
+    s.hopped = true;
+    s.step = 'return';
+    window.name = '\u0000' + JSON.stringify(s);
+    said.textContent = 'Notes read; going back to frames-name.html by a link.';
+    setTimeout(function () { location.href = s.home; }, 600);
+}
+</script>

@@ -1,0 +1,172 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - the window's name</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+#step{font-family:monospace;color:#7a6f5c}
+button{font:17px sans-serif;padding:6px 18px}
+iframe{width:400px;height:40px;border:2px solid #b9ae98}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / THE WINDOW'S NAME</p>
+<h1>The window's name</h1>
+<p><code>window.name</code> belongs to the window, not to the page: a
+name a page sets is read by the next page the window shows, whatever its
+address. Press <b>Begin</b>. This page then puts its notes in the
+window's name (with a NUL first and 400 more letters, so a name past 255
+bytes is tried) and moves the window on by itself, five times: a link to
+itself, a reload, a <code>location.replace</code>, a link to a second page
+(<code>frames-name-hop.html</code>), which adds a note and links back. Each
+page reads the notes from the name and adds its line. The window ends
+here, with the lines below, and every line should read <code>pass</code>,
+as it does in other browsers; the title says how many passed. A
+<code>FAIL</code> line says what it read in brackets.</p>
+<p>Served by <code>tools/pages_serve.py</code> on port 8768, with a second
+server on 8769, the second page is on the other port, another origin,
+and the name crosses to it and back. Opened as a local file the second
+page is another origin anyway (each local file is one of its own); on any
+other port it is this page's origin, and its line says so. The last line
+asks the frame at the foot, named <code>kid</code>, for its own name,
+which is the frame's and not this window's; with <code>frames =
+off</code> it says it was not checked. Each line goes to the console
+too.</p>
+<p><button id="begin">Begin</button> <span id="step"></span></p>
+<ol id="out"></ol>
+<iframe name="kid" srcdoc="<script>onmessage=function(){parent.postMessage({kid:name},'*')}</script>"></iframe>
+<script>
+var MARK = 'frames-name';
+var out = document.getElementById('out'), stepText = document.getElementById('step');
+var here = location.href.split('#')[0].split('?')[0];
+var hop = location.port === '8768' ? here.replace(':8768/', ':8769/').replace(/[^\/]*$/, 'frames-name-hop.html')
+                                   : here.replace(/[^\/]*$/, 'frames-name-hop.html');
+var PAD = new Array(401).join('x');
+
+function store(key, value) {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); return true; }
+    catch (e) { return false; }
+}
+function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+// The notes in the name: a NUL, then JSON. Null when the name holds none.
+function read() {
+    var n = window.name;
+    if (n.length < 2 || n.charCodeAt(0) !== 0) return null;
+    try { var s = JSON.parse(n.slice(1)); return s && s.m === MARK ? s : null; } catch (e) { return null; }
+}
+function write(s) { window.name = '\u0000' + JSON.stringify(s); }
+function show(what, ok) {
+    var li = document.createElement('li');
+    li.className = ok === null ? 'note' : ok ? 'pass' : 'fail';
+    li.textContent = (ok === null ? '-- ' : ok ? 'pass ' : 'FAIL ') + what;
+    out.appendChild(li);
+    console.log(li.textContent);
+}
+function shown(what) {
+    return '[' + what.replace(/\u0000/g, '\\0').slice(0, 60) + (what.length > 60 ? '...' : '') + ']';
+}
+function line(s, what, ok) { s.log.push([what, ok]); }
+function finish(s) {
+    var passed = 0, counted = 0;
+    for (var i = 0; i < s.log.length; i++) {
+        show((i + 1) + '. ' + s.log[i][0], s.log[i][1]);
+        if (s.log[i][1] !== null) { counted++; if (s.log[i][1]) passed++; }
+    }
+    document.title = 'Frames - the window\'s name ' + passed + '/' + counted;
+    console.log('RESULT ' + document.title);
+    stepText.textContent = 'finished';
+    try { out.scrollIntoView(); } catch (e) {}
+}
+function go(s, next, how) {
+    s.step = next;
+    write(s);
+    store('frames-name-at', next + ' ' + Date.now());
+    stepText.textContent = 'next: ' + next;
+    setTimeout(how, 600);
+}
+// Each arrival checks the notes came through whole, then moves on.
+function arrived(s, by) {
+    var whole = s.pad === PAD && window.name.charCodeAt(0) === 0;
+    line(s, 'after ' + by + ' the name came through whole (' + window.name.length + ' characters, a NUL first, ' +
+         s.pad.length + ' letters of padding)', whole);
+}
+function frameLine(s, done) {
+    var timer = setTimeout(function () {
+        line(s, 'not checked: the frame said nothing (frames off, or its document never ran)', null);
+        done();
+    }, 3000);
+    var heard = false;
+    addEventListener('message', function (e) {
+        // Asked twice (below), it may answer twice: the first answer counts.
+        if (heard || !e.data || typeof e.data.kid !== 'string') return;
+        heard = true;
+        clearTimeout(timer);
+        line(s, 'the frame named kid reads its own name (' + shown(e.data.kid) + '), and this window keeps its notes',
+             e.data.kid === 'kid' && read() !== null);
+        done();
+    });
+    // Asked once its document is there (its load), or now when it already is.
+    var frame = document.querySelector('iframe');
+    function ask() { try { frame.contentWindow.postMessage('name?', '*'); } catch (e) {} }
+    frame.addEventListener('load', ask);
+    ask();
+}
+
+var s;
+function begin() {
+    var fresh = {m: MARK, step: 'link', log: [], pad: PAD};
+    store('frames-name-at', 'link ' + Date.now());
+    go(fresh, 'link', function () { location.href = here; });
+}
+document.getElementById('begin').onclick = begin;
+function main() {
+s = read();
+if (location.hash === '#begin') {
+    // Opened as frames-name.html#begin, it begins by itself, whatever the
+    // name holds (the steps go to the address without the fragment).
+    begin();
+} else if (s === null) {
+    // No notes: a page opened fresh, or a name that was lost on the way,
+    // which the note in storage tells apart when storage can be used (it
+    // names the last step this page started; a loss on the way back from
+    // the second page reads as the hop's, and a loss on the way to it is
+    // said by that page).
+    var at = stored('frames-name-at');
+    if (at && Date.now() - Number(at.split(' ')[1]) < 30000) {
+        store('frames-name-at', null);
+        show('the name was lost on the way to the ' + at.split(' ')[0] + ' step (it reads ' + shown(window.name) +
+             '), so the run stopped; press Begin to try again', false);
+        document.title = 'Frames - the window\'s name FAIL';
+        console.log('RESULT ' + document.title);
+    } else {
+        stepText.textContent = 'press Begin';
+    }
+} else if (s.step === 'link') {
+    arrived(s, 'a link to this page');
+    go(s, 'reload', function () { location.reload(); });
+} else if (s.step === 'reload') {
+    arrived(s, 'a reload');
+    go(s, 'replace', function () { location.replace(here); });
+} else if (s.step === 'replace') {
+    arrived(s, 'location.replace');
+    s.home = here;
+    go(s, 'hop', function () { location.href = hop; });
+} else if (s.step === 'return') {
+    arrived(s, 'a link back from the second page');
+    line(s, 'the name is as the second page left it, its mark included', s.hopped === true);
+    store('frames-name-at', null);
+    frameLine(s, function () {
+        s.step = 'done';
+        write(s);
+        finish(s);
+    });
+} else if (s.step === 'done') {
+    finish(s);
+} else {
+    show('the name holds a step this page does not know (' + s.step + ')', false);
+}
+}
+main();
+</script>
+</main>

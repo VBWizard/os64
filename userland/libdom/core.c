@@ -2220,6 +2220,7 @@ static void binding_free(os64_dom_t *dom)
     d_ranges_free(dom);
     d_window_index_free(dom);
     d_frame_list_free(dom);
+    d_window_name_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
     d_member_census_free(dom);
@@ -2306,6 +2307,7 @@ void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
             os64_free(context->navigation);
         }
         cluster->bytes -= context->charged_bytes;
+        os64_free(context->name);
         os64_free(context);
         context = next;
     }

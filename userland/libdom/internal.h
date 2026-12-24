@@ -675,10 +675,13 @@ struct os64_dom_context {
      * context_ended a context change owes once it has committed
      * (browsing_context.inc). */
     bool asked_window, ended_owed;
+    /* The context's target name (window.name): name_length bytes on the
+     * heap, NUL-terminated after them, charged to the cluster with the
+     * record (charged_bytes). The length keeps the embedded NULs a script's
+     * DOMString may hold. No cap of libdom's own: the cluster's budget is
+     * the limit (d_browsing_context_rename). */
     size_t name_length;
-    /* Reserved at admission: conversion may allocate, native rename does not.
-     * Length preserves embedded NULs in script-supplied DOMStrings. */
-    char name[D_CONTEXT_NAME_MAX + 1];
+    char *name;
 };
 
 struct os64_dom_cluster {
@@ -763,6 +766,12 @@ struct os64_dom {
     /* `bytes` by kind; the kinds sum to it. */
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
     DBrowsingContext *browsing_context; /* Retained across document departure. */
+    /* The window's name (window.name) of a binding in no cluster, which no
+     * context can hold: `frameless_name_length` bytes of the binding's
+     * memory, NULL for "" (browsing_context.inc § THE WINDOW'S NAME). Any
+     * other binding's name is its context's, and this stays NULL. */
+    char *frameless_name;
+    size_t frameless_name_length;
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
     /* The sandbox doors that have told the host of a refusal already
      * (d_sandbox_refused), by the word's bit for the door; cleared with the
@@ -1645,7 +1654,12 @@ JSValue d_window_identity(os64_dom_t *, JSContext *);
 JSValueConst d_window_this(os64_dom_t *);
 int d_window_identity_prepare(JSContext *, os64_dom_t *, DBrowsingContext *);
 bool d_window_identity_fit(os64_dom_t *);
-bool d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
+os64_js_status_t d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
+/* The window's name in a binding in no cluster (browsing_context.inc § THE
+ * WINDOW'S NAME): stored, or ADMISSION_REFUSED with the old one kept; and
+ * given back at the binding's free. */
+os64_js_status_t d_frameless_name_store(os64_dom_t *, const char *, size_t);
+void d_window_name_free(os64_dom_t *);
 /* The global's bootstrap prototypes: the immutable-prototype object a private
  * origin-bearing Window's chain uses (an ordinary one without an origin;
  * undefined selects Object.prototype for the EventTarget prototype's

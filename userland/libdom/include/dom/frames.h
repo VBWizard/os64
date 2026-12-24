@@ -136,13 +136,15 @@ typedef struct {
  * That no author script has run in it is the HOST'S precondition: the one
  * symptom the call checks is a globalThis that is no longer the one installed
  * with the binding, which it refuses. `name` is the initial target name, the
- * element's `name` attribute at creation for a child (NULL reads as ""), at
- * most 255 bytes. Changing the attribute afterwards does not rename the
- * context. Generation starts at 1, and the context is not initial
- * (os64_dom_context_create_initial).
+ * element's `name` attribute at creation for a child (NULL reads as ""), of
+ * any length the cluster's budget takes (a root's carried name is given
+ * after, by os64_dom_window_name_set, since it may hold NULs). Changing the
+ * attribute afterwards does not rename the context. Generation starts at 1,
+ * and the context is not initial (os64_dom_context_create_initial).
  * Refusals: BUSY, BAD_ARGUMENT, FAILED_RUNTIME (a failed runtime, or a
  * poisoned or drained cluster), REALM_LIMIT (65 contexts made in this cluster,
- * discarded ones included), ADMISSION_REFUSED (native quota). A cluster with
+ * discarded ones included), ADMISSION_REFUSED (native quota, the record's and
+ * its name's, or no memory for them). A cluster with
  * any member made without an origin, or made without the composed callback
  * settings (os64_dom_cluster_create_with_stream_callback_settings, or a
  * constructor built on it such as ..._with_browser_jobs), is refused
@@ -161,9 +163,10 @@ os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *,
  * candidate. The generation rises by one. The outgoing binding and every
  * descendant context's binding are departed, and those descendants are
  * discarded, their frame elements released. The host finishes each departed
- * binding (os64_dom_depart_finish) before releasing its provider storage. A
- * root whose origin changes loses its target name. A child keeps its name and
- * its frame element.
+ * binding (os64_dom_depart_finish) before releasing its provider storage. The
+ * context keeps its target name whatever the candidate's origin, a root's as
+ * a child's (dom/windows.h § THE WINDOW'S NAME), and a child keeps its frame
+ * element.
  * Refusal (BUSY, BAD_ARGUMENT for a stale generation, a discarded context or
  * an unfit candidate, ADMISSION_REFUSED for an exhausted generation) changes
  * nothing. The candidate stays as it was and the caller may retry or depart
