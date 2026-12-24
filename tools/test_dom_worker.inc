@@ -878,6 +878,14 @@ static void dom_worker_chrome_cases(void)
         "assert(typeof NavigatorUAData==='undefined'&&!('userAgentData' in navigator)&&!('deviceMemory' in navigator));"
         "globalThis.chrome='mine';",
         "worker chrome: nothing of Chrome's under yonder's own agent");
+    /* A worker's realm has its own joins in progress (libjs patch 0067):
+     * the frames-f3 kit's chrome_f318_ret.txt, a cyclic join in a worker. */
+    dom_script(&k, WORKER_ASSERT
+        "var a=[1,2];a.push(a);var n=[1,[2,[3]]];n[1][1].push(n);var t=new Uint8Array([7,8]);"
+        "var o={toLocaleString:function(){return 'L'+t.toLocaleString()}};"
+        "var said=[a.join(),String(a),n.join(),[o,a].toLocaleString()].join('|');"
+        "assert(said==='1,2,|1,2,|1,2,3,|L7,8,1,2,',said);",
+        "worker chrome: a cyclic join in a worker answers as Chrome's");
     chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                    "Chrome/158.0.0.0 Safari/537.36";
     os64_dom_set_user_agent(k.binding, chrome_agent_of, NULL);

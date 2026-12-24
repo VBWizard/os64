@@ -2375,6 +2375,257 @@ static void regexp_legacy_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* THE JOIN'S CYCLE CHECK (patch 0067, CHROME_LIKE.md CL.41): the
+ * frames-f3 kit's f318/f318_join.js with F a second realm and without its
+ * console row and the two nests kJoinChrome leaves out, beside the answers
+ * Chrome 159 gave it with F an iframe, under the v8 dialect, whose stack
+ * overflow is V8's RangeError. */
+static const char kJoinProbe[] =
+    "(function () {\nvar rows = [];\nfunction row(k, f) {\nvar v;\ntry { v = f(); v = typeof v === 'strin"
+    "g' ? JSON.stringify(v) : String(v); }\ncatch (e) { v = '!' + (e && e.name) + ': ' + (e && e.message)"
+    "; }\nrows.push(k + ' = ' + v);\n}\nvar W = F;\nvar self = [1, 2]; self.push(self);\nrow('self join',"
+    " function () { return self.join(); });\nrow('self join(\"-\")', function () { return self.join('-');"
+    " });\nrow('self toString', function () { return self.toString(); });\nrow('self String()', function "
+    "() { return String(self); });\nrow('self template', function () { return `${self}`; });\nrow('self +"
+    " \"\"', function () { return self + ''; });\nrow('self toLocaleString', function () { return self.to"
+    "LocaleString(); });\nvar front = []; front.push(front, 1);\nrow('self first join', function () { ret"
+    "urn front.join(); });\nvar holes = [null, undefined, , 4]; holes.push(holes);\nrow('self with holes "
+    "join', function () { return holes.join(); });\nrow('self join twice, same answer', function () { ret"
+    "urn self.join() === self.join(); });\nvar n = [1, [2, [3]]]; n[1][1].push(n);\nrow('nested 3 deep jo"
+    "in', function () { return n.join(); });\nrow('nested inner join', function () { return n[1][1].join("
+    "); });\nvar a2 = [1], b2 = [2, a2]; a2.push(b2);\nrow('two arrays a.join', function () { return a2.j"
+    "oin(); });\nrow('two arrays b.join', function () { return b2.join(); });\nvar x = [1];\nrow('shared,"
+    " no cycle [x,x]', function () { return [x, x].join(); });\nrow('shared, no cycle [x,[x]]', function "
+    "() { return [x, [x]].join(); });\nrow('shared, no cycle [x,[x,[x]]]', function () { return [x, [x, ["
+    "x]]].join('|'); });\nvar r1 = [1]; r1.push({toString: function () { return 'T(' + r1.join('-') + ')'"
+    "; }});\nrow('element toString joins the array', function () { return r1.join(); });\nvar r2 = [1], r"
+    "2b = [r2]; r2.push({toString: function () { return 'T(' + r2b.join() + ')'; }});\nrow('element toStr"
+    "ing joins an array holding it', function () { return r2.join(); });\nvar r3 = [1]; r3.push({toString"
+    ": function () { return 'T(' + String(r3) + ')'; }});\nrow('element toString String()s the array', fu"
+    "nction () { return r3.join(); });\nvar r4 = [1, 2]; var inner4;\nObject.defineProperty(r4, 0, {get: "
+    "function () { inner4 = r4.join('+'); return 'g'; }});\nrow('join in own index getter, outer', functi"
+    "on () { return r4.join(); });\nrow('join in own index getter, inner', function () { return inner4; }"
+    ");\nvar r5 = [7]; var lenReads = 0, idxReads = 0;\nvar o5 = {get length() { lenReads++; return 2; }}"
+    ";\nObject.defineProperty(o5, 0, {get: function () { idxReads++; return 'z'; }});\nObject.definePrope"
+    "rty(o5, 1, {get: function () { idxReads++; return {toString: function () { return 'I(' + Array.proto"
+    "type.join.call(o5, sep5) + ')'; }}; }});\nvar sepReads = 0, sep5 = {toString: function () { sepReads"
+    "++; return ';'; }};\nrow('re-entry on array-like, result', function () { return Array.prototype.join"
+    ".call(o5, sep5); });\nrow('re-entry on array-like, length reads', function () { return lenReads; });"
+    "\nrow('re-entry on array-like, index reads', function () { return idxReads; });\nrow('re-entry on ar"
+    "ray-like, separator reads', function () { return sepReads; });\nvar depth6 = 0, a6 = [1, 2];\nvar se"
+    "p6 = {toString: function () { depth6++; if (depth6 > 4) return 'stop'; return '<' + a6.join(sep6) + "
+    "'>'; }};\nrow('separator toString joins the array, result', function () { return a6.join(sep6); });"
+    "\nrow('separator toString joins the array, depth', function () { return depth6; });\nvar throwNow = "
+    "true, t1 = [1, {toString: function () { if (throwNow) throw new Error('t'); return 'ok'; }}];\nrow('"
+    "throwing element, first', function () { return t1.join(); });\nthrowNow = false;\nrow('throwing elem"
+    "ent, after', function () { return t1.join(); });\nthrowNow = true;\nvar t2in = [1, t1], t2out = [0, "
+    "t2in];\nrow('throw two deep, first', function () { return t2out.join(); });\nthrowNow = false;\nrow("
+    "'throw two deep, inner after', function () { return t2in.join(); });\nrow('throw two deep, outer aft"
+    "er', function () { return t2out.join(); });\nvar t3 = [1]; var t3n = 0;\nt3.push({toString: function"
+    " () { t3n++; if (t3n === 1) { try { t3.join(); } catch (e) {} throw new Error('t3'); } return 'T3:' "
+    "+ t3.join(); }});\nrow('throw after an inner join, first', function () { return t3.join(); });\nrow("
+    "'throw after an inner join, after', function () { return t3.join(); });\nvar t4 = [1]; t4.push(t4); "
+    "var t4thrown = false;\nt4.push({toString: function () { if (!t4thrown) { t4thrown = true; throw new "
+    "RangeError('t4'); } return 'k'; }});\nrow('cyclic and throwing, first', function () { return t4.join"
+    "(); });\nrow('cyclic and throwing, after', function () { return t4.join(); });\nvar l1 = [{toLocaleS"
+    "tring: function () { return 'L[' + l1.join() + ']'; }}];\nrow('toLocaleString element joins', functi"
+    "on () { return l1.toLocaleString(); });\nvar l2 = [{toString: function () { return 'S[' + l2.toLocal"
+    "eString() + ']'; }, toLocaleString: function () { return 'l'; }}];\nrow('join element toLocaleString"
+    "s', function () { return l2.join(); });\nvar j1 = [1, 2]; j1.join = function () { return 'J'; };\nro"
+    "w('own join replaced, String()', function () { return String(j1); });\nvar j2 = [1, 2]; j2.join = 5;"
+    "\nrow('own join not callable, String()', function () { return String(j2); });\nvar j3 = [1]; j3.push"
+    "(j3); j3.join = function () { return 'J3:' + Array.prototype.join.call(this); };\nrow('own join wrap"
+    "s join on a cycle', function () { return String(j3); });\nvar al = {length: 2, 0: 'x'}; al[1] = al; "
+    "al.toString = function () { return Array.prototype.join.call(this); };\nrow('array-like holding itse"
+    "lf', function () { return Array.prototype.join.call(al); });\nvar pa = [1], pp = new Proxy(pa, {}); "
+    "pa.push(pp);\nrow('array holding a Proxy of itself', function () { return pa.join(); });\nrow('the P"
+    "roxy joined', function () { return pp.join(); });\nrow('string receiver', function () { return Array"
+    ".prototype.join.call('abc'); });\nvar c1 = [1], c1b = new W.Array(); c1b.push(2, c1); c1.push(c1b);"
+    "\nrow('cross-realm two arrays, ours', function () { return c1.join(); });\nrow('cross-realm two arra"
+    "ys, theirs', function () { return c1b.join(); });\nvar cr = []; var crReads = 0;\nObject.definePrope"
+    "rty(cr, 0, {get: function () { crReads++; return cr; }, configurable: true}); cr.length = 1;\nrow('s"
+    "elf via our join, result', function () { crReads = 0; return Array.prototype.join.call(cr); });\nrow"
+    "('self via our join, index reads', function () { return crReads; });\nrow('self via their join, resu"
+    "lt', function () { crReads = 0; return W.Array.prototype.join.call(cr); });\nrow('self via their joi"
+    "n, index reads', function () { return crReads; });\nvar cw = new W.Array(); cw.push(cw);\nrow('their"
+    " self-array, our join', function () { return Array.prototype.join.call(cw); });\nrow('their self-arr"
+    "ay, String()', function () { return String(cw); });\nvar ta = new Uint8Array([1, 2]);\nrow('typed jo"
+    "in', function () { return ta.join(); });\nvar td = 0, saved = Number.prototype.toLocaleString;\nNumb"
+    "er.prototype.toLocaleString = function () { td++; if (td > 4) return 'stop'; return 'n(' + ta.toLoca"
+    "leString() + ')'; };\nrow('typed toLocaleString re-entered by Number, result', function () { td = 0;"
+    " return ta.toLocaleString(); });\nrow('typed toLocaleString re-entered by Number, depth', function ("
+    ") { return td; });\nrow('Array toLocaleString on typed re-entered, result', function () { td = 0; re"
+    "turn Array.prototype.toLocaleString.call(ta); });\nrow('Array toLocaleString on typed re-entered, de"
+    "pth', function () { return td; });\nvar na = [1, 2];\nNumber.prototype.toLocaleString = function () "
+    "{ td++; if (td > 4) return 'stop'; return 'n(' + na.toLocaleString() + ')'; };\nrow('Array toLocaleS"
+    "tring re-entered by Number, result', function () { td = 0; return na.toLocaleString(); });\nrow('Arr"
+    "ay toLocaleString re-entered by Number, depth', function () { return td; });\nNumber.prototype.toLoc"
+    "aleString = saved;\nvar tsd = 0, tsep = {toString: function () { tsd++; if (tsd > 4) return 'stop'; "
+    "return '<' + ta.join(tsep) + '>'; }};\nrow('typed separator re-enters, result', function () { return"
+    " ta.join(tsep); });\nrow('typed separator re-enters, depth', function () { return tsd; });\nfunction"
+    " deep(d) { var top = [0], cur = top; for (var i = 0; i < d; i++) { var nx = [i]; cur.push(nx); cur ="
+    " nx; } return top; }\n[100, 1000, 100000].forEach(function (d) {\nvar arr = deep(d);\nr"
+    "ow('nested ' + d + ' no cycle, length', function () { return arr.join().length; });\n});\nvar dc = d"
+    "eep(1000), dcl = dc; while (dcl.length > 1) dcl = dcl[1]; dcl.push(dc);\nrow('nested 1000 with cycle"
+    " at the bottom, length', function () { return dc.join().length; });\nrows.push('DONE');\nglobalThis."
+    "said = rows.join('\\n');\n})();";
+/* The kit's chrome_f318_join.txt but for three rows: the console's, which
+ * the console page holds, and the nests 3,000 and 10,000 deep, where the
+ * answer is the stack's and not the join's (V8's stack holds the first and
+ * not the second; QuickJS's frames are a different size in each build
+ * here, so no one budget gives both builds Chrome's answer at both, CL.41). */
+static const char kJoinChrome[] =
+    "self join = \"1,2,\"\nself join(\"-\") = \"1-2-\"\nself toString = \"1,2,\"\nself String() = \"1,2,"
+    "\"\nself template = \"1,2,\"\nself + \"\" = \"1,2,\"\nself toLocaleString = \"1,2,\"\nself first joi"
+    "n = \",1\"\nself with holes join = \",,,4,\"\nself join twice, same answer = true\nnested 3 deep joi"
+    "n = \"1,2,3,\"\nnested inner join = \"3,1,2,\"\ntwo arrays a.join = \"1,2,\"\ntwo arrays b.join = \""
+    "2,1,\"\nshared, no cycle [x,x] = \"1,1\"\nshared, no cycle [x,[x]] = \"1,1\"\nshared, no cycle [x,[x"
+    ",[x]]] = \"1|1,1\"\nelement toString joins the array = \"1,T()\"\nelement toString joins an array ho"
+    "lding it = \"1,T()\"\nelement toString String()s the array = \"1,T()\"\njoin in own index getter, ou"
+    "ter = \"g,2\"\njoin in own index getter, inner = \"\"\nre-entry on array-like, result = \"z;I()\"\nr"
+    "e-entry on array-like, length reads = 2\nre-entry on array-like, index reads = 2\nre-entry on array-"
+    "like, separator reads = 2\nseparator toString joins the array, result = \"1<1<1<1<1stop2>2>2>2>2\"\n"
+    "separator toString joins the array, depth = 5\nthrowing element, first = !Error: t\nthrowing element"
+    ", after = \"1,ok\"\nthrow two deep, first = !Error: t\nthrow two deep, inner after = \"1,1,ok\"\nthr"
+    "ow two deep, outer after = \"0,1,1,ok\"\nthrow after an inner join, first = !Error: t3\nthrow after "
+    "an inner join, after = \"1,T3:\"\ncyclic and throwing, first = !RangeError: t4\ncyclic and throwing,"
+    " after = \"1,,k\"\ntoLocaleString element joins = \"L[]\"\njoin element toLocaleStrings = \"S[]\"\no"
+    "wn join replaced, String() = \"J\"\nown join not callable, String() = \"[object Array]\"\nown join w"
+    "raps join on a cycle = \"J3:1,J3:\"\narray-like holding itself = \"x,\"\narray holding a Proxy of it"
+    "self = \"1,1,\"\nthe Proxy joined = \"1,\"\nstring receiver = \"a,b,c\"\ncross-realm two arrays, our"
+    "s = \"1,2,\"\ncross-realm two arrays, theirs = \"2,1,\"\nself via our join, result = \"\"\nself via "
+    "our join, index reads = 1\nself via their join, result = \"\"\nself via their join, index reads = 2"
+    "\ntheir self-array, our join = \"\"\ntheir self-array, String() = \"\"\ntyped join = \"1,2\"\ntyped "
+    "toLocaleString re-entered by Number, result = \"n(),n()\"\ntyped toLocaleString re-entered by Number"
+    ", depth = 2\nArray toLocaleString on typed re-entered, result = \"n(),n()\"\nArray toLocaleString on"
+    " typed re-entered, depth = 2\nArray toLocaleString re-entered by Number, result = \"n(),n()\"\nArray"
+    " toLocaleString re-entered by Number, depth = 2\ntyped separator re-enters, result = \"1<1<1<1<1stop"
+    "2>2>2>2>2\"\ntyped separator re-enters, depth = 5\nnested 100 no cycle, length = 291\nnested 1000 no"
+    " cycle, length = 3891\nnested 100000 no cycle, length = !RangeError: Maximum call s"
+    "tack size exceeded\nnested 1000 with cycle at the bottom, length = 3892\nDONE";
+
+/* A runtime for the join's cases: room for a 100,000-deep nest of arrays
+ * and a stack budget a 1,000-deep join fits in under the sanitizers
+ * (join_cycle_cases gives the thread the stack), in the v8 dialect, with
+ * `F` the global of a second realm. */
+#define JOIN_STACK_BYTES (16u << 20)
+static os64_js_runtime_t *join_runtime(void)
+{
+    os64_js_config_t config = fixture_config();
+    config.limits.memory_bytes = 64u << 20;
+    config.limits.stack_bytes = JOIN_STACK_BYTES;
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return NULL;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    os64_js_realm_t *other = NULL;
+    JSContext *other_context = NULL;
+    if (os64_js_realm_create(runtime, OS64_JS_ABI_ID, &other, &outcome) == OS64_JS_OK)
+        other_context = os64_js_realm_context(other, OS64_JS_ABI_ID, &outcome);
+    bool ready = context != NULL && other_context != NULL &&
+                 JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0 &&
+                 JS_SetErrorDialect(other_context, JS_ERROR_DIALECT_V8) == 0;
+    if (ready) {
+        JSValue global = JS_GetGlobalObject(context);
+        ready = JS_SetPropertyStr(context, global, "F", JS_GetGlobalObject(other_context)) >= 0;
+        JS_FreeValue(context, global);
+    }
+    check(ready, "join: a runtime with a second realm in the v8 dialect");
+    if (!ready) {
+        os64_js_destroy(runtime);
+        return NULL;
+    }
+    return runtime;
+}
+
+/* `script`'s `said`, or NULL when the script did not end normally. */
+static char *join_said(os64_js_runtime_t *runtime, const char *script)
+{
+    os64_js_outcome_t outcome;
+    if (execute_fixture(runtime, script, &outcome) != OS64_JS_OK) return NULL;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue global = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, global, "said");
+    const char *text = JS_ToCString(context, value);
+    char *copy = text != NULL ? strdup(text) : NULL;
+    JS_FreeCString(context, text);
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, global);
+    return copy;
+}
+
+static void *join_cycle_thread(void *unused)
+{
+    (void)unused;
+    os64_js_runtime_t *runtime = join_runtime();
+    if (!runtime) return NULL;
+    char *said = join_said(runtime, kJoinProbe);
+    check(said != NULL && strcmp(said, kJoinChrome) == 0, "join: every row of the probe answers as Chrome 159's");
+    if (said != NULL && strcmp(said, kJoinChrome) != 0) fprintf(stderr, "join said:\n%s\n", said);
+    free(said);
+    os64_js_destroy(runtime);
+
+    /* What no script can catch takes the receiver out too. A native's
+     * uncatchable throw from an element leaves the script, and the same
+     * array joins whole in the next one; the interrupt and the memory limit
+     * end the runtime, which is freed with no join left in its realm (the
+     * engine asserts it at the free). */
+    os64_js_outcome_t outcome;
+    runtime = join_runtime();
+    if (!runtime) return NULL;
+    check(install_native(runtime, "stop", console_stop) >= 0, "join: the stopping native");
+    check(execute_fixture(runtime, "var s=true,a=[1,{toString:function(){if(s){s=false;stop()}return 'E'}}];a.push(a);"
+                                   "try{a.join()}catch(e){globalThis.caught=1}", &outcome) == OS64_JS_EXCEPTION,
+          "join: a native's uncatchable throw from an element leaves the script");
+    said = join_said(runtime, "globalThis.said=[a.join(),String(a),globalThis.caught].join('|')");
+    check(said != NULL && strcmp(said, "1,E,|1,E,|") == 0, "join: after an uncatchable throw the array joins whole");
+    free(said);
+    /* A typed array's join that throws takes its receiver out too (the
+     * frames-f3 kit's chrome_f318_typedfail.txt). */
+    said = join_said(runtime,
+        "var ta=new Uint8Array([1,2]),s=Number.prototype.toLocaleString,first,after,cyc;"
+        "Number.prototype.toLocaleString=function(){throw new Error('t')};"
+        "try{ta.toLocaleString()}catch(e){first='!'+e.message}"
+        "Number.prototype.toLocaleString=s;after=ta.toLocaleString();"
+        "var n=0;Number.prototype.toLocaleString=function(){if(n++===0)throw new Error('u');return 'x'+ta.toLocaleString()};"
+        "try{ta.toLocaleString()}catch(e){cyc='!'+e.message}cyc+='|'+ta.toLocaleString();Number.prototype.toLocaleString=s;"
+        "globalThis.said=[first,after,cyc].join(' ; ')");
+    check(said != NULL && strcmp(said, "!t ; 1,2 ; !u|x,x") == 0, "join: a typed array's join that throws leaves the set");
+    free(said);
+    os64_js_destroy(runtime);
+    runtime = join_runtime();
+    if (!runtime) return NULL;
+    clock_step = 1000;
+    check(execute_fixture(runtime, "var a=[1,{toString:function(){for(;;){}}}];a.push(a);a.join()", &outcome) ==
+              OS64_JS_LIMIT && outcome.limit == OS64_JS_LIMIT_EXECUTION,
+          "join: the interrupt inside an element's toString ends the join");
+    clock_step = 0;
+    os64_js_destroy(runtime);
+    runtime = join_runtime();
+    if (!runtime) return NULL;
+    check(execute_fixture(runtime, "var a=[1,{toString:function(){var k=[];for(;;)k.push(new Array(4096).fill(1))}}];"
+                                   "a.push(a);a.join()", &outcome) == OS64_JS_LIMIT &&
+              outcome.limit == OS64_JS_LIMIT_MEMORY,
+          "join: the memory limit inside an element's toString ends the join");
+    os64_js_destroy(runtime);
+    return NULL;
+}
+
+/* The cases on a thread whose stack holds the runtimes' budget and a
+ * margin past it, so the 100,000-deep join meets the engine's own stack
+ * check and never the thread's end. */
+static void join_cycle_cases(void)
+{
+    pthread_attr_t attributes;
+    pthread_t thread;
+    bool ran = pthread_attr_init(&attributes) == 0 &&
+               pthread_attr_setstacksize(&attributes, JOIN_STACK_BYTES + (16u << 20)) == 0 &&
+               pthread_create(&thread, &attributes, join_cycle_thread, NULL) == 0;
+    if (ran) pthread_join(thread, NULL);
+    pthread_attr_destroy(&attributes);
+    check(ran, "join: the cases' thread runs");
+}
+
 /* Math.hypot as V8 computes it (libjs patch 0060, CHROME_LIKE.md § 5
  * CL.13): the arguments' bits and the answer's, as Chrome 159 gave them
  * (the kit's chrome-like/d5/chrome_math.txt), and its special cases. */
@@ -5606,6 +5857,12 @@ int main(int argc, char **argv)
         printf("libjs console: %u checks, %u failures\n", checks, failures);
         return failures != 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--join")) {
+        join_cycle_cases();
+        check(live == 0, "join: native and engine allocations balance");
+        printf("libjs join: %u checks, %u failures\n", checks, failures);
+        return failures != 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--retention")) {
         retention_cases();
         printf("libjs retention: %u checks, %u failures\n", checks, failures);
@@ -5812,7 +6069,7 @@ int main(int argc, char **argv)
         return 1;
     }
     tracked_allocator_cases(); tracked_construction_cases(); set_prototype_refused_cases(); teardown_cases(); runtime_cases(); clock_cases(); diagnostic_cases(); regexp_unicode_sets_cases(); allocation_cases(); thread_cases();
-    file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_lines_cases(); console_error_cases(); console_quiet_cases(); console_argument_cases(); console_quiet_lines_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
+    file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_lines_cases(); console_error_cases(); console_quiet_cases(); console_argument_cases(); console_quiet_lines_cases(); join_cycle_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
     execution_scope_cases(); ledger_cases(); collector_cases(); collector_limit_cases(); failed_code_cases(); failure_record_cases(); recovery_barrier_cases(); child_recovery_cases(); retention_cases(); owner_runtime_failure_cases(); owner_admission_failure_cases(); owner_realm_failure_cases(); owner_scope_failure_cases(); owner_failure_host_cases(); owner_setup_failure_cases(); owner_rejection_host_cases(); owner_task_host_cases(); owner_provider_host_cases(); owner_settings_host_cases(); owner_invocation_host_cases(); owner_callback_host_cases();
     realm_cases(); finalization_task_recovery_cases(); realm_host_cases(); promise_failure_cases(); finalization_failure_cases(); import_failure_cases(); neutral_promise_failure_cases();
     job_payload_cases();

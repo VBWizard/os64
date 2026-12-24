@@ -1570,7 +1570,53 @@ at is `tools/pages/console-quiet.html`, in Chrome and in yonder: it says
 how many calls it made (Chrome's 1,512), how many it lost and how many
 ended otherwise than in Chrome, and two lines, "hooks run
 that Chrome does not run: 0" and "hooks Chrome runs that did not run:
-0". A label's text is the engine's ToString, so two DEBTS.md rows show
+0". A label's text is the engine's ToString, so a DEBTS.md row shows
 there, and the page lists those calls apart: a callable Proxy's text
-reads one more trap than V8's, and a cyclic array's overflows the stack
-(`Array.prototype.join` has no cycle check).
+reads one more trap than V8's.
+
+### CL.41 A join meets an array it is joining as the empty string (every agent)
+
+Each realm keeps the objects its joins are joining, as V8 does, and a
+join that meets one of them again answers the empty string and reads
+none of its elements, so a cyclic array's text ends (`[1, a]` holding
+itself is `1,`) where it used to overflow the stack (frames-f3 kit
+`chrome_f318_join.txt`, Chrome 159):
+
+- **The set** is the realm of the join function called: an array joined
+  by another frame's `Array.prototype.join` is in that frame's set, not
+  its own realm's. `join`, `toLocaleString` and the typed arrays' two
+  share it; `Array.prototype.toString` is in it through the `join` it
+  calls.
+- **Identity is the receiver object**: an array-like counts, and a Proxy
+  is itself, not its target.
+- **It is asked** after the receiver's length and the separator's
+  conversion, before any element, so a separator or a length getter
+  that joins the same object meets it unjoined.
+- **Every way out of the join takes the receiver out**: a return, a
+  throw, the interrupt, the memory limit and a native's uncatchable
+  throw, so the next join of the same array reads it whole.
+
+How deep a nest of arrays without a cycle can join is the stack's, not
+this rule's: Chrome joins one 3,000 deep and not one 10,000 deep, with
+V8's RangeError, which the `v8` dialect's words already match (CL.11,
+"The stack runs out"); QuickJS's frames are its own size, so its depth
+is its budget's.
+
+The engine's part is libjs patch 0067: each join in progress is a frame
+on the join's own C stack, linked from its realm (`JSContext`), so
+nothing is allocated, and `JS_FreeContext` asserts that a realm freed has
+no join in progress. The join's function object holds a reference to its
+realm for the whole call (`JS_NewCFunction3`), which is what makes that
+an invariant: a frame removed or navigated in the middle of its own join
+leaves its realm alive until the join has returned.
+
+Tests: `tools/test_js_runtime_host.sh` (`join_cycle_cases`: the kit's
+probe in a realm and a second realm beside Chrome's rows, and a join
+ended by the interrupt, the memory limit and an uncatchable throw;
+`tools/test_js_join_host.sh` runs it alone), `tools/test_js_join_mutants.py`
+(each rule broken), `tools/test_js_prepare.py` (0067), the DOM host's
+`frames-door` part (a frame's own join of its own array, the frame
+removed, navigated or its realm retired by the host while the join runs,
+the kit's `chrome_f318_ret.txt`) and its `worker` part (a cyclic join in
+a worker). The page to look at is `tools/pages/console-quiet.html`, whose
+cyclic labels now count as Chrome's.

@@ -353,6 +353,18 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('    switch(p->class_id) {\n    case JS_CLASS_PROXY:\n        return JS_VALUE_KIND_PROXY;\n'
                       '    case JS_CLASS_ARRAY:', source)
         self.assertIn('    return js_object_toString(ctx, val, 0, NULL);\n}\n\n/* Boolean */\n', source)
+        # 0067: each join asks its realm's set after the separator, before
+        # any element, and takes its frame out on both ways out; the typed
+        # join the same; a context is freed with none in progress.
+        self.assertIn('            c = -1;\n    }\n    /* os64: V8 asks after the length and the separator, before any '
+                      'element */\n    if (js_join_enter(ctx, &frame, obj)) {', source)
+        self.assertIn('    js_join_leave(ctx, &frame);\n    JS_FreeValue(ctx, sep);\n    JS_FreeValue(ctx, obj);\n'
+                      '    return string_buffer_end(b);\n\nfail:\n    js_join_leave(ctx, &frame);\n', source)
+        self.assertIn('    if (js_join_enter(ctx, &frame, this_val)) {', source)
+        self.assertIn('    js_join_leave(ctx, &frame);\n    JS_FreeValue(ctx, sep);\n    return string_buffer_end(b);\n\n'
+                      'fail:\n    js_join_leave(ctx, &frame);\n', source)
+        self.assertIn('    assert(js_rc(ctx)->ref_count == 0);\n    /* os64: a join\'s function object holds its realm',
+                      source)
         header = (self.root / 'prepared/quickjs.h').read_text()
         self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
 

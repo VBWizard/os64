@@ -1751,6 +1751,16 @@ nothing they do; each runs what the builtin runs. `JS_IsUncatchableException`
 says the pending exception is one no script can catch (the engine's
 interrupt, or one a native marked with `JS_SetUncatchableException`).
 
+### A join's cycle check
+
+Patch 0067 gives each context the set of objects its joins are joining,
+as V8 keeps it, in every context and dialect: `Array.prototype.join`,
+`toLocaleString` and the typed arrays' two answer the empty string for a
+receiver their own realm is joining already (CHROME_LIKE.md § 5 CL.41).
+It adds no export. A context is freed with no join in progress, which
+`JS_FreeContext` asserts: the join's function object holds its realm for
+the whole call.
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)
