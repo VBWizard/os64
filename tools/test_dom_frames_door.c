@@ -860,7 +860,9 @@ static void door_retired_callback_cases(door_settled_fn settled)
  * is a promise of the removed frame's realm rejected with its error:
  * every row is Chrome 159's (frames-f3 kit chrome_f36b_d.txt, the D rows,
  * which a live frame's member answers alike in its DL rows). A promise of
- * the removed realm's that waited could never be settled. */
+ * the removed realm's that waited could never be settled, and neither
+ * could a SubtleCrypto answer whose settle queue was asked for from it:
+ * the refused digest goes first, so it is what asks. */
 static void door_kept_promise_cases(door_settled_fn settled)
 {
     DoorPage page;
@@ -893,12 +895,12 @@ static void door_kept_promise_cases(door_settled_fn settled)
         "s('lock',()=>km.lock.call(screen.orientation,'any'));"
         "s('fs',()=>km.fs.call(document.body));"
         "s('play',()=>km.play.call(document.createElement('audio')));"
+        "if(km.digest)s('digest bad',()=>km.digest.call(crypto.subtle,'nope',new Uint8Array(1)));"
         "if(km.digest)s('digest',()=>km.digest.call(crypto.subtle,'SHA-1',new Uint8Array(1)));"
         "s('fetch none',()=>km.fetch.call(window));"
         "s('text used',()=>{const b=new Response('x');b.text();return km.text.call(b)});"
         "s('wd bad',()=>km.wd.call(customElements,'nodash'));"
-        "s('lock none',()=>km.lock.call(screen.orientation));"
-        "if(km.digest)s('digest bad',()=>km.digest.call(crypto.subtle,'nope',new Uint8Array(1)));",
+        "s('lock none',()=>km.lock.call(screen.orientation));",
         "frames door kept promise: each member called on the page's own object");
     for (unsigned turn = 0; turn < 3; turn++) {
         os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out);
