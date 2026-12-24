@@ -73,13 +73,17 @@ static bool sandbox_opaque(Page *c) {
 
 /* A frame page that runs what its parent posts and says the outcome in
  * its own element `x` and back to its parent: `sib`, `parent`, `kid` and
- * `top` navigate those windows, `open` and `named` call window.open. */
+ * `top` navigate those windows, `sibf` and `topf` navigate the sibling and
+ * the top to a fragment of the address each shows, `open` and `named`
+ * call window.open. */
 #define SANDBOX_LEAF "<p id=x>-</p><iframe id=kid src=k.html></iframe><script>" \
     "onmessage=function(e){var r='ok';try{" \
     "if(e.data=='sib')parent.frames[1].location.href='https://fixture.test/z.html';" \
     "else if(e.data=='parent')parent.location.href='https://fixture.test/z.html';" \
     "else if(e.data=='kid')frames[0].location.href='https://fixture.test/z.html';" \
     "else if(e.data=='top')top.location.href='https://fixture.test/elsewhere';" \
+    "else if(e.data=='sibf')parent.frames[1].location.href='https://fixture.test/s.html#f';" \
+    "else if(e.data=='topf')top.location.href='https://fixture.test/page#f';" \
     "else if(e.data=='open')r=String(window.open('https://fixture.test/pop.html'));" \
     "else if(e.data=='named')r=String(window.open('https://fixture.test/z.html','sib'))" \
     "}catch(x){r=x.name}document.getElementById('x').textContent=r}</script>"
@@ -356,6 +360,15 @@ static void frames_sandbox_cases(void) {
         check(sib!=NULL && os64_streq(sib->way.url,"https://fixture.test/s.html"),"frames sandbox: the sibling stays");
         check(sandbox_is(sandbox_leaf_does("parent"),"SecurityError","parent") && !g.stream.active,
               "frames sandbox: its parent, the page, is a SecurityError");
+        /* A fragment navigation is judged as any other: HTML asks "allowed
+         * by sandboxing to navigate" before it tells a fragment apart. */
+        refused=frames_record_times(SANDBOX_NAV_REFUSED);
+        check(sandbox_is(sandbox_leaf_does("sibf"),"SecurityError","sibf") &&
+              frames_record_times(SANDBOX_NAV_REFUSED)==refused+1,
+              "frames sandbox: its sibling's fragment is a SecurityError and a line on the record");
+        sib=frames_of(&g.page,"sib");
+        check(sib!=NULL && os64_streq(sib->way.url,"https://fixture.test/s.html"),
+              "frames sandbox: the sibling keeps its address, no fragment");
         frames_load_drop();
     }
 
@@ -365,6 +378,9 @@ static void frames_sandbox_cases(void) {
         sandbox_leaf_open("allow-scripts");
         check(sandbox_is(sandbox_leaf_does("top"),"SecurityError","top") && !g.stream.active,
               "frames sandbox: a sandboxed leaf without allow-top-navigation may not navigate the page");
+        check(sandbox_is(sandbox_leaf_does("topf"),"SecurityError","topf") && !g.stream.active &&
+                  os64_streq(g.page.way.url,"https://fixture.test/page"),
+              "frames sandbox: nor to a fragment of it, and the page keeps its address");
         frames_load_drop();
         sandbox_leaf_open("allow-scripts allow-top-navigation-by-user-activation");
         check(sandbox_is(sandbox_leaf_does("top"),"SecurityError","top by user") && !g.stream.active,
@@ -479,9 +495,9 @@ static void frames_sandbox_cases(void) {
     /* NOR FOR ITS NAVIGATIONS (page_referrer_address): the Referer of a
      * frame loaded under it, of its own navigation, of a frame's under it
      * and of the top's under allow-top-navigation, and each document's
-     * document.referrer, are none; with allow-same-origin its address.
-     * Chrome 159: chrome_f33b_cold.txt, nested, self, desc, top and their
-     * _so twins. */
+     * document.referrer, are none; with allow-same-origin its address,
+     * without the fragment it was loaded with. Chrome 159:
+     * chrome_f33b_cold.txt, nested, self, desc, top and their _so twins. */
     for (int so=0;so<2;so++) {
         static const char leaf[]="<p id=x>-</p><iframe id=n src=n.html></iframe><script>"
             "onmessage=function(e){if(e.data=='self')location.href='https://fixture.test/g.html';"
@@ -493,7 +509,7 @@ static void frames_sandbox_cases(void) {
         const char *shown=so ? "https://fixture.test/f.html" : "(empty)";
         char attr[160];
         snprintf(attr,sizeof(attr),"<p id=out>-</p><iframe id=a sandbox='allow-scripts allow-top-navigation%s' "
-                 "src=f.html></iframe>",so ? " allow-same-origin" : "");
+                 "src=f.html#here></iframe>",so ? " allow-same-origin" : "");
         for (int how=0;how<3;how++) {
             fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,leaf);
             fake_answer(NULL,"https://fixture.test/n.html",200,SANDBOX_HTML,reads);
@@ -533,9 +549,12 @@ static void frames_sandbox_cases(void) {
         frames_scripts_settle();
         (void)frames_js("frames[0].postMessage('top','*')");
         frames_scripts_settle();
+        // The trip carries the document's address, its fragment with it,
+        // and the request's Referer is made of it without the fragment
+        // (libway's way_referrer), as the frames' requests above read.
         const yonder_trip_t *trip=pool_work.job;
         check(g.stream.active && trip!=NULL && os64_streq(trip->url,"https://fixture.test/elsewhere") &&
-              os64_streq(trip->referrer,want),
+              os64_streq(trip->referrer,so ? "https://fixture.test/f.html#here" : ""),
               so ? "frames sandbox (allow-same-origin): its navigation of the top sends its address"
                  : "frames sandbox: its navigation of the top under allow-top-navigation sends no Referer");
         if (g.stream.active) stream_drop();
