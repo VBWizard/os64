@@ -755,4 +755,33 @@ static void frames_written_cases(void) {
                    wloads[i].settled,name);
         frames_load_drop();
     }
+    /* (d): as (b), the reopened document holding a `defer` script, which
+     * holds its DOMContentLoaded and its load past close() (Chrome 159,
+     * the frames-f3 kit's chrome_f39.txt held_deferring, readiness
+     * "complete" by close()'s return all the same): when the script has
+     * run, its DOMContentLoaded fires, and its load is owed as one nobody
+     * hears, as in (c), so neither the reopened window's load nor a second
+     * iframe load is heard. */
+    (void)written_page("");
+    written_is(written_run("window.log=[];d.open();"
+                           "f.addEventListener('load',function(){log.push('eload:'+f.contentDocument.readyState)});"
+                           "w.addEventListener('load',function(){log.push('wload:'+d.readyState);d.open();"
+                           "log.push('opened:'+d.readyState);"
+                           "d.addEventListener('readystatechange',function(){log.push('n-rs:'+d.readyState)});"
+                           "d.addEventListener('DOMContentLoaded',function(){log.push('n-dcl')});"
+                           "w.addEventListener('load',function(){log.push('n-wload')});"
+                           "d.write('<script defer src=wd.js><\\/script><p>new</p>');d.close();"
+                           "log.push('closed:'+d.readyState);});"
+                           "d.write('<p>x</p>');d.close();log.push('after close:'+d.readyState);r=log.join();"),
+               "wload:complete,opened:loading,n-rs:interactive,n-rs:complete,closed:complete,eload:complete,"
+               "after close:complete",
+               "frames written: a window load listener reopens, in-call (d), a defer holding it, by close()'s return");
+    (void)script_land("wd.js","parent.log.push('deferred');");
+    frames_scripts_settle();
+    written_is(written_run("r=log.join()+'|'+log.filter(function(x){return x.indexOf('eload')==0}).length+"
+                           "'|'+d.readyState"),
+               "wload:complete,opened:loading,n-rs:interactive,n-rs:complete,closed:complete,eload:complete,"
+               "after close:complete,deferred,n-dcl|1|complete",
+               "frames written: a window load listener reopens, in-call (d), its load heard by nobody");
+    frames_load_drop();
 }

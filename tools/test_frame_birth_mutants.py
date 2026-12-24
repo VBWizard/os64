@@ -59,7 +59,8 @@ mutants = [
      "    return length > n && value[n] != '#';", DOOR),
     ('unlink-ends-the-debt', HTML,
      '    if (iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n))\n        iframe_births_end(n);\n',
-     '    iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n);\n', DOOR),
+     '    if (iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n) && false)\n'
+     '        iframe_births_end(n);\n', DOOR),
     # libhtml: the debt is the bit alone, and the born fact is settled at
     # the turn and ended by a navigating attribute after it, not before.
     ('owed-is-the-bit-alone', HTML,
@@ -100,7 +101,8 @@ mutants = [
     ('heard-by-the-onload-attribute', BIRTH,
      '    if (os64_html_attr(iframe, "onload") != NULL) return true;\n', '', BORN),
     ('heard-by-a-load-listener', BIRTH,
-     '        if (cluster->members[i]->listen_counts[D_EVENT_LOAD] != 0) return true;\n', '', DOOR),
+     '        if (cluster->members[i]->listen_counts[D_EVENT_LOAD] != 0) return true;\n',
+     '        if (cluster->members[i]->listen_counts[D_EVENT_LOAD] != 0 && false) return true;\n', DOOR),
     # libdom: each door.
     ('verbs-collect-the-iframes', NODE,
      '    bool iframes = dom->cluster != NULL && dom->cluster->frame_wanted != NULL;',
