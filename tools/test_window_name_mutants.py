@@ -45,7 +45,7 @@ mutants = [
      "    if (context) return d_frameless_name_store(dom, name, length);", DOM_NAME),
     ('script-set-writes-binding-pair-beside-context', BROWSING,
      "        else if (context)\n            status = d_browsing_context_rename(context, generation, dom, name, length);",
-     "        else if (context)\n            status = d_frameless_name_store(dom, name, length);", DOM_NAME),
+     "        else if (context)\n            status = ((void)generation, d_frameless_name_store(dom, name, length));", DOM_NAME),
     ('read-takes-binding-pair-beside-context', CONTEXT,
      "        *length = context->name_length;\n        return context->name;",
      "        *length = dom->frameless_name_length;\n        return dom->frameless_name ? dom->frameless_name : \"\";",

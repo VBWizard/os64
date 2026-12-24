@@ -107,6 +107,13 @@ static void dom_window_name_cases(void)
         cut_disarm(&binding_cut);
         check(d_browsing_context_rename(c[2], generation, f.bindings[2], "native", 6) == OS64_JS_OK &&
               f.cluster->bytes == charged - was + 6, "Window.name: the charge follows the name back down");
+        /* The host's set on a framed binding is the context's rename. */
+        check(os64_dom_window_name_set(f.bindings[2], "hosted", 6) == OS64_JS_OK && c[2]->name_length == 6 &&
+              !memcmp(c[2]->name, "hosted", 6) && f.bindings[2]->frameless_name == NULL &&
+              f.cluster->bytes == charged - was + 6,
+              "Window.name: the host's set renames the context and keeps no name of the binding's own");
+        check(os64_dom_window_name_set(f.bindings[2], "native", 6) == OS64_JS_OK && c[2]->name_length == 6 &&
+              !memcmp(c[2]->name, "native", 6), "Window.name: the host's set puts the name back");
         size_t length = 0;
         check(os64_dom_window_name(f.bindings[2], &length) == c[2]->name && length == 6 &&
               os64_dom_window_name(f.bindings[0], &length) == c[0]->name && f.bindings[2]->frameless_name == NULL,
