@@ -256,9 +256,11 @@ InvalidStateError there, where Chrome answers (DEBTS.md). WebIDL asks no
 security question of these objects, since a script reaches another
 window's only through a read of that window that was itself checked; a
 tripwire of libdom's refuses, with the receiver TypeError, a call whose
-caller's settings are not of the receiver's window's origin, or name no
-member of the cluster. Every member that finds its window from its
-receiver, by identity or by its record, asks it when that window is
+caller's code is not of the receiver's window's origin, or names no
+member of the cluster. It asks the origin question, so a retired
+caller (a removed or navigated-away frame's code) of the receiver's
+origin is answered, as Chrome answers it. Every member that finds its
+window from its receiver, by identity or by its record, asks it when that window is
 another's; a node's members keep the node rules instead. Window and
 Location keep their own checks (`d_member_access`).
 

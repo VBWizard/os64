@@ -684,20 +684,24 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
 /* THE RECEIVER'S WINDOW (internal.h § d_receiver_binding is the rule).
  * The cross-window half both resolvers share: `owner`, another binding
  * than the member's own, is admitted when it is of the member's cluster
- * and, a tripwire of ours, when the caller's settings are of its origin.
+ * and, a tripwire of ours, when the caller's code is of its origin.
  * WebIDL asks no security question of a History, a Storage or a
  * Performance: a script holds another window's only through a read of
  * that window that was itself checked, so a caller of another origin
  * cannot be here by the rule. The tripwire fails closed if it ever is:
  * one origin compare, after a walk of the cluster (at most its count of
- * bindings, pointer compares) for the caller's binding. A caller with no
- * settings the cluster can name (its realm was retired, or the settings
- * are not open) is refused with it. A binding with no origin carries no
- * policy, as member_access says of the Window members. */
+ * bindings, pointer compares) for the caller's binding. It asks the
+ * ORIGIN question (os64_js_query_origin_realm), as member_access does: a
+ * retired caller, a removed or navigated-away frame's code, is of its
+ * origin still and is answered at the receiver's origin, as Chrome 159
+ * answers it (kit chrome_f36_xrecv.txt, `rt_xr removed xhlen t`). A
+ * caller the cluster cannot name (a failed or staged realm's, or no
+ * script's settings open) is refused with it. A binding with no origin
+ * carries no policy, as member_access says of the Window members. */
 static bool receiver_caller_admitted(os64_dom_t *owner)
 {
     if (!owner->binding_origin) return true;
-    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);
+    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     for (size_t i = 0; realm && i < owner->cluster->count; ++i) {
         os64_dom_t *caller = owner->cluster->members[i];
         if (caller->realm == realm)

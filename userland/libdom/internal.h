@@ -1921,7 +1921,8 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * d_wrap does, and keep the node rules' own checks: the node is of the
  * member's cluster, and no tripwire is asked.)
  * Through either function, another binding than `dom` is admitted only
- * when it is of `dom`'s cluster and the caller's settings are of its origin (core.c
+ * when it is of `dom`'s cluster and the caller's code is of its origin, a
+ * retired caller's included (core.c
  * says why WebIDL asks no such question and this tripwire does), so every
  * member that finds its binding from its receiver, by identity or by
  * record, takes the tripwire. NULL,

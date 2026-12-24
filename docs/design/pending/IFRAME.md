@@ -606,8 +606,12 @@ window's only through a checked read of that window; libdom adds one
 TRIPWIRE, asked by every member that finds its window from its receiver
 when that window is another's (`d_receiver_admit`, which
 `d_receiver_binding` ends in): the receiver's binding must be of the
-member's cluster, and the caller's settings of its origin, else the
-receiver TypeError, a caller with no settings included. A node's
+member's cluster, and the caller's code of its origin, else the
+receiver TypeError, a caller with no settings included. The origin is
+asked as § A retired realm asks it (`os64_js_query_origin_realm`), so a
+removed or navigated-away frame's code calling its own member on a
+same-origin window's object is answered, as Chrome 159 answers it (the
+kit's chrome_f36_xrecv.txt). A node's
 members keep the node rules instead. A receiver whose window has gone,
 its departure finished or not, answers by its own window's rules, as
 Chrome's do: History's and a Storage refuse with a SecurityError, and
@@ -2633,7 +2637,11 @@ refused another origin's on every member a live caller is refused, given
 the cross-origin members (`focus`, `closed`, `postMessage`) as a live
 caller is given them. A removed sandboxed frame keeps its opaque origin,
 so it reads nothing of the page's. A caller whose page has gone is
-refused.
+refused. The receiver's tripwire (core.c `receiver_caller_admitted`)
+asks the same origin question, so the retired code's own History,
+Storage and Performance members called on a same-origin window's
+objects act on that window (`chrome_f36_xrecv.txt`, `xhlen`, `xls`,
+`xperf`).
 
 **Its window and its code's names.** A removed frame's kept window
 answers `closed` true, no parent, top or frame element, its document

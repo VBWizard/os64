@@ -9,7 +9,9 @@ when its suites fail, MISSED when they pass, which means a test is missing
 and gets written. A build failure is neither.
 
 What is broken: the resolver answering the member's own window, the
-tripwire gone and admitting a caller with no settings, a kind's object
+tripwire gone, admitting a caller with no settings, and refusing a
+retired caller of the receiver's origin (asking settings for origin),
+a kind's object
 left out of the walk, each member that resolves its receiver asking its
 own window again or making what it hands back in the member's realm,
 a maker throwing in the receiver's realm and structuredClone's refusal
@@ -54,8 +56,12 @@ mutants = [
      '        d_throw_receiver(ctx, expected);\n        return NULL;\n    }\n    return owner;\n',
      '        d_throw_receiver(ctx, expected);\n        return NULL;\n    }\n    return dom;\n', (DOOR,)),
     ('receiver-tripwire-dropped', CORE_C,
-     '    if (!owner->binding_origin) return true;\n    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query,',
-     '    if (true) return true;\n    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query,', (AUTHORITY,)),
+     '    if (!owner->binding_origin) return true;\n    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query,',
+     '    if (true) return true;\n    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query,', (AUTHORITY,)),
+    ('receiver-retired-caller-refused', CORE_C,
+     '    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);',
+     '    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);',
+     (AUTHORITY,)),
     ('receiver-no-settings-admitted', CORE_C,
      '            return caller->binding_origin && way_origin_same(caller->binding_origin, owner->binding_origin);\n'
      '    }\n    return false;\n',
