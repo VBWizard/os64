@@ -781,6 +781,70 @@ static void door_departure_cases(door_settled_fn settled)
     door_check(settled(), "frames door departure: teardown returns every allocation");
 }
 
+/* A CALLBACK THAT CAN NEVER RUN (libdom report.c d_capture_retired): the
+ * page registers a removed frame's functions on its own live window. Each
+ * registration answers as a live one does and the callback never runs, as
+ * Chrome 159 and Firefox answer (frames-f3 kit chrome_f36b.txt, the A
+ * rows): a timer, a frame and an idle callback their handles, the rest
+ * undefined, a handler read back as set. A remove finds nothing, an
+ * aborted signal stays quiet, and the ones the page registered while the
+ * frame lived are refused when they would run (libjs realm_call). */
+static void door_retired_callback_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door retired callback: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door retired callback: a child");
+    door_run(page.realm, "globalThis.box={n:0,why:[]};", "frames door retired callback: the page's counter");
+    door_run(first.realm,
+        "const b=parent.box;parent.dead=w=>()=>{b.n++;b.why.push(w)};"
+        "parent.deadObject={handleEvent(){b.n++;b.why.push('object')}};",
+        "frames door retired callback: the frame makes its functions");
+    door_run(page.realm,
+        "setTimeout(dead('live timeout'),0);setInterval(dead('live interval'),0);requestAnimationFrame(dead('live frame'));"
+        "addEventListener('early',dead('live listener'));document.body.onclick=dead('live handler');",
+        "frames door retired callback: the page registers them while the frame lives");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door retired callback: the frame is removed");
+    door_run(page.realm,
+        "const id=v=>typeof v==='number'&&v>0;"
+        "assert(id(setTimeout(dead('timeout'),0)),'setTimeout');assert(id(setInterval(dead('interval'),0)),'setInterval');"
+        "assert(id(requestAnimationFrame(dead('frame'))),'requestAnimationFrame');"
+        "assert(id(requestIdleCallback(dead('idle'))),'requestIdleCallback');"
+        "assert(queueMicrotask(dead('microtask'))===undefined,'queueMicrotask');"
+        "const f=dead('listener');assert(addEventListener('x',f)===undefined,'addEventListener');"
+        "assert(removeEventListener('x',f)===undefined,'removeEventListener');"
+        "addEventListener('x',deadObject);"
+        "const ac=new AbortController();"
+        "addEventListener('x',dead('options'),{once:true,passive:true,signal:ac.signal});ac.abort();"
+        "const h=dead('handler');document.body.onclick=h;assert(document.body.onclick===h,'the handler reads back');"
+        "new MutationObserver(dead('mutation')).observe(document.body,{childList:true});"
+        "new ResizeObserver(dead('resize')).observe(document.body);"
+        "new IntersectionObserver(dead('intersection')).observe(document.body);"
+        "const mc=new MessageChannel(),pm=dead('port');mc.port1.onmessage=pm;assert(mc.port1.onmessage===pm,'the port handler reads back');"
+        "mc.port2.postMessage(1);"
+        "const xhr=new XMLHttpRequest(),xl=dead('xhr');xhr.onload=xl;assert(xhr.onload===xl,'the request handler reads back');"
+        "dispatchEvent(new Event('x'));dispatchEvent(new Event('early'));"
+        "document.body.dispatchEvent(new Event('click'));"
+        "document.body.appendChild(document.createElement('p'));",
+        "frames door retired callback: every registration answers as a live one");
+    for (unsigned turn = 0; turn < 3; turn++) {
+        os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out);
+        os64_dom_animation_fire(page.binding, UINT64_MAX / 2, 16667, &out);
+        os64_dom_idle_run(page.binding, &out);
+        os64_dom_message_fire(page.binding, &out);
+    }
+    door_run(page.realm, "assert(box.n===0,box.why.join());",
+        "frames door retired callback: none of them ran, the ones registered while the frame lived included");
+    door_check(os64_dom_timer_next(page.binding) == UINT64_MAX && os64_dom_animation_next(page.binding) == UINT64_MAX &&
+        os64_dom_idle_next(page.binding) == UINT64_MAX,
+        "frames door retired callback: no timer, frame or idle callback is left waiting");
+    door_close(&page);
+    door_check(settled(), "frames door retired callback: teardown returns every allocation");
+}
+
 /* THE HOST'S HOOK: a script's own iframe answers in the same script. */
 enum { WANT_ASKED, WANT_BOTH, WANT_NOTHING, WANT_FORBIDDEN };
 typedef struct {
@@ -6042,6 +6106,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_kept_context_cases(settled);
     door_discard_reason_cases(settled);
     door_departure_cases(settled);
+    door_retired_callback_cases(settled);
     door_wanted_cases(settled);
     door_act_cases(settled);
     door_classic_cases(settled);

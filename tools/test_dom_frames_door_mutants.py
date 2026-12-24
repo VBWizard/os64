@@ -36,7 +36,9 @@ every host hook is. And a retired realm (IFRAME.md § A retired realm): the
 kind of its retirement and the host's reason for a discard, its jobs
 closed when its page goes, the origin question it answers, access by
 origin alone, each act's own gate, and the members a navigated-away window
-answers from its browsing context; a mutant naming a probe of its own runs
+answers from its browsing context, and a live window's registration of a
+callback whose realm has retired, answered without running it at each
+door (report.c d_capture_retired); a mutant naming a probe of its own runs
 that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
@@ -65,7 +67,7 @@ CASES = 'bash tools/test_dom_host.sh --frames-door'
 # commands written here, so a probe pieced together at run time would be
 # read as the whole DOM suite.
 IDENTITY = 'bash tools/test_dom_host.sh --window-identity'
-OPEN = 'bash tools/test_dom_host.sh --window-open'
+OPENS = 'bash tools/test_dom_host.sh --window-open'
 RETIREMENT = 'bash tools/test_dom_host.sh --retirement'
 CONTEXTS = 'userland/libdom/browsing_context.inc'
 FRAMES = 'userland/libdom/frames.c'
@@ -94,6 +96,17 @@ OPEN = 'userland/libdom/window_open.inc'
 CLONE = 'userland/libdom/clone.c'
 TIMER = 'userland/libdom/timer.c'
 EVENT = 'userland/libdom/event.c'
+ANIMATION = 'userland/libdom/animation.c'
+IDLE = 'userland/libdom/idle.c'
+OBSERVER = 'userland/libdom/observer.c'
+RESIZE = 'userland/libdom/resize.c'
+INTERSECTION = 'userland/libdom/intersection.c'
+# A registration of a callback that can never run (report.c
+# d_capture_retired) refused again, at each door that answers it quietly.
+QUIET_REFUSAL = 'd_error(ctx, "InvalidStateError", "refused"); goto fail;'
+OBSERVER_QUIET = '     * delivery refused. */\n    if (!d_require_active(dom, ctx)) {\n'
+OBSERVER_REFUSED = ('     * delivery refused. */\n'
+                    '    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {\n')
 IMPORTMAP = 'userland/libdom/importmap.c'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
            '        !os64_dom_context_keeps(context, expected, arrival->origin) ||\n')
@@ -434,14 +447,44 @@ mutants = [
     # against the frames door's kept-context case: the caller not held to
     # the window shown now, and the old window answering for itself.
     ('context-member-unheld', CORE,
-     '    return shown_access(shown, ctx, cross) ? shown : NULL;\n', '    return shown;\n'),
+     '    return shown_access(shown, ctx, cross) ? shown : NULL;\n', '    (void)ctx, (void)cross;\n    return shown;\n'),
     ('context-member-old-window', CORE,
      '    return shown_access(shown, ctx, cross) ? shown : NULL;\n',
      '    return shown_access(shown, ctx, cross) ? dom : NULL;\n'),
     # The old code's bare call (core.c d_member_callback), not held to the
     # window its proxy shows now.
     ('context-bare-call-unheld', CORE,
-     '        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;\n', ''),
+     '        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;\n',
+     '        (void)shown;\n'),
+    ('quiet-timer-refuses', TIMER,
+     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {\n',
+     '    if (d_capture_retired(entry, &captured)) { ' + QUIET_REFUSAL + ' }\n'
+     '    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {\n'),
+    ('quiet-frame-refuses', ANIMATION,
+     '    if(d_capture_retired(callback.entry,&callback.captured)) {\n',
+     '    if(d_capture_retired(callback.entry,&callback.captured)) {d_error(ctx,"InvalidStateError","refused");goto fail;}\n'
+     '    if(0) {\n'),
+    ('quiet-idle-refuses', IDLE,
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_scheduled_clear(dom, &callback);\n',
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        ' + QUIET_REFUSAL + '\n'),
+    ('quiet-microtask-refuses', BROWSING,
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_scheduled_clear(dom, &callback);\n',
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        ' + QUIET_REFUSAL + '\n'),
+    ('quiet-listener-refuses', EVENT,
+     'if (d_capture_retired(callback_entry, &captured)) goto done;',
+     'if (d_capture_retired(callback_entry, &captured)) { result = d_error(ctx, "InvalidStateError", "refused"); goto done; }'),
+    ('quiet-handler-refuses', EVENT,
+     '        d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");\n        return false;\n    }\n    return true;',
+     '        d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");\n        return false;\n    }\n'
+     '    if (d_capture_retired(*entry, captured)) {\n        os64_js_outcome_t refused;\n'
+     '        os64_js_callback_clear(dom->runtime, OS64_JS_ABI_ID, captured, &refused);\n'
+     '        d_error(ctx, "InvalidStateError", "refused");\n        return false;\n    }\n    return true;'),
+    ('quiet-mutation-observer-refuses', OBSERVER, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-resize-observer-refuses', RESIZE, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-intersection-observer-refuses', INTERSECTION, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-retired-runs', REPORT,
+     '    return captured->runtime != NULL &&\n           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));',
+     '    (void)entry;\n    return captured->runtime != NULL && os64_js_realm_is_retired(captured->incumbent);'),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
      IDENTITY),
@@ -491,11 +534,11 @@ mutants = [
     ('retire-open-reader-acts', OPEN,
      'any->binding_origin ? d_origin_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
      'any->binding_origin ? d_settings_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
-     OPEN),
+     OPENS),
     ('retire-handle-navigate-refused', OPEN,
      '    if (!source && d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT)) {\n',
      '    if (false) {\n',
-     OPEN),
+     OPENS),
     # structuredClone: a removed window answers the page undefined, and a
     # call with no script's settings behind it (its Streams' tee) clones.
     ('retire-clone-answers-page', CLONE,

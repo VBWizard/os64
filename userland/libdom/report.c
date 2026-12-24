@@ -375,10 +375,15 @@ void d_synchronous_clear(JSRuntime *rt, DSynchronousCallback *record)
     } else JS_FreeValueRT(rt, held.captured.value);
 }
 
+bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *captured)
+{
+    return captured->runtime != NULL &&
+           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));
+}
+
 bool d_synchronous_live(JSContext *ctx, const DSynchronousCallback *record)
 {
-    if (record->captured.runtime && (os64_js_realm_is_retired(record->entry) ||
-                                    os64_js_realm_is_retired(record->captured.incumbent))) {
+    if (d_capture_retired(record->entry, &record->captured)) {
         d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired");
         return false;
     }
@@ -480,8 +485,7 @@ int d_captured_eligible(os64_dom_t *dom, JSContext *ctx, const DScheduledCallbac
 
 bool d_scheduled_live(JSContext *ctx, const DScheduledCallback *record)
 {
-    if (record->captured.runtime && (os64_js_realm_is_retired(record->captured.incumbent) ||
-                                    os64_js_realm_is_retired(record->entry))) {
+    if (d_capture_retired(record->entry, &record->captured)) {
         d_error(ctx, "InvalidStateError", "Scheduled callback settings have retired");
         return false;
     }

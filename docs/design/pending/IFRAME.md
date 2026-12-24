@@ -2885,7 +2885,8 @@ runs after its page.
 | `location.reload()` | the document reloads, through the cluster's door (it names no source but the document) | `reload` |
 | `postMessage` on a live window's own method (message.c) | posted; `source` its proxy while its context shows its document, null after; `origin` its own | `pm`, `reply` |
 | `window.open` called on a live window (window_open.inc) | the open asked as that window's own (the entry's popups and sandbox question); the handle readable by origin | `open` |
-| timers, rAF, idle callbacks, listeners, observers, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
+| timers, rAF, idle callbacks, `queueMicrotask`, listeners, handlers, observers on a live window | taken with a live call's answer, and never run: a callback whose realm or incumbent has retired is not queued, and an observer or handler keeps it to be refused at its call (report.c `d_capture_retired`; libjs runtime.c `realm_call` refuses one whose realm retired after it was registered) | `chrome_f36b.txt`, the `A` rows |
+| the same on its own window, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
 
 **Cases.** libjs: `removal.h` (the job table, kind by kind, the close)
 and `settings_bridge.h` (the origin query beside the settings query).

@@ -3006,8 +3006,21 @@ typedef struct {
     os64_js_realm_t *entry;
 } DSynchronousCallback;
 #define D_SYNCHRONOUS_CALLBACK_INIT {OS64_JS_CALLBACK_INIT, NULL}
+/* Whether a captured callback can never run: its own realm (`entry`) or
+ * the incumbent that registered it has retired. Chrome runs a callback
+ * only while both live (Blink's IsCallbackFunctionRunnable, asked at
+ * invoke), and takes a registration of one that cannot run with its
+ * ordinary answer. So a registration that finds this gives that answer
+ * and keeps either nothing or a record that is refused where it would be
+ * invoked (libjs realm_call, "callback realm is no longer executable";
+ * an observer's d_captured_eligible), the refusal that also meets a
+ * callback stored while both lived whose realm retires later. False for
+ * a record kept without settings. */
+bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *captured);
 bool d_synchronous_capture(os64_dom_t *, JSContext *, JSValueConst, DSynchronousCallback *);
 void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
+/* d_capture_retired as a refusal, InvalidStateError, for a caller that
+ * refuses rather than answering quietly. */
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
 /* The binding is any of the runtime's: its pass is what the call needs. */
 JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
@@ -3026,6 +3039,8 @@ bool d_scheduled_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCall
 bool d_observer_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCallback *);
 bool d_custom_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCallback *);
 int d_captured_eligible(os64_dom_t *, JSContext *, const DScheduledCallback *);
+/* d_capture_retired as a refusal, InvalidStateError, for a caller that
+ * refuses rather than answering quietly. */
 bool d_scheduled_live(JSContext *, const DScheduledCallback *);
 void d_scheduled_clear(os64_dom_t *, DScheduledCallback *);
 void d_scheduled_call(os64_dom_t *, const DScheduledCallback *, JSValueConst,
