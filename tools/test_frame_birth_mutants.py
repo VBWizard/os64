@@ -116,9 +116,6 @@ mutants = [
     ('a-javascript-birth-still-owes-one', YONDER,
      '                way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;',
      '                true;', LOADS),
-    ('late-window-dates-its-milestones', SCRIPTS,
-     '        for (int i = OS64_DOM_TIMING_DOM_LOADING; i <= last; i++)\n            m->timing.at[i] = 0;\n',
-     '        (void)last;\n', BORN),
     ('no-binding-without-an-onload-drops', SCRIPTS,
      '            os64_html_iframe_births_drop(s->doc);\n            return false;\n', '            return false;\n', BORN),
     # The body's onload (IFRAME.md § The body's onload): the door at the

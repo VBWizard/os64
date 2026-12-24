@@ -11,9 +11,10 @@
  * host's fallible arrival parser comes between them:
  *   - the PREPARE checks and makes every object and every block the commit
  *     will need: the arrival's address, referrer and fallback base copied,
- *     a Selection and its range holder, a navigation timing entry, the
- *     census's room, and a queue node for each request the binding has
- *     out. Each object
+ *     a Selection and its range holder, a navigation timing entry, for an
+ *     arrival begun after the window was made a new set of Performance
+ *     objects on its time origin, the census's room, and a queue node for
+ *     each request the binding has out. Each object
  *     is made only for an interface the binding installed (a binding with
  *     Modern Web off has no Selection and no timing entry, and the engine
  *     may not know their classes), and the commit swaps only what was made;
@@ -35,6 +36,21 @@ struct os64_dom_keep {
     int64_t last_modified;
     uint32_t sandbox;
     DValue *selection, *holder, *entry;
+    /* An arrival on a time origin not the window's: its origin, which an
+     * event's time is read against in a window with no Performance too,
+     * and, in a window with one, the Performance objects made for it
+     * (d_performance_fresh), the record's until the commit makes them the
+     * window's. The set the window had then stays held by the registry
+     * (d_performance_reorigin says why), so the record forgets it. */
+    bool reorigin;
+    uint64_t origin_us;
+    int64_t origin_epoch_us;
+    DValue *performance[D_PERFORMANCE_OBJECTS];
+    /* The arrival's timing, copied, when it gave one: the window's last
+     * sample of it from the commit when its origin is the window's then
+     * (keep_swap), which is all a host with no timing callback shows. */
+    bool timed;
+    os64_dom_timing_t timing;
     /* The census's room (d_census_room); taken by the settle's mark. */
     struct DCensus *census;
     char *census_name;
@@ -99,7 +115,8 @@ static void keep_free(os64_dom_keep_t *keep)
     d_free(dom, keep->base_url);
     os64_js_outcome_t access;
     JSContext *ctx = dom->closed ? NULL : os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
-    DValue *values[] = {keep->selection, keep->holder, keep->entry};
+    DValue *values[] = {keep->selection, keep->holder, keep->entry, keep->performance[0], keep->performance[1],
+                        keep->performance[2], keep->performance[3]};
     for (size_t i = 0; ctx && i < sizeof(values) / sizeof(values[0]); i++)
         if (values[i] != NULL) d_unretain_found(dom, ctx, values[i]);
     d_census_room_free(dom, keep->census, keep->census_name);
@@ -146,6 +163,16 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     }
     *keep = (os64_dom_keep_t){.context = context, .binding = binding, .expected = expected,
                               .last_modified = arrival->last_modified, .sandbox = arrival->sandbox};
+    keep->timed = arrival->timing != NULL;
+    if (keep->timed) keep->timing = *arrival->timing;
+    /* The origin is compared on the host's monotonic clock; the wall-clock
+     * reading beside it may differ by the time between two reads of one
+     * origin. */
+    keep->reorigin = arrival->timing && arrival->timing->origin_us != binding->time_origin_us;
+    if (keep->reorigin) {
+        keep->origin_us = arrival->timing->origin_us;
+        keep->origin_epoch_us = arrival->timing->origin_epoch_us;
+    }
     size_t requests = os64_dom_fetches_pending(binding);
     bool made = (keep->url = keep_copy(binding, arrival->url)) != NULL &&
         (!arrival->referrer || !arrival->referrer[0] || (keep->referrer = keep_copy(binding, arrival->referrer))) &&
@@ -153,6 +180,8 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
         (!binding->selection || (keep->selection = d_selection_fresh(binding, ctx))) &&
         d_ranges_holder_fresh(binding, ctx, &keep->holder) == 0 &&
         (!binding->navigation_entry || (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url))) &&
+        (!keep->reorigin || !binding->performance ||
+         d_performance_fresh(binding, ctx, keep->performance) == 0) &&
         d_census_room(binding, &keep->census, &keep->census_name, &keep->census_count) == 0 &&
         (!requests || (keep->failures = d_alloc(binding, requests * sizeof(*keep->failures))));
     for (size_t i = 0; made && i < requests; i++) {
@@ -217,6 +246,19 @@ static void keep_swap(os64_dom_keep_t *keep)
     }
     keep->holder = d_ranges_holder_swap(dom, keep->holder);
     if (keep->entry) keep->entry = d_performance_entry_swap(dom, keep->entry);
+    /* The arrival's milestones are offsets from its own origin, so they
+     * are the window's sample only on that origin: the window's already,
+     * or the one the re-origin gives it. The document timeline's sample is
+     * a time on the old origin, which the timeline never goes back from,
+     * so the re-origin forgets it and the next read samples the new one
+     * (CLOCKS.md § 5, the re-origin's sweep). */
+    if (keep->timed && (keep->reorigin || keep->timing.origin_us == dom->time_origin_us))
+        dom->timing_seen = keep->timing;
+    if (keep->reorigin) {
+        d_performance_reorigin(dom, keep->performance, keep->origin_us, keep->origin_epoch_us);
+        for (int i = 0; i < D_PERFORMANCE_OBJECTS; i++) keep->performance[i] = NULL;
+        dom->wa_sampled = false;
+    }
     d_pointer_drain(dom);
     d_snapshot_forget(dom);
     dom->reported = NULL;

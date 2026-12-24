@@ -1323,7 +1323,9 @@ JSValue d_arrival_event(os64_dom_t *dom, JSContext *ctx, DArrival *a, JSValueCon
         type = "messageerror";
         data = JS_NULL;
     }
-    JSValue event = d_message_event_new(dom, ctx, type, data, a->origin, source, ports);
+    /* A message from another window carries no post time over the pipe, so
+     * it is stamped at its arrival here (CLOCKS.md § 4). */
+    JSValue event = d_message_event_new(dom, ctx, type, data, a->origin, source, ports, 0);
     /* Only a message's ports land: a messageerror's record is freed, which
      * gives up the ports it carried, as its read reached them or not. */
     if (!JS_IsException(event) && !a->refused) d_clone_land(ctx, clone);

@@ -474,6 +474,11 @@ typedef struct {
     const char *pointer_type;
     bool is_primary;
     double pressure;
+    /* When the occurrence the event signals happened, on the host's now_us
+     * clock: a person's input when the host took it, a load event the
+     * instant its milestone was marked. Its timeStamp is that instant on
+     * the receiving document's timeline (DOM § 2.5). 0: made now. */
+    uint64_t at_us;
 } os64_dom_event_t;
 
 typedef enum {

@@ -2194,6 +2194,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);
     os64_strcopy(out->base, sizeof(out->base), r->snapshot.source_base);
     out->origin = r->snapshot.source_origin;
+    out->asked_us = r->asked_us;
     out->encrypted = r->snapshot.source_encrypted;
     take->taken = true;
 }
@@ -2325,7 +2326,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 // place, so they are of the address the frame's document asks as
 // (yonder_scripts_requester, set once its origin is bound: member_asks_as);
 // its navigation timing
-// begun now. Its binding is made by frame_binding and its context given it
+// the document's (yonder_frame_document_t.timing), else begun now. Its
+// binding is made by frame_binding and its context given it
 // when its frame's is made. NULL on no memory, before anything is bound.
 static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, os64_html_document_t *doc,
                                     os64_page_state_t *state, const char *url, const yonder_frame_document_t *document)
@@ -2378,17 +2380,10 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->running = -1;
     m->task_us = -1;
     m->activated_us = -1;
-    timing_begun(&m->timing);
-    // A window made for a document whose parse, or whose load, is already
-    // over (a frame no script admitted until now, the born about:blank
-    // among them) has those milestones behind it: they are dated at its
-    // making, its time origin, rather than read as never reached. Later
-    // than they were, for a frame that waited for its window.
-    if (document != NULL && (document->parsed || document->loaded)) {
-        int last = document->loaded ? OS64_DOM_TIMING_LOAD_END : OS64_DOM_TIMING_DOM_INTERACTIVE;
-        for (int i = OS64_DOM_TIMING_DOM_LOADING; i <= last; i++)
-            m->timing.at[i] = 0;
-    }
+    if (document != NULL && document->timing != NULL)
+        m->timing = *document->timing;
+    else
+        timing_begun(&m->timing);
     m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
     return m;
 }
@@ -2618,10 +2613,11 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
 // it to be). The document's own facts are `url`'s and `document`'s, its
 // cookies of its own address, or, for a document that `inherits` (a srcdoc
 // document), still of the address the born about:blank's were of, its
-// holder's (Scripts.requester), and its navigation timing begun again on
-// the same origin, which the window keeps. A module map that cannot be
-// made leaves the document's modules failing, as one member_bound could
-// not make does.
+// holder's (Scripts.requester), and its navigation timing, the document's
+// (whose origin the window took at the commit when it was not the window's
+// own: frames.h, the keep's arrival), else begun again on the origin the
+// window keeps. A module map that cannot be made leaves the document's
+// modules failing, as one member_bound could not make does.
 static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, const yonder_frame_document_t *document)
 {
     m->blocking = -1;
@@ -2666,8 +2662,12 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = OS64_DOM_LOADING;
-    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
-        m->timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    if (document != NULL && document->timing != NULL) {
+        m->timing = *document->timing;
+    } else {
+        for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
+            m->timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    }
     m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
 }
 
