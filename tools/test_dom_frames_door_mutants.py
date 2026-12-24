@@ -529,7 +529,7 @@ mutants = [
      '    JSValue result = answer(ctx, prefixed, &held);'),
     ('kept-lock-member-promise', SCREEN,
      '    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);',
-     '    JSContext *made = ctx;'),
+     '    (void)self;\n    JSContext *made = ctx;'),
     ('kept-lock-refusal-receiver', SCREEN,
      '    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);',
      '    JSContext *made = d_object_realm(ctx, self);'),
