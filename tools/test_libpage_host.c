@@ -339,6 +339,8 @@ typedef struct {
     const char *url, *fragment, *body, *type;
     os64_page_reason_t reason;
     bool check_reason, want_anchor, check_anchor;
+    // The text of the anchor's first child, when it matters which one.
+    const char *anchor_text;
     // Family J's two facts, checked together when asked for, because a case
     // that cares about one of them cares about both.
     bool check_facts, downgrade, leaves;
@@ -408,6 +410,10 @@ static void run(PCase c)
              request.content_type != NULL ? request.content_type : "(none)", c.type);
     if (c.check_anchor && (request.anchor != NULL) != c.want_anchor)
         fail(c.name, "anchor %s", request.anchor != NULL ? "found" : "not found");
+    if (c.anchor_text != NULL &&
+        (request.anchor == NULL || request.anchor->first_child == NULL ||
+         request.anchor->first_child->text == NULL || strcmp(request.anchor->first_child->text, c.anchor_text) != 0))
+        fail(c.name, "anchor is not the one reading |%s|", c.anchor_text);
     if (c.check_facts && request.downgrade != c.downgrade)
         fail(c.name, "downgrade %d, want %d", (int)request.downgrade, (int)c.downgrade);
     if (c.check_facts && request.leaves_machine != c.leaves)

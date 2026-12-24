@@ -28,9 +28,7 @@ first has <code>allow-scripts</code> without <code>allow-forms</code>, so
 your press submits nothing and its form hears no submit event; the second
 has <code>allow-forms</code> too, so your press fires submit (which the
 frame cancels, so nothing navigates). Each press adds a line below.</p>
-<!-- No query on a frame's address: a file: address's query is read as
-     part of its path (DEBTS.md), so the page would load no frame as a
-     local file. The form frames tell themselves apart by their names. -->
+<!-- The form frames tell themselves apart by their names. -->
 <iframe id="a" sandbox="allow-same-origin" src="frames-sandbox-child.html"></iframe>
 <iframe id="b" sandbox="allow-scripts" src="frames-sandbox-child.html"></iframe>
 <iframe id="c" name="c" sandbox="allow-scripts" src="frames-sandbox-form.html"></iframe>

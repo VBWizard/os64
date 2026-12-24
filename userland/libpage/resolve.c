@@ -186,8 +186,11 @@ bool p_canonical(os64_page_t *page, const char *text, const char **out,
 // was written in. A query is in the DOCUMENT'S encoding, because the
 // server that wrote a windows-1252 page reads its queries in windows-1252;
 // a character that encoding cannot hold is written as the markup that
-// names it, `&#NNN;`, escaped. A fragment is left as written: it is decoded
-// again before it is matched and never crosses the wire.
+// names it, `&#NNN;`, escaped. A fragment is UTF-8 with the URL parser's
+// fragment set escaped (a space, `"`, `<`, `>`, a backtick, controls and
+// what is not ASCII), and an escape the page wrote stays as it wrote it:
+// `#a%41` names `a%41` first and `aA` after (os64_page_resolve_fragment).
+// It never crosses the wire.
 
 // An OPAQUE address — a scheme not followed by `//`, as `mailto:`, `data:`
 // and `javascript:` are — keeps its punctuation and its spaces: the
@@ -216,6 +219,11 @@ static bool opaque_reference(const char *text, size_t len)
 static bool query_escapes(unsigned char c)
 {
     return c <= 0x20 || c >= 0x7F || c == '"' || c == '<' || c == '>';
+}
+
+static bool fragment_escapes(unsigned char c)
+{
+    return c <= 0x20 || c >= 0x7F || c == '"' || c == '<' || c == '>' || c == '`';
 }
 
 static bool document_is_1252(const os64_page_t *page)
@@ -265,7 +273,8 @@ static size_t encode_reference(const char *text, size_t len, bool query_1252, ch
             }
             i += took != 0 ? took : 1;
             continue;
-        } else if ((part == PATH && path_escapes(c, opaque)) || (part == QUERY && query_escapes(c))) {
+        } else if ((part == PATH && path_escapes(c, opaque)) || (part == QUERY && query_escapes(c)) ||
+                   (part == FRAGMENT && fragment_escapes(c))) {
             ESCAPE(c);
             i++;
             continue;
@@ -461,15 +470,8 @@ static void resolve_ref(os64_page_t *page, const char *ref, os64_page_ref_t *out
             out->refused = OS64_PAGE_REASON_NO_MEMORY;
             return;
         }
-        // Matched DECODED, because a heading whose name has a space in it is
-        // written `%20` in the link and plainly in the `id`.
-        size_t decoded_len = p_percent_decode(fragment, os64_strlen(fragment));
-        // The public fragment API uses C strings. Reject a decoded NUL
-        // instead of treating its prefix as an anchor or the document top.
-        if (os64_strlen(fragment) != decoded_len) {
-            out->refused = OS64_PAGE_REASON_BAD_ACTION;
-            return;
-        }
+        // As spelled, which is what the address carries; the lookup decodes
+        // it for its second try (os64_page_resolve_fragment).
         out->fragment = fragment;
     }
 
@@ -552,13 +554,9 @@ bool os64_page_resolve_in(const os64_html_document_t *doc, const char *document_
     if (p_document_url(page, document_url) && p_base(page)) {
         os64_page_ref_t ref;
         p_resolve(page, reference, &ref);
-        // p_resolve hands the fragment back decoded, for matching; an
-        // address keeps it as the page wrote it, so it comes from the same
-        // cleaned input.
-        const char *clean = ref.url != NULL ? url_input(page, reference) : NULL;
-        const char *hash = clean != NULL && ref.has_fragment ? os64_strchr(clean, '#') : NULL;
-        if (clean != NULL)
-            ok = (size_t)os64_snprintf(out, cap, "%s%s", ref.url, hash != NULL ? hash : "") < cap;
+        if (ref.url != NULL)
+            ok = (size_t)os64_snprintf(out, cap, "%s%s%s", ref.url, ref.has_fragment ? "#" : "",
+                                       ref.has_fragment ? ref.fragment : "") < cap;
     }
     p_arena_free(&page->arena);
     os64_free(page);

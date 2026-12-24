@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>fragment doors</title>
+<!--
+  An address's fragment, at every door (DOM.md § An address's fragment, at
+  every door). Open this page by typing its path with a query and a
+  fragment into the address field:
+
+      /tests/pages/fragment-doors.html?q=1#s3
+
+  1. The first thing on screen is the heading "SECTION 3". That is the
+     whole verdict for the typed door, and it needs no script: the arrival
+     scrolls to the element the fragment names, scripts on or off.
+  2. With scripts on, every section's grey line reads what the page's own
+     script saw at parse: the address's last part, location.hash and
+     location.search. Here it should say
+         fragment-doors.html?q=1#s3   hash #s3   search ?q=1
+     With scripts off it says "scripts off" and step 1 is the test.
+  3. In section 3, press each of the three doors in turn, and Back after
+     each one:
+       - "Link to section 4": arrives at SECTION 4, the grey line ?q=3#s4;
+       - "Script to section 5": arrives at SECTION 5, ?q=2#s5;
+       - "Refresh to section 6": a page that refreshes at once to this
+         one; arrives at SECTION 6, ?q=4#s6.
+     Back from each lands on SECTION 3 again, where you left it.
+  4. "Link to section %32" in section 3 names the element "s%32", which
+     there is none of, so the decoded name is looked for: it moves to
+     SECTION 2, and the address field ends #s%32 (the page is not loaded
+     again, so the grey lines keep what they read at parse).
+  5. Reload (F5) anywhere: the same section stays on screen, at the same
+     place, even if you scrolled away from its heading first.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:16px sans-serif}
+section{min-height:1400px;padding:12px 24px;border-top:4px solid #8a7f6d}
+h2{font-size:40px;margin:0 0 8px}
+.seen{background:#ddd8cf;padding:6px 10px;font-family:monospace;margin:6px 0 14px}
+.doors a,.doors button{display:inline-block;margin:6px 12px 6px 0;font-size:18px}
+</style>
+<section id="s1"><h2>SECTION 1</h2><p class="seen">scripts off</p>
+<p>If this is the first thing on screen after opening the page at #s3, the typed door did not scroll.</p></section>
+<section id="s2"><h2>SECTION 2</h2><p class="seen">scripts off</p></section>
+<section id="s3"><h2>SECTION 3</h2><p class="seen">scripts off</p>
+<p class="doors">
+<a href="fragment-doors.html?q=3#s4">Link to section 4</a>
+<button type="button" onclick="location.href='fragment-doors.html?q=2#s5'">Script to section 5</button>
+<a href="fragment-doors-refresh.html">Refresh to section 6</a>
+<a href="#s%32">Link to section %32</a>
+</p></section>
+<section id="s4"><h2>SECTION 4</h2><p class="seen">scripts off</p></section>
+<section id="s5"><h2>SECTION 5</h2><p class="seen">scripts off</p></section>
+<section id="s6"><h2>SECTION 6</h2><p class="seen">scripts off</p></section>
+<script>
+var seen=location.href.split('/').pop()+'   hash '+(location.hash||'(none)')+'   search '+(location.search||'(none)');
+var lines=document.querySelectorAll('.seen');
+for(var i=0;i<lines.length;i++) lines[i].textContent=seen;
+</script>

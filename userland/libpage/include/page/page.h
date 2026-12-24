@@ -140,7 +140,7 @@ typedef enum {
 typedef struct {
     bool spelled;                  // the attribute was there, empty included
     const char *url;               // canonical, no scheme-default port; NULL if refused
-    const char *fragment;          // decoded, no '#'; decoded NUL refuses the reference
+    const char *fragment;          // as the address spells it, no '#'
     bool has_fragment;
     os64_page_reason_t refused;    // OK when `url` is good
 } os64_page_ref_t;
@@ -532,17 +532,22 @@ const os64_page_sheet_t *os64_page_sheet(const os64_page_t *page, int32_t i);
 int32_t os64_page_sheets_in(const os64_html_document_t *doc, const char *document_url,
                             bool (*each)(void *ctx, const os64_page_sheet_t *sheet), void *ctx);
 
-// Decoded fragment lookup: IDs take precedence over legacy <a name> matches;
-// first in tree order wins within each group. NULL means absent or incomplete.
-// Use resolve_fragment for navigation, including the empty and "top" fallbacks.
-const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *decoded_fragment);
+// The element `name` names exactly, as it is: IDs take precedence over legacy
+// <a name> matches; first in tree order wins within each group. NULL means
+// absent or incomplete. Use os64_page_resolve_fragment for an address's
+// fragment, which decodes and has the empty and "top" fallbacks.
+const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *name);
 
-// OK with *node == NULL means the document top; OK with a node means that
-// exact target. NO_ANCHOR leaves the reader in place. Nonempty lookups on an
-// absent/incomplete model return NO_MEMORY, even if a partial index has a match.
-// The destination document owns the node; this operation allocates nothing.
+// HTML's indicated part of the document for `fragment`, as the address
+// spells it, without its '#': the element it names as spelled, else the one
+// its percent-decoding names. OK with *node == NULL means the document top
+// (an empty fragment, or one decoding to "top" in any case); OK with a node
+// means that exact target. NO_ANCHOR leaves the reader in place. Nonempty
+// lookups on an absent/incomplete model return NO_MEMORY, even if a partial
+// index has a match, and so does a decoding there was no memory for. The
+// destination document owns the node.
 os64_page_reason_t os64_page_resolve_fragment(const os64_page_t *page,
-                                             const char *decoded_fragment,
+                                             const char *fragment,
                                              const os64_html_node_t **node);
 
 // ── Filling it in ───────────────────────────────────────────────────────
@@ -878,7 +883,7 @@ typedef enum {
 
 typedef struct {
     const char *url;             // NAVIGATE: where to; owned by the request
-    const char *fragment;        // the `#name` decoded; an address cannot hold it
+    const char *fragment;        // the `#name` as the address spells it, no '#'; `url` has none
     bool has_fragment;
     os64_page_method_t method;
     os64_page_enctype_t enctype;

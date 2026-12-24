@@ -760,8 +760,8 @@ void yonder_scripts_record_key(const char *name, const char *address, const char
 // modules.
 void yonder_scripts_preload(yonder_scripts_t *scripts);
 // A `javascript:` link followed (HTML § 7.4.2.3.3): the address after its
-// scheme, percent-decoded, then `#` and the fragment when it has one, which
-// arrives decoded (libpage's os64_page_request_t), all read as UTF-8, is
+// scheme, then `#` and the fragment when it has one, as the address spells
+// it (libpage's os64_page_request_t), percent-decoded and read as UTF-8, is
 // queued as a classic script of the page's, ready now and run as one task
 // in its turn, named `javascript:#inline-<n>` on the page's record. A
 // string it evaluates to is not made the page (DECLINED.md). False, and
