@@ -931,13 +931,18 @@ typedef struct {
 // stands for a count beside it (Page.frame_element_loads). Its document's
 // hashchanges are queued on the Page (Page.events), its bit set while any
 // is; a commit lets them go with the document, and they hold no `load`.
+// A kept document's release (frame_no_content) stands in for the load its
+// navigation will never have: owed once, a document's own, it goes with
+// the document as a load does, and every leave of the count takes it
+// (frame_count_leave).
 #define FRAME_OWES_DOM_LOADED   0x01u   // its document's DOMContentLoaded
 #define FRAME_OWES_LOAD         0x02u   // its window's load, once nothing holds it
 #define FRAME_OWES_ELEMENT_LOAD 0x04u   // its iframe's loads, a task each of the parent's realm
 #define FRAME_HOLDS_WAIT        0x08u   // its parent's bounded wait counts it
 #define FRAME_OWES_HASHCHANGE   0x10u   // its document's hashchanges, Page.events in order
 #define FRAME_OWES_ABORTED      0x20u   // its document's readystatechange at its abort (frame_abort)
-#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)    // what a document owes
+#define FRAME_OWES_RELEASE      0x40u   // its parent's count, left once nothing holds its kept document
+#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_RELEASE)    // what a document owes
 
 // A parse is made by sheet_parse_new and let go by sheet_parse_release,
 // and lives on the window's list of live parses in between, so the census
@@ -1342,8 +1347,9 @@ typedef struct Page {
     bool frame_asked;
     // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
     // bits, so a frame owed nothing costs the rotation one compare. A
-    // document's own (FRAME_OWES_DOCUMENT: its DOMContentLoaded and its
-    // window's load) go with it when a navigation or a commit replaces it;
+    // document's own (FRAME_OWES_DOCUMENT: its DOMContentLoaded, its
+    // window's load, a kept document's release) go with it when a
+    // navigation or a commit replaces it;
     // its iframe's loads, owed for navigations that have ended (how many in
     // `frame_element_loads`, which saturates and is not zero while the bit
     // is set: frame_owe), and its parent's bounded wait for it
@@ -1386,10 +1392,14 @@ typedef struct Page {
     // `frame_aborted`: a frame's document was ABORTED by a navigation's
     // start (frame_abort), so it reads "complete" with neither of those
     // set (its load never ran, and a frame born in it still joins its
-    // count); the next commit, or a reopen, clears it.
+    // count); the next commit, or a reopen, clears it. `frame_kept`: the
+    // document a frame shows was kept by a navigation answered 204 or 205
+    // (frame_no_content), the document it was born with as well as one a
+    // navigation aborted, so the record counts it as kept and not as
+    // loading (diag_frames); cleared by the same.
     int32_t frames_loading;
     uint64_t frames_wait_set, frames_wait_due;
-    bool frames_owed, frame_counted, frame_held, frame_failed, load_begun, frame_aborted;
+    bool frames_owed, frame_counted, frame_held, frame_failed, load_begun, frame_aborted, frame_kept;
     // The page's document arrived encrypted, as the head of its load said
     // (a root's stream, a frame's FrameLoad); an inheriting frame
     // document's is its parent's (page_encrypted); an about:blank a script
@@ -5755,7 +5765,9 @@ static void frame_count_join(Page *c)
 // dispatched (whatever its navigation came to, a refusal or a failure
 // included), it departed, its parent's wait ran out on it (`frame_held`,
 // for the record), or its navigation was answered 204 or 205, which owes
-// its iframe no `load` at all (frame_no_content). When the count reaches
+// its iframe no `load` at all, once nothing held its kept document
+// (frame_release_task). Whichever leave comes first takes the release
+// still owed with it, so the count moves once. When the count reaches
 // zero the wait, if one is on, ends (its deadline cleared), and somebody
 // looks at the Page
 // again, whether or not a script ran: a root that has met its own
@@ -5771,7 +5783,7 @@ static bool s_frames_look;
 static void page_load_owe(Page *p);
 static void frame_count_leave(Page *c, frame_leaves_t why)
 {
-    c->frame_events_owed &= (uint8_t)~FRAME_HOLDS_WAIT;
+    c->frame_events_owed &= (uint8_t)~(FRAME_HOLDS_WAIT | FRAME_OWES_RELEASE);
     if (!c->frame_counted)
         return;
     c->frame_counted = false;
@@ -5914,7 +5926,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);
     c->frame_load_muted = c->frame_load_unheard = false;
     page_session_free(c);
-    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = false;
+    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;
     c->frames_wait_set = c->frames_wait_due = 0;
     c->encrypted = asked != NULL ? asked->encrypted : head != NULL && head->encrypted;
     if (head == NULL ||
@@ -6903,16 +6915,21 @@ static void frame_load_finish(Page *c)
 // A FRAME'S NAVIGATION ANSWERED 204 OR 205 MAKES NO DOCUMENT: the load
 // ends, the frame keeps the document it shows, aborted at the navigation's
 // start (frame_abort) and still live, and its iframe hears no `load` for
-// it, as in Chrome 159; its parent's `load` waits for it no more
-// (DIVERGENCES.md: Chrome's waits for what the kept document still
-// loads). The record says what came, as a fact, since nothing failed.
+// it, as in Chrome 159. A frame its parent's count holds owes its release
+// (FRAME_OWES_RELEASE): it leaves that count at its turn once nothing
+// holds the kept document, which is what holds a frame's load (its sheets
+// and its own frames: frame_load_ready), so the parent's `load` waits for
+// them as Chrome's does (chrome_f315.txt a, gk). The record says what
+// came, as a fact, since nothing failed.
 static void frame_no_content(Page *c)
 {
     char line[32 + OS64_FETCH_URL_MAX];
     os64_snprintf(line, sizeof(line), "%d: %s", (int)c->load->verdict.no_content, c->load->url);
     yonder_diag_fact(frames_diag(c), "frame no content", line);
     frame_load_end(c, true);
-    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);
+    c->frame_kept = true;
+    if (c->frame_counted)
+        frame_owe(c, FRAME_OWES_RELEASE);
 }
 
 // The body has been taken to its end, or there was none: the parse is
@@ -7126,7 +7143,7 @@ static void frame_reopen_commit(void *opaque, const char *url, bool muted)
     for (int32_t i = 0; i < c->nevents; i++)
         page_event_free(&c->events[i]);
     c->nevents = 0;
-    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = false;
+    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;
     c->frames_wait_set = c->frames_wait_due = 0;
     frame_count_join(c);
 }
@@ -11704,11 +11721,11 @@ static void diag_mse(Page *p)
 
 // The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
 // written, nested ones included: how many are loaded, how many ended in a
-// refusal or a failure, how many are still loading, how many keep a
-// document a navigation's start stopped (frame_abort) with no load in hand
-// (a 204's kept document; said when there is one), and whether the page's
-// `load` stopped waiting for some of its own (FRAMES_WAIT_MS), with the
-// first three of their addresses. The tripwire s_frames_abort_inside, a
+// refusal or a failure, how many are still loading, how many keep the
+// document they showed after a navigation answered 204 or 205 with no
+// load in hand (Page.frame_kept; said when there is one), and whether the
+// page's `load` stopped waiting for some of its own (FRAMES_WAIT_MS), with
+// the first three of their addresses. The tripwire s_frames_abort_inside, a
 // document aborted under its own script, is said when it is not 0, its
 // expected number.
 // A page holding no frame now leaves the line as it last stood: none at
@@ -11726,7 +11743,7 @@ static void diag_frames(Page *p)
             failed++;
         else if (c->loaded)
             loaded++;
-        else if (c->frame_aborted && c->load == NULL && !c->frame_going)
+        else if (c->frame_kept && c->load == NULL && !c->frame_going)
             stopped++;
         else
             loading++;
@@ -19009,7 +19026,8 @@ static void pictures_schedule(void)
         // (frames_wait_begin), so it is never a past one left behind.
         deadline_offer(&d, p->frames_wait_due != 0 ? p->frames_wait_due : YONDER_NEVER, PAST_TIMERS);
         // The end of a frame's sheets' wait while it is all that holds its
-        // load (frame_load_waits_on_sheets), which its turn meets: a sheet
+        // load or its kept document's release (frame_load_waits_on_sheets),
+        // which its turn meets: a sheet
         // whose media does not apply holds the load and not the layout, so
         // the layouts' own offer (s_frames_sheets_due) does not cover it,
         // and a frame navigated after its parent's load has no parent's
@@ -19017,7 +19035,7 @@ static void pictures_schedule(void)
         // schedule's retry, and the judge on that pass releases the load,
         // since a judge at or after the deadline never answers "held"
         // (frame_sheets_coming); whether the wait is over is decided there
-        // alone. One compare a Page while its load step is not owed.
+        // alone. One compare a Page while neither is owed.
         if (frame_load_waits_on_sheets(p))
             deadline_offer(&d, p->frame_sheets_due, PAST_TIMERS);
     }
@@ -27714,7 +27732,8 @@ static bool frame_wait_over(const Page *c, uint64_t now)
 }
 
 // Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
-// DOMContentLoaded, can run once that has been dispatched. WHAT A FRAME'S
+// DOMContentLoaded, can run once that has been dispatched, and whether a
+// kept document's release (FRAME_OWES_RELEASE) can. WHAT A FRAME'S
 // LOAD WAITS FOR, each known by the end of its parse (frame_parse_over),
 // before this is asked:
 // - its DOMContentLoaded (FRAME_OWES_DOM_LOADED, asked first in a frame's
@@ -27734,9 +27753,10 @@ static bool frame_load_ready(const Page *c, uint64_t now)
     return c->frames_loading == 0 && !frame_sheets_coming(c, now);
 }
 
-// Whether `c`'s load step is owed and nothing but its sheets' wait holds
-// it: its DOMContentLoaded dispatched, no frame of its own loading, a
-// sheet it asked for still out, whatever the time. The schedule offers
+// Whether `c`'s load step, or its kept document's release, is owed and
+// nothing but its sheets' wait holds it: its DOMContentLoaded dispatched,
+// no frame of its own loading, a sheet it asked for still out, whatever
+// the time. The schedule offers
 // frame_sheets_due then, past or not (pictures_schedule), and the judge
 // (frame_load_ready) decides whether the wait is over: a judge at or
 // after that deadline never answers "held", so a past deadline is offered
@@ -27746,14 +27766,16 @@ static bool frame_load_ready(const Page *c, uint64_t now)
 // again.
 static bool frame_load_waits_on_sheets(const Page *c)
 {
-    return (c->frame_events_owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD &&
+    uint8_t owed = c->frame_events_owed;
+    return ((owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD || (owed & FRAME_OWES_RELEASE)) &&
            c->frames_loading == 0 && frame_sheets_out(c);
 }
 
 // Whether something `c`'s turn owes (Page.frame_events_owed) can be done
 // now: its abort's readystatechange, its iframe's load, a hashchange, its
 // parent's wait running out, its
-// DOMContentLoaded once its deferred scripts have all run, its load step.
+// DOMContentLoaded once its deferred scripts have all run, its load step
+// or its kept document's release, which wait for the same holders.
 // A frame owed nothing costs one compare.
 static bool frame_owed_due(const Page *c, uint64_t now)
 {
@@ -27765,7 +27787,7 @@ static bool frame_owed_due(const Page *c, uint64_t now)
         return true;
     if (owed & FRAME_OWES_DOM_LOADED)
         return !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
-    return (owed & FRAME_OWES_LOAD) && frame_load_ready(c, now);
+    return (owed & (FRAME_OWES_LOAD | FRAME_OWES_RELEASE)) && frame_load_ready(c, now);
 }
 
 // Whether a frame has a task due now: the born blanks' loads its document
@@ -27952,13 +27974,23 @@ static bool frame_aborted_task(Page *c, const char **what, os64_js_outcome_t *ou
     return yonder_frame_aborted_fire(c->frame_host, out);
 }
 
+// A frame whose navigation was answered 204 or 205 (frame_no_content) and
+// whose kept document nothing holds (frame_load_ready) leaves its parent's
+// count, which fires nothing in its own realm: its iframe hears no load.
+static bool frame_release_task(Page *c, const char **what)
+{
+    *what = "load";
+    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);
+    return false;
+}
+
 // What `c`'s turn owes, the first that is due (frame_owed_due), after its
 // parent's wait has let it go, with every other frame that wait holds, if
 // that wait has run out (frames_wait_run_out, which runs no script): its
 // abort's readystatechange (frame_aborted_task); its iframe's load; a
 // hashchange (frame_hashchange_task); its DOMContentLoaded and what runs
-// before it (frame_loaded_task); its load step. With none of those due,
-// its queued task.
+// before it (frame_loaded_task); its load step; its kept document's
+// release (frame_release_task). With none of those due, its queued task.
 static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     *what = "load";
@@ -27975,6 +28007,8 @@ static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_ou
         return frame_loaded_task(c, now, what, out);
     if ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now))
         return frame_load_task(c, what, out);
+    if ((owed & FRAME_OWES_RELEASE) && frame_load_ready(c, now))
+        return frame_release_task(c, what);
     return c->frame_host != NULL && frame_queued_task(c->frame_host, now, what, out);
 }
 

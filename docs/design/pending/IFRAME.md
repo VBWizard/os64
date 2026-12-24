@@ -2760,9 +2760,18 @@ navigation it starts is answered 204 or 205").
 
 **In a frame** (yonder.c `frame_no_content`): the frame's load ends with
 its document kept, a fact on the page's record, and the iframe hears no
-`load` for it (`n_frame_kidnav204`, `n_frame_srcset204`); its parent's
-`load` waits for it no more (`frame_count_leave`,
-`FRAME_LEAVES_NO_CONTENT`; `n_markup_frame204`). A frame born with an
+`load` for it (`n_frame_kidnav204`, `n_frame_srcset204`). A frame its
+parent's count holds owes its RELEASE (`FRAME_OWES_RELEASE`): at its turn
+once nothing holds the kept document, its sheets in and its own frames
+loaded (`frame_load_ready`, what holds a frame's load), it leaves that
+count (`frame_release_task`, `FRAME_LEAVES_NO_CONTENT`;
+`n_markup_frame204`), so its parent's `load` waits for those as Chrome's
+does (`kept_loading` `a`, `gk`). The release is a document's own, gone
+with it at the next navigation's start, a commit or a reopen, and any
+other leave of the count (the parent's bounded wait, the frame's removal,
+the page leaving) takes it, so the count moves once. The record's frames
+line counts a kept document as stopped by a navigation, not as loading
+(`Page.frame_kept`). A frame born with an
 address answered so keeps its initial `about:blank`, empty, and hears no
 `load` at all (`n_frame_src204`). The document it keeps is the one the
 navigation's start aborted (§ A frame's navigation aborts its document):
@@ -2774,8 +2783,9 @@ timers, listeners and messages run, as they did while the trip was out,
 and so do the scripts it is given after the answer, inline or by `src`,
 and its fetches (`n_frame_alive204`). Where yonder and Chrome part
 (DIVERGENCES.md, "A frame's navigation aborts its document at the
-frames' turn"): the parent's `load` comes at the answer, where Chrome's
-waits for the document's sheets and pictures still arriving. A link aimed at a frame and a form
+frames' turn"): Chrome's parent `load` waits for the kept document's
+pictures and `async` scripts as well, which hold no frame's `load` in
+yonder. A link aimed at a frame and a form
 submitted in one are F.10.3's, so their rows (`n_frame_target204`,
 `n_frame_form204`) wait for it.
 
