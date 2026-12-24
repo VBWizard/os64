@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the window's name (IFRAME.md § The
 window's name): libdom's two stores, its accessor and its charges against
-the DOM host (`--window-name`, `--part browsing-context`), and yonder's
+the DOM host (`--window-name`, `--browsing-context`), and yonder's
 carry and clear against the scripted-page host's window-name cases
 (YONDER_WINDOW_NAME_ONLY, run with frames off and on) and its windows
 cases (YONDER_WINDOWS_ONLY, whose policy case holds the clear's moment). A
@@ -32,7 +32,7 @@ BROWSING = 'userland/libdom/browsing.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 DOM_NAME = 'bash tools/test_dom_host.sh --window-name'
-DOM_CONTEXT = 'bash tools/test_dom_host.sh --part browsing-context'
+DOM_CONTEXT = 'bash tools/test_dom_host.sh --browsing-context'
 NAME = 'YONDER_WINDOW_NAME_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 WINDOWS = 'YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 
@@ -45,7 +45,7 @@ mutants = [
      "    if (context) return d_frameless_name_store(dom, name, length);", DOM_NAME),
     ('script-set-writes-binding-pair-beside-context', BROWSING,
      "        else if (context)\n            status = d_browsing_context_rename(context, generation, dom, name, length);",
-     "        else if (context)\n            status = d_frameless_name_store(dom, name, length);", DOM_NAME),
+     "        else if (context)\n            status = ((void)generation, d_frameless_name_store(dom, name, length));", DOM_NAME),
     ('read-takes-binding-pair-beside-context', CONTEXT,
      "        *length = context->name_length;\n        return context->name;",
      "        *length = dom->frameless_name_length;\n        return dom->frameless_name ? dom->frameless_name : \"\";",
