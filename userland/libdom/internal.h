@@ -2201,6 +2201,13 @@ int d_event_kind(const char *type);
  * it in this binding's document, read from the tree where it sits; or the
  * same for its legacy twin when it has one. */
 bool d_event_listens(os64_dom_t *dom, int kind);
+/* Whether `dom`'s own window waits for a counted `kind`: a listener or a
+ * handler slot holding a handler on the window object, or a content
+ * attribute for it in this binding's document that may compile into one
+ * (a body's, or any element's, which over-answers and never under-answers).
+ * For an event fired at that window alone, where d_event_listens would
+ * answer for every window of the cluster. */
+bool d_window_listens(os64_dom_t *dom, int kind);
 /* A handler slot noticed in a content attribute must keep its place among
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -3208,6 +3215,9 @@ void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence);
  * a page may call in a loop can ask it every time. location.origin and a
  * URL's origin are an ADDRESS's and do not ask here. */
 void d_document_origin(const os64_dom_t *dom, way_origin_t *out);
+/* The same origin where the binding keeps it, for a compare that needs no
+ * copy: valid while the binding is. */
+const way_origin_t *d_document_origin_at(const os64_dom_t *dom);
 /* d_document_origin serialized as d_origin serializes. */
 bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap);
 /* Whether the document's origin refuses it storage and cookies: an opaque

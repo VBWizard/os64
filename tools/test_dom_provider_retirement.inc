@@ -28,8 +28,11 @@ typedef struct {
     bool armed;
     unsigned storage_commits;
     /* storage_cleared: the sibling has cleared the area the two share, so
-     * a commit may carry that clear in place of the owed write. */
+     * B's owed key may reach the store as that clear's removal of it.
+     * storage_owed_lines: the commits that carried B's owed key's own
+     * line, its set or that removal. */
     bool storage_reentry, storage_expect_owed, storage_cleared;
+    unsigned storage_owed_lines;
 } RetirementProvider;
 
 static void retirement_provider_touch(RetirementProvider *p, unsigned kind)
@@ -330,10 +333,16 @@ static os64_dom_storage_status_t retirement_storage_commit(void *opaque, const c
     retirement_provider_touch(p, p->kind == RP_STORAGE_PRESSURE ? p->kind : RP_STORAGE_COMMIT);
     check(os64_dom_storage_walk(changes, length, NULL, NULL),
           "provider retirement: commit bytes survive native reentry");
-    if (p->storage_expect_owed)
-        check(bytes_find(changes, length, "owedbefore", 10) != NULL ||
-              (p->storage_cleared && bytes_find(changes, length, "-4\nseed\n", 8) != NULL),
+    /* B's owed key reaches the store once an area: as its set, or, once A
+     * has cleared the area they share, as that clear's removal of it. A
+     * commit that names the key in any other line has lost B's write. */
+    if (p->storage_expect_owed) {
+        bool set = bytes_find(changes, length, "+4 6\nowedbefore\n", 16) != NULL;
+        bool removed = p->storage_cleared && bytes_find(changes, length, "-4\nowed\n", 8) != NULL;
+        if (set || removed) p->storage_owed_lines++;
+        check(set || removed || bytes_find(changes, length, "owed", 4) == NULL,
               "provider retirement: commit preserves owed changes during reentry");
+    }
     return OS64_DOM_STORAGE_OK;
 }
 static void provider_native_retirement_cases(void)
@@ -726,6 +735,11 @@ static void provider_native_retirement_cases(void)
                      "provider retirement: cleanup settles both owed areas exactly once (kind %u, commits %u, %u expected, A's %u)",
                      kind, p[1].storage_commits, commits, p[0].storage_commits);
             check(p[1].storage_commits == commits && !d_provider_busy(p[0].binding), settled);
+            char fate[160];
+            snprintf(fate, sizeof(fate),
+                     "provider retirement: B's owed write reached the store in each area (kind %u, lines %u)",
+                     kind, p[1].storage_owed_lines);
+            check(p[1].storage_owed_lines == (owed ? 2u : 0u), fate);
             d_storage_drain(p[1].binding);
             check(p[1].storage_commits == commits, "provider retirement: repeated storage cleanup is inert");
         }

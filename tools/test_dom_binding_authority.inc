@@ -24,6 +24,9 @@ static bool authority_bindings_open(CeFixture *f, int policy, unsigned mode)
         DomFixture source=fixture_configured(0,0,&config);os64_js_destroy(source.runtime);
         os64_dom_options_t options=p2b_options("https://authority-b.test/document");
         options.shadow_trees = mode == 3;
+        /* Mode 4: the same-origin child C made without the Modern Web's
+         * objects, beside members made with them. */
+        if (mode == 4 && i == 2) options.modern = false;
         os64_dom_admission_t a=mode==2&&i==4
             ?os64_dom_create_in_realm(f->cluster,ce_realms[i],source.document,source.state,&options,&out)
             :d_create_in_realm_with_origin(f->cluster,ce_realms[i],source.document,source.state,&options,&origins[i],&out);

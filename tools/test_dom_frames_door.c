@@ -5781,6 +5781,63 @@ static void door_storage_event_cases(door_settled_fn settled)
     door_check(settled(), "frames door StorageEvent: teardown returns every allocation");
 }
 
+/* `binding`'s task closed as a host closes one, its script run before. */
+static void door_storage_end(os64_dom_t *binding, const char *what)
+{
+    os64_js_outcome_t out;
+    memset(&out, 0, sizeof(out));
+    door_check(os64_dom_script_ended(binding, what, &out) && out.status == OS64_JS_OK, what);
+}
+
+/* A window made in the writer's task, after the write (the kit's
+ * chrome_f314n.txt): the flush asks the cluster as it stands at the task's
+ * close, so the new window hears the write when it listens by then, and a
+ * listener added a task later hears nothing. Chrome 159's new window hears
+ * it even when no window of the origin existed at the write; yonder made no
+ * record then, so it hears nothing (DEBTS.md). */
+static void door_storage_late_window_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_storage_open(&page), "frames door late window: the page");
+    /* N0: no other window at the write. */
+    door_run(page.realm, "localStorage.setItem('n0','v');", "frames door late window: the page writes alone");
+    os64_dom_child_t first = door_storage_frame(&page, &page.a, "about:blank", 0, "f0");
+    door_run(first.realm, door_storage_listen_other, "frames door late window: a window made after it listens");
+    door_storage_end(page.binding, "frames door late window: the writer's task closes");
+    os64_dom_t *const all[] = {page.binding, first.binding};
+    door_check(door_storage_fire(all, 2) == 0, "frames door late window: no record, so no task");
+    door_storage_heard(first.realm, "''", "frames door late window: the window made after a lone write hears nothing");
+    /* N1: a listening window at the write, a second made after it. */
+    door_run(page.realm, "localStorage.setItem('n1','v');", "frames door late window: the page writes again");
+    os64_dom_child_t second = door_storage_frame(&page, &page.a, "about:blank", 0, "f1");
+    door_run(second.realm, door_storage_listen_other, "frames door late window: the second window listens");
+    /* N3: a third made after the write listens only a task later. */
+    os64_dom_child_t third = door_storage_frame(&page, &page.a, "about:blank", 0, "f2");
+    door_storage_end(page.binding, "frames door late window: the writer's task closes again");
+    door_run(third.realm, door_storage_listen_other, "frames door late window: the third listens a task later");
+    os64_dom_t *const three[] = {page.binding, first.binding, second.binding, third.binding};
+    door_check(door_storage_fire(three, 4) == 2, "frames door late window: a task for each window listening at the close");
+    door_storage_heard(first.realm, "'n1'", "frames door late window: the window present at the write hears it");
+    door_storage_heard(second.realm, "'n1'", "frames door late window: the window made after it hears it too");
+    door_storage_heard(third.realm, "''", "frames door late window: one that listened a task later hears nothing");
+    door_close(&page);
+    door_check(settled(), "frames door late window: teardown returns every allocation");
+
+    /* N2: the window present at the write does not listen; the record is
+     * made for it, and the window made after the write hears. */
+    door_check(door_storage_open(&page), "frames door late window: a second page");
+    os64_dom_child_t quiet = door_storage_frame(&page, &page.a, "about:blank", 0, "f0");
+    door_run(page.realm, "localStorage.setItem('n2','v');", "frames door late window: the page writes");
+    os64_dom_child_t late = door_storage_frame(&page, &page.a, "about:blank", 0, "f1");
+    door_run(late.realm, door_storage_listen_other, "frames door late window: the window made after it listens");
+    door_storage_end(page.binding, "frames door late window: the writer's task closes");
+    os64_dom_t *const pair[] = {page.binding, quiet.binding, late.binding};
+    door_check(door_storage_fire(pair, 3) == 1, "frames door late window: one task, for the listener");
+    door_storage_heard(late.realm, "'n2'", "frames door late window: the window made after the write hears it");
+    door_close(&page);
+    door_check(settled(), "frames door late window: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -5815,6 +5872,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_receiver_window_cases(settled);
     door_storage_share_cases(settled, cut, cut_end);
     door_storage_event_cases(settled);
+    door_storage_late_window_cases(settled);
     door_navigation_cases(settled);
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);

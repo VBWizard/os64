@@ -487,7 +487,10 @@ static bool reaches(const os64_dom_t *dom, const DStorageArea *area)
 }
 
 /* Whether the area is kept by a store: not in memory alone, and viewed by
- * a binding with a provider. Its change list is kept while it is. */
+ * a binding with a provider. Its change list is kept while it is. The walk
+ * is over the area's views, one for each window of the page that has
+ * touched the area, and stops at the first view with a provider, which is
+ * the first view where the host gives every member a provider. */
 static bool kept(const DStorageArea *area)
 {
     if (area->memory) return false;
@@ -611,11 +614,15 @@ static bool area_load(DStorageArea *area, os64_dom_t *dom, bool *broken)
 
 /* What members with no provider set while no view's binding had one, made
  * changes, so the store gains it at the next commit and the load about to
- * be made keeps it over the store. Every item of the map is handed over: a
- * map changed so has met the store at no load since its last one, or at
- * none, so it can have removed nothing of the store's that a set does not
- * restore; what it removed of an earlier load's keys stays in the store.
- * False on no memory, with nothing changed. */
+ * be made keeps it over the store. Every item of the map is handed over as
+ * a set, not only those the members changed: the map keeps no record of
+ * which those were. So a key's value from the area's last load is written
+ * back too, and a value another window committed to that key since then
+ * is overwritten at the next commit (DEBTS.md); and what those members
+ * removed of an earlier load's keys stays in the store, as no removal is
+ * handed over. Only a host that leaves a member without a provider meets
+ * it: yonder gives every window of a page one. False on no memory, with
+ * nothing changed. */
 static bool hand_over(DStorageArea *area)
 {
     size_t count = area->map.count;
@@ -1079,11 +1086,18 @@ static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *l
  * gets a task of its own that fires the event, so a listener added later in
  * the writer's task hears it, and one whose window went in that task does
  * not, as in Chrome 159. A window hears a write when it is another window
- * of the page, not gone, and its document's origin is the area's; that is
- * asked again at the flush, and only of a window that listens for
- * `storage`. A record is made only when some window could hear it at the
- * write: a page with no other window of its origin allocates nothing for
- * its events, however much it writes.
+ * of the page with the Modern Web's objects, not gone, and its document's
+ * origin is the area's; that is asked again at the flush of the cluster as
+ * it stands then, and only of a window whose own window object waits for
+ * `storage` (d_window_listens), so a window made later in the writer's task
+ * hears the write too, and one that starts listening a task later does
+ * not. A record is made only when some window could hear it at the write:
+ * a page with no other window of its origin allocates nothing for its
+ * events, however much it writes, and a window made after such a write, in
+ * the same task, hears nothing of it where Chrome 159's hears it
+ * (DEBTS.md). Asking at the write walks the cluster's members until one
+ * hears, so a write with no hearer costs one pass over the page's windows,
+ * each a few compares; the flush walks them once a record.
  *
  * The records are the cluster's, in the order written whatever area each
  * changed, so a window hears its page's writes in that order. A record is
@@ -1112,14 +1126,16 @@ typedef struct DStorageRecord {
     char bytes[];                   /* the key, the old value, the new value, the url */
 } DStorageRecord;
 
-/* Whether `member` hears a write of `writer`'s to an area of `key`. */
+/* Whether `member` hears a write of `writer`'s to an area of `key`. A
+ * window made without the Modern Web's objects (options.modern off, which
+ * a member of a cluster may be beside one made with them) has neither
+ * Storage nor StorageEvent to be told with, so it hears nothing. */
 static bool hears(os64_dom_t *member, const os64_dom_t *writer, const way_origin_t *key)
 {
-    if (member == writer || member->kind != D_KIND_WINDOW || !d_activity_eligible(member) || d_window_gone(member))
+    if (member == writer || member->kind != D_KIND_WINDOW || member->storage_event_prototype == NULL ||
+        !d_activity_eligible(member) || d_window_gone(member))
         return false;
-    way_origin_t origin;
-    d_document_origin(member, &origin);
-    return way_origin_same(&origin, key);
+    return way_origin_same(d_document_origin_at(member), key);
 }
 
 static void record_release(void *native)
@@ -1209,7 +1225,7 @@ static JSValue storage_event_make(os64_dom_t *dom, JSContext *ctx, void *arg)
  * gone, or stopped listening, since the task was queued. */
 static void storage_event_run(os64_dom_t *dom, void *native, os64_js_outcome_t *outcome)
 {
-    if (!d_delivery_active(dom) || d_window_gone(dom) || !d_event_listens(dom, D_EVENT_STORAGE)) return;
+    if (!d_delivery_active(dom) || d_window_gone(dom) || !d_window_listens(dom, D_EVENT_STORAGE)) return;
     (void)d_host_dispatch(dom, NULL, NULL, "storage", storage_event_make, native, NULL, outcome);
 }
 
@@ -1251,7 +1267,7 @@ void d_storage_events_flush(os64_dom_t *dom)
         /* The windows hear it in the cluster's order, each a task. */
         for (size_t i = 0; i < cluster->count; i++) {
             os64_dom_t *member = cluster->members[i];
-            if (!hears(member, record->writer, &record->key) || !d_event_listens(member, D_EVENT_STORAGE)) continue;
+            if (!hears(member, record->writer, &record->key) || !d_window_listens(member, D_EVENT_STORAGE)) continue;
             record->refs++;
             if (!d_message_native(member, "storage", storage_event_run, record, record_release)) {
                 record->refs--;

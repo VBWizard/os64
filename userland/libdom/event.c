@@ -2299,6 +2299,17 @@ bool d_event_listens(os64_dom_t *dom, int kind)
     return listens_kind(dom, kind) || (legacy >= 0 && listens_kind(dom, legacy));
 }
 
+bool d_window_listens(os64_dom_t *dom, int kind)
+{
+    if (dom == NULL || dom->closed || kind < 0 || kind >= D_EVENT_COUNT) return false;
+    if (dom->window != NULL)
+        for (const DListener *l = dom->window->listeners; l != NULL; l = l->next)
+            if (!l->removed && l->kind == kind &&
+                (l->handler == D_LISTENER || l->handler == D_SLOT_FUNCTION || l->handler == D_SLOT_UNCOMPILED))
+                return true;
+    return (attribute_mask(dom) & HANDLER_BIT(kind)) != 0;
+}
+
 bool os64_dom_listens(os64_dom_t *dom, const char *type)
 {
     if (dom == NULL || dom->closed || type == NULL) return false;

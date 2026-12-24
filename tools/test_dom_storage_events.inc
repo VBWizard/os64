@@ -153,8 +153,31 @@ static void se_sweep_cases(void)
     ce_close(&f);
 }
 
+/* A cluster of a page made with the Modern Web's objects and a same-origin
+ * frame made without them (fm_open's mode 4: C has no Storage and no
+ * StorageEvent): C listens for `storage` and hears nothing of A's write,
+ * no record is made for it, and no task is queued to it. */
+static void se_mixed_cases(void)
+{
+    CeFixture f;
+    DBrowsingContext *c[5];
+    if (!fm_open(&f, OS64_JS_TEARDOWN_FATAL, 4, c)) { check(false, "storage events, mixed: fixture"); ce_close(&f); return; }
+    fm_script(ce_realms[2],
+              "assert(!('localStorage' in window)&&!('StorageEvent' in window),'C has neither');"
+              "globalThis.storageHeard=[];addEventListener('storage',e=>storageHeard.push(e.key));",
+              "storage events, mixed: C, made without them, listens");
+    uint64_t records = d_storage_records();
+    se_task(&f, 0, "localStorage.setItem('mixed','1');", "storage events, mixed: A writes");
+    check(d_storage_records() == records, "storage events, mixed: no record for a window that cannot hear");
+    check(se_drain(f.bindings[2]) == 0 && fm_empty(f.bindings[2]), "storage events, mixed: and no task for it");
+    fm_script(ce_realms[2], "assert(storageHeard.length===0,storageHeard.join());",
+              "storage events, mixed: C heard nothing");
+    ce_close(&f);
+}
+
 static void dom_storage_events_cases(void)
 {
+    se_mixed_cases();
     se_no_peer_cases();
     se_cap_cases();
     se_sweep_cases();

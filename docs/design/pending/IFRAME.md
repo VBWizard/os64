@@ -2303,9 +2303,10 @@ with no other window of its origin allocates nothing for its events. A
 record is made before the write changes anything, so one whose record
 cannot be made throws QuotaExceededError and changes nothing. One task's
 records hold at most twice the quota per area; a write past that has no
-event, counted in the cluster's `storage_events_dropped` (DEBTS.md). A
-task the flush cannot queue for a window is counted in
-`storage_events_unqueued`, and the other windows still hear it.
+event, counted on the cluster as `storage_events_dropped` (DEBTS.md). A
+task the flush cannot queue for a window is counted as
+`storage_events_unqueued`, and the other windows still hear it. The host
+tests read both counts; nothing prints them.
 
 Where yonder departs from Chrome: Chrome queues at each write and yonder
 at the task's close, so the event's place among other tasks the writer
@@ -2314,7 +2315,7 @@ runs, as did the order among documents, which here is the cluster's.
 
 STORAGEEVENT is an interface (event.c § STORAGEEVENT): its constructor
 reads key, newValue, oldValue, storageArea and url in that order, with
-defaults null, null, null, `""` and null, and throws a TypeError for a
+defaults null, null, null, null and `""`, and throws a TypeError for a
 `storageArea` that is not a Storage. `createEvent('StorageEvent')` makes
 one with `initStorageEvent`, and a dispatched one is untrusted. Another
 WINDOW (a popup) is not this slice: it sees the page's write only after
