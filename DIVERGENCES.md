@@ -353,7 +353,16 @@ page's script can see them.
   ended is cut there and never ends, so its `defer` scripts never run
   (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
   IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
-  its scripts fetched and run, until the new one commits.
+  its scripts fetched and run, until the new one commits. A navigation
+  answered 204 or 205 commits nothing and the frame keeps that document
+  (IFRAME.md § No content): it asks for scripts again
+  (`yonder_scripts_unsupersede`), so its timers, listeners and messages,
+  the scripts it is given after the answer, inline or by `src`, and its
+  fetches all run, as in Chrome 159; what the navigation's start stopped
+  stays stopped. A script it was fetching then never runs, where Chrome
+  ran it (the frames-f3 kit's `chrome_f39.txt`, `n_frame_alive204`), and
+  a parse it cut stays cut, its `DOMContentLoaded` and `defer` scripts
+  never coming.
 - **The parser's iframe with no `src`, or `about:blank`, hears its `load`
   where the parse stops, not where the iframe is.** Other browsers fire
   that `load` at the insertion: inside the call for a script's, and, for

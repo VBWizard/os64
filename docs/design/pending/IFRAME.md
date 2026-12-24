@@ -2537,9 +2537,81 @@ a 204, the policy, the opened window, the memory cuts, a retired root,
 the four leaving events, the window closed with a coming page holding the
 name) and `YONDER_WINDOWS_ONLY`'s policy and exchange
 cases; their mutants are `tools/test_window_name_mutants.py`. Page read
-by eye: `tools/pages/frames-name.html`. Booked with it:
-"A navigation answered 204 or 205 replaces the page with a blank
-document".
+by eye: `tools/pages/frames-name.html`. The 204 or 205 row it booked is
+paid by § No content.
+
+## No content
+
+*As built, F3.9 (tracker rows F.21.12 and F.21.13; Chrome 159's answers in
+the kit's `chrome_f39.txt`).*
+
+A navigation answered `204 No Content` or `205 Reset Content` makes no
+document (HTML's navigate returns there): the window, or the frame, stays
+on the document it shows, at its address, its place in the session kept
+and its scripts running, as Chrome 159 does for a link, a redirect to a
+204, `location.replace`, a form by GET and by POST, a reload, Back, and a
+205 (`n_link204` and the rows beside it); a 205 resets no form
+(`n_form205_reset`).
+
+**libway judges it, once, at the final head** (`way_open`): after the
+framing a frame is refused by, which HTML judges first, and before a byte
+of body is read, the trip ends with no page and the leg says so
+(`way_leg_t.no_content`, the status, with `why` OK and a sentence). Every
+navigation goes through `way_open`: yonder's top trips and frame trips,
+and wend's loads (`way_load`), where a load answered so is a load that
+returns no page: the page shown stays, with the sentence. A page's own
+requests (its scripts, sheets, pictures, fonts, media, workers, `fetch`
+and `XMLHttpRequest`) are not navigations and do not go through it, so a
+204 reaches them as it always did: a `fetch` and an `XMLHttpRequest` read
+the status and an empty body.
+
+**At the top** (yonder.c `stream_no_content`): the trip's verdict carries
+the mark (`yonder_verdict_t.no_content`), and the stream's turn drops the
+stream with no head ever taken, so nothing departs and no opener policy
+is committed: the window's name is kept and no link is severed
+(`n_coop204`, `n_open_coop204`). A traversal that came to one ends. The
+page's own status line comes back, and the record keeps one fact,
+`no content: 204`, and no FAILED line. A window with no page yet (one
+opened onto a 204) stays open and empty (`n_open204`). A 204's
+`Set-Cookie` is kept (`n_cookie204`). The question bar, if one was up, was
+taken down as the trip began (`trip_send`) and is not asked again. A page
+still arriving when the trip began was dropped with it; Chrome keeps it
+with its parse stopped (DEBTS: "A page still arriving is lost when a
+navigation it starts is answered 204 or 205").
+
+**In a frame** (yonder.c `frame_no_content`): the frame's load ends with
+its document kept, a fact on the page's record, and the iframe hears no
+`load` for it (`n_frame_kidnav204`, `n_frame_srcset204`); its parent's
+`load` waits for it no more (`frame_count_leave`,
+`FRAME_LEAVES_NO_CONTENT`; `n_markup_frame204`). A frame born with an
+address answered so keeps its initial `about:blank`, empty, and hears no
+`load` at all (`n_frame_src204`). The supersede the navigation began with
+is lifted (`yonder_scripts_unsupersede`): the kept document's timers,
+listeners and messages run, as they did while the trip was out, and so do
+the scripts it is given after the answer, inline or by `src`, and its
+fetches (`n_frame_alive204`). What the navigation's start stopped stays
+stopped: a script it was fetching never runs, and a parse it cut never
+ends (DIVERGENCES.md, "A frame that navigates stops fetching its
+document's scripts at once"). A link aimed at a frame and a form
+submitted in one are F.10.3's, so their rows (`n_frame_target204`,
+`n_frame_form204`) wait for it.
+
+**The events a page meets as it is left**: for a navigation that comes to
+a 204, Chrome fires `beforeunload` alone, in the document the navigation
+would have left, the top's or the frame's (`pagehide` and `unload` never
+come); yonder raises none of them (DEBTS: "Handlers for events yonder
+never raises").
+
+Cases: yonder's `YONDER_NO_CONTENT_ONLY` (`tools/test_yonder_no_content.inc`:
+the top's trips run for real against the fake libfetch, frames off and
+on; a frame's navigations, its late scripts and the frames born so,
+frames on; a script's `fetch` and `XMLHttpRequest`), the window-name 204
+case, and the libway host's no-content heads (`tools/test_way_fetch_host.sh`:
+both statuses, a redirect, a POST, a body sent anyway, the framing first,
+the leg's next load unmarked); their mutants are
+`tools/test_no_content_mutants.py`. Page read by eye, served:
+`tools/pages/frames-nocontent.html`, whose `?status=204` and `205`
+`tools/pages_serve.py` answers with no body.
 
 ## What the open slices do now
 
