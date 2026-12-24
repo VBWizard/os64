@@ -486,9 +486,9 @@ static void attributes_quota_cases(void)
         if (!fixture_ready(&f)) return;
         char source[1024];
         snprintf(source, sizeof(source), ATTR_ASSERT
-                 "var name='none',kept=[],b=document.getElementById('box');b.setAttribute('t','0');"
-                 "for(var i=0;i<100000;i++){try{%s}catch(e){name=e.name;break}}"
-                 "assert(name==='QuotaExceededError','the budget: '+name);", kLoops[l]);
+                 "var seen='none',kept=[],b=document.getElementById('box');b.setAttribute('t','0');"
+                 "for(var i=0;i<100000;i++){try{%s}catch(e){seen=e.name;break}}"
+                 "assert(seen==='QuotaExceededError','the budget: '+seen);", kLoops[l]);
         dom_script(&f, source, "quota: Attrs made or detached in a loop meet QuotaExceededError");
         check(os64_dom_bytes(f.binding) <= options.max_bytes, "quota: the binding stays within its budget");
         fixture_free(&f);

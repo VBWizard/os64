@@ -268,9 +268,15 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     magic &= ~D_SET;
     switch (magic) {
     case B_NAME: {
+        /* The window's name, from whichever store the binding uses
+         * (browsing_context.inc § THE WINDOW'S NAME); a binding that holds
+         * none reads "" and its sets change nothing. */
         DBrowsingContext *context = dom->browsing_context;
-        if (!set) return context && !context->discarded && context->active == dom
-            ? JS_NewStringLen(ctx, context->name, context->name_length) : JS_NewString(ctx, "");
+        if (!set) {
+            size_t length;
+            const char *name = os64_dom_window_name(dom, &length);
+            return name ? JS_NewStringLen(ctx, name, length) : JS_NewString(ctx, "");
+        }
         uint64_t generation = context ? context->generation : 0;
         /* WebIDL conversion follows receiver/security validation, even when
          * no context is associated. Reentry cannot authorize a stale commit. */
@@ -278,11 +284,16 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         const char *name = JS_ToCStringLen(ctx, &length, argc ? argv[0] : JS_UNDEFINED);
         if (!name) return JS_EXCEPTION;
         JSValue result = JS_UNDEFINED;
+        os64_js_status_t status = OS64_JS_OK;
         if (!d_member_access(dom, ctx, false))
             result = JS_EXCEPTION;
-        else if (context && length > D_CONTEXT_NAME_MAX)
-            result = d_error(ctx, "QuotaExceededError", "Window target name exceeds the private context limit");
-        else if (context && !d_browsing_context_rename(context, generation, dom, name, length))
+        else if (context)
+            status = d_browsing_context_rename(context, generation, dom, name, length);
+        else if (!dom->cluster)
+            status = d_frameless_name_store(dom, name, length);
+        if (status == OS64_JS_ADMISSION_REFUSED)
+            result = d_error(ctx, "QuotaExceededError", "Window name does not fit in the page's memory");
+        else if (status != OS64_JS_OK)
             result = d_error(ctx, "InvalidStateError", "Window name target changed during conversion");
         JS_FreeCString(ctx, name);
         return result;
@@ -368,12 +379,14 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     }
 }
 
-/* top, parent and length: every page's, the Modern Web switch on or off,
- * as they were when core.c installed them as the window itself and 0.
- * top is [LegacyUnforgeable], so its accessor is not configurable. */
+/* name, top, parent and length: every page's, the Modern Web switch on or
+ * off, a window with frames or none (name's store is the binding's then:
+ * browsing_context.inc § THE WINDOW'S NAME); top, parent and length as they
+ * were when core.c installed them as the window itself and 0. top is
+ * [LegacyUnforgeable], so its accessor is not configurable. */
 int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    if (dom->binding_origin && d_accessor(dom, ctx, global, "name", browsing_member, B_NAME, true) < 0)
+    if (d_accessor(dom, ctx, global, "name", browsing_member, B_NAME, true) < 0)
         return -1;
     if (d_accessor(dom, ctx, global, "parent", browsing_member, B_CONTEXT + C_PARENT, true) < 0 ||
         d_accessor(dom, ctx, global, "length", browsing_member, B_CONTEXT + C_LENGTH, true) < 0)

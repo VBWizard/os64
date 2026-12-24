@@ -7,10 +7,10 @@
 /* The record is the exported os64_dom_context_t (dom/frames.h); libdom's own
  * code spells it DBrowsingContext. */
 typedef struct os64_dom_context DBrowsingContext;
-#define D_CONTEXT_NAME_MAX 255
 
-/* Private owner-thread context registry. Records, reserved names and tombstones
- * live until cluster teardown. Binding admission and context publication are
+/* Private owner-thread context registry. Records, their names and tombstones
+ * live until cluster teardown; a name is replaced by a rename, and charged
+ * to the cluster at its length. Binding admission and context publication are
  * separate: prepare an origin-bearing child, then publish it. Refusal does not
  * consume that candidate; the host may retry or depart it. This interface
  * supplies native identity alone; the window identity is a separate seam
@@ -43,7 +43,7 @@ __attribute__((visibility("hidden")))
 DBrowsingContext *d_browsing_context_top(const DBrowsingContext *);
 __attribute__((visibility("hidden")))
 DBrowsingContext *d_browsing_context_child(const DBrowsingContext *, size_t index);
-/* Borrowed bytes until the next rename/publication or teardown. Use the length:
+/* Borrowed bytes until the next rename (which frees them) or teardown. Use the length:
  * a script-supplied DOMString can contain embedded NULs. */
 __attribute__((visibility("hidden")))
 const char *d_browsing_context_name(const DBrowsingContext *);
