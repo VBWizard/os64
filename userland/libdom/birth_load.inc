@@ -201,7 +201,8 @@ bool os64_dom_births(os64_dom_t *dom, os64_js_outcome_t *outcome)
         const os64_html_node_t *iframe = b.list[i];
         if (!os64_html_iframe_birth_take(iframe) || stopped || !birth_heard(dom, iframe)) continue;
         os64_dom_cluster_t *cluster = dom->cluster;
-        os64_js_outcome_t one;
+        /* d_host_dispatch folds into the outcome it is given. */
+        os64_js_outcome_t one = {0};
         cluster->births[cluster->births_firing++] = iframe;
         d_host_dispatch(dom, iframe, NULL, "load", birth_event, NULL, NULL, &one);
         cluster->births_firing--;
