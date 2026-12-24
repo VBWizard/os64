@@ -309,7 +309,14 @@ static void identity_retired_cases(void)
         realm_script(ce_realms[0],
             "assert(got.length===1&&got[0][0]==='g'&&got[0][1]==='PG'&&got[0][2]===origin,"
             "'the removed frame\\'s post: '+JSON.stringify(got));"
-            "assert(PG.postMessage('reply','*')===undefined,'the reply is taken');",
+            "assert(PG.postMessage('reply','*')===undefined,'the reply is taken');"
+            /* Its window's name reads "" and a set converts and changes
+             * nothing (kit chrome_f36_wname.txt, `removed read own` and
+             * `removed write own`). */
+            "{const nd=Object.getOwnPropertyDescriptor(window,'name');let n=0;"
+            "assert(Reflect.apply(nd.get,G,[])==='','a removed window\\'s name reads empty');"
+            "Reflect.apply(nd.set,G,[{toString(){n++;return 'g2'}}]);"
+            "assert(n===1&&Reflect.apply(nd.get,G,[])==='','its set converts and changes nothing');}",
             "retired: a removed poster's message has its proxy for its source");
         check(os64_dom_message_next(g.binding) == UINT64_MAX && g.binding->messages_held == 0,
               "retired: and the reply waits on no queue");

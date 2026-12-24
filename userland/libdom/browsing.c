@@ -270,11 +270,18 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     case B_NAME: {
         /* The window's name, from whichever store the binding uses
          * (browsing_context.inc § THE WINDOW'S NAME); a binding that holds
-         * none reads "" and its sets change nothing. */
+         * none reads "" and its sets change nothing. A window its context
+         * no longer shows, navigated away from, reads and writes the
+         * context's name, and one whose context is discarded, its frame
+         * removed, reads "" and its sets convert and change nothing, as
+         * Chrome 159 answers a retired frame's code (frames-f3 kit
+         * chrome_f36_wname.txt, `read own` and `write own`). */
         DBrowsingContext *context = dom->browsing_context;
+        bool gone = context && context->discarded;
+        os64_dom_t *shown = context && !gone ? context->active : dom;
         if (!set) {
             size_t length;
-            const char *name = os64_dom_window_name(dom, &length);
+            const char *name = gone ? NULL : os64_dom_window_name(shown, &length);
             return name ? JS_NewStringLen(ctx, name, length) : JS_NewString(ctx, "");
         }
         uint64_t generation = context ? context->generation : 0;
@@ -287,8 +294,9 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         os64_js_status_t status = OS64_JS_OK;
         if (!d_member_access(dom, ctx, false))
             result = JS_EXCEPTION;
+        else if (gone) {}
         else if (context)
-            status = d_browsing_context_rename(context, generation, dom, name, length);
+            status = d_browsing_context_rename(context, generation, shown, name, length);
         else if (!dom->cluster)
             status = d_frameless_name_store(dom, name, length);
         if (status == OS64_JS_ADMISSION_REFUSED)

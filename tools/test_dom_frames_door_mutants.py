@@ -82,6 +82,7 @@ CONTROLS = 'userland/libdom/controls.c'
 SHEETS = 'userland/libdom/sheets.c'
 AUTHORITY = 'userland/libdom/navigation_authority.inc'
 OPEN = 'userland/libdom/window_open.inc'
+CLONE = 'userland/libdom/clone.c'
 TIMER = 'userland/libdom/timer.c'
 EVENT = 'userland/libdom/event.c'
 IMPORTMAP = 'userland/libdom/importmap.c'
@@ -469,6 +470,14 @@ mutants = [
      '    if (!source && d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT)) {\n',
      '    if (false) {\n',
      '--window-open'),
+    # structuredClone: a removed window answers the page undefined, and a
+    # call with no script's settings behind it (its Streams' tee) clones.
+    ('retire-clone-answers-page', CLONE,
+     '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;\n',
+     '', '--window-identity'),
+    ('retire-clone-refuses-engine-reactions', CLONE,
+     '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
+     '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', '--part retirement'),
 ]
 
 caught, missed, unbuilt = [], [], []

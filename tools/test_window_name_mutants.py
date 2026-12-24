@@ -44,7 +44,7 @@ mutants = [
      "    if (context) return d_browsing_context_rename(context, context->generation, dom, name, length);",
      "    if (context) return d_frameless_name_store(dom, name, length);", DOM_NAME),
     ('script-set-writes-binding-pair-beside-context', BROWSING,
-     "        else if (context)\n            status = d_browsing_context_rename(context, generation, dom, name, length);",
+     "        else if (context)\n            status = d_browsing_context_rename(context, generation, shown, name, length);",
      "        else if (context)\n            status = d_frameless_name_store(dom, name, length);", DOM_NAME),
     ('read-takes-binding-pair-beside-context', CONTEXT,
      "        *length = context->name_length;\n        return context->name;",
@@ -75,6 +75,12 @@ mutants = [
      "        if (!context->parent && !way_origin_same(context->window->binding_origin, candidate->binding_origin)) {\n"
      "            context->name_length = 0;\n            context->name[0] = 0;\n        }\n"
      "        context->window = candidate;\n        candidate->browsing_context = context;", DOM_NAME),
+    # libdom: a retired window's name (IFRAME.md § A retired realm).
+    ('navigated-window-reads-its-own', BROWSING,
+     "        os64_dom_t *shown = context && !gone ? context->active : dom;",
+     "        os64_dom_t *shown = dom;", DOM_NAME),
+    ('removed-window-set-refused', BROWSING,
+     "        else if (gone) {}\n", "", 'bash tools/test_dom_host.sh --window-identity'),
     # yonder: the carry.
     ('retire-gives-nothing-back', YONDER,
      "    if (name != NULL)\n        window_name_keep(name, length);",
