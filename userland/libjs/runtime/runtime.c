@@ -4273,7 +4273,8 @@ JS_PUBLIC bool os64_js_realm_take_rejection(os64_js_realm_t *realm, const char *
 static bool write_handle(os64_js_realm_t *realm, const char *bytes, size_t size)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
-    while (size != 0 && !realm->retired && !realm->staged && !observe(runtime)) {
+    /* output_ready's rule, held at each write too. */
+    while (size != 0 && !realm->failed && !realm->staged && !observe(runtime)) {
         int64_t n = os64_write(realm->output_handle, bytes, size);
         if (n <= 0 || (uint64_t)n > size) {
             latch(runtime, OS64_JS_HOST_FAILURE, OS64_JS_LIMIT_NONE, n < 0 ? n : 0);
@@ -4282,7 +4283,7 @@ static bool write_handle(os64_js_realm_t *realm, const char *bytes, size_t size)
         bytes += (size_t)n;
         size -= (size_t)n;
     }
-    return !realm->retired && !realm->staged && !observe(runtime);
+    return !realm->failed && !realm->staged && !observe(runtime);
 }
 
 #define OUTPUT_LINE_CAP 1024u
@@ -4318,7 +4319,7 @@ static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
         size -= n + (ended ? 1 : 0);
         if ((ended || realm->line_used == OUTPUT_LINE_CAP) && !line_flush(realm, ended)) return false;
     }
-    return !realm->retired && !realm->staged && !observe(realm->runtime);
+    return !realm->failed && !realm->staged && !observe(realm->runtime);
 }
 
 /* Deeper console groups still count; their lines stop moving right. */
@@ -4530,8 +4531,13 @@ static JSValue output_ready(os64_js_realm_t *realm, JSContext *context)
     if (!runtime->active || !runtime->turn)
         jsport_fatal("output outside a runtime turn", __FILE__, __LINE__);
     /* Property traps can see a staged function before setup commits. It must
-     * not use a borrowed handle until the entire installation succeeds. */
-    if (realm->retired || realm->staged)
+     * not use a borrowed handle until the entire installation succeeds. A
+     * retired realm's line goes out as a live realm's does, as other
+     * browsers log a removed or navigated-away frame's console.log: the
+     * runtime and the handle outlive the realm. A failed realm's natives
+     * are refused by the engine before they get here ("execution
+     * environment has failed"); `failed` keeps this door shut too. */
+    if (realm->staged || realm->failed)
         return JS_ThrowTypeError(context, "output realm is not active");
     if (!realm->output_installed)
         return JS_ThrowTypeError(context, "output installation is incomplete");
