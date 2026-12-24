@@ -382,10 +382,12 @@ bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *c
 }
 
 /* What a synchronous callback that can never run throws: Chrome 159's plain
- * Error with its words (frames-f3 kit chrome_f36b_ce.txt, `A TreeWalker
- * filter`; Blink's own for every callback it will not run), though Chrome
- * makes it in the callback's realm and this one is the caller's: a retired
- * realm makes nothing here. */
+ * Error (frames-f3 kit chrome_f36b_ce.txt, `A TreeWalker filter`;
+ * chrome_f36b_e.txt, the H rows; Blink's own for every callback it will
+ * not run). Chrome's message leads with the member, "Failed to execute
+ * 'nextNode' on 'TreeWalker': ", and this one keeps only the words after
+ * it; Chrome makes it in the callback's realm and this one is the
+ * caller's: a retired realm makes nothing here. */
 static JSValue not_runnable(JSContext *ctx)
 {
     JSValue error = JS_NewError(ctx);

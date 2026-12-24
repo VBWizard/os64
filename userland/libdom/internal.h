@@ -1984,19 +1984,26 @@ os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst sel
 os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected);
 JSContext *d_receiver_realm(os64_dom_t *owner, JSContext *ctx);
 /* A PROMISE A MEMBER'S STEPS MAKE is made in the realm of the object it
- * was called on (WebIDL's "relevant realm of this"), and so is the
- * exception a step rejects it with: a window's member's in
- * d_receiver_realm, an element's, a body's, a blob's or a style sheet's
- * in d_object_realm, the object's own creation realm, `ctx` when the
- * engine no longer knows it. A refusal BEFORE the steps make their
- * promise (an argument that does not convert, an algorithm that does not
- * normalize, a body already read) is the member's: WebIDL returns a
- * promise rejected with what the operation threw, both made in `ctx`.
- * Both halves are Chrome 159's, for a live frame's member and a removed
- * one's alike (frames-f3 kit chrome_f36b_d.txt). So a member kept from a
- * removed frame and called on a live object settles: a promise of the
- * removed realm's that waits could never be (libjs realm_call refuses
- * its resolving functions), while one rejected at once needs no call. */
+ * was called on (WebIDL's "relevant realm of this"), and so are its value
+ * and the exception a step rejects it with. Which realm that is, is the
+ * member's to say: a window's member's d_receiver_realm; a body's, a
+ * blob's, a style sheet's and img.decode's d_object_realm, the wrapper's
+ * own creation realm (`ctx` when the engine no longer knows it); media
+ * play's and requestFullscreen's d_receiver_realm of the element's owner
+ * window (d_owner), which a node adopted into another document changes.
+ * A refusal BEFORE the steps make their promise (an argument that does
+ * not convert, an algorithm that does not normalize, a body already read,
+ * exitFullscreen's document with no fullscreen element) is the member's:
+ * WebIDL returns a promise rejected with what the operation threw, both
+ * made in `ctx`. Fetch's network error, the host's refusal at the start
+ * and an answer that is one alike, is the member's too, made in the realm
+ * of the Request the member made, while the promise is the receiver's.
+ * Every half is Chrome 159's, for a live frame's member, a removed one's
+ * and a navigated one's alike (frames-f3 kit chrome_f36b_d.txt and
+ * chrome_f36b_e.txt). So a member kept from a retired frame and called
+ * on a live object settles: a promise of the retired realm's that waits
+ * could never be (libjs realm_call refuses its resolving functions),
+ * while one rejected at once needs no call. */
 JSContext *d_object_realm(JSContext *ctx, JSValueConst object);
 /* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
  * 0051): its body is handed the context it was made in, whoever calls it,
@@ -2699,6 +2706,9 @@ bool d_exception_catchable(JSContext *ctx);
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
+/* d_binding with nothing thrown: NULL alone answers a closed or unavailable
+ * one, for a caller that falls back to a binding of its own. */
+os64_dom_t *d_realm_binding(JSContext *ctx);
 /* The Modern Web arc's surface (modern.c): the table's rows for the
  * binding's kind installed when options.modern is set, and each name a row
  * declares for window (d_modern_name) or for a worker's global

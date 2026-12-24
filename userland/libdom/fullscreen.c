@@ -417,7 +417,8 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
         return JS_ThrowTypeError(ctx, "Expected an element");
     os64_dom_t *owner = d_owner(dom, node);
     DFsPromise held;
-    /* The element's window's promise (d_object_realm says why). */
+    /* The steps' promise is the element's owner window's (internal.h
+     * d_object_realm). */
     JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);
     if (JS_IsException(result))
         return result;
@@ -491,13 +492,19 @@ static JSValue exit_fullscreen(os64_dom_t *dom, JSContext *ctx, const os64_html_
 {
     os64_dom_t *owner = d_owner(dom, document);
     struct DFullscreen *f = owner->fullscreen;
+    /* A document with no fullscreen element is refused before the steps:
+     * a promise of the member's realm, rejected at once with its TypeError
+     * (Chrome 159, frames-f3 kit chrome_f36b_e.txt, `E exitFullscreen`). */
+    if (f != NULL && (f->element == NULL || os64_html_node_document(f->element) != document))
+        return prefixed ? JS_UNDEFINED
+                        : d_promise_settled(ctx, JS_ThrowTypeError(ctx, "The document is not in fullscreen"));
     DFsPromise held;
-    /* The document's window's promise (d_object_realm says why). */
+    /* The steps' promise is the document's window's (internal.h
+     * d_object_realm). */
     JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);
     if (JS_IsException(result))
         return result;
-    if (f == NULL || f->element == NULL || f->leaving || f->pending != NULL ||
-        os64_html_node_document(f->element) != document) {
+    if (f == NULL || f->leaving || f->pending != NULL) {
         if (f != NULL) {
             queue(owner, NULL, JS_UNDEFINED, false, false, held, "The document is not in fullscreen");
         } else {

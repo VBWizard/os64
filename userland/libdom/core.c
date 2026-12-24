@@ -426,6 +426,15 @@ os64_dom_t *d_binding(JSContext *ctx)
     return d_context(dom, ctx, OS64_JS_ABI_ID) ? dom : NULL;
 }
 
+os64_dom_t *d_realm_binding(JSContext *ctx)
+{
+    JSClassID id = os64_js_class_id(&anchor_slot);
+    JSValue anchor = JS_GetClassProto(ctx, id);
+    os64_dom_t *dom = JS_GetOpaque(anchor, id);
+    JS_FreeValue(ctx, anchor);
+    return dom != NULL && d_context_usable(dom, ctx) ? dom : NULL;
+}
+
 os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi)
 {
     JSClassID id;

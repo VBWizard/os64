@@ -601,11 +601,13 @@ default `toJSON`'s object is the member's, `structuredClone`'s
 DataCloneError the receiver's). A promise a member's steps make (a
 SubtleCrypto method's, fetch's, a body's or a blob's read, `decode`,
 `play`, the fullscreen pair, `lock`, `whenDefined`, `replace`) is the
-receiver's realm's, and so is what a step rejects it with, while a
-refusal before the steps (conversion, normalization) is a promise of
-the member's realm, both as Chrome 159 makes them for a live frame's
-member and a removed one's (the kit's chrome_f36b_d.txt; internal.h
-`d_object_realm`). A Window member called
+receiver's realm's, and so are its value and what a step rejects it
+with, while a refusal before the steps (conversion, normalization,
+`exitFullscreen` with no fullscreen element) is a promise of the
+member's realm, and fetch's network error is the member's inside the
+receiver's promise: each as Chrome 159 makes it for a live frame's
+member, a removed one's and a navigated one's (the kit's
+chrome_f36b_d.txt and chrome_f36b_e.txt; internal.h `d_object_realm`). A Window member called
 with no `this` keeps its own window as the default receiver, and Window
 and Location keep their own checks (`d_member_access`). WebIDL asks no
 security question of these objects, since a script reaches another
