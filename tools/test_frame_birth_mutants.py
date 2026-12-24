@@ -31,6 +31,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 HTML = 'userland/libhtml/core.c'
 BIRTH = 'userland/libdom/birth_load.inc'
+CONTEXT = 'userland/libdom/browsing_context.inc'
 NODE = 'userland/libdom/node.c'
 CONTENT = 'userland/libdom/content.c'
 WINDOW = 'userland/libdom/window.c'
@@ -67,6 +68,11 @@ mutants = [
      '    if (!os64_html_iframe_birth_owed(iframe)) return 0;\n', '', DOOR),
     ('the-depth-bound', BIRTH,
      ' || cluster->births_firing >= D_BIRTH_DEPTH_MAX)', ')', DOOR),
+    ('unturned-iframe-gets-no-window', CONTEXT,
+     ' ||\n        (cluster->connects_turning != 0 && os64_html_iframe_birth_owed(element)))\n        return 0;',
+     ')\n        return 0;', DOOR),
+    ('connect-list-counted', BIRTH,
+     '    if (dom->cluster != NULL) dom->cluster->connects_turning++;\n', '', DOOR),
     ('heard-by-the-onload-attribute', BIRTH,
      '    if (os64_html_attr(iframe, "onload") != NULL) return true;\n', '', BORN),
     ('heard-by-a-load-listener', BIRTH,
@@ -110,6 +116,9 @@ mutants = [
     ('a-javascript-birth-still-owes-one', YONDER,
      '                way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;',
      '                true;', LOADS),
+    ('late-window-dates-its-milestones', SCRIPTS,
+     '        for (int i = OS64_DOM_TIMING_DOM_LOADING; i <= last; i++)\n            m->timing.at[i] = 0;\n',
+     '        (void)last;\n', BORN),
     ('no-binding-without-an-onload-drops', SCRIPTS,
      '            os64_html_iframe_births_drop(s->doc);\n            return false;\n', '            return false;\n', BORN),
     # The body's onload (IFRAME.md § The body's onload): the door at the

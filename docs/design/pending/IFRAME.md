@@ -2293,7 +2293,11 @@ runs. The load is dispatched only when the window is active, the iframe
 is in its document's tree, and something could hear it: an `onload`
 attribute on the iframe, or a `load` listener or handler property
 anywhere in the cluster. No window is made for it; a listener's own touch
-of `contentWindow` makes one, as any touch does. An `open()` of the born
+of `contentWindow` makes one, as any touch does. While a door turns its
+list, an iframe still owed has not had its turn, and a touch makes it no
+window (`d_frame_ask`): the first of a fragment of two reads the second's
+`contentWindow` null in its load, as in Chrome (K9), whose iframe gets its
+window at its own turn of the post-connection steps. An `open()` of the born
 document inside its birth load mutes the reopened document's loads, as
 one inside the written end's iframe load does (§ A frame's document
 reopened).

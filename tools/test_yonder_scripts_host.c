@@ -19518,6 +19518,19 @@ static void frames_birth_cases(void) {
         load_drop();
     }
 
+    /* The born window's timing at the insertion's return (K22): its
+     * DOMContentLoaded and its load are behind it, as in Chrome. */
+    if (on) {
+        load_open("<p id=out>-</p><script>var f=document.createElement('iframe');document.body.appendChild(f);"
+                  "var t=f.contentWindow.performance.timing;"
+                  "document.getElementById('out').textContent=[t.domContentLoadedEventStart>0,t.loadEventStart>0,"
+                  "t.loadEventEnd>=t.loadEventStart].join()</script>");
+        fload_settle();
+        check(os64_streq(load_log(),"true,true,true"),"frames born (on): the born window's timing at return");
+        if (!os64_streq(load_log(),"true,true,true")) printf("  heard %s\n",load_log());
+        load_drop();
+    }
+
     /* Written into a frame's reopened document: inside the call, before
      * the script written after it, and before the end of a write with no
      * script. */

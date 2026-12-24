@@ -717,6 +717,10 @@ struct os64_dom_cluster {
      * (birth_load.inc): the depth bound, and what d_birth_hearing asks. */
     const os64_html_node_t *births[D_BIRTH_DEPTH_MAX];
     size_t births_firing;
+    /* How many lists of connected nodes are being turned (birth_load.inc):
+     * while one is, an iframe still owed its birth load has not had its
+     * turn, and is given no window (d_frame_ask). */
+    size_t connects_turning;
     bool recovery_enabled, recovering, recovery_running, recovery_completed;
     bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
     uint64_t recovery_generation;

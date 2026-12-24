@@ -2379,6 +2379,16 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->task_us = -1;
     m->activated_us = -1;
     timing_begun(&m->timing);
+    // A window made for a document whose parse, or whose load, is already
+    // over (a frame no script admitted until now, the born about:blank
+    // among them) has those milestones behind it: they are dated at its
+    // making, its time origin, rather than read as never reached. Later
+    // than they were, for a frame that waited for its window.
+    if (document != NULL && (document->parsed || document->loaded)) {
+        int last = document->loaded ? OS64_DOM_TIMING_LOAD_END : OS64_DOM_TIMING_DOM_INTERACTIVE;
+        for (int i = OS64_DOM_TIMING_DOM_LOADING; i <= last; i++)
+            m->timing.at[i] = 0;
+    }
     m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
     return m;
 }

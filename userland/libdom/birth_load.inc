@@ -61,12 +61,33 @@ static int birth_fire(os64_dom_t *dom, const os64_html_node_t *iframe)
     return result < 0 ? -1 : 0;
 }
 
+/* While a list is turned, an iframe still owed is one whose turn has not
+ * come (HTML's post-connection steps run node by node): the cluster counts
+ * the lists in hand, and d_frame_ask makes such an iframe no window, so a
+ * script or a listener earlier in the list reads its `contentWindow` null
+ * as other browsers do. The count is the cluster's, so an iframe owed in a
+ * frame no script has admitted (whose births wait for that frame's turn)
+ * reads null too while some list is turned. */
+static os64_dom_cluster_t *connects_begin(os64_dom_t *dom)
+{
+    if (dom->cluster != NULL) dom->cluster->connects_turning++;
+    return dom->cluster;
+}
+
+static void connects_end(os64_dom_cluster_t *cluster)
+{
+    if (cluster != NULL) cluster->connects_turning--;
+}
+
 int d_connected_run(os64_dom_t *dom, const os64_html_node_t *const *nodes, size_t count)
 {
-    for (size_t i = 0; i < count; i++)
+    int result = 0;
+    os64_dom_cluster_t *turning = connects_begin(dom);
+    for (size_t i = 0; i < count && result == 0; i++)
         if (frame_iframe(nodes[i]) ? birth_fire(dom, nodes[i]) < 0 : d_script_connected(dom, &nodes[i], 1) < 0)
-            return -1;
-    return 0;
+            result = -1;
+    connects_end(turning);
+    return result;
 }
 
 /* The owed iframes under `root` in a binding's document (its descendants,
@@ -124,7 +145,9 @@ int d_births_under(os64_dom_t *dom, const os64_html_node_t *root)
     if (dom->closed || dom->cluster == NULL || dom->cluster->frame_wanted == NULL || !births_list(dom, root, &b))
         return 0;
     int result = 0;
+    os64_dom_cluster_t *turning = connects_begin(dom);
     for (size_t i = 0; i < b.count && result == 0; i++) result = birth_fire(dom, b.list[i]);
+    connects_end(turning);
     births_unlist(dom, &b);
     return result;
 }
@@ -150,6 +173,7 @@ bool os64_dom_births(os64_dom_t *dom, os64_js_outcome_t *outcome)
     if (dom == NULL || dom->closed || dom->document == NULL || !births_list(dom, dom->document->document, &b))
         return false;
     bool ran = false, stopped = false;
+    os64_dom_cluster_t *turning = connects_begin(dom);
     for (size_t i = 0; i < b.count; i++) {
         const os64_html_node_t *iframe = b.list[i];
         if (!os64_html_iframe_birth_owed(iframe)) continue;
@@ -164,6 +188,7 @@ bool os64_dom_births(os64_dom_t *dom, os64_js_outcome_t *outcome)
         ran = true;
         stopped = birth_stops(one.status);
     }
+    connects_end(turning);
     births_unlist(dom, &b);
     return ran;
 }

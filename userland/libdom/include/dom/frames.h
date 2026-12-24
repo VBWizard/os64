@@ -320,7 +320,11 @@ os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wan
  * BIRTH LOAD is the debt). An iframe connected with no address hears a
  * `load` at its insertion, as other browsers fire it for the about:blank
  * document it is born with: libdom fires it after a verb's move and inside
- * a written parse's write() and close(), and makes no window for it. The
+ * a written parse's write() and close(), and makes no window for it; while
+ * such a list is turned, the hook is not offered an iframe whose turn has
+ * not come (a script or listener earlier in it reads its `contentWindow`
+ * null, as in other browsers, whose iframe gets its window at its own
+ * turn), and is offered it again once that turn has passed. The
  * document's own parser inserts outside libdom, so the HOST calls this at
  * each of its parser's stops, before any script of the binding's window
  * runs (the next parser-inserted script, the end of a parse slice, any

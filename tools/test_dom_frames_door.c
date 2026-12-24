@@ -4371,12 +4371,16 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut)
             "for(const k in v){st.textContent='';const got=once(v[k]);assert(got===k,k+' heard '+got);}",
             "frames door births: each verb fires inside itself (K8)");
         /* A fragment of two (K9), the second connected when the first's
-         * listener runs; then one whose first removes the second, which
-         * hears nothing; and twelve, more than the list holds in place. */
+         * listener runs, its window not made until its own turn (and the
+         * first's there, in its own load), then there; one whose first
+         * removes the second, which hears nothing; and twelve, more than
+         * the list holds in place. */
         door_run(page.realm,
-            "st.textContent='';let fr=document.createDocumentFragment(),a=mk('fa'),b=mk('fb'),seen=null;"
-            "fr.append(a,b);a.addEventListener('load',()=>{seen=b.isConnected});"
-            "assert(once(()=>st.append(fr))==='fa,fb'&&seen===true,'K9: '+log+' '+seen);"
+            "st.textContent='';let fr=document.createDocumentFragment(),a=mk('fa'),b=mk('fb'),seen=null,mine=null;"
+            "fr.append(a,b);a.addEventListener('load',()=>{seen=b.isConnected&&b.contentWindow===null;"
+            "mine=a.contentWindow!==null});"
+            "assert(once(()=>st.append(fr))==='fa,fb'&&seen===true&&mine===true,'K9: '+log+' '+seen+' '+mine);"
+            "assert(b.contentWindow!==null,'K9: the second has its window after its turn');"
             "fr=document.createDocumentFragment();a=mk('ga');b=mk('gb');fr.append(a,b);"
             "a.addEventListener('load',()=>b.remove());"
             "assert(once(()=>st.append(fr))==='ga'&&!b.isConnected,'the removed second: '+log);"

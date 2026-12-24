@@ -437,14 +437,18 @@ static void frame_watch_start(os64_dom_t *holder)
  * there. Not under a
  * provider loan, since a child's creation refuses one, and not again once
  * the hook has made nothing for it: that element is marked refused
- * (D_BINDING_FRAME_REFUSED) until it is removed or moved. -1 when the task
+ * (D_BINDING_FRAME_REFUSED) until it is removed or moved. Nor, unmarked,
+ * while a list of connected nodes is turned and the iframe is still owed
+ * its birth load: its turn has not come (birth_load.inc), so it has no
+ * window yet, and it is asked again once it has. -1 when the task
  * failed meanwhile (the runtime's budget, as context_navigate asks after its
  * policy), so the reader throws; 0 otherwise, whatever the host did. */
 int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
 {
     os64_dom_cluster_t *cluster = holder ? holder->cluster : NULL;
     if (!cluster || !cluster->frame_wanted || cluster->provider_borrows ||
-        (element->binding & D_BINDING_FRAME_REFUSED))
+        (element->binding & D_BINDING_FRAME_REFUSED) ||
+        (cluster->connects_turning != 0 && os64_html_iframe_birth_owed(element)))
         return 0;
     DBrowsingContext *parent = holder->browsing_context;
     if (!parent || parent->discarded || parent->frame_removed || parent->active != holder ||
