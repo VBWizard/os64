@@ -187,6 +187,10 @@ struct yonder_scripts {
     uint64_t handlers_version;
     bool handlers_scanned;
     os64_dom_handler_mask_t handlers;
+    // The document's placement stamp (os64_html_iframe_placed) when its
+    // iframes' birth loads were last turned (yonder_scripts_births): one
+    // that has not moved since has no iframe placed to look for.
+    uint64_t births_placed;
     // HTML's sticky activation: a person's key, press or click has reached
     // the page (yonder_scripts_activated).
     bool activated;
@@ -4659,6 +4663,47 @@ bool yonder_scripts_reactions_run(yonder_scripts_t *s, os64_js_outcome_t *out)
         return false;
     judged(s, out);
     return true;
+}
+
+bool yonder_scripts_births_due(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->options.frames && (s->frame == NULL || yonder_frame_serves(s->frame)) &&
+           os64_html_iframe_placed(s->doc) != s->births_placed;
+}
+
+bool yonder_scripts_births(yonder_scripts_t *s, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (!yonder_scripts_births_due(s))
+        return false;
+    s->births_placed = os64_html_iframe_placed(s->doc);
+    // A page that never ran a script hears a birth load only through an
+    // iframe's `onload` attribute, which makes its runtime as any handler
+    // attribute's event does; with none, nothing can hear the loads owed
+    // now, and a later binding must not hear them either. A member makes
+    // no runtime of its own.
+    if (s->dom == NULL) {
+        if (s->frame != NULL || (handler_types(s) & os64_dom_handler_bit("load")) == 0) {
+            os64_html_iframe_births_drop(s->doc);
+            return false;
+        }
+        if (!ensure_runtime(s, out)) {
+            retire(s);
+            return false;
+        }
+    }
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    if (!os64_dom_births(s->dom, out))
+        return false;
+    judged(s, out);
+    return true;
+}
+
+bool yonder_frame_births_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_births(f->own, out);
 }
 
 bool yonder_scripts_custom_failure(const yonder_scripts_t *s, const char *name, char *out, size_t cap)

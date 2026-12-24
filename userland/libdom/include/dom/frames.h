@@ -330,6 +330,32 @@ typedef void (*os64_dom_frame_wanted_fn)(void *opaque, os64_dom_t *holder,
 os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wanted_fn,
     void *opaque, os64_js_outcome_t *);
 
+/* THE BORN BLANK'S LOAD (IFRAME.md § The born blank's load; html.h § THE
+ * BIRTH LOAD is the debt). An iframe connected with no address hears a
+ * `load` at its insertion, as other browsers fire it for the about:blank
+ * document it is born with: libdom fires it after a verb's move and inside
+ * a written parse's write() and close(), and makes no window for it; while
+ * such a list is turned, the hook is not offered an iframe whose turn has
+ * not come (a script or listener earlier in it reads its `contentWindow`
+ * null, as in other browsers, whose iframe gets its window at its own
+ * turn), and is offered it again once that turn has passed. The
+ * document's own parser inserts outside libdom, so the HOST calls this at
+ * each of its parser's stops, before any script of the binding's window
+ * runs (the next parser-inserted script, the end of a parse slice, any
+ * task): every owed iframe of the binding's document, in tree order, has
+ * its debt taken, and hears its load, one task each, when its attributes
+ * as they stand then still keep the born document (html.h § THE BIRTH
+ * LOAD), the cluster has a hook and something could hear it (the
+ * binding's window active; a
+ * `load` listener or handler property in any member, or the iframe's own
+ * `onload` attribute; fewer than Chrome's 43 birth loads under way). A
+ * listener sees later siblings the parse inserted before the stop, where
+ * Chrome stops the parse at the iframe (DIVERGENCES.md). True when a load
+ * was dispatched; `outcome` folds each task's. Owner thread, with the
+ * engine idle; with no memory to list the iframes, every debt is taken and
+ * nothing is dispatched. */
+bool os64_dom_births(os64_dom_t *, os64_js_outcome_t *outcome);
+
 /* THE ACT (CLOCKS.md § 5): a frame's navigation begins at the script's act
  * that asked for it. While the cluster has a hook, libdom keeps, on the
  * record of an iframe's wrapper in `holder`, the instant (the host's now_us

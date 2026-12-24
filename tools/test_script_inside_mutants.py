@@ -38,8 +38,8 @@ mutants = [
      '    if (false) {', DOM),
     # The owner's realm, not the connecting one's.
     ('runs-in-the-connecting-realm', WINDOW,
-     '        os64_dom_t *owner = d_owner(dom, script);\n        if (d_in_window_tree(owner, script)) {',
-     '        os64_dom_t *owner = dom;\n        if (d_in_window_tree(owner, script)) {', DOM),
+     '        os64_dom_t *owner = d_owner(dom, script);\n        if (d_in_window_tree(owner, script) && d_sandboxed(',
+     '        os64_dom_t *owner = dom;\n        if (d_in_window_tree(owner, script) && d_sandboxed(', DOM),
     # RUN is honoured for a classic script with no src alone.
     ('runs-what-is-not-classic', WINDOW,
      '            if (kind != OS64_DOM_SCRIPT_CLASSIC || src)\n',

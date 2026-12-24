@@ -2111,6 +2111,7 @@ done:
 }
 
 #include "browsing_context.inc"
+#include "birth_load.inc"
 #include "window_keep.inc"
 #include "lifetime.inc"
 #include "recovery.inc"

@@ -1742,7 +1742,11 @@ int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t
     /* What an emptying left in a reopened document (no element: the test
      * above) binds the parse that builds it again: it checks each link, as
      * after a verb, so what it links under the document goes after what was
-     * left and it never links a second doctype. */
+     * left and it never links a second doctype. A guard: the emptying is
+     * made of verbs, which set `disturbed` (moved()) when they move a node,
+     * and so does a verb that put a child there since, so this line holds
+     * the rule for a reopened document holding children that no verb left
+     * behind, a state no verb reaches. */
     if (p->reopen && d->pub.document->first_child)
         d->disturbed = true;
     d->writers--;
@@ -2209,11 +2213,16 @@ static void form_attr_set(HDoc *d, HNode *e, const char *name)
 
 /* THE NAVIGATE MARK: an HTML iframe must navigate again, its `srcdoc` set,
  * to any value, or removed, or its `src` so while it has no `srcdoc`
- * (os64_html_iframe_navigate_marked). A caller tests d_iframe first, so
+ * (os64_html_iframe_navigate_marked). Past its turn, or with none owed, the
+ * frame navigates away from the about:blank it was born with, so the born
+ * fact ends (os64_html_iframe_born); before its turn the turn judges the
+ * attributes as they then stand. A caller tests d_iframe first, so
  * another element pays its three compares and no name compare; nothing
  * allocates. */
 static void iframe_navigate_mark(HDoc *d, HNode *e)
 {
+    if (!(*h_word(e) & H_IFRAME_BIRTH))
+        *h_word(e) &= ~H_IFRAME_BORN;
     *h_word(e) |= H_IFRAME_NAVIGATE;
     d->iframe_navigate++;
 }

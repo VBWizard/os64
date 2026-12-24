@@ -173,9 +173,9 @@ const bool dom_host_engine_counts_every_allocation = ${profile#*:};" > "$work/pr
     compile cc -c "$work/profile-${profile%%:*}.c" -o "$work/profile-${profile%%:*}.o"
 done
 compiled
-compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype userland/obj/js/core.o \
+compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype -Wl,--wrap=os64_html_iframe_birth_owed userland/obj/js/core.o \
     "${maths[@]}" "${objects[@]}" "$work/profile-target.o" -o "$work/target-core-probe"
-compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype "${engine[@]}" \
+compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype -Wl,--wrap=os64_html_iframe_birth_owed "${engine[@]}" \
     "${maths[@]}" "${objects[@]}" "$work/profile-sanitized.o" -o "$work/sanitized-core-probe"
 compiled
 if [ "${DOM_HOST_BUILD_ONLY:-0}" = 1 ]; then exit 0; fi

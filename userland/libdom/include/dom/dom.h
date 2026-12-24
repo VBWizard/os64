@@ -142,8 +142,9 @@ typedef struct {
  * commit: after the binding has erased the listeners and emptied the
  * document, its address `url` from now on (copied): the host promotes
  * the parse, which is the document's from then on. `muted`: the frame
- * element is hearing a load the binding fires for this document's end
- * (HTML's iframe load in progress), so the reopened document's loads must
+ * element is hearing a load the binding fires for this document's end, or
+ * its birth load (frames.h § THE BORN BLANK'S LOAD) (HTML's iframe load in
+ * progress), so the reopened document's loads must
  * never reach it (HTML's mute iframe load flag, which the host keeps until
  * the next document commits; the element names none of its ends). It
  * answers nothing:
@@ -167,7 +168,11 @@ typedef struct {
  * document), unless something holds the load). What is
  * held is the host's to fire later, as the frame's tasks; a later
  * dispatch that would move the readiness where it already is moves
- * nothing (os64_dom_readiness_after).
+ * nothing (os64_dom_readiness_after). `window_loading` is the binding's,
+ * set before the call: the call runs inside the window's own `load`
+ * (dispatched by the binding's end or by the host), where an end fires no
+ * load of its own, the window's or the element's (Chrome 159), so a load
+ * the host holds must be owed as one nobody hears.
  *
  * Each is called on the owner thread inside the script's task, with
  * `host_opaque`, and must not enter JS. The table lives as long as the
@@ -188,6 +193,7 @@ typedef struct {
     const os64_html_node_t *inside;
     uint8_t end;
     const os64_html_node_t *element;
+    bool window_loading;
 } os64_dom_written_t;
 typedef struct {
     os64_dom_insertion_t (*insertion)(void *opaque);

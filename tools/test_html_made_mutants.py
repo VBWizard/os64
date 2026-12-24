@@ -184,8 +184,6 @@ mutants = [
     ('reopen-promote-keeps-the-charsets', DOM,
      "    if (!p->reopen) {\n        d->pub.charset = block->charset;",
      "    {\n        d->pub.charset = block->charset;"),
-    ('reopen-leftovers-bind-the-parse', DOM,
-     "    if (p->reopen && d->pub.document->first_child)\n        d->disturbed = true;\n", ""),
     ('promote-keeps-the-block', DOM,
      "    h_free(d, block);\n", "    (void)block;\n"),
     ('promote-stays-a-writer', DOM,

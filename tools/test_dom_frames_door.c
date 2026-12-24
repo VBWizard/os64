@@ -161,6 +161,17 @@ static bool door_run(os64_js_realm_t *realm, const char *body, const char *name)
     return status == OS64_JS_OK;
 }
 
+/* A script run for its answer and counted as no check: whether it ran to
+ * the end without throwing. */
+static bool door_quiet(os64_js_realm_t *realm, const char *body)
+{
+    os64_js_outcome_t out;
+    door_running_outcome = &out;
+    os64_js_status_t status = os64_js_realm_run(realm, body, strlen(body), "frames door quiet", &out);
+    door_running_outcome = NULL;
+    return status == OS64_JS_OK;
+}
+
 /* A parent of origin a.test showing door_parent_html, with its context. */
 typedef struct {
     os64_js_runtime_t *runtime;
@@ -192,6 +203,8 @@ static bool door_open_showing(DoorPage *page, bool modern, bool settings, const 
 /* How many times the usual memory a page opened now gets: a case that
  * fills the cluster's 65 contexts needs more than one page's worth. */
 static size_t door_memory_scale = 1;
+/* The engine's native stack budget a page opened now gets; 0, 256 KiB. */
+static size_t door_stack_bytes;
 /* The fallback base a page opened now is handed (os64_dom_options_t
  * .base_url); NULL, its address. */
 static const char *door_root_base;
@@ -218,7 +231,8 @@ static bool door_open_at(DoorPage *page, bool modern, bool settings, const char 
     memset(page, 0, sizeof(*page));
     page->modern = modern;
     size_t scale = door_memory_scale;
-    os64_js_config_t config = {.limits = {scale * (64u << 20), 256 * 1024, 64 * 1024, 1000, 100}};
+    os64_js_config_t config = {.limits = {scale * (64u << 20), door_stack_bytes ? door_stack_bytes : 256 * 1024,
+        64 * 1024, 1000, 100}};
     os64_js_outcome_t out;
     if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &page->runtime, &out) != OS64_JS_OK)
         return false;
@@ -4657,6 +4671,318 @@ static void door_sandbox_door_cases(door_settled_fn settled, door_cut_fn cut, do
     door_check(settled(), "frames door sandbox retired: teardown returns every allocation");
 }
 
+/* THE BORN BLANK'S LOAD (frames.h, IFRAME.md § The born blank's load): an
+ * iframe connected with no address hears the load of the about:blank it is
+ * born with inside the call that connected it, through every verb, once a
+ * connection; an addressed one, a fragment of about:blank and an iframe
+ * with no window to belong to hear none. `once(f)` answers the ids of the
+ * iframes whose load a capturing listener on the document heard inside
+ * `f`. The reader hook makes a frame when script touches one, as yonder's
+ * does. */
+static const char door_birth_html[] =
+    "<!doctype html><html><head><title>births</title></head><body>"
+    "<div id=stage></div><div id=host></div></body></html>";
+
+static const char door_birth_prelude[] =
+    "globalThis.log=[];globalThis.st=document.getElementById('stage');"
+    "document.addEventListener('load',e=>{if(e.target.localName==='iframe')log.push(e.target.id||'?')},true);"
+    "globalThis.mk=function(id,attrs){const f=document.createElement('iframe');f.id=id;"
+    "for(const k in attrs||{})f.setAttribute(k,attrs[k]);return f;};"
+    "globalThis.once=function(f){log.length=0;f();return log.join();};";
+
+/* A page showing `html` with its context, the reader hook set (`frames`)
+ * or not, and the prelude run. */
+static bool door_birth_open(DoorPage *page, DoorReader *r, bool frames, const char *html, const char *what)
+{
+    os64_js_outcome_t out;
+    bool opened = door_open_showing(page, true, true, html) && door_root(page);
+    *r = (DoorReader){.page = page};
+    if (opened && frames) opened = os64_dom_frames_wanted(page->cluster, door_reader_wanted, r, &out) == OS64_JS_OK;
+    door_check(opened, what);
+    if (opened && door_run(page->realm, door_birth_prelude, what)) return true;
+    if (page->runtime) door_close(page);
+    return false;
+}
+
+static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
+{
+    DoorPage page;
+    DoorReader r;
+    os64_js_outcome_t out;
+
+    /* The kinds (K1-K5): no src, an empty one or spaces (Chrome strips them:
+     * kit chrome_f35_class.txt), about:blank with or without a query,
+     * sandboxed or not, each heard inside appendChild; a fragment
+     * of about:blank, a fetched address, javascript:, srcdoc (empty
+     * included) and about:srcdoc heard nothing inside it. */
+    if (door_birth_open(&page, &r, true, door_birth_html, "frames door births: the page")) {
+        door_run(page.realm,
+            "const rows={none:{},empty:{src:''},spaces:{src:'  '},blank:{src:'about:blank'},spaced:{src:' about:blank '},"
+            "query:{src:'about:blank?x'},sandbox:{sandbox:''},scripts:{sandbox:'allow-scripts'},"
+            "frag:{src:'about:blank#x'},queryfrag:{src:'about:blank?x#y'},real:{src:'https://a.test/x'},"
+            "js:{src:'javascript:void 0'},srcdoc:{srcdoc:'<p>x</p>'},emptydoc:{srcdoc:''},docurl:{src:'about:srcdoc'}};"
+            "const fires=['none','empty','spaces','blank','spaced','query','sandbox','scripts'];"
+            "for(const id in rows){const got=once(()=>st.appendChild(mk(id,rows[id])));"
+            "assert(got===(fires.includes(id)?id:''),id+' heard '+got);}",
+            "frames door births: which iframes are born blank (K1-K5)");
+        door_check(r.calls == 0, "frames door births: a birth load makes no frame");
+        door_run(page.realm,
+            "let inside=null;const f=mk('touch');f.addEventListener('load',()=>{inside=f.contentWindow});"
+            "st.append(f);assert(inside!==null&&inside===f.contentWindow,'a listener\\'s touch makes the window');",
+            "frames door births: the listener's own touch reads the window");
+        door_check(r.calls == 1, "frames door births: the touch asked the hook once");
+        /* K6 and K7: a listener added after the insertion hears nothing,
+         * now or at the host's later turn, and a src set after it leaves
+         * the birth's load where it was. */
+        door_run(page.realm,
+            "const f=mk('late');assert(once(()=>st.append(f))==='late','the capture heard it');"
+            "globalThis.lateHeard=0;f.addEventListener('load',()=>lateHeard++);"
+            "assert(once(()=>{const g=mk('k7');st.append(g);g.src='https://a.test/y'})==='k7','K7');",
+            "frames door births: a listener after, a src after (K6, K7)");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births: the host's turn finds nothing owed");
+        door_run(page.realm, "assert(lateHeard===0,'K6: '+lateHeard);", "frames door births: the late listener heard none");
+        /* Every verb that connects (K8). */
+        door_run(page.realm,
+            "const p=()=>{const a=document.createElement('p');st.append(a);return a;};"
+            "const v={appendChild:()=>st.appendChild(mk('appendChild')),"
+            "insertBefore:()=>st.insertBefore(mk('insertBefore'),p()),"
+            "replaceChild:()=>{const a=p();log.length=0;st.replaceChild(mk('replaceChild'),a)},"
+            "innerHTML:()=>{st.innerHTML='<iframe id=innerHTML></iframe>'},"
+            "insertAdjacentHTML:()=>st.insertAdjacentHTML('beforeend','<iframe id=insertAdjacentHTML></iframe>'),"
+            "append:()=>st.append(mk('append')),prepend:()=>st.prepend(mk('prepend')),"
+            "before:()=>p().before(mk('before')),after:()=>p().after(mk('after')),"
+            "replaceWith:()=>p().replaceWith(mk('replaceWith')),"
+            "replaceChildren:()=>st.replaceChildren(mk('replaceChildren')),"
+            "setHTMLUnsafe:()=>st.setHTMLUnsafe('<iframe id=setHTMLUnsafe></iframe>'),"
+            "appendHTMLUnsafe:()=>st.appendHTMLUnsafe('<iframe id=appendHTMLUnsafe></iframe>')};"
+            "for(const k in v){st.textContent='';const got=once(v[k]);assert(got===k,k+' heard '+got);}",
+            "frames door births: each verb fires inside itself (K8)");
+        /* A fragment of two (K9), the second connected when the first's
+         * listener runs, its window not made until its own turn (and the
+         * first's there, in its own load), then there; one whose first
+         * removes the second, which hears nothing; and twelve, more than
+         * the list holds in place. */
+        door_run(page.realm,
+            "st.textContent='';let fr=document.createDocumentFragment(),a=mk('fa'),b=mk('fb'),seen=null,mine=null;"
+            "fr.append(a,b);a.addEventListener('load',()=>{seen=b.isConnected&&b.contentWindow===null;"
+            "mine=a.contentWindow!==null});"
+            "assert(once(()=>st.append(fr))==='fa,fb'&&seen===true&&mine===true,'K9: '+log+' '+seen+' '+mine);"
+            "assert(b.contentWindow!==null,'K9: the second has its window after its turn');"
+            "fr=document.createDocumentFragment();a=mk('ga');b=mk('gb');fr.append(a,b);"
+            "a.addEventListener('load',()=>b.remove());"
+            "assert(once(()=>st.append(fr))==='ga'&&!b.isConnected,'the removed second: '+log);"
+            "fr=document.createDocumentFragment();const ids=[];"
+            "for(let i=0;i<12;i++){fr.append(mk('m'+i));ids.push('m'+i);}"
+            "assert(once(()=>st.append(fr))===ids.join(),'twelve: '+log);",
+            "frames door births: fragments (K9)");
+        /* The turn judges the attributes as they stand AT IT (Chrome 159,
+         * kit chrome_f35_class.txt): a second whose src the first's
+         * listener sets to an address hears nothing, and its debt is
+         * TAKEN, so removing that src later owes nothing to any turn; one
+         * set to about:blank?x hears its load at its turn. An address
+         * removed after the insertion makes no load here either: the frame
+         * owes its element's own, which is the host's. */
+        door_run(page.realm,
+            "st.textContent='';let fr=document.createDocumentFragment(),a=mk('ha'),b=mk('hb');fr.append(a,b);"
+            "a.addEventListener('load',()=>{b.src='https://a.test/q'});"
+            "assert(once(()=>st.append(fr))==='ha','an address set before its turn: '+log);"
+            "globalThis.hb=b;"
+            "fr=document.createDocumentFragment();a=mk('qa');const q=mk('qb');fr.append(a,q);"
+            "a.addEventListener('load',()=>{q.src='about:blank?x'});"
+            "assert(once(()=>st.append(fr))==='qa,qb','about:blank?x set before its turn: '+log);"
+            "const rm=mk('rm',{src:'https://a.test/x'});"
+            "assert(once(()=>{st.append(rm);rm.removeAttribute('src')})==='','an address removed after: '+log);"
+            "log.length=0;hb.removeAttribute('src');",
+            "frames door births: the attributes at the turn");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births: a debt the turn passed over stays taken");
+        door_run(page.realm, "assert(log.length===0,'nothing heard later: '+log);",
+            "frames door births: a removed src brings no load back");
+        /* A turn stopped early (no memory for a load's event) takes the
+         * debts after the stop: nothing waits for the host's next turn. A
+         * verb's list (appendChild of a fragment) and a walk's (innerHTML)
+         * alike. The sweep finds the cut that stops the turn wherever the
+         * verb's own allocations put it. */
+        static const struct { const char *what, *made, *verb; } stops[] = {
+            {"a verb's list",
+             "globalThis.stop=document.createDocumentFragment();"
+             "for(let i=0;i<3;i++){const f=mk('s'+i);f.addEventListener('load',()=>{});stop.append(f);}",
+             "st.append(stop)"},
+            {"innerHTML's walk", "",
+             "st.innerHTML='<iframe id=w0 onload=\"0\"></iframe><iframe id=w1 onload=\"0\"></iframe>"
+             "<iframe id=w2 onload=\"0\"></iframe>'"},
+        };
+        for (size_t v = 0; v < sizeof stops / sizeof stops[0]; v++) {
+            char made[512], verb[512], name[160];
+            snprintf(made, sizeof(made), "st.textContent='';log.length=0;%s", stops[v].made);
+            snprintf(verb, sizeof(verb),
+                "globalThis.threw=false;try{%s}catch(x){threw=true}"
+                "globalThis.before=log.length;globalThis.early=threw&&st.childNodes.length===3&&before<3;",
+                stops[v].verb);
+            bool stopped = false;
+            for (size_t k = 1; k <= 16 && !stopped; k++) {
+                snprintf(name, sizeof(name), "frames door births, early stop, %s: the nodes", stops[v].what);
+                door_run(page.realm, made, name);
+                cut(k);
+                bool ran = door_quiet(page.realm, verb);
+                (void)cut_end();
+                if (!ran || !door_quiet(page.realm, "if(!early)throw 0;")) continue;
+                stopped = true;
+                snprintf(name, sizeof(name), "frames door births, early stop, %s: the rest were taken", stops[v].what);
+                door_check(!os64_dom_births(page.binding, &out), name);
+                snprintf(name, sizeof(name), "frames door births, early stop, %s: nothing heard later", stops[v].what);
+                door_run(page.realm, "assert(log.length===before,'nothing heard at a later turn: '+log);", name);
+            }
+            snprintf(name, sizeof(name), "frames door births, early stop, %s: a cut stopped the turn", stops[v].what);
+            door_check(stopped, name);
+        }
+        /* Disconnected then connected (K10), moved (K11, K12), cloned
+         * (K13): one load a connection. */
+        door_run(page.realm,
+            "st.textContent='';const d=document.createElement('div');"
+            "assert(once(()=>d.append(mk('k10')))==='','a disconnected tree hears none');"
+            "assert(once(()=>st.append(d))==='k10','K10: '+log);"
+            "const f=mk('k11');assert(once(()=>st.append(f))==='k11','K11 first');"
+            "f.remove();assert(f.contentWindow===null,'no window after the removal');"
+            "assert(once(()=>st.append(f))==='k11','K11 again: '+log);"
+            "const q=document.createElement('p');st.prepend(q);"
+            "assert(once(()=>st.insertBefore(f,q))==='k11','K12: '+log);"
+            "const c=mk('k13');assert(once(()=>{st.append(c);st.append(c.cloneNode())})==='k13,k13','K13: '+log);",
+            "frames door births: connections, moves and clones (K10-K13)");
+        /* No window to belong to (K14): a template's contents, and a
+         * document made by script. A shadow tree (K15), whose iframe's load
+         * stops at its root. */
+        door_run(page.realm,
+            "assert(once(()=>{const t=document.createElement('template');st.append(t);"
+            "t.content.append(mk('k14'));t.innerHTML='<iframe id=k14b></iframe>'})==='','K14 template: '+log);"
+            "const x=document.implementation.createHTMLDocument('x'),g=x.createElement('iframe');let n=0;"
+            "g.addEventListener('load',()=>n++);x.body.append(g);assert(n===0,'K14 windowless');"
+            "const heard=[];const s=document.getElementById('host').attachShadow({mode:'open'});"
+            "const f=mk('s1');f.addEventListener('load',()=>heard.push('s1'));s.append(f);"
+            "const h=document.createElement('div'),s2=h.attachShadow({mode:'open'}),e=mk('s2');"
+            "e.addEventListener('load',()=>heard.push('s2'));s2.append(e);assert(heard.join()==='s1','K15 first');"
+            "document.body.append(h);assert(heard.join()==='s1,s2','K15: '+heard);",
+            "frames door births: no window, and shadow trees (K14, K15)");
+        /* Into a frame's document (K16), removed inside its own load (K17),
+         * nested (K18), and a listener that throws (K19): onerror inside
+         * the call, the next listener still run, the call returning. */
+        door_run(page.realm,
+            "st.textContent='';const f=mk('k16');st.append(f);const cd=f.contentDocument;let n=0;"
+            "const g=cd.createElement('iframe');g.addEventListener('load',()=>n++);cd.body.append(g);"
+            "assert(n===1,'K16: '+n);"
+            "const h=mk('k17');h.addEventListener('load',()=>h.remove());st.append(h);"
+            "assert(!h.isConnected&&h.contentWindow===null,'K17');"
+            "const order=[];const a=mk('k18a');a.addEventListener('load',()=>{order.push('a-begin');"
+            "const b=mk('k18b');b.addEventListener('load',()=>order.push('b'));st.append(b);order.push('a-end')});"
+            "st.append(a);assert(order.join()==='a-begin,b,a-end','K18: '+order);"
+            "const seen=[];onerror=m=>{seen.push('error:'+(/boom/.test(String(m))))};const t=mk('k19');"
+            "t.addEventListener('load',()=>{seen.push('one');throw new Error('boom')});"
+            "t.addEventListener('load',()=>seen.push('two'));st.append(t);seen.push('returned');onerror=null;"
+            "assert(seen.join()==='one,error:true,two,returned','K19: '+seen);",
+            "frames door births: a frame's document, removal, nesting and a throw (K16-K19)");
+        /* The list is refused before the move when there is no memory for
+         * it, and nothing changes. */
+        door_run(page.realm,
+            "st.textContent='';log.length=0;globalThis.big=document.createDocumentFragment();"
+            "for(let i=0;i<12;i++)big.append(mk('n'+i));",
+            "frames door births: a fragment of twelve made");
+        cut(1);
+        door_run(page.realm,
+            "let e=null;try{st.append(big)}catch(x){e=x}"
+            "assert(e&&e.name==='QuotaExceededError','refused: '+e);"
+            "assert(big.childNodes.length===12&&st.childNodes.length===0&&log.length===0,"
+            "'nothing moved: '+big.childNodes.length+' '+st.childNodes.length+' '+log);",
+            "frames door births: no memory for the list refuses the verb");
+        cut(0);
+        door_close(&page);
+        door_check(settled(), "frames door births: teardown returns every allocation");
+    }
+
+    /* The host's turn (os64_dom_births): the parser's iframes, owed since
+     * they were parsed, hear their loads when the host turns them, an
+     * `onload` attribute and a listener added since alike; an addressed
+     * one is owed nothing, and a second turn finds nothing. */
+    static const char parsed[] =
+        "<!doctype html><html><head><title>parsed</title></head><body><div id=stage></div>"
+        "<iframe id=p1 onload=\"heard.push('attr')\"></iframe><iframe id=p2></iframe>"
+        "<iframe id=p3 src=\"https://a.test/z\" onload=\"heard.push('p3')\"></iframe></body></html>";
+    if (door_birth_open(&page, &r, true, parsed, "frames door births, parsed: the page")) {
+        door_run(page.realm, "globalThis.heard=[];", "frames door births, parsed: the record");
+        door_check(os64_dom_births(page.binding, &out) && out.status == OS64_JS_OK,
+            "frames door births, parsed: the host's turn dispatched");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births, parsed: a second turn finds none");
+        door_run(page.realm, "assert(heard.join()==='attr'&&log.join()==='p1,p2','heard '+heard+' '+log);",
+            "frames door births, parsed: each owed iframe heard once");
+        door_close(&page);
+        door_check(settled(), "frames door births, parsed: teardown returns every allocation");
+    }
+    /* An address set on a parsed iframe before the host's turn: the turn
+     * still takes that debt (owed is the debt alone, whatever the
+     * attributes say) and hears nothing for it; the address removed after
+     * the turn is a navigation, which no later turn answers. */
+    if (door_birth_open(&page, &r, true, parsed, "frames door births, parsed then addressed: the page")) {
+        door_run(page.realm, "globalThis.heard=[];document.getElementById('p2').src='https://a.test/y';",
+            "frames door births, parsed then addressed: p2 given an address");
+        door_check(os64_dom_births(page.binding, &out) && out.status == OS64_JS_OK,
+            "frames door births, parsed then addressed: the host's turn dispatched");
+        door_run(page.realm, "assert(log.join()==='p1','heard '+log);document.getElementById('p2').removeAttribute('src');",
+            "frames door births, parsed then addressed: p2 unheard, then its address removed");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births, parsed then addressed: no later turn finds p2");
+        door_run(page.realm, "assert(log.join()==='p1','heard '+log);",
+            "frames door births, parsed then addressed: p2 never heard");
+        door_close(&page);
+        door_check(settled(), "frames door births, parsed then addressed: teardown returns every allocation");
+    }
+
+    /* Frames off: no iframe hears a birth load, at a verb or at the host's
+     * turn. */
+    if (door_birth_open(&page, &r, false, parsed, "frames door births, frames off: the page")) {
+        door_run(page.realm, "globalThis.heard=[];assert(once(()=>st.append(mk('off')))==='','off: '+log);",
+            "frames door births, frames off: a verb fires nothing");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births, frames off: the host's turn fires nothing");
+        door_run(page.realm, "assert(heard.length===0&&log.length===0,'heard '+heard+' '+log);",
+            "frames door births, frames off: nothing heard");
+        door_close(&page);
+        door_check(settled(), "frames door births, frames off: teardown returns every allocation");
+    }
+
+    /* THE BOUND (Chrome 159 nests birth loads 43 deep, kit
+     * chrome_f35_bound.txt): each load's listener inserts another iframe
+     * with the same listener; the 44th is connected and hears nothing, and
+     * no exception reaches the call or onerror. Once with stack for every
+     * level, and once at the engine's small floor, where the engine's own
+     * limit may come first: the document is sound either way. */
+    static const char runaway[] =
+        "let depth=0,deepest=0,threw=null;const errors=[];onerror=m=>{errors.push(String(m))};"
+        "function R(){depth++;deepest=Math.max(deepest,depth);const g=document.createElement('iframe');"
+        "g.addEventListener('load',R);st.append(g);depth--;}"
+        "const f=mk('c0');f.addEventListener('load',R);try{st.append(f)}catch(x){threw=x}onerror=null;"
+        "const count=st.querySelectorAll('iframe').length;"
+        "const p=document.createElement('p');p.id='sound';st.append(p);"
+        "assert(document.getElementById('sound')===p&&st.lastChild===p,'the document is sound');"
+        "globalThis.bound={deepest,count,threw:String(threw),errors:errors.length};";
+    door_stack_bytes = 4u << 20;
+    if (door_birth_open(&page, &r, true, door_birth_html, "frames door births, the bound: the page")) {
+        door_run(page.realm, runaway, "frames door births, the bound: the runaway");
+        door_run(page.realm,
+            "assert(bound.deepest===43&&bound.count===44&&bound.threw==='null'&&bound.errors===0,"
+            "JSON.stringify(bound));",
+            "frames door births, the bound: 43 deep, the 44th unheard, nothing thrown");
+        door_close(&page);
+        door_check(settled(), "frames door births, the bound: teardown returns every allocation");
+    }
+    door_stack_bytes = 128u << 10;
+    if (door_birth_open(&page, &r, true, door_birth_html, "frames door births, the floor: the page")) {
+        door_run(page.realm, runaway, "frames door births, the floor: the runaway");
+        door_run(page.realm,
+            "assert(bound.deepest>0&&bound.deepest<=43&&bound.count===bound.deepest+1&&bound.threw==='null',"
+            "JSON.stringify(bound));",
+            "frames door births, the floor: bounded, nothing reaching the call");
+        door_close(&page);
+        door_check(settled(), "frames door births, the floor: teardown returns every allocation");
+    }
+    door_stack_bytes = 0;
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -4693,6 +5019,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_reader_removal_cases(settled);
     door_reader_nested_cases(settled);
     door_reader_move_cases(settled);
+    door_birth_cases(settled, cut, cut_end);
     door_reader_enum_cases(settled);
     door_reader_cap_cases(settled);
     door_observer_cases(settled);
