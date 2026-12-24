@@ -678,7 +678,8 @@ static void door_change_cases(door_settled_fn settled)
     door_run(page.realm, "globalThis.kept=frames[0];globalThis.keptSecond=frames[1];",
         "frames door changes: the parent keeps both proxies");
     /* Replacement retires the old document's realm: it runs no script, and
-     * a function it left with the parent is refused every member. */
+     * a function it left with the parent reads its own window's members,
+     * which answer for a document no longer in its frame. */
     door_run(first.realm, "parent.oldReader=()=>[frameElement,parent,closed];",
         "frames door changes: the first document leaves a reader");
 
@@ -698,8 +699,8 @@ static void door_change_cases(door_settled_fn settled)
         "assert(parent===top&&parent.frames[0]===window,'new document in place');"
         "assert(frameElement===null,'cross-origin to its holder');",
         "frames door changes: the new document is the frame");
-    door_run(page.realm, "denied(()=>oldReader());",
-        "frames door changes: the replaced document's realm is retired and answers no member");
+    door_run(page.realm, "const r=oldReader();assert(r[0]===null&&r[1]===null&&r[2]===true,String(r));",
+        "frames door changes: the replaced document's realm reads its own window, out of its frame");
 
     door_check(os64_dom_context_discard(c2, 1, &out) == OS64_JS_OK && os64_dom_context_generation(c2) == 2 &&
         !os64_dom_context_frame_element(c2, NULL) && os64_dom_context_child(page.context, 1) == NULL &&
@@ -1759,14 +1760,18 @@ static void door_own_realm_cases(door_settled_fn settled)
     os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
     door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK,
         "frames door own realm: the same-origin child is replaced");
+    /* The departed code's `window` is the frame's proxy, which shows the
+     * new same-origin document, as Chrome 159's does (kit
+     * chrome_f36_nav.txt): it reads and writes there. */
     door_run(page.realm,
-        "denied(()=>leftRead());denied(()=>leftWrite('late'));"
         "assert(frames[0].x===undefined&&!('x' in frames[0]),'the new document has no x');"
+        "assert(leftRead()===undefined,'the departed function reads the new window');"
+        "leftWrite('late');assert(frames[0].x==='late','and writes it');"
         "frames[0].handed=leftRead;frames[0].handedWrite=leftWrite;",
-        "frames door own realm: a departed document's function reaches nothing");
+        "frames door own realm: a departed document's function reaches the window its frame shows");
     door_run(next.realm,
-        "denied(()=>handed());denied(()=>handedWrite('late'));"
-        "assert(window.x===undefined&&typeof x==='undefined','and its window has none');"
+        "assert(handed()==='late'&&x==='late','the departed function reads this window');"
+        "handedWrite('later');assert(x==='later','and writes it');"
         "window.x='new';assert(x==='new'&&parent.frames[0].x==='new','the new document\\'s own window');",
         "frames door own realm: the new document, handed the departed function");
     door_close(&page);

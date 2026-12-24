@@ -1367,6 +1367,13 @@ static JSValue clone_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "structuredClone needs a value");
+    /* A window no longer eligible for activity (d_activity_eligible: here,
+     * its realm retired, its frame removed or navigated away from) answers
+     * undefined before reading anything, as Chrome 159 does
+     * (kit chrome_recv.txt): nothing is copied, nothing is detached, and a
+     * port in the transfer list stays its sender's, where it would otherwise
+     * land on a window that never delivers. */
+    if (!d_activity_eligible(dom)) return JS_UNDEFINED;
     JSValue *transfer;
     size_t count;
     if (d_clone_transfer(dom, ctx, argc, argv, 1, &transfer, &count) < 0) {

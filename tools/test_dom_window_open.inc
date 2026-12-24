@@ -1197,6 +1197,12 @@ static void wo_frames_cases(void)
     JS_FreeValue(rctx, rglobal);
     check(os64_js_task_end(runtime, OS64_JS_ABI_ID, &out) == OS64_JS_OK, "window.open frames: its task ends");
     wo_realm_run(retiring.realm,
+        "globalThis.later=w=>{const o=w.open('/late');if(o===null)return 'null';"
+        "const r=[o.opener===w?'opener':'other'];"
+        "for(const f of [()=>{o.location.href='/n'},()=>o.location.replace('/r'),()=>{o.location='/s'}])"
+        "try{r.push(String(f()))}catch(e){r.push(e.name)}return r.join()};",
+        "window.open frames: a function the frame keeps for after its retirement");
+    wo_realm_run(retiring.realm,
         "let r;try{r=open({toString(){retire();return '/x'}})}catch(x){r=x}"
         "assert(r===null,'a window that stopped delivering opens nothing');",
         "window.open frames: a frame retired inside a conversion");
@@ -1230,6 +1236,48 @@ static void wo_frames_cases(void)
     check(wo.ended == 3 && wo.ended_context == c7, "window.open frames: the unlinked asker ended once");
     check(os64_dom_context_discard(c7, os64_dom_context_generation(c7), &out) == OS64_JS_OK && wo.ended == 3,
           "window.open frames: its discard ends nothing more");
+    /* The retired frame's kept function, called by the top on the top's
+     * window: Chrome 159 opens a window, whose opener the retired code
+     * reads (kit chrome_f36_retired.txt, `rt_a removed open t`). The ask is
+     * the entry's, the top's, as for the top's own call, so the host puts
+     * the top's question (its popups setting and its sandbox): the retired
+     * caller is no way around it. Its navigations of that window are taken
+     * and dropped, as its own window's Location takes them (`rt_a removed
+     * hrefset t`, `rt_b removed assign t`). */
+    unsigned asks = wo.opens, navigates = wo.navigates;
+    wo.open_to = 1;
+    wo_realm_run(realm,
+        "const r=document.getElementById('six').contentWindow.later(window);"
+        "assert(r==='opener,undefined,undefined,undefined','the retired code opens, reads the opener and navigates "
+        "nothing: '+r);",
+        "window.open frames: a retired frame's function opens a window for the top");
+    check(wo.opens == asks + 1 && wo.asked_source == top && wo.asked_context == NULL,
+          "window.open frames: asked once, as the top's own open is");
+    check(wo.navigates == navigates, "window.open frames: and the retired code's navigations asked nothing");
+    wo.open_to = -1;
+    asks = wo.opens;
+    /* A removed frame's own job, whose entry is the removed frame: null,
+     * nothing asked (its window is not fully active). */
+    os64_dom_child_t jobber = wo_child(cluster, &a, "https://a.test/jobber");
+    wo_realm_run(realm, "const f=document.createElement('iframe');f.id='jobber';document.body.append(f);",
+                 "window.open frames: a frame whose job runs after its removal");
+    os64_dom_context_t *cj = os64_dom_context_create(cluster, root, jobber.binding,
+                                                     native_id(document->document, "jobber"), "jobber", &out).context;
+    check(cj != NULL, "window.open frames: the frame with a job holds a window");
+    wo_provide(jobber.binding, 0);
+    wo_realm_run(jobber.realm,
+        "globalThis.P=parent;globalThis.res='pending';"
+        "new Promise(r=>globalThis.go=r).then(()=>{res=String(P.open('/job'))});",
+        "window.open frames: the job waits");
+    wo_realm_run(realm, "globalThis.kept=document.getElementById('jobber').contentWindow;"
+                        "document.getElementById('jobber').remove();",
+                 "window.open frames: the frame with a job removed");
+    check(cj == NULL || os64_dom_context_discard(cj, os64_dom_context_generation(cj), &out) == OS64_JS_OK,
+          "window.open frames: and discarded");
+    wo_realm_run(realm, "kept.go();", "window.open frames: its job let go");
+    wo_realm_run(realm, "assert(kept.res==='null','a removed frame\\'s job opens nothing: '+kept.res);",
+                 "window.open frames: the removed frame's job ran");
+    check(wo.opens == asks, "window.open frames: and asked nothing");
     /* The top's own asks never end a context; a frame discarded by the top's
      * replacement ends after the commit. */
     wo_realm_run(first.realm, "open('/v');", "window.open frames: the same-origin frame asks");

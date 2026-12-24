@@ -397,6 +397,18 @@ page's script can see them.
   setter, as yonder does at the top page (DEBTS.md, "A frame's own
   `location.hash = x` is seen by its script only after its task"; tracker
   row F.7.23).
+- **A navigated-away window's member, called on its frame's window proxy,
+  answers for the old window.** Code that kept one of the old window's
+  own members (`const get = Object.getOwnPropertyDescriptor(window,
+  'document').get`) and calls it on the proxy after the frame has moved
+  on (`get.call(frames[0])`) is answered about the old window, its old
+  document; Chrome 159 answers about the window the proxy shows now. The
+  old code's bare names (`document`, `setTimeout`) reach libdom with the
+  same receiver as that call, and Chrome answers those about the old
+  window, so libdom takes its frame's proxy as the old window for both
+  (libdom `core.c` `d_member_callback`, IFRAME.md F3.6 as built). A read
+  through the proxy (`frames[0].document`) finds the new window's member
+  and answers as Chrome does.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

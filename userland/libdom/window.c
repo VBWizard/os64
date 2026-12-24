@@ -718,6 +718,12 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
         if (!document && !context->discarded) return navigation_denied(ctx);
     }
     bool reads_url = !set && (member <= L_ORIGIN || member == L_TO_STRING);
+    /* A removed frame's window keeps its document (the discarded context
+     * still names it), and its Location reads that document's address, as
+     * Chrome's does (kit chrome_f36.txt, k_a: `about:srcdoc`, the src). Only
+     * the reads: nothing navigates a discarded context. */
+    if (!document && reads_url && context && context->discarded && context->window == relevant)
+        document = relevant;
     if (!document) {
         if (reads_url) {
             const char *blank = member == L_HREF || member == L_TO_STRING ? "about:blank" :
@@ -734,9 +740,36 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
         }
         return JS_UNDEFINED;
     }
+    /* An act asks who acts too: the incumbent, the navigation's source, must
+     * be a binding that may act, so a retired realm's code navigates to no
+     * address whether or not the window has a context (context_navigate asks the
+     * same of a context's navigation). The access check above asked only an
+     * origin, which a retired realm's code may still be compared by. Such
+     * code is answered as Chrome 159 answers it: its address converted and
+     * neither parsed nor followed, nothing thrown (kit
+     * chrome_f36_retired.txt, `hrefset`, `lochash`, `locnav`, `assign`,
+     * `sethash`, `search`, and `badhref`, a bad address answering nothing).
+     * A reload names no source but the document, and Chrome's reloads for
+     * such code (`reload`), so it goes on to the entry's check. An
+     * incumbent that is no binding of the page is refused. */
+    if (!reads_url && relevant->binding_origin && !origin_settings(relevant, OS64_JS_SETTINGS_INCUMBENT)) {
+        if (!d_origin_binding(relevant, OS64_JS_SETTINGS_INCUMBENT)) return navigation_denied(ctx);
+        if (member != L_RELOAD) {
+            if (set || member == L_ASSIGN || member == L_REPLACE) {
+                DString text;
+                if (!d_string(relevant, ctx, value, &text)) return JS_EXCEPTION;
+                d_string_free(relevant, &text);
+            }
+            return JS_UNDEFINED;
+        }
+    }
     if (context && !cross_origin && (reads_url || member == L_RELOAD ||
             (set && member != L_HASH))) {
-        os64_dom_t *entry = origin_settings(document, OS64_JS_SETTINGS_ENTRY);
+        /* A read asks only whose code reads, a retired realm's included
+         * (d_origin_binding); a reload or a set acts, so its entry must be
+         * a binding that may act. */
+        os64_dom_t *entry = reads_url ? d_origin_binding(document, OS64_JS_SETTINGS_ENTRY)
+                                      : origin_settings(document, OS64_JS_SETTINGS_ENTRY);
         if (!entry || !way_origin_same(entry->binding_origin, document->binding_origin))
             return navigation_denied(ctx);
     }

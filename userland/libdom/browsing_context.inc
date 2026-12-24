@@ -144,7 +144,12 @@ static void context_unlink(DBrowsingContext *context)
     context->previous_sibling = context->next_sibling = NULL;
 }
 
-static void context_retire(os64_dom_t *binding)
+/* `removed`: the binding's frame is going (the context is discarded, or is
+ * a descendant of one discarded), not navigated away from. Its realm then
+ * retires as removed, which keeps its promise jobs running as Chrome does
+ * (libjs runtime.c, job_eligible's table); a realm already retired keeps
+ * the kind it retired with. */
+static void context_retire(os64_dom_t *binding, bool removed)
 {
     if (!binding) return;
     os64_js_outcome_t out;
@@ -153,7 +158,9 @@ static void context_retire(os64_dom_t *binding)
      * ran. Retirement is an allocation-free mark, allowed inside a callback,
      * with a fresh outcome and no callbacks; refusal here would violate the
      * native transaction's embedding invariants. */
-    if (os64_dom_depart(binding, &out) != OS64_JS_OK) os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
+    os64_js_status_t status = removed ? os64_js_realm_retire_removed(binding->realm, OS64_JS_ABI_ID, &out)
+                                      : os64_dom_depart(binding, &out);
+    if (status != OS64_JS_OK) os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
 }
 
 /* The one place a frame-element link is let go: the node hold taken at
@@ -567,12 +574,13 @@ static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t
 /* Each descendant of `context` is retired and discarded and lets go of its
  * frame element; one that asked for a window is marked ended_owed, which
  * the caller pays once its commit is whole (context_change_ended).
+ * `removed` is context_retire's: true when `context` itself is discarded.
  * Allocation-free, no host callback, no engine entry. */
-static void context_discard_descendants(DBrowsingContext *context)
+static void context_discard_descendants(DBrowsingContext *context, bool removed)
 {
     for (DBrowsingContext *at = context->cluster->contexts; at; at = at->registry_next) {
         if (at->discarded || !context_descendant(at, context)) continue;
-        context_retire(at->active);
+        context_retire(at->active, removed);
         context_release_frame(at);
         context_unlink(at);
         at->active = NULL;
@@ -588,8 +596,8 @@ static void context_discard_descendants(DBrowsingContext *context)
  * of its frame element too, a replaced one keeps it. */
 static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard)
 {
-    context_retire(context->active);
-    context_discard_descendants(context);
+    context_retire(context->active, discard);
+    context_discard_descendants(context, discard);
     context->active = discard ? NULL : candidate;
     context->generation++;
     context->initial = false;

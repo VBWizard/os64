@@ -153,10 +153,18 @@ static void dom_binding_authority_cases(void)
         check(JS_IsException(result),"authority: missing host settings refuse before member read");
         if(JS_IsException(result)){JSValue e=JS_GetException(ce_contexts[2]);JS_FreeValue(ce_contexts[2],e);}
         JS_FreeValue(ce_contexts[2],result);JS_FreeValue(ce_contexts[2],getter);JS_FreeValue(ce_contexts[2],loc);JS_FreeValue(ce_contexts[2],global);
-        realm_script(ce_realms[0],"retireC();denied(()=>Reflect.apply(C.getHref,C.loc,[]))",
-            "authority: retained member refuses departed target");
-        realm_script(ce_realms[0],"retireA();denied(()=>Reflect.apply(B.replace,B.loc,['https://destination.test/']))",
-            "authority: retired caller cannot use a cross-origin-exempt method");
+        /* A retired window's Location reads its document's address, as a
+         * removed frame's does in Chrome 159 (kit chrome_f36.txt, `k_a act
+         * removed same after href`). */
+        realm_script(ce_realms[0],"retireC();assert(typeof Reflect.apply(C.getHref,C.loc,[])==='string')",
+            "authority: retained member reads a departed target's address");
+        /* A retired caller's navigation is taken and dropped: Chrome 159's
+         * removed and navigated-away frames' code is told nothing and
+         * navigates nothing (kit chrome_f36_retired.txt, `rt_a removed
+         * lochash B`). */
+        realm_script(ce_realms[0],"retireA();assert(Reflect.apply(B.replace,B.loc,['https://destination.test/'])===undefined)",
+            "authority: retired caller's cross-origin-exempt method answers nothing");
+        check(!os64_dom_take_navigation(f.bindings[1],&ask),"authority: and asks no navigation");
         ce_close(&f);
     }
 }

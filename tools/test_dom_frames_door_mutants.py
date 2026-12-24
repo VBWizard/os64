@@ -199,7 +199,7 @@ mutants = [
     ('keep-commit-an-outlived-record', KEEP, COMMIT,
      COMMIT.replace(' !keep_context_fit(context, keep->expected) ||', '')),
     ('keep-commit-keeps-descendants', KEEP,
-     '    context_discard_descendants(context);\n', ''),
+     '    context_discard_descendants(context, false);\n', ''),
     ('keep-commit-same-generation', KEEP, '    context->generation++;\n', ''),
     ('keep-commit-still-initial', KEEP, '    context->initial = false;\n', ''),
     # The window the arrived document is given: its address, referrer and
@@ -401,10 +401,75 @@ mutants = [
      '    }\n',
      '    if (dom->options.sandbox_refused != NULL)\n'
      '        dom->options.sandbox_refused(dom->options.host_opaque, sentence);\n'),
+    # A retired realm (IFRAME.md F3.6 as built), against the window-identity
+    # probe: the removal mark on a navigation and missing on a discard, a
+    # removed frame's descendant retired as navigated, the page's drain
+    # leaving a removed realm's jobs open, and an origin question answered
+    # by a binding that may act.
+    ('retire-navigation-as-removal', CONTEXTS,
+     '    context_retire(context->active, discard);\n', '    context_retire(context->active, true);\n',
+     '--window-identity'),
+    ('retire-discard-as-navigation', CONTEXTS,
+     '    context_retire(context->active, discard);\n', '    context_retire(context->active, false);\n',
+     '--window-identity'),
+    ('retire-descendant-as-navigation', CONTEXTS,
+     '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
+     '--window-identity'),
+    ('retire-drain-leaves-jobs', CORE,
+     '        (void)os64_js_realm_close_jobs(dom->realm, OS64_JS_ABI_ID, &closed);\n', '',
+     '--window-identity'),
+    ('retire-origin-asks-a-live-binding', CORE,
+     '        if (binding->realm == realm && binding->binding_origin && !d_closed(binding)) return binding;\n',
+     '        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;\n',
+     '--window-identity'),
+    # A retired caller's access by origin alone (core.c member_access): a
+    # retired sandboxed caller compared by its opaque origin, a retired
+    # caller given a cross-origin window's exempt members as a live one is,
+    # and a caller whose page has gone refused.
+    ('retire-access-skips-origin', CORE,
+     '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
+     '        (!cross_origin && d_delivery_active(source) &&\n'
+     '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
+     '--window-identity'),
+    ('retire-access-refuses-exempt', CORE,
+     '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
+     '        ((!cross_origin || !d_delivery_active(source)) &&\n'
+     '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
+     '--window-identity'),
+    ('retire-access-gone-page-reads', CORE,
+     '    if ((!retained_relevant && d_closed(target)) || d_closed(source) || !source->binding_origin ||\n',
+     '    if ((!retained_relevant && d_closed(target)) || !source || !source->binding_origin ||\n',
+     '--window-identity'),
+    # The acts of a retired caller (window.c location_member, message.c,
+    # window_open.inc): its navigations taken and dropped after the
+    # conversion, its reload made, its post's source null once its context
+    # shows another document, and its window.open's handle read by origin.
+    ('retire-location-navigates', WINDOW,
+     '            return JS_UNDEFINED;\n        }\n    }\n    if (context && !cross_origin && (reads_url',
+     '        }\n    }\n    if (context && !cross_origin && (reads_url',
+     '--window-identity'),
+    ('retire-location-unconverted', WINDOW,
+     '        if (member != L_RELOAD) {\n            if (set || member == L_ASSIGN || member == L_REPLACE) {\n',
+     '        if (member != L_RELOAD) {\n            if (false) {\n',
+     '--window-identity'),
+    ('retire-location-reload-dropped', WINDOW,
+     '        if (member != L_RELOAD) {\n', '        if (true) {\n',
+     '--window-identity'),
+    ('retire-post-source-shown', MESSAGE,
+     ': context->window != poster ? JS_NULL : d_window_proxy(', ': d_window_proxy(',
+     '--window-identity'),
+    ('retire-open-reader-acts', OPEN,
+     'any->binding_origin ? d_origin_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
+     'any->binding_origin ? d_settings_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
+     '--window-open'),
+    ('retire-handle-navigate-refused', OPEN,
+     '    if (!source && d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT)) {\n',
+     '    if (false) {\n',
+     '--window-open'),
 ]
 
 caught, missed, unbuilt = [], [], []
-for name, relative, old, new in mutants:
+for name, relative, old, new, *probe in mutants:
     if args.only and args.only not in name:
         continue
     path = root / relative
@@ -419,7 +484,8 @@ for name, relative, old, new in mutants:
         path.write_text(text.replace(old, new))
         with log.open('w') as out:
             try:
-                result = subprocess.run(['bash', '-c', CASES], cwd=root, stdout=out, stderr=out,
+                cases = f'bash tools/test_dom_host.sh {probe[0]}' if probe else CASES
+                result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out,
                                         env=dict(os.environ), timeout=2400)
                 code = result.returncode
             except subprocess.TimeoutExpired:

@@ -575,6 +575,7 @@ static void realm_failure_order_cases(void)
 
 
 #include "retirement.h"
+#include "removal.h"
 #include "staging.h"
 #include "global_this.h"
 #include "global_receiver.h"
@@ -613,6 +614,7 @@ static void realm_cases(void)
     host_promise_capability_cases();
     host_promise_forwarding_cases();
     retirement_cases();
+    removal_cases();
     staging_cases();
     realm_identity_cases();
     realm_rejection_cases();

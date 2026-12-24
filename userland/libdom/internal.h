@@ -1568,6 +1568,12 @@ bool d_location_access(os64_dom_t *, JSContext *, bool);
  * realm), or NULL: outside a checked settings scope, for a realm no such
  * member owns, and for a binding in no cluster. */
 os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
+/* WHOSE code holds the role, for a question of origin alone (may this code
+ * read that window?): d_settings_binding's search, but a binding whose realm
+ * retired (its frame removed or navigated away from) still answers, since
+ * its functions still run; a closed one does not. Never an act's entry,
+ * incumbent or source: what may ACT is d_settings_binding's answer. */
+os64_dom_t *d_origin_binding(os64_dom_t *any, os64_js_settings_role_t role);
 /* window.postMessage's steps with the target already chosen (message.c), for
  * the cross-origin proxy's postMessage as for the Window's own member. */
 JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);

@@ -994,7 +994,10 @@ static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, J
 
 // document.defaultView: the window, which is where a page that reaches
 // getComputedStyle through its document finds it; null for a document with
-// no window (HTML: one made by document.implementation).
+// no window (HTML: one made by document.implementation), and for a document
+// that is no longer its browsing context's active one: its frame removed
+// (from the removing task on) or navigated away from, as Chrome answers
+// (kit chrome_f36.txt and chrome_f36_nav.txt).
 static JSValue default_view(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                             int magic, JSValue *data)
 {
@@ -1006,6 +1009,8 @@ static JSValue default_view(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (node->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
     os64_dom_t *owner = d_owner(dom, node);
     if (!owner || node != owner->document->document) return JS_NULL;
+    const DBrowsingContext *browsing = owner->browsing_context;
+    if (browsing && (browsing->discarded || browsing->frame_removed || browsing->active != owner)) return JS_NULL;
     return d_window_identity(owner, ctx);
 }
 

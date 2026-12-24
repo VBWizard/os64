@@ -54,7 +54,12 @@ static void dom_location_context_cases(void)
             "assert(oldLoc.origin==='https://url-only.test');",
             "Location: retained identity reads the current document after provider detachment");
         check(f.cluster->bytes==charge,"Location: lookup adds no retained native allocation");
-        realm_script(ce_realms[0],"denied(()=>C.assign.call(oldLoc,'next'));Reflect.apply(C.assign,oldLoc,['next'])","Location: old assign targets replacement");
+        /* A navigated-away realm's builtin (C's call) is the native caller
+         * of the first assign: whose code that is decides only an origin
+         * (d_origin_binding), and the act is the entry's, the page's, as
+         * Chrome 159 lets a removed frame's builtins run (kit chrome_f36.txt,
+         * `call`). Both ask; the later request is the one dispatched. */
+        realm_script(ce_realms[0],"C.assign.call(oldLoc,'next');Reflect.apply(C.assign,oldLoc,['next'])","Location: old assign targets replacement");
         check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.seen.target==same.binding&&
             n.enqueued.source==f.bindings[0]&&n.enqueued.entry==f.bindings[0]&&n.seen.target_generation==2&&
             !strcmp(n.seen.snapshot.source_url,"https://source-a.test/")&&
