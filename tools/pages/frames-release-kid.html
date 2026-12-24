@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames-release's parsed frame</title>
+<!-- frames-release-cell.html's parsed document: its script asks for a
+     sheet that arrives late (pages_serve.py's ?delay) and sends the frame
+     to a 204 at its DOMContentLoaded, the sheet still arriving. -->
+<script>
+var l = document.createElement('link');
+l.rel = 'stylesheet';
+l.href = 'frames-release-held.css?delay=4000&k=parsed';
+document.head.appendChild(l);
+addEventListener('DOMContentLoaded', function () {
+    parent.asking();
+    location.href = 'frames-nocontent.html?status=204&k=parsed';
+});
+</script>
+<p>parsed</p>
