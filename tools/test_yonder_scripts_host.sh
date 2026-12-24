@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# A failed run keeps its folder to be looked at, so each run first clears
+# this test's old ones (tools/host_tmp_sweep.sh says which and when).
+bash tools/host_tmp_sweep.sh os64-yonder-scripts
 work=$(mktemp -d -t os64-yonder-scripts.XXXXXX)
 cleanup() {
     result=$?
     if [ "$result" -eq 0 ] && [ "${YONDER_SCRIPTS_KEEP:-0}" = 0 ]; then
-        rm -rf "$work"
+        # Removed by the name mktemp gave it, never by the variable alone.
+        case "$work" in
+        */os64-yonder-scripts.??????) rm -rf -- "$work" ;;
+        esac
     else
-        echo "Yonder script artifacts: $work" >&2
+        echo "Yonder script artifacts: $work (swept once stale: tools/host_tmp_sweep.sh)" >&2
     fi
 }
 trap cleanup EXIT
