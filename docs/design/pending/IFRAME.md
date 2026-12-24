@@ -598,7 +598,14 @@ declaration, the event, the range, the walker, the `matchMedia` list,
 the `structuredClone` copy); what it throws is made in its own realm,
 as Chrome 159 makes it, with Chrome's two exceptions kept (a WebIDL
 default `toJSON`'s object is the member's, `structuredClone`'s
-DataCloneError the receiver's). A Window member called
+DataCloneError the receiver's). A promise a member's steps make (a
+SubtleCrypto method's, fetch's, a body's or a blob's read, `decode`,
+`play`, the fullscreen pair, `lock`, `whenDefined`, `replace`) is the
+receiver's realm's, and so is what a step rejects it with, while a
+refusal before the steps (conversion, normalization) is a promise of
+the member's realm, both as Chrome 159 makes them for a live frame's
+member and a removed one's (the kit's chrome_f36b_d.txt; internal.h
+`d_object_realm`). A Window member called
 with no `this` keeps its own window as the default receiver, and Window
 and Location keep their own checks (`d_member_access`). WebIDL asks no
 security question of these objects, since a script reaches another
@@ -619,8 +626,7 @@ a Selection, a Range's clone, a Performance's clock and entry list and
 a document's makers answer, made in the removed frame's realm. Where it
 differs, the DEBTS.md rows booked with F3.7 say what: what asks a
 removed document's host service (Navigator, Screen, a mark, a Range's
-rects, a MediaQueryList's match), a SubtleCrypto method's rejection
-made in the receiver's realm, a cross-origin window's `postMessage` called
+rects, a MediaQueryList's match), a cross-origin window's `postMessage` called
 on another window, a navigation entry's members, `location` on
 `Document.prototype`, a removed frame's interfaces, the
 members the sweep did not read (named there, with what it did read), the
