@@ -28,9 +28,9 @@ if (k === 'parsed') {
     // DOMContentLoaded, its late sheet still arriving.
     a.src = 'frames-release-kid.html';
 } else if (k === 'written') {
-    written('<link rel="stylesheet" href="frames-nocontent-held.css?delay=4000&k=written"><p>written</p>', true);
+    written('<link rel="stylesheet" href="frames-release-held.css?delay=4000&k=written"><p>written</p>', true);
 } else if (k === 'open') {
-    written('<link rel="stylesheet" href="frames-nocontent-held.css?delay=4000&k=open"><p>written', false);
+    written('<link rel="stylesheet" href="frames-release-held.css?delay=4000&k=open"><p>written', false);
 } else if (k === 'inner') {
     written('<iframe src="frames-nocontent-kid.html?delay=4000&k=inner"></iframe><p>written</p>', true);
 }

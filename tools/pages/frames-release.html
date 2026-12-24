@@ -20,7 +20,10 @@ page, with a frame inside it sent to a 204 while something arrives four
 seconds late; the line says when that page's <code>load</code> came.
 A document a navigation parsed holds the load for its late sheet; one a
 script wrote with <code>document.open()</code> holds it for nothing but a
-frame inside it still loading. It needs no pressing: wait about fifteen
+frame inside it still loading. What to look at in the small frames:
+each late sheet turns its kept document's text blue when it lands, and
+the late frame shows "the frame's document"; the line, not the colour,
+says whether the page waited. It needs no pressing: wait about fifteen
 seconds for the lines. Every line should read <code>pass</code>, as it
 does in other browsers; the title says how many passed. A
 <code>FAIL</code> line says what it saw in brackets.</p>
