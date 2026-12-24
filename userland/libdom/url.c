@@ -97,7 +97,7 @@ bool d_address_origin(const char *url, way_origin_t *out)
 
 void d_document_origin(const os64_dom_t *dom, way_origin_t *out)
 {
-    *out = *d_document_origin_at(dom);
+    *out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;
 }
 
 const way_origin_t *d_document_origin_at(const os64_dom_t *dom)
