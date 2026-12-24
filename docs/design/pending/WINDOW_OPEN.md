@@ -1607,8 +1607,8 @@ policy moves when the old document departs.
 |---|---|---|
 | a window starts | an ordinary start | `s_coop` = unsafe-none, opaque origin, initial blank |
 | an opened window starts | the start's NAVIGATE read | `s_coop` = its `opener_policy` less one (unsafe-none for 0), the initiator's origin, initial blank (the popup variant of the check) |
-| `s_coop` | a top-level head taken | `way_coop_switch` against `s_coop`. A switch, at once: every link told then severed (`OWL_SEVER_POLICY`), the window's name cleared, `policy switches` counted, whatever the body does after. Either way the head's policy, its origin and not-blank wait on the stream (`g.stream.coop`, owed) |
-| owed | the old page departs (`stream_parser`, where every navigation's page is first parsed: a fetched page, a text body, a picture's or sound's page, a file) | the owed policy becomes `s_coop` |
+| `s_coop` | a top-level head taken | `way_coop_switch` against `s_coop`. A switch, at once: every link told then severed (`OWL_SEVER_POLICY`), `policy switches` counted, whatever the body does after (the window's name was cleared here too until IFRAME F3.8 moved its clear to the departure, the next row). Either way the head's policy, its origin and not-blank wait on the stream (`g.stream.coop`, owed) |
+| owed | the old page departs (`stream_parser`, where every navigation's page is first parsed: a fetched page, a text body, a picture's or sound's page, a file) | the owed policy becomes `s_coop`, and a head that switched clears the window's name (F3.8, yonder.c § The window's name) |
 | owed | the load ends with no page (`stream_failed`, `stream_drop`, Stop) | dropped with the stream: `s_coop` is as it was, and a window opened after starts from it |
 | owed | a second navigation before the departure | the new trip's stream starts with nothing owed, and its own head decides |
 | a held start | END applied / the link ends / 2 s | the NAVIGATE is performed, counted by its ending |

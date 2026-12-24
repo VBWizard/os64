@@ -279,6 +279,9 @@ struct yonder_scripts {
     // (Kept), made before the cluster is.
     os64_dom_context_t *context;
     struct Kept *kept;
+    // The binding took the window's name (options.window_name_take), so its
+    // name is the window's from then on (yonder_scripts_window_name).
+    bool window_named;
     // The binding's origin (`frames`), which frame_origin gives a frame of
     // this page's document admitted with no origin of its own (the host
     // passes none for an about:blank document, whose origin is its
@@ -1524,15 +1527,15 @@ static bool frames_admit(yonder_scripts_t *s, const os64_dom_options_t *options,
 // The page's root context, showing its binding: the realm's global `this`
 // becomes its proxy. A refusal leaves the binding as it was; a context made
 // and then discarded departs the binding, which is finished here. Either
-// way the caller retires the host. `name` is the context's (window.name),
-// "" for none.
-static bool frames_root(yonder_scripts_t *s, const char *name, os64_js_outcome_t *out)
+// way the caller retires the host. The context is born with no name: the
+// window's is given after (window_named).
+static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
     if (member_refused(s)) {
         out->status = OS64_JS_HOST_FAILURE;
         return false;
     }
-    os64_dom_context_result_t root = os64_dom_context_create(s->kept->cluster, NULL, s->dom, NULL, name, out);
+    os64_dom_context_result_t root = os64_dom_context_create(s->kept->cluster, NULL, s->dom, NULL, "", out);
     if (root.context == NULL && root.consumed) {
         os64_js_outcome_t finish;
         (void)os64_dom_depart_finish(s->dom, &finish);
@@ -1800,17 +1803,29 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
         out->status = OS64_JS_HOST_FAILURE;
         return false;
     }
-    // A window a script opened says so, and gives its root context the
-    // name its opener asked for, at every top document: yonder makes a
-    // cluster for each, so this is how the name survives its navigations.
+    // A window a script opened says so, at every top document.
     os64_dom_link_t parent = OS64_DOM_NO_LINK;
     uint32_t opened_flags = 0;
-    const char *name = "";
-    bool opened = s->options.opened != NULL && s->options.opened(s->options.opaque, &parent, &opened_flags, &name);
+    bool opened = s->options.opened != NULL && s->options.opened(s->options.opaque, &parent, &opened_flags);
     // The root context last, with every provider in place and before any
     // author script runs in the realm, which the door asks of its host.
-    if (s->options.frames && !frames_root(s, name, out))
+    if (s->options.frames && !frames_root(s, out))
         return false;
+    // THE WINDOW'S NAME, taken from the window before any author script and
+    // given to the store the binding uses, the root context's or, with
+    // frames off, the binding's own: yonder makes a cluster for each top
+    // document, so this is how the name survives its navigations. Once
+    // taken it is this binding's, whatever the set answers, and a set that
+    // fails (no memory) leaves the document's name "": the page is still
+    // shown (yonder.c § The window's name).
+    if (s->options.window_name_take != NULL) {
+        size_t length = 0;
+        char *name = s->options.window_name_take(s->options.opaque, &length);
+        s->window_named = true;
+        if (name != NULL && os64_dom_window_name_set(s->dom, name, length) != OS64_JS_OK)
+            os64_debug_log("yonder: the window's name did not fit; the page reads it empty");
+        os64_free(name);
+    }
     // The host's hook, once the root context is made: it is asked only from
     // a script's read of a frame, and a script runs only in a runtime this
     // has made, so the root's runtime, binding and context exist whenever
@@ -5410,6 +5425,15 @@ void yonder_scripts_depart(yonder_scripts_t *s)
 {
     if (s != NULL && !s->dead)
         retire(s);
+}
+
+const char *yonder_scripts_window_name(const yonder_scripts_t *s, size_t *length)
+{
+    *length = 0;
+    if (s == NULL || s->frame != NULL || s->dom == NULL || !s->window_named)
+        return NULL;
+    const char *name = os64_dom_window_name(s->dom, length);
+    return name != NULL ? name : "";
 }
 
 void yonder_scripts_storage_forget(yonder_scripts_t *s)

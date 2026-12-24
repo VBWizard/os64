@@ -299,8 +299,10 @@ static void say(const char *fmt, ...)
 // The windows a script opens (the section WINDOWS A SCRIPT OPENS), asked
 // from the loop, the queued tasks, the scripts' options and the record.
 static const os64_dom_windows_t kWindows;
-static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flags, const char **name);
+static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flags);
+static char *windows_name_take(void *opaque, size_t *length);
 static void windows_retiring(void *opaque, const yonder_scripts_t *root);
+static void window_name_keep(const char *name, size_t length);
 static void windows_turn(void);
 static uint64_t windows_due(void);
 static uint64_t windows_message_at(const void *context);
@@ -4252,8 +4254,10 @@ static struct {
         way_head_t head;
         // The opener policy of the document the head makes (coop_commit):
         // the window's (s_coop) once the page on screen departs for it
-        // (stream_parser), and gone with the stream if it never does.
-        bool coop_owed;
+        // (stream_parser), and gone with the stream if it never does;
+        // `coop_switched` when that is a switch of browsing context group,
+        // which clears the window's name at the same moment.
+        bool coop_owed, coop_switched;
         way_coop_doc_t coop;
         os64_html_parser_t *parser; // NULL until the head (HTML), or until a text body's first bytes are in hand (stream_open)
         // The parse's document from the parse's finish (stream_finish)
@@ -25789,7 +25793,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
         .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
-        .windows = kWindows, .opened = windows_opened, .retiring = windows_retiring, .workers = kWorkers,
+        .windows = kWindows, .opened = windows_opened, .window_name_take = windows_name_take,
+        .retiring = windows_retiring, .workers = kWorkers,
         .keyboard_at = script_keyboard_at, .window_word = script_window_word};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
@@ -37604,10 +37609,44 @@ static void popups_use(yonder_popups_t popups)
     status_rest("Windows are off: the window the page asked for was not opened.");
 }
 // An opened window's start records (links_start_t is about 46 KiB, so
-// static storage), and the name HELLO gave it, as a string for the root
-// context of each of its top documents.
+// static storage).
 static links_start_t s_start;
-static char s_opened_name[OWL_NAME_MAX + 1];
+// THE WINDOW'S NAME (window.name). A window's name outlives its documents,
+// across every navigation of the window: a reload, a link, a form, a
+// redirect, a traversal (which shows the name as it stands, never as it
+// stood: an entry keeps none), to another origin and another site, with or
+// without an opener. It is cleared once, when a navigation's document is
+// committed into another browsing context group by the opener policy
+// (coop_departs); a load that ends with no page clears nothing. That is
+// Chrome 159's rule, captured row by row (the frames-f3 kit's
+// chrome_f38.txt), but for a 204 or 205: yonder shows a blank document for
+// one, so a switch it carries clears the name where Chrome stays on the
+// page and keeps it (DEBTS.md, a navigation answered 204 or 205).
+// yonder gives each top document a binding of its own, so the window
+// carries the name between them here: the opener's HELLO gives the first
+// (windows_start); the next document's binding TAKES it before any author
+// script (windows_name_take, scripts.h window_name_take), which leaves the
+// window holding none while that binding holds it; and the binding's
+// retire gives it back (windows_retiring), whatever the retire's cause, so
+// a navigation that never makes a page, and a page with no scripts, leave
+// it where it is. A copy that cannot be had is "", and the navigation goes
+// on. The retire runs at page_departs, and yonder fires no beforeunload,
+// pagehide, visibilitychange or unload there (DEBTS.md, handlers for
+// events yonder never raises), so no script runs between the last set and
+// the copy. Chrome takes the name after beforeunload's listeners (a name
+// they set is carried) and before pagehide's and visibilitychange's (a
+// name they set is not); its unload listeners did not run (t_beforeunload,
+// t_pagehide, t_visibility, t_unload). Raising those events puts
+// beforeunload before the retire and the other three after it.
+// With frames off the name is the binding's own (libdom's frameless store)
+// and is carried the same way, but it is not a name anything finds: no
+// context holds it, so `window.open(url, name)` with the window's own name
+// opens another window (asked as any open is) where with frames on it
+// navigates this one, and a link whose `target` names it is followed in its
+// own document, as any named target is (DEBTS.md, a link or a form whose
+// target names a window).
+static char *s_window_name;
+static size_t s_window_name_length;
 // The start's NAVIGATE, waiting for the opener's first cookies (links_hold;
 // windows_start, windows_turn).
 static bool s_start_held;
@@ -38263,7 +38302,7 @@ static const os64_dom_windows_t kWindows = {NULL, windows_open, windows_link, wi
 
 // scripts.h's `opened`: at each top document's runtime, before any author
 // script. An ordinary window, and one whose start was not whole, is none.
-static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flags, const char **name)
+static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flags)
 {
     (void)opaque;
     if (!s_opened || !s_start.ok)
@@ -38271,15 +38310,50 @@ static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flag
     *parent = links_parent(s_links);
     *flags = OS64_DOM_OPENED_BY_SCRIPT | ((s_start.hello.bits & OWL_HELLO_POPUP) ? OS64_DOM_OPENED_POPUP : 0) |
              (links_disowned(s_links) ? OS64_DOM_OPENED_DISOWNED : 0);
-    *name = s_opened_name;
     return true;
 }
 
+// The window's carried name (§ The window's name) made `length` bytes at
+// `name`, a copy of its own; "" when they are none or the copy cannot be had.
+static void window_name_keep(const char *name, size_t length)
+{
+    os64_free(s_window_name);
+    s_window_name = NULL;
+    s_window_name_length = 0;
+    if (name == NULL || length == 0)
+        return;
+    char *copy = length < SIZE_MAX ? os64_malloc(length + 1) : NULL;
+    if (copy == NULL) {
+        os64_debug_log("yonder: no memory to carry the window's name; the next page reads it empty");
+        return;
+    }
+    os64_memcpy(copy, name, length);
+    copy[length] = '\0';
+    s_window_name = copy;
+    s_window_name_length = length;
+}
+
+// scripts.h's `window_name_take`: the carried name handed over whole.
+static char *windows_name_take(void *opaque, size_t *length)
+{
+    (void)opaque;
+    char *name = s_window_name;
+    *length = s_window_name_length;
+    s_window_name = NULL;
+    s_window_name_length = 0;
+    return name;
+}
+
 // scripts.h's `retiring`: the root's cluster goes, and the links its
-// frames filed with it.
+// frames filed with it; and the window's name comes back from its binding,
+// when the binding took it (§ The window's name).
 static void windows_retiring(void *opaque, const yonder_scripts_t *root)
 {
     (void)opaque;
+    size_t length;
+    const char *name = yonder_scripts_window_name(root, &length);
+    if (name != NULL)
+        window_name_keep(name, length);
     if (s_links != NULL)
         links_cluster_retired(s_links, root);
 }
@@ -38793,8 +38867,10 @@ static uint64_t windows_due(void)
 // table at its first open.
 static void windows_start(int32_t in, int32_t out, int32_t copy)
 {
-    span_text(s_start.hello.name, s_opened_name, sizeof(s_opened_name));
     if (s_start.ok) {
+        // The name its opener asked for, the window's first (§ The window's
+        // name).
+        window_name_keep((const char *)s_start.hello.name.bytes, s_start.hello.name.length);
         // owl's 0 is no policy given; n is way_coop_t n - 1.
         char initiator[OWL_ORIGIN_MAX + 1];
         span_text(s_start.navigate.initiator, initiator, sizeof(initiator));
@@ -38822,33 +38898,41 @@ static void windows_start(int32_t in, int32_t out, int32_t copy)
 // THE OPENER POLICY (WINDOW_OPEN.md § WO.4b, as built; way/opener_policy.h).
 // A top-level head, as it is taken, is checked against the document on
 // screen: a switch cuts every link the window has at once (their pending
-// cookies told first, then SEVER with the policy's why), clears the
-// window's name, and is counted, whatever the body does after. The head's
-// own policy waits on the stream and becomes the window's when the page on
-// screen departs for it (coop_departs); a load that ends with no page
-// leaves the window's as it was. A head with no response behind it (a
-// file's) `decides` nothing: its document is unsafe-none.
+// cookies told first, then SEVER with the policy's why), and is counted,
+// whatever the body does after. The head's own policy waits on the stream
+// and becomes the window's when the page on screen departs for it
+// (coop_departs), and a switch clears the window's name then, with the
+// document committed: a load that ends with no page leaves the window's
+// policy and its name as they were (§ The window's name). A head with no
+// response behind it (a file's) `decides` nothing: its document is
+// unsafe-none.
 static void coop_commit(const way_head_t *head, bool decides)
 {
     way_origin_t origin;
     way_origin_of(head->url, 0, &origin);
     way_coop_t coop = decides ? head->opener_policy : WAY_COOP_UNSAFE_NONE;
-    if (decides && way_coop_switch(&s_coop, coop, &origin)) {
+    bool switched = decides && way_coop_switch(&s_coop, coop, &origin);
+    if (switched) {
         s_coop_switches++;
-        s_opened_name[0] = '\0';
         if (s_links != NULL)
             (void)links_policy_sever(s_links);
     }
     g.stream.coop = (way_coop_doc_t){coop, origin, false};
     g.stream.coop_owed = true;
+    g.stream.coop_switched = switched;
 }
 
+// After page_departs, whose retire gave the window's name back, so the
+// clear is the last word on it.
 static void coop_departs(void)
 {
     if (!g.stream.coop_owed)
         return;
     s_coop = g.stream.coop;
+    if (g.stream.coop_switched)
+        window_name_keep(NULL, 0);
     g.stream.coop_owed = false;
+    g.stream.coop_switched = false;
 }
 
 // After the teardown: CLOSING to the opener, an end to each window this one
@@ -41314,6 +41398,9 @@ int main(int argc, char **argv)
     window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts);
     g.page.scripts = NULL;
+    // The window's name goes with the window, its last binding's retire
+    // having given it back.
+    window_name_keep(NULL, 0);
     forms_drop();
     page_clear(&g.page);
     page_clear(&g.coming.page);
