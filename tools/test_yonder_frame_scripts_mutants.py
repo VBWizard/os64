@@ -906,7 +906,7 @@ mutants = [
     # navigation's in particular, so the old document's reaction runs.
     ('frame-every-discard-removal', SCRIPTS,
      '        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, removed, &out);',
-     '        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, true, &out);', LOAD),
+     '        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, removed || true, &out);', LOAD),
     ('frame-refused-navigation-removal', SCRIPTS,
      '    (void)frame_step(f, false, &busy);', '    (void)frame_step(f, true, &busy);', LOAD),
 ]
