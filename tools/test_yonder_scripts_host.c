@@ -23588,6 +23588,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_windows.inc"
 #include "test_yonder_window_name.inc"
 #include "test_yonder_fragment_doors.inc"
+#include "test_yonder_no_content.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23818,6 +23819,17 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"windows: text released");
         check(live==0,"windows: heap empty");
         printf("yonder windows (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_NO_CONTENT_ONLY")) {
+        /* Navigations answered 204 or 205 alone (test_yonder_no_content.inc). */
+        no_content_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"no content: text released");
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+        unseen_canvases_release();
+        check(live==0,"no content: heap empty");
+        printf("yonder no content (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_WINDOW_NAME_ONLY")) {
@@ -24092,6 +24104,7 @@ int main(void)
     title_fit_cases();
     windows_cases();
     window_name_cases();
+    no_content_cases();
     frames_root_cases();
     frames_child_cases();
     frames_turns_cases();

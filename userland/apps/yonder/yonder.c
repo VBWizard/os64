@@ -4666,7 +4666,12 @@ static void frame_view_paid(Page *c);
 static flow_point_t page_scroll(const Page *p);
 static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to);
 static void frame_parse_over(Page *c);
-typedef enum { FRAME_LEAVES_LOADED, FRAME_LEAVES_DEPARTED, FRAME_LEAVES_WAIT_RAN_OUT } frame_leaves_t;
+typedef enum {
+    FRAME_LEAVES_LOADED,
+    FRAME_LEAVES_DEPARTED,
+    FRAME_LEAVES_WAIT_RAN_OUT,
+    FRAME_LEAVES_NO_CONTENT
+} frame_leaves_t;
 static void frame_count_leave(Page *c, frame_leaves_t why);
 static void frame_count_join(Page *c);
 static uint64_t page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
@@ -5721,9 +5726,11 @@ static void frame_count_join(Page *c)
 
 // `c` leaves its parent's count, `why` saying how: its iframe's `load` was
 // dispatched (whatever its navigation came to, a refusal or a failure
-// included), it departed, or its parent's wait ran out on it
-// (`frame_held`, for the record). When the count reaches zero the wait, if
-// one is on, ends (its deadline cleared), and somebody looks at the Page
+// included), it departed, its parent's wait ran out on it (`frame_held`,
+// for the record), or its navigation was answered 204 or 205, which owes
+// its iframe no `load` at all (frame_no_content). When the count reaches
+// zero the wait, if one is on, ends (its deadline cleared), and somebody
+// looks at the Page
 // again, whether or not a script ran: a root that has met its own
 // conditions (frames_wait_set) and has not departed is owed its `load`
 // (page_load_owe); a frame parent's own load step may be ready, which its
@@ -6225,11 +6232,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         return;
     }
     // THE SUPERSEDE: the document shown until the load commits asks for no
-    // script more, its fetches cancelled, and is owed no DOMContentLoaded;
-    // its ready async and script-inserted scripts, its timers and its
-    // messages run until then (yonder_scripts_supersede says the whole of
-    // it; DIVERGENCES.md: HTML lets that document go on loading until the
-    // commit).
+    // script more, its fetches cancelled, and is owed neither its
+    // DOMContentLoaded nor its window's load; its ready async and
+    // script-inserted scripts, its timers and its messages run until then
+    // (yonder_scripts_supersede says the whole of it; DIVERGENCES.md: other
+    // browsers abort that document here, its readyState "complete"). A load
+    // answered 204 or 205 commits nothing and lifts the supersede, giving
+    // back nothing it dropped (frame_no_content).
     yonder_scripts_supersede(yonder_frame_member(c->frame_host));
     c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
     // A srcdoc document's bytes are the attribute's as it stands now, a
@@ -6784,6 +6793,25 @@ static void frame_load_finish(Page *c)
     frame_load_end(c, true);
 }
 
+// A FRAME'S NAVIGATION ANSWERED 204 OR 205 MAKES NO DOCUMENT: the load
+// ends, the frame keeps the document it shows, still live, and its iframe
+// hears no `load` for it, as in Chrome 159; its parent's `load` waits for
+// it no more. The supersede the navigation began with is lifted, so the
+// kept document asks for scripts again (yonder_scripts_unsupersede); what
+// the start dropped stays dropped, as in Chrome: a DOMContentLoaded or a
+// load the document was still owed never comes, and a script it was
+// fetching stays cancelled (DIVERGENCES.md says where the two part). The
+// record says what came, as a fact, since nothing failed.
+static void frame_no_content(Page *c)
+{
+    char line[32 + OS64_FETCH_URL_MAX];
+    os64_snprintf(line, sizeof(line), "%d: %s", (int)c->load->verdict.no_content, c->load->url);
+    yonder_diag_fact(frames_diag(c), "frame no content", line);
+    frame_load_end(c, true);
+    yonder_scripts_unsupersede(yonder_frame_member(c->frame_host));
+    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);
+}
+
 // The body has been taken to its end, or there was none: the parse is
 // ended, and is over (frame_load_finish) unless the end stopped at a
 // script (FrameLoad.ending), which the frame's turn finishes.
@@ -6792,9 +6820,12 @@ static void frame_load_done(Page *c)
     FrameLoad *l = c->load;
     char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
     if (!l->has_head) {
-        // No page: refused on the worker (the rule, and the address that
-        // drew it), or libway's sentence for what came instead.
-        if (l->verdict.frame != WAY_FRAME_ALLOWED) {
+        // No page: answered with no content, refused on the worker (the
+        // rule, and the address that drew it), or libway's sentence for
+        // what came instead.
+        if (l->verdict.no_content != 0) {
+            frame_no_content(c);
+        } else if (l->verdict.frame != WAY_FRAME_ALLOWED) {
             os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(l->verdict.frame), l->verdict.frame_at);
             uint32_t word = l->sandbox;
             frame_load_end(c, true);
@@ -13519,6 +13550,8 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
         way_metadata_navigation(&asked, by, &from);
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
+    // It goes even when the trip, answered 204 or 205, leaves that page on
+    // screen after all (stream_no_content): it is not asked again.
     bar_forget();
     // THE SPLIT (DOM.md § An address's fragment, at every door): what is
     // fetched is the address before its '#'; the fragment, as spelled, is
@@ -32711,6 +32744,28 @@ static bool stream_task(void)
     return g.stream.active && g.stream.serial == serial;
 }
 
+// A NAVIGATION ANSWERED 204 OR 205 MAKES NO DOCUMENT (HTML's navigate), so
+// the page on screen stays as it is: its address, its place in the session
+// and its scripts, for no head came to depart it or to apply an opener
+// policy; and its own status line comes back. Nothing failed, so the record
+// keeps no FAILED line, only what came. A traversal that came to one goes
+// nowhere, ended as stopped. A 205 resets nothing, as Chrome 159 resets no
+// form for one.
+static void stream_no_content(void)
+{
+    char status[16];
+    os64_snprintf(status, sizeof(status), "%d", (int)g.stream.verdict.no_content);
+    yonder_diag_fact(g.stream.diag, "no content", status);
+    stream_drop();
+    if (g.traversing)
+        traverse_end(true);
+    buttons_follow();
+    if (g.page.tree != NULL)
+        say_laid_out(g.laid_ms);
+    else
+        status_rest("");
+}
+
 // ONE TURN OF THE ARRIVING PAGE (DOM_D7.md § The stream's turn): a script
 // a verb connected with no `src` that libdom did not run inside the verb
 // (stream_connected), else
@@ -32881,6 +32936,10 @@ static bool stream_turn(void)
     }
     if (stream_streaming())
         return true;                    // chunks remain: next turn
+    if (!g.stream.verdict.page && g.stream.verdict.no_content != 0) {
+        stream_no_content();
+        return false;
+    }
     if (!g.stream.verdict.page) {
         // There never was a page: a head that did not come, or one that was
         // not a page. libway's sentence says which. One that was not a page,
@@ -37617,14 +37676,11 @@ static links_start_t s_start;
 // stood: an entry keeps none), to another origin and another site, with or
 // without an opener. It is cleared once, when a navigation's document is
 // committed into another browsing context group by the opener policy
-// (coop_departs); a load that ends with no page clears nothing. That is
-// Chrome 159's rule, captured row by row (the frames-f3 kit's
-// chrome_f38.txt), where HTML clears a top-level window's name at another
-// origin unless the window is one a script opened and still has its opener
-// (DIVERGENCES.md); but for a 204 or 205: yonder shows a blank
-// document for one, so a switch it carries clears the name where Chrome
-// stays on the page and keeps it (DEBTS.md, a navigation answered 204 or
-// 205).
+// (coop_departs); a load that ends with no page, a 204 or 205 among them,
+// clears nothing. That is Chrome 159's rule, captured row by row (the
+// frames-f3 kit's chrome_f38.txt and, for the 204, chrome_f39.txt), where
+// HTML clears a top-level window's name at another origin unless the window
+// is one a script opened and still has its opener (DIVERGENCES.md).
 // yonder gives each top document a binding of its own, so the window
 // carries the name between them here: the opener's HELLO gives the first
 // (windows_start); the next document's binding TAKES it before any author

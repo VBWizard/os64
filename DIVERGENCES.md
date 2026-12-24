@@ -347,13 +347,30 @@ page's script can see them.
   once.** When a frame's navigation is queued, every script its document
   is still fetching is cancelled and never runs, an `async` one included,
   a `src` script it prepares from then on fails as one whose address
-  cannot be fetched, and that document is owed no `DOMContentLoaded`.
-  Its ready async and script-inserted scripts, its timers and its
-  messages still run until the new document commits; a parse not yet
-  ended is cut there and never ends, so its `defer` scripts never run
-  (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
-  IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
-  its scripts fetched and run, until the new one commits.
+  cannot be fetched, and that document is owed neither its
+  `DOMContentLoaded` nor its window's `load`. Its ready async and
+  script-inserted scripts, its timers and its messages still run until
+  the new document commits; a parse not yet ended is finished on what
+  had arrived, the scripts in it unrun, and nothing more comes, so its
+  `defer` scripts never run; its `readyState` stays where it stood
+  (yonder.c `frame_navigate_to`, scripts.h `yonder_scripts_supersede`,
+  IFRAME.md F.7.18 as built). Chrome 159 aborts the document as the
+  navigation starts, as HTML's navigate does (the frames-f3 kit's
+  `chrome_f39.txt`, `kept_loading`): its parse stops where it is, what
+  had arrived thrown away, its `readyState` turns "complete" with a
+  `readystatechange`, its owed `DOMContentLoaded` and `load` never come,
+  and the scripts its parser was fetching never run; a script a script
+  inserted goes on being fetched and runs (`n_frame_alive204`), and its
+  sheets and pictures go on loading, holding its parent's `load`. A
+  navigation answered 204 or 205 commits nothing and the frame keeps
+  that document (IFRAME.md § No content), so these differences last: it
+  asks for scripts again (`yonder_scripts_unsupersede`), and its timers,
+  listeners and messages, the scripts it is given after the answer,
+  inline or by `src`, and its fetches all run, as in Chrome; what the
+  start stopped stays stopped, as in Chrome, but a script inserted by a
+  script that was being fetched never runs, its `readyState` stays
+  "loading" or "interactive" for good, and its parent's `load` comes at
+  the answer, not when its sheets and pictures have.
 - **The parser's iframe with no `src`, or `about:blank`, hears its `load`
   where the parse stops, not where the iframe is.** Other browsers fire
   that `load` at the insertion: inside the call for a script's, and, for
