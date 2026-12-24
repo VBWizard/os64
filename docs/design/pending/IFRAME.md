@@ -572,6 +572,66 @@ same-origin sibling handed it, that sibling's:
 | reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
 | reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
 
+**As built, F.21.15 (F3.7): a member called on another window's object acts
+on that window.** The realm a member RUNS in is its own (F.7.21); the
+window it ACTS on, and the realm it MAKES what it hands back in, are its
+receiver's. A page that takes a member from one same-origin window's
+interface and calls it on another window's object (a frame's
+`History.prototype.pushState` on the page's `history`, the regression
+that found the class) gets what Chrome 159 gives: the page's history
+moves, and its state object is the page's. libdom resolves the receiver
+once a call (libdom internal.h § d_receiver_binding, LIBDOM.md § The
+receiver's window): an object each window holds one of by identity
+(`history`, a selection, `crypto`, `crypto.subtle`, and Navigator,
+Screen and the plugin lists, which already did) is found by a walk of
+the cluster bounded by its count, one compare for the member's own;
+an object whose record names its binding (Performance and its timing
+objects, a Range, a TreeWalker or NodeIterator, a MediaQueryList, a
+Storage) is read from the record; a document's makers (`createEvent`,
+`createRange`, `createTreeWalker`, `createNodeIterator`) and
+`scrollingElement` take the binding the document was made in, as
+`d_wrap` does. What the member makes is made in the receiver's realm
+(`d_receiver_realm`, retired or not: the state object, a selection's
+Range, a SubtleCrypto method's promise, Performance's entry lists and a
+mark's or measure's detail, a Range's rects, a `getComputedStyle`
+declaration, the event, the range, the walker, the `matchMedia` list,
+the `structuredClone` copy); what it throws is made in its own realm,
+as Chrome 159 makes it, with Chrome's two exceptions kept (a WebIDL
+default `toJSON`'s object is the member's, `structuredClone`'s
+DataCloneError the receiver's). A Window member called
+with no `this` keeps its own window as the default receiver, and Window
+and Location keep their own checks (`d_member_access`). WebIDL asks no
+security question of these objects, since a script reaches another
+window's only through a checked read of that window; libdom adds one
+TRIPWIRE, asked by every member that finds its window from its receiver
+when that window is another's (`d_receiver_admit`, which
+`d_receiver_binding` ends in): the receiver's binding must be of the
+member's cluster, and the caller's settings of its origin, else the
+receiver TypeError, a caller with no settings included. A node's
+members keep the node rules instead. A receiver whose window has gone,
+its departure finished or not, answers by its own window's rules, as
+Chrome's do: History's and a Storage refuse with a SecurityError, and
+a Selection, a Range's clone, a Performance's clock and entry list and
+a document's makers answer, made in the removed frame's realm. Where it
+differs, the DEBTS.md rows booked with F3.7 say what: what asks a
+removed document's host service (Navigator, Screen, a mark, a Range's
+rects, a MediaQueryList's match), a SubtleCrypto method's rejection
+made in the receiver's realm, a cross-origin window's `postMessage` called
+on another window, a navigation entry's members, `location` on
+`Document.prototype`, a removed frame's interfaces, the
+members the sweep did not read (named there, with what it did read), the
+secure-context members proved on the host alone, and `visualViewport`
+and `document.fonts`, which are not built. The proof:
+`test_dom_host.sh --frames-door` (each member both ways, page to frame
+and frame to page, the realm of what it makes and of what it throws, a
+plain object refused, and a removed frame's objects after its departure
+has finished), `--binding-authority` (the tripwire against another
+origin's caller, History's and Storage's, a forged state of no
+settings, and an opaque origin's sibling admitted), and
+`tools/test_dom_receivers_mutants.py`; the kit's `f37_probe.html` and
+`f37r_probe.html` (what is made, what is thrown, a removed frame's
+objects) read in Chrome 159 and in yonder under QEMU.
+
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its
 own serial and identity, so every arrival finds the frame
@@ -2537,9 +2597,95 @@ a 204, the policy, the opened window, the memory cuts, a retired root,
 the four leaving events, the window closed with a coming page holding the
 name) and `YONDER_WINDOWS_ONLY`'s policy and exchange
 cases; their mutants are `tools/test_window_name_mutants.py`. Page read
-by eye: `tools/pages/frames-name.html`. Booked with it:
-"A navigation answered 204 or 205 replaces the page with a blank
-document".
+by eye: `tools/pages/frames-name.html`. The 204 or 205 row it booked is
+paid by § No content.
+
+## No content
+
+*As built, F3.9 (tracker rows F.21.12 and F.21.13; Chrome 159's answers in
+the kit's `chrome_f39.txt`).*
+
+A navigation answered `204 No Content` or `205 Reset Content` makes no
+document (HTML's navigate returns there): the window, or the frame, stays
+on the document it shows, at its address, its place in the session kept
+and its scripts running, as Chrome 159 does for a link, a redirect to a
+204, `location.replace`, a form by GET and by POST, a reload, Back, and a
+205 (`n_link204` and the rows beside it); a 205 resets no form
+(`n_form205_reset`).
+
+**libway judges it, once, at the final head** (`way_open`): after the
+framing a frame is refused by, which HTML judges first, and before a byte
+of body is read, the trip ends with no page and the leg says so
+(`way_leg_t.no_content`, the status, with `why` OK and a sentence). Every
+navigation goes through `way_open`: yonder's top trips and frame trips,
+and wend's loads (`way_load`), where a load answered so is a load that
+returns no page (`leg->no_content` tells it from a failure): the page
+shown stays, with the sentence, and a first page answered so opens the
+session on an empty page with the sentence, as a success. A page's own
+requests (its scripts, sheets, pictures, fonts, media, workers, `fetch`
+and `XMLHttpRequest`) are not navigations and do not go through it, so a
+204 reaches them as it always did: a `fetch` and an `XMLHttpRequest` read
+the status and an empty body.
+
+**At the top** (yonder.c `stream_no_content`): the trip's verdict carries
+the mark (`yonder_verdict_t.no_content`), and the stream's turn drops the
+stream with no head ever taken, so nothing departs and no opener policy
+is committed: the window's name is kept and no link is severed
+(`n_coop204`, `n_open_coop204`). A traversal that came to one ends. The
+page's own status line comes back, and the record keeps one fact,
+`no content: 204`, and no FAILED line. A window with no page yet (one
+opened onto a 204) stays open and empty (`n_open204`). A 204's
+`Set-Cookie` is kept (`n_cookie204`). The question bar, if one was up, was
+taken down as the trip began (`trip_send`) and is not asked again. A page
+still arriving when the trip began was dropped with it; Chrome keeps it
+with its parse stopped (DEBTS: "A page still arriving is lost when a
+navigation it starts is answered 204 or 205").
+
+**In a frame** (yonder.c `frame_no_content`): the frame's load ends with
+its document kept, a fact on the page's record, and the iframe hears no
+`load` for it (`n_frame_kidnav204`, `n_frame_srcset204`); its parent's
+`load` waits for it no more (`frame_count_leave`,
+`FRAME_LEAVES_NO_CONTENT`; `n_markup_frame204`). A frame born with an
+address answered so keeps its initial `about:blank`, empty, and hears no
+`load` at all (`n_frame_src204`). The supersede the navigation began with
+is lifted (`yonder_scripts_unsupersede`): the kept document's timers,
+listeners and messages run, as they did while the trip was out, and so do
+the scripts it is given after the answer, inline or by `src`, and its
+fetches (`n_frame_alive204`). What the navigation's start stopped stays
+stopped, as in Chrome, which aborts the document there (`kept_loading`):
+a `DOMContentLoaded` or a window's `load` the document was still owed
+never comes, so its iframe hears no `load`, and a script its parser was
+fetching never runs. Where yonder and Chrome part, the 204 makes it last
+(DIVERGENCES.md, "A frame that navigates stops fetching its document's
+scripts at once"): a script a script inserted, being fetched, never
+runs; a parse still going was finished on what had arrived, its scripts
+unrun, where Chrome threw that away; the `readyState` stays "loading" or
+"interactive", where Chrome's turned "complete"; and the parent's `load`
+comes at the answer, where Chrome's waits for the document's sheets and
+pictures still arriving. A link aimed at a frame and a form
+submitted in one are F.10.3's, so their rows (`n_frame_target204`,
+`n_frame_form204`) wait for it.
+
+**The events a page meets as it is left**: for a navigation that comes to
+a 204, Chrome fires `beforeunload` alone, in the document the navigation
+would have left, the top's or the frame's (`pagehide` and `unload` never
+come); yonder raises none of them (DEBTS: "Handlers for events yonder
+never raises").
+
+Cases: yonder's `YONDER_NO_CONTENT_ONLY` (`tools/test_yonder_no_content.inc`:
+the top's trips run for real against the fake libfetch, frames off and
+on; a frame's navigations, its late scripts, the frames born so, and a
+frame still loading when its navigation starts (its load or its
+`DOMContentLoaded` owed, its parse stopped at a script),
+frames on; a script's `fetch` and `XMLHttpRequest`), the window-name 204
+case, and the libway host's no-content heads (`tools/test_way_fetch_host.sh`:
+both statuses, a redirect, a POST, a body sent anyway, the framing first,
+the leg's next load unmarked); their mutants are
+`tools/test_no_content_mutants.py`. Page read by eye, served:
+`tools/pages/frames-nocontent.html`, whose `?status=204` and `205`
+`tools/pages_serve.py` answers with no body, and whose frame still
+loading (`frames-nocontent-held.html`) is held by a sheet its `?delay`
+makes late.
 
 ## What the open slices do now
 

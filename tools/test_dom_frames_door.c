@@ -103,6 +103,9 @@ static uint64_t door_us(void *opaque) { (void)opaque; return door_clock_us + doo
  * them puts them back before it ends. */
 static os64_dom_blob_store_t *door_blobs;
 static bool door_media_source;
+/* DOM Range and the Selection API's members, for every binding made while
+ * it is set; a case that sets it clears it before it ends. */
+static bool door_ranges;
 
 /* A blob URL's UUID wants randomness: bytes that never repeat, so no two
  * names are one. */
@@ -122,6 +125,7 @@ static os64_dom_options_t door_options(const char *url, bool modern)
     options.shadow_trees = modern;
     options.blobs = door_blobs;
     options.media_source = door_media_source;
+    options.ranges = door_ranges;
     if (door_blobs) options.entropy = door_entropy;
     options.now_ms = door_ms;
     options.now_us = door_us;
@@ -1771,6 +1775,78 @@ static void door_own_realm_cases(door_settled_fn settled)
         "frames door own realm: the new document, handed the departed function");
     door_close(&page);
     door_check(settled(), "frames door own realm: teardown returns every allocation");
+}
+
+/* A member taken from one same-origin window and called on another's
+ * object acts on the object's window, and makes what it hands back in that
+ * window's realm (internal.h § d_receiver_binding). Chrome 159's answers,
+ * from the frames arc's probe: the frame's History.prototype.pushState
+ * called on the page's history moves the page's address and state; the
+ * page's, on the frame's history, the frame's; the frame's Selection
+ * members read and change the page's selection; the frame's crypto.subtle
+ * getter answers the page's SubtleCrypto; a plain object is refused with
+ * a TypeError; a removed frame's history refuses with a SecurityError. */
+static void door_receiver_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_ranges = true;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door receivers: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door receivers: a same-origin child");
+    door_run(page.realm,
+        "const f=frames[0],H=f.History.prototype;"
+        "assert(H!==History.prototype,'the frame has its own interface');"
+        "H.pushState.call(history,{k:1},'','/pushed');"
+        "assert(location.pathname==='/pushed'&&f.location.pathname==='/first','the frame\\'s pushState moves the page');"
+        "assert(history.state.k===1&&history.state instanceof Object&&!(history.state instanceof f.Object),"
+        "'the page\\'s state, made in the page\\'s realm');"
+        "assert(f.history.state===null,'the frame\\'s history is untouched');"
+        "assert(Object.getOwnPropertyDescriptor(H,'state').get.call(history)===history.state,'the state getter');"
+        "H.replaceState.call(history,{k:2},'');assert(history.state.k===2,'replaceState');"
+        "assert(Object.getOwnPropertyDescriptor(H,'length').get.call(history)===history.length,'length');"
+        "Object.getOwnPropertyDescriptor(H,'scrollRestoration').set.call(history,'manual');"
+        "assert(history.scrollRestoration==='manual'&&f.history.scrollRestoration==='auto','scrollRestoration');"
+        "History.prototype.pushState.call(f.history,{r:1},'','/moved');"
+        "assert(f.location.pathname==='/moved'&&location.pathname==='/pushed','the page\\'s pushState moves the frame');"
+        "assert(f.history.state.r===1&&f.history.state instanceof f.Object,'the frame\\'s state, in its realm');"
+        "let e;try{H.pushState.call({},null,'')}catch(x){e=x}"
+        "assert(e&&e.name==='TypeError','a plain object is refused');",
+        "frames door receivers: History, both ways");
+    door_run(page.realm,
+        "const f=frames[0],S=f.Selection.prototype,s=getSelection();"
+        "assert(S!==Selection.prototype&&s!==f.getSelection(),'two windows, two selections');"
+        "S.selectAllChildren.call(s,document.getElementById('plain'));"
+        "assert(s.rangeCount===1&&f.getSelection().rangeCount===0,'the frame\\'s member selects in the page');"
+        "assert(Object.getOwnPropertyDescriptor(S,'rangeCount').get.call(s)===1,'and reads it');"
+        "const r=S.getRangeAt.call(s,0);"
+        "assert(r===s.getRangeAt(0)&&r instanceof Range&&!(r instanceof f.Range),'the range is the page\\'s');"
+        "assert(S.toString.call(s)===s.toString(),'toString');"
+        "S.removeAllRanges.call(s);assert(s.rangeCount===0,'removeAllRanges');"
+        "Selection.prototype.selectAllChildren.call(f.getSelection(),f.document.body);"
+        "assert(f.getSelection().rangeCount===1&&s.rangeCount===0,'the page\\'s member selects in the frame');"
+        "assert(f.getSelection().getRangeAt(0) instanceof f.Range,'in the frame\\'s realm');"
+        "let e;try{S.toString.call({})}catch(x){e=x}assert(e&&e.name==='TypeError','a plain object is refused');",
+        "frames door receivers: Selection, both ways");
+    door_run(page.realm,
+        "const f=frames[0],g=Object.getOwnPropertyDescriptor(f.Crypto.prototype,'subtle').get;"
+        "assert(g.call(crypto)===crypto.subtle&&crypto.subtle!==f.crypto.subtle,'the page\\'s SubtleCrypto');"
+        "assert(Object.getOwnPropertyDescriptor(Crypto.prototype,'subtle').get.call(f.crypto)===f.crypto.subtle,"
+        "'and the frame\\'s');"
+        "let e;try{g.call({})}catch(x){e=x}assert(e&&e.name==='TypeError','a plain object is refused');"
+        "globalThis.gone={h:f.history,len:Object.getOwnPropertyDescriptor(History.prototype,'length').get};",
+        "frames door receivers: crypto.subtle, both ways");
+    door_run(page.realm, "document.getElementById('one').remove();", "frames door receivers: the frame is removed");
+    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door receivers: discard");
+    door_run(page.realm,
+        "denied(()=>History.prototype.pushState.call(gone.h,null,''));denied(()=>gone.len.call(gone.h));"
+        "assert(location.pathname==='/pushed','the page is untouched');",
+        "frames door receivers: a removed frame's history refuses");
+    door_close(&page);
+    door_ranges = false;
+    door_check(settled(), "frames door receivers: teardown returns every allocation");
 }
 
 /* The audio constructor installs AudioBuffer and AudioContext in a cluster
@@ -3683,6 +3759,169 @@ static void door_providers(os64_dom_t *binding, DoorStore *store, DoorJar *jar)
     os64_dom_set_cookies(binding, &cookies);
 }
 
+/* Every element a box at the origin: enough for a Range's rects to be made. */
+static bool door_geometry(void *opaque, const os64_html_node_t *node, os64_dom_geometry_t *out)
+{
+    (void)opaque; (void)node;
+    *out = (os64_dom_geometry_t){.need = out->need};
+    return true;
+}
+
+/* F3.7's second half: a member taken from another same-origin window acts
+ * on, and makes what it makes in, its receiver's window; and a Storage
+ * whose window has gone refuses with a SecurityError. */
+static void door_receiver_window_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorStore store = {0};
+    DoorJar jar = {0};
+    door_ranges = true;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door receivers 2: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    /* A child in quirks mode, so scrollingElement tells the windows apart. */
+    os64_dom_child_t first = door_child_showing(&page, &page.a, "https://a.test/first",
+        "<html><head><title>child</title></head><body><p id=inside>inside</p></body></html>", NULL);
+    door_providers(first.binding, &store, &jar);
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door receivers 2: a same-origin child");
+    /* Two views, so a media query tells the windows apart. */
+    DoorMeasure top = {.document = page.document, .view_w = 100, .view_h = 50};
+    DoorMeasure inner = {.view_w = 200, .view_h = 100};
+    os64_dom_view_provider_t view = {.read = door_view, .opaque = &top};
+    os64_dom_set_view(page.binding, &view);
+    view.opaque = &inner;
+    os64_dom_set_view(first.binding, &view);
+    os64_dom_set_geometry(page.binding, door_geometry, NULL);
+    os64_dom_set_geometry(first.binding, door_geometry, NULL);
+    door_run(page.realm,
+        "const f=frames[0],P=f.Performance.prototype;"
+        "P.mark.call(performance,'f37');"
+        "assert(performance.getEntriesByName('f37').length===1&&f.performance.getEntriesByName('f37').length===0,"
+        "'the frame\\'s mark records in the page\\'s buffer');"
+        "assert(performance.getEntriesByName('f37')[0] instanceof PerformanceMark,'a mark of the page\\'s');"
+        "assert(Object.getOwnPropertyDescriptor(P,'timeOrigin').get.call(performance)===performance.timeOrigin,"
+        "'timeOrigin');"
+        "assert(typeof P.now.call(performance)==='number','now');"
+        "Performance.prototype.mark.call(f.performance,'back');"
+        "assert(f.performance.getEntriesByName('back').length===1&&performance.getEntriesByName('back').length===0,"
+        "'the page\\'s mark records in the frame\\'s');"
+        "let e;try{P.now.call({})}catch(x){e=x}assert(e&&e.name==='TypeError','a plain object is refused');",
+        "frames door receivers 2: Performance, both ways");
+    /* Whose realm a member makes what it hands back in, and what it throws
+     * in: Chrome 159's rows (the kit's chrome_f37r.txt) are the answers. */
+    door_run(page.realm,
+        "const f=frames[0],P=f.Performance.prototype,mine=(v,C,T)=>v instanceof C&&!(v instanceof T);"
+        "assert(mine(P.getEntries.call(performance),Array,f.Array),'getEntries makes the page\\'s Array');"
+        "assert(mine(P.getEntriesByType.call(performance,'mark'),Array,f.Array),'getEntriesByType');"
+        "assert(mine(P.getEntriesByType.call(performance,'nothing'),Array,f.Array),'an unknown type\\'s empty Array');"
+        "assert(mine(P.getEntriesByName.call(performance,'f37'),Array,f.Array),'getEntriesByName');"
+        "assert(mine(Performance.prototype.getEntries.call(f.performance),f.Array,Array),'and the frame\\'s');"
+        "const m=P.mark.call(performance,'made',{detail:{a:1}});"
+        "assert(mine(m.detail,Object,f.Object),'a mark\\'s detail is copied into the page\\'s realm');"
+        "assert(mine(performance.getEntriesByName('made')[0].detail,Object,f.Object),'the buffer holds the page\\'s');"
+        "assert(mine(P.measure.call(performance,'span',{start:0,end:1,detail:{b:2}}).detail,Object,f.Object),"
+        "'a measure\\'s detail');"
+        "assert(mine(P.toJSON.call(performance),f.Object,Object),'toJSON\\'s object is the member\\'s own, as Chrome\\'s');"
+        "let e;try{P.mark.call(performance,'navigationStart')}catch(x){e=x}"
+        "assert(e&&e.name==='SyntaxError'&&e instanceof f.DOMException,'what mark throws is the member\\'s own');",
+        "frames door receivers 2: Performance makes in the receiver's realm, throws in its own");
+    door_run(page.realm,
+        "const f=frames[0],mine=(v,C,T)=>v instanceof C&&!(v instanceof T),r=document.createRange();"
+        "const box=document.createElement('div');document.body.append(box);r.selectNode(box);"
+        "assert(mine(f.Range.prototype.getClientRects.call(r),DOMRectList,f.DOMRectList),'getClientRects');"
+        "assert(mine(f.Range.prototype.getBoundingClientRect.call(r),DOMRect,f.DOMRect),'getBoundingClientRect');"
+        "const fr=f.document.createRange();fr.selectNode(f.document.body.firstChild);"
+        "assert(mine(Range.prototype.getClientRects.call(fr),f.DOMRectList,DOMRectList),'and the frame\\'s');"
+        "box.remove();"
+        "const s=f.getComputedStyle.call(window,document.body);"
+        "assert(Object.getPrototypeOf(s)===Object.getPrototypeOf(getComputedStyle(document.body)),"
+        "'getComputedStyle makes the page\\'s declaration');"
+        "const D=f.Document.prototype;let e;try{D.createEvent.call(document,'Nope')}catch(x){e=x}"
+        "assert(e&&e.name==='NotSupportedError'&&e instanceof f.DOMException&&!(e instanceof DOMException),"
+        "'what createEvent throws is the member\\'s own');"
+        "e=undefined;try{D.createEvent.call(document)}catch(x){e=x}"
+        "assert(e instanceof f.TypeError&&!(e instanceof TypeError),'its missing name too');"
+        "e=undefined;try{f.structuredClone.call(window,()=>{})}catch(x){e=x}"
+        "assert(e&&e.name==='DataCloneError'&&e instanceof DOMException&&!(e instanceof f.DOMException),"
+        "'structuredClone\\'s DataCloneError is the receiver\\'s, as Chrome\\'s');",
+        "frames door receivers 2: rects, a computed style, and what makers throw");
+    door_run(page.realm,
+        "const f=frames[0],D=f.SubtleCrypto.prototype.digest;"
+        "const p=D.call(crypto.subtle,'SHA-256',new Uint8Array(1));"
+        "assert(p instanceof Promise&&!(p instanceof f.Promise),'the promise is the page\\'s');"
+        "const q=SubtleCrypto.prototype.digest.call(f.crypto.subtle,'SHA-256',new Uint8Array(1));"
+        "assert(q instanceof f.Promise&&!(q instanceof Promise),'and the frame\\'s');"
+        "const r=D.call({},'SHA-256',new Uint8Array(1));"
+        "assert(r instanceof f.Promise,'a plain object is refused by the frame\\'s own promise');",
+        "frames door receivers 2: SubtleCrypto's methods, both ways");
+    door_run(page.realm,
+        "const f=frames[0],D=f.Document.prototype;"
+        "const e=D.createEvent.call(document,'Event');"
+        "assert(e instanceof Event&&!(e instanceof f.Event),'createEvent makes the page\\'s event');"
+        "assert(Document.prototype.createEvent.call(f.document,'Event') instanceof f.Event,'and the frame\\'s');"
+        "const r=D.createRange.call(document);"
+        "assert(r instanceof Range&&!(r instanceof f.Range)&&r.startContainer===document,'createRange');"
+        "const c=f.Range.prototype.cloneRange.call(r);"
+        "assert(c instanceof Range&&!(c instanceof f.Range),'cloneRange');"
+        "const w=D.createTreeWalker.call(document,document.body);"
+        "assert(w instanceof TreeWalker&&!(w instanceof f.TreeWalker),'createTreeWalker');"
+        "assert(f.TreeWalker.prototype.nextNode.call(w)===document.body.firstChild,'the walker walks the page');"
+        "const s=Object.getOwnPropertyDescriptor(Document.prototype,'scrollingElement').get;"
+        "assert(f.document.scrollingElement===f.document.body&&s.call(f.document)===f.document.body,"
+        "'the page\\'s scrollingElement getter reads the frame\\'s document in its own (quirks) mode');"
+        "let x;try{D.createEvent.call({},'Event')}catch(y){x=y}assert(x&&x.name==='TypeError','a plain object');",
+        "frames door receivers 2: a document's makers, both ways");
+    door_run(page.realm,
+        "const f=frames[0];"
+        "const q='(min-width: 150px)',m=f.matchMedia.call(window,q);"
+        "assert(m instanceof MediaQueryList&&!(m instanceof f.MediaQueryList),'the page\\'s list');"
+        "assert(m.matches===false&&f.matchMedia(q).matches===true,'judged against the page\\'s view');"
+        "assert(Object.getOwnPropertyDescriptor(f.MediaQueryList.prototype,'matches').get.call(m)===false,"
+        "'the frame\\'s matches getter reads the page\\'s list against the page\\'s view');"
+        "f.EventTarget.prototype.addEventListener.call(m,'change',()=>{});"
+        "const n=matchMedia.call(f,q);assert(n instanceof f.MediaQueryList&&n.matches===true,'and the frame\\'s');"
+        "assert(Object.getOwnPropertyDescriptor(MediaQueryList.prototype,'matches').get.call(n)===true,"
+        "'the page\\'s getter on the frame\\'s list');"
+        "const c=f.structuredClone.call(window,{a:[1]});"
+        "assert(c.a[0]===1&&c instanceof Object&&!(c instanceof f.Object)&&c.a instanceof Array,"
+        "'structuredClone copies into the page\\'s realm');"
+        "assert(structuredClone.call(f,{}) instanceof f.Object,'and into the frame\\'s');"
+        "f.localStorage.setItem('k','1');globalThis.ls=f.localStorage;",
+        "frames door receivers 2: matchMedia and structuredClone, both ways");
+    door_run(page.realm, "const f=frames[0];"
+        "globalThis.gone={h:f.history,sel:f.getSelection(),cr:f.crypto,perf:f.performance,d:f.document,"
+        "rng:f.document.createRange(),R:f.Range,A:f.Array};",
+        "frames door receivers 2: the page keeps the frame's objects");
+    door_run(page.realm, "document.getElementById('one').remove();", "frames door receivers 2: the frame is removed");
+    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door receivers 2: discard");
+    door_check(os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
+        "frames door receivers 2: the departure finishes");
+    // Chrome 159's answers for the page's own members on a removed frame's
+    // objects, the departure finished (the kit's chrome_f37r.txt, D rows).
+    // The rows where yonder answers otherwise are DEBTS' (§ F3.7).
+    door_run(page.realm,
+        "const G=(o,n)=>{for(;o;o=Object.getPrototypeOf(o)){const d=Object.getOwnPropertyDescriptor(o,n);if(d)return d.get;}};"
+        "denied(()=>History.prototype.pushState.call(gone.h,null,'','?y'));"
+        "assert(G(Selection.prototype,'rangeCount').call(gone.sel)===0,'the Selection answers');"
+        "assert(G(Crypto.prototype,'subtle').call(gone.cr)!==undefined,'the crypto answers');"
+        "assert(typeof Performance.prototype.now.call(gone.perf)==='number','the Performance answers');"
+        "const c=Range.prototype.cloneRange.call(gone.rng);"
+        "assert(c instanceof gone.R&&!(c instanceof Range),'a Range is cloned in the frame\\'s realm');"
+        "const m=Document.prototype.createRange.call(gone.d);"
+        "assert(m instanceof gone.R&&!(m instanceof Range),'and made in it');"
+        "assert(Performance.prototype.getEntries.call(gone.perf) instanceof gone.A,'its entries are the frame\\'s');"
+        "let x;try{Document.prototype.createEvent.call(gone.d,'Nope')}catch(y){x=y}"
+        "assert(x instanceof DOMException&&x.name==='NotSupportedError','a maker throws in its own realm');",
+        "frames door receivers 2: a removed frame's objects, the departure finished");
+    door_run(page.realm,
+        "denied(()=>ls.getItem('k'));denied(()=>Storage.prototype.setItem.call(ls,'k','2'));denied(()=>ls.length);",
+        "frames door receivers 2: a removed frame's Storage refuses with a SecurityError");
+    door_close(&page);
+    door_ranges = false;
+    door_check(settled(), "frames door receivers 2: teardown returns every allocation");
+}
+
 /* A script named by `address`, as a host names one it fetched, that
  * throws: what onerror heard of it must satisfy `heard` (a JS expression
  * over `heardError`). */
@@ -4972,6 +5211,8 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_census_cases(settled);
     door_census_maker_cases(settled);
     door_own_realm_cases(settled);
+    door_receiver_cases(settled);
+    door_receiver_window_cases(settled);
     door_navigation_cases(settled);
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);

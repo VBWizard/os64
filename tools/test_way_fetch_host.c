@@ -1821,6 +1821,111 @@ static void frames_redirects_and_guards(void)
                s_frame.omitted_len == strlen("X-Frame-Options\r\n"), leg.status);
 }
 
+// A REPLY WITH NO CONTENT (way_leg_t.no_content): a final 204 or 205 is no
+// page, for a page's leg and a frame's, reached directly or by a redirect,
+// its body never handed over, even one a server sends after it; no save is
+// offered, `why` is OK, and the cookie it sets is kept. A frame's framing
+// is judged first, as HTML judges it. The next load of the same leg starts
+// with no mark, and way_load, a whole page's load (wend's), has nothing to
+// show and says why. A 200 after it is a page again.
+static size_t s_no_content_pieces;
+static void no_content_piece(void *ctx, const void *bytes, size_t n)
+{
+    (void)ctx;
+    (void)bytes;
+    s_no_content_pieces += n;
+}
+
+static void no_content_heads(void)
+{
+    static const os64_fetch_tap_t tap = {.piece = no_content_piece};
+    static const struct {
+        const char *name, *reply;
+        int32_t want;
+    } kHeads[] = {
+        {"a 204", "HTTP/1.1 204 No Content\r\n\r\n", 204},
+        {"a 205", "HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n", 205},
+        {"a 204 with a type and a body after it",
+         "HTTP/1.0 204 No Content\r\nContent-Type: text/html\r\n\r\n<p>a body after a 204</p>", 204},
+        {"a 204 that sets a cookie", "HTTP/1.1 204 No Content\r\nSet-Cookie: nc=kept; Path=/\r\n\r\n", 204},
+    };
+    way_jar_t *jar = way_jar_new();
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html", .jar = jar};
+    for (size_t i = 0; i < sizeof(kHeads) / sizeof(kHeads[0]); i++) {
+        fresh();
+        script("nc.test", kHeads[i].reply);
+        way_leg_t leg = way_leg(&session);
+        leg.tap = &tap;
+        s_no_content_pieces = 0;
+        way_opening_t o;
+        os64_fetch_status_t why = OS64_FETCH_DIAL_FAILED;
+        bool opened = way_open(&leg, "http://nc.test/n", NULL, &o, &why);
+        if (opened)
+            os64_fetch_close(o.fetch);
+        char name[160];
+        snprintf(name, sizeof(name), "no content: %s is no page, its body unread, nothing offered", kHeads[i].name);
+        expect(name, !opened && leg.no_content == kHeads[i].want && why == OS64_FETCH_OK &&
+                         s_no_content_pieces == 0 && leg.offer.url[0] == '\0' &&
+                         strstr(leg.status, "no content") != NULL, leg.status);
+    }
+    char got[256];
+    bool whole;
+    way_script_cookies(jar, "http://nc.test/", false, got, sizeof(got), &whole);
+    expect("no content: the cookie a 204 sets is kept", strcmp(got, "nc=kept") == 0, got);
+
+    // A redirect to a 204, and the next load on the same leg.
+    fresh();
+    script("nc.test", "HTTP/1.1 302 Found\r\nLocation: http://nc.test/n\r\nContent-Length: 0\r\n\r\n");
+    script("nc.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    script("nc.test", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi");
+    way_leg_t leg = way_leg(&session);
+    way_opening_t o;
+    os64_fetch_status_t why;
+    bool opened = way_open(&leg, "http://nc.test/r", NULL, &o, &why);
+    expect("no content: a redirect to a 204 ends at the 204", !opened && leg.no_content == 204 && why == OS64_FETCH_OK,
+           leg.status);
+    opened = way_open(&leg, "http://nc.test/p", NULL, &o, &why);
+    expect("no content: the leg's next load starts with no mark", opened && leg.no_content == 0 &&
+           o.head.status == 200, leg.status);
+    if (opened)
+        os64_fetch_close(o.fetch);
+
+    // A POST answered 204 is the same.
+    fresh();
+    script("nc.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    leg = way_leg(&session);
+    os64_page_request_t request = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                   .content_type = "application/x-www-form-urlencoded"};
+    opened = way_open(&leg, "http://nc.test/form", &request, &o, &why);
+    expect("no content: a POST's 204 too, with no word of saving", !opened && leg.no_content == 204 &&
+           strstr(leg.status, "POST") == NULL && leg.offer.url[0] == '\0', leg.status);
+
+    // A frame's: the 204, and a 204 refusing to be framed, which is the
+    // refusal.
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("no content: a frame's 204 is allowed and no page", !frame_open(&leg, "http://b.test/f") &&
+           leg.no_content == 204 && s_frame.verdict == WAY_FRAME_ALLOWED, leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\nX-Frame-Options: DENY\r\n\r\n");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("no content: a frame's 204 that refuses framing is refused first", !frame_open(&leg, "http://b.test/f") &&
+           leg.no_content == 0 && s_frame.verdict == WAY_FRAME_XFO_DENY, leg.status);
+
+    // A whole page's load has nothing to show.
+    fresh();
+    script("nc.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    leg = way_leg(&session);
+    way_page_t page;
+    memset(&page, 0, sizeof(page));
+    bool loaded = way_load(&leg, "http://nc.test/n", NULL, &page, &why);
+    expect("no content: way_load has nothing to show and says so", !loaded && page.doc == NULL &&
+           leg.no_content == 204 && strstr(leg.status, "204 No Content") != NULL, leg.status);
+    way_page_clear(&page);
+    way_jar_free(jar);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1851,6 +1956,7 @@ int main(void)
     cookies_left_out();
     frames_judged();
     frames_redirects_and_guards();
+    no_content_heads();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);
