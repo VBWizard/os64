@@ -1,5 +1,5 @@
 /* THE WINDOW'S NAME across top-level navigations (yonder.c § The window's
- * name; IFRAME.md § As built, F3.8): what each next document reads, row by
+ * name; IFRAME.md § The window's name): what each next document reads, row by
  * row of the frames-f3 kit's Chrome 159 capture (chrome_f38.txt), with the
  * frames switch off and on. Each page reads its window's name into #out as
  * [name] before it does anything else. */
