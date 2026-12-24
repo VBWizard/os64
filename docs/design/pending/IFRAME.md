@@ -2818,7 +2818,11 @@ the leg's next load unmarked); their mutants are
 `tools/pages/frames-nocontent.html`, whose `?status=204` and `205`
 `tools/pages_serve.py` answers with no body, and whose frame still
 loading (`frames-nocontent-held.html`) is held by a sheet its `?delay`
-makes late.
+makes late; and `tools/pages/frames-release.html`, four pages whose
+frame is sent to a 204 with a sheet or a frame of its own late, the line
+saying when each page's `load` came (a parsed document's sheet and a
+written one's frame hold it; a written one's sheet, closed or not, does
+not).
 
 ## A frame's navigation aborts its document
 

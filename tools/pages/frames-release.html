@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - what a 204 leaves holding the page's load</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+#step{font-family:monospace;color:#7a6f5c}
+iframe{width:200px;height:90px;border:2px solid #b9ae98;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / NO CONTENT / RELEASE</p>
+<h1>What a 204 leaves holding the page's load</h1>
+<p>A frame sent to an answer with no content (<code>204</code>) keeps the
+document it showed. Whether the page holding that frame waits for what
+the kept document is still loading before its own <code>load</code>
+depends on how the document was made. Each small frame below is such a
+page, with a frame inside it sent to a 204 while something arrives four
+seconds late; the line says when that page's <code>load</code> came.
+A document a navigation parsed holds the load for its late sheet; one a
+script wrote with <code>document.open()</code> holds it for nothing but a
+frame inside it still loading. It needs no pressing: wait about fifteen
+seconds for the lines. Every line should read <code>pass</code>, as it
+does in other browsers; the title says how many passed. A
+<code>FAIL</code> line says what it saw in brackets.</p>
+<p>Served: it wants <code>tools/pages</code> served by
+<code>tools/pages_serve.py</code>, which answers <code>?status=204</code>
+and <code>?delay=</code> on any address. Opened as a local file every
+line says it was not checked; with <code>frames = off</code> the lines say
+the frames have no document of their own. Each line goes to the console
+too.</p>
+<p id="step">waiting for the four pages</p>
+<ol id="out"></ol>
+<iframe src="frames-release-cell.html?k=parsed"></iframe>
+<iframe src="frames-release-cell.html?k=written"></iframe>
+<iframe src="frames-release-cell.html?k=open"></iframe>
+<iframe src="frames-release-cell.html?k=inner"></iframe>
+<script>
+var out = document.getElementById('out'), stepText = document.getElementById('step');
+var served = location.protocol === 'http:' || location.protocol === 'https:';
+var lines = [];
+function line(what, ok) {
+    lines.push([what, ok]);
+    var li = document.createElement('li');
+    li.className = ok === null ? 'note' : ok ? 'pass' : 'fail';
+    li.textContent = (ok === null ? '-- ' : ok ? 'pass ' : 'FAIL ') + lines.length + '. ' + what;
+    out.appendChild(li);
+    console.log(li.textContent);
+}
+// What each cell is, and whether its page's load waits for the late part.
+var cells = {
+    parsed: ['a document a navigation parsed, its sheet late', true],
+    written: ['a document document.open() wrote and closed, its sheet late', false],
+    open: ['a document document.open() wrote and left open, its sheet late', false],
+    inner: ['a document document.open() wrote, a frame inside it late', true]
+};
+var order = ['parsed', 'written', 'open', 'inner'], heard = {};
+function finish() {
+    for (var i = 0; i < order.length; i++) {
+        var k = order[i], c = cells[k], t = heard[k];
+        if (t === undefined) { line(c[0] + ': its page never reported its load', false); continue; }
+        if (t < 0) { line(c[0] + ': not checked, it has no document of its own here (frames off?)', null); continue; }
+        var waited = t >= 3.0;
+        line(c[0] + ': the page\'s load ' + (c[1] ? 'waits for it' : 'comes at the 204, not waiting for it') +
+             ' [load at ' + t.toFixed(1) + ' s]', waited === c[1]);
+    }
+    var passed = 0, counted = 0;
+    for (var j = 0; j < lines.length; j++)
+        if (lines[j][1] !== null) { counted++; if (lines[j][1]) passed++; }
+    document.title = 'Frames - release ' + passed + '/' + counted;
+    console.log('RESULT ' + document.title);
+    stepText.textContent = 'finished';
+    out.scrollIntoView();
+}
+addEventListener('message', function (e) {
+    if (!e.data || e.data.release === undefined) return;
+    heard[e.data.release] = e.data.t;
+});
+if (!served) {
+    for (var i = 0; i < order.length; i++) line(cells[order[i]][0] + ': not checked, the page is not served', null);
+    document.title = 'Frames - release 0/0';
+} else {
+    setTimeout(finish, 12000);
+}
+</script>

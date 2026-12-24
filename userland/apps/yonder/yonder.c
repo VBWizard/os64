@@ -27766,9 +27766,9 @@ static bool frame_load_ready(const Page *c, uint64_t now)
 // (chrome_f315.txt). A frame inside it still loading holds it, whatever
 // made the document (gk, pmf, waf); its sheets hold it only when a
 // navigation parsed it (a, c, pm), and not when document.open() began it
-// (Page.frame_written: wa, wbs). Its pictures hold it in Chrome either way
-// for a parsed one (d, e, pmi) and not for a written one (wai, wbi), and
-// in yonder never (frame_load_ready).
+// (Page.frame_written: wa, wbs). Chrome's pictures follow the sheets'
+// rule (d, e, pmi hold; wai, wbi do not); yonder's hold nothing, as they
+// hold no frame's load (frame_load_ready).
 static bool frame_release_ready(const Page *c, uint64_t now)
 {
     return c->frames_loading == 0 && (c->frame_written || !frame_sheets_coming(c, now));
