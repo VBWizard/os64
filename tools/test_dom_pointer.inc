@@ -61,9 +61,35 @@ static void pointer_capture_callbacks(void)
         fixture_free(&f);
     }
 }
+/* A cancel is no input the person made (CLOCKS.md § 4): its pointercancel
+ * is stamped as it is made, 5 ms after the press on p2b's clock, not at the
+ * instant the host carried on the press. */
+static void pointer_cancel_clock(void)
+{
+    os64_dom_options_t options = p2b_options("https://example.test/pointer");
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    p2b_advance(1000);
+    dom_script(&f, POINTER_ASSERT
+        "document.body.innerHTML='<div id=a></div>';globalThis.s={};"
+        "for(let n of ['pointerdown','pointercancel'])document.addEventListener(n,e=>{s[n]=e.timeStamp});",
+        "pointer clock: listeners");
+    os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_DOWN, .hit = native_id(f.document->document, "a"),
+        .event = {.page_coordinates = true, .button = 0, .buttons = 1, .at_us = p2b_us}};
+    os64_js_outcome_t out;
+    check(os64_dom_pointer_dispatch(f.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK, "pointer clock: the press");
+    p2b_advance(5);
+    sample.action = OS64_DOM_POINTER_CANCEL;
+    check(os64_dom_pointer_dispatch(f.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK, "pointer clock: the cancel");
+    dom_script(&f, POINTER_ASSERT
+        "assert(s.pointerdown>0&&s.pointercancel>s.pointerdown,JSON.stringify(s));",
+        "pointer clock: a cancel is stamped as it is made");
+    fixture_free(&f);
+}
 static void dom_pointer_cases(void)
 {
     pointer_capture_callbacks();
+    pointer_cancel_clock();
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, POINTER_ASSERT

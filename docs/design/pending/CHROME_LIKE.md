@@ -848,7 +848,7 @@ for it is asking whether a person made the event. libdom had it on
 
 Every event libdom makes, the host's input and a script's `new Event`,
 `document.createEvent` and every subclass alike, is made by
-`d_event_new_proto`, which now defines `isTrusted` on it. The getter is one
+`d_event_new_at`, which now defines `isTrusted` on it. The getter is one
 function per realm, `get isTrusted`, made at `d_event_install` by
 `d_accessor` and kept on the binding; `Event.prototype` no longer has the
 member. Web IDL takes the property from the declaring interface's

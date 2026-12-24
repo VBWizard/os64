@@ -201,17 +201,21 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
  * address (copied; required), its referrer (copied; NULL or "" for none),
  * its origin (required, read only to judge the keep), its Last-Modified
  * (OS64_DOM_NO_DATE for none), its fallback base when that is not its
- * address (copied; NULL for its address: dom.h's options.base_url), and its
- * sandbox word (os64_dom_options_t's `sandbox`), which the window takes at
- * the commit and never before. The prepare refuses a word lacking a bit of
- * the parent document's, and a word refusing an origin with a tuple origin
- * (BAD_ARGUMENT). */
+ * address (copied; NULL for its address: dom.h's options.base_url), its
+ * navigation timing as options.timing will give it (copied at the prepare,
+ * the window's sample of it from the commit when its origin is the
+ * window's or becomes it; NULL keeps the window's clock and gives no
+ * milestone), and its sandbox word (os64_dom_options_t's `sandbox`), which
+ * the window takes at the commit and never before. The prepare refuses a
+ * word lacking a bit of the parent document's, and a word refusing an
+ * origin with a tuple origin (BAD_ARGUMENT). */
 typedef struct {
     const char *url;
     const char *referrer;
     const way_origin_t *origin;
     int64_t last_modified;
     const char *base_url;
+    const os64_dom_timing_t *timing;
     uint32_t sandbox;
 } os64_dom_keep_arrival_t;
 
@@ -259,6 +263,16 @@ bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const
  *     navigation timing entry, a
  *     new Selection, a history state of null, and frames and named access
  *     read from the new document;
+ *   - an arrival whose timing has an origin that is not the window's
+ *     (CLOCKS.md § 5: a navigation begun after the window was made) gives
+ *     the window that origin: window.performance, in a window that has
+ *     one, is a new Performance,
+ *     with new `timing` and `navigation` objects and no marks or measures,
+ *     every time a script reads from then on is on the new origin
+ *     (document.timeline's among them, which starts again there), and an
+ *     old Performance a script still holds reads the window's clock too
+ *     (DEBTS.md § Clocks). One whose origin is the window's keeps its
+ *     Performance;
  *   - the document left behind stays in the arena with its nodes, a
  *     document with no window, answering as one createHTMLDocument made does
  *     (defaultView null, readyState "complete", getSelection() null, its
@@ -315,6 +329,21 @@ typedef void (*os64_dom_frame_wanted_fn)(void *opaque, os64_dom_t *holder,
     const os64_html_node_t *element);
 os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wanted_fn,
     void *opaque, os64_js_outcome_t *);
+
+/* THE ACT (CLOCKS.md § 5): a frame's navigation begins at the script's act
+ * that asked for it. While the cluster has a hook, libdom keeps, on the
+ * record of an iframe's wrapper in `holder`, the instant (the host's now_us
+ * clock) a script last connected that iframe to `holder`'s document or set
+ * or removed the `srcdoc` of it connected, or its `src` while it had no
+ * `srcdoc`; this answers that
+ * instant and forgets it, and answers 0 when it heard none since it was last asked: an
+ * iframe with no wrapper at the act (the parser's, markup's) or whose
+ * wrapper has been collected since, an act made with no hook, a holder
+ * that is NULL or closed. A host asks it when it births a frame for the
+ * iframe or follows its navigate mark (os64_html_iframe_navigate_marked), and an
+ * answer of 0 is a navigation that begins when the host starts it. Owner
+ * thread, any engine state, allocation-free. */
+uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element);
 
 /* READERS: allocation-free, owner thread, no membership check (a pointer from
  * this cluster, before os64_dom_cluster_free). NULL in, NULL or 0 out. */
@@ -396,7 +425,9 @@ typedef struct {
  * names the target alone, `source`, `entry` and their contexts NULL, and
  * what the perform needs of the source is the snapshot's. HTML judges a
  * navigation at its ask and starts it then; a source removed, replaced or
- * navigated after it voids nothing. */
+ * navigated after it voids nothing. `asked_us` is when the ask was
+ * accepted on the host's now_us clock, the navigation's time origin
+ * (CLOCKS.md § 5); 0 while the policy judges it at enqueue. */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;
@@ -405,6 +436,7 @@ typedef struct {
     os64_dom_navigation_kind_t kind;
     os64_dom_frame_nav_snapshot_t snapshot;
     char url[OS64_DOM_URL_MAX];
+    uint64_t asked_us;
 } os64_dom_frame_nav_request_t;
 /* `snapshot` fills the activation, the policy inputs and the source's record
  * for an ask; `allow` answers it at enqueue and again at dispatch, when the

@@ -1254,8 +1254,18 @@ static void wo_port_cases(void)
            "window ports: the opened window answers on the port");
     check(wo.queued == 1 && wo.queue[0].kind == WO_PORT && wo.queue[0].lane == 2,
           "window ports: the answer goes as a PORT on the lane");
+    /* A message from another window is stamped as it arrives (CLOCKS.md
+     * § 4): its task runs 5 ms later and its timeStamp is the arrival. The
+     * clock is moved off 0 first, which is the host's "no instant". */
+    p2b_advance(1000);
+    wo_run(0, "globalThis.arrived=performance.now();"
+              "c.port1.addEventListener('message',e=>{globalThis.stamp=e.timeStamp},{once:true});",
+           "window ports: the opener reads the clock as the answer arrives");
+    check(wo_step(NULL, NULL) == OS64_DOM_ARRIVAL_MESSAGE, "window ports: the answer arrives");
+    p2b_advance(5);
     wo_pump();
     wo_run(0, "assert(JSON.stringify(heard.shift())==='[\"back\",\"\",true,0]','heard on the port: no origin, no source');"
+              "assert(stamp===arrived&&performance.now()>stamp,'stamped at its arrival: '+stamp+' '+arrived);"
               "c.port1.postMessage('again');",
            "window ports: the opener hears the answer on its port");
     wo_pump();
