@@ -1136,8 +1136,10 @@ bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activa
 // bound (an about:blank or srcdoc document's the one it inherited) in
 // `origin` when that is not NULL, and in `address` the address its
 // document.cookie is of (its own, or an about:blank or srcdoc document's
-// the address of the document it inherits from). False, both untouched,
-// for any other host, which asks as its address says.
+// the address of the document it inherits from). A root whose sandbox
+// refuses it an origin (its response's) answers too: its binding's opaque
+// origin, and its own address. False, both untouched, for any other host,
+// which asks as its address says.
 bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // With `frames`: the origin `scripts`' binding was made with, an opaque one
 // carrying its cluster's identity, so it is the same origin as the

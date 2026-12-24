@@ -435,9 +435,14 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
     // A hop that names nowhere is never followed. Without a Location field
     // at all it is no redirect to Fetch but the final response, which a
     // frame is judged by and shows (way_open), so what was heard of its
-    // head stays: its framing lines and its disposition.
-    if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE)
+    // head stays: its framing lines and its disposition. The load ends
+    // stopped, and way_open takes a stopped load's opener policy and
+    // sandbox from the pair set aside, so this head's are copied there.
+    if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE) {
+        s->coop_hop = s->coop;
+        s->sandbox_hop = s->sandbox;
         return OS64_FETCH_HOP_STOP;
+    }
     s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
     // The redirect's opener policy lines and sandbox are kept aside, not
     // emptied: a page's load that stops here shows this head (way_open).

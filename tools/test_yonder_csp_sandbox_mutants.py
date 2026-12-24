@@ -3,8 +3,9 @@
 § Sandbox, as built in F3.19): libway hearing it on the leg and keeping a
 redirect's aside (load.c), the one maker of a document's word
 (way_sandbox_document), and yonder's readers of it: a frame's head, a
-page's head, the page's origin and Referer, its scripts with frames off,
-its meta refresh and its javascript: addresses. Against libway's fetch host
+page's head, the page's origin and Referer, its scripts' requests and the
+navigations it asks, its scripts with frames off, its meta refresh, its
+javascript: addresses and a person's submission of its forms. Against libway's fetch host
 (tools/test_way_fetch_host.sh), its sandbox host
 (tools/test_way_sandbox_host.sh) and the scripted-page host's CSP cases
 (YONDER_FRAMES_ONLY=csp, both frames modes). A mutant is CAUGHT when its
@@ -41,14 +42,18 @@ CSP = 'YONDER_FRAMES_ONLY=csp bash tools/test_yonder_scripts_host.sh'
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
 # replacement expectation.
 mutants = [
-    # libway: the leg hears the header, a redirect's word is set aside, the
-    # next load starts empty, and a load stopped at a redirect shows its.
+    # libway: the leg hears the header, a redirect's word is set aside (a
+    # frame's shown one too), the next load starts empty, and a load
+    # stopped at a redirect shows its.
     ('csp-header-not-heard', LOAD,
      '    s->sandbox = way_csp_sandbox_hear(s->sandbox, name, name_len, value, value_len);\n', '', FETCH),
     ('csp-hop-word-kept', LOAD,
      '    s->sandbox_hop = s->sandbox;\n    s->sandbox = 0;\n', '    s->sandbox_hop = s->sandbox;\n', FETCH),
     ('csp-leg-word-kept', LOAD,
      '    s->sandbox = s->sandbox_hop = 0;\n', '    s->sandbox_hop = 0;\n', FETCH),
+    ('csp-frame-shown-redirect-drops-word', LOAD,
+     '        s->coop_hop = s->coop;\n        s->sandbox_hop = s->sandbox;\n        return OS64_FETCH_HOP_STOP;',
+     '        s->coop_hop = s->coop;\n        return OS64_FETCH_HOP_STOP;', FETCH),
     ('csp-stopped-shows-final', LOAD,
      '    out->head.sandbox = stopped ? s->sandbox_hop : s->sandbox;',
      '    out->head.sandbox = s->sandbox;', FETCH),
@@ -87,6 +92,20 @@ mutants = [
     ('binding-origin-tuple', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_ORIGIN) {\n        if (!os64_dom_cluster_opaque_origin(cluster, origin))',
      '    if (false) {\n        if (!os64_dom_cluster_opaque_origin(cluster, origin))', CSP),
+    ('root-requester-tuple', SCRIPTS,
+     '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))',
+     '    if (s == NULL || s->frame == NULL)', CSP),
+    ('root-navigation-from-address', YONDER,
+     '    if (g.page.sandbox & WAY_SANDBOX_ORIGIN) {\n        page_origin(&g.page, storage);\n        *initiator = storage;\n'
+     '    }\n    return page_referrer_address(&g.page);',
+     '    (void)storage;\n    return g.page.way.url;', CSP),
+    ('root-form-validates-first', YONDER,
+     '                if (form_sandbox_refuses(&g.page, false) ||\n'
+     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))',
+     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))', CSP),
+    ('root-implicit-validates-first', YONDER,
+     '            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && form_sandbox_refuses(&g.page, false)) ||',
+     '            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && false) ||', CSP),
     ('jsaddress-ignores-sandbox', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {\n        sandbox_refused(s, "a javascript: address',
      '    if (false) {\n        sandbox_refused(s, "a javascript: address', CSP),

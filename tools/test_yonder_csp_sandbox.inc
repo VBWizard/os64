@@ -15,11 +15,13 @@
 #define CSP_LINE "its response's Content-Security-Policy sandboxes it"
 #define CSP_FRAMES_OFF "FAILED sandbox: an opaque origin needs frames = on; the page is read with scripts off"
 
+/* The next csp_page's window: the Modern Web switch off. */
+static bool csp_classic;
 /* The page `rest` (padded), arrived at `url` with the response word
  * `word`, as the worker posts it for a trip of the browser's. */
 static void csp_page_at(const char *url, uint32_t word, const char *rest) {
     stream_window();
-    g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+    g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=!csp_classic;
     start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     char *html=pad_page(rest);
     way_head_t h=stream_head("text/html","",false);
@@ -101,6 +103,45 @@ static void csp_root_cases(const char *mode) {
     loop_drop();
 }
 
+/* WHO A PAGE ITS RESPONSE REFUSES AN ORIGIN ASKS AS (f319 t_sa2, t_nav2):
+ * its scripts' fetches as an opaque origin (frames on: with frames off it
+ * runs none), and the link a person follows in it with no Referer and as
+ * a request of no origin; with allow-same-origin, its tuple and its
+ * address, the control. */
+static void csp_root_asks_cases(const char *mode) {
+    char what[200];
+    for (int same=0;same<2;same++) {
+        uint32_t word=WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC);
+        if (same) word&=~WAY_SANDBOX_ORIGIN;
+        int before=nrequest_jobs;
+        csp_page(word,"<a href=/next>next</a><script>fetch('/x.json')</script>");
+        bool settled=csp_settled();
+        const yonder_fetch_job_t *asked=NULL;
+        for (int i=before;i<nrequest_jobs;i++)
+            if (os64_streq(request_jobs[i].job->url,"http://fixture.test/x.json")) asked=request_jobs[i].job;
+        if (s_frames_switch) {
+            snprintf(what,sizeof(what),"csp sandbox (frames on): its script's fetch asks as %s",
+                     same ? "its tuple origin" : "an opaque origin");
+            check(settled && asked!=NULL && (same ? !asked->request.origin.opaque &&
+                                                    os64_streq(asked->request.origin.host,"fixture.test")
+                                                  : asked->request.origin.opaque),what);
+        }
+        follow_link(0);
+        yonder_trip_t *t=fnav_trip();
+        snprintf(what,sizeof(what),"csp sandbox (%s): a link followed in it is asked %s",mode,
+                 same ? "with its address and origin" : "with no Referer, as no origin");
+        check(t!=NULL && os64_streq(t->url,"http://fixture.test/next") &&
+              (same ? os64_streq(t->referrer,"http://fixture.test/final") && !t->metadata.origin.opaque &&
+                      os64_streq(t->metadata.origin.host,"fixture.test")
+                    : os64_streq(t->referrer,"") && t->metadata.origin.opaque),what);
+        if (t==NULL || !(same ? os64_streq(t->referrer,"http://fixture.test/final") : os64_streq(t->referrer,"")))
+            printf("csp sandbox: %s: trip %s referrer [%s] opaque %d\n",what,t!=NULL ? t->url : "(none)",
+                   t!=NULL ? t->referrer : "",t!=NULL && t->metadata.origin.opaque);
+        fnav_trip_drop();
+        loop_drop();
+    }
+}
+
 /* THE DOORS A PAGE'S WORD CLOSES: a javascript: address, a meta refresh
  * and a window. allow-same-origin alone, so the page has a host both
  * ways and its scripts are what is refused. */
@@ -123,8 +164,11 @@ static void csp_root_door_cases(const char *mode) {
         bool settled=loop_settle();
         bool going=g.stream.active;
         if (allow) {
-            snprintf(what,sizeof(what),"csp sandbox (%s): with allow-scripts its meta refresh is followed",mode);
-            check(settled && going && !csp_record_has("a <meta http-equiv=refresh>"),what);
+            yonder_trip_t *t=fnav_trip();
+            snprintf(what,sizeof(what),"csp sandbox (%s): with allow-scripts its meta refresh is followed, asked with "
+                     "no Referer as no origin",mode);
+            check(settled && going && !csp_record_has("a <meta http-equiv=refresh>") && t!=NULL &&
+                  os64_streq(t->referrer,"") && t->metadata.origin.opaque,what);
         } else {
             snprintf(what,sizeof(what),"csp sandbox (%s): without allow-scripts its meta refresh goes nowhere, said once",
                      mode);
@@ -133,6 +177,42 @@ static void csp_root_door_cases(const char *mode) {
         }
         loop_drop();
     }
+
+    /* A person's submission (the submit button, Enter in the field), in
+     * either input: without allow-forms it sends nothing, fires no submit
+     * event and says one line; with it the submit event fires and the form
+     * goes, the control. */
+    static const char *const forms_line="FAILED sandbox: a form's submission (the sandbox has no allow-forms)";
+    for (int classic=0;classic<2;classic++)
+        for (int enter=0;enter<2;enter++)
+            for (int allow=0;allow<2;allow++) {
+                uint32_t word=WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC|WAY_SANDBOX_ORIGIN);
+                if (allow) word&=~WAY_SANDBOX_FORMS;
+                csp_classic=classic;
+                csp_page(word,"<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;"
+                         "border:0}</style><p id=out style=position:absolute;left:300px;top:0>-</p>"
+                         "<form action=/send><input id=f name=q value=v><input type=submit id=s></form>"
+                         "<script>document.addEventListener('submit',function(e){"
+                         "document.getElementById('out').textContent='submit';e.preventDefault()})</script>");
+                csp_classic=false;
+                bool settled=csp_settled();
+                fi_view();
+                fi_ui_click(50,12);
+                if (enter) fi_key('\r'); else fi_ui_click(50,37);
+                (void)csp_settled();
+                unsigned long said=frames_record_times(forms_line);
+                snprintf(what,sizeof(what),"csp sandbox (%s, %s): %s %s allow-forms %s",mode,
+                         classic ? "classic" : "modern",enter ? "Enter in the field" : "the submit button",
+                         allow ? "with" : "without",
+                         allow ? "fires submit, said nothing" : "fires no submit and says one line");
+                bool ok=settled && (allow ? said==0 && probe_text_is("out","submit")
+                                          : said==1 && probe_text_is("out","-") && !g.stream.active);
+                check(ok,what);
+                if (!ok)
+                    printf("csp sandbox: %s: said %lu, out [%s], stream %d\n",what,said,probe_text_of("out"),
+                           g.stream.active);
+                loop_drop();
+            }
 }
 
 /* A FRAME ITS RESPONSE SANDBOXES (frames on): the response's word is ORed
@@ -195,5 +275,6 @@ static void csp_sandbox_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     csp_root_cases(mode);
     csp_root_door_cases(mode);
+    csp_root_asks_cases(mode);
     csp_frame_cases();
 }

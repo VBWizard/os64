@@ -1745,16 +1745,18 @@ frame-only steps once the head arrives:
   sandboxed and a reload is again. A page from a file takes 0. A page's
   word reads where a frame's does: its origin is opaque (`page_origin`),
   its own requests ask as an opaque origin with no Referer
-  (`request_origin`, `request_referrer`), as do the navigations it asks
-  (`page_referrer_address`), its binding is given a fresh opaque origin of
+  (`request_origin`, `request_referrer`), its scripts' too
+  (`yonder_scripts_requester`), as do the navigations it asks, a script's
+  and a person's (`page_referrer_address`, `page_navigation_from`), its binding is given a fresh opaque origin of
   its cluster (scripts.c `frames_origin`), its scripts, `<noscript>` and
   `(scripting)` follow the word (`stream_runs_scripts`, `page_scripting`),
   a `javascript:` address in it runs nothing without `allow-scripts`
-  (`yonder_scripts_address`, for a frame and a page alike, as Chrome 159
-  runs none), its `<meta http-equiv=refresh>` is neither followed nor
+  (`yonder_scripts_address`, the door the page's `javascript:` link
+  reaches, as Chrome 159 runs none), its `<meta http-equiv=refresh>` is neither followed nor
   offered without `allow-scripts` (`refresh_if_declared`, as Chrome 159
-  refuses the redirect), and `window.open`, forms and the modals are
-  refused as in a frame. Autofocus stays a frame's rule: Chrome 159
+  refuses the redirect), and `window.open`, forms (a person's submission
+  before its validation and its submit event) and the modals are refused
+  as in a frame. Autofocus stays a frame's rule: Chrome 159
   focuses an `autofocus` control in a page its response sandboxes and
   refuses it in a sandboxed frame as a cross-origin subframe's. With
   `frames = off` the standalone binding has no opaque origin to give, so a
@@ -1762,8 +1764,8 @@ frame-only steps once the head arrives:
   host at all (`stream_wants_host`): closed, never run with the origin it
   asked not to have. Every response whose word refuses something is said
   on the page's record (`sandbox_said`: `sandbox <address>` and the tokens
-  it is without), and the frames-off closing in one `FAILED sandbox` line
-  beside it. Kept differences, each a DEBTS.md row: a worker's script
+  it is without), and the frames-off closing of a page whose scripts
+  setting is on in one `FAILED sandbox` line beside it. Kept differences, each a DEBTS.md row: a worker's script
   response is not read, the rest of CSP is not enforced, and
   `allow-downloads` is read by nothing. Cases:
   `tools/test_way_sandbox_host.sh` (the header's parse and the maker),

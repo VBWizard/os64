@@ -9,9 +9,9 @@
 // HTML's five whitespace characters splits, a vertical tab, U+00A0 and a
 // comma do not); case; whole-token matching (a prefix or a suffix of a real
 // token lifts nothing); duplicates; a very long value; NULL and ""; a
-// value read no further than its length; the union. Each value is parsed
-// from a buffer of exactly its own length, so a read past it is ASan's.
-// The token rows match Chrome 159's capture (chrome_f33a.txt's parse and
+// value read no further than its length; the union. Each attribute value
+// is parsed from a buffer of exactly its own length, so a read past it is
+// ASan's. The token rows match Chrome 159's capture (chrome_f33a.txt's parse and
 // idl rows). Then a response's Content-Security-Policy sandbox
 // (way_csp_sandbox_hear) and the one maker of a document's word
 // (way_sandbox_document).

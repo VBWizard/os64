@@ -1825,7 +1825,8 @@ static void frames_redirects_and_guards(void)
 // THE HEAD'S SANDBOX (way_head_t.sandbox): what the final response's
 // Content-Security-Policy lines refuse, or the redirect's own when the load
 // stops there and shows it, and never a followed redirect's. A line too
-// long to read is the whole word. A frame's leg reads it as a page's does.
+// long to read is the whole word. A frame's leg reads it as a page's does,
+// a redirect it shows included.
 // A DOCUMENT IS NEVER MADE FROM THE CACHE: an entry the cache holds for
 // the page's address neither stops way_open from asking the network nor
 // lends it the stored head, and way_open asks with no validator, so a 304
@@ -1922,6 +1923,21 @@ static void sandbox_heads(void)
     script("b.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
     leg = frame_leg(&session, "http://a.test/p");
     expect("sandbox: a frame's head carries it", opened_sandbox(&leg, "http://b.test/f", &opened) == sa, leg.status);
+    // A frame shows a redirect with no Location as its final response, so
+    // that head's word is the frame's, and a followed redirect's is not.
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                     "Content-Security-Policy: sandbox allow-scripts\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's redirect shown is read", opened_sandbox(&leg, "http://b.test/f", &opened) == sa,
+           leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nLocation: http://b2.test/f\r\n"
+                     "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("b2.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's redirect followed lends the one it shows nothing",
+           opened_sandbox(&leg, "http://b.test/f", &opened) == 0 && opened, leg.status);
 
     // The cache holds the page's address, stored with no policy: the page is
     // asked for again and the network's word is the head's.

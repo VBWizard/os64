@@ -4972,7 +4972,8 @@ static void page_origin(Page *p, way_origin_t *out);
 static bool frame_runs_own_scripts(const Page *c, uint32_t word);
 
 // THE SANDBOX SNAPSHOT (IFRAME.md § Sandbox): the word a document of
-// `element`'s frame commits, the element's `sandbox` attribute as it reads
+// `element`'s frame commits (a fetched one with its response's word ORed
+// in at its head, frame_load_step), the element's `sandbox` attribute as it reads
 // now (way_sandbox_parse; none is 0) OR the word of the document holding it
 // (`parent`'s), so a frame inside a sandboxed document is refused all its
 // parent is, whatever its own attribute says. Taken once a navigation:
@@ -5590,6 +5591,23 @@ static const char *page_referrer_address(Page *p)
 {
     size_t cap;
     return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : page_address(p, &cap);
+}
+
+// WHO A NAVIGATION THE PAGE ON SCREEN ASKS FOR ITSELF ASKS AS (a link it
+// follows, a form it sends, a refresh it declares): its Referer address
+// (page_referrer_address) is returned, and `*initiator` is NULL, for
+// trip_send's origin of that address, or `storage` holding its opaque
+// origin when its sandbox refuses it one, so the next document is asked
+// with no Referer and as a request of no origin, as Chrome 159 asks one a
+// page its response sandboxes navigates to (f319 t_nav2, t_fpost2).
+static const char *page_navigation_from(way_origin_t *storage, const way_origin_t **initiator)
+{
+    *initiator = NULL;
+    if (g.page.sandbox & WAY_SANDBOX_ORIGIN) {
+        page_origin(&g.page, storage);
+        *initiator = storage;
+    }
+    return page_referrer_address(&g.page);
 }
 
 // WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
@@ -12751,9 +12769,13 @@ static void refresh_if_declared(void)
         scroll_to_node(request.anchor);
         os64_page_request_free(&request);
         break;
-    case WAY_REFRESH_GO:
-        request_navigate(&request, NAV_REFRESH, WAY_ASK_GO, g.page.way.url, NULL, WAY_BY_PAGE, g.page.diag);
+    case WAY_REFRESH_GO: {
+        way_origin_t storage;
+        const way_origin_t *initiator;
+        const char *from = page_navigation_from(&storage, &initiator);
+        request_navigate(&request, NAV_REFRESH, WAY_ASK_GO, from, initiator, WAY_BY_PAGE, g.page.diag);
         break;
+    }
     case WAY_REFRESH_NONE:
         break;
     }
@@ -13769,7 +13791,9 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // its asker's when a script asked for it, and an opaque one carries its
     // binding's identity);
     // NULL, the origin of `referrer`, for a navigation the page on screen
-    // or the browser asks for, whose origin is its address's.
+    // or the browser asks for whose origin is its address's (a page on
+    // screen its sandbox refuses an origin hands its opaque one down,
+    // page_navigation_from).
     char named[OS64_FETCH_URL_MAX];
     os64_strcopy(named, sizeof(named), request != NULL && kind != NAV_RELOAD && referrer != NULL ? referrer : "");
     way_origin_t from;
@@ -20705,8 +20729,9 @@ static admit_t form_door(Page *p, os64_page_activation_t how, int32_t control)
 // THE SANDBOX'S FORMS (IFRAME.md § Sandbox): whether document `p`'s
 // sandbox refuses a submission of its forms (no allow-forms), said on the
 // record in libdom's words. HTML's form submission returns before it
-// validates or fires anything, so a person's submission in a frame asks it
-// before its invalid and submit events as well as here at the door; a
+// validates or fires anything, so a person's submission, in a frame or in
+// a page its response sandboxes, asks it before its invalid and submit
+// events as well as here at the door; a
 // script's, and a click whose activation a frame's binding ran, are
 // refused and said by libdom before yonder is asked, so `quiet` (the
 // door's own) refuses without saying it twice.
@@ -20748,7 +20773,10 @@ static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, N
     }
     if (verdict == OS64_PAGE_NAVIGATE && p == &g.page) {
         g.chain = 0;
-        request_navigate(&request, kind, WAY_ASK_SEND, g.page.way.url, NULL, by, g.page.diag);
+        way_origin_t storage;
+        const way_origin_t *initiator;
+        const char *from = page_navigation_from(&storage, &initiator);
+        request_navigate(&request, kind, WAY_ASK_SEND, from, initiator, by, g.page.diag);
         return;
     }
     if (p != &g.page && (verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT))
@@ -32050,7 +32078,11 @@ static void inputs_run(void)
                 break;
             bool validated = false;
             if (submits) {
-                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))
+                // A page its response sandboxes without allow-forms submits
+                // nothing, validates nothing and fires no submit event, as
+                // a frame's (form_sandbox_refuses).
+                if (form_sandbox_refuses(&g.page, false) ||
+                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))
                     break;
                 // The invalid events' listeners may have rebuilt the page.
                 control = os64_page_control_for(page_model(&g.page), in.node);
@@ -32074,7 +32106,14 @@ static void inputs_run(void)
             change_if_edited(&g.page, in.node);
             control = os64_page_control_for(page_model(&g.page), in.node);
             bool validated = false;
-            if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))
+            // A field that would submit its form, in a page its response
+            // sandboxes without allow-forms: refused before validation, as
+            // a frame's is (form_sandbox_refuses). One that would not is
+            // said by the door as before.
+            os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
+            int32_t submitter = -1;
+            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && form_sandbox_refuses(&g.page, false)) ||
+                !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))
                 break;
             control = os64_page_control_for(page_model(&g.page), in.node);
             if (!submit_event(control, OS64_PAGE_ACTIVATE_IMPLICIT))
@@ -36688,7 +36727,10 @@ static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
         os64_page_request_free(&request);
     } else if (verdict == OS64_PAGE_NAVIGATE) {
         g.chain = 0;
-        request_navigate(&request, NAV_GO, ask, g.page.way.url, NULL, by, g.page.diag);
+        way_origin_t storage;
+        const way_origin_t *initiator;
+        const char *from = page_navigation_from(&storage, &initiator);
+        request_navigate(&request, NAV_GO, ask, from, initiator, by, g.page.diag);
     } else {
         if (reason_refuses(request.reason))
             say_failed(g.page.diag, "link refused", os64_page_reason_name(request.reason));

@@ -5206,7 +5206,9 @@ void yonder_scripts_record_key(const char *name, const char *address, const char
 
 bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, const char **address)
 {
-    if (s == NULL || s->frame == NULL)
+    // A root asks as its address says, unless its sandbox refuses it an
+    // origin: then as the opaque one its binding was given (frames_origin).
+    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))
         return false;
     if (origin != NULL)
         *origin = s->origin;
