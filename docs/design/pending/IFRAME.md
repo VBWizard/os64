@@ -573,6 +573,52 @@ same-origin sibling handed it, that sibling's:
 | reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
 | reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
 
+**As built, F.22 (F3.7): a member called on another window's object acts
+on that window.** The realm a member RUNS in is its own (F.7.21); the
+window it ACTS on, and the realm it MAKES what it hands back in, are its
+receiver's. A page that takes a member from one same-origin window's
+interface and calls it on another window's object (a frame's
+`History.prototype.pushState` on the page's `history`, the regression
+that found the class) gets what Chrome 159 gives: the page's history
+moves, and its state object is the page's. libdom resolves the receiver
+once a call (libdom internal.h § d_receiver_binding, LIBDOM.md § The
+receiver's window): an object each window holds one of by identity
+(`history`, a selection, `crypto`, `crypto.subtle`, and Navigator,
+Screen and the plugin lists, which already did) is found by a walk of
+the cluster bounded by its count, one compare for the member's own;
+an object whose record names its binding (Performance and its timing
+objects, a Range, a TreeWalker or NodeIterator, a MediaQueryList, a
+Storage) is read from the record; a document's makers (`createEvent`,
+`createRange`, `createTreeWalker`, `createNodeIterator`) and
+`scrollingElement` take the binding the document was made in, as
+`d_wrap` does. What the member makes is made in the receiver's realm
+(`d_receiver_realm`: the state object, a selection's Range, a
+SubtleCrypto method's promise, the event, the range, the walker, the
+`matchMedia` list, the `structuredClone` copy). A Window member called
+with no `this` keeps its own window as the default receiver, and Window
+and Location keep their own checks (`d_member_access`). WebIDL asks no
+security question of these objects, since a script reaches another
+window's only through a checked read of that window; libdom adds one
+TRIPWIRE on the cross-window path alone (`d_receiver_admit`): the
+receiver's binding must be of the member's cluster, and the caller's
+settings of its origin, else the receiver TypeError, a caller with no
+settings included. A receiver whose window has gone answers by its own
+window's rules: History's refuse an inactive document, and a Storage
+whose window has closed or whose realm has been retired refuses with a
+SecurityError, as Chrome's does. Where it differs, the DEBTS.md rows
+booked with F3.7 say what: a cross-origin window's `postMessage` called
+on another window, a navigation entry's members, `location` on
+`Document.prototype`, a removed frame's interfaces and `navigator`, the
+members the sweep did not read (named there, with what it did read), the
+secure-context members proved on the host alone, and `visualViewport`
+and `document.fonts`, which are not built. The proof:
+`test_dom_host.sh --frames-door` (each member both ways, page to frame
+and frame to page, a plain object refused, a removed frame's history
+and Storage refused), `--binding-authority` (the tripwire against
+another origin's caller, a forged state of no settings, and an opaque
+origin's sibling admitted), and `tools/test_dom_receivers_mutants.py`;
+the kit's `f37_probe.html` read in Chrome 159 and in yonder under QEMU.
+
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its
 own serial and identity, so every arrival finds the frame
