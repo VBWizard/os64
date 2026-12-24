@@ -37675,7 +37675,9 @@ static links_start_t s_start;
 // committed into another browsing context group by the opener policy
 // (coop_departs); a load that ends with no page, a 204 or 205 among them,
 // clears nothing. That is Chrome 159's rule, captured row by row (the
-// frames-f3 kit's chrome_f38.txt and, for the 204, chrome_f39.txt).
+// frames-f3 kit's chrome_f38.txt and, for the 204, chrome_f39.txt), where
+// HTML clears a top-level window's name at another origin unless the window
+// is one a script opened and still has its opener (DIVERGENCES.md).
 // yonder gives each top document a binding of its own, so the window
 // carries the name between them here: the opener's HELLO gives the first
 // (windows_start); the next document's binding TAKES it before any author
@@ -41452,12 +41454,14 @@ int main(int argc, char **argv)
     window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts);
     g.page.scripts = NULL;
-    // The window's name goes with the window, its last binding's retire
-    // having given it back.
-    window_name_keep(NULL, 0);
     forms_drop();
     page_clear(&g.page);
     page_clear(&g.coming.page);
+    // The window's name goes with the window, after every page is cleared:
+    // a binding's retire gives the name back to the window whatever the
+    // retire's cause, and an arrived page still waiting for its sheets is
+    // retired by its page_clear.
+    window_name_keep(NULL, 0);
     way_history_clear(&g.way);
     // Every page's unload has run and queued what it said: the links end
     // after it.

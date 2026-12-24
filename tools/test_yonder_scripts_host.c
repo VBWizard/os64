@@ -4941,8 +4941,10 @@ static void stream_window_drop(void) {
     if(pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
     inputs_drop(); forms_drop(); page_clear(&g.page); page_clear(&g.coming.page); os64_ui_font_release(&g.ui);
     way_history_clear(&g.way);
-    /* The window's name ends with the window, as at yonder's exit (yonder.c
-     * § The window's name): the next case's window starts unnamed. */
+    /* The window's name ends with the window, after every page is cleared,
+     * as at yonder's exit (yonder.c `main`): a binding's retire gives the
+     * name back whatever its cause, an arrived page's at its page_clear. The
+     * next case's window starts unnamed. */
     window_name_keep(NULL,0);
     while(nsheet_jobs>0) yonder_sheet_release(sheet_jobs[--nsheet_jobs].job,NULL);
 }

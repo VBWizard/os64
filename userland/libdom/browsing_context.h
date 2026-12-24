@@ -43,7 +43,7 @@ __attribute__((visibility("hidden")))
 DBrowsingContext *d_browsing_context_top(const DBrowsingContext *);
 __attribute__((visibility("hidden")))
 DBrowsingContext *d_browsing_context_child(const DBrowsingContext *, size_t index);
-/* Borrowed bytes until the next rename/publication or teardown. Use the length:
+/* Borrowed bytes until the next rename (which frees them) or teardown. Use the length:
  * a script-supplied DOMString can contain embedded NULs. */
 __attribute__((visibility("hidden")))
 const char *d_browsing_context_name(const DBrowsingContext *);

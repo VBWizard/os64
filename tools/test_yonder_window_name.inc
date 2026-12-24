@@ -232,8 +232,23 @@ static void window_name_204_case(const char *mode) {
     loop_drop();
 }
 
+/* The window closed while an arrived page that ran a script still waits for
+ * its sheet: that page's binding holds the name, and its retire, at its
+ * page_clear, gives it back before the window lets it go, so nothing of the
+ * name is left (yonder.c `main` keeps the same order). */
+static void window_name_drop_case(const char *mode) {
+    char what[200];
+    loop_page(NAME_READ "<script>name='waiting'</script><link rel=stylesheet href=wait.css>");
+    check(loop_settle() && g.coming.active && g.coming.page.sheets_waiting==1 && s_window_name==NULL,
+          "window name: an arrived page that took the name waits for its sheet");
+    loop_drop();
+    snprintf(what,sizeof(what),"window name (%s): the window's drop leaves no name behind a coming page's retire",mode);
+    check(s_window_name==NULL && s_window_name_length==0,what);
+}
+
 static void window_name_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
+    window_name_drop_case(mode);
     window_name_carry_case(mode);
     window_name_between_case(mode);
     window_name_204_case(mode);
