@@ -284,6 +284,13 @@ typedef struct {
     // empties it (`url` "") at every other outcome. A frame's load never
     // offers one.
     way_offer_t offer;
+    // A REPLY WITH NO CONTENT: the status of a final head that is 204 or
+    // 205, which answers a navigation with no document at all (HTML makes
+    // none for either, and the document shown stays); 0 at every other
+    // outcome. way_open refuses such a head before a byte of its body is
+    // read, offers no save, and says so in the sentence; what becomes of
+    // the page already shown is the face's.
+    int32_t no_content;
     // A FRAME'S LOAD, NULL for a page's (way_leg and way_leg_as make it
     // NULL). Set, way_open judges each hop and the final head against its
     // chain and stops the load at a refusal before any body is read; the
@@ -397,8 +404,9 @@ typedef struct {
 // cap, the downgrade question, cookies and Referer, a POST's body when
 // `request` is a form), reads the head and judges it. True leaves the fetch
 // open in `out`. False closes it: a head that never came (`why` says what
-// stopped it), or a reply that is not a page, with the sentence saying what
-// it is and how to keep it in `leg->status`. For a frame's leg
+// stopped it), a reply with no content (`leg->no_content`, `why` OK), or a
+// reply that is not a page, with the sentence saying what it is and how to
+// keep it in `leg->status`. For a frame's leg
 // (way_leg_t.frame) false is also a refusal, `leg->frame->verdict` saying
 // which (mixed at a hop, or the final head's framing), or a redirect that
 // was stopped or past the limit (`why` says which, and the sentence why);

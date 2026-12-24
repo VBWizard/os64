@@ -3895,6 +3895,12 @@ void yonder_scripts_supersede(yonder_scripts_t *s)
             release_item(s, &s->items[i]);
 }
 
+void yonder_scripts_unsupersede(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead)
+        s->superseded = false;
+}
+
 // The next `defer` item that has not run, or NULL.
 static Item *next_defer(yonder_scripts_t *s)
 {
