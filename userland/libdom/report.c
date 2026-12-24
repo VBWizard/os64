@@ -386,8 +386,8 @@ bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *c
  * chrome_f36b_e.txt, the H rows; Blink's own for every callback it will
  * not run). Chrome's message leads with the member, "Failed to execute
  * 'nextNode' on 'TreeWalker': ", and this one keeps only the words after
- * it; Chrome makes it in the callback's realm and this one is the
- * caller's: a retired realm makes nothing here. */
+ * it. It is made in the caller's realm, ctx, where Chrome makes it in the
+ * callback's; DEBTS books both differences. */
 static JSValue not_runnable(JSContext *ctx)
 {
     JSValue error = JS_NewError(ctx);
