@@ -209,13 +209,16 @@ os64_dom_link_answer_t d_handle_tell(struct DHandle *h, const os64_dom_link_ask_
     return answer;
 }
 
-/* The binding whose realm reads: the current realm's, in a cluster; the
- * binding itself without origin settings, which shares its runtime with
- * no other. NULL with a SecurityError pending. */
+/* The binding whose realm reads: the current realm's, in a cluster, a
+ * removed or navigated-away frame's included, since what it is asked is an
+ * origin (Chrome 159's such code reads an opened window's `opener`: kit
+ * chrome_f36_retired.txt, `open`); the binding itself without origin
+ * settings, which shares its runtime with no other. NULL with a
+ * SecurityError pending. */
 static os64_dom_t *handle_reader(const DHandle *h, JSContext *ctx)
 {
     os64_dom_t *any = handle_any(h);
-    os64_dom_t *reader = !any ? NULL : any->binding_origin ? origin_settings(any, OS64_JS_SETTINGS_CURRENT) : any;
+    os64_dom_t *reader = !any ? NULL : any->binding_origin ? d_origin_binding(any, OS64_JS_SETTINGS_CURRENT) : any;
     if (!reader) window_denied(ctx);
     return reader;
 }
@@ -319,13 +322,19 @@ static void undefined_fill(JSPropertyDescriptor *desc)
 /* NAVIGATE through a handle: `value` converted, resolved against the entry
  * document (a failure is SyntaxError), and asked of the host with the
  * incumbent as its source. A closed link does nothing; one the host refuses
- * (the source's sandbox) throws SecurityError. */
+ * (the source's sandbox) throws SecurityError. A removed or navigated-away
+ * frame's code navigates nothing and is told nothing, as a window's own
+ * Location answers it (window.c, location_member). */
 static JSValue handle_navigate(DHandle *h, os64_dom_t *reader, JSContext *ctx, JSValueConst value, bool replace)
 {
     DString text = {0};
     if (!d_string_text(reader, ctx, value, &text, true)) return JS_EXCEPTION;
     os64_dom_t *entry = reader->binding_origin ? origin_settings(reader, OS64_JS_SETTINGS_ENTRY) : reader;
     os64_dom_t *source = reader->binding_origin ? origin_settings(reader, OS64_JS_SETTINGS_INCUMBENT) : reader;
+    if (!source && d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT)) {
+        d_string_free(reader, &text);
+        return JS_UNDEFINED;
+    }
     if (!entry || !source || !d_delivery_active(entry) || !d_delivery_active(source)) {
         d_string_free(reader, &text);
         return navigation_denied(ctx);

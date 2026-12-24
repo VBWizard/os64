@@ -436,6 +436,12 @@ bool os64_js_query_lendable(const os64_js_query_t *query);
 /* os64_js_settings_realm's answer for the pass's runtime. */
 os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *query,
     os64_js_settings_role_t role);
+/* Whose code holds a role, for a question of origin alone: as
+ * os64_js_query_settings_realm, but a retired realm answers (its functions
+ * still run after its frame went), a failed one does not. Never an act's
+ * entry, incumbent or source: those ask os64_js_query_settings_realm. */
+os64_js_realm_t *os64_js_query_origin_realm(const os64_js_query_t *query,
+    os64_js_settings_role_t role);
 /* Whether os64_js_query_settings_realm would go on to resolve a role: its
  * checks of the runtime and the settings scope, before the role and the
  * realm. */
@@ -453,10 +459,22 @@ os64_js_status_t os64_js_realm_create(os64_js_runtime_t *runtime, const char *ca
  * native callback with a separate outcome, and after a sticky failure for
  * cleanup. No allocation, queue mutation, context destruction or cancellation.
  * Existing stacks may unwind; exported ordinary functions remain callable
- * through raw JS_Call under a live caller's budget. New realm entry is refused.
+ * through raw JS_Call under a live caller's budget. New realm entry is refused,
+ * and so is a job whose callback is the realm's; a promise reaction the
+ * realm's code registered for a live callback still runs (job_eligible).
  * Hosts keep provider records alive through active calls and checkpoints, then
  * clear script/module hooks at their safe point. This is not DOM departure. */
 os64_js_status_t os64_js_realm_retire(os64_js_realm_t *realm, const char *caller_abi,
+    os64_js_outcome_t *outcome);
+/* os64_js_realm_retire for a realm whose frame was REMOVED (not navigated
+ * away from): its promise jobs keep running (the job table in runtime.c,
+ * job_eligible). A realm already retired keeps the kind it retired with. */
+os64_js_status_t os64_js_realm_retire_removed(os64_js_realm_t *realm, const char *caller_abi,
+    os64_js_outcome_t *outcome);
+/* No job naming a RETIRED realm in any role runs from now on: the page that
+ * kept its jobs running is going (libdom's cluster drain). Irreversible and
+ * idempotent; ADMISSION_REFUSED for a realm that is not retired. */
+os64_js_status_t os64_js_realm_close_jobs(os64_js_realm_t *realm, const char *caller_abi,
     os64_js_outcome_t *outcome);
 /* Borrowed handle lifetime is unchanged; false for NULL. No engine entry. */
 bool os64_js_realm_is_retired(const os64_js_realm_t *realm);

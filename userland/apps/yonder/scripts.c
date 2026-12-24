@@ -665,13 +665,15 @@ static void frames_departed_with(yonder_scripts_t *s)
 // discard counts it as made (a discard an ancestor's already made reads
 // BAD_ARGUMENT; a failed runtime, FAILED_RUNTIME). A finish that says the
 // runtime failed marks the root to go at its next safe moment
-// (frames_failed), and the frame waits for that root's drain.
-static bool frame_step(yonder_frame_t *f, bool *busy)
+// (frames_failed), and the frame waits for that root's drain. `removed` is
+// the discard's reason (os64_dom_context_discard): true only when the
+// frame's element, or an ancestor frame's, left its document.
+static bool frame_step(yonder_frame_t *f, bool removed, bool *busy)
 {
     os64_js_outcome_t out;
     *busy = false;
     if (f->state == FRAME_LIVE) {
-        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, &out);
+        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, removed, &out);
         if (status == OS64_JS_BUSY) {
             *busy = true;
             return false;
@@ -710,6 +712,8 @@ static bool frame_step(yonder_frame_t *f, bool *busy)
 // frame's member host is ended here whatever its frame's state, and its
 // module map dropped, a member's waiting on the orphan list too, so what
 // its items and modules hold of the engine goes before the engine does.
+// The page is going, not the frames' elements, so no discard here is a
+// removal: their realms run nothing more.
 static size_t frames_left, frames_left_busy;
 size_t yonder_scripts_frames_left(size_t *busy)
 {
@@ -723,7 +727,7 @@ static void children_end(yonder_scripts_t *s)
         return;
     bool busy;
     for (yonder_frame_t *f = s->frames; f != NULL; f = f->next) {
-        if (!frame_step(f, &busy)) {
+        if (!frame_step(f, false, &busy)) {
             frames_left++;
             frames_left_busy += busy;
             frame_leaves(f, FRAME_DEAD);
@@ -2671,8 +2675,11 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
         next->orphan_next = s->orphans;
         s->orphans = next;
     }
+    // The frame's element stays where it was: the document it showed was
+    // navigated away from, so its realm retires as a navigation's does and
+    // its continuations run no more.
     bool busy;
-    (void)frame_step(f, &busy);
+    (void)frame_step(f, false, &busy);
     return result;
 }
 
@@ -3043,10 +3050,10 @@ yonder_scripts_t *yonder_frame_member(const yonder_frame_t *f)
     return f != NULL ? f->own : NULL;
 }
 
-bool yonder_frame_depart(yonder_frame_t *f)
+bool yonder_frame_depart(yonder_frame_t *f, bool removed)
 {
     bool busy;
-    return f == NULL || frame_step(f, &busy);
+    return f == NULL || frame_step(f, removed, &busy);
 }
 
 os64_dom_t *yonder_frame_binding(const yonder_frame_t *f)

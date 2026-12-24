@@ -28,6 +28,8 @@ DBrowsingContext *d_browsing_context_create(os64_dom_cluster_t *, DBrowsingConte
 __attribute__((visibility("hidden")))
 os64_js_status_t d_browsing_context_replace(DBrowsingContext *, uint64_t expected,
     os64_dom_t *candidate, os64_js_outcome_t *);
+/* The frame's element left its document: os64_dom_context_discard with
+ * `removed` true. */
 __attribute__((visibility("hidden")))
 os64_js_status_t d_browsing_context_discard(DBrowsingContext *, uint64_t expected,
     os64_js_outcome_t *);

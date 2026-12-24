@@ -1572,11 +1572,23 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi);
 os64_dom_t *d_member_callback(JSContext *, JSValueConst, int *, JSValueConst *, const char *);
 bool d_member_access(os64_dom_t *, JSContext *, bool);
 bool d_location_access(os64_dom_t *, JSContext *, bool);
+/* The window a member answered from the BROWSING CONTEXT answers for, from
+ * the window d_member_callback resolved: the window the context shows now
+ * when the resolved one was navigated away from, its caller held to it by
+ * d_member_access with the member's `cross`; otherwise the window itself.
+ * NULL with the exception thrown. */
+os64_dom_t *d_context_window(os64_dom_t *, JSContext *, bool cross);
 /* The origin-bearing, delivery-active member of `any`'s cluster whose realm
  * holds the settings role asked (the engine's entry, incumbent or current
  * realm), or NULL: outside a checked settings scope, for a realm no such
  * member owns, and for a binding in no cluster. */
 os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
+/* WHOSE code holds the role, for a question of origin alone (may this code
+ * read that window?): d_settings_binding's search, but a binding whose realm
+ * retired (its frame removed or navigated away from) still answers, since
+ * its functions still run; a closed one does not. Never an act's entry,
+ * incumbent or source: what may ACT is d_settings_binding's answer. */
+os64_dom_t *d_origin_binding(os64_dom_t *any, os64_js_settings_role_t role);
 /* window.postMessage's steps with the target already chosen (message.c), for
  * the cross-origin proxy's postMessage as for the Window's own member. */
 JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);
@@ -1915,7 +1927,8 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * d_wrap does, and keep the node rules' own checks: the node is of the
  * member's cluster, and no tripwire is asked.)
  * Through either function, another binding than `dom` is admitted only
- * when it is of `dom`'s cluster and the caller's settings are of its origin (core.c
+ * when it is of `dom`'s cluster and the caller's code is of its origin, a
+ * retired caller's included (core.c
  * says why WebIDL asks no such question and this tripwire does), so every
  * member that finds its binding from its receiver, by identity or by
  * record, takes the tripwire. NULL,

@@ -397,6 +397,18 @@ JavaScript stacks may finish/unwind, and live scripts may directly call
 retained ordinary functions. Retirement neither frees context/global/native
 storage nor removes queued entries under an active stack.
 
+A retirement has a kind, decided when it happens and never changed after.
+`os64_js_realm_retire_removed` retires a realm whose frame was REMOVED; a
+realm `os64_js_realm_retire` retired (its frame navigated away) stays
+navigated if it is later removed. The kind decides which of its jobs still
+run (the table above `job_eligible` in runtime.c, each row beside Chrome
+159's answer): a promise job whose incumbent is retired runs either way;
+one whose owner or entry is retired runs only for a removed realm; host
+jobs, finalization and Web IDL callbacks never run for a retired realm.
+`os64_js_realm_close_jobs` ends that for good, so no job naming the realm
+runs again: libdom calls it when the page that kept the frame's jobs
+running goes. It refuses a realm that is not retired.
+
 `os64_js_quiescent` is an owner-thread, allocation-free snapshot for native
 cleanup. It returns BUSY while an engine call, task/turn, checkpoint, installer
 or queued job remains. The queue check also rejects malformed raw work outside
@@ -1275,13 +1287,15 @@ whose incarnation is not its runtime's.
 | `os64_js_query_realm_from_context(q, ctx)` | `os64_js_realm_from_context` | the primary realm's checks above, then the membership scan | the same |
 | `os64_js_query_lendable(q)` | the checks `os64_js_query_realm_from_context` makes before its scan | the primary realm's checks above: runtime destroying, failed or cancelled; primary realm failed | the same, the legacy escape (no context is lent), and the scan |
 | `os64_js_query_settings_realm(q, role)` | `os64_js_settings_realm` | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; the role; an active checked scope and turn; the realm a member, not retired, not staged; the legacy escape | the same |
+| `os64_js_query_origin_realm(q, role)` | none: whose code holds a role, for a question of origin alone | every check of `os64_js_query_settings_realm` except retirement: a retired realm answers (its functions still run after its frame went), a failed or staged one does not | the same as `os64_js_query_settings_realm`; never an act's entry, incumbent or source, which ask `os64_js_query_settings_realm` |
 | `os64_js_query_settings_open(q)` | the checks `os64_js_query_settings_realm` makes before it resolves a role | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; an active checked scope and turn | the same, the role, the realm's admission and the legacy escape (no realm is answered) |
 | `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
 | `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
 | `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | the pass open; callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; cancellation and the allocator's failures latched before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, the failure's limit and host error, and, inside an active call, the clock read before and after the body |
 
 Each fast form shares its checks with the checked form's code, so the two
-cannot drift apart. Each answers NULL, false, or a status, where its checked
+cannot drift apart; the origin query shares the settings query's, with
+the one admission it relaxes. Each answers NULL, false, or a status, where its checked
 form refuses; a callback form names the refusal through `why`, and a caller
 of any other that needs to know why asks the checked form. No form allocates
 anything of its own, and no owner-thread check is made by either form.

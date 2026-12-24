@@ -11,9 +11,10 @@
  *
  *   - Three windows take part, and each step names the one it uses. The
  *     TARGET is the window whose postMessage it is. The POSTER is the
- *     incumbent settings object's window (d_settings_binding): the script
+ *     incumbent settings object's window (d_origin_binding): the script
  *     that called, or the one that prepared the callback calling, which is
- *     neither the method's window nor necessarily the current realm. The
+ *     neither the method's window nor necessarily the current realm, and
+ *     may be a window whose document left (below). The
  *     CURRENT realm, the method's own (the engine's current settings),
  *     writes the clone and owns the call's scratch, as StructuredSerialize
  *     has it; its DataCloneError is thrown in ctx, so it is of the realm
@@ -34,13 +35,22 @@
  *   - A target whose document is no longer active is posted nothing: the
  *     call returns undefined, before the message is written or after, and
  *     detaches and ships nothing. Unlike HTML a message to one is not serialized, so
- *     it throws no DataCloneError. A poster or a current realm whose own
- *     document is no longer active, at the call or during it, refuses with
+ *     it throws no DataCloneError. A current realm whose own document is
+ *     no longer active, at the call or during it, refuses with
  *     InvalidStateError, as a retired activity's calls do; the target is
  *     asked first, so a retired window's kept method called on that window
- *     returns quietly. A poster with origin settings and no browsing
- *     context refuses too: it has no WindowProxy to be the source, and its
- *     raw global is no other window's to hold.
+ *     returns quietly. A POSTER whose document left posts, as Chrome 159's
+ *     removed and navigated-away frames' code does (kit
+ *     chrome_f36_retired.txt, `pm`): the message keeps its origin, and its
+ *     source is its WindowProxy while its context still shows it (a removed
+ *     frame's), null once the context shows another document. It posts
+ *     through a live window's method (a same-origin target's own); across
+ *     origins the method is the wrapper its own realm made, so the current
+ *     realm is its retired one and the rule before refuses (Chrome's answer
+ *     to that is not captured: DEBTS.md). Only a poster of a page that went
+ *     refuses. A poster with origin settings and no
+ *     browsing context refuses too: it has no WindowProxy to be the source,
+ *     and its raw global is no other window's to hold.
  *   - The task: when the target's document is not of the targetOrigin's
  *     origin as it runs (binding origins compared as tuples, an opaque one
  *     by its token, so two opaque origins never match though both serialize
@@ -249,17 +259,18 @@ static int target_origin(os64_dom_t *dom, os64_dom_t *target, const os64_dom_t *
     return 0;
 }
 
-/* The checks a post makes after it has begun. The poster and the writer
- * (`current`) are held to one rule: one whose document left during the
- * call refuses, as any retired activity's call does. So does a poster with
- * origin settings and no context of its own, which has no WindowProxy to
- * be the message's source: its raw global is no other window's to hold. A
- * target whose document left answers nothing. 1 to go on, 0 to return
- * quietly, -1 with the exception pending. */
+/* The checks a post makes after it has begun. The writer (`current`) whose
+ * document left during the call refuses, as any retired activity's call
+ * does; the poster refuses only once its page went, a retired poster
+ * posting (the header). So does a poster with origin settings and no
+ * context of its own, which has no WindowProxy to be the message's source:
+ * its raw global is no other window's to hold. A target whose document
+ * left answers nothing. 1 to go on, 0 to return quietly, -1 with the
+ * exception pending. */
 static int post_live(os64_dom_t *poster, os64_dom_t *current, os64_dom_t *target, JSContext *ctx)
 {
-    if (poster == NULL || !d_delivery_active(poster)) {
-        d_error(ctx, "InvalidStateError", "The posting document is inactive");
+    if (d_closed(poster)) {
+        d_error(ctx, "InvalidStateError", "The posting document's page has gone");
         return -1;
     }
     if (poster->binding_origin != NULL && poster->browsing_context == NULL) {
@@ -325,7 +336,7 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
     /* Read once the arguments are converted, as the steps read it; the
      * conversions run the page's code and may retire any of the three. */
     os64_dom_t *poster = converted < 0 ? NULL
-                       : target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;
+                       : target->binding_origin != NULL ? d_origin_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;
     if (converted == 0) converted = post_live(poster, current, target, ctx);
     uint64_t posted = converted > 0 ? now_ms(target) : 0;
     uint64_t posted_us = converted > 0 ? d_host_now_us(target) : 0;
@@ -348,13 +359,15 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
     d_string_free(current, &origin_text);
     /* The source is the poster's WindowProxy, the object its context's
      * `parent`, `top` and `frames[i]` answer, taken before the clone so that
-     * making it, the first time, can refuse without anything detached. A
-     * poster without a context is a binding without origin settings posting
-     * to itself (post_live refused any other), whose own window is the
+     * making it, the first time, can refuse without anything detached; null
+     * for a poster its context no longer shows (the header). A poster
+     * without a context is a binding without origin settings posting to
+     * itself (post_live refused any other), whose own window is the
      * source. */
     if (converted > 0) {
-        message->source = poster->browsing_context != NULL ? d_window_proxy(ctx, poster->browsing_context)
-                                                           : d_window_identity(poster, ctx);
+        const DBrowsingContext *context = poster->browsing_context;
+        message->source = context == NULL ? d_window_identity(poster, ctx)
+                        : context->window != poster ? JS_NULL : d_window_proxy(ctx, poster->browsing_context);
         if (JS_IsException(message->source)) {
             message->source = JS_UNDEFINED;
             converted = -1;
@@ -413,7 +426,7 @@ JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JS
         }
     }
     os64_dom_t *poster = converted < 0 ? NULL
-                       : reader->binding_origin != NULL ? d_settings_binding(reader, OS64_JS_SETTINGS_INCUMBENT) : reader;
+                       : reader->binding_origin != NULL ? d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT) : reader;
     if (converted == 0) converted = post_live(poster, reader, reader, ctx);
     /* The target origin as the host carries it: "*", or a serialized
      * origin, "null" for one no document has. */

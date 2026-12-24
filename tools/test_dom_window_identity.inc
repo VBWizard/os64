@@ -104,9 +104,247 @@ static void identity_failure_cases(void)
     }
 }
 
+/* The retired cases' navigation policy: it allows every request and keeps
+ * the last one's kind and target. */
+typedef struct { unsigned allowed; os64_dom_navigation_kind_t kind; os64_dom_t *target; } IdentityNavs;
+
+static bool identity_nav_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+                                  os64_dom_frame_nav_snapshot_t *s)
+{
+    (void)opaque; (void)source; (void)target;
+    s->target_loaded = true;
+    return true;
+}
+
+static bool identity_nav_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t p)
+{
+    IdentityNavs *navs = opaque;
+    (void)p;
+    navs->allowed++;
+    navs->kind = r->kind;
+    navs->target = r->target;
+    return true;
+}
+
+/* A RETIRED REALM'S CODE AND ITS KEPT WINDOW (IFRAME.md § A removed frame's
+ * window), each row with Chrome 159's answer (kit chrome_f36.txt,
+ * chrome_f36_nav.txt). Page A (origin a), C same origin, B another, D
+ * sandboxed (opaque), E opaque. C navigates to a same-origin document N2,
+ * which is then removed; B navigates to a document of the page's origin; D
+ * and E are removed, E with G, a frame inside it. Jobs wait on the page's
+ * pP; settled after it all. */
+static void identity_retired_cases(void)
+{
+    for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
+        CeFixture f; DBrowsingContext *c[5]; os64_js_outcome_t out;
+        if (!identity_open(&f, policy, c)) { check(false, "retired: fixture"); ce_close(&f); continue; }
+        realm_script(ce_realms[0],
+            "globalThis.log=[];globalThis.pP=new Promise(r=>globalThis.settle=r);"
+            "globalThis.pQ=new Promise(r=>globalThis.settleQ=r);globalThis.pageCb=()=>log.push('pageCb');"
+            "for(const g of [B,C,D,E]){g.log=log;g.pP=pP;g.pQ=pQ;g.pageCb=pageCb}",
+            "retired: the page's promise and log");
+        realm_script(ce_realms[2],
+            "globalThis.keptDoc=document;"
+            "globalThis.oldRead=()=>({w:window===PC,s:self===PC,g:globalThis===PC,d:document===keptDoc,"
+            "v:document.defaultView,nd:window.document,t:(()=>{try{setTimeout(()=>{},0);return 'set'}catch(e){return e.name}})(),"
+            "pd:(()=>{try{PA.document;return 'read'}catch(e){return e.name}})()});"
+            "globalThis.work=async()=>{await pP;log.push('old')};globalThis.addOld=()=>log.push('oldThen');"
+            "globalThis.reg=()=>pP.then(pageCb);"
+            "globalThis.oldPost=()=>PA.postMessage('old','*');"
+            "globalThis.oldNav=()=>{const L=PA.location,r=[];for(const f of [()=>{L.href='https://replacement.test/h'},"
+            "()=>L.assign('https://replacement.test/a'),()=>L.replace('https://replacement.test/r'),()=>{L.hash='x'},"
+            "()=>{L.search='?s'},()=>{L.pathname='/p'},()=>{L.href='http://['},"
+            "()=>{L.href={toString(){throw new RangeError('c')}}}])"
+            "try{r.push(String(f()))}catch(e){r.push(e.name)}return r.join()};"
+            "globalThis.oldReload=()=>PA.location.reload();",
+            "retired: the same-origin frame's kept code");
+        realm_script(ce_realms[1],
+            "globalThis.keptDoc=document;"
+            "globalThis.oldRead=()=>{let r={w:window===PB,s:self===PB,g:globalThis===PB,d:document===keptDoc,"
+            "v:document.defaultView};try{window.document;r.nd='read'}catch(e){r.nd=e.name}"
+            "try{setTimeout(()=>{},0);r.t='set'}catch(e){r.t=e.name}return r};"
+            "globalThis.oldX=()=>{const r=[];for(const f of [()=>PA.document,()=>PA.localStorage,()=>PA.alert('x'),"
+            "()=>{PA.f36=1},()=>PA.focus()])try{f();r.push('ok')}catch(e){r.push(e.name)}return r.join()};",
+            "retired: the cross-origin frame's kept code");
+        realm_script(ce_realms[3],
+            "globalThis.peek=()=>{try{PA.document;return 'read'}catch(e){return e.name}};"
+            "globalThis.peekB=()=>{try{PB.document;return 'read'}catch(e){return e.name}};"
+            "globalThis.workS=async()=>{await pP;log.push('s:'+peek())};",
+            "retired: the sandboxed frame's kept code");
+        realm_script(ce_realms[4], "globalThis.workQ=async()=>{await pQ;log.push('q')};",
+            "retired: the frame whose job waits past the page");
+        realm_script(ce_realms[0], "C.work();pP.then(C.addOld);D.workS();E.workQ();",
+            "retired: jobs wait on the page's promises");
+
+        os64_dom_child_t n2 = location_candidate(&f, 0, "https://replacement.test/n2");
+        JSContext *n2ctx = os64_js_realm_context(n2.binding->realm, OS64_JS_ABI_ID, &out);
+        check(d_window_identity_prepare(n2ctx, n2.binding, c[2]) == 0 &&
+              d_browsing_context_replace(c[2], c[2]->generation, n2.binding, &out) == OS64_JS_OK,
+              "retired: C navigates to a same-origin document");
+        os64_dom_child_t nb = location_candidate(&f, 0, "https://replacement.test/nb");
+        JSContext *nbctx = os64_js_realm_context(nb.binding->realm, OS64_JS_ABI_ID, &out);
+        check(d_window_identity_prepare(nbctx, nb.binding, c[1]) == 0 &&
+              d_browsing_context_replace(c[1], c[1]->generation, nb.binding, &out) == OS64_JS_OK,
+              "retired: B navigates to a document of the page's origin");
+        /* Chrome: the old code's window, self and globalThis are the frame's
+         * proxy, which shows the NEW window: its document same origin, a
+         * SecurityError across origins; its own document is the old one,
+         * with no view. A bare setTimeout is held to the window shown
+         * (SecurityError across origins); same origin Chrome takes it and
+         * runs nothing, where the old window refuses it (DEBTS.md, a retired
+         * window's acts). Another window of its origin is the old code's to
+         * read, the page's document included (kit chrome_f36_retired.txt,
+         * `rt_a navigated doc t`). */
+        realm_script(ce_realms[0],
+            "{let r=C.oldRead();assert(r.w&&r.s&&r.g,'the old code\\'s window is the proxy');"
+            "assert(r.d&&r.v===null,'its document is its own, with no view: '+r.d+' '+(r.v===PC?'PC':String(r.v)));"
+            "assert(r.nd===PC.document&&r.nd!==C.keptDoc,'same origin: the new document');"
+            "let x=B.oldRead();assert(x.w&&x.s&&x.g&&x.d&&x.v===null,'across origins: the proxy, the old document');"
+            "assert(x.nd==='SecurityError','across origins: the new document refused: '+x.nd);"
+            "assert(x.t==='SecurityError','across origins: a bare setTimeout refused: '+x.t);"
+            /* Across origins the retired code is refused every member a
+             * live caller is refused, and given focus as one is (kit
+             * chrome_f36_retired.txt, `rt_a navigated <act> X`). */
+            "assert(B.oldX()==='SecurityError,SecurityError,SecurityError,SecurityError,ok','across origins: '+B.oldX());"
+            "assert(r.t==='InvalidStateError','same origin: a bare setTimeout acts on the old window: '+r.t);"
+            "assert(r.pd==='read','another window of its origin read: '+r.pd);}"
+            "C.reg();PC.pP=pP;PC.log=log;",
+            "retired: a navigated-away realm's code reads its window and document");
+        /* Its navigations of the page are taken and dropped, a bad address
+         * too, once the value is a string (a throwing conversion throws, as
+         * WebIDL's conversion does before any step), and the page's
+         * address, history and navigation queue are as
+         * they were (kit chrome_f36_retired.txt, `rt_a navigated hrefset
+         * t`, `rt_b navigated assign t`, `sethash t`, `badhref t`, `hist
+         * t`). Its post is posted, with null for its source, since its
+         * context shows another document, and its origin (`rt_a navigated
+         * pm t`). */
+        realm_script(ce_realms[0],
+            "globalThis.got=[];onmessage=e=>got.push([e.data,e.source===null?'null':e.source===PA?'PA':"
+            "e.source===PE?'PE':e.source===globalThis.PG?'PG':'other',e.origin]);"
+            "globalThis.hr=location.href;globalThis.hl=(()=>{try{return history.length}catch(e){return e.name}})();"
+            "{const n=C.oldNav();assert(n==='undefined,undefined,undefined,undefined,undefined,undefined,undefined,RangeError',"
+            "'a retired caller\\'s navigations: '+n);}"
+            "assert(location.href===hr,'the page stays');"
+            "assert(hl===(()=>{try{return history.length}catch(e){return e.name}})(),'its history too');"
+            "C.oldPost();postMessage('self','*');",
+            "retired: a navigated-away realm's navigations and its post");
+        os64_dom_navigation_t ask;
+        check(!os64_dom_take_navigation(f.bindings[0], &ask), "retired: no navigation of the page was asked");
+        /* A reload names the document alone, and Chrome reloads for the
+         * retired code (`rt_b navigated reload S`): through the cluster's
+         * door, since the code asking is not the page's own. */
+        IdentityNavs navs = {0};
+        os64_dom_frame_nav_policy_t nav_policy = {.opaque = &navs, .snapshot = identity_nav_snapshot,
+                                                  .allow = identity_nav_allow};
+        check(os64_dom_frames_navigation_policy(f.cluster, &nav_policy, &out) == OS64_JS_OK,
+              "retired: a navigation policy");
+        realm_script(ce_realms[0], "assert(C.oldReload()===undefined,'its reload returns');",
+            "retired: a navigated-away realm's code reloads the page");
+        check(navs.allowed != 0 && navs.kind == OS64_DOM_NAVIGATE_RELOAD && navs.target == f.bindings[0],
+              "retired: and the page's reload was asked");
+        while (os64_dom_message_fire(f.bindings[0], &out)) {}
+        realm_script(ce_realms[0],
+            "assert(got.length===2&&got[0][0]==='old'&&got[0][1]==='null'&&got[1][0]==='self'&&got[1][1]==='PA'&&"
+            "got[0][2]===got[1][2],'the old code\\'s post: '+JSON.stringify(got));got.length=0;",
+            "retired: a navigated-away poster's message has no source and keeps its origin");
+        realm_script(n2.binding->realm,
+            "globalThis.keptN=document;globalThis.workN=async()=>{await pP;log.push('new')};"
+            "globalThis.addNew=()=>log.push('newThen');"
+            "globalThis.newRead=()=>({w:window,d:document===keptN,v:document.defaultView,c:closed});",
+            "retired: the new document's code");
+        realm_script(ce_realms[0], "PC.workN();pP.then(PC.addNew);globalThis.keptW=PC;globalThis.n2Doc=PC.document;",
+            "retired: the new document's jobs wait on the page's promise");
+        /* G, a frame inside E: removed with E, so its realm is a removed
+         * one too, and its job runs. */
+        os64_dom_child_t g = location_candidate(&f, 0, "https://replacement.test/g");
+        DBrowsingContext *gc = d_browsing_context_create(f.cluster, c[4], g.binding, "identity", &out);
+        JSContext *gctx = os64_js_realm_context(g.binding->realm, OS64_JS_ABI_ID, &out);
+        check(gc && gctx && d_window_identity_prepare(gctx, g.binding, gc) == 0, "retired: a frame inside E");
+        if (gctx) {
+            JSValue page = JS_GetGlobalObject(ce_contexts[0]), inner = JS_GetGlobalObject(gctx);
+            JS_SetPropertyStr(gctx, inner, "pP", JS_GetPropertyStr(ce_contexts[0], page, "pP"));
+            JS_SetPropertyStr(gctx, inner, "log", JS_GetPropertyStr(ce_contexts[0], page, "log"));
+            JS_SetPropertyStr(gctx, inner, "PA", d_window_proxy(gctx, c[0]));
+            JS_SetPropertyStr(ce_contexts[0], page, "G", JS_DupValue(gctx, inner));
+            JS_SetPropertyStr(ce_contexts[0], page, "PG", d_window_proxy(ce_contexts[0], gc));
+            JS_FreeValue(gctx, inner);
+            JS_FreeValue(ce_contexts[0], page);
+        }
+        realm_script(g.binding->realm, "(async()=>{await pP;log.push('g')})();"
+            "globalThis.postG=()=>PA.postMessage('g','*');",
+            "retired: the inner frame's job waits on the page's promise");
+        check(d_browsing_context_discard(c[2], c[2]->generation, &out) == OS64_JS_OK &&
+              d_browsing_context_discard(c[3], c[3]->generation, &out) == OS64_JS_OK &&
+              d_browsing_context_discard(c[4], c[4]->generation, &out) == OS64_JS_OK,
+              "retired: C (now N2), D and E removed");
+        /* Chrome's kept window after its removal: closed, no parent, top or
+         * frame element, its document kept with no view, its address the
+         * document's; its eval and its own code still answer. */
+        realm_script(ce_realms[0],
+            "assert(keptW.closed===true&&keptW.parent===null&&keptW.top===null&&keptW.frameElement===null);"
+            "assert(keptW.document===n2Doc&&n2Doc.defaultView===null,'the document kept, with no view');"
+            "assert(keptW.location.href==='https://replacement.test/n2','the address: '+keptW.location.href);"
+            "assert(typeof keptW.eval==='function'&&keptW.eval('1+1')===2,'the kept window\\'s eval');"
+            "{let n=keptW.newRead();assert(n.w===keptW&&n.d&&n.v===null&&n.c===true,'its own code');}"
+            /* Its origin is opaque, so it reads no window of the page's,
+             * the page's own or a frame's (B now shows one). */
+            "assert(D.peek()==='SecurityError'&&D.peekB()==='SecurityError','a removed sandboxed frame\\'s code reads no page');"
+            /* A removed same-origin frame's post: its proxy the source (kit
+             * chrome_f36_retired.txt, `rt_a removed pm t`). */
+            "G.postG();"
+            /* Chrome 159 (kit chrome_f36_recv.txt, sc and scplain): the
+             * kept window's structuredClone answers undefined, a plain
+             * value too, and a port in its transfer list stays the page's. */
+            "{const mc=new MessageChannel();"
+            "assert(keptW.structuredClone(1,{transfer:[mc.port1]})===undefined,'a transfer answers undefined');"
+            "assert(keptW.structuredClone({a:1})===undefined,'a plain clone answers undefined');"
+            "const moved=structuredClone(mc.port1,{transfer:[mc.port1]});"
+            "assert(moved instanceof MessagePort&&moved!==mc.port1,'the port was never detached');}"
+            "settle(1);",
+            "retired: a removed frame's kept window, read by the page and by its own code");
+        while (os64_dom_message_fire(f.bindings[0], &out)) {}
+        /* The reply through its source is taken and heard by nobody (kit
+         * chrome_f36_retired.txt, `rt_b removed reply t`). */
+        realm_script(ce_realms[0],
+            "assert(got.length===1&&got[0][0]==='g'&&got[0][1]==='PG'&&got[0][2]===origin,"
+            "'the removed frame\\'s post: '+JSON.stringify(got));"
+            "assert(PG.postMessage('reply','*')===undefined,'the reply is taken');"
+            /* Its window's name reads "" and a set converts and changes
+             * nothing (kit chrome_f36_wname.txt, `removed read own` and
+             * `removed write own`). */
+            "{const nd=Object.getOwnPropertyDescriptor(window,'name');let n=0;"
+            "assert(Reflect.apply(nd.get,G,[])==='','a removed window\\'s name reads empty');"
+            "Reflect.apply(nd.set,G,[{toString(){n++;return 'g2'}}]);"
+            "assert(n===1&&Reflect.apply(nd.get,G,[])==='','its set converts and changes nothing');}",
+            "retired: a removed poster's message has its proxy for its source");
+        check(os64_dom_message_next(g.binding) == UINT64_MAX && g.binding->messages_held == 0,
+              "retired: and the reply waits on no queue");
+        /* Chrome: a removed realm's continuation and handler run, a navigated
+         * one's do not, whoever registered the reaction, and a realm
+         * navigated and then removed stays navigated; a removed sandboxed
+         * frame's job runs and is refused the page; a frame removed with
+         * its parent is a removed one. */
+        realm_script(ce_realms[0],
+            "assert(log.join()==='s:SecurityError,pageCb,new,newThen,g','jobs: '+log.join())",
+            "retired: the jobs of removed and navigated realms");
+        /* The page drained: the removed frame's job waiting on pQ runs no
+         * more, and a closed page's code is refused the frames' windows. */
+        os64_dom_cluster_drain(f.cluster);
+        realm_script(ce_realms[0], "settleQ(1)", "retired: the page settles after its drain");
+        realm_script(ce_realms[0],
+            "assert(!log.includes('q'),'a removed frame\\'s job after the drain');"
+            "{let threw=false;try{PB.closed}catch(e){threw=true}assert(threw,'a closed page reads no window');}",
+            "retired: nothing of a removed frame runs once the page is drained");
+        ce_close(&f);
+        check(live == 0 && dom_live == 0 && !dom_allocations, "retired: both teardown policies balance ownership");
+    }
+}
+
 static void dom_window_identity_cases(void)
 {
     identity_failure_cases();
+    identity_retired_cases();
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
         CeFixture f; DBrowsingContext *c[5]; os64_js_outcome_t out;
         if (!identity_open(&f, policy, c)) { check(false, "identity: fixture"); ce_close(&f); continue; }
@@ -183,24 +421,27 @@ static void dom_window_identity_cases(void)
             "assert(this===window&&globalThis===window&&document.defaultView===window);"
             "globalThis.newEvents=0;addEventListener('replace',function(e){assert(this===window&&e.target===window);newEvents++});",
             "identity: replacement first script");
+        /* Chrome 159: a document navigated away from has no defaultView
+         * (kit chrome_f36_nav.txt, old doc defaultView null). */
         realm_script(ce_realms[0],
-            "assert(savedChild.defaultView===PC&&PC.document!==savedChild&&viewGetter.call(savedChild)===PC);"
+            "assert(savedChild.defaultView===null&&PC.document!==savedChild&&viewGetter.call(savedChild)===null);"
+            "assert(PC.document.defaultView===PC);"
             "PC.dispatchEvent(new PC.Event('replace'));assert(PC.newEvents===1&&C.oldEvents===0);"
             "assert(PC!==C&&C.globalThis===PC);",
-            "identity: retained document identity, current target, isolated outgoing listeners");
+            "identity: an outgoing document has no view, current target, isolated outgoing listeners");
         os64_dom_child_t cross = location_candidate(&f, 1, "https://replacement.test/cross");
         JSContext *cross_ctx = os64_js_realm_context(cross.binding->realm, OS64_JS_ABI_ID, &out);
         check(d_window_identity_prepare(cross_ctx, cross.binding, c[2]) == 0 &&
               d_browsing_context_replace(c[2], c[2]->generation, cross.binding, &out) == OS64_JS_OK,
               "identity: cross-origin replacement prepared and published");
         realm_script(ce_realms[0],
-            "assert(savedChild.defaultView===PC&&C.globalThis===PC);denied(()=>PC.document);"
+            "assert(savedChild.defaultView===null&&C.globalThis===PC);denied(()=>PC.document);"
             "assert(new MessageEvent('test',{source:PC}).source===PC);",
             "identity: stable identity grants no cross-origin property authority");
         check(d_browsing_context_discard(c[2], c[2]->generation, &out) == OS64_JS_OK,
             "identity: discard replacement");
-        realm_script(ce_realms[0], "assert(savedChild.defaultView===PC&&PC.closed)",
-            "identity: document identity survives discard");
+        realm_script(ce_realms[0], "assert(savedChild.defaultView===null&&PC.closed)",
+            "identity: the proxy survives discard; an outgoing document still has no view");
         realm_script(ce_realms[0],
             "globalThis=23;assert(this===PA&&(function(){return this})()===PA);"
             "assert(delete A.globalThis&&this===PA&&(0,eval)('this')===PA);"

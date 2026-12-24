@@ -415,6 +415,27 @@ page's script can see them.
   setter, as yonder does at the top page (DEBTS.md, "A frame's own
   `location.hash = x` is seen by its script only after its task"; tracker
   row F.7.23).
+- **A navigated-away window's member, called on its frame's window proxy,
+  answers for the old window.** Code that kept one of the old window's
+  own members (`const get = Object.getOwnPropertyDescriptor(window,
+  'document').get`) and calls it on the proxy after the frame has moved
+  on (`get.call(frames[0])`) is answered about the old window, its old
+  document; Chrome 159 answers about the window the proxy shows now. The
+  old code's bare names (`document`, `setTimeout`) reach libdom with the
+  same receiver as that call, and Chrome answers those about the old
+  window, so libdom takes its frame's proxy as the old window for both
+  (libdom `core.c` `d_member_callback`, IFRAME.md § A retired realm). A read
+  through the proxy (`frames[0].document`) finds the new window's member
+  and answers as Chrome does, and so do the members answered from the
+  frame's browsing context (`name`, `length`, `parent`, `top`,
+  `frameElement`, `closed`, `opener`, `close`, `location`), kept or bare:
+  they answer for the window shown now and hold their caller to it
+  (`core.c` `d_context_window`; kit `chrome_f36x.txt`). A Location
+  OBJECT kept from the old window follows the frame's document shown now, its entry held to that document's origin
+  (`window.c` `location_member`, IFRAME_F4_LOCATION_CONTEXT.md), so the
+  page reads the new address through it and its setters navigate the
+  frame, where Chrome reads the old document's address and navigates
+  nothing (`kept Location href`, `kept Location hash set`).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

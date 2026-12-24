@@ -66,12 +66,16 @@ static JSValue bridge_fast(JSContext *ctx, void *opaque)
     os64_js_outcome_t out;
     static const os64_js_settings_role_t roles[] = {OS64_JS_SETTINGS_ENTRY, OS64_JS_SETTINGS_INCUMBENT,
         OS64_JS_SETTINGS_CURRENT, OS64_JS_SETTINGS_NATIVE_CALLER};
-    for (unsigned i = 0; i < 4; i++)
+    for (unsigned i = 0; i < 4; i++) {
         check(os64_js_query_settings_realm(query, roles[i]) ==
               os64_js_settings_realm(settings_bridge->runtime, OS64_JS_ABI_ID, roles[i], &out),
               "fast settings query answers as the checked one for each role");
-    check(os64_js_query_settings_realm(query, (os64_js_settings_role_t)99) == NULL,
-          "fast settings query refuses an unknown role");
+        check(os64_js_query_origin_realm(query, roles[i]) == os64_js_query_settings_realm(query, roles[i]),
+              "origin query answers as the settings query while every realm is live");
+    }
+    check(os64_js_query_settings_realm(query, (os64_js_settings_role_t)99) == NULL &&
+          os64_js_query_origin_realm(query, (os64_js_settings_role_t)99) == NULL,
+          "fast settings and origin queries refuse an unknown role");
     check(os64_js_query_budget(query) == OS64_JS_OK, "fast budget query reads the scope's live budget");
     check(os64_js_query_realm_from_context(query, ctx) == settings_bridge->realm[0] &&
           os64_js_query_realm_context(query, settings_bridge->realm[1]) == settings_bridge->ctx[1],
@@ -92,6 +96,7 @@ static JSValue bridge_fast(JSContext *ctx, void *opaque)
     const os64_js_query_t *refused[] = {&never, &closed, NULL};
     for (unsigned i = 0; i < 3; i++)
         check(os64_js_query_settings_realm(refused[i], OS64_JS_SETTINGS_ENTRY) == NULL &&
+              os64_js_query_origin_realm(refused[i], OS64_JS_SETTINGS_ENTRY) == NULL &&
               os64_js_query_realm_context(refused[i], settings_bridge->realm[0]) == NULL &&
               os64_js_query_realm_from_context(refused[i], ctx) == NULL &&
               os64_js_query_budget(refused[i]) == OS64_JS_BAD_ARGUMENT &&
@@ -153,17 +158,21 @@ static JSValue bridge_depth(JSContext *ctx, void *opaque)
     return value;
 }
 
+/* `opaque` non-NULL retires the incumbent as a removed frame's realm
+ * (os64_js_realm_retire_removed); NULL as a navigated one's. Either way it
+ * may no longer act, and still answers whose code holds the role. */
 static JSValue bridge_retire(JSContext *ctx, void *opaque)
 {
-    (void)opaque;
     os64_js_outcome_t out;
-    check(os64_js_realm_retire(settings_bridge->realm[2], OS64_JS_ABI_ID, &out) == OS64_JS_OK,
+    check((opaque ? os64_js_realm_retire_removed : os64_js_realm_retire)(settings_bridge->realm[2], OS64_JS_ABI_ID, &out) == OS64_JS_OK,
           "callback incumbent can retire during a scope");
     check(os64_js_settings_realm(settings_bridge->runtime, OS64_JS_ABI_ID,
           OS64_JS_SETTINGS_INCUMBENT, &out) == NULL && out.status == OS64_JS_REALM_RETIRED,
           "settings query rechecks retirement instead of exposing stale authority");
     check(os64_js_query_settings_realm(&settings_bridge->query, OS64_JS_SETTINGS_INCUMBENT) == NULL,
           "fast settings query rechecks retirement");
+    check(os64_js_query_origin_realm(&settings_bridge->query, OS64_JS_SETTINGS_INCUMBENT) == settings_bridge->realm[2],
+          "origin query still names a retired incumbent, whichever way it retired");
     check(os64_js_query_settings_open(&settings_bridge->query),
           "the settings admission query leaves a realm's retirement to the realm's own checks");
     check(os64_js_settings_realm(settings_bridge->runtime, OS64_JS_ABI_ID,
@@ -180,6 +189,7 @@ static JSValue bridge_cancel(JSContext *ctx, void *opaque)
           OS64_JS_SETTINGS_ENTRY, &out) == NULL && out.status == OS64_JS_FAILED_RUNTIME,
           "pending cancellation closes settings queries before failure observation");
     check(os64_js_query_settings_realm(&settings_bridge->query, OS64_JS_SETTINGS_ENTRY) == NULL &&
+          os64_js_query_origin_realm(&settings_bridge->query, OS64_JS_SETTINGS_ENTRY) == NULL &&
           os64_js_query_realm_context(&settings_bridge->query, settings_bridge->realm[0]) == NULL &&
           !os64_js_query_lendable(&settings_bridge->query) && !os64_js_query_settings_open(&settings_bridge->query),
           "pending cancellation closes the fast queries too");
@@ -198,8 +208,9 @@ static os64_js_status_t bridge_private_setup(os64_js_realm_t *realm, JSContext *
           OS64_JS_SETTINGS_ENTRY, &out) == NULL && out.status == OS64_JS_REALM_INSTALLING,
           "private setup exposes no published settings query");
     check(os64_js_query_settings_realm(&settings_bridge->query, OS64_JS_SETTINGS_ENTRY) == NULL &&
+          os64_js_query_origin_realm(&settings_bridge->query, OS64_JS_SETTINGS_ENTRY) == NULL &&
           !os64_js_query_settings_open(&settings_bridge->query),
-          "private setup exposes no fast settings query");
+          "private setup exposes no fast settings or origin query");
     check(os64_js_query_lendable(&settings_bridge->query) ==
           (os64_js_query_realm_context(&settings_bridge->query, settings_bridge->realm[0]) != NULL),
           "private setup: the lending admission query answers as the primary realm's lending");
@@ -345,7 +356,8 @@ static void settings_bridge_cases(void)
               "checked abrupt body returns exception value without reporting or consuming it");
         exception = JS_GetException(a);
         check(JS_IsNumber(exception) && JS_VALUE_GET_INT(exception) == 42, "abrupt body preserves exception identity"); JS_FreeValue(a, exception);
-        check(os64_js_realm_with_settings(fixture.realm[0], fixture.realm[2], OS64_JS_ABI_ID, bridge_retire, NULL, &value, &out) == OS64_JS_OK,
+        check(os64_js_realm_with_settings(fixture.realm[0], fixture.realm[2], OS64_JS_ABI_ID, bridge_retire,
+              policy ? (void *)&fixture : NULL, &value, &out) == OS64_JS_OK,
               "active scope unwinds after incumbent retirement");
         check(os64_js_realm_with_settings(fixture.realm[2], NULL, OS64_JS_ABI_ID, bridge_native, NULL, &value, &out) == OS64_JS_REALM_RETIRED &&
               os64_js_realm_with_settings(fixture.realm[0], fixture.realm[2], OS64_JS_ABI_ID, bridge_native, NULL, &value, &out) == OS64_JS_REALM_RETIRED,

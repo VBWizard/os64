@@ -1370,7 +1370,7 @@ static size_t frames_motion_struck(void) {
         bool active=s_fs.active; const os64_html_node_t *top=s_fs.top;
         if (how==2 && a!=NULL) s_fs.active=true, s_fs.top=a->frame;
         if (how==0) frame_tree_drop(a);
-        else frames_going(a);
+        else frames_going(a,true);
         bool after=i!=NULL && frame_place(i);
         s_fs.active=active; s_fs.top=top;
         static const char *const what[]={"frames motion: a frame holding a moving frame loses its tree: it is not shown",
