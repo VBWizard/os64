@@ -851,6 +851,75 @@ static void door_retired_callback_cases(door_settled_fn settled)
     door_check(settled(), "frames door retired callback: teardown returns every allocation");
 }
 
+/* A PROMISE A MEMBER'S STEPS MAKE IS ITS RECEIVER'S (libdom internal.h
+ * d_object_realm): the page keeps a frame's promise-returning members,
+ * removes the frame, and calls each on its own objects. The steps'
+ * promise is the page's realm's and settles, a rejection the steps make
+ * the page's too, while a refusal before the steps (an argument that does
+ * not convert, a body already read, a name that is no custom element's)
+ * is a promise of the removed frame's realm rejected with its error:
+ * every row is Chrome 159's (frames-f3 kit chrome_f36b_d.txt, the D rows,
+ * which a live frame's member answers alike in its DL rows). A promise of
+ * the removed realm's that waited could never be settled. */
+static void door_kept_promise_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door kept promise: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door kept promise: a child");
+    door_run(first.realm,
+        "parent.km={fetch,text:Response.prototype.text,blob:Blob.prototype.text,decode:HTMLImageElement.prototype.decode,"
+        "wd:CustomElementRegistry.prototype.whenDefined,replace:CSSStyleSheet.prototype.replace,"
+        "lock:ScreenOrientation.prototype.lock,fs:Element.prototype.requestFullscreen,"
+        "play:HTMLMediaElement.prototype.play,digest:crypto.subtle&&SubtleCrypto.prototype.digest,"
+        "P:Promise.prototype,E:Error,T:TypeError,X:DOMException};",
+        "frames door kept promise: the frame's members kept");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door kept promise: the frame is removed");
+    door_run(page.realm,
+        "globalThis.r={};globalThis.mine={};"
+        "const whose=v=>v instanceof Promise?'page':Object.getPrototypeOf(v)===km.P?'frame':'other',"
+        "of=e=>e instanceof Error&&!(e instanceof km.E)?'page':e instanceof km.E?'frame':'other';"
+        "const s=(k,f)=>{try{const p=f();mine[k]=whose(p);r[k]='none';"
+        "p.then(()=>r[k]='ok',e=>r[k]='rejected:'+e.name+':'+of(e))}catch(e){r[k]='threw '+e.name}};"
+        "s('fetch',()=>km.fetch.call(window,'https://a.test/x'));"
+        "s('text',()=>km.text.call(new Response('x')));"
+        "s('blob',()=>km.blob.call(new Blob(['x'])));"
+        "s('decode',()=>km.decode.call(new Image()));"
+        "s('wd',()=>km.wd.call(customElements,'kept-x'));customElements.define('kept-x',class extends HTMLElement{});"
+        "s('replace',()=>km.replace.call(new CSSStyleSheet(),'p{}'));"
+        "s('lock',()=>km.lock.call(screen.orientation,'any'));"
+        "s('fs',()=>km.fs.call(document.body));"
+        "s('play',()=>km.play.call(document.createElement('audio')));"
+        "if(km.digest)s('digest',()=>km.digest.call(crypto.subtle,'SHA-1',new Uint8Array(1)));"
+        "s('fetch none',()=>km.fetch.call(window));"
+        "s('text used',()=>{const b=new Response('x');b.text();return km.text.call(b)});"
+        "s('wd bad',()=>km.wd.call(customElements,'nodash'));"
+        "s('lock none',()=>km.lock.call(screen.orientation));"
+        "if(km.digest)s('digest bad',()=>km.digest.call(crypto.subtle,'nope',new Uint8Array(1)));",
+        "frames door kept promise: each member called on the page's own object");
+    for (unsigned turn = 0; turn < 3; turn++) {
+        os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out);
+        os64_dom_idle_run(page.binding, &out);
+    }
+    door_run(page.realm,
+        "const J=JSON.stringify(r)+JSON.stringify(mine);"
+        "for(const k of ['fetch','text','blob','decode','wd','replace','lock','fs','play','digest'])"
+        "if(k in mine)assert(mine[k]==='page',k+': the page\\'s promise '+J);"
+        "for(const k of ['fetch','text','blob','decode','wd','replace','lock','digest'])"
+        "if(k in mine)assert(r[k]!=='none',k+' settles '+J);"
+        "assert(r.text==='ok'&&r.blob==='ok'&&r.wd==='ok'&&r.replace==='ok'&&(!('digest' in r)||r.digest==='ok'),J);"
+        "assert(r.decode==='rejected:EncodingError:page'&&r.lock==='rejected:NotSupportedError:page',"
+        "'what the steps reject with is the page\\'s '+J);"
+        "for(const k of ['fetch none','text used','wd bad','lock none','digest bad'])"
+        "if(k in mine)assert(mine[k]==='frame'&&/^rejected:\\w+:frame$/.test(r[k]),k+': a refusal before the steps is the frame\\'s '+J);",
+        "frames door kept promise: the steps' promises are the page's and settle, a refusal the frame's");
+    door_close(&page);
+    door_check(settled(), "frames door kept promise: teardown returns every allocation");
+}
+
 /* THE HOST'S HOOK: a script's own iframe answers in the same script. */
 enum { WANT_ASKED, WANT_BOTH, WANT_NOTHING, WANT_FORBIDDEN };
 typedef struct {
@@ -6113,6 +6182,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_discard_reason_cases(settled);
     door_departure_cases(settled);
     door_retired_callback_cases(settled);
+    door_kept_promise_cases(settled);
     door_wanted_cases(settled);
     door_act_cases(settled);
     door_classic_cases(settled);

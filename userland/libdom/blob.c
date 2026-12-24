@@ -746,9 +746,10 @@ static JSValue blob_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     case B_NAME: return JS_NewString(ctx, b->name != NULL ? b->name : "");
     case B_LAST_MODIFIED: return JS_NewInt64(ctx, b->last_modified);
     case B_RELATIVE: return JS_NewString(ctx, "");
-    case B_TEXT: return settled(ctx, d_utf8_decode(ctx, b->bytes, b->length));
-    case B_ARRAY_BUFFER: return settled(ctx, JS_NewArrayBufferCopy(ctx, b->bytes, b->length));
-    case B_BYTES: return settled(ctx, d_uint8_array(ctx, b->bytes, b->length));
+    /* The promise is the blob's (d_object_realm says why). */
+    case B_TEXT: return settled(d_object_realm(ctx, self), d_utf8_decode(ctx, b->bytes, b->length));
+    case B_ARRAY_BUFFER: return settled(d_object_realm(ctx, self), JS_NewArrayBufferCopy(ctx, b->bytes, b->length));
+    case B_BYTES: return settled(d_object_realm(ctx, self), d_uint8_array(ctx, b->bytes, b->length));
     case B_STREAM: return d_stream_new(dom, ctx, b->bytes, b->length);
     case B_SLICE: {
         double start = 0, end = (double)b->length;

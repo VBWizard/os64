@@ -795,6 +795,12 @@ JSContext *d_receiver_realm(os64_dom_t *owner, JSContext *ctx)
     return own != NULL ? own : ctx;
 }
 
+JSContext *d_object_realm(JSContext *ctx, JSValueConst object)
+{
+    JSContext *own = JS_GetObjectRealm(ctx, object);
+    return own != NULL ? own : ctx;
+}
+
 DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const char *name)
 {
     JSValue value = JS_GetPropertyStr(ctx, from, name);

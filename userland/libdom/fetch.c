@@ -1373,7 +1373,9 @@ static JSValue body_consume(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
     response_settled(ctx, response_state(self));
     const uint8_t *bytes = b->bytes != NULL ? b->bytes : (const uint8_t *)"";
     size_t length = b->has ? b->length : 0;
-    return d_promise_settled(ctx, body_convert(dom, ctx, headers, kind, bytes, length));
+    /* The steps' promise is the body's object's, a refusal above the
+     * member's (d_object_realm says why); the value is the member's. */
+    return d_promise_settled(d_object_realm(ctx, self), body_convert(dom, ctx, headers, kind, bytes, length));
 }
 
 /* body's getter: the stream, made once, or null for no body. */
@@ -2697,6 +2699,9 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     bool guarded = (magic & D_WINDOW_MEMBER) != 0;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return guarded ? d_promise_settled(ctx, JS_EXCEPTION) : JS_EXCEPTION;
+    /* The promise the steps make below is the receiving window's; a
+     * refusal before it is the member's (d_object_realm says why). */
+    JSContext *made = d_receiver_realm(dom, ctx);
     /* § 5.6: a Request made from the arguments, as `new Request` makes
      * one; whatever that throws rejects. */
     JSValue prototype = JS_GetClassProto(ctx, os64_js_class_id(&request_slot));
@@ -2728,7 +2733,7 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Failed to fetch: a keepalive body is past 64 KiB"));
     }
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(made, resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, request);
         return promise;
@@ -2740,7 +2745,7 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, resolving[1]);
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, request);
-        return d_promise_settled(ctx, JS_EXCEPTION);
+        return d_promise_settled(made, JS_EXCEPTION);
     }
     /* The referrer: the page's address for "about:client", none for "". */
     const char *referrer = os64_streq(q->referrer, "about:client") ? (dom->url != NULL ? dom->url : "") : q->referrer;

@@ -417,7 +417,8 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
         return JS_ThrowTypeError(ctx, "Expected an element");
     os64_dom_t *owner = d_owner(dom, node);
     DFsPromise held;
-    JSValue result = answer(ctx, prefixed, &held);
+    /* The element's window's promise (d_object_realm says why). */
+    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);
     if (JS_IsException(result))
         return result;
     if (owner->fullscreen == NULL) {
@@ -427,11 +428,12 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
         if (prefixed)
             return JS_UNDEFINED;
         JS_FreeValue(ctx, result);
-        JSValue thrown = JS_ThrowTypeError(ctx, "%s", "Fullscreen is not enabled in this document");
+        JSContext *made = d_receiver_realm(owner, ctx);
+        JSValue thrown = JS_ThrowTypeError(made, "%s", "Fullscreen is not enabled in this document");
         JS_FreeValue(ctx, thrown);
         JSValue reason = JS_GetException(ctx);
         DFsPromise p;
-        JSValue rejected = promise_new(ctx, &p);
+        JSValue rejected = promise_new(made, &p);
         if (!JS_IsException(rejected)) {
             JSValue r = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &reason);
             JS_FreeValue(ctx, r);
@@ -490,7 +492,8 @@ static JSValue exit_fullscreen(os64_dom_t *dom, JSContext *ctx, const os64_html_
     os64_dom_t *owner = d_owner(dom, document);
     struct DFullscreen *f = owner->fullscreen;
     DFsPromise held;
-    JSValue result = answer(ctx, prefixed, &held);
+    /* The document's window's promise (d_object_realm says why). */
+    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);
     if (JS_IsException(result))
         return result;
     if (f == NULL || f->element == NULL || f->leaving || f->pending != NULL ||

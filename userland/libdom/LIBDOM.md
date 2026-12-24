@@ -232,9 +232,16 @@ lists and a mark's or measure's detail, a Range's rects, a
 `structuredClone` copy). What it throws is made in its own realm, as
 Chrome 159 makes it; Chrome's exceptions are kept where they are made: a
 WebIDL default `toJSON` makes its object in the member's realm, and
-`structuredClone`'s DataCloneError is the receiver's (a SubtleCrypto
-method's rejection is the receiver's here, where Chrome's is the
-member's: DEBTS.md). The member's own window is the default
+`structuredClone`'s DataCloneError is the receiver's. A promise a
+member's steps make is the realm's of the object it was called on, a
+window's member's that window's, an element's, a body's, a blob's or a
+style sheet's the object's own, and so is what a step rejects it with;
+what the member refuses before its steps make the promise (an argument
+that does not convert, an algorithm that does not normalize, a body
+already read) is a promise of the member's own realm, as WebIDL's
+rejected promise and Chrome 159 have it (internal.h `d_object_realm`).
+So a member kept from a removed frame and called on a live object
+settles. The member's own window is the default
 receiver of a Window member called with no `this`, and nothing else. The
 member checks its receiver's brand, finds that object's window once (its
 own object, one compare; another's, a walk of the cluster bounded by its

@@ -1974,9 +1974,8 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * engine has no context for it. What a member throws is made in its own
  * realm, `ctx`. Where Chrome 159 does otherwise the member says so where
  * it makes it (a WebIDL default toJSON's object is the member's;
- * structuredClone's DataCloneError is the receiver's); a SubtleCrypto
- * method's rejection is made in the receiver's realm, where Chrome
- * makes it in the member's (DEBTS.md, booked with F3.7). */
+ * structuredClone's DataCloneError is the receiver's), and a promise
+ * its steps make is the receiver's, rejection and all (d_object_realm). */
 typedef enum {
     D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES,
     D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO, D_RECEIVER_SUBTLE
@@ -1984,6 +1983,21 @@ typedef enum {
 os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
 os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected);
 JSContext *d_receiver_realm(os64_dom_t *owner, JSContext *ctx);
+/* A PROMISE A MEMBER'S STEPS MAKE is made in the realm of the object it
+ * was called on (WebIDL's "relevant realm of this"), and so is the
+ * exception a step rejects it with: a window's member's in
+ * d_receiver_realm, an element's, a body's, a blob's or a style sheet's
+ * in d_object_realm, the object's own creation realm, `ctx` when the
+ * engine no longer knows it. A refusal BEFORE the steps make their
+ * promise (an argument that does not convert, an algorithm that does not
+ * normalize, a body already read) is the member's: WebIDL returns a
+ * promise rejected with what the operation threw, both made in `ctx`.
+ * Both halves are Chrome 159's, for a live frame's member and a removed
+ * one's alike (frames-f3 kit chrome_f36b_d.txt). So a member kept from a
+ * removed frame and called on a live object settles: a promise of the
+ * removed realm's that waits could never be (libjs realm_call refuses
+ * its resolving functions), while one rejected at once needs no call. */
+JSContext *d_object_realm(JSContext *ctx, JSValueConst object);
 /* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
  * 0051): its body is handed the context it was made in, whoever calls it,
  * the realm WebIDL's operations and attributes run in, where what it

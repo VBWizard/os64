@@ -102,6 +102,14 @@ OBSERVER = 'userland/libdom/observer.c'
 RESIZE = 'userland/libdom/resize.c'
 INTERSECTION = 'userland/libdom/intersection.c'
 MEDIA_SESSION = 'userland/libdom/media_session.c'
+BLOB = 'userland/libdom/blob.c'
+CANVAS_IMAGE = 'userland/libdom/canvas_image.c'
+MEDIA = 'userland/libdom/media.c'
+FULLSCREEN = 'userland/libdom/fullscreen.c'
+SCREEN = 'userland/libdom/screen.c'
+CUSTOM = 'userland/libdom/custom.c'
+ADOPTED = 'userland/libdom/adopted.c'
+SUBTLE = 'userland/libdom/subtle.c'
 # A registration of a callback that can never run (report.c
 # d_capture_retired) refused again, at each door that answers it quietly.
 QUIET_REFUSAL = 'd_error(ctx, "InvalidStateError", "refused"); goto fail;'
@@ -492,6 +500,54 @@ mutants = [
     ('quiet-retired-runs', REPORT,
      '    return captured->runtime != NULL &&\n           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));',
      '    (void)entry;\n    return captured->runtime != NULL && os64_js_realm_is_retired(captured->incumbent);'),
+    # A promise a member's steps make is the receiver's, a refusal before
+    # them the member's (internal.h d_object_realm): each site put back.
+    ('kept-fetch-member-promise', FETCH,
+     '    JSValue promise = JS_NewPromiseCapability(made, resolving);\n',
+     '    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
+    ('kept-fetch-refusal-receiver', FETCH,
+     'return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "fetch needs an input"));',
+     'return d_promise_settled(made, JS_ThrowTypeError(ctx, "fetch needs an input"));'),
+    ('kept-body-member-promise', FETCH,
+     '    return d_promise_settled(d_object_realm(ctx, self), body_convert(',
+     '    return d_promise_settled(ctx, body_convert('),
+    ('kept-body-refusal-receiver', FETCH,
+     '    if (b->has && b->used) return d_promise_settled(ctx, ',
+     '    if (b->has && b->used) return d_promise_settled(d_object_realm(ctx, self), '),
+    ('kept-blob-member-promise', BLOB,
+     '    case B_TEXT: return settled(d_object_realm(ctx, self), ',
+     '    case B_TEXT: return settled(ctx, '),
+    ('kept-decode-member-promise', CANVAS_IMAGE,
+     'JS_NewPromiseCapability(d_object_realm(ctx,self),resolving);',
+     'JS_NewPromiseCapability(ctx,resolving);'),
+    ('kept-play-member-promise', MEDIA,
+     '    JSValue promise = JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);\n',
+     '    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
+    ('kept-fullscreen-member-promise', FULLSCREEN,
+     '    /* The element\'s window\'s promise (d_object_realm says why). */\n'
+     '    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);',
+     '    JSValue result = answer(ctx, prefixed, &held);'),
+    ('kept-lock-member-promise', SCREEN,
+     '    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);',
+     '    JSContext *made = ctx;'),
+    ('kept-lock-refusal-receiver', SCREEN,
+     '    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);',
+     '    JSContext *made = d_object_realm(ctx, self);'),
+    ('kept-defined-member-promise', CUSTOM,
+     'JS_NewPromiseCapability(valid ? d_receiver_realm(dom, ctx) : ctx, resolving);',
+     'JS_NewPromiseCapability(ctx, resolving);'),
+    ('kept-defined-refusal-receiver', CUSTOM,
+     'JS_NewPromiseCapability(valid ? d_receiver_realm(dom, ctx) : ctx, resolving);',
+     'JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);'),
+    ('kept-replace-member-promise', ADOPTED,
+     'JS_NewPromiseCapability(JS_IsException(done) ? ctx : d_object_realm(ctx, self), resolving);',
+     'JS_NewPromiseCapability(ctx, resolving);'),
+    ('kept-subtle-refusal-receiver', SUBTLE,
+     '    if (normalize(dom, c->member, algorithm, op, p) == 0) return 0;\n    c->refused = true;\n',
+     '    if (normalize(dom, c->member, algorithm, op, p) == 0) return 0;\n'),
+    ('kept-subtle-drain-member', SUBTLE,
+     '        JSContext *queue = d_receiver_realm(dom, ctx);\n',
+     '        JSContext *queue = ctx;\n'),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
      IDENTITY),
