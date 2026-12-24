@@ -2762,11 +2762,16 @@ navigation it starts is answered 204 or 205").
 its document kept, a fact on the page's record, and the iframe hears no
 `load` for it (`n_frame_kidnav204`, `n_frame_srcset204`). A frame its
 parent's count holds owes its RELEASE (`FRAME_OWES_RELEASE`): at its turn
-once nothing holds the kept document, its sheets in and its own frames
-loaded (`frame_load_ready`, what holds a frame's load), it leaves that
-count (`frame_release_task`, `FRAME_LEAVES_NO_CONTENT`;
-`n_markup_frame204`), so its parent's `load` waits for those as Chrome's
-does (`kept_loading` `a`, `gk`). The release is a document's own, gone
+once nothing holds the kept document it leaves that count
+(`frame_release_task`, `FRAME_LEAVES_NO_CONTENT`; `n_markup_frame204`),
+so its parent's `load` waits as Chrome's does. WHAT HOLDS IT
+(`frame_release_ready`) is one rule: a frame inside the kept document
+still loading holds it, whatever made the document (`kept_loading` `gk`,
+`pmf`, `waf`), and its sheets hold it only when a navigation parsed it,
+its parse ended or cut (`a`, `c`, `pm`), not when `document.open()` began
+it, closed or not (`Page.frame_written`; `wa`, `wbs`). Chrome's pictures
+follow the sheets' rule (`d`, `e`, `pmi` hold; `wai`, `wbi` do not) and
+hold nothing in yonder. The release is a document's own, gone
 with it at the next navigation's start, a commit or a reopen, and any
 other leave of the count (the parent's bounded wait, the frame's removal,
 the page leaving) takes it, so the count moves once. The record's frames

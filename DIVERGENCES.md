@@ -370,9 +370,10 @@ page's script can see them.
   capture, its cause unknown) and yonder does. A navigation answered 204
   or 205 commits nothing and the frame keeps the aborted document
   (IFRAME.md § No content); its parent's `load` waits in both for that
-  document's sheets and frames still loading (`a`, `gk`), and in Chrome
-  for its pictures and `async` scripts as well, which hold no frame's
-  `load` in yonder (DOM_D7.md § Booked; DEBTS.md).
+  document's frames still loading and, when a navigation parsed it, its
+  sheets (`a`, `gk`, `wa`), and in Chrome for such a document's pictures
+  and `async` scripts as well, which hold no frame's `load` in yonder
+  (DOM_D7.md § Booked; DEBTS.md).
 - **A frame's navigation refused before it starts replaces its document
   with an empty one.** yonder judges some navigations before they start
   and refuses them with an empty document, an opaque origin's or, past

@@ -1396,10 +1396,13 @@ typedef struct Page {
     // document a frame shows was kept by a navigation answered 204 or 205
     // (frame_no_content), the document it was born with as well as one a
     // navigation aborted, so the record counts it as kept and not as
-    // loading (diag_frames); cleared by the same.
+    // loading (diag_frames); cleared by the same. `frame_written`: the
+    // document a frame shows is one document.open() began
+    // (frame_reopen_commit), whose sheets hold no release
+    // (frame_release_ready); a navigation's commit clears it.
     int32_t frames_loading;
     uint64_t frames_wait_set, frames_wait_due;
-    bool frames_owed, frame_counted, frame_held, frame_failed, load_begun, frame_aborted, frame_kept;
+    bool frames_owed, frame_counted, frame_held, frame_failed, load_begun, frame_aborted, frame_kept, frame_written;
     // The page's document arrived encrypted, as the head of its load said
     // (a root's stream, a frame's FrameLoad); an inheriting frame
     // document's is its parent's (page_encrypted); an about:blank a script
@@ -5928,7 +5931,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);
     c->frame_load_muted = c->frame_load_unheard = false;
     page_session_free(c);
-    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;
+    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = c->frame_written = false;
     c->frames_wait_set = c->frames_wait_due = 0;
     c->encrypted = asked != NULL ? asked->encrypted : head != NULL && head->encrypted;
     if (head == NULL ||
@@ -6922,10 +6925,10 @@ static void frame_load_finish(Page *c)
 // start (frame_abort) and still live, and its iframe hears no `load` for
 // it, as in Chrome 159. A frame its parent's count holds owes its release
 // (FRAME_OWES_RELEASE): it leaves that count at its turn once nothing
-// holds the kept document, which is what holds a frame's load (its sheets
-// and its own frames: frame_load_ready), so the parent's `load` waits for
-// them as Chrome's does (chrome_f315.txt a, gk). The record says what
-// came, as a fact, since nothing failed.
+// holds the kept document (its own frames, and the sheets of one a
+// navigation parsed: frame_release_ready), so the parent's `load` waits
+// for them as Chrome's does (chrome_f315.txt a, gk, wa). The record says
+// what came, as a fact, since nothing failed.
 static void frame_no_content(Page *c)
 {
     char line[32 + OS64_FETCH_URL_MAX];
@@ -7149,6 +7152,7 @@ static void frame_reopen_commit(void *opaque, const char *url, bool muted)
         page_event_free(&c->events[i]);
     c->nevents = 0;
     c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;
+    c->frame_written = true;
     c->frames_wait_set = c->frames_wait_due = 0;
     frame_count_join(c);
 }
@@ -27737,8 +27741,7 @@ static bool frame_wait_over(const Page *c, uint64_t now)
 }
 
 // Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
-// DOMContentLoaded, can run once that has been dispatched, and whether a
-// kept document's release (FRAME_OWES_RELEASE) can. WHAT A FRAME'S
+// DOMContentLoaded, can run once that has been dispatched. WHAT A FRAME'S
 // LOAD WAITS FOR, each known by the end of its parse (frame_parse_over),
 // before this is asked:
 // - its DOMContentLoaded (FRAME_OWES_DOM_LOADED, asked first in a frame's
@@ -27758,8 +27761,22 @@ static bool frame_load_ready(const Page *c, uint64_t now)
     return c->frames_loading == 0 && !frame_sheets_coming(c, now);
 }
 
-// Whether `c`'s load step, or its kept document's release, is owed and
-// nothing but its sheets' wait holds it: its DOMContentLoaded dispatched,
+// Whether a kept document's release (FRAME_OWES_RELEASE) can run: what
+// holds its parent's load after a 204, as Chrome 159 holds it
+// (chrome_f315.txt). A frame inside it still loading holds it, whatever
+// made the document (gk, pmf, waf); its sheets hold it only when a
+// navigation parsed it (a, c, pm), and not when document.open() began it
+// (Page.frame_written: wa, wbs). Its pictures hold it in Chrome either way
+// for a parsed one (d, e, pmi) and not for a written one (wai, wbi), and
+// in yonder never (frame_load_ready).
+static bool frame_release_ready(const Page *c, uint64_t now)
+{
+    return c->frames_loading == 0 && (c->frame_written || !frame_sheets_coming(c, now));
+}
+
+// Whether `c`'s load step, or the release of a kept document a navigation
+// parsed (frame_release_ready), is owed and nothing but its sheets' wait
+// holds it: its DOMContentLoaded dispatched,
 // no frame of its own loading, a sheet it asked for still out, whatever
 // the time. The schedule offers
 // frame_sheets_due then, past or not (pictures_schedule), and the judge
@@ -27772,7 +27789,8 @@ static bool frame_load_ready(const Page *c, uint64_t now)
 static bool frame_load_waits_on_sheets(const Page *c)
 {
     uint8_t owed = c->frame_events_owed;
-    return ((owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD || (owed & FRAME_OWES_RELEASE)) &&
+    return ((owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD ||
+            ((owed & FRAME_OWES_RELEASE) && !c->frame_written)) &&
            c->frames_loading == 0 && frame_sheets_out(c);
 }
 
@@ -27780,7 +27798,8 @@ static bool frame_load_waits_on_sheets(const Page *c)
 // now: its abort's readystatechange, its iframe's load, a hashchange, its
 // parent's wait running out, its
 // DOMContentLoaded once its deferred scripts have all run, its load step
-// or its kept document's release, which wait for the same holders.
+// (frame_load_ready) or its kept document's release
+// (frame_release_ready).
 // A frame owed nothing costs one compare.
 static bool frame_owed_due(const Page *c, uint64_t now)
 {
@@ -27792,7 +27811,8 @@ static bool frame_owed_due(const Page *c, uint64_t now)
         return true;
     if (owed & FRAME_OWES_DOM_LOADED)
         return !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
-    return (owed & (FRAME_OWES_LOAD | FRAME_OWES_RELEASE)) && frame_load_ready(c, now);
+    return ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now)) ||
+           ((owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now));
 }
 
 // Whether a frame has a task due now: the born blanks' loads its document
@@ -28012,7 +28032,7 @@ static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_ou
         return frame_loaded_task(c, now, what, out);
     if ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now))
         return frame_load_task(c, what, out);
-    if ((owed & FRAME_OWES_RELEASE) && frame_load_ready(c, now))
+    if ((owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now))
         return frame_release_task(c, what);
     return c->frame_host != NULL && frame_queued_task(c->frame_host, now, what, out);
 }
