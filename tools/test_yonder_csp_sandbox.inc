@@ -85,6 +85,10 @@ static void csp_root_cases(const char *mode) {
     if (s_frames_switch) {
         check(csp_settled() && csp_out_is("null|SecurityError","allow-scripts") && !csp_record_has(CSP_FRAMES_OFF),
               "csp sandbox (frames on): allow-scripts runs its scripts in an opaque origin, storage refused");
+        /* Given one at once (frames_origin), not a tuple the binding's
+         * door refuses and yonder asks again as opaque, which says so. */
+        check(!csp_record_has("tuple-refused"),
+              "csp sandbox (frames on): its binding is given the opaque origin first time");
         check(probe_id("n")==NULL || !probe_text_is("n","ns"),
               "csp sandbox (frames on): and its noscript is not parsed as markup");
     } else {

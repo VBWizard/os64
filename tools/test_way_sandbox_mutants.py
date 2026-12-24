@@ -53,7 +53,7 @@ mutants = [
      '    {"allow-same-site-none-cookies", WAY_SANDBOX_SAME_SITE_NONE},\n'
      '    {"allow-top-navigation-to-custom-protocols", WAY_SANDBOX_CUSTOM_PROTOCOLS},\n'),
     # Matching.
-    ('case-sensitive', 'lower(span[n]) == name[n]', 'span[n] == name[n]'),
+    ('case-sensitive', 'lower(span[n]) == name[n]', 'span[n] == lower(name[n])'),
     ('prefix-matches', 'return n == length && name[n] == \'\\0\';', 'return n == length;'),
     ('suffix-matches', 'return n == length && name[n] == \'\\0\';', "return name[n] == '\\0';"),
     # The split.
@@ -76,7 +76,7 @@ mutants = [
      '!span_is(name, name_len < 23 ? name_len : 23, "content-security-policy")'),
     ('csp-null-value-open', '    if (value == 0)\n        return WAY_SANDBOX_ALL;', '    if (value == 0)\n        return word;'),
     ('csp-every-directive-read', 'if (!read && span_is(value + start, stop - start, "sandbox"))',
-     'if (span_is(value + start, stop - start, "sandbox"))'),
+     'if ((read || !read) && span_is(value + start, stop - start, "sandbox"))'),
     ('csp-no-comma-split', "while (end < value_len && value[end] != ';' && value[end] != ',')",
      "while (end < value_len && value[end] != ';')"),
     ('csp-comma-keeps-first', "if (end < value_len && value[end] == ',')\n            read = false;",

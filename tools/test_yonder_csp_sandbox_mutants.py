@@ -60,7 +60,7 @@ mutants = [
     # The maker.
     ('csp-document-drops-response', SANDBOX_H,
      '    return way_sandbox_union(way_sandbox_union(holder, way_sandbox_parse(attr, attr_len)), response);',
-     '    return way_sandbox_union(holder, way_sandbox_parse(attr, attr_len));', WORD),
+     '    (void)response;\n    return way_sandbox_union(holder, way_sandbox_parse(attr, attr_len));', WORD),
     # yonder: the heads.
     ('frame-head-ignored', YONDER,
      '    l->sandbox = way_sandbox_document(l->sandbox, NULL, 0, l->head.sandbox);',
