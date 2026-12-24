@@ -10,6 +10,18 @@ is the JavaScript engine's own, each booked in DEBTS.md, are counted and
 listed apart. It takes
 a few seconds in Chrome and longer in yonder; the calls' lines go to the
 terminal yonder runs in.</p>
+<p>The page leaves failures on purpose, and yonder's status bar shows them
+as <code>FAILED 9</code>, with the last one at its left
+(<code>[object Proxy]</code>). They are how the browser's own report of
+an uncaught throw and an unhandled rejection is counted (CL.40): five
+values thrown from timers and five rejected, which the page's record keeps
+as eight lines (three rejections that are not Errors share one), and one
+<code>Error: uncaught for the probe</code>, which the page's
+<code>error</code> listener cancels. Cancelling keeps it out of Chrome's
+console; yonder keeps every exception on the page's record whatever a
+listener did, since that record is the reader's (MODERN_WEB.md). The rejection
+the page cancels leaves no line. The two words at the foot of the page are
+the elements its NodeList and HTMLCollection calls read.</p>
 <pre id="sum">running</pre>
 <div id="unlike" style="white-space: pre-wrap; font-family: monospace"></div>
 <pre class="x">one</pre><pre class="x">two</pre>
