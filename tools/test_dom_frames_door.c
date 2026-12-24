@@ -727,9 +727,13 @@ static void door_change_cases(door_settled_fn settled)
  * (core.c d_context_window): the old document's code reading them bare,
  * and the members it kept called on the frame's proxy, answer for the
  * window the frame shows now and are held to it with each member's own
- * cross-origin word; a Location kept from the old window reads the old
- * address and navigates nothing. Every row is Chrome 159's (kit
- * chrome_f36x.txt), across origins (a.test to b.test) and within one. */
+ * cross-origin word. Every row is Chrome 159's (kit chrome_f36x.txt),
+ * across origins (a.test to b.test) and within one, but the Location
+ * object kept from the old window: it follows the document shown now
+ * (window.c location_member), so across origins the page is refused it
+ * and within one it reads the new address and its hash setter asks the
+ * frame's navigation, where Chrome reads the old address and navigates
+ * nothing (DIVERGENCES.md). */
 static const char door_kept_leave[] =
     "const d=n=>{for(let o=window;o;o=Object.getPrototypeOf(o)){const x=Object.getOwnPropertyDescriptor(o,n);if(x)return x}};"
     "parent.oldF={name:()=>name,setName:v=>{name=v;return name},length:()=>length,parent:()=>parent,top:()=>top,"
@@ -1116,16 +1120,18 @@ static void door_kept_context_cases(door_settled_fn settled)
         door_run(page.realm, door_kept_rows, name);
         door_run(page.realm, cross
             ? "assert(keptRows==='SecurityError,SecurityError,SecurityError,SecurityError,0,0,page,page,page,page,"
-              "SecurityError,SecurityError,false,false,null,null,SecurityError,SecurityError,https://a.test/first,set,"
+              "SecurityError,SecurityError,false,false,null,null,SecurityError,SecurityError,SecurityError,SecurityError,"
               "SecurityError,undefined,undefined,false',keptRows);"
             : "assert(keptRows==='r1,r2,r2,undefined,0,0,page,page,page,page,IFRAME,IFRAME,false,false,null,null,"
-              "https://a.test/again,https://a.test/again,https://a.test/second,set,,undefined,undefined,false',keptRows);",
+              "https://a.test/again,https://a.test/again,https://a.test/again,set,,undefined,undefined,false',keptRows);",
             name);
         snprintf(name, sizeof(name), "frames door kept context %s: the window shown now keeps its name, or takes the set", how);
         door_run(next.realm, cross ? "assert(name==='r1',name);" : "assert(name==='r3',name);", name);
         os64_dom_navigation_t ask = door_take(next.binding, NULL);
-        snprintf(name, sizeof(name), "frames door kept context %s: neither the kept Location nor the old code navigates", how);
-        door_check(asked.asked == asks && ask.kind == OS64_DOM_NAVIGATE_NONE, name);
+        snprintf(name, sizeof(name), cross
+            ? "frames door kept context %s: neither the kept Location nor the old code navigates"
+            : "frames door kept context %s: the kept Location's hash asks the frame's navigation, the old code's nothing", how);
+        door_check(asked.asked == asks + (cross ? 0u : 1u) && ask.kind == OS64_DOM_NAVIGATE_NONE, name);
         door_run(page.realm, "delete globalThis.oldF;delete globalThis.keptRows;", "frames door kept context: forgotten");
     }
     door_close(&page);

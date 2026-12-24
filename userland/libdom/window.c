@@ -724,13 +724,6 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
      * the reads: nothing navigates a discarded context. */
     if (!document && reads_url && context && context->discarded && context->window == relevant)
         document = relevant;
-    /* A Location kept from a window its context no longer shows, navigated
-     * away from, is its old document's in the same way: it reads that
-     * document's address and acts on nothing, whatever the window shown now,
-     * as Chrome 159's does (kit chrome_f36x.txt, `kept Location href` and
-     * `kept Location hash set`). The window's own `location` answers for
-     * the window shown now (location_property). */
-    if (document && document != relevant) document = reads_url ? relevant : NULL;
     if (!document) {
         if (reads_url) {
             const char *blank = member == L_HREF || member == L_TO_STRING ? "about:blank" :

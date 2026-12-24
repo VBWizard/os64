@@ -504,7 +504,7 @@ bool d_member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin)
 bool d_location_access(os64_dom_t *relevant, JSContext *ctx, bool cross_origin)
 {
     /* A retained Location keeps its relevant global's origin after replacement.
-     * Its document is selected separately (window.c location_member). */
+     * Its document is selected separately through the stable native context. */
     return member_access(relevant, ctx, cross_origin, relevant->browsing_context != NULL);
 }
 

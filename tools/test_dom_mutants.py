@@ -538,7 +538,7 @@ mutants = [
     ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
     ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),
     ('made-compat-mode', 'made', 'document', '(window ? dom->document->quirks : d_made_quirks(dom, document))', '(dom->document->quirks)'),
-    ('made-departure-abandons', 'made', 'core', 'the arena may go before the binding does. */\n    d_writers_abandon(dom);', 'the arena may go before the binding does. */'),
+    ('made-departure-abandons', 'made', 'core', 'so nothing reopens what this closes. */\n    d_writers_abandon(dom);', 'so nothing reopens what this closes. */'),
     ('made-drain-abandons', 'made', 'core', '&closed);\n    }\n    d_writers_abandon(dom);', '&closed);\n    }'),
     ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    for (DQuery *query', '    for (DQuery *query'),
     ('made-refused-open-mode-kept', 'made', 'implementation',

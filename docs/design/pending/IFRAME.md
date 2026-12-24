@@ -2747,8 +2747,10 @@ called bare by the old code or kept and called on the proxy, and hold
 their caller to that window with each member's own cross-origin word, so
 its `name` is the frame's, read and written, and a SecurityError across
 origins (core.c `d_context_window`; `chrome_f36_wname.txt`,
-`chrome_f36x.txt`). A Location kept from it reads the old document's
-address and navigates nothing (window.c `location_member`). After a
+`chrome_f36x.txt`). A Location object kept from it follows the frame's
+document shown now, its entry held to that document (window.c
+`location_member`, IFRAME_F4_LOCATION_CONTEXT.md), where Chrome reads
+the old document's address and navigates nothing (DIVERGENCES.md). After a
 navigation the old code's own names (`window`, `self`, `globalThis`)
 are the frame's proxy, which shows the new window, while its bare
 `document` is its own old document and a bare `setTimeout` acts on the

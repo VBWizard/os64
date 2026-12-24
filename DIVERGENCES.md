@@ -430,7 +430,12 @@ page's script can see them.
   frame's browsing context (`name`, `length`, `parent`, `top`,
   `frameElement`, `closed`, `opener`, `close`, `location`), kept or bare:
   they answer for the window shown now and hold their caller to it
-  (`core.c` `d_context_window`; kit `chrome_f36x.txt`).
+  (`core.c` `d_context_window`; kit `chrome_f36x.txt`). A Location
+  OBJECT kept from the old window follows the frame's document shown now, its entry held to that document's origin
+  (`window.c` `location_member`, IFRAME_F4_LOCATION_CONTEXT.md), so the
+  page reads the new address through it and its setters navigate the
+  frame, where Chrome reads the old document's address and navigates
+  nothing (`kept Location href`, `kept Location hash set`).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

@@ -423,21 +423,14 @@ mutants = [
     # discard-reason case.
     ('retire-every-discard-removal', CONTEXTS,
      '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, discard);\n'),
-    # A member answered from the browsing context (core.c d_context_window,
-    # window.c location_member), against the frames door's kept-context
-    # case: the caller not held to the window shown now, the old window
-    # answering for itself, and a Location kept from a navigated-away window
-    # reading or navigating the document shown now.
+    # A member answered from the browsing context (core.c d_context_window),
+    # against the frames door's kept-context case: the caller not held to
+    # the window shown now, and the old window answering for itself.
     ('context-member-unheld', CORE,
      '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n', ''),
     ('context-member-old-window', CORE,
      '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return shown;\n',
      '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return dom;\n'),
-    ('context-kept-location-reads-shown', WINDOW,
-     '    if (document && document != relevant) document = reads_url ? relevant : NULL;\n', ''),
-    ('context-kept-location-acts', WINDOW,
-     '    if (document && document != relevant) document = reads_url ? relevant : NULL;\n',
-     '    if (document && document != relevant && reads_url) document = relevant;\n'),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
      '--window-identity'),
