@@ -201,11 +201,14 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
  * address (copied; required), its referrer (copied; NULL or "" for none),
  * its origin (required, read only to judge the keep), its Last-Modified
  * (OS64_DOM_NO_DATE for none), its fallback base when that is not its
- * address (copied; NULL for its address: dom.h's options.base_url) and its
+ * address (copied; NULL for its address: dom.h's options.base_url), its
  * navigation timing as options.timing will give it (copied at the prepare,
  * the window's sample of it from the commit when its origin is the
  * window's or becomes it; NULL keeps the window's clock and gives no
- * milestone). */
+ * milestone), and its sandbox word (os64_dom_options_t's `sandbox`), which
+ * the window takes at the commit and never before. The prepare refuses a
+ * word lacking a bit of the parent document's, and a word refusing an
+ * origin with a tuple origin (BAD_ARGUMENT). */
 typedef struct {
     const char *url;
     const char *referrer;
@@ -213,6 +216,7 @@ typedef struct {
     int64_t last_modified;
     const char *base_url;
     const os64_dom_timing_t *timing;
+    uint32_t sandbox;
 } os64_dom_keep_arrival_t;
 
 /* Whether `context` at generation `expected` would keep its window for a
@@ -394,14 +398,24 @@ typedef enum {
 typedef enum { OS64_DOM_FRAME_NAV_ENQUEUE, OS64_DOM_FRAME_NAV_DISPATCH } os64_dom_frame_nav_phase_t;
 /* The host's record of the ask, filled by its `snapshot`: besides the
  * activation and the policy's inputs, what a navigation needs of its source
- * when it is performed, its address (`source_url`, for the Referer) and its
- * origin (the initiator). A request depends on its source at the ask and not
+ * when it is performed, its address (`source_url`, for the Referer), its
+ * origin (the initiator), and its document base URL and encryption
+ * (`source_base`, `source_encrypted`: what an about:blank the source asks
+ * for is made of). A request depends on its source at the ask and not
  * after (A REQUEST OUTLIVES ITS SOURCE, below), so whatever the perform needs
- * of the source travels here. */
+ * of the source travels here. The host's `snapshot` writes every field, and
+ * the binding then writes `restrictions` again, whatever the snapshot put
+ * there: it is the source document's sandbox word (way/sandbox.h,
+ * os64_dom_options_t's `sandbox`). libdom reads the activation and
+ * `target_loaded` (the navigation authority's policy); the host reads the
+ * `source_` fields back out of the request when it performs it (yonder
+ * scripts.c `navigation_consume`); judging a navigation by `restrictions`
+ * is the host's, and IFRAME.md F.13 tracks it. */
 typedef struct {
-    bool transient_activation, target_loaded;
+    bool transient_activation, target_loaded, source_encrypted;
     uint64_t restrictions;
     char source_url[OS64_DOM_URL_MAX];
+    char source_base[OS64_DOM_URL_MAX];
     way_origin_t source_origin;
 } os64_dom_frame_nav_snapshot_t;
 /* Holds no JS values. At the ask it names the source, the entry and the

@@ -12,11 +12,12 @@ cc -DHTML_RECLAIM_TEST -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,
   userland/libhtml/tree.c userland/libhtml/dom.c userland/libhtml/fragment.c userland/libhtml/serialize.c userland/libhtml/shadow.c userland/libhtml/range.c \
   tools/test_html_dom_host.c -o "$work/dom"
 "$work/dom" "$@"
-# A document of its own, written (test_html_made.inc), and an arrival and
-# its promote (test_html_arrival.inc) run beside the default cases, each in
-# a run of its own, so the default count says the page's parser is
-# unchanged.
+# A document of its own, written (test_html_made.inc), an arrival and its
+# promote (test_html_arrival.inc), and a reopen (test_html_reopen.inc) run
+# beside the default cases, each in a run of its own, so the default count
+# says the page's parser is unchanged.
 if [ $# -eq 0 ]; then
   "$work/dom" --made
   "$work/dom" --arrival
+  "$work/dom" --reopen
 fi

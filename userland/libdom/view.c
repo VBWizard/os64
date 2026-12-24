@@ -1625,7 +1625,8 @@ static void *media_grow(void *ctx, void *old, size_t old_size, size_t new_size)
 static bool media_matches(os64_dom_t *dom, const DMedia *m, const os64_dom_view_t *v)
 {
     garb_env_t env = {.width = v->width, .height = v->height, .dark = v->dark,
-                      .reduced_motion = v->reduced_motion, .scripting = dom->options.scripting};
+                      .reduced_motion = v->reduced_motion,
+                      .scripting = dom->options.scripting && !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)};
     if (!d_screen_media(dom, &env.device_width, &env.device_height, &env.resolution)) return false;
     return !m->unread && garb_media_text_matches(m->query, env);
 }
