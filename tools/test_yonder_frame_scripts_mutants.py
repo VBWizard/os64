@@ -18,7 +18,9 @@ worktree's copy of its file, the cases are run with the frames switch on
 navigation cases, =modules the module cases, =all the document.all
 cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
 the srcdoc cases, =events the frame event cases, =blank the asked
-about:blank cases, =sandbox the sandbox cases), and the
+about:blank cases, =sandbox the sandbox cases; YONDER_WINDOWS_ONLY the
+windows a script opens, a sandboxed frame's handle on them among them),
+and the
 file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
@@ -53,6 +55,7 @@ SRCDOC = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=srcdoc bash tools/test_yonder_scri
 EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scripts_host.sh'
 BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
 SANDBOX = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=sandbox bash tools/test_yonder_scripts_host.sh'
+WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -570,8 +573,8 @@ mutants = [
      '    out->origin = r->snapshot.source_origin;',
      '    out->origin = (way_origin_t){.opaque = true};', NAV),
     ('nav-source-recorded-at-ask', YONDER,
-     '    return os64_strcopy(out->source_url, sizeof(out->source_url), page_address(p, &have)) < sizeof(out->source_url);',
-     '    return os64_strcopy(out->source_url, sizeof(out->source_url), page_address(page_root(p), &have)) <\n'
+     '    return os64_strcopy(out->source_url, sizeof(out->source_url), page_referrer_address(p)) < sizeof(out->source_url);',
+     '    return os64_strcopy(out->source_url, sizeof(out->source_url), page_referrer_address(page_root(p))) <\n'
      '           sizeof(out->source_url);',
      NAV),
     ('nav-source-origin-recorded-at-ask', YONDER,
@@ -776,13 +779,13 @@ mutants = [
     ('blank-file-ask-keeps-asker', YONDER,
      '        origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;\n',
      '        origin = asked->origin != NULL ? asked->origin : &fresh;\n', BLANK),
-    # An iframe's sandbox (F3.3b): the word is the attribute at the ask ORed
-    # with the parent's, taken once; the origin bit makes every commit and
+    # An iframe's sandbox (F3.3b): the word is the attribute when the
+    # navigation is performed ORed with the parent's, taken once; the origin bit makes every commit and
     # the binding opaque, keeps no born window and names no Referer; the
     # scripts bit runs none of the document's own; the verdict, window.open
     # and autofocus read it.
     ('sandbox-snapshot-drops-parent', YONDER,
-     '    return way_sandbox_union(c->parent->sandbox,',
+     '    return way_sandbox_union(parent->sandbox,',
      '    return way_sandbox_union(0,', SANDBOX),
     ('sandbox-reread-at-commit', YONDER,
      '    c->sandbox = word;\n    c->frame_inherits = origin == NULL;',
@@ -819,8 +822,8 @@ mutants = [
      '    if (!navigation_sandbox_allows(r))\n        return NAV_SANDBOXED;',
      '    if (!navigation_sandbox_allows(r) && r == NULL)\n        return NAV_SANDBOXED;', SANDBOX),
     ('sandbox-gate-lets-siblings', SCRIPTS,
-     '    if (os64_dom_context_parent(r->target_context) != NULL)\n        return false;',
-     '    if (os64_dom_context_parent(r->target_context) != NULL)\n        return true;', SANDBOX),
+     '    yonder_nav_to_t to = YONDER_NAV_OTHER;\n    if (r->target_context == r->source_context)',
+     '    yonder_nav_to_t to = YONDER_NAV_DESCENDANT;\n    if (r->target_context == r->source_context)', SANDBOX),
     ('sandbox-top-token-ignored', SCRIPTS,
      '(word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
      '(word != 0 && !(word & WAY_SANDBOX_TOP) && false) ? NAV_ALLOWED', SANDBOX),
@@ -849,7 +852,47 @@ mutants = [
     ('sandbox-mixed-ancestors-ignored', YONDER,
      '        if (way_origin_prohibits_mixed(&o))\n            return true;',
      '        if (way_origin_prohibits_mixed(&o) && o.opaque)\n            return true;', SANDBOX),
+    # THE SANDBOX'S NAVIGATION RULE (F3.3b's review): one rule, asked by
+    # the frames' gate, a handle's navigate and close, and a frame's close
+    # of its top; an origin-sandboxed document names no Referer for its
+    # loads and navigations, nor as its frames' document.referrer.
+    ('sandbox-rule-lets-other', SCRIPTS,
+     '    case YONDER_NAV_OTHER:\n        break;\n    }\n    return false;',
+     '    case YONDER_NAV_OTHER:\n        break;\n    }\n    return true;', SANDBOX),
+    ('sandbox-rule-refuses-opened', SCRIPTS,
+     '    case YONDER_NAV_DESCENDANT:\n    case YONDER_NAV_OPENED:\n        return true;',
+     '    case YONDER_NAV_DESCENDANT:\n        return true;\n    case YONDER_NAV_OPENED:\n        return false;', WINDOWS),
+    ('windows-gate-navigate-skipped', YONDER,
+     '    if ((ask->verb == OS64_DOM_LINK_NAVIGATE || ask->verb == OS64_DOM_LINK_CLOSE) &&\n'
+     '        !windows_sandbox_lets(',
+     '    if ((ask->verb == OS64_DOM_LINK_CLOSE) &&\n'
+     '        !windows_sandbox_lets(', WINDOWS),
+    ('windows-gate-close-skipped', YONDER,
+     '    if ((ask->verb == OS64_DOM_LINK_NAVIGATE || ask->verb == OS64_DOM_LINK_CLOSE) &&\n'
+     '        !windows_sandbox_lets(',
+     '    if ((ask->verb == OS64_DOM_LINK_NAVIGATE) &&\n'
+     '        !windows_sandbox_lets(', WINDOWS),
+    ('windows-opened-by-anyone', YONDER,
+     '        if (info.token == link && info.context != NULL && info.context == page_window_context(p))',
+     '        if (info.token == link)', WINDOWS),
+    ('windows-opened-by-none', YONDER,
+     '        if (info.token == link && info.context != NULL && info.context == page_window_context(p))',
+     '        if (info.token == link && info.context == NULL)', WINDOWS),
+    ('close-self-ignores-sandbox', YONDER,
+     '    if (p != NULL && p->parent != NULL &&\n        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP,',
+     '    if (p != NULL && p->parent != NULL && false &&\n        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP,',
+     SANDBOX),
+    ('close-self-ignores-activation', YONDER,
+     '        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP, yonder_scripts_activation_transient(page_host(p)))) {',
+     '        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP, true)) {', SANDBOX),
+    ('sandbox-referer-kept', YONDER,
+     '    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : page_address(p, &cap);',
+     '    return page_address(p, &cap);', SANDBOX),
 ]
+# Nor has windows_ask's creator compared as bound (page_bound_origin, not
+# page_origin): the two differ only for a file: page, which no COOP header
+# reaches, and for a sandbox-opaque frame both are opaque, so no case can
+# tell them apart.
 
 caught, missed, unbuilt = [], [], []
 for name, rel, old, new, harness in mutants:

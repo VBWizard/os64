@@ -23,8 +23,18 @@ asks the second frame to navigate this page, which its sandbox refuses
 With <code>frames = on</code> and <code>scripts = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code>, as it
 does in other browsers. Each line goes to the console too.</p>
-<iframe id="a" sandbox="allow-same-origin" src="frames-sandbox-child.html?a"></iframe>
-<iframe id="b" sandbox="allow-scripts" src="frames-sandbox-child.html?b"></iframe>
+<p>The two green frames are for you: press <b>Send</b> in each. The
+first has <code>allow-scripts</code> without <code>allow-forms</code>, so
+your press submits nothing and its form hears no submit event; the second
+has <code>allow-forms</code> too, so your press fires submit (which the
+frame cancels, so nothing navigates). Each press adds a line below.</p>
+<!-- No query on a frame's address: a file: address's query is read as
+     part of its path (DEBTS.md), so the page would load no frame as a
+     local file. The form frames tell themselves apart by their names. -->
+<iframe id="a" sandbox="allow-same-origin" src="frames-sandbox-child.html"></iframe>
+<iframe id="b" sandbox="allow-scripts" src="frames-sandbox-child.html"></iframe>
+<iframe id="c" name="c" sandbox="allow-scripts" src="frames-sandbox-form.html"></iframe>
+<iframe id="d" name="d" sandbox="allow-scripts allow-forms" src="frames-sandbox-form.html"></iframe>
 <ol id="out"></ol>
 <script>
 var results = [], heard = {}, done = false;
@@ -51,19 +61,33 @@ function finish() {
     var t = heard.top;
     line('its navigation of this page is refused' + (t ? ' (' + t.result + ')' : ' (no answer)') + ', and this page stays',
          !!t && t.result === 'SecurityError' && location.href === start);
-    var out = document.getElementById('out');
-    for (var i = 0; i < results.length; i++) {
-        var item = document.createElement('li');
-        item.className = results[i][1] ? 'pass' : 'fail';
-        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
-        out.appendChild(item);
-    }
-    document.title = 'frames sandbox ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
-    for (var j = 0; j < results.length; j++) console.log((results[j][1] ? 'pass  ' : 'FAIL  ') + results[j][0]);
+    for (var i = 0; i < results.length; i++) show(results[i]);
     console.log('RESULT ' + document.title);
+    for (var k = 0; k < presses.length; k++) press(presses[k]);
+}
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    document.getElementById('out').appendChild(item);
+    shown.push(r);
+    document.title = 'frames sandbox ' + shown.filter(function (s) { return s[1]; }).length + '/' + shown.length;
+    console.log(item.textContent);
+}
+// A person's press on Send in frame c or d, as a line of its own.
+var presses = [], shown = [];
+function press(p) {
+    if (!done) { presses.push(p); return; }
+    if (p.frame === 'c')
+        show(['your press on Send without allow-forms submits nothing (' + (p.submitted ? 'submit fired' : 'no submit') + ')',
+              !p.submitted]);
+    else if (p.frame === 'd')
+        show(['your press on Send with allow-forms fires submit (' + (p.submitted ? 'submit fired' : 'no submit') + ')',
+              p.submitted]);
 }
 addEventListener('message', function (e) {
     if (!e.data || typeof e.data.who !== 'string') return;
+    if (e.data.who === 'press') { press(e.data); return; }
     heard[e.data.who] = e.data;
     if (e.data.who === 'hello')
         e.source.postMessage({who: 'top', go: start.split('#')[0] + '#moved'}, '*');

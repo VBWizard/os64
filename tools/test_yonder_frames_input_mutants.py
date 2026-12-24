@@ -324,11 +324,11 @@ mutants = [
      '            (void)0;\n        }\n        if (sample->event.button != 0) return;', CASES),
     # A submit control's keyboard activation and Enter validate first.
     ('frame-button-unvalidated', YONDER,
-     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||',
-     '            if (!(validated = true) ||', CASES),
+     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||',
+     '            if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
     ('frame-implicit-unvalidated', YONDER,
-     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '            if (!(validated = true) ||', CASES),
+     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '            if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
     # A frame's form has the root's door: what the model refuses is said
     # in the frame and recorded nowhere, with scripts and without, and
     # every start reaches it.
@@ -347,6 +347,25 @@ mutants = [
     ('frame-implicit-blocked-silent', YONDER,
      '        if (os64_page_submitter(page_model(p), what, &submitter)) {',
      '        if (!os64_page_submitter(page_model(p), what, &submitter))\n            break;\n        {', CASES),
+    # A person's submission in a sandbox without allow-forms (F3.3b's
+    # review): refused at the door, and before the frame's validation and
+    # submit event, said once; a document that runs no scripts of its own
+    # admits no frame's input to its binding.
+    ('form-door-sandbox-ignored', YONDER,
+     '    if (form_sandbox_refuses(p, quiet))\n        return;',
+     '    if (form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
+    ('form-door-sandbox-said-twice', YONDER,
+     '    if (!quiet)\n        yonder_diag_failed(frames_diag(p), "sandbox",',
+     '    if (true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
+    ('frame-button-sandbox-late', YONDER,
+     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
+     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CASES),
+    ('frame-implicit-sandbox-late', YONDER,
+     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT,',
+     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT,', CASES),
+    ('frame-door-scripting-only', FRAMES,
+     '        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL',
+     '        if (names == 0 || !c->scripting || c->load != NULL', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

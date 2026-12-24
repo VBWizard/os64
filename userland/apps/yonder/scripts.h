@@ -156,8 +156,9 @@ typedef struct {
     // With `frames`, asked as navigation_loaded is: the record of the
     // document of `source` (the root host or a member) as it asks, which
     // the navigation it asks is performed from whatever becomes of
-    // `source` before then: its address, origin, document base URL and
-    // encryption (`out`'s source_url, source_origin, source_base,
+    // `source` before then: the address its Referer is sent from (empty
+    // for none), origin, document base URL and encryption (`out`'s
+    // source_url, source_origin, source_base,
     // source_encrypted). False when an address does not fit. NULL
     // answers the host's own `url` and origin, its `url` the base, and
     // not encrypted.
@@ -1058,6 +1059,27 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 // sandbox refuses it an origin, whose requests name none (Fetch's
 // referrer for an opaque origin, as Chrome 159 sends).
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
+
+// THE SANDBOX'S NAVIGATION RULE (HTML's "allowed by sandboxing to
+// navigate"; IFRAME.md § Sandbox): whether a document whose sandbox word is
+// `word` may navigate or close a browsing context standing in relation `to`
+// to its own, `activated` its transient activation. The rule is said here
+// once: a door a script moves or ends a context through asks it rather
+// than saying the rule again (IFRAME.md § Sandbox names them). A word
+// of 0 lets everything through to the rest of that door's verdict; a
+// sandboxed word lets through its own context, the contexts under it and a
+// window its own context opened (HTML's "one permitted sandboxed
+// navigator"), its top only with `allow-top-navigation`, or with
+// `allow-top-navigation-by-user-activation` and the activation, and
+// nothing else.
+typedef enum {
+    YONDER_NAV_SELF,        // the source's own context
+    YONDER_NAV_DESCENDANT,  // a context under it
+    YONDER_NAV_TOP,         // the top of its own window, above it
+    YONDER_NAV_OPENED,      // a window its own context opened
+    YONDER_NAV_OTHER,       // anything else: a frame not under it, another window
+} yonder_nav_to_t;
+bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activated);
 
 // Who a frame's document asks as, for a member host: its frame's origin as
 // bound (an about:blank or srcdoc document's the one it inherited) in

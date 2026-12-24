@@ -66,6 +66,10 @@ typedef struct {
     os64_dom_t *asked_source, *navigate_source;
     char navigated[OS64_DOM_URL_MAX];
     bool navigate_replace, nested, link_unlinked, closed_keeps;
+    /* The host refuses NAVIGATE, CLOSE and close_self (a sandbox's
+     * answer); `close_source` is the last CLOSE's or close_self's source. */
+    bool refuse;
+    os64_dom_t *close_source;
     os64_dom_arrival_t nested_arrival;
     os64_dom_context_t *watch_root;
     os64_dom_t *watch_next;
@@ -192,12 +196,15 @@ static os64_dom_link_answer_t wo_link_ask(void *opaque, os64_dom_link_t token, c
         wo.port_closes++;
         return OS64_DOM_LINK_OK;
     case OS64_DOM_LINK_CLOSE:
+        wo.close_source = ask->source;
+        if (wo.refuse) return OS64_DOM_LINK_REFUSED;
         /* Counted from either side; only the opener's closes. */
         wo.closes++;
         if (k == link->opener) link->closed = true;
         return OS64_DOM_LINK_OK;
     case OS64_DOM_LINK_FOCUS: wo.focuses++; return OS64_DOM_LINK_OK;
     case OS64_DOM_LINK_NAVIGATE:
+        if (wo.refuse) return OS64_DOM_LINK_REFUSED;
         wo.navigates++;
         snprintf(wo.navigated, sizeof(wo.navigated), "%s", ask->address);
         wo.navigate_replace = ask->replace;
@@ -243,7 +250,14 @@ static void wo_ended(void *opaque, os64_dom_context_t *context)
         wo.ended_after_commit =
             os64_dom_context_active(wo.watch_root, os64_dom_context_generation(wo.watch_root)) == wo.watch_next;
 }
-static void wo_close_self(void *opaque) { (void)opaque; wo.close_selfs++; }
+static bool wo_close_self(void *opaque, os64_dom_t *source)
+{
+    (void)opaque;
+    wo.close_source = source;
+    if (wo.refuse) return false;
+    wo.close_selfs++;
+    return true;
+}
 
 static void wo_provide(os64_dom_t *dom, unsigned k)
 {
@@ -757,6 +771,18 @@ static void wo_location_cases(void)
     wo_run(0, "w.location='/s';w.focus();", "window location: the handle's location setter");
     check(wo.navigates == 3 && !strcmp(wo.navigated, "https://a.test/s") && wo.focuses == 1,
           "window location: setting the handle's location navigates; focus asked");
+    /* A host that refuses (the source's sandbox): every navigating door of
+     * a handle throws SecurityError and nothing is navigated; a close the
+     * host refuses carries its source and leaves the window open. */
+    wo.refuse = true;
+    wo_run(0, "throws('SecurityError',()=>{w.location='/t'});throws('SecurityError',()=>{w.location.href='/t'});"
+              "throws('SecurityError',()=>w.location.replace('/t'));"
+              "w.close();assert(w.closed===false,'a refused close leaves it open');",
+           "window location: a refusing host");
+    check(wo.navigates == 3 && wo.close_source == wo.windows[0].dom,
+          "window location: nothing navigated; the close names its source");
+    wo.refuse = false;
+    wo.close_source = NULL;
     wo.open_to = 2;
     wo_run(0, "globalThis.v=open('/same');", "window location: a same-origin window");
     wo.links[1].hello = true;
@@ -824,9 +850,16 @@ static void wo_opened_cases(void)
         "assert(opener!==null&&opener.opener===null,'an opener, whose own opener this window is not told');"
         "opener.close();assert(opener.closed===false,'a window does not close its opener');"
         "assert(locationbar.visible===true,'not a popup');"
-        "opener=null;assert(opener===null,'disowned');"
-        "close();assert(closed===true,'closing');close();",
-        "opened window: opener and close");
+        "opener=null;assert(opener===null,'disowned');",
+        "opened window: opener");
+    /* A close the host refuses (the source's sandbox) leaves the window
+     * open, and the next close asks again. */
+    wo.refuse = true;
+    wo_run(1, "close();assert(closed===false,'refused: open');close();assert(closed===false,'refused again');",
+           "opened window: a refused close");
+    check(wo.close_selfs == 0 && wo.close_source == wo.windows[1].dom, "opened window: refused, naming its source");
+    wo.refuse = false;
+    wo_run(1, "close();assert(closed===true,'closing');close();", "opened window: close");
     check(wo.disowns == 1 && wo.close_selfs == 1 && wo.closes == 0, "opened window: disowned once, closed itself once");
     wo_run(0, "w.postMessage('still','*');", "opened window: a disowned link still carries messages");
     wo_run(1, "globalThis.heard=[];onmessage=e=>heard.push(e);", "opened window: listening");

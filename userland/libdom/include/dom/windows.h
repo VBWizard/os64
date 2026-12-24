@@ -77,8 +77,9 @@ typedef struct {
 
 typedef struct {
     os64_dom_link_verb_t verb;
-    /* NAVIGATE: the document whose initiator the host snapshots now (the
-     * incumbent). Borrowed. */
+    /* NAVIGATE and CLOSE: the document asking (the incumbent), whose
+     * initiator the host snapshots now for a NAVIGATE and whose sandbox it
+     * holds either verb to. Borrowed. */
     os64_dom_t *source;
     /* POST: both serialized, borrowed. The pack's ownership passes to the
      * host when the answer is OK and stays libdom's otherwise; so does
@@ -104,6 +105,8 @@ typedef enum {
     OS64_DOM_LINK_CLOSED,      /* the link is not live: nothing done */
     OS64_DOM_LINK_FULL,        /* POST, PORT_POST: the link's send queue would overflow; PORT_CLOSE: no
                                 * memory to queue it, so it is asked again later */
+    OS64_DOM_LINK_REFUSED,     /* NAVIGATE, CLOSE: the source may not move or end that window (its
+                                * sandbox): nothing done, and a NAVIGATE throws SecurityError */
 } os64_dom_link_answer_t;
 
 typedef struct {
@@ -131,8 +134,11 @@ typedef struct {
      * it, and ends whatever it holds for a window asked unlinked. Never for
      * a root context. */
     void (*context_ended)(void *opaque, os64_dom_context_t *context);
-    /* window.close() in a window the host said a script opened. */
-    void (*close_self)(void *opaque);
+    /* window.close() in a window the host said a script opened, asked by
+     * `source` (the incumbent: the window's own document, or a frame's
+     * under it). True when the window closes; false refuses (the source's
+     * sandbox), and the window's `closed` stays false. */
+    bool (*close_self)(void *opaque, os64_dom_t *source);
 } os64_dom_windows_t;
 
 /* The provider, copied; NULL takes it away. With no provider, or no

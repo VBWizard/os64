@@ -1563,9 +1563,14 @@ frame-only steps once the head arrives:
 
   **As built, F3.3b (F.13.7 to F.13.10): yonder's half.** Every HTML
   iframe gets a Page, a sandboxed one included (`frames_iframe`). A
-  frame's word is taken ONCE, when its navigation is asked
-  (`frame_sandbox_snapshot`: the element's `sandbox` attribute parsed,
-  ORed with the word of the Page holding it), kept on the FrameLoad, and
+  frame's word is taken ONCE, when its navigation is performed at the
+  frames' turn, before its verdict (`frame_sandbox_snapshot`: the
+  element's `sandbox` attribute parsed, ORed with the word of the Page
+  holding it). A script's ask is recorded in its task and performed at
+  that turn, so a parent that changes the attribute in the same task as
+  the ask moves the word; HTML and Chrome 159 take it at the ask (DEBTS.md,
+  "A frame's sandbox is read at the frames' turn"). It is kept on the
+  FrameLoad, and
   given by every commit to the Page and its document (`Page.sandbox`,
   `yonder_frame_document_t.sandbox`, the binding's options): the fetched
   commit, the kept window's, the srcdoc's, the about:blank a script asks
@@ -1585,13 +1590,35 @@ frame-only steps once the head arrives:
   review finding. A document whose word refuses scripts parses with
   scripting off and is never offered its scripts (`frame_runs_own_scripts`:
   `frame_open` and `frame_stop` ask it; scripts.c's `sandbox_refuses_script`
-  refuses the parser's handover and a connected script as libdom marks
-  them), so `<noscript>` shows and nothing is fetched for a `src`
-  (DEBTS.md, "A scripts-off frame's scripts are not fetched"). A frame's
+  refuses a script handed to the document's host and marks it started),
+  so `<noscript>` shows and nothing is fetched for a `src`
+  (DEBTS.md, "A scripts-off frame's scripts are not fetched"). Its parser
+  stops at no script, so a parser-inserted script there is not marked
+  started, and a parent that moves one into its own document runs it
+  (DEBTS.md, "A scripts-off frame's parsed scripts are not marked
+  started"). THE
+  SANDBOX'S NAVIGATION RULE is one function, `yonder_sandbox_lets_navigate`
+  (scripts.c): given the source's word and the target's relation to it
+  (itself, a descendant, its top, a window its own context opened,
+  anything else), a sandboxed source may move or end only itself, its
+  descendants, a window it opened (HTML's one permitted sandboxed
+  navigator; DEBTS.md, "A sandboxed frame's opened windows"), and its top
+  under the exception. Every door a script moves or ends a context
+  through asks it: the frame doors (`navigation_sandbox_allows`, which
+  finds the relation from the contexts), a window handle's navigation and
+  close (`windows_sandbox_lets`, from the links: the opener's link and a
+  window another context opened are another window), and `close()` of an
+  opened top from a frame (`windows_close_self`). A window handle's
+  `focus`, `blur` and `postMessage` move nothing, and it carries no
+  `history`. A top's `history` traverses that top's own session when its
+  own scripts call it, and a call from a frame, on its own `history` or
+  its top's, asks yonder nothing (libdom's `asks_for_itself`; § 6), and
+  `window.open(url, name)` navigates a frame it finds by name through the
+  frames' gate and finds only windows the asking context opened (links.c
+  `find_named`), so neither is another door. A frame's
   navigation of another context is judged in three steps
-  (`navigation_verdict`): the SANDBOX GATE (a sandboxed source may
-  navigate only itself, its own descendants, and the top under the
-  exception; `navigation_sandbox_allows`, a SecurityError otherwise, one
+  (`navigation_verdict`): the SANDBOX GATE (the rule;
+  a SecurityError otherwise, one
   line on the record), then the top's exception (`allow-top-navigation`
   lifts the activation rule, as Chrome 159 lets it; with
   `allow-top-navigation-by-user-activation` alone the source's transient
@@ -1600,12 +1627,20 @@ frame-only steps once the head arrives:
   word lifts both auxiliary contexts and their inheritance
   (`allow-popups` with `allow-popups-to-escape-sandbox`), since yonder
   makes no sandboxed window: one line on the record and `null` to the
-  page (`windows_ask`; `allow-popups` alone is refused too, DEBTS.md). Autofocus in any sandboxed frame is refused
+  page (`windows_ask`; `allow-popups` alone is refused too, DEBTS.md).
+  A person's submission of a form in a document whose word has no
+  `allow-forms` is refused as a script's is, before its invalid and
+  `submit` events and at yonder's form door (`form_sandbox_refuses`), said
+  once on the record in libdom's words: where the frame's binding ran the
+  click's activation, libdom refused it and said so first, and the door
+  refuses it again without a second line. Autofocus in any sandboxed frame is refused
   (`autofocus_refused`, as Chrome 159 refuses it), and a sandboxed
   document whose word refuses an origin names no Referer for its own
   requests, pictures, fonts, sheets and its scripts' fetches
   (`request_referrer`, `yonder_scripts_referrer`), as Fetch's referrer of
-  an opaque origin is none. Kept differences, each a DEBTS.md row: a
+  an opaque origin is none, nor for the navigations it asks or a frame
+  loaded under it, whose `document.referrer` is then empty too
+  (`page_referrer_address`, as Chrome 159 sends none). Kept differences, each a DEBTS.md row: a
   named `window.open` target, the frame's own `focus()`, and allow-popups
   alone. Cases: `YONDER_FRAMES_ONLY=sandbox tools/test_yonder_scripts_host.sh`
   (`tools/test_yonder_frames_sandbox.inc`), the sandbox mutants of

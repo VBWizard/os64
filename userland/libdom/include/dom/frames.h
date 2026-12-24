@@ -369,7 +369,8 @@ typedef enum {
 typedef enum { OS64_DOM_FRAME_NAV_ENQUEUE, OS64_DOM_FRAME_NAV_DISPATCH } os64_dom_frame_nav_phase_t;
 /* The host's record of the ask, filled by its `snapshot`: besides the
  * activation and the policy's inputs, what a navigation needs of its source
- * when it is performed, its address (`source_url`, for the Referer), its
+ * when it is performed, its address for the Referer (`source_url`, empty
+ * for none), its
  * origin (the initiator), and its document base URL and encryption
  * (`source_base`, `source_encrypted`: what an about:blank the source asks
  * for is made of). A request depends on its source at the ask and not

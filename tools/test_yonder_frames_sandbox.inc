@@ -1,6 +1,6 @@
 /* AN IFRAME'S SANDBOX, yonder's half (IFRAME.md § Sandbox, as built in
  * F3.3b): every sandboxed iframe gets a Page; its document's word is the
- * attribute as it read when the navigation was asked, ORed with the word
+ * attribute as it read when the navigation was performed, ORed with the word
  * of the document holding the iframe; a word refusing an origin makes the
  * document opaque at every commit, keeps no born window and sends no
  * Referer; one refusing scripts runs none of the document's own; the
@@ -31,6 +31,25 @@ static bool sandbox_js_now(const char *code) {
     char address[2048];
     snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
     return yonder_scripts_address(g.page.scripts,address,NULL) && script_turn();
+}
+/* The Referer the last request for `url` sent: its value, "" for none,
+ * NULL when nothing asked for `url`. */
+static const char *sandbox_referer_of(const char *url) {
+    static char value[512];
+    for (int i=nfake_requests-1;i>=0;i--) {
+        if (!os64_streq(fake_requests[i].url,url)) continue;
+        const char *at=strstr(fake_requests[i].fields,"Referer: ");
+        if (at==NULL) at=strstr(fake_requests[i].extra,"Referer: ");
+        value[0]='\0';
+        if (at!=NULL) {
+            at+=9;
+            size_t n=strcspn(at,"\r\n");
+            if (n>=sizeof(value)) n=sizeof(value)-1;
+            memcpy(value,at,n); value[n]='\0';
+        }
+        return value;
+    }
+    return NULL;
 }
 /* The page's frames touched from its script, so each has a binding (a
  * frame whose document runs no script has none until touched). */
@@ -66,6 +85,12 @@ static bool sandbox_opaque(Page *c) {
     "}catch(x){r=x.name}document.getElementById('x').textContent=r}</script>"
 static const char *const SANDBOX_NAV_REFUSED =
     "FAILED navigation: refused: a sandboxed document asked to navigate a window its sandbox does not allow it to";
+static const char *const SANDBOX_CLOSE_REFUSED =
+    "FAILED navigation: refused: a sandboxed frame asked to close its top, which its sandbox does not allow";
+static const char *const SANDBOX_WINDOW_NAV_REFUSED =
+    "FAILED navigation: refused: a sandboxed document asked to navigate a window it did not open";
+static const char *const SANDBOX_WINDOW_CLOSE_REFUSED =
+    "FAILED navigation: refused: a sandboxed document asked to close a window it did not open";
 static const char *const SANDBOX_POPUP_REFUSED =
     "FAILED window: refused: a sandboxed frame without allow-popups asked to open a window";
 
@@ -137,9 +162,10 @@ static void frames_sandbox_cases(void) {
         frames_load_drop();
     }
 
-    /* THE SNAPSHOT IS TAKEN AT THE ASK (invariant 3): a sandbox set with
-     * the src that navigates reaches that document though it is removed
-     * while the load is out; the next navigation reads it again. */
+    /* THE SNAPSHOT IS TAKEN ONCE, WHEN THE NAVIGATION IS PERFORMED at the
+     * frames' turn (invariant 3): a sandbox set with the src that navigates
+     * reaches that document though it is removed while the load is out;
+     * the next navigation reads it again. */
     {
         fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,"<p id=x>f</p>");
         fake_answer(NULL,"https://fixture.test/g.html",200,SANDBOX_HTML,"<p id=x>g</p>");
@@ -152,7 +178,7 @@ static void frames_sandbox_cases(void) {
         frames_turn();
         a=frames_of(&g.page,"a");
         check(a!=NULL && a->load!=NULL && a->load->sandbox==WAY_SANDBOX_ALL,
-              "frames sandbox: the load asked carries the word read at the ask");
+              "frames sandbox: the load carries the word read at the frames' turn");
         check(sandbox_js_now("document.getElementById('a').removeAttribute('sandbox')"),
               "frames sandbox: the sandbox is removed while the load is out");
         frames_scripts_settle();
@@ -166,6 +192,28 @@ static void frames_sandbox_cases(void) {
         check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/f.html") && a->sandbox==0 &&
               !a->frame_origin.opaque,
               "frames sandbox: the next navigation reads the attribute again");
+        frames_load_drop();
+    }
+    /* ... and NOT at a script's ask, which is performed at that turn: the
+     * attribute changed after the ask in the same task moves the word.
+     * Chrome 159 takes it at the ask, the opposite answer in both
+     * sequences (chrome_f33b_cold.txt, w7_a and w7_b; DEBTS.md, "A frame's
+     * sandbox is read at the frames' turn"): this pins what yonder does. */
+    for (int seq=0;seq<2;seq++) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,"<p id=x>f</p>");
+        fake_answer(NULL,"https://fixture.test/g.html",200,SANDBOX_HTML,"<p id=x>g</p>");
+        frames_load_page("<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        check(sandbox_js_now(seq==0 ? "var f=document.getElementById('a');f.src='g.html';f.setAttribute('sandbox','')"
+                                    : "var f=document.getElementById('a');f.setAttribute('sandbox','');f.src='g.html';"
+                                      "f.removeAttribute('sandbox')"),
+              "frames sandbox: the attribute changes around the ask in one task");
+        frames_scripts_settle();
+        Page *a=frames_of(&g.page,"a");
+        check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/g.html") &&
+              a->sandbox==(seq==0 ? WAY_SANDBOX_ALL : 0u),
+              seq==0 ? "frames sandbox: src then sandbox in one task commits sandboxed (Chrome: not)"
+                     : "frames sandbox: sandbox, src, then none in one task commits unsandboxed (Chrome: sandboxed)");
         frames_load_drop();
     }
 
@@ -275,6 +323,21 @@ static void frames_sandbox_cases(void) {
                                       "frames[0].document.getElementById('n').textContent"),"w|ns2","written"),
               "frames sandbox: a script written into it does not run");
         frames_load_drop();
+        /* A script its parser inserted is not marked started (its parser
+         * stops at no script), so the page that moves it into its own
+         * document runs it there, where HTML marked it at its insertion and
+         * runs nothing. This pins the debt (DEBTS.md, "A scripts-off
+         * frame's parsed scripts are not marked started"). */
+        fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,
+                    "<p id=x>-</p><script id=s>parent.document.getElementById('out').textContent='moved ran'</script>");
+        frames_load_page("<p id=out>-</p><iframe id=a sandbox=allow-same-origin src=f.html></iframe>",
+                         "https://fixture.test/page",true);
+        frames_scripts_settle();
+        (void)frames_js("document.body.appendChild(frames[0].document.getElementById('s'))");
+        frames_scripts_settle();
+        check(sandbox_is(frames_text_in(&g.page,"out"),"moved ran","moved"),
+              "frames sandbox: a scripts-off frame's parsed script moved into the page runs there (the debt)");
+        frames_load_drop();
     }
 
     /* THE NAVIGATION GATE: a sandboxed leaf (allow-scripts
@@ -315,6 +378,43 @@ static void frames_sandbox_cases(void) {
               "frames sandbox: with allow-top-navigation, an opaque leaf navigates the page with no activation");
         if (g.stream.active) stream_drop();
         if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+        frames_load_drop();
+    }
+
+    /* CLOSING THE TOP (windows_close_self, which libdom asks for a top a
+     * script opened with the document asking): a sandboxed frame without
+     * allow-top-navigation may not, and the window stays, a line on the
+     * record; with it, or unsandboxed, or the top's own document, it
+     * closes. Chrome 159: chrome_f33b_cold_ow.txt, cl_s, cl_st, cl_n. */
+    {
+        static const char *const words[]={"allow-scripts","allow-scripts allow-top-navigation",
+                                          "allow-scripts allow-top-navigation-by-user-activation"};
+        for (int i=0;i<3;i++) {
+            sandbox_leaf_open(words[i]);
+            Page *l=frames_of(&g.page,"l");
+            os64_dom_t *leaf=l!=NULL && l->frame_host!=NULL ? yonder_frame_binding(l->frame_host) : NULL;
+            unsigned long refused=frames_record_times(SANDBOX_CLOSE_REFUSED);
+            g.running=true; s_leaving=NULL;
+            bool closed=leaf!=NULL && windows_close_self(NULL,leaf);
+            check(leaf!=NULL && closed==(i==1) && g.running==(i!=1) &&
+                  frames_record_times(SANDBOX_CLOSE_REFUSED)==refused+(i==1 ? 0 : 1),
+                  i==0 ? "frames sandbox: a sandboxed frame may not close its top"
+                  : i==1 ? "frames sandbox: with allow-top-navigation it closes its top"
+                         : "frames sandbox: nor by user activation with none");
+            g.running=true; s_leaving=NULL;
+            check(windows_close_self(NULL,yonder_scripts_binding(g.page.scripts)) && !g.running,
+                  "frames sandbox: the top's own document closes it all the same");
+            g.running=true; s_leaving=NULL;
+            frames_load_drop();
+        }
+        fake_answer(NULL,"https://fixture.test/l.html",200,SANDBOX_HTML,"<p id=x>l</p>");
+        frames_load_page("<iframe id=l src=l.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        sandbox_touch();
+        Page *l=frames_of(&g.page,"l");
+        check(l!=NULL && l->frame_host!=NULL && windows_close_self(NULL,yonder_frame_binding(l->frame_host)) &&
+              !g.running,"frames sandbox: an unsandboxed frame closes its top");
+        g.running=true; s_leaving=NULL;
         frames_load_drop();
     }
 
@@ -373,6 +473,73 @@ static void frames_sandbox_cases(void) {
         check(a!=NULL && pj!=NULL && os64_streq(pj->hooks.referrer,"https://fixture.test/f.html") && named!=NULL &&
               os64_streq(named,"https://fixture.test/f.html"),
               "frames sandbox: with allow-same-origin, both name its address");
+        frames_load_drop();
+    }
+
+    /* NOR FOR ITS NAVIGATIONS (page_referrer_address): the Referer of a
+     * frame loaded under it, of its own navigation, of a frame's under it
+     * and of the top's under allow-top-navigation, and each document's
+     * document.referrer, are none; with allow-same-origin its address.
+     * Chrome 159: chrome_f33b_cold.txt, nested, self, desc, top and their
+     * _so twins. */
+    for (int so=0;so<2;so++) {
+        static const char leaf[]="<p id=x>-</p><iframe id=n src=n.html></iframe><script>"
+            "onmessage=function(e){if(e.data=='self')location.href='https://fixture.test/g.html';"
+            "else if(e.data=='kid')frames[0].location.href='https://fixture.test/g.html';"
+            "else if(e.data=='top')top.location.href='https://fixture.test/elsewhere'}</script>";
+        static const char reads[]="<p id=r>-</p><script>"
+            "document.getElementById('r').textContent=document.referrer||'(empty)'</script>";
+        const char *want=so ? "https://fixture.test/f.html" : "";
+        const char *shown=so ? "https://fixture.test/f.html" : "(empty)";
+        char attr[160];
+        snprintf(attr,sizeof(attr),"<p id=out>-</p><iframe id=a sandbox='allow-scripts allow-top-navigation%s' "
+                 "src=f.html></iframe>",so ? " allow-same-origin" : "");
+        for (int how=0;how<3;how++) {
+            fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,leaf);
+            fake_answer(NULL,"https://fixture.test/n.html",200,SANDBOX_HTML,reads);
+            fake_answer(NULL,"https://fixture.test/g.html",200,SANDBOX_HTML,reads);
+            frames_load_page(attr,"https://fixture.test/page",true);
+            frames_scripts_settle();
+            Page *a=frames_of(&g.page,"a");
+            Page *n=a!=NULL ? frames_of(a,"n") : NULL;
+            if (how==0) {
+                const char *hdr=sandbox_referer_of("https://fixture.test/n.html");
+                check(n!=NULL && hdr!=NULL && os64_streq(hdr,want) && sandbox_is(frames_text_in(n,"r"),shown,"nested"),
+                      so ? "frames sandbox (allow-same-origin): a frame loaded under it has its address as Referer "
+                           "and document.referrer"
+                         : "frames sandbox: a frame loaded under an opaque one has no Referer and an empty "
+                           "document.referrer");
+            } else {
+                (void)frames_js(how==1 ? "frames[0].postMessage('self','*')" : "frames[0].postMessage('kid','*')");
+                frames_scripts_settle();
+                a=frames_of(&g.page,"a");
+                Page *at=how==1 ? a : a!=NULL ? frames_of(a,"n") : NULL;
+                const char *hdr=sandbox_referer_of("https://fixture.test/g.html");
+                check(at!=NULL && os64_streq(at->way.url,"https://fixture.test/g.html") && hdr!=NULL &&
+                      os64_streq(hdr,want) && sandbox_is(frames_text_in(at,"r"),shown,how==1 ? "self" : "kid"),
+                      how==1 ? (so ? "frames sandbox (allow-same-origin): its navigation of itself sends its address"
+                                   : "frames sandbox: its navigation of itself sends no Referer, and the document it "
+                                     "brings reads none")
+                             : (so ? "frames sandbox (allow-same-origin): its navigation of a frame under it sends "
+                                     "its address"
+                                   : "frames sandbox: its navigation of a frame under it sends no Referer, and that "
+                                     "document reads none"));
+            }
+            frames_load_drop();
+        }
+        fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,leaf);
+        fake_answer(NULL,"https://fixture.test/n.html",200,SANDBOX_HTML,reads);
+        frames_load_page(attr,"https://fixture.test/page",true);
+        frames_scripts_settle();
+        (void)frames_js("frames[0].postMessage('top','*')");
+        frames_scripts_settle();
+        const yonder_trip_t *trip=pool_work.job;
+        check(g.stream.active && trip!=NULL && os64_streq(trip->url,"https://fixture.test/elsewhere") &&
+              os64_streq(trip->referrer,want),
+              so ? "frames sandbox (allow-same-origin): its navigation of the top sends its address"
+                 : "frames sandbox: its navigation of the top under allow-top-navigation sends no Referer");
+        if (g.stream.active) stream_drop();
+        if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
         frames_load_drop();
     }
 

@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - sandbox, a form</title>
+<!-- frames-sandbox.html's form child: a form whose Send a person presses.
+     It tells the page, naming itself by its frame's name, whether the
+     press fired the form's submit event, and cancels the submission so
+     nothing navigates in any browser. -->
+<body style="margin:0;background:#dfe6d2;font:14px sans-serif">
+<form action="frames-sandbox-form.html" style="margin:6px">
+<input name="q" value="v" style="width:120px">
+<button id="s">Send</button>
+<span id="said"></span>
+</form>
+<script>
+var form = document.forms[0], submitted = false;
+form.addEventListener('submit', function (e) { submitted = true; e.preventDefault(); });
+document.getElementById('s').addEventListener('click', function () {
+    submitted = false;
+    setTimeout(function () {
+        document.getElementById('said').textContent = submitted ? 'submit fired' : 'no submit';
+        parent.postMessage({who: 'press', frame: window.name, submitted: submitted}, '*');
+    }, 300);
+});
+</script>

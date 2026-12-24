@@ -4882,20 +4882,29 @@ typedef struct {
 
 static void frame_navigate(Page *c);
 static void page_origin(Page *p, way_origin_t *out);
+static bool frame_runs_own_scripts(const Page *c, uint32_t word);
 
-// THE SANDBOX SNAPSHOT (IFRAME.md § Sandbox): the word a document `c`'s
-// navigation commits, its iframe's `sandbox` attribute as it reads now
-// (way_sandbox_parse; none is 0) OR the word of the document holding the
-// iframe, so a frame inside a sandboxed document is refused all its parent
-// is, whatever its own attribute says. Taken at the birth and when each
-// navigation is asked, and handed down as a value from there, so a commit
-// never reads the attribute again.
-static uint32_t frame_sandbox_snapshot(const Page *c)
+// THE SANDBOX SNAPSHOT (IFRAME.md § Sandbox): the word a document of
+// `element`'s frame commits, the element's `sandbox` attribute as it reads
+// now (way_sandbox_parse; none is 0) OR the word of the document holding it
+// (`parent`'s), so a frame inside a sandboxed document is refused all its
+// parent is, whatever its own attribute says. Taken once a navigation:
+// at the birth, and when a navigation is performed at the frames' turn
+// (frame_navigate_to), before its verdict, and handed down as a value from
+// there, so a commit never reads the attribute again. A script's ask is
+// recorded in its task and performed at that turn, so the attribute is read
+// then and not at the ask (DEBTS.md, Chrome 159 takes it at the ask).
+static uint32_t frame_sandbox_word(const Page *parent, const os64_html_node_t *element)
 {
-    const os64_html_attr_t *attr = os64_html_attr(c->frame, "sandbox");
-    return way_sandbox_union(c->parent->sandbox,
+    const os64_html_attr_t *attr = os64_html_attr(element, "sandbox");
+    return way_sandbox_union(parent->sandbox,
                              way_sandbox_parse(attr != NULL ? attr->value : NULL,
                                                attr != NULL ? os64_strlen(attr->value) : 0));
+}
+
+static uint32_t frame_sandbox_snapshot(const Page *c)
+{
+    return frame_sandbox_word(c->parent, c->frame);
 }
 
 // A P frame of `p`'s for `element`, a node of `doc`, its about:blank
@@ -4908,7 +4917,10 @@ static uint32_t frame_sandbox_snapshot(const Page *c)
 // or the next touch, tries again.
 static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
 {
-    os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
+    uint32_t word = frame_sandbox_word(p, element);
+    // Parsed as frame_runs_own_scripts would answer for the child, whose
+    // `scripting` is `p`'s.
+    os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting && !(word & WAY_SANDBOX_SCRIPTS));
     os64_page_state_t *state = blank != NULL ? os64_page_state_create(blank, 0) : NULL;
     Page *child = state != NULL ? page_child_new(p, doc, element) : NULL;
     if (child == NULL) {
@@ -4922,7 +4934,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->modern = p->modern;
     os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
     child->frame_seen = true;
-    child->sandbox = frame_sandbox_snapshot(child);
+    child->sandbox = word;
     page_origin(p, &child->frame_origin);
     if (child->sandbox & WAY_SANDBOX_ORIGIN)
         child->frame_origin = (way_origin_t){.opaque = true};
@@ -5308,15 +5320,17 @@ typedef struct FrameLoad {
     int32_t slot;                       // its place in s_frame_running from FETCHING on
     char url[OS64_FETCH_URL_MAX];       // asked
     // Who asked (page_navigate): the asking document's address, the
-    // request's Referer, and its origin, the request's initiator; `asker`
+    // request's Referer (page_referrer_address: empty from a document
+    // refused an origin), and its origin, the request's initiator; `asker`
     // when a script's navigation asked it rather than its parent's `src`,
     // which its commit keeps (Page.frame_asker).
     char referrer[OS64_FETCH_URL_MAX];
     way_origin_t initiator;
     bool asker;
     // The sandbox word its document commits with (Page.sandbox), the
-    // navigation's snapshot taken when it was asked (frame_sandbox_snapshot):
-    // a `sandbox` changed while it is out does not reach its document.
+    // navigation's snapshot, taken when it was performed at the frames' turn
+    // (frame_sandbox_snapshot): a `sandbox` changed while it is out does not
+    // reach its document.
     uint32_t sandbox;
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
@@ -5370,6 +5384,20 @@ static char *page_address(Page *p, size_t *cap)
     }
     *cap = sizeof(p->way.url);
     return p->way.url;
+}
+
+// THE ADDRESS A NAVIGATION ASKED BY `p`'s DOCUMENT SENDS ITS REFERER FROM:
+// its address (page_address), or none, empty, when its sandbox refuses it
+// an origin, as Fetch's referrer of an opaque origin is none. That empty
+// address is then also its `document.referrer` to the document it brings.
+// Chrome 159 sends neither, for a frame loaded under it and for a
+// navigation of itself, of a frame under it and of its top
+// (chrome_f33b_cold.txt: nested, self, desc, top); with allow-same-origin,
+// its address in both (their _so twins).
+static const char *page_referrer_address(Page *p)
+{
+    size_t cap;
+    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : page_address(p, &cap);
 }
 
 // WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
@@ -5472,7 +5500,8 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 // with counts as from its birth, whatever load is queued behind it, as
 // other browsers' initial about:blank reads "complete"; and in `text` its
 // referrer (frame_referrer: from its parent, or from the document whose
-// script navigated it, Page.frame_asker, when it does not inherit), and
+// script navigated it, Page.frame_asker, when it does not inherit; none
+// from a document refused an origin, page_referrer_address), and
 // the fallback base of a document that takes one, an inheriting one's
 // creator's document base as page_base_address reads it now, an asked
 // about:blank's the asker's at its ask (none when that cannot be read:
@@ -5482,9 +5511,8 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 // the one its commit fixed (Page.sandbox).
 static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text)
 {
-    size_t have;
     char *referrer = text->referrer;
-    const char *parent = page_address(c->parent, &have);
+    const char *parent = page_referrer_address(c->parent);
     const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
     const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;
     frame_referrer(from, c->way.url, c->frame_inherits, about, referrer, sizeof(text->referrer));
@@ -5844,7 +5872,7 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
 static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked, uint32_t word)
 {
     static const way_origin_t fresh = {.opaque = true};
-    os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
+    os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, frame_runs_own_scripts(c, word));
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     if (asked != NULL)
         origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;
@@ -5952,7 +5980,8 @@ static void frames_loads_end(Page *p)
 // its scripts are retired, so nothing asks, but the pass's frames' turn can
 // still birth a frame of it before it goes, and that birth asks for
 // nothing. Whatever document the navigation commits, an empty or a failed
-// one included, has the sandbox snapshot taken here, at the ask
+// one included, has the sandbox snapshot taken here, where the navigation
+// is performed at the frames' turn and before its verdict
 // (frame_sandbox_snapshot), never read again.
 static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
 {
@@ -6060,12 +6089,11 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     l->sandbox = word;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), url);
-    size_t cap;
     if (ask != NULL && ask->from != NULL) {
         os64_strcopy(l->referrer, sizeof(l->referrer), ask->from);
         l->initiator = *ask->origin;
     } else {
-        os64_strcopy(l->referrer, sizeof(l->referrer), page_address(c->parent, &cap));
+        os64_strcopy(l->referrer, sizeof(l->referrer), page_referrer_address(c->parent));
         page_origin(c->parent, &l->initiator);
     }
     l->asker = ask != NULL && ask->from != NULL;
@@ -6400,8 +6428,7 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
         (l->head.body != WAY_BODY_HTML && l->head.body != WAY_BODY_TEXT && l->head.body != WAY_BODY_IMAGE) ||
         !yonder_frame_keeps(c->frame_host, origin))
         return NULL;
-    size_t have;
-    const char *from = l->asker && !l->srcdoc ? l->referrer : page_address(c->parent, &have);
+    const char *from = l->asker && !l->srcdoc ? l->referrer : page_referrer_address(c->parent);
     char referrer[OS64_FETCH_URL_MAX];
     frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc ? "about:srcdoc" : NULL, referrer, sizeof(referrer));
     int64_t modified;
@@ -20062,9 +20089,28 @@ static admit_t form_door(Page *p, os64_page_activation_t how, int32_t control)
                       os64_page_base_target(model), attr_value(node, "rel"));
 }
 
+// THE SANDBOX'S FORMS (IFRAME.md § Sandbox): whether document `p`'s
+// sandbox refuses a submission of its forms (no allow-forms), said on the
+// record in libdom's words. HTML's form submission returns before it
+// validates or fires anything, so a person's submission in a frame asks it
+// before its invalid and submit events as well as here at the door; a
+// script's, and a click whose activation a frame's binding ran, are
+// refused and said by libdom before yonder is asked, so `quiet` (the
+// door's own) refuses without saying it twice.
+static bool form_sandbox_refuses(Page *p, bool quiet)
+{
+    if (!(p->sandbox & WAY_SANDBOX_FORMS))
+        return false;
+    if (!quiet)
+        yonder_diag_failed(frames_diag(p), "sandbox", "a form's submission (the sandbox has no allow-forms)");
+    return true;
+}
+
 static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
                          bool validated, bool quiet)
 {
+    if (form_sandbox_refuses(p, quiet))
+        return;
     forms_flush();
     os64_page_what_t what = {how, control, 0, 0};
     os64_page_request_t request;
@@ -25324,8 +25370,10 @@ static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
 }
 
 // THE ASKER'S RECORD (scripts.h, the options' navigation_source), asked
-// beside navigation_loaded at each ask: the address, document base URL and
-// encryption of `source`'s Page (page_address, its document's `<base
+// beside navigation_loaded at each ask: the address its Referer is sent
+// from, document base URL and encryption of `source`'s Page
+// (page_referrer_address, empty for a document refused an origin, its
+// document's `<base
 // href>` against page_base_address, page_encrypted), and the origin its
 // binding was made with (yonder_scripts_origin: an opaque one is its
 // cluster's token, so an about:blank made of it is the same origin as the
@@ -25342,7 +25390,6 @@ static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64
 {
     (void)opaque;
     Page *p = page_of_host(source);
-    size_t have;
     out->source_base[0] = '\0';
     out->source_encrypted = false;
     if (p == NULL) {
@@ -25359,7 +25406,7 @@ static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64
     if (doc == NULL || !page_base_address(p, fallback, sizeof(fallback)) ||
         !os64_page_base_in(doc, fallback, out->source_base, sizeof(out->source_base)))
         out->source_base[0] = '\0';
-    return os64_strcopy(out->source_url, sizeof(out->source_url), page_address(p, &have)) < sizeof(out->source_url);
+    return os64_strcopy(out->source_url, sizeof(out->source_url), page_referrer_address(p)) < sizeof(out->source_url);
 }
 
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
@@ -31115,7 +31162,8 @@ static void frame_input_run(const Input *in)
     case IN_BUTTON: {
         // The root's IN_BUTTON in the frame's document: the click at its
         // target, then the button's reset, or its submission validated
-        // before its submit event.
+        // before its submit event, neither in a sandbox without
+        // allow-forms (form_sandbox_refuses).
         os64_dom_event_t click = mouse_event("click", true, in);
         if (page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()) ||
             !frame_input_still(p, id, commits, doc))
@@ -31126,7 +31174,7 @@ static void frame_input_run(const Input *in)
             break;
         bool resets = c->resets, validated = false;
         if (!resets) {
-            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
+            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
                 !frame_input_still(p, id, commits, doc))
                 break;
             // The invalid events' listeners may have rebuilt the model.
@@ -31150,9 +31198,10 @@ static void frame_input_run(const Input *in)
     }
     case IN_IMPLICIT: {
         // Enter in a field: its change, then, when its form would submit
-        // (os64_page_submitter), its validation and its submit; what
-        // nobody cancelled goes through the door (form_send_as), which
-        // also says why a form that would not submit did not.
+        // (os64_page_submitter), its validation and its submit, neither in
+        // a sandbox without allow-forms (form_sandbox_refuses); what nobody
+        // cancelled goes through the door (form_send_as), which also says
+        // why a form that would not submit did not.
         change_if_edited(p, in->node);
         if (!frame_input_still(p, id, commits, doc))
             break;
@@ -31160,7 +31209,7 @@ static void frame_input_run(const Input *in)
         os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
         bool validated = false;
         if (os64_page_submitter(page_model(p), what, &submitter)) {
-            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
+            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
                 !frame_input_still(p, id, commits, doc))
                 break;
             control = os64_page_control_for(page_model(p), in->node);
@@ -37550,11 +37599,12 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
                                                            : document_address;
     // The new window's initial blank starts from this window's policy when
     // the asking document is same origin with its top-level one (HTML's
-    // creator rule); a window opened with no opener has no creator, and
-    // starts unsafe-none (owl's 0).
+    // creator rule), the two compared as bound (page_bound_origin); a
+    // window opened with no opener has no creator, and starts unsafe-none
+    // (owl's 0).
     way_origin_t creator, top_origin;
-    page_origin(p, &creator);
-    page_origin(root, &top_origin);
+    page_bound_origin(p, &creator);
+    page_bound_origin(root, &top_origin);
     ask->cluster = top;
     ask->popups = s_popups;
     ask->cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked);
@@ -37656,11 +37706,51 @@ _Static_assert(sizeof(os64_dom_port_record_t) == sizeof(links_port_record_t) &&
                    offsetof(os64_dom_port_record_t, pack_length) == offsetof(links_port_record_t, pack_length),
                "a port record is one layout on both sides");
 
+// The context `p`'s document is the window of: its frame's, or its host's
+// (the one windows_ask files a window it opens under).
+static const void *page_window_context(Page *p)
+{
+    return p->frame_host != NULL ? (const void *)yonder_frame_context(p->frame_host)
+                                 : (const void *)yonder_scripts_context(page_host(p));
+}
+
+// THE SANDBOX'S GATE for another window (yonder_sandbox_lets_navigate):
+// whether document `p` may navigate or close the window `link` names. The
+// window is one its own context opened when the links filed it under that
+// context, which is HTML's "one permitted sandboxed navigator" for a
+// sandboxed opener (DEBTS.md: yonder also counts a window opened before the
+// opener was sandboxed); the parent link, its opener, and a window another
+// context opened are another window. A refusal is said on the record under
+// "navigation".
+static bool windows_sandbox_lets(Page *p, os64_dom_link_t link, const char *verb)
+{
+    if (p == NULL)
+        return true;
+    yonder_nav_to_t to = YONDER_NAV_OTHER;
+    uint32_t slot = (uint32_t)(link & 0xF) - 1;
+    if (link != links_parent(s_links) && slot < LINKS_SLOTS) {
+        links_info_t info;
+        links_info(s_links, slot, &info);
+        if (info.token == link && info.context != NULL && info.context == page_window_context(p))
+            to = YONDER_NAV_OPENED;
+    }
+    if (yonder_sandbox_lets_navigate(p->sandbox, to, false))
+        return true;
+    char line[128];
+    os64_snprintf(line, sizeof(line), "refused: a sandboxed document asked to %s a window it did not open", verb);
+    yonder_diag_failed(frames_diag(p), "navigation", line);
+    return false;
+}
+
 static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, const os64_dom_link_ask_t *ask)
 {
     (void)opaque;
     if (s_links == NULL)
         return OS64_DOM_LINK_CLOSED;
+    if ((ask->verb == OS64_DOM_LINK_NAVIGATE || ask->verb == OS64_DOM_LINK_CLOSE) &&
+        !windows_sandbox_lets(page_of_binding(ask->source), link,
+                              ask->verb == OS64_DOM_LINK_NAVIGATE ? "navigate" : "close"))
+        return OS64_DOM_LINK_REFUSED;
     links_answer_t a = LINKS_IS_CLOSED;
     switch (ask->verb) {
     case OS64_DOM_LINK_POST:
@@ -37735,12 +37825,23 @@ static void windows_context_ended(void *opaque, os64_dom_context_t *context)
         links_context_ended(s_links, context);
 }
 
-// window.close() in a window a script opened: the loop ends.
-static void windows_close_self(void *opaque)
+// window.close() in a window a script opened, asked by document `source`:
+// the loop ends, unless the source's sandbox refuses it its top
+// (yonder_sandbox_lets_navigate: the top's own document closes itself, a
+// frame's closes its top), said on the record under "navigation".
+static bool windows_close_self(void *opaque, os64_dom_t *source)
 {
     (void)opaque;
+    Page *p = page_of_binding(source);
+    if (p != NULL && p->parent != NULL &&
+        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP, yonder_scripts_activation_transient(page_host(p)))) {
+        yonder_diag_failed(frames_diag(p), "navigation",
+                           "refused: a sandboxed frame asked to close its top, which its sandbox does not allow");
+        return false;
+    }
     s_leaving = "the page closed its window (window.close)";
     g.running = false;
+    return true;
 }
 
 static const os64_dom_windows_t kWindows = {NULL, windows_open, windows_link, windows_state,

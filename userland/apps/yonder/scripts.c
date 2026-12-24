@@ -2095,26 +2095,40 @@ bool yonder_scripts_said_no(const yonder_scripts_t *s)
 
 typedef enum { NAV_ALLOWED, NAV_NOT_FAMILIAR, NAV_TOP_UNACTIVATED, NAV_WINDOWLESS, NAV_SANDBOXED } NavVerdict;
 
-// THE SANDBOX'S GATE (IFRAME.md § Sandbox; HTML's "allowed to navigate"):
-// whether the source's sandbox word (the snapshot's `restrictions`, which
-// libdom writes) lets it navigate the target at all. A word without
-// WAY_SANDBOX_NAVIGATION lets everything through; one with it lets through
-// the source's own context and the contexts under it, and the top, when
-// WAY_SANDBOX_TOP is clear (`allow-top-navigation`), or when
-// WAY_SANDBOX_TOP_USER is clear (`allow-top-navigation-by-user-activation`)
-// and the person's activation is the source's. It only refuses: what it
-// lets through meets the rest of the verdict.
-static bool navigation_sandbox_allows(const os64_dom_frame_nav_request_t *r)
+bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activated)
 {
-    uint64_t word = r->snapshot.restrictions;
     if (!(word & WAY_SANDBOX_NAVIGATION))
         return true;
-    for (os64_dom_context_t *c = r->target_context; c != NULL; c = os64_dom_context_parent(c))
-        if (c == r->source_context)
-            return true;
-    if (os64_dom_context_parent(r->target_context) != NULL)
-        return false;
-    return !(word & WAY_SANDBOX_TOP) || (!(word & WAY_SANDBOX_TOP_USER) && r->snapshot.transient_activation);
+    switch (to) {
+    case YONDER_NAV_SELF:
+    case YONDER_NAV_DESCENDANT:
+    case YONDER_NAV_OPENED:
+        return true;
+    case YONDER_NAV_TOP:
+        return !(word & WAY_SANDBOX_TOP) || (!(word & WAY_SANDBOX_TOP_USER) && activated);
+    case YONDER_NAV_OTHER:
+        break;
+    }
+    return false;
+}
+
+// THE SANDBOX'S GATE for a context of this window (the snapshot's
+// `restrictions`, which libdom writes, is the source's word): the target's
+// relation to the source, for yonder_sandbox_lets_navigate. Its own, one
+// under it, the top (above every context of the window), or another.
+static bool navigation_sandbox_allows(const os64_dom_frame_nav_request_t *r)
+{
+    yonder_nav_to_t to = YONDER_NAV_OTHER;
+    if (r->target_context == r->source_context)
+        to = YONDER_NAV_SELF;
+    else if (os64_dom_context_parent(r->target_context) == NULL)
+        to = YONDER_NAV_TOP;
+    else
+        for (os64_dom_context_t *c = os64_dom_context_parent(r->target_context); c != NULL;
+             c = os64_dom_context_parent(c))
+            if (c == r->source_context)
+                to = YONDER_NAV_DESCENDANT;
+    return yonder_sandbox_lets_navigate((uint32_t)r->snapshot.restrictions, to, r->snapshot.transient_activation);
 }
 
 // THE VERDICT, in three steps: the sandbox's gate refuses what the source's
@@ -3547,7 +3561,11 @@ static bool nomodule(yonder_scripts_t *s, const os64_html_node_t *script)
 // prepared, marked started by os64_dom_script_start (whose answer for such
 // a document is 0, and which tells the sandbox_refused hook once), with no
 // item, nothing fetched and nothing run, and a parser it would have blocked
-// goes on at once.
+// goes on at once. Only a script handed here is marked: such a document
+// parses with scripting off, so its parser stops at no script, and a
+// parser-inserted script there is left unmarked, which a parent that moves
+// it into its own document then runs (DEBTS.md, "A scripts-off frame's
+// parsed scripts are not marked started").
 static bool sandbox_refuses_script(yonder_scripts_t *s, const os64_html_node_t *script)
 {
     if (!(s->options.sandbox & WAY_SANDBOX_SCRIPTS))

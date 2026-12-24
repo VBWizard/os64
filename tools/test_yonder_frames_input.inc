@@ -177,6 +177,7 @@ static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_form_door(bool modern);
+static void fi_sandbox_forms(bool modern);
 static void fi_bars(bool modern);
 static void fi_chain(bool modern);
 static void fi_drag(bool modern);
@@ -215,6 +216,7 @@ static void fi_round(bool modern) {
     fi_door_gesture(modern);
     fi_validate(modern);
     fi_form_door(modern);
+    fi_sandbox_forms(modern);
     fi_bars(modern);
     fi_chain(modern);
     fi_drag(modern);
@@ -886,6 +888,29 @@ static void fi_going(bool modern) {
     check(a!=NULL && a->frame_going && fi_log_is(a,""),
           fi_name(name,sizeof(name),"an input queued for a frame then marked going is passed over"));
     if (a!=NULL && !fi_log_is(a,"")) fi_report("queued going",a);
+    frames_load_drop();
+
+    /* The focused frame removed with an input queued for it, and nothing
+     * else run before the walk marks it going: the mark itself lets the
+     * focus go (input_going), with no key or press between to move it, and
+     * the queued input is passed over. */
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_click(150,80);
+    static char before[512];
+    snprintf(before,sizeof(before),"%s",a!=NULL ? frames_text_in(a,"log") : "");
+    check(a!=NULL && s_focus_page==a && frames_js("document.getElementById('a').remove()"),
+          fi_name(name,sizeof(name),"the focused frame is removed"));
+    if (a!=NULL) {
+        HitLevel at={a,NULL,46,26,46,26};
+        input_queue_in(a,IN_MOUSEDOWN,page_doc(a)->body,NULL,150,80,&at,0);
+        frames_match(&g.page,page_doc(&g.page));
+    }
+    check(a!=NULL && a->frame_going && g.page.first_child==a && s_focus_page==NULL && s_focus_want!=a,
+          fi_name(name,sizeof(name),"marked going with an input queued, not yet freed, it holds the focus no more"));
+    if (a!=NULL) inputs_run();
+    check(a!=NULL && fi_log_is(a,before),
+          fi_name(name,sizeof(name),"and the input queued for it is passed over"));
+    if (a!=NULL && !fi_log_is(a,before)) fi_report("queued focused going",a);
     frames_load_drop();
 }
 
@@ -2489,6 +2514,78 @@ static const char *fd_form(int kind, const char *pre) {
     }
     return o;
 }
+/* A PERSON'S SUBMISSION IN A SANDBOX WITHOUT allow-forms (yonder.c
+ * form_sandbox_refuses): the submit button, Enter in the field, an image
+ * button and a button aimed at _blank in a sandboxed frame each submit
+ * nothing, fire no submit event, never reach the blank door and say one
+ * line on the record; with allow-forms each goes to the door as before
+ * (recorded, a _blank one through the blank door). In a frame whose
+ * scripts run, and in one whose sandbox refuses them (no listener there to
+ * hear). */
+static void fi_sandbox_forms(bool modern) {
+    static const char *const kinds[]={"the submit button","Enter in the field","an image button",
+                                      "a button aimed at _blank"};
+    static const char *const refused_line="FAILED sandbox: a form's submission (the sandbox has no allow-forms)";
+    char name[240], what[240];
+    for (int scripted=0;scripted<2;scripted++)
+        for (int forms=0;forms<2;forms++)
+            for (int kind=0;kind<4;kind++) {
+                static char child[1024], html[1024];
+                snprintf(child,sizeof(child),"<style>html,body{margin:0}input{display:block;width:100px;height:25px;"
+                         "margin:0;border:0}</style><p id=log style=position:absolute;left:300px;top:0></p>"
+                         "<script>document.addEventListener('submit',function(){var o=document.getElementById('log');"
+                         "o.textContent+='submit'})</script>"
+                         "<form action=/send%s><input id=f name=q value=v>%s</form>",
+                         kind==3 ? " target=_blank" : "",
+                         kind==0 || kind==3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
+                fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+                snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s%s' src=f.html></iframe>",
+                         scripted ? " allow-scripts allow-popups allow-popups-to-escape-sandbox" : "",
+                         forms ? " allow-forms" : "");
+                probe_modern_off=!modern;
+                frames_load_page(html,"https://fixture.test/page",true);
+                probe_modern_off=false;
+                fi_settle();
+                fi_settle();
+                Page *a=frames_of(&g.page,"a");
+                unsigned long refused=frames_record_times(refused_line);
+                unsigned long sent=frames_record_times(kind==1 ? "form sent by Enter in a frame's field"
+                                                               : "submit control clicked in a frame");
+                /* _blank under `popups = off` is sent in place and counted
+                 * (s_blank_in_place), so reaching the blank door shows. */
+                links_popups_t popups=s_popups;
+                if (kind==3) s_popups=LINKS_POPUPS_OFF;
+                uint64_t in_place=s_blank_in_place;
+                fi_ui_click(110,60);
+                if (kind==1) fi_key('\r'); else fi_ui_click(110,85);
+                fi_settle();
+                bool heard=a!=NULL && fi_log_is(a,"submit");
+                unsigned long now_refused=frames_record_times(refused_line);
+                unsigned long now_sent=frames_record_times(kind==1 ? "form sent by Enter in a frame's field"
+                                                                   : "submit control clicked in a frame");
+                s_popups=popups;
+                /* With allow-forms the frame's door records it (a _blank
+                 * one through the blank door first), and a scripted frame
+                 * hears its submit, but for the classic input's image
+                 * button, whose click yonder records with no submit event
+                 * (frame_click_record). */
+                bool hears=scripted && (modern || kind!=2);
+                bool ok=forms ? now_refused==refused && heard==hears && now_sent==sent+1 &&
+                                s_blank_in_place==in_place+(kind==3 ? 1u : 0u)
+                              : now_refused==refused+1 && !heard && now_sent==sent && s_blank_in_place==in_place;
+                snprintf(what,sizeof(what),"%s in a sandboxed frame%s %s: %s",kinds[kind],
+                         scripted ? " that runs scripts" : " that runs none", forms ? "with allow-forms" : "without",
+                         forms ? "goes to the door as before" : "submits nothing, fires no submit, one line on the record");
+                check(a!=NULL && ok,fi_name(name,sizeof(name),what));
+                if (a==NULL || !ok)
+                    fprintf(stderr,"%s: heard %d refused %lu->%lu sent %lu->%lu in place %lu->%lu\n",name,heard,refused,
+                            now_refused,sent,now_sent,(unsigned long)in_place,(unsigned long)s_blank_in_place);
+                if (g.stream.active) stream_drop();
+                if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+                frames_load_drop();
+            }
+}
+
 static void fi_form_door(bool modern) {
     static const char *const kinds[]={"Enter in an empty required field","Enter in a field with no form",
                                       "Enter where implicit submission is blocked",
