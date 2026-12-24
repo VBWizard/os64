@@ -96,6 +96,18 @@ It shows eleven lines within about six seconds. As a local file two of
 them say they are not checked, and the title counts nine.</li>
 </ul>
 
+<h2>Beside the frames</h2>
+<ul>
+<li><a href="console-quiet.html">console-quiet.html</a>
+(<i>served</i>): a console call runs a page's own functions only where
+Chrome runs them. The page makes Chrome's console calls with arguments
+whose every hook counts itself and compares the counts with Chrome's,
+which it fetches; after some seconds, its two hook lines should read 0
+and its calls lost 0, with the calls the JavaScript engine answers
+otherwise listed apart. When the fetch fails, as it does from a local
+file in other browsers, it compares nothing and says so.</li>
+</ul>
+
 <h2>The frames these build on</h2>
 <ul>
 <li><a href="frames-birth.html">frames-birth.html</a>: frames touched,

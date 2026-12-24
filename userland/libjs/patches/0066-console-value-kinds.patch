@@ -1,0 +1,118 @@
+# What a console asks of a value without running page code (CHROME_LIKE.md
+# CL.37): the value's kind from its class, a Proxy before anything a Proxy
+# could look like (JS_IsArray and JS_IsFunction look through one); a
+# String, Number, Boolean, Symbol or BigInt object's primitive from its own
+# slot; whether the pending exception is one no script can catch (the
+# interrupt, or one a native marked with JS_SetUncatchableException). And
+# the language's own String(), parseInt(, 10), parseFloat() and
+# Object.prototype.toString as functions a host can call whatever a page
+# put in their place: each runs the page code the original runs and no
+# other, which is what a console's Formatter and its text of an object do
+# in other browsers. No answer changes.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -48913,6 +48913,69 @@
+     return ret;
+ }
+ 
++/* os64: a value's kind and the builtins' own conversions, for a console
++   that runs what Chrome's runs (quickjs.h says what each answers). */
++JSValueKind JS_GetValueKind(JSContext *ctx, JSValueConst val)
++{
++    JSObject *p;
++    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
++        return JS_VALUE_KIND_PRIMITIVE;
++    p = JS_VALUE_GET_OBJ(val);
++    switch(p->class_id) {
++    case JS_CLASS_PROXY:
++        return JS_VALUE_KIND_PROXY;
++    case JS_CLASS_ARRAY:
++        return JS_VALUE_KIND_ARRAY;
++    case JS_CLASS_ERROR:
++        return JS_VALUE_KIND_ERROR;
++    case JS_CLASS_REGEXP:
++        return JS_VALUE_KIND_REGEXP;
++    case JS_CLASS_DATE:
++        return JS_VALUE_KIND_DATE;
++    case JS_CLASS_STRING:
++    case JS_CLASS_NUMBER:
++    case JS_CLASS_BOOLEAN:
++    case JS_CLASS_SYMBOL:
++    case JS_CLASS_BIG_INT:
++        return JS_VALUE_KIND_WRAPPER;
++    default:
++        return JS_IsFunction(ctx, val) ? JS_VALUE_KIND_FUNCTION : JS_VALUE_KIND_OBJECT;
++    }
++}
++
++JS_BOOL JS_IsUncatchableException(JSContext *ctx)
++{
++    return JS_HasException(ctx) && ctx->rt->current_exception_is_uncatchable;
++}
++
++JSValue JS_GetWrappedPrimitive(JSContext *ctx, JSValueConst val)
++{
++    if (JS_GetValueKind(ctx, val) != JS_VALUE_KIND_WRAPPER)
++        return JS_UNDEFINED;
++    return JS_DupValue(ctx, JS_VALUE_GET_OBJ(val)->u.object_data);
++}
++
++JSValue JS_StringFunction(JSContext *ctx, JSValueConst val)
++{
++    return js_string_constructor(ctx, JS_UNDEFINED, 1, &val);
++}
++
++JSValue JS_ParseIntDecimal(JSContext *ctx, JSValueConst val)
++{
++    JSValueConst argv[2] = { val, JS_NewInt32(ctx, 10) };
++    return js_parseInt(ctx, JS_UNDEFINED, 2, argv);
++}
++
++JSValue JS_ParseFloat(JSContext *ctx, JSValueConst val)
++{
++    return js_parseFloat(ctx, JS_UNDEFINED, 1, &val);
++}
++
++JSValue JS_ObjectProtoToString(JSContext *ctx, JSValueConst val)
++{
++    return js_object_toString(ctx, val, 0, NULL);
++}
++
+ /* Boolean */
+ static JSValue js_boolean_constructor(JSContext *ctx, JSValueConst new_target,
+                                      int argc, JSValueConst *argv)
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -854,6 +854,32 @@
+ JSValue JS_GetException(JSContext *ctx);
+ JS_BOOL JS_HasException(JSContext *ctx);
+ JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);
++/* os64: what a console asks of a value without running page code. The
++   kind is read from the object's class, a Proxy before anything a Proxy
++   could look like; JS_IsUncatchableException says whether the pending
++   exception is one no script can catch (the interrupt, or a native's). */
++typedef enum JSValueKind {
++    JS_VALUE_KIND_PRIMITIVE,
++    JS_VALUE_KIND_OBJECT,       /* none of the kinds below */
++    JS_VALUE_KIND_PROXY,
++    JS_VALUE_KIND_ARRAY,
++    JS_VALUE_KIND_ERROR,
++    JS_VALUE_KIND_FUNCTION,     /* callable, not a Proxy */
++    JS_VALUE_KIND_REGEXP,
++    JS_VALUE_KIND_DATE,
++    JS_VALUE_KIND_WRAPPER,      /* a String, Number, Boolean, Symbol or BigInt object */
++} JSValueKind;
++JSValueKind JS_GetValueKind(JSContext *ctx, JSValueConst val);
++JS_BOOL JS_IsUncatchableException(JSContext *ctx);
++/* A wrapper's primitive (JS_VALUE_KIND_WRAPPER), else undefined. */
++JSValue JS_GetWrappedPrimitive(JSContext *ctx, JSValueConst val);
++/* The language's own String(val), parseInt(val, 10), parseFloat(val) and
++   Object.prototype.toString.call(val), whatever a page put in their place:
++   each runs the page code the original runs, and no other. */
++JSValue JS_StringFunction(JSContext *ctx, JSValueConst val);
++JSValue JS_ParseIntDecimal(JSContext *ctx, JSValueConst val);
++JSValue JS_ParseFloat(JSContext *ctx, JSValueConst val);
++JSValue JS_ObjectProtoToString(JSContext *ctx, JSValueConst val);
+ JSValue JS_NewError(JSContext *ctx);
+ JSValue __js_printf_like(2, 3) JS_ThrowSyntaxError(JSContext *ctx, const char *fmt, ...);
+ JSValue __js_printf_like(2, 3) JS_ThrowTypeError(JSContext *ctx, const char *fmt, ...);

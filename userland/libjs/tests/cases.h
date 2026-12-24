@@ -368,7 +368,7 @@ static void helper_cases(int32_t handle)
     check(execute_fixture(runtime,
           "if(scriptArgs.length!==3 || scriptArgs[0]!=='script.js' || scriptArgs[1]!=='caf\u00e9' ||"
           "scriptArgs[2]!=='before' || !setupGuarded()) throw Error('argument copy or reentry');"
-          "print('hi',7,'a\\0b');console.log();console.log({toString(){return 'converted'}})",
+          "print('hi',7,'a\\0b');console.log();print({toString(){return 'converted'}})",
           &outcome) == OS64_JS_OK, "copied UTF-8 arguments, reentry and output conversion");
     os64_js_destroy(runtime); fixture_runtime = NULL;
 
