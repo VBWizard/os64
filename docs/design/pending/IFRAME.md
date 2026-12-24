@@ -591,32 +591,46 @@ Storage) is read from the record; a document's makers (`createEvent`,
 `createRange`, `createTreeWalker`, `createNodeIterator`) and
 `scrollingElement` take the binding the document was made in, as
 `d_wrap` does. What the member makes is made in the receiver's realm
-(`d_receiver_realm`: the state object, a selection's Range, a
-SubtleCrypto method's promise, the event, the range, the walker, the
-`matchMedia` list, the `structuredClone` copy). A Window member called
+(`d_receiver_realm`, retired or not: the state object, a selection's
+Range, a SubtleCrypto method's promise, Performance's entry lists and a
+mark's or measure's detail, a Range's rects, a `getComputedStyle`
+declaration, the event, the range, the walker, the `matchMedia` list,
+the `structuredClone` copy); what it throws is made in its own realm,
+as Chrome 159 makes it, with Chrome's two exceptions kept (a WebIDL
+default `toJSON`'s object is the member's, `structuredClone`'s
+DataCloneError the receiver's). A Window member called
 with no `this` keeps its own window as the default receiver, and Window
 and Location keep their own checks (`d_member_access`). WebIDL asks no
 security question of these objects, since a script reaches another
 window's only through a checked read of that window; libdom adds one
-TRIPWIRE on the cross-window path alone (`d_receiver_admit`): the
-receiver's binding must be of the member's cluster, and the caller's
-settings of its origin, else the receiver TypeError, a caller with no
-settings included. A receiver whose window has gone answers by its own
-window's rules: History's refuse an inactive document, and a Storage
-whose window has closed or whose realm has been retired refuses with a
-SecurityError, as Chrome's does. Where it differs, the DEBTS.md rows
-booked with F3.7 say what: a cross-origin window's `postMessage` called
+TRIPWIRE, asked by every member that finds its window from its receiver
+when that window is another's (`d_receiver_admit`, which
+`d_receiver_binding` ends in): the receiver's binding must be of the
+member's cluster, and the caller's settings of its origin, else the
+receiver TypeError, a caller with no settings included. A node's
+members keep the node rules instead. A receiver whose window has gone,
+its departure finished or not, answers by its own window's rules, as
+Chrome's do: History's and a Storage refuse with a SecurityError, and
+a Selection, a Range's clone, a Performance's clock and entry list and
+a document's makers answer, made in the removed frame's realm. Where it
+differs, the DEBTS.md rows booked with F3.7 say what: what asks a
+removed document's host service (Navigator, Screen, a mark, a Range's
+rects, a MediaQueryList's match), a SubtleCrypto method's rejection
+made in the receiver's realm, a cross-origin window's `postMessage` called
 on another window, a navigation entry's members, `location` on
-`Document.prototype`, a removed frame's interfaces and `navigator`, the
+`Document.prototype`, a removed frame's interfaces, the
 members the sweep did not read (named there, with what it did read), the
 secure-context members proved on the host alone, and `visualViewport`
 and `document.fonts`, which are not built. The proof:
 `test_dom_host.sh --frames-door` (each member both ways, page to frame
-and frame to page, a plain object refused, a removed frame's history
-and Storage refused), `--binding-authority` (the tripwire against
-another origin's caller, a forged state of no settings, and an opaque
-origin's sibling admitted), and `tools/test_dom_receivers_mutants.py`;
-the kit's `f37_probe.html` read in Chrome 159 and in yonder under QEMU.
+and frame to page, the realm of what it makes and of what it throws, a
+plain object refused, and a removed frame's objects after its departure
+has finished), `--binding-authority` (the tripwire against another
+origin's caller, History's and Storage's, a forged state of no
+settings, and an opaque origin's sibling admitted), and
+`tools/test_dom_receivers_mutants.py`; the kit's `f37_probe.html` and
+`f37r_probe.html` (what is made, what is thrown, a removed frame's
+objects) read in Chrome 159 and in yonder under QEMU.
 
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its

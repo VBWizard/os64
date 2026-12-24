@@ -226,8 +226,15 @@ interface and called on another same-origin window's object (a frame's
 `History.prototype.pushState` called on the page's `history`), acts on
 the window of the object it is called on, as Chrome 159 does, and makes
 what it hands back in that window's realm (the state object, a
-selection's Range, a SubtleCrypto method's promise, a `matchMedia`
-list, a `structuredClone` copy). The member's own window is the default
+selection's Range, a SubtleCrypto method's promise, Performance's entry
+lists and a mark's or measure's detail, a Range's rects, a
+`getComputedStyle` declaration, a `matchMedia` list, a
+`structuredClone` copy). What it throws is made in its own realm, as
+Chrome 159 makes it; Chrome's exceptions are kept where they are made: a
+WebIDL default `toJSON` makes its object in the member's realm, and
+`structuredClone`'s DataCloneError is the receiver's (a SubtleCrypto
+method's rejection is the receiver's here, where Chrome's is the
+member's: DEBTS.md). The member's own window is the default
 receiver of a Window member called with no `this`, and nothing else. The
 member checks its receiver's brand, finds that object's window once (its
 own object, one compare; another's, a walk of the cluster bounded by its
@@ -238,15 +245,21 @@ lists resolve this way. An object that keeps a record naming its window
 NodeIterator, a MediaQueryList, a Storage) answers for that window, and
 a document's makers (`createEvent`, `createRange`, `createTreeWalker`,
 `createNodeIterator`) make in the realm the document was made in, as
-`d_wrap` does. A receiver whose window is gone is answered by that
-window's own rules (History's refuse an inactive document: a removed
-frame's `history` refuses with a SecurityError, as Chrome's does, and so
-does its Storage). WebIDL asks no
+`d_wrap` does. A receiver whose window is gone, its departure finished
+or not, is answered by that window's own rules, and the answers match
+Chrome 159's: a removed frame's `history` and its Storage refuse with a
+SecurityError, and its Selection, a Range's clone, its Performance's
+clock and its document's makers answer (made in the frame's realm).
+What asks the document's host service (Navigator, Screen, a mark, a
+Range's rects, a MediaQueryList's match) refuses with an
+InvalidStateError there, where Chrome answers (DEBTS.md). WebIDL asks no
 security question of these objects, since a script reaches another
 window's only through a read of that window that was itself checked; a
 tripwire of libdom's refuses, with the receiver TypeError, a call whose
 caller's settings are not of the receiver's window's origin, or name no
-member of the cluster, and only on the cross-window path. Window and
+member of the cluster. Every member that finds its window from its
+receiver, by identity or by its record, asks it when that window is
+another's; a node's members keep the node rules instead. Window and
 Location keep their own checks (`d_member_access`).
 
 Child collections and tag queries are native live objects with `length`,
