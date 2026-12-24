@@ -116,7 +116,8 @@ mutants = [
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
     ('frame-asks-as-its-member', SCRIPTS,
-     '    if (s == NULL || s->frame == NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
+     '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))\n'
+     '        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
      '    if (s == NULL || s != NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;', CASES),
     ('frame-blank-cookies-inherited', SCRIPTS,
      '    m->origin = *bound;\n    if (!holders)\n        return true;',
