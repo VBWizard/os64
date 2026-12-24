@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - the pages to try</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}h2{font-size:22px;margin:22px 0 6px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+li{margin:6px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES</p>
+<h1>Frames: the pages to try</h1>
+<p>Every page linked here wants <code>frames = on</code> and
+<code>scripts = on</code> in <code>yonder.conf</code>. Each in the first
+two lists prints numbered lines (the pages you press say what to do
+instead), and every line should read <code>pass</code>, as it does
+in other browsers; the title says how many passed. A line reading
+<code>FAIL</code> says what it saw in brackets, which is the thing to
+report. A line that never appears means the page's script stopped before
+it got there, or a frame it waits for never answered: report that too,
+with what the page shows. The lines go to the console as well.</p>
+<p>Some pages read differently opened as a local file (from
+<code>/tests/pages</code>) than served over http, because each local file
+is an origin of its own; each says so below. The ones marked
+<i>served</i> want <code>tools/pages</code> served by
+<code>tools/pages_serve.py</code> and the page opened from it.</p>
+
+<h2>Documents a frame is given</h2>
+<ul>
+<li><a href="frames-srcdoc.html">frames-srcdoc.html</a>: frames whose
+documents come from their <code>srcdoc</code> attribute, one nested, one
+changed by the script and one touched before its document arrives.</li>
+<li><a href="frames-written.html">frames-written.html</a>: frames whose
+parent opens, writes and closes their documents, one written twice and
+one never closed.</li>
+<li><a href="frames-blank.html">frames-blank.html</a>: an
+<code>about:blank</code> a script asks a frame for, whose base, referrer
+and origin are the asker's, then reloaded. Opened as a local file only
+the empty frame's lines run, and the grandchild's two read what other
+browsers do there (a file child is another origin).</li>
+<li><a href="frames-sandbox.html">frames-sandbox.html</a>: a frame
+sandboxed without <code>allow-scripts</code> runs nothing, one without
+<code>allow-same-origin</code> has no origin and may not move the page,
+and two forms you press Send in, one without <code>allow-forms</code>
+(nothing submits) and one with it. Served: opened as a local file the
+first frame is another origin, so its first two lines read FAIL, as they
+do in other browsers.</li>
+<li><a href="frames-born-load.html">frames-born-load.html</a>: an
+iframe with no address (none, empty, spaces or <code>about:blank</code>)
+hears its blank document's load where it is inserted, one inserted with an
+address the script then removes hears its one load later, and a frame no
+script touched runs its body's <code>onload</code>. The left frame at the
+foot turns green; the right one stays plain. It reads the same served or
+as a file.</li>
+</ul>
+
+<h2>The frames these build on</h2>
+<ul>
+<li><a href="frames-birth.html">frames-birth.html</a>: frames touched,
+removed and left alone, and the windows they have.</li>
+<li><a href="frames-names.html">frames-names.html</a>: elements and frames
+found by name on the window.</li>
+<li><a href="frames-turns.html">frames-turns.html</a>: a frame's timers,
+interval, animation frame and message, each in the frame's own turn.</li>
+<li><a href="frames-console.html">frames-console.html</a>: a frame's
+window is born with its own <code>console</code> and
+<code>Intl</code>.</li>
+<li><a href="frames-realm.html">frames-realm.html</a>: a frame's members
+answer in the frame's realm. Served: opened as a local file six lines say
+the frame may not be reached, as other browsers do.</li>
+<li><a href="frames-port.html">frames-port.html</a>: a frame hands this
+page a <code>MessagePort</code>; it reads the same served or as a
+file.</li>
+<li><a href="frames-scripts.html">frames-scripts.html</a>: a frame's own
+scripts, storage and load events, beside a frame of another origin.
+Served, on two ports.</li>
+<li><a href="frames-load.html">frames-load.html</a>: frames' load events
+and this page's, a failing frame and a slow one. Served.</li>
+<li><a href="frames-nav.html">frames-nav.html</a>: which frame may
+navigate which, across two origins. Served, on ports 8768 and 8769.</li>
+</ul>
+
+<h2>Pages you press</h2>
+<ul>
+<li><a href="frames-input.html">frames-input.html</a>: clicks and keys
+reach the frame they are in; it says what to press.</li>
+<li><a href="frames-forms.html">frames-forms.html</a>: form controls
+inside frames, typed in and tabbed through; it says what to press.</li>
+</ul>
+</main>

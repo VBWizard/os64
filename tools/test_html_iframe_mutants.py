@@ -47,7 +47,7 @@ mutants = [
      '    return !ns && h_eq(name, "src") && !iframe_has_srcdoc(e);'),
     ('verb-src-marks-under-srcdoc', DOM,
      '    return !ns && (h_eq(name, "srcdoc") || (h_eq(name, "src") && !iframe_has_srcdoc(e)));',
-     '    return !ns && (h_eq(name, "srcdoc") || h_eq(name, "src"));'),
+     '    return !ns && (h_eq(name, "srcdoc") || (h_eq(name, "src") && (iframe_has_srcdoc(e) || true)));'),
     ('srcdoc-same-value-unmarked', DOM,
      '        if (d_iframe(e) && iframe_navigates(e, name, existing->ns))',
      '        if (d_iframe(e) && !h_eq(name, "srcdoc") && iframe_navigates(e, name, existing->ns))'),

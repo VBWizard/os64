@@ -573,16 +573,19 @@ static os64_dom_handler_mask_t frame_handler_types(Page *c)
 // control's input's, none for anything else), one admitted now when its document's handler
 // attributes name one of them, as its first script would admit it
 // (frame_join: its parent first, the window cap and a refusal on the
-// record). NULL when nothing in it can hear the input, and for a frame gone
-// for input (page_gone_for_input), whose host may serve while a frame round
-// it is the one going. A frame still parsing is admitted by its parse, not
-// by input.
+// record). NULL when nothing in it can hear the input: a document that runs
+// no scripts of its own (frame_runs_own_scripts: scripts off, or a sandbox
+// refusing them) admits nothing, whatever its attributes name; and NULL for
+// a frame gone for input (page_gone_for_input), whose host may serve while
+// a frame round it is the one going. A frame still parsing is admitted by
+// its parse, not by input.
 static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 {
     if (page_gone_for_input(c))
         return NULL;
     if (c->frame_host == NULL) {
-        if (names == 0 || !c->scripting || c->load != NULL || c->frame_refused || c->frame_windowless ||
+        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL || c->frame_refused ||
+            c->frame_windowless ||
             page_doc(c) == NULL || (frame_handler_types(c) & names) == 0)
             return NULL;
         (void)frame_join(c);

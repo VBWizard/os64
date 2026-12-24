@@ -156,8 +156,9 @@ typedef struct {
     // With `frames`, asked as navigation_loaded is: the record of the
     // document of `source` (the root host or a member) as it asks, which
     // the navigation it asks is performed from whatever becomes of
-    // `source` before then: its address, origin, document base URL and
-    // encryption (`out`'s source_url, source_origin, source_base,
+    // `source` before then: the address its Referer is sent from (empty
+    // for none), origin, document base URL and encryption (`out`'s
+    // source_url, source_origin, source_base,
     // source_encrypted). False when an address does not fit. NULL
     // answers the host's own `url` and origin, its `url` the base, and
     // not encrypted.
@@ -254,6 +255,10 @@ typedef struct {
     // The page arrived encrypted (way_head_t.encrypted): what its scripts
     // may do with Secure cookies.
     bool encrypted;
+    // The document's sandbox word (os64_dom_options_t.sandbox): 0 for a
+    // root, which nothing sandboxes; a frame's member takes its document's
+    // (yonder_frame_document_t.sandbox).
+    uint32_t sandbox;
     // The Modern Web arc's surface (os64_dom_options_t.modern), as the
     // page's navigation found the switch.
     bool modern;
@@ -443,6 +448,10 @@ typedef struct {
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     bool loaded;            // its load has begun as well: its readiness starts "complete"
     int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
+    // Its sandbox word (way/sandbox.h; IFRAME.md § Sandbox), which the
+    // member's binding is made with (os64_dom_options_t.sandbox) and a
+    // kept window's arrival carries; 0 for none.
+    uint32_t sandbox;
     // Its navigation timing as far as it has gone, copied at admission and
     // at a renew: its origin is when the navigation that made it began, so
     // a window made late reads the clock one made at once reads; later
@@ -1066,8 +1075,31 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 // What a request the page makes names as its Referer: that address, or
 // NULL when it was longer than the host keeps (OS64_DOM_URL_MAX) and so
 // holds only its start — a cut address would name a page that is not this
-// one, so such a request names none.
+// one, so such a request names none — and NULL for a document whose
+// sandbox refuses it an origin, whose requests name none (Fetch's
+// referrer for an opaque origin, as Chrome 159 sends).
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
+
+// THE SANDBOX'S NAVIGATION RULE (HTML's "allowed by sandboxing to
+// navigate"; IFRAME.md § Sandbox): whether a document whose sandbox word is
+// `word` may navigate or close a browsing context standing in relation `to`
+// to its own, `activated` its transient activation. The rule is said here
+// once: a door a script moves or ends a context through asks it rather
+// than saying the rule again (IFRAME.md § Sandbox names them). A word
+// of 0 lets everything through to the rest of that door's verdict; a
+// sandboxed word lets through its own context, the contexts under it and a
+// window its own context opened (HTML's "one permitted sandboxed
+// navigator"), its top only with `allow-top-navigation`, or with
+// `allow-top-navigation-by-user-activation` and the activation, and
+// nothing else.
+typedef enum {
+    YONDER_NAV_SELF,        // the source's own context
+    YONDER_NAV_DESCENDANT,  // a context under it
+    YONDER_NAV_TOP,         // the top of its own window, above it
+    YONDER_NAV_OPENED,      // a window its own context opened
+    YONDER_NAV_OTHER,       // anything else: a frame not under it, another window
+} yonder_nav_to_t;
+bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activated);
 
 // Who a frame's document asks as, for a member host: its frame's origin as
 // bound (an about:blank or srcdoc document's the one it inherited) in

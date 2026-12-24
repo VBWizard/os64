@@ -1,0 +1,97 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - sandbox</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:400px;height:90px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / SANDBOX</p>
+<h1>A sandboxed frame</h1>
+<p>Both frames below show the same child page. The first is sandboxed
+with <code>allow-same-origin</code> alone: its script may not run, so it
+says <i>script did not run</i> and shows its <code>noscript</code>, and
+this page may still read it. The second is sandboxed with
+<code>allow-scripts</code> alone: its script runs and says so, but it has
+no origin of its own (<code>null</code>), so reading its storage throws
+<code>SecurityError</code> and this page may not read it. This page then
+asks the second frame to navigate this page, which its sandbox refuses
+(no <code>allow-top-navigation</code>), so this page stays where it is.
+With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>, as it
+does in other browsers. Each line goes to the console too.</p>
+<p>The two green frames are for you: press <b>Send</b> in each. The
+first has <code>allow-scripts</code> without <code>allow-forms</code>, so
+your press submits nothing and its form hears no submit event; the second
+has <code>allow-forms</code> too, so your press fires submit (which the
+frame cancels, so nothing navigates). Each press adds a line below.</p>
+<!-- The form frames tell themselves apart by their names. -->
+<iframe id="a" sandbox="allow-same-origin" src="frames-sandbox-child.html"></iframe>
+<iframe id="b" sandbox="allow-scripts" src="frames-sandbox-child.html"></iframe>
+<iframe id="c" name="c" sandbox="allow-scripts" src="frames-sandbox-form.html"></iframe>
+<iframe id="d" name="d" sandbox="allow-scripts allow-forms" src="frames-sandbox-form.html"></iframe>
+<ol id="out"></ol>
+<script>
+var results = [], heard = {}, done = false;
+var start = location.href;
+function line(what, ok) { results.push([what, ok]); }
+function finish() {
+    if (done) return;
+    done = true;
+    var a = document.getElementById('a');
+    var ran;
+    try { ran = a.contentDocument.getElementById('ran').textContent; } catch (e) { ran = e.name; }
+    line('the frame without allow-scripts runs no script (it reads: ' + ran + ')', ran === 'script did not run');
+    var ns;
+    try { ns = a.contentDocument.querySelector('noscript p') !== null; } catch (e) { ns = false; }
+    line('and shows its noscript as markup', ns);
+    var h = heard.hello;
+    line('the frame with allow-scripts runs its script, its origin null' + (h ? ' (it said ' + h.origin + ')' : ' (it said nothing)'),
+         !!h && h.origin === 'null');
+    line('its localStorage throws SecurityError' + (h ? ' (it said ' + h.storage + ')' : ''), !!h && h.storage === 'SecurityError');
+    var read;
+    try { read = document.getElementById('b').contentDocument === null ? 'null' : 'read'; } catch (e) { read = e.name; }
+    try { read = read === 'read' ? String(document.getElementById('b').contentWindow.document.URL) : read; } catch (e) { read = e.name; }
+    line('this page cannot read it (' + read + ')', read === 'null' || read === 'SecurityError');
+    var t = heard.top;
+    line('its navigation of this page is refused' + (t ? ' (' + t.result + ')' : ' (no answer)') + ', and this page stays',
+         !!t && t.result === 'SecurityError' && location.href === start);
+    for (var i = 0; i < results.length; i++) show(results[i]);
+    console.log('RESULT ' + document.title);
+    for (var k = 0; k < presses.length; k++) press(presses[k]);
+}
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    document.getElementById('out').appendChild(item);
+    shown.push(r);
+    document.title = 'frames sandbox ' + shown.filter(function (s) { return s[1]; }).length + '/' + shown.length;
+    console.log(item.textContent);
+}
+// A person's press on Send in frame c or d, as a line of its own.
+var presses = [], shown = [];
+function press(p) {
+    if (!done) { presses.push(p); return; }
+    if (p.frame === 'c')
+        show(['your press on Send without allow-forms submits nothing (' + (p.submitted ? 'submit fired' : 'no submit') + ')',
+              !p.submitted]);
+    else if (p.frame === 'd')
+        show(['your press on Send with allow-forms fires submit (' + (p.submitted ? 'submit fired' : 'no submit') + ')',
+              p.submitted]);
+}
+addEventListener('message', function (e) {
+    if (!e.data || typeof e.data.who !== 'string') return;
+    if (e.data.who === 'press') { press(e.data); return; }
+    heard[e.data.who] = e.data;
+    if (e.data.who === 'hello')
+        e.source.postMessage({who: 'top', go: start.split('#')[0] + '#moved'}, '*');
+    if (e.data.who === 'top')
+        setTimeout(finish, 300);
+});
+// Whatever answers by then: a frame that never speaks is a FAIL line.
+setTimeout(finish, 4000);
+</script>

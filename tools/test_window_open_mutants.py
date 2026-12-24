@@ -115,8 +115,20 @@ mutants = [
      '    case HK_CLOSED: return JS_NewBool(ctx, !d_handle_live(h));\n',
      '    case HK_CLOSED: return JS_NewBool(ctx, h->link == OS64_DOM_NO_LINK);\n'),
     ('close-on-the-parents-handle-sends-close', OPEN,
-     '        if (!h->parent) {\n            os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_CLOSE};\n',
-     '        if (1) {\n            os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_CLOSE};\n'),
+     '        if (!h->parent) {\n            os64_dom_t *source = reader->binding_origin',
+     '        if (1) {\n            os64_dom_t *source = reader->binding_origin'),
+    # A host's refusal of a handle's navigate (the asker's sandbox) throws
+    # SecurityError; a close names the incumbent, whose sandbox the host
+    # judges, and a refused window.close() leaves the window open.
+    ('a-refused-navigate-not-thrown', OPEN,
+     '    if (d_handle_tell(h, &ask) == OS64_DOM_LINK_REFUSED) return navigation_denied(ctx);\n',
+     '    (void)d_handle_tell(h, &ask);\n'),
+    ('close-names-the-reader', OPEN,
+     '            os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_CLOSE, .source = source};\n',
+     '            os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_CLOSE, .source = reader};\n'),
+    ('a-refused-close-closes', OPEN,
+     '    dom->closing = dom->windows.close_self(dom->windows.opaque, source);\n',
+     '    (void)dom->windows.close_self(dom->windows.opaque, source);\n'),
 
     # The mirror Location.
     ('href-kept-past-a-serial-move', OPEN,
@@ -289,7 +301,8 @@ mutants = [
      '        if (partner != NULL && partner->far != NULL) port_disentangle(dom->engine, p);\n',
      '        (void)partner;\n'),
     ('bytes-with-no-record-are-a-message', MESSAGE,
-     '    if (message->clone == NULL)\n        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);\n',
+     '    if (message->clone == NULL)\n        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED,\n'
+     '                                   message->posted_us);\n',
      ''),
     ('a-full-settle-ends-the-lane', LANES,
      '        if (lanes_tell(dom, e->link, &ask, draining, e->worker) == OS64_DOM_LINK_FULL && !draining) {\n',

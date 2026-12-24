@@ -318,7 +318,8 @@ static void undefined_fill(JSPropertyDescriptor *desc)
 
 /* NAVIGATE through a handle: `value` converted, resolved against the entry
  * document (a failure is SyntaxError), and asked of the host with the
- * incumbent as its source. A closed link does nothing. */
+ * incumbent as its source. A closed link does nothing; one the host refuses
+ * (the source's sandbox) throws SecurityError. */
 static JSValue handle_navigate(DHandle *h, os64_dom_t *reader, JSContext *ctx, JSValueConst value, bool replace)
 {
     DString text = {0};
@@ -336,7 +337,7 @@ static JSValue handle_navigate(DHandle *h, os64_dom_t *reader, JSContext *ctx, J
     if (!resolved) return d_error(ctx, "SyntaxError", "The address cannot be resolved against the entry document");
     os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_NAVIGATE, .source = source, .address = address,
                                .replace = replace};
-    (void)d_handle_tell(h, &ask);
+    if (d_handle_tell(h, &ask) == OS64_DOM_LINK_REFUSED) return navigation_denied(ctx);
     return JS_UNDEFINED;
 }
 
@@ -363,10 +364,12 @@ static JSValue handle_answer(DHandle *h, os64_dom_t *reader, JSContext *ctx, uns
         return JS_DupValue(ctx, h->object);
     case HK_LOCATION: return handle_location(h, ctx);
     case HK_CLOSE:
-        /* A window does not close its opener. */
+        /* A window does not close its opener. The incumbent asks, whose
+         * sandbox the host holds the close to. */
         if (!h->parent) {
-            os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_CLOSE};
-            (void)d_handle_tell(h, &ask);
+            os64_dom_t *source = reader->binding_origin ? origin_settings(reader, OS64_JS_SETTINGS_INCUMBENT) : reader;
+            os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_CLOSE, .source = source};
+            if (source) (void)d_handle_tell(h, &ask);
         }
         return JS_UNDEFINED;
     case HK_CLOSED: return JS_NewBool(ctx, !d_handle_live(h));
@@ -1209,10 +1212,13 @@ void d_window_disown(os64_dom_t *dom)
 void d_window_close(os64_dom_t *dom)
 {
     if (!window_top(dom) || !(dom->opened_flags & OS64_DOM_OPENED_BY_SCRIPT) || dom->closing ||
-        !dom->windows.close_self || !d_provider_enter(dom))
+        !dom->windows.close_self)
+        return;
+    os64_dom_t *source = dom->binding_origin ? origin_settings(dom, OS64_JS_SETTINGS_INCUMBENT) : dom;
+    if (!source || !d_provider_enter(dom))
         return;
     dom->closing = true;
-    dom->windows.close_self(dom->windows.opaque);
+    dom->closing = dom->windows.close_self(dom->windows.opaque, source);
     d_provider_leave(dom);
 }
 
