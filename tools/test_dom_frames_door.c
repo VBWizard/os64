@@ -859,7 +859,9 @@ static void door_retired_callback_cases(door_settled_fn settled)
  * not convert, a body already read, a name that is no custom element's)
  * is a promise of the removed frame's realm rejected with its error:
  * every row is Chrome 159's (frames-f3 kit chrome_f36b_d.txt, the D rows,
- * which a live frame's member answers alike in its DL rows). A promise of
+ * which a live frame's member answers alike in its DL rows). This host
+ * has no network, so its fetch is refused at the start, a step: the
+ * page's TypeError by the same rule, as a network error's is. A promise of
  * the removed realm's that waited could never be settled, and neither
  * could a SubtleCrypto answer whose settle queue was asked for from it:
  * the refused digest goes first, so it is what asks. */
@@ -913,7 +915,8 @@ static void door_kept_promise_cases(door_settled_fn settled)
         "for(const k of ['fetch','text','blob','decode','wd','replace','lock','digest'])"
         "if(k in mine)assert(r[k]!=='none',k+' settles '+J);"
         "assert(r.text==='ok'&&r.blob==='ok'&&r.wd==='ok'&&r.replace==='ok'&&(!('digest' in r)||r.digest==='ok'),J);"
-        "assert(r.decode==='rejected:EncodingError:page'&&r.lock==='rejected:NotSupportedError:page',"
+        "assert(r.decode==='rejected:EncodingError:page'&&r.lock==='rejected:NotSupportedError:page'&&"
+        "r.fetch==='rejected:TypeError:page',"
         "'what the steps reject with is the page\\'s '+J);"
         "for(const k of ['fetch none','text used','wd bad','lock none','digest bad'])"
         "if(k in mine)assert(mine[k]==='frame'&&/^rejected:\\w+:frame$/.test(r[k]),k+': a refusal before the steps is the frame\\'s '+J);",

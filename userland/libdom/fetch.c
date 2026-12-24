@@ -2751,7 +2751,9 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     const char *referrer = os64_streq(q->referrer, "about:client") ? (dom->url != NULL ? dom->url : "") : q->referrer;
     os64_dom_request_t host;
     host_request(q, headers, headers_length, referrer, &host);
-    DRequest *out = d_request_start(dom, ctx, &host, fetch_answered);
+    /* A start the host refuses is a step's rejection, the receiver's as
+     * the answers' are. */
+    DRequest *out = d_request_start(dom, made, &host, fetch_answered);
     js_free(ctx, headers);
     if (out == NULL) {
         JSValue error = JS_GetException(ctx);
