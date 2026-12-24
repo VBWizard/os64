@@ -15,6 +15,11 @@
  *      after the close frees the session; and, for contrast, a helper that
  *      started and has not said it is done keeps its session until it does.
  *
+ * And a session's fetch asks as the origin its request gave it, and names
+ * a Referer only when the request gave it an address to name: a document
+ * whose sandbox refuses it an origin asks as an opaque one, whatever its
+ * address, and names none.
+ *
  * The live renderer is also stepped directly to check disconnect, drain and
  * reconnect with a bounded PCM queue.
  *
@@ -166,6 +171,10 @@ int os64_media_type_supported(const char *type) { (void)type; return 0; }
 /* A new pipe has two holders, the job and the session's reader
  * (fetch_pipe.h): `s_pipes` counts the holds not yet let go. */
 static int s_pipes, s_jobs_released;
+/* What the last job let go asked as, and the address it would have named
+ * as its Referer (way_referrer's `page`, below; "" when it was not asked). */
+static way_origin_t s_released_origin;
+static char s_referrer_asked[128];
 static int s_dummy_pipe;
 yonder_fetch_pipe_t *yonder_fetch_pipe_new(void (*ring)(void *), void *ctx)
 { (void)ring; (void)ctx; s_pipes += 2; return (yonder_fetch_pipe_t *)&s_dummy_pipe; }
@@ -177,6 +186,7 @@ void yonder_fetch_release(void *raw, void *product)
     if (job == NULL)
         return;
     s_jobs_released++;
+    s_released_origin = job->request.origin;
     if (job->pipe != NULL)
         yonder_fetch_pipe_release(job->pipe);
     free(job->url);
@@ -194,8 +204,8 @@ int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, 
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }
 void os64_dom_blob_release(os64_dom_blob_t *blob) { (void)blob; }
 os64_url_result_t os64_url_parse(const char *text, os64_url_t *out) { (void)text; memset(out, 0, sizeof(*out)); return OS64_URL_OK; }
-void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out) { (void)url; (void)opaque_id; memset(out, 0, sizeof(*out)); }
-bool way_referrer(const char *page, const os64_url_t *to, char *out, size_t cap) { (void)page; (void)to; if (cap > 0) out[0] = '\0'; return true; }
+bool way_referrer(const char *page, const os64_url_t *to, char *out, size_t cap)
+{ (void)to; snprintf(s_referrer_asked, sizeof(s_referrer_asked), "%s", page); if (cap > 0) out[0] = '\0'; return true; }
 
 /* ── the cases ────────────────────────────────────────────────────────── */
 
@@ -212,7 +222,8 @@ static yonder_media_request_t request(const char *url, bool picture)
     yonder_media_request_t r;
     memset(&r, 0, sizeof(r));
     r.url = url;
-    r.page_url = "http://page.test/";
+    r.origin = (way_origin_t){.scheme = "http", .host = "page.test", .port = 80};
+    r.referrer = "http://page.test/";
     r.page = 1;
     r.picture = picture;
     return r;
@@ -280,6 +291,48 @@ static void refused_helper(void)
     s_kept_fn(s_kept_arg);      // the helper runs, and says it is done
     yonder_media_reap();
     check(session_count() == 0, "helper started: once it is done, the reap frees the session");
+}
+
+// The loader's job asks as the request said: its tuple and its Referer's
+// address for an ordinary page; an opaque origin and no Referer for one
+// whose sandbox refuses it an origin (a response's `Content-Security-Policy:
+// sandbox`), though its address is the same. The loader is refused, so the
+// job is let go at once, and what it carried is read there.
+static void request_origin_case(bool sandboxed)
+{
+    const char *which = sandboxed ? "sandboxed" : "ordinary";
+    char what[160];
+    yonder_media_request_t r = request("http://page.test/a.mp3", false);
+    if (sandboxed) {
+        r.origin = (way_origin_t){.opaque = true, .id = 7};
+        r.referrer = NULL;
+    }
+    s_referrer_asked[0] = '\0';
+    memset(&s_released_origin, 0, sizeof(s_released_origin));
+    yonder_media_t *m = yonder_media_open(&r);
+    snprintf(what, sizeof(what), "origin (%s): the session opens", which);
+    check(m != NULL, what);
+    if (m == NULL)
+        return;
+    s_refuse_threads = true;
+    os64_media_source_t source;
+    (void)s_cfg.prepare(s_cfg.ctx, &source);
+    s_refuse_threads = false;
+    if (sandboxed) {
+        snprintf(what, sizeof(what), "origin (%s): its fetch asks as the opaque origin it was given", which);
+        check(s_released_origin.opaque && s_released_origin.id == 7, what);
+        snprintf(what, sizeof(what), "origin (%s): and names no Referer", which);
+        check(s_referrer_asked[0] == '\0', what);
+    } else {
+        snprintf(what, sizeof(what), "origin (%s): its fetch asks as the page's tuple", which);
+        check(!s_released_origin.opaque && strcmp(s_released_origin.host, "page.test") == 0, what);
+        snprintf(what, sizeof(what), "origin (%s): and its Referer is made from the page's address", which);
+        check(strcmp(s_referrer_asked, "http://page.test/") == 0, what);
+    }
+    yonder_media_close(m);
+    yonder_media_reap();
+    snprintf(what, sizeof(what), "origin (%s): the reap after the close frees the session", which);
+    check(session_count() == 0, what);
 }
 
 // A zero-rate source stays scheduled across disconnect. The mixer reports
@@ -501,6 +554,8 @@ int main(void)
     refused_player();
     refused_loader();
     refused_helper();
+    request_origin_case(false);
+    request_origin_case(true);
     disconnected_source();
     repeated_notes();
     int16_t steady[QUANTUM*2], late[QUANTUM*2];

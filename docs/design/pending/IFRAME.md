@@ -1754,8 +1754,15 @@ frame-only steps once the head arrives:
   word reads where a frame's does: its origin is opaque (`page_origin`),
   its own requests ask as an opaque origin with no Referer
   (`request_origin`, `request_referrer`), its scripts' too
-  (`yonder_scripts_requester`), as do the navigations it asks, a script's
-  and a person's (`page_referrer_address`, `page_navigation_from`), its binding is given a fresh opaque origin of
+  (`yonder_scripts_requester`, which answers one equal to nothing for a
+  `src` script asked for before the binding is made), as do the
+  navigations it asks, a script's and a person's (`page_referrer_address`,
+  `page_navigation_from`), its own reload and a form's reply it sends
+  again (`reload_as`, `resend_form`; Chrome 159 asks that reload
+  cross-site, the kit's f319 t_rl3), a person's Save of a link on it
+  (`download_ask_page`), and its media elements, each Range request
+  included (`media_origin`, through `script_requester`; yonder asks for no
+  favicon, and has no EventSource, WebSocket or beacon to ask with), its binding is given a fresh opaque origin of
   its cluster (scripts.c `frames_origin`), its scripts, `<noscript>` and
   `(scripting)` follow the word (`stream_runs_scripts`, `page_scripting`),
   a `javascript:` address in it runs nothing without `allow-scripts`
@@ -1788,7 +1795,10 @@ frame-only steps once the head arrives:
   304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`
   (`tools/test_yonder_csp_sandbox.inc`, both frames modes: a page and a
   frame its response sandboxes, the doors, the adversary's four pages,
-  Back to a sandboxed page, its mixed content and its data: worker);
+  Back to a sandboxed page, its mixed content and its data: worker, and
+  the origin of its `src` script, media, form, script navigation, reload
+  and a person's Save); `tools/test_yonder_media_threads_host.sh` (a media
+  session's fetch asks as its request's origin and Referer);
   the `csp-*` mutants of `tools/test_way_sandbox_mutants.py` and
   `tools/test_yonder_csp_sandbox_mutants.py`; and
   `tools/pages/frames-csp-sandbox.html` (served by `tools/pages_serve.py`,

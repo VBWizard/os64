@@ -161,6 +161,55 @@ static void csp_root_asks_cases(const char *mode) {
                    t!=NULL ? t->referrer : "",t!=NULL && t->metadata.origin.opaque);
         fnav_trip_drop();
         loop_drop();
+
+        /* Its own location.reload() (reload_as, which that ends at) starts
+         * from its opaque origin, which Chrome 159 asks cross-site (f319
+         * t_rl3; the site is the hop's to work out, way_metadata_hop); with
+         * allow-same-origin, from its tuple. */
+        csp_page(word,"<p>again</p>");
+        settled=csp_settled();
+        reload_as(WAY_BY_PAGE);
+        t=fnav_trip();
+        snprintf(what,sizeof(what),"csp sandbox (%s): its own reload is asked %s",mode,
+                 same ? "from its tuple" : "with no Referer from an opaque origin");
+        check(settled && t!=NULL && os64_streq(t->url,"http://fixture.test/final") &&
+              (same ? !t->metadata.origin.opaque && os64_streq(t->metadata.origin.host,"fixture.test")
+                    : os64_streq(t->referrer,"") && t->metadata.origin.opaque),what);
+        fnav_trip_drop();
+        loop_drop();
+
+        /* And when it is the reply to a form, the form sent again on the
+         * person's yes (resend_form) starts from the same origin. */
+        csp_page(word,"<p>sent</p>");
+        settled=csp_settled();
+        g.page.sent=(os64_page_request_t){.url=copy_text("http://fixture.test/final"),.method=OS64_PAGE_METHOD_POST,
+                                          .scheme="http",.leaves_machine=true};
+        reload_as(WAY_BY_PAGE);
+        bool resent=g.asker==ASK_REQUEST;
+        if (resent) bar_answered(true);
+        t=fnav_trip();
+        snprintf(what,sizeof(what),"csp sandbox (%s): its own reload of a form's reply sends the form again %s",mode,
+                 same ? "from its tuple" : "from an opaque origin");
+        check(settled && resent && t!=NULL && os64_streq(t->url,"http://fixture.test/final") &&
+              (same ? !t->metadata.origin.opaque && os64_streq(t->metadata.origin.host,"fixture.test")
+                    : t->metadata.origin.opaque),what);
+        fnav_trip_drop();
+        loop_drop();
+
+        /* Its script's navigation (frames on: with frames off it runs no
+         * script) starts from the same origin (navigation_perform). */
+        if (s_frames_switch) {
+            csp_page(word,"<script>setTimeout(function(){location.href='/scripted'},0)</script>");
+            settled=csp_settled();
+            t=fnav_trip();
+            snprintf(what,sizeof(what),"csp sandbox (frames on): its script's navigation is asked %s",
+                     same ? "with its address and origin" : "with no Referer, as no origin");
+            check(settled && t!=NULL && os64_streq(t->url,"http://fixture.test/scripted") &&
+                  (same ? os64_streq(t->referrer,"http://fixture.test/final") && !t->metadata.origin.opaque
+                        : os64_streq(t->referrer,"") && t->metadata.origin.opaque),what);
+            fnav_trip_drop();
+            loop_drop();
+        }
     }
 }
 
@@ -235,6 +284,28 @@ static void csp_root_door_cases(const char *mode) {
                            g.stream.active);
                 loop_drop();
             }
+
+    /* A form a person sends from a page whose word refuses it an origin
+     * (allow-forms alone) is asked with no Referer, as no origin
+     * (form_send_as, page_navigation_from), as Chrome 159 sends one (f319
+     * t_fpost2: Origin null). */
+    csp_page(WAY_SANDBOX_ALL & ~WAY_SANDBOX_FORMS,"<style>html,body{margin:0}input{display:block;width:100px;"
+             "height:25px;margin:0;border:0}</style><form action=/send><input id=f name=q value=v>"
+             "<input type=submit id=s></form>");
+    bool settled=csp_settled();
+    fi_view();
+    fi_ui_click(50,12);
+    fi_ui_click(50,37);
+    (void)csp_settled();
+    yonder_trip_t *t=fnav_trip();
+    snprintf(what,sizeof(what),"csp sandbox (%s): a form a person sends from it is asked with no Referer, as no origin",
+             mode);
+    check(settled && t!=NULL && os64_streq(t->url,"http://fixture.test/send?q=v") && os64_streq(t->referrer,"") &&
+          t->metadata.origin.opaque,what);
+    if (t==NULL || !os64_streq(t->url,"http://fixture.test/send?q=v"))
+        printf("csp sandbox: %s: trip %s\n",what,t!=NULL ? t->url : "(none)");
+    fnav_trip_drop();
+    loop_drop();
 }
 
 /* A FRAME ITS RESPONSE SANDBOXES (frames on): the response's word is ORed
@@ -394,6 +465,123 @@ static void csp_root_worker_case(void) {
     fake_fetch_reset();
 }
 
+/* A classic src script of a page whose response's word refuses it an
+ * origin (allow-scripts, frames on: with frames off it runs none) is asked
+ * as its opaque origin, naming no Referer (script_fetch, script_requester);
+ * with allow-same-origin, as its tuple, naming it. */
+static void csp_root_src_script_case(void) {
+    if (!s_frames_switch) return;
+    char what[200];
+    for (int same=0;same<2;same++) {
+        uint32_t word=WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC);
+        if (same) word&=~WAY_SANDBOX_ORIGIN;
+        csp_page(word,"<p id=out>-</p><script src=/s.js></script>");
+        const yonder_script_job_t *job=NULL;
+        for (int i=0;i<200 && job==NULL;i++) {
+            (void)script_turn();
+            for (int k=0;k<nscript_jobs;k++)
+                if (os64_streq(script_jobs[k].job->url,"http://fixture.test/s.js")) job=script_jobs[k].job;
+            if (job==NULL) (void)loop_settle();
+        }
+        snprintf(what,sizeof(what),"csp sandbox (frames on): its src script is asked %s",
+                 same ? "as its tuple, naming it" : "as an opaque origin, naming no Referer");
+        check(job!=NULL && (same ? !job->hooks.metadata.origin.opaque &&
+                                   os64_streq(job->hooks.metadata.origin.host,"fixture.test") &&
+                                   os64_streq(job->hooks.referrer,"http://fixture.test/final")
+                                 : job->hooks.metadata.origin.opaque && job->hooks.referrer[0]=='\0'),what);
+        if (job!=NULL) (void)script_land("/s.js","0");
+        (void)csp_settled();
+        loop_drop();
+    }
+}
+
+/* A media element of a page whose response's word refuses it an origin asks
+ * as the opaque origin its scripts' requests ask as, and names no Referer,
+ * even for a sound at its own address; with the word gone, the same page's
+ * asks as its tuple and names itself. With frames off such a page runs no
+ * scripts and so has no binding to open a media session from. */
+static void csp_root_media_case(const char *mode) {
+    char what[200];
+    for (int sandboxed=1; sandboxed>=0; sandboxed--) {
+        fake_media_on=true; fake_media_opens=0;
+        probe_sandbox=sandboxed ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS : 0;
+        probe_page("<!doctype html><audio crossorigin=anonymous preload=auto src=https://fixture.test/a.mp3></audio>"
+                   "<script>document.querySelector('audio').load()</script>", true);
+        probe_sandbox=0;
+        for (int i=0;i<8;i++) { now_ms+=300; script_turn(); players_ask_run(); media_turn(); }
+        bool opened=fake_media_opens>0 && os64_streq(fake_media_url,"https://fixture.test/a.mp3");
+        if (sandboxed && !s_frames_switch) {
+            snprintf(what,sizeof(what),"csp sandbox (%s): a sandboxed page runs no scripts, so opens no media session",mode);
+            check(!opened,what);
+        } else if (sandboxed) {
+            snprintf(what,sizeof(what),"csp sandbox (%s): its <audio crossorigin> of its own address asks as an opaque "
+                     "origin, naming no Referer",mode);
+            check(opened && fake_media_origin.opaque && fake_media_referrer[0]=='\0',what);
+        } else {
+            snprintf(what,sizeof(what),"csp sandbox (%s): unsandboxed, the same <audio> asks as the page's tuple and "
+                     "names its address",mode);
+            check(opened && !fake_media_origin.opaque && os64_streq(fake_media_origin.host,"fixture.test") &&
+                  os64_streq(fake_media_referrer,"https://fixture.test/page"),what);
+        }
+        probe_drop();
+        fake_media_on=false;
+    }
+}
+
+/* A person's Save of a link on a page whose response's word refuses it an
+ * origin is asked as a link that page follows is: no Referer, an opaque
+ * origin, a person's (Sec-Fetch-User); the same page unsandboxed names
+ * itself and asks as its tuple. The dialog's yes is played by handing the
+ * question to download_start as downloads_turn does. */
+static void csp_root_download_case(const char *mode) {
+    char what[200];
+    for (int sandboxed=1; sandboxed>=0; sandboxed--) {
+        csp_page_at("https://fixture.test/page",sandboxed ? WAY_SANDBOX_ALL : 0,"<p>a page</p>");
+        bool settled=csp_settled();
+        /* The downloads folder and each folder above it, in the fake file
+         * system for the ask, and gone after it. */
+        int dirs=nfake_dirs;
+        char folder[256];
+        (void)yonder_settings_saved_downloads(folder,sizeof(folder));
+        for (char *at=folder+1;;at++)
+            if (*at=='/' || *at=='\0') {
+                char was=*at; *at='\0';
+                if (!fake_is_dir(folder) && nfake_dirs<16) snprintf(fake_dirs[nfake_dirs++],256,"%s",folder);
+                *at=was;
+                if (was=='\0') break;
+            }
+        download_ask_page("http://fixture.test/f.txt", NULL);
+        nfake_dirs=dirs;
+        bool asked=s_ask.url!=NULL;
+        os64_work_id_t (*was)(const os64_work_t *)=pool_submit_hook;
+        pool_submit_hook=door_submit;
+        door_download=NULL;
+        int32_t row=s_ndownloads;
+        if (asked) {
+            char *url=s_ask.url, *referrer=s_ask.referrer;
+            s_ask.url=s_ask.referrer=NULL;
+            download_start(url,referrer,&s_ask.asker,"/home/downloads/f.txt",false,NULL);
+        }
+        const yonder_download_job_t *job=door_download;
+        if (sandboxed) {
+            snprintf(what,sizeof(what),"csp sandbox (%s): a person's Save of its link names no Referer and asks as an "
+                     "opaque origin, a person's",mode);
+            check(settled && job!=NULL && job->hooks.referrer[0]=='\0' && job->hooks.metadata.origin.opaque &&
+                  job->hooks.metadata.activation,what);
+        } else {
+            snprintf(what,sizeof(what),"csp sandbox (%s): unsandboxed, the same Save names the page and asks as its "
+                     "tuple",mode);
+            check(settled && job!=NULL && os64_streq(job->hooks.referrer,"https://fixture.test/page") &&
+                  !job->hooks.metadata.origin.opaque && os64_streq(job->hooks.metadata.origin.host,"fixture.test") &&
+                  job->hooks.metadata.activation,what);
+        }
+        if (door_download!=NULL) yonder_download_release(door_download,NULL);
+        while (s_ndownloads>row) download_forget(s_ndownloads-1);
+        pool_submit_hook=was;
+        loop_drop();
+    }
+}
+
 static void csp_sandbox_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     csp_root_cases(mode);
@@ -401,5 +589,8 @@ static void csp_sandbox_cases(void) {
     csp_root_asks_cases(mode);
     csp_root_mixed_cases(mode);
     csp_root_worker_case();
+    csp_root_src_script_case();
+    csp_root_media_case(mode);
+    csp_root_download_case(mode);
     csp_frame_cases();
 }

@@ -5207,10 +5207,14 @@ void yonder_scripts_record_key(const char *name, const char *address, const char
 bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, const char **address)
 {
     // A root asks as its address says, unless its sandbox refuses it an
-    // origin: then as the opaque one its binding was given (frames_origin).
-    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))
+    // origin: then as the opaque one its binding was given (frames_origin),
+    // or, before the binding is made (a parser-blocking src script is asked
+    // for before any script runs), as an opaque one equal to nothing.
+    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))
         return false;
-    if (origin != NULL)
+    if (origin != NULL && s->frame == NULL && s->kept == NULL)
+        way_origin_of("about:blank", 0, origin);
+    else if (origin != NULL)
         *origin = s->origin;
     *address = requester_address(s);
     return true;

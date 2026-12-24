@@ -5,8 +5,10 @@ redirect's aside (load.c), the one maker of a document's word
 (way_sandbox_document), and yonder's readers of it: a frame's head, a
 page's head, the page's origin and Referer, its scripts' requests and the
 navigations it asks, its scripts with frames off, its meta refresh, its
-javascript: addresses, a person's submission of its forms, and the
-mixed content its requests, pictures and frames are judged by. Against libway's fetch host
+javascript: addresses, a person's submission of its forms, the
+mixed content its requests, pictures and frames are judged by, and the
+origin and Referer its src scripts, media elements, a person's Save and
+its own reload ask with. Against libway's fetch host
 (tools/test_way_fetch_host.sh), its sandbox host
 (tools/test_way_sandbox_host.sh) and the scripted-page host's CSP cases
 (YONDER_FRAMES_ONLY=csp, both frames modes). A mutant is CAUGHT when its
@@ -124,6 +126,25 @@ mutants = [
     ('mixed-frame-policy-unsaid', POLICY,
      '    prohibited = prohibited && n > 0;       // no chain is no frame\n',
      '    prohibited = false;\n', FETCH),
+    ('media-origin-tuple', YONDER,
+     '        (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n',
+     '        way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n', CSP),
+    ('media-referrer-named', YONDER,
+     '    yonder_media_request_t r = {url,   media_origin(host, serial), yonder_scripts_referrer(host), serial, cors,\n',
+     '    yonder_media_request_t r = {url,   media_origin(host, serial), yonder_scripts_url(host), serial, cors,\n', CSP),
+    ('download-save-page-tuple', YONDER,
+     '    download_ask(url, from, initiator, disposition, blob);\n',
+     '    download_ask(url, g.page.way.url, NULL, disposition, blob);\n', CSP),
+    ('reload-page-tuple', YONDER,
+     '    start_trip_as(url, NULL, url, initiator, NAV_RELOAD, by, NULL);\n',
+     '    start_trip_as(url, NULL, url, NULL, NAV_RELOAD, by, NULL);\n', CSP),
+    ('src-script-before-binding', SCRIPTS,
+     '    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))\n',
+     '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))\n',
+     CSP),
+    ('resend-page-tuple', YONDER,
+     '    if (initiator != NULL)\n        g.pending_initiator = *initiator;\n',
+     '    if (false)\n        g.pending_initiator = *initiator;\n', CSP),
 ]
 
 caught, missed, unbuilt = [], [], []

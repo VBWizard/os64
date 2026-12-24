@@ -78,8 +78,17 @@ uint64_t yonder_now_ms(void);
  * false), for the provider's QuotaExceededError case. */
 static bool fake_fed_on;
 static int fake_fed_session, fake_fed_media, fake_fed_buffer, fake_fed_evicts;
+/* The last session asked for (fed or not): how many, what it fetches, the
+ * origin it asks as and the address its Referer is made from ("" for none). */
+static int fake_media_opens;
+static char fake_media_url[256], fake_media_referrer[256];
+static way_origin_t fake_media_origin;
 yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
 {
+    fake_media_opens++;
+    snprintf(fake_media_url, sizeof(fake_media_url), "%s", r->url);
+    snprintf(fake_media_referrer, sizeof(fake_media_referrer), "%s", r->referrer != NULL ? r->referrer : "");
+    fake_media_origin = r->origin;
     if (r->fed)
         return fake_fed_on ? (yonder_media_t *)&fake_fed_session : NULL;
     return fake_media_on ? (yonder_media_t *)&fake_media_session : NULL;
@@ -15342,8 +15351,10 @@ static void blob_download_case(void)
     pool_submit_hook = door_submit;
     door_download = NULL;
     int32_t row = s_ndownloads;
-    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), "/home/downloads/abc.txt",
-                   false, os64_dom_blob_hold(blob));
+    DownloadAsker asker = {.person = true};
+    way_origin_of("http://fixture.test/p", 0, &asker.origin);
+    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), &asker,
+                   "/home/downloads/abc.txt", false, os64_dom_blob_hold(blob));
     check(s_ndownloads == row + 1 && door_download != NULL && door_download->blob == blob &&
           s_downloads[row].blob == NULL && s_downloads[row].state == DL_RUNNING,
           "blob download: the waiting row hands its entry to the job it starts");
