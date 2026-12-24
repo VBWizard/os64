@@ -19410,6 +19410,143 @@ static void frames_console_cases(void) {
     }
     loop_modern_off=false;
 }
+/* THE BORN BLANK'S LOAD (IFRAME.md § The born blank's load; Chrome 159,
+ * kit chrome_f35.txt and chrome_f34_birth.txt): an iframe connected with
+ * no address hears its load at its insertion. The parser's, at the
+ * parser's next stop, before the script after it runs (the document
+ * already parsed to there: DIVERGENCES.md); one written by the parser's
+ * script, inside write(); one a script inserts, inside the verb, and
+ * nothing later, whichever of a touch or the frames' turn makes its frame
+ * first; an iframe inside a frame's document, at the frame's turn, before
+ * its next script. A src set after the insertion owes the load of the
+ * document it asks for as well; a listener that reopens the born
+ * document inside its birth load hears nothing more of it. Frames off,
+ * none. */
+#define BORN_LOG "<p id=out>-</p><script>var L=[];function show(){document.getElementById('out').textContent=" \
+    "L.join(',')}document.addEventListener('load',function(e){if(e.target.localName=='iframe')" \
+    "L.push(e.target.id+(document.getElementById('after')?'+':'-'))},true)</script>"
+static void frames_birth_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    const bool on=s_frames_switch;
+    char name[200];
+
+    /* The parser's (K20): heard at its next stop, before the script. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    load_open(BORN_LOG "<iframe id=a></iframe><iframe id=s src=about:blank></iframe><iframe id=q src=about:blank?x>"
+              "</iframe><iframe id=h src=about:blank#x></iframe><iframe id=r src=f.html></iframe><p id=after></p>"
+              "<script>L.push('script:'+document.readyState);show()</script>");
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): the parser's born blanks heard before the next script",
+             on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "a+,s+,q+,script:loading" : "script:loading"),name);
+    /* What a stop costs a document that placed no iframe since the last:
+     * nothing is due, at the root or in a frame (the placement stamp). */
+    Page *born_r=frames_of(load_root(),"r");
+    check(!yonder_scripts_births_due(page_scripts(load_root())) &&
+              (born_r==NULL || !yonder_scripts_births_due(yonder_frame_member(born_r->frame_host))),
+          "frames born: no births are due once they were turned");
+    load_drop();
+
+    /* An `onload` attribute before the page's first script: the runtime
+     * is made to hear it. */
+    load_open("<p id=out>-</p><iframe id=a onload=\"window.h=(window.h||'')+'a'\"></iframe>"
+              "<script>document.getElementById('out').textContent=String(window.h)</script>");
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): an onload attribute before any script is heard",on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "a" : "undefined"),name);
+    load_drop();
+
+    /* The parent's readiness is still "loading" there (Chrome's "pload
+     * rs=loading"). */
+    load_open("<p id=out>-</p><iframe onload=\"window.rs=document.readyState\"></iframe>"
+              "<script>document.getElementById('out').textContent=String(window.rs)</script>");
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): the parent reads loading in the parser's birth load",
+             on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "loading" : "undefined"),name);
+    load_drop();
+
+    /* A handler that throws at the parser's stop reaches the window's
+     * onerror there, before the next script. */
+    load_open("<p id=out>-</p><script>onerror=function(m){window.e=(window.e||0)+1}</script>"
+              "<iframe onload=\"throw new Error('x')\"></iframe>"
+              "<script>document.getElementById('out').textContent=String(window.e)</script>");
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): a throw at the parser's stop reaches onerror before the next script",
+             on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "1" : "undefined"),name);
+    load_drop();
+
+    /* Written by the parser's script (K21): inside write(). */
+    load_open(BORN_LOG "<p id=after></p><script>document.write('<iframe id=w></iframe>');L.push('written');show()"
+              "</script>");
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): an iframe written by the parser's script, inside write()",
+             on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "w+,written" : "written"),name);
+    load_drop();
+
+    /* Inserted by a script: inside the verb, then nothing, whether a
+     * touch or the frames' turn makes the frame. A src set after the
+     * insertion (K7) owes its own load too. A listener that reopens the
+     * born document inside its birth load hears one load in all. */
+    static const struct { const char *what, *code, *inside, *settled; } inserted[] = {
+        {"touched","f.contentWindow;","1","1"},
+        {"untouched","","1","1"},
+        {"its src set after","f.src='f.html';","1","2"},
+        {"reopened in its birth load","","1","1"},
+    };
+    for (size_t i=0;i<sizeof inserted/sizeof inserted[0];i++) {
+        char html[1024];
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+        snprintf(html,sizeof(html),
+                 "<p id=out>-</p><script>var n=0,f=document.createElement('iframe');"
+                 "f.onload=function(){n++;if(%d&&n==1){var d=f.contentDocument;d.open();d.write('<p>w</p>');"
+                 "d.close()}};document.body.appendChild(f);%swindow.inside=String(n);"
+                 "addEventListener('load',function(){setTimeout(function(){"
+                 "document.getElementById('out').textContent=inside+'|'+n},50)})</script>",
+                 i==3,inserted[i].code);
+        load_open(html);
+        fload_settle();
+        now_ms+=100;
+        fload_settle();
+        char want[16];
+        snprintf(want,sizeof(want),"%s|%s",on ? inserted[i].inside : "0",on ? inserted[i].settled : "0");
+        snprintf(name,sizeof(name),"frames born (%s): a script's insertion, %s",on ? "on" : "off",inserted[i].what);
+        check(os64_streq(load_log(),want),name);
+        if (!os64_streq(load_log(),want)) printf("  heard %s, wanted %s\n",load_log(),want);
+        load_drop();
+    }
+
+    /* Written into a frame's reopened document: inside the call, before
+     * the script written after it, and before the end of a write with no
+     * script. */
+    if (on) {
+        load_open("<p id=out>-</p><iframe id=b></iframe><script>var h='';addEventListener('load',function(){"
+                  "var d=document.getElementById('b').contentDocument;"
+                  "d.open();d.write('<iframe onload=\"parent.h+=1\"></iframe><script>parent.h+=2<\\/script>');d.close();"
+                  "var at=h;d.open();d.write('<iframe onload=\"parent.h+=3\"></iframe>');d.close();"
+                  "document.getElementById('out').textContent=at+'|'+h})</script>");
+        fload_settle();
+        check(os64_streq(load_log(),"12|123"),"frames born (on): a written parse's iframes, before its script and its end");
+        if (!os64_streq(load_log(),"12|123")) printf("  heard %s\n",load_log());
+        load_drop();
+    }
+
+    /* An iframe in a frame's document, at the frame's turn before its
+     * next script. */
+    if (on) {
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                    "<script>var L=[];document.addEventListener('load',function(e){if(e.target.localName=='iframe')"
+                    "L.push(e.target.id)},true)</script><iframe id=i></iframe><script>L.push('s');"
+                    "parent.note(L.join('+'))</script>");
+        load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe>");
+        fload_settle();
+        check(strstr(load_log(),"i+s")!=NULL,"frames born (on): an iframe in a frame's document, before its next script");
+        if (strstr(load_log(),"i+s")==NULL) printf("  heard %s\n",load_log());
+        load_drop();
+    }
+}
 static void frames_load_event_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     const char *mode=s_frames_switch ? "frames on" : "frames off";
@@ -19550,14 +19687,16 @@ static void frames_load_event_cases(void) {
           "frame load: the born about:blank reads complete with a fetched or a srcdoc load queued behind it");
     load_drop();
 
-    /* ABOUT:BLANK (Q1): an iframe with no src, or about:blank, hears one
-     * load, a task of the page's; one with a src none for its starting
-     * blank (the order case: "a" once). */
+    /* ABOUT:BLANK (Q1): an iframe with no src, or about:blank, hears its
+     * one load at its insertion, which for the parser's is its next stop,
+     * before the script after it runs (Chrome 159, K20): a listener that
+     * script adds hears none, now or later; one with a src none for its
+     * starting blank (the order case: "a" once). */
     load_open(FLOAD_LOG "<iframe id=b></iframe><iframe id=c src=about:blank></iframe><script>hear('b');hear('c')</script>");
     fload_settle();
     for (int i=0;i<4;i++) (void)script_turn();
-    check(os64_streq(load_log(),"b,c,page") && load_count_true(load_root()),
-          "frame load: an iframe with no src and one at about:blank each hear one load, before the page's");
+    check(os64_streq(load_log(),"page") && load_count_true(load_root()),
+          "frame load: an iframe with no src and one at about:blank hear their loads before the next script");
     load_drop();
 
     /* NEVER ERROR (Q2): a refused frame and a network failure each fire
@@ -19796,8 +19935,9 @@ static void frames_load_event_cases(void) {
 
     /* AN IFRAME'S LOAD NOBODY CAN HEAR RUNS NO TASK: a root with no `load`
      * listener hands the pass on, so its timers run one a pass as with no
-     * frame. */
-    probe_page("<p id=out>-</p><iframe id=p></iframe><script>var log=[];function note(n){log.push(n);"
+     * frame. A javascript: src at the birth owes its iframe a load of the
+     * frame's turn (a born blank's is libdom's, at its insertion). */
+    probe_page("<p id=out>-</p><iframe id=p src=\"javascript:void 0\"></iframe><script>var log=[];function note(n){log.push(n);"
                "document.getElementById('out').textContent=log.join('|')}"
                "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
     script_turn(); frames_turn();
@@ -23212,7 +23352,8 @@ int main(void)
          * frame's first document in the window it was born with, =written
          * a frame's document reopened and written, =srcdoc a frame's
          * srcdoc document, =blank an about:blank a script asks a frame
-         * for, =events a frame's load and its parent's, =dsd the
+         * for, =events a frame's load and its parent's, =born the born
+         * blank's load at its insertion alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, and =all
@@ -23236,6 +23377,9 @@ int main(void)
             frames_blank_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
+            frames_birth_cases();
+        } else if (os64_streq(only,"born")) {
+            frames_birth_cases();
         } else if (os64_streq(only,"dsd")) {
             declarative_shadow_page_cases();
             dsd_document_cases();
@@ -23269,6 +23413,7 @@ int main(void)
             frames_inside_cases();
             frames_module_cases();
             frames_load_event_cases();
+            frames_birth_cases();
             frames_console_cases();
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -23678,6 +23823,7 @@ int main(void)
     frames_inside_cases();
     frames_module_cases();
     frames_load_event_cases();
+    frames_birth_cases();
     frames_console_cases();
     frames_navigation_cases();
     frames_navigation_fairness_cases();

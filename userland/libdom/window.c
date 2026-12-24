@@ -234,6 +234,7 @@ static int64_t reopen_call(os64_dom_t *window, int verb, const char *utf8, size_
     int64_t (*close)(void *, os64_dom_written_t *) = reopen != NULL ? reopen->close : NULL;
     bool have = verb == REOPEN_APPEND ? append != NULL : verb == REOPEN_RESUME ? resume != NULL : close != NULL;
     if (!have || !d_provider_enter(window)) return OS64_HTML_BAD_ARGUMENT;
+    out->window_loading = window->window_loading;
     void *opaque = window->options.host_opaque;
     int64_t status = verb == REOPEN_APPEND ? append(opaque, utf8, length, out)
                    : verb == REOPEN_RESUME ? resume(opaque, out) : close(opaque, out);
@@ -300,7 +301,12 @@ static int written_readiness(os64_dom_t *window, os64_dom_readiness_t to)
  * iframe load in progress: an open() inside its listener tells the host
  * (open_steps, the commit's `muted`), whose end then names no element, so
  * the reopened document's load never reaches it, inside a call or after
- * (HTML's mute iframe load flag, which is the host's to keep). */
+ * (HTML's mute iframe load flag, which is the host's to keep). An open()
+ * inside the element's birth load is muted the same way (d_birth_hearing).
+ *
+ * The host is told, in each verb's `*out` (`window_loading`), whether the
+ * call runs inside the window's own load, so that an end it holds is owed
+ * as a load nobody hears, not one fired later. */
 static bool written_goes_on(const os64_dom_t *window, uint32_t reopened)
 {
     return window->reopened == reopened && d_delivery_active(window);
@@ -337,16 +343,20 @@ static int written_end(os64_dom_t *window, const os64_dom_written_t *w)
  * script takes (d_script_connected: marked started, the host answering
  * RUN, run inside, script_ran), and the parse goes on (resume), until it
  * has nothing more to run inside the call; then its end, if this call
- * reached it. A refusal of the parse is the page's, never the script's.
+ * reached it. The iframes it inserted hear their birth loads first, before
+ * each such script and before the end (d_births_nested), as other browsers
+ * fire them at the insertion. A refusal of the parse is the page's, never
+ * the script's.
  * -1 with an exception pending when a script or a listener ended the
  * runtime's turn. */
 static int written_settle(os64_dom_t *window, int64_t status, os64_dom_written_t *w)
 {
     while (status != OS64_HTML_BAD_ARGUMENT && w->inside != NULL) {
         const os64_html_node_t *script = w->inside;
-        if (d_script_connected(window, &script, 1) < 0) return -1;
+        if (d_births_nested(window) < 0 || d_script_connected(window, &script, 1) < 0) return -1;
         status = reopen_call(window, REOPEN_RESUME, NULL, 0, w);
     }
+    if (d_births_nested(window) < 0) return -1;
     return status != OS64_HTML_BAD_ARGUMENT && w->end != 0 ? written_end(window, w) : 0;
 }
 
@@ -442,7 +452,8 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
     window->base_url = NULL;
     window->readiness = OS64_DOM_LOADING;
     if (d_provider_enter(window)) {
-        reopen->commit(window->options.host_opaque, page_url(window), window->written_muted);
+        reopen->commit(window->options.host_opaque, page_url(window),
+                       window->written_muted || d_birth_hearing(window));
         d_provider_leave(window);
     }
     if (d_reactions_pop(caller, ctx) < 0) failed = true;
@@ -454,19 +465,15 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
  * the host's `write`; else at the end of a written parse in hand; else
  * ignored, when the host says writes are held off; else after the open
  * steps. A host that does not reopen keeps the old rule: its `write` or
- * InvalidStateError. */
+ * InvalidStateError. The iframes a write inserts hear their birth loads
+ * before it returns (d_births_nested; written_settle for a written parse). */
 static JSValue window_write(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx, const char *text, size_t length)
 {
-    if (window->options.reopen == NULL) {
-        if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT)
-            return d_error(ctx, "InvalidStateError", WRITE_ENDED);
-        return JS_UNDEFINED;
-    }
-    os64_dom_insertion_t at = reopen_insertion(window);
+    os64_dom_insertion_t at = window->options.reopen != NULL ? reopen_insertion(window) : OS64_DOM_INSERTION_POINT;
     if (at == OS64_DOM_INSERTION_POINT) {
         if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT)
             return d_error(ctx, "InvalidStateError", WRITE_ENDED);
-        return JS_UNDEFINED;
+        return d_births_nested(window) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
     os64_dom_written_t w;
     int64_t status = reopen_call(window, REOPEN_APPEND, text, length, &w);
@@ -2363,20 +2370,22 @@ int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os6
     return 0;
 }
 
-/* The scripts of a kind that runs (classic, module, import map) a verb is
- * about to move, in shadow-including tree order: a fragment's children, or
- * the node's own subtree, a host's shadow tree included. Answers how many
- * there are; at most cap are stored. Whether one has started is asked once
- * it is connected. */
-size_t d_script_collect(const os64_html_node_t *node,
-                        const os64_html_node_t **out, size_t cap)
+/* What a verb is about to move that may act once connected, in
+ * shadow-including tree order: a fragment's children, or the node's own
+ * subtree, a host's shadow tree included. With `scripts`, the scripts of a
+ * kind that runs (classic, module, import map); with `iframes`, the HTML
+ * iframes, for their birth load (d_connected_run). Answers how many there
+ * are; at most cap are stored. Whether a script has started, or an iframe
+ * is owed its load, is asked once it is connected. */
+size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
+                         const os64_html_node_t **out, size_t cap)
 {
     size_t count = 0;
     const os64_html_node_t *first = node->kind == OS64_HTML_FRAGMENT ? node->first_child : node;
     for (const os64_html_node_t *top = first; top != NULL;
          top = node->kind == OS64_HTML_FRAGMENT ? top->next : NULL)
         for (const os64_html_node_t *at = top; at != NULL; at = subtree_next(top, at, false))
-            if (os64_dom_script_kind(at) != OS64_DOM_SCRIPT_NONE) {
+            if ((scripts && os64_dom_script_kind(at) != OS64_DOM_SCRIPT_NONE) || (iframes && d_birth_iframe(at))) {
                 if (count < cap) out[count] = at;
                 count++;
             }

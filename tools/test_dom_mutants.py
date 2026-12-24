@@ -245,7 +245,7 @@ mutants = [
     ('innerhtml-born-started', 'events', 'content', 'if (fragment != NULL && d_script_mark_tree(dom, fragment) < 0) status = OS64_HTML_NO_MEMORY;\n        else if', 'if (false) status = OS64_HTML_NO_MEMORY;\n        else if'),
     ('clone-carries-started', 'events', 'node', 'if (copy != NULL && d_script_copy_marks(dom, node, copy) >= 0 &&', 'if (copy != NULL &&'),
     ('script-attribute-slot', 'events', 'node', '} else if (d_handler_attribute_set(dom, ctx, node, name.data) < 0) {', '} else if (false) {'),
-    ('script-mixins-connect', 'events', 'node', '    int ran = status >= 0 ? d_script_connected(dom, scripts, found) : 0;', '    int ran = 0;'),
+    ('script-mixins-connect', 'events', 'node', '    int ran = status >= 0 ? d_connected_run(dom, connects, found) : 0;', '    int ran = 0;'),
     ('round9-intersection-root-owner', 'realms', 'intersection', '    dom = d_owner(dom, o->root);\n    if (!d_window_document(dom, o->root)) return NULL;', '    if (!d_window_document(dom, o->root)) return NULL;'),
     ('round9-intersection-provider', 'realms', 'intersection', 'owner->intersections_provider != NULL &&\n            owner->intersections_provider(owner->intersections_opaque, s->batch + groups[i].at, count, &cost)', 'dom->intersections_provider != NULL &&\n            dom->intersections_provider(dom->intersections_opaque, s->batch + groups[i].at, count, &cost)'),
     ('round9-intersection-viewport', 'realms', 'intersection', 'if (owner->view.read != NULL) owner->view.read(owner->view.opaque, &view);', 'if (dom->view.read != NULL) dom->view.read(dom->view.opaque, &view);'),

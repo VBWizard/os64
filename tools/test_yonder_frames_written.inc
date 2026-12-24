@@ -453,12 +453,11 @@ static void frames_written_cases(void) {
             frames_load_drop();
         }
 
-    /* The load owed for the document a frame is born with (Chrome 159
-     * fires it at the insertion, inside appendChild): an open() while it
-     * is still owed drops it, so a listener set after the insertion hears
-     * the written document's load alone, as in Chrome. A listener set
-     * before it hears one load fewer than Chrome's two (DEBTS.md, the
-     * birth's load at insertion). */
+    /* The load of the document a frame is born with, fired inside
+     * appendChild (Chrome 159), then the written document's inside
+     * close(): a listener set before the insertion hears both, one set
+     * after it the written document's alone, and nothing is left owed for
+     * the frames' turn. */
     for (int first=0;first<2;first++) {
         char code[1024], name[160];
         (void)written_page("");
@@ -469,14 +468,14 @@ static void frames_written_cases(void) {
                  first ? "g.onload=function(){bl++};" : "",first ? "" : "g.onload=function(){bl++};");
         snprintf(name,sizeof(name),"frames written: the born frame's document written, listener %s, load inside close()",
                  first ? "first" : "after");
-        written_is(written_run(code),"1",name);
+        written_is(written_run(code),first ? "2" : "1",name);
         frames_scripts_settle();
         Page *b=frames_of(&g.page,"b");
-        snprintf(name,sizeof(name),"frames written: the birth's load is dropped by open() (listener %s)",
+        snprintf(name,sizeof(name),"frames written: no load heard after the script (listener %s)",
                  first ? "first" : "after");
         written_is(written_run("r=String(bl)+'|'+document.getElementById('b').contentDocument.getElementById('w')"
-                               ".textContent"),"1|w",name);
-        check(b!=NULL && !b->frame_birth_load && b->frame_element_loads==0 && !frames_load_owed(&g.page),
+                               ".textContent"),first ? "2|w" : "1|w",name);
+        check(b!=NULL && b->frame_element_loads==0 && !frames_load_owed(&g.page),
               "frames written: nothing of the birth's load is left owed");
         frames_load_drop();
     }
@@ -658,22 +657,34 @@ static void frames_written_cases(void) {
      * (a): the iframe still hears the end's load, the child "loading";
      * (b): the reopened document's end inside the window's load fires its
      * readiness and DOMContentLoaded but no load, and the iframe hears the
-     * first end's load once, after close() has returned. */
+     * first end's load once, after close() has returned. (c): as (b), the
+     * reopened document holding a style, whose load the frame's turn would
+     * otherwise fire later: it is owed as a load nobody hears, so neither
+     * the reopened window's load nor a second iframe load is heard. */
     static const struct {
-        const char *name, *body, *owc, *closed, *settled;
+        const char *name, *body, *owc, *inner, *closed, *settled;
     } wloads[] = {
-        {"in-call (a)","<p>x</p>","",
+        {"in-call (a)","<p>x</p>","","<p>new</p>",
          "wload:complete,opened:loading,eload:loading,after close:loading",
          "wload:complete,opened:loading,eload:loading,after close:loading|1|loading"},
-        {"in-call (b)","<p>x</p>","1",
+        {"in-call (b)","<p>x</p>","1","<p>new</p>",
          "wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,closed:complete,eload:complete,"
          "after close:complete",
          "wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,closed:complete,eload:complete,"
          "after close:complete|1|complete"},
-        {"held (a)","<style>p{color:red}</style><p>x</p>","",
+        {"in-call (c)","<p>x</p>","1","<style>p{color:red}</style><p>new</p>",
+         "wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,closed:complete,eload:complete,"
+         "after close:complete",
+         "wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,closed:complete,eload:complete,"
+         "after close:complete|1|complete"},
+        {"held (a)","<style>p{color:red}</style><p>x</p>","","<p>new</p>",
          "after close:complete",
          "after close:complete,wload:complete,opened:loading,eload:loading|1|loading"},
-        {"held (b)","<style>p{color:red}</style><p>x</p>","1",
+        {"held (b)","<style>p{color:red}</style><p>x</p>","1","<p>new</p>",
+         "after close:complete",
+         "after close:complete,wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,"
+         "closed:complete,eload:complete|1|complete"},
+        {"held (c)","<style>p{color:red}</style><p>x</p>","1","<style>p{color:red}</style><p>new</p>",
          "after close:complete",
          "after close:complete,wload:complete,opened:loading,n-rs:interactive,n-dcl,n-rs:complete,"
          "closed:complete,eload:complete|1|complete"},
@@ -688,9 +699,9 @@ static void frames_written_cases(void) {
                  "d.addEventListener('readystatechange',function(){log.push('n-rs:'+d.readyState)});"
                  "d.addEventListener('DOMContentLoaded',function(){log.push('n-dcl')});"
                  "w.addEventListener('load',function(){log.push('n-wload')});"
-                 "d.write('<p>new</p>');d.close();log.push('closed:'+d.readyState);}});"
+                 "d.write('%s');d.close();log.push('closed:'+d.readyState);}});"
                  "d.write('%s');d.close();log.push('after close:'+d.readyState);r=log.join();",
-                 wloads[i].owc,wloads[i].body);
+                 wloads[i].owc,wloads[i].inner,wloads[i].body);
         (void)written_page("");
         snprintf(name,sizeof(name),"frames written: a window load listener reopens, %s, by close()'s return",
                  wloads[i].name);

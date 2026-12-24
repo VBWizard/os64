@@ -316,6 +316,26 @@ typedef void (*os64_dom_frame_wanted_fn)(void *opaque, os64_dom_t *holder,
 os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wanted_fn,
     void *opaque, os64_js_outcome_t *);
 
+/* THE BORN BLANK'S LOAD (IFRAME.md § The born blank's load; html.h § THE
+ * BIRTH LOAD is the debt). An iframe connected with no address hears a
+ * `load` at its insertion, as other browsers fire it for the about:blank
+ * document it is born with: libdom fires it after a verb's move and inside
+ * a written parse's write() and close(), and makes no window for it. The
+ * document's own parser inserts outside libdom, so the HOST calls this at
+ * each of its parser's stops, before any script of the binding's window
+ * runs (the next parser-inserted script, the end of a parse slice, any
+ * task): every owed iframe of the binding's document, in tree order, has
+ * its debt taken, and hears its load, one task each, when the cluster has
+ * a hook and something could hear it (the binding's window active; a
+ * `load` listener or handler property in any member, or the iframe's own
+ * `onload` attribute; fewer than Chrome's 43 birth loads under way). A
+ * listener sees later siblings the parse inserted before the stop, where
+ * Chrome stops the parse at the iframe (DIVERGENCES.md). True when a load
+ * was dispatched; `outcome` folds each task's. Owner thread, with the
+ * engine idle; with no memory to list the iframes, every debt is taken and
+ * nothing is dispatched. */
+bool os64_dom_births(os64_dom_t *, os64_js_outcome_t *outcome);
+
 /* READERS: allocation-free, owner thread, no membership check (a pointer from
  * this cluster, before os64_dom_cluster_free). NULL in, NULL or 0 out. */
 uint64_t os64_dom_context_generation(const os64_dom_context_t *);

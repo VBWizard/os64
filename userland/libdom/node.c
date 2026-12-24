@@ -393,38 +393,42 @@ int64_t d_replace(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *n
 /* A tree change a script asked for: D_APPEND/D_INSERT put `child` under
  * `parent` before `other` (NULL: last), D_REPLACE puts it where `other` is,
  * D_REPLACE_CHILDREN puts it (or nothing, when NULL) in place of all
- * `parent`'s children, D_REMOVE takes it out. Scripts the move may connect
- * are found before it, while a fragment still holds its children, and
- * handed to the host after it, which may run one at once, inside the verb
- * (d_script_connected). 0, or -1 with the exception thrown: the verb's own
- * failure, or a sticky one a script run inside it left pending, which is
- * kept as it is. */
+ * `parent`'s children, D_REMOVE takes it out. What the move may connect is
+ * found before it, while a fragment still holds its children: the scripts,
+ * when the host takes them, and the iframes, when the cluster has frames.
+ * After it each is turned in tree order (d_connected_run): a script handed
+ * to the host, which may run it at once, inside the verb; an iframe owed
+ * its birth load hears it there. 0, or -1 with the exception thrown: the
+ * verb's own failure, or a sticky one a script or listener run inside it
+ * left pending, which is kept as it is. */
 int d_tree_change(os64_dom_t *dom, JSContext *ctx, int op, const os64_html_node_t *parent,
             const os64_html_node_t *child, const os64_html_node_t *other)
 {
     dom = d_owner(dom, op == D_REMOVE ? child : parent);
-    const os64_html_node_t *few[8], **scripts = few;
+    const os64_html_node_t *few[8], **connects = few;
     size_t found = 0;
-    if (op != D_REMOVE && child != NULL && dom->options.script_connected != NULL) {
-        found = d_script_collect(child, few, 8);
+    bool scripts = dom->options.script_connected != NULL;
+    bool iframes = dom->cluster != NULL && dom->cluster->frame_wanted != NULL;
+    if (op != D_REMOVE && child != NULL && (scripts || iframes)) {
+        found = d_connect_collect(child, scripts, iframes, few, 8);
         if (found > 8) {
-            scripts = d_alloc(dom, found * sizeof(*scripts));
-            if (scripts == NULL) {
-                d_error(ctx, "QuotaExceededError", "DOM script list quota exceeded");
+            connects = d_alloc(dom, found * sizeof(*connects));
+            if (connects == NULL) {
+                d_error(ctx, "QuotaExceededError", "DOM connection list quota exceeded");
                 return -1;
             }
-            d_script_collect(child, scripts, found);
+            d_connect_collect(child, scripts, iframes, connects, found);
         }
-        for (size_t i = 0; i < found; i++) os64_html_hold(dom->document, scripts[i]);
+        for (size_t i = 0; i < found; i++) os64_html_hold(dom->document, connects[i]);
     }
     int64_t status = op == D_REMOVE ? d_remove(dom, (os64_html_node_t *)child) :
         op == D_REPLACE_CHILDREN ? d_replace_content(dom, (os64_html_node_t *)parent, (os64_html_node_t *)child) :
         op == D_REPLACE ? d_replace(dom, (os64_html_node_t *)parent, (os64_html_node_t *)child,
                                     (os64_html_node_t *)other) :
         d_insert(dom, (os64_html_node_t *)parent, (os64_html_node_t *)child, (os64_html_node_t *)other);
-    int ran = status >= 0 ? d_script_connected(dom, scripts, found) : 0;
-    for (size_t i = 0; i < found; i++) os64_html_release(dom->document, scripts[i]);
-    if (scripts != few) d_free(dom, scripts);
+    int ran = status >= 0 ? d_connected_run(dom, connects, found) : 0;
+    for (size_t i = 0; i < found; i++) os64_html_release(dom->document, connects[i]);
+    if (connects != few) d_free(dom, connects);
     if (status < 0) { d_html_error(ctx, status); return -1; }
     return ran < 0 ? -1 : 0;
 }

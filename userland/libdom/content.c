@@ -196,10 +196,16 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         os64_html_node_t *fragment = parse_context == NULL ? NULL :
             os64_html_parse_fragment(dom->document, parse_context, string.data,
                                                string.length, d_scripting(dom, context), &status);
-        /* A script innerHTML inserts never runs: it is born started. */
+        /* A script innerHTML inserts never runs: it is born started. An
+         * iframe it connects hears its birth load before the setter
+         * returns. */
         if (fragment != NULL && d_script_mark_tree(dom, fragment) < 0) status = OS64_HTML_NO_MEMORY;
         else if (fragment != NULL) status = d_replace_content(dom, node->template_contents != NULL ?
                                           node->template_contents : (os64_html_node_t *)node, fragment);
+        if (status >= 0 && fragment != NULL && node->template_contents == NULL && d_births_under(dom, node) < 0) {
+            d_string_free(dom, &string);
+            return JS_EXCEPTION;
+        }
     } else if (node->kind == OS64_HTML_TEXT || node->kind == OS64_HTML_COMMENT || node->kind == OS64_HTML_PI)
         status = os64_page_node_set_text(d_owner(dom, node)->state, (os64_html_node_t *)node, string.data, string.length);
     else if (node->kind == OS64_HTML_ELEMENT || node->kind == OS64_HTML_FRAGMENT) {
@@ -394,7 +400,7 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
         switch (magic) {
         case D_HTML_SET:
             status = d_replace_content(dom, (os64_html_node_t *)parent, fragment);
-            placed = status < 0 ? (d_html_error(ctx, status), -1) : 0;
+            placed = status < 0 ? (d_html_error(ctx, status), -1) : d_births_under(dom, parent);
             break;
         case D_HTML_APPEND: placed = d_tree_change(dom, ctx, D_APPEND, parent, fragment, NULL); break;
         case D_HTML_PREPEND: placed = d_tree_change(dom, ctx, D_INSERT, parent, fragment, parent->first_child); break;

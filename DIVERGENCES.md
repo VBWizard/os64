@@ -353,15 +353,17 @@ page's script can see them.
   (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
   IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
   its scripts fetched and run, until the new one commits.
-- **An iframe with no `src`, or `about:blank`, hears its `load` one task
-  later.** HTML fires that `load` inside the insertion that connects the
-  iframe, and other browsers do not agree with each other (some fire it
-  there, some after). yonder fires it once, as a task of the parent's,
-  after the insertion's task has ended; an iframe with a `src` hears none
-  for the blank document it starts with, only for what it loads (yonder.c
-  `frame_navigate`, IFRAME.md F.7.8 as built). A script that adds its
-  listener after `appendChild` hears it either way; one that counts on it
-  having fired inside `appendChild` sees it a task later.
+- **The parser's iframe with no `src`, or `about:blank`, hears its `load`
+  where the parse stops, not where the iframe is.** Other browsers fire
+  that `load` at the insertion: inside the call for a script's, and, for
+  the parser's, by stopping the parse at the iframe (Chrome 159, the kit's
+  `chrome_f35.txt`, K20). yonder fires a script's inside the call too,
+  but the parser's at the parser's next stop, before any script of the
+  window runs (libdom `frames.h` § THE BORN BLANK'S LOAD, IFRAME.md § The
+  born blank's load), so a listener of it may find later siblings the
+  same parse slice inserted, which in other browsers are not there yet.
+  Stopping the parse at every iframe would cost every page with frames a
+  parser stop each.
 - **A page's `load` waits for its frames 10 seconds at most.** A
   document's `load` waits for every frame it holds that is loading, as
   HTML has it, but only `FRAMES_WAIT_MS` (10 s) from the moment the

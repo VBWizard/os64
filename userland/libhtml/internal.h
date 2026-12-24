@@ -249,6 +249,7 @@ static inline size_t *h_word(const HNode *n)
 #define H_ATTRS_PRIVATE ((size_t)1)   /* ELEMENT: its attribute records are its own blocks */
 #define H_IFRAME_NAVIGATE ((size_t)4)  /* ELEMENT, an HTML iframe: it must navigate again (os64_html_iframe_navigate_marked) */
 #define H_IFRAME_ADDRESSED ((size_t)8) /* ELEMENT, an HTML iframe: connected with an address (os64_html_iframe_addressed) */
+#define H_IFRAME_BIRTH ((size_t)16)    /* ELEMENT, an HTML iframe: connected with none, its birth load not taken (os64_html_iframe_birth_owed) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.

@@ -24,6 +24,7 @@ static struct {
     uint8_t end;                        /* the end's verdict: OS64_DOM_WRITTEN_* */
     const os64_html_node_t *element;    /* the frame element the end names */
     char log[2048];                     /* the verbs, in order */
+    char ends[8];                       /* each end: L inside the window's load (window_loading), n not */
 } s_fw;
 
 static void fw_log(const char *what)
@@ -73,6 +74,8 @@ static void fw_over(os64_dom_written_t *out)
 {
     out->end = s_fw.end;
     out->element = s_fw.muted ? NULL : s_fw.element;
+    size_t n = strlen(s_fw.ends);
+    if (n + 1 < sizeof(s_fw.ends)) s_fw.ends[n] = out->window_loading ? 'L' : 'n';
     (void)os64_html_parser_abandon(s_fw.parser);
     s_fw.parser = NULL;
     s_fw.promoted = false;
@@ -507,6 +510,10 @@ static void dom_frame_write_cases(void)
         realm_script(w.f.parent, script,
                      closes ? "frame write: a document reopened and closed inside the window's load fires no load"
                             : "frame write: a reopen inside the window's load leaves the element its load");
+        /* The host is told which end ran inside the window's load, so a
+         * load it holds there is owed as one nobody hears. */
+        check(!strcmp(s_fw.ends, closes ? "nL" : "n"), "frame write: the end inside the window's load says so");
+        if (strcmp(s_fw.ends, closes ? "nL" : "n")) fprintf(stderr, "frame write: ends %s\n", s_fw.ends);
         fw_close_fixture(&w);
     }
 

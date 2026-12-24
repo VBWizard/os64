@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""One deliberate break at a time to the born blank's load (IFRAME.md § The
+born blank's load): libhtml's debt and libdom's doors against the frames
+door host (tools/test_dom_frames_door.c, `--frames-door`), and yonder's
+stops and births against the scripted-page host's born cases
+(YONDER_FRAMES_ONLY=born, run with frames off and on). A mutant is CAUGHT
+when its cases fail, and MISSED when they pass, which means a test is
+missing and gets written. A build failure is neither. Row H's mutants (an
+end held inside the window's load) are test_frame_written_mutants.py's.
+
+The shape is test_frame_written_mutants.py's: each mutant is applied to the
+worktree's copy of its file, its cases are run, and the file is put back
+from the bytes read before the change, checked byte for byte, whatever
+happens. Run it from a clean tree, through tools/mutants_parallel.py; the
+per-mutant logs are in --logs.
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--logs', type=pathlib.Path, default=pathlib.Path('/tmp/frame-birth-mutants'))
+parser.add_argument('--only', help='run the mutants whose name contains this')
+args = parser.parse_args()
+root = pathlib.Path(__file__).resolve().parent.parent
+args.logs.mkdir(parents=True, exist_ok=True)
+
+HTML = 'userland/libhtml/core.c'
+BIRTH = 'userland/libdom/birth_load.inc'
+NODE = 'userland/libdom/node.c'
+CONTENT = 'userland/libdom/content.c'
+WINDOW = 'userland/libdom/window.c'
+SCRIPTS = 'userland/apps/yonder/scripts.c'
+YONDER = 'userland/apps/yonder/yonder.c'
+DOOR = 'bash tools/test_dom_host.sh --frames-door'
+BORN = 'YONDER_FRAMES_ONLY=born bash tools/test_yonder_scripts_host.sh'
+# A frame's loads and its parent's (the `scripts` group holds them; the
+# `events` group alone fails a departure-record case at the base, which
+# would read every mutant as caught).
+LOADS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
+
+# (name, file, old, new, harness). Each breaks one rule; none supplies a
+# replacement expectation.
+mutants = [
+    # libhtml: which iframes are owed, and when the debt ends.
+    ('fragment-owes-no-load', HTML,
+     "            if (*at == '#')\n                return false;", "            if (*at == 1)\n                return false;",
+     DOOR),
+    ('query-is-still-born-blank', HTML,
+     "    return length > n && value[n] != '?' && value[n] != '#';",
+     "    return length > n && value[n] != '#';", DOOR),
+    ('unlink-ends-the-debt', HTML,
+     '    if (iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n))\n        iframe_births_end(n);\n',
+     '    iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n);\n', DOOR),
+    # libdom: the debt taken before the dispatch, read again at the turn,
+    # and the bound.
+    ('debt-taken-before-the-dispatch', BIRTH,
+     '    os64_html_iframe_birth_take(iframe);\n    os64_dom_t *owner = d_owner(dom, iframe);',
+     '    os64_dom_t *owner = d_owner(dom, iframe);', DOOR),
+    ('debt-read-again-at-the-turn', BIRTH,
+     '    if (!os64_html_iframe_birth_owed(iframe)) return 0;\n', '', DOOR),
+    ('the-depth-bound', BIRTH,
+     ' || cluster->births_firing >= D_BIRTH_DEPTH_MAX)', ')', DOOR),
+    ('heard-by-the-onload-attribute', BIRTH,
+     '    if (os64_html_attr(iframe, "onload") != NULL) return true;\n', '', BORN),
+    ('heard-by-a-load-listener', BIRTH,
+     '        if (cluster->members[i]->listen_counts[D_EVENT_LOAD] != 0) return true;\n', '', DOOR),
+    # libdom: each door.
+    ('verbs-collect-the-iframes', NODE,
+     '    bool iframes = dom->cluster != NULL && dom->cluster->frame_wanted != NULL;',
+     '    bool iframes = false;', DOOR),
+    ('innerhtml-fires-its-births', CONTENT,
+     'node->template_contents == NULL && d_births_under(dom, node) < 0)',
+     'node->template_contents == NULL && false)', DOOR),
+    ('sethtmlunsafe-fires-its-births', CONTENT,
+     ': d_births_under(dom, parent);', ': 0;', DOOR),
+    ('written-parse-fires-before-each-script', WINDOW,
+     '        if (d_births_nested(window) < 0 || d_script_connected(window, &script, 1) < 0) return -1;',
+     '        if (d_script_connected(window, &script, 1) < 0) return -1;', BORN),
+    ('written-parse-fires-before-its-end', WINDOW,
+     '    if (d_births_nested(window) < 0) return -1;\n    return status != OS64_HTML_BAD_ARGUMENT',
+     '    return status != OS64_HTML_BAD_ARGUMENT', BORN),
+    ('write-fires-its-births', WINDOW,
+     '        return d_births_nested(window) < 0 ? JS_EXCEPTION : JS_UNDEFINED;',
+     '        return JS_UNDEFINED;', BORN),
+    ('parser-door-takes-before-it-fires', BIRTH,
+     '        os64_html_iframe_birth_take(iframe);\n        if (stopped',
+     '        if (stopped', DOOR),
+    ('birth-load-mutes-an-open', WINDOW,
+     '                       window->written_muted || d_birth_hearing(window));',
+     '                       window->written_muted);', BORN),
+    # yonder: the stops, the stamp, and a birth that owes no load.
+    ('root-parser-stop-fires-births', YONDER,
+     '            stream_sheets();\n            stream_births();\n', '            stream_sheets();\n', BORN),
+    ('births-gated-by-the-stamp', SCRIPTS,
+     '           os64_html_iframe_placed(s->doc) != s->births_placed;', '           true;', BORN),
+    ('frame-turn-fires-births-first', YONDER,
+     '    if (yonder_scripts_births_due(member) && yonder_frame_births_fire(frame->frame_host, out)) {',
+     '    if (false) {', BORN),
+    ('born-frame-owes-no-load', YONDER,
+     '            if (born)\n                frame_count_leave(c, FRAME_LEAVES_LOADED);\n            else\n'
+     '                frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n',
+     '            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n', BORN),
+    ('a-javascript-birth-still-owes-one', YONDER,
+     '                way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;',
+     '                true;', LOADS),
+    ('no-binding-without-an-onload-drops', SCRIPTS,
+     '            os64_html_iframe_births_drop(s->doc);\n            return false;\n', '            return false;\n', BORN),
+]
+
+caught, missed, unbuilt = [], [], []
+for name, rel, old, new, harness in mutants:
+    if args.only and args.only not in name:
+        continue
+    path = root / rel
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
+        unbuilt.append(name)
+        continue
+    log = args.logs / f'{name}.log'
+    try:
+        path.write_text(text.replace(old, new))
+        with log.open('w') as out:
+            try:
+                result = subprocess.run(['bash', '-c', harness], cwd=root, stdout=out, stderr=out, timeout=2400)
+                code = result.returncode
+            except subprocess.TimeoutExpired:
+                code = 'timeout'
+    finally:
+        path.write_bytes(original)
+        if path.read_bytes() != original:
+            print(f'{name}: {rel} WAS NOT RESTORED', file=sys.stderr)
+            sys.exit(2)
+    body = log.read_text(errors='replace')
+    # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
+    built = re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+    if not built:
+        unbuilt.append(name)
+        verdict = 'did not build'
+    elif code != 0:
+        caught.append(name)
+        verdict = 'caught'
+    else:
+        missed.append(name)
+        verdict = 'MISSED'
+    print(f'{name}: {verdict}', flush=True)
+
+print(f'\nframe birth mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
+if missed:
+    print('missed: ' + ', '.join(missed))
+if unbuilt:
+    print('did not build: ' + ', '.join(unbuilt))
+sys.exit(1 if missed or unbuilt else 0)

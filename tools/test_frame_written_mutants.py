@@ -120,8 +120,8 @@ mutants = [
      '    dom->window_loading = loading || window_load;',
      '    dom->window_loading = loading;', WRITTEN),
     ('commit-told-the-element-is-hearing', WINDOW,
-     '        reopen->commit(window->options.host_opaque, page_url(window), window->written_muted);',
-     '        reopen->commit(window->options.host_opaque, page_url(window), false);', DOM),
+     '                       window->written_muted || d_birth_hearing(window));',
+     '                       d_birth_hearing(window));', DOM),
     ('open-origin-is-the-documents', WINDOW,
      '    if (entry != window && (entry == NULL || !way_origin_same(&theirs, &mine))) {',
      '    if (entry != window && entry == NULL) {', DOM),
@@ -188,16 +188,29 @@ mutants = [
      '        !frames_connected(c->frame_doc, element) || c->frame_load_muted)',
      '        !frames_connected(c->frame_doc, element))', WRITTEN),
     ('mute-flag-cleared-by-the-next-commit', YONDER,
-     '    c->frame_load_muted = false;\n', '', WRITTEN),
+     '    c->frame_load_muted = c->frame_load_unheard = false;\n', '    c->frame_load_unheard = false;\n', WRITTEN),
     # yonder: a reopened about:blank a script asked for is the opener's.
     ('reopen-ends-the-asked-blank', YONDER,
      '    os64_free(c->frame_base);\n    c->frame_base = NULL;\n    c->frame_asked = false;\n', '', BLANK),
-    # yonder: open() drops the born about:blank's load still owed.
-    ('birth-load-dropped-by-open', YONDER,
-     '    if (c->frame_birth_load) {\n        c->frame_birth_load = false;\n        if (c->frame_element_loads <= 1) {',
-     '    if (false) {\n        c->frame_birth_load = false;\n        if (c->frame_element_loads <= 1) {', WRITTEN),
-    ('birth-load-marked-at-birth', YONDER,
-     '            c->frame_birth_load = true;\n', '', WRITTEN),
+    # An end held inside the window's own load owes a load nobody hears
+    # (os64_dom_written_t.window_loading, Page.frame_load_unheard): libdom
+    # tells it, yonder marks it on both holding paths, and the load step
+    # takes it with nothing dispatched.
+    ('window-loading-told-to-the-host', WINDOW,
+     '    out->window_loading = window->window_loading;\n', '', DOM),
+    ('held-unheard-on-the-deferring-path', YONDER,
+     '        frame_owe(c, FRAME_OWES_LOAD);\n        c->frame_load_unheard = out->window_loading;\n'
+     '        return;\n    }\n    out->end |= OS64_DOM_WRITTEN_DOM_LOADED;',
+     '        frame_owe(c, FRAME_OWES_LOAD);\n        return;\n    }\n    out->end |= OS64_DOM_WRITTEN_DOM_LOADED;',
+     WRITTEN),
+    ('held-unheard-on-the-held-path', YONDER,
+     '    if (!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {\n        frame_owe(c, FRAME_OWES_LOAD);\n'
+     '        c->frame_load_unheard = out->window_loading;\n',
+     '    if (!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {\n        frame_owe(c, FRAME_OWES_LOAD);\n',
+     WRITTEN),
+    ('unheard-load-fires-nothing', YONDER,
+     '    if (c->frame_load_unheard) {\n        c->frame_load_unheard = false;\n',
+     '    if (false) {\n        c->frame_load_unheard = false;\n', WRITTEN),
     # yonder: a written document never closed is laid out as it grows.
     ('written-parse-is-laid-out', YONDER,
      '    if (c->load != NULL && c->load->parser != NULL && c->load->state != FRAME_LOAD_WRITTEN) {',

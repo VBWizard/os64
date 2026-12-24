@@ -910,29 +910,80 @@ static bool iframe_src_addresses(const char *value)
             return true;
     return length > n && value[n] != '?' && value[n] != '#';
 }
-/* THE INSERTION FACT: `n`, just linked, holds an iframe. If the link
- * connected it (its shadow-including root is a document), each HTML iframe
- * in its subtree, shadow trees included and a template's contents not, is
- * decided now from its `srcdoc` and `src` as they stand; a link into a
- * disconnected tree decides nothing, and nothing else changes the answer. */
+/* Whether an iframe's attributes address a document (os64_html_iframe_addressed):
+ * a `srcdoc` in no namespace, whatever its value, or a `src` that
+ * iframe_src_addresses takes. */
+static bool iframe_addresses(const HNode *iframe)
+{
+    const HAttr *src = os64_html_attr_ns(iframe, NULL, "src");
+    return os64_html_attr_ns(iframe, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value));
+}
+/* Whether an iframe keeps the about:blank it is born with and is owed that
+ * document's load (os64_html_iframe_birth_owed): it addresses nothing
+ * (iframe_addresses) and its `src`, if any, has no fragment, since
+ * about:blank#x is a fragment navigation of the born document, which other
+ * browsers answer with no load. Its value is then empty or about:blank
+ * with an optional query, so a `#` anywhere in it is the fragment's. */
+static bool iframe_born_blank(const HNode *iframe)
+{
+    if (iframe_addresses(iframe))
+        return false;
+    const HAttr *src = os64_html_attr_ns(iframe, NULL, "src");
+    if (src && src->value)
+        for (const char *at = src->value; *at; at++)
+            if (*at == '#')
+                return false;
+    return true;
+}
+/* THE INSERTION FACT AND THE BIRTH LOAD: `n`, just linked, holds an iframe.
+ * If the link connected it (its shadow-including root is a document), each
+ * HTML iframe in its subtree, shadow trees included and a template's
+ * contents not, is decided now from its `srcdoc` and `src` as they stand:
+ * addressed, or owed its birth load (iframe_born_blank), or, for an
+ * about:blank with a fragment, neither; a link into a disconnected tree
+ * decides nothing, and nothing else changes the first answer. */
 static void iframe_addressed_decide(HNode *n)
 {
     if (os64_html_shadow_including_root(n)->kind != OS64_HTML_DOCUMENT)
         return;
     for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
         if (d_iframe(at)) {
-            const HAttr *src = os64_html_attr_ns(at, NULL, "src");
-            if (os64_html_attr_ns(at, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value)))
-                *h_word(at) |= H_IFRAME_ADDRESSED;
+            if (iframe_addresses(at))
+                *h_word(at) = (*h_word(at) | H_IFRAME_ADDRESSED) & ~H_IFRAME_BIRTH;
+            else if (iframe_born_blank(at))
+                *h_word(at) = (*h_word(at) | H_IFRAME_BIRTH) & ~H_IFRAME_ADDRESSED;
             else
-                *h_word(at) &= ~H_IFRAME_ADDRESSED;
+                *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH);
         }
+}
+/* `n`, about to be unlinked, holds an iframe: a birth load its iframes are
+ * owed is owed no more, wherever the subtree goes. */
+static void iframe_births_end(HNode *n)
+{
+    for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
+        if (d_iframe(at))
+            *h_word(at) &= ~H_IFRAME_BIRTH;
+}
+bool os64_html_iframe_birth_owed(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_BIRTH) && iframe_born_blank(node);
+}
+void os64_html_iframe_birth_take(const os64_html_node_t *node)
+{
+    if (node && d_iframe(node))
+        *h_word(node) &= ~H_IFRAME_BIRTH;
+}
+void os64_html_iframe_births_drop(os64_html_document_t *doc)
+{
+    if (doc && ((HDoc *)doc)->iframes)
+        iframe_births_end(&((HDoc *)doc)->root);
 }
 void h_detach(HDoc *d, HNode *n)
 {
     if (!n->parent)
         return;
-    iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n);
+    if (iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n))
+        iframe_births_end(n);
     /* The ranges first: a boundary leaving the subtree moves its hold while
      * the subtree is still counted in its unit, so h_unlink's accounting
      * moves the holds that remain, not one already gone. */
