@@ -653,5 +653,5 @@ Not for now, on Chris's word; for the list.
 - **Page Down and the arrow keys do not scroll while a button or a field
   has the focus.** With nothing focused they scroll the page. Other
   browsers give a key the focused control does not use to the page: Page
-  Down and Space on a button's page scroll it, and the arrows do unless
-  the control is a field, a select or a slider that takes them.
+  Down scrolls with a button focused, and the arrows do unless the control
+  is one that takes them (a field, a select, a radio button, a slider).
