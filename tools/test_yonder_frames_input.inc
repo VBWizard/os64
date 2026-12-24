@@ -6,8 +6,9 @@
  * and hasFocus(); keys, and the scroll keys scrolling the frame and never
  * the page round it; a click in a scrolled frame; an
  * untouched frame admitted by a press its handler attributes name and never
- * by a move; a link, a form's sender or a stand-in in a frame doing nothing
- * but say so, and a frame's checkbox and submit control under each input;
+ * by a move, nor when its sandbox refuses it scripts; a link, a form's
+ * sender or a stand-in in a frame doing nothing but say so, and a frame's
+ * checkbox and submit control under each input;
  * a frame's controls' widgets: their order and place, Tab and Shift+Tab
  * across a frame's edge and over a frame with none, in a frame inside a
  * frame, the events at the edge, a key, Enter and reset in a frame, and
@@ -48,12 +49,15 @@ static void fi_settle(void) {
     script_turn();
     fi_view();
 }
+/* Attributes fi_page gives frame `a`'s element besides its id and src,
+ * each with a space before it; "" for none. */
+static const char *fi_frame_attrs="";
 /* The parent: FI_PARENT, its frame `a` at `child_url` answered `child`,
  * then `body`, for the input `modern` names. */
 static Page *fi_page(const char *body, const char *child_url, const char *child, bool modern) {
     static char html[4096];
     fake_answer(NULL,child_url,200,FI_HTML_TYPE,child);
-    snprintf(html,sizeof(html),FI_PARENT "<iframe id=a src=%s></iframe>%s",child_url,body);
+    snprintf(html,sizeof(html),FI_PARENT "<iframe id=a%s src=%s></iframe>%s",fi_frame_attrs,child_url,body);
     probe_modern_off=!modern;
     frames_load_page(html,"https://fixture.test/page",true);
     probe_modern_off=false;
@@ -531,7 +535,8 @@ static void fi_key_scroll(bool modern) {
 }
 
 /* An untouched frame with no script: a press its handler attributes name
- * admits it, a move never does. */
+ * admits it, a move never does, and a press in one whose sandbox refuses
+ * it scripts does not. */
 static void fi_admit(bool modern) {
     char name[240];
     Page *a=fi_page("","https://fixture.test/f.html",
@@ -546,6 +551,18 @@ static void fi_admit(bool modern) {
     check(a!=NULL && a->frame_host!=NULL && os64_streq(frames_text_in(a,"t"),"clicked") && a->touched,
           fi_name(name,sizeof(name),"a press admits an untouched frame whose handler attribute names it, and it hears the click"));
     if (a!=NULL && !os64_streq(frames_text_in(a,"t"),"clicked")) fi_report("admit",a);
+    frames_load_drop();
+    /* One whose sandbox refuses it scripts runs no handler attribute, so a
+     * press admits nothing there, whatever its attributes name. */
+    fi_frame_attrs=" sandbox=allow-same-origin";
+    a=fi_page("","https://fixture.test/f.html",
+              "<style>html,body{margin:0}#t{height:100px}</style>"
+              "<div id=t onclick=\"this.textContent='clicked'\">t</div>",modern);
+    fi_frame_attrs="";
+    fi_click(150,80);
+    check(a!=NULL && a->tree!=NULL && (a->sandbox&WAY_SANDBOX_SCRIPTS) && a->frame_host==NULL &&
+          os64_streq(frames_text_in(a,"t"),"t"),
+          fi_name(name,sizeof(name),"a press admits no frame whose sandbox refuses it scripts, and nothing runs"));
     frames_load_drop();
 }
 

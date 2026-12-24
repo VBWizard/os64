@@ -4,10 +4,11 @@
  * of the document holding the iframe; a word refusing an origin makes the
  * document opaque at every commit, keeps no born window and sends no
  * Referer; one refusing scripts runs none of the document's own; the
- * navigation verdict and window.open read it; autofocus is refused in it.
- * Values are Chrome 159's (the F3.3b captures, probe_f33b.html). Included
- * by test_yonder_scripts_host.c after the blank cases, whose helpers it
- * uses. */
+ * navigation verdict and window.open read it. Autofocus refused in it is
+ * the focus cases', which run the rendering update that flushes it.
+ * Values are Chrome 159's (the F3.3b captures, probe_f33b.html and
+ * f33b_mut.html). Included by test_yonder_scripts_host.c after the blank
+ * cases, whose helpers it uses. */
 
 #define SANDBOX_HTML "Content-Type: text/html\r\n"
 
@@ -266,8 +267,8 @@ static void frames_sandbox_cases(void) {
 
     /* THE BORN WINDOW: kept for the first document of a frame with
      * allow-same-origin, as any frame's; not for one refused an origin,
-     * whose born window could not be marked (it is opaque already) and
-     * whose document is shown in a new window. */
+     * fetched or srcdoc, whose born window could not be marked (it is
+     * opaque already) and whose document is shown in a new window. */
     {
         fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,"<p id=x>f</p>");
         Page *a=keep_page("<iframe id=a sandbox='allow-scripts allow-same-origin' src=f.html></iframe>","");
@@ -284,6 +285,20 @@ static void frames_sandbox_cases(void) {
         check(a!=NULL && a->frame_navigated && os64_streq(a->way.url,"https://fixture.test/f.html") &&
               yonder_scripts_window_serial(yonder_frame_member(a->frame_host))!=window,
               "frames sandbox: and its document is shown in a new window");
+        frames_load_drop();
+        /* A srcdoc load names no origin of its own, so the opaque origin
+         * of the window it was born with would pass for its document's:
+         * still not kept, as the sandbox gives that document a new opaque
+         * origin, and HTML reuses the born window only for a document of
+         * its origin. */
+        a=keep_page("<iframe id=a sandbox=allow-scripts srcdoc='<p id=x>s</p>'></iframe>","");
+        window=a!=NULL ? yonder_scripts_window_serial(yonder_frame_member(a->frame_host)) : 0;
+        check(a!=NULL && a->frame_keepable && window!=0 && keep_is(keep_read(""),"false|SecurityError"),
+              "frames sandbox: a sandboxed srcdoc frame's born window cannot be marked either");
+        a=frames_of(&g.page,"a");
+        check(a!=NULL && a->frame_navigated && os64_streq(a->way.url,"about:srcdoc") &&
+              yonder_scripts_window_serial(yonder_frame_member(a->frame_host))!=window,
+              "frames sandbox: and its srcdoc document is shown in a new window");
         frames_load_drop();
     }
 
@@ -326,6 +341,14 @@ static void frames_sandbox_cases(void) {
         check(sandbox_is(sandbox_read("frames[0].document.getElementById('x').textContent+'|'+"
                                       "frames[0].document.getElementById('n').textContent"),"w|ns2","written"),
               "frames sandbox: a script written into it does not run");
+        /* Nor one the page makes in its document and appends there: HTML
+         * prepares no script whose document has scripting disabled.
+         * Chrome 159: chrome_f33b_mut.txt, append-so. */
+        (void)frames_js("var d=frames[0].document,s=d.createElement('script');"
+                        "s.textContent=\"document.getElementById('x').textContent='appended'\";d.body.appendChild(s)");
+        frames_scripts_settle();
+        check(sandbox_is(sandbox_read("frames[0].document.getElementById('x').textContent"),"w","appended"),
+              "frames sandbox: a script the page appends into it does not run");
         frames_load_drop();
         /* A script its parser inserted is not marked started (its parser
          * stops at no script), so the page that moves it into its own
@@ -434,31 +457,25 @@ static void frames_sandbox_cases(void) {
         frames_load_drop();
     }
 
-    /* POPUPS: a sandboxed frame without allow-popups, and one with
-     * allow-popups alone (yonder makes no sandboxed window), open nothing,
-     * each a line on the record. */
+    /* POPUPS: a sandboxed frame without allow-popups, allow-popups-to-
+     * escape-sandbox or not, and one with allow-popups alone (yonder makes
+     * no sandboxed window), open nothing, each a line on the record.
+     * Chrome 159: chrome_f33b_popups.txt, popper-s; chrome_f33b_mut.txt,
+     * popper-spx. */
     {
-        sandbox_leaf_open("allow-scripts");
-        unsigned long refused=frames_record_times(SANDBOX_POPUP_REFUSED);
-        check(sandbox_is(sandbox_leaf_does("open"),"null","open") &&
-              frames_record_times(SANDBOX_POPUP_REFUSED)==refused+1,
-              "frames sandbox: window.open from a frame without allow-popups is null and a line on the record");
-        frames_load_drop();
+        static const char *const without[]={"allow-scripts","allow-scripts allow-popups-to-escape-sandbox"};
+        for (int i=0;i<2;i++) {
+            sandbox_leaf_open(without[i]);
+            unsigned long refused=frames_record_times(SANDBOX_POPUP_REFUSED);
+            check(sandbox_is(sandbox_leaf_does("open"),"null","open") &&
+                  frames_record_times(SANDBOX_POPUP_REFUSED)==refused+1,
+                  i==0 ? "frames sandbox: window.open from a frame without allow-popups is null and a line on the record"
+                       : "frames sandbox: and so with allow-popups-to-escape-sandbox alone");
+            frames_load_drop();
+        }
         sandbox_leaf_open("allow-scripts allow-popups");
         check(sandbox_is(sandbox_leaf_does("open"),"null","allow-popups alone"),
               "frames sandbox: allow-popups alone opens nothing (no sandboxed window is made)");
-        frames_load_drop();
-    }
-
-    /* AUTOFOCUS is refused in a sandboxed document, of the page's origin
-     * or not. */
-    {
-        fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,"<input id=i autofocus>");
-        frames_load_page("<p id=out>-</p><iframe id=a sandbox='allow-scripts allow-same-origin' src=f.html></iframe>",
-                         "https://fixture.test/page",true);
-        frames_scripts_settle();
-        check(sandbox_is(sandbox_read("frames[0].document.activeElement.tagName"),"BODY","autofocus"),
-              "frames sandbox: an autofocus candidate in a sandboxed frame is not focused");
         frames_load_drop();
     }
 
@@ -474,7 +491,10 @@ static void frames_sandbox_cases(void) {
         const yonder_picture_job_t *pj=frames_picture_out();
         check(a!=NULL && pj!=NULL && pj->generation==a->identity && pj->hooks.referrer[0]=='\0',
               "frames sandbox: an opaque frame's picture is asked for with no Referer");
-        check(yonder_scripts_referrer(blank_member(a))==NULL,
+        /* Touched, so its document has a member to ask. */
+        sandbox_touch();
+        a=frames_of(&g.page,"a");
+        check(a!=NULL && blank_member(a)!=NULL && yonder_scripts_referrer(blank_member(a))==NULL,
               "frames sandbox: and its scripts' requests name none");
         frames_load_drop();
         fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,"<p id=x>f</p><img src=a.png>");

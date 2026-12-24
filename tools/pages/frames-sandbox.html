@@ -5,7 +5,7 @@
 body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
 main{max-width:900px;margin:24px auto;padding:0 24px}
 h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
-#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
 iframe{width:400px;height:90px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
 </style>
 <main>
@@ -22,7 +22,12 @@ asks the second frame to navigate this page, which its sandbox refuses
 (no <code>allow-top-navigation</code>), so this page stays where it is.
 With <code>frames = on</code> and <code>scripts = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code>, as it
-does in other browsers. Each line goes to the console too.</p>
+does in other browsers. Opened as a local file, the first frame is another
+origin than this page (each local file is an origin of its own), so this
+page may not read it: its first two lines begin with dashes and say they
+are not checked, the title counts only the lines that were (4/4 before
+your presses), and the first frame's own text says what it did.
+Each line goes to the console too.</p>
 <p>The two green frames are for you: press <b>Send</b> in each. The
 first has <code>allow-scripts</code> without <code>allow-forms</code>, so
 your press submits nothing and its form hears no submit event; the second
@@ -36,18 +41,28 @@ frame cancels, so nothing navigates). Each press adds a line below.</p>
 <ol id="out"></ol>
 <script>
 var results = [], heard = {}, done = false;
-var start = location.href;
+var start = location.href, local = location.protocol === 'file:';
 function line(what, ok) { results.push([what, ok]); }
 function finish() {
     if (done) return;
     done = true;
     var a = document.getElementById('a');
-    var ran;
-    try { ran = a.contentDocument.getElementById('ran').textContent; } catch (e) { ran = e.name; }
-    line('the frame without allow-scripts runs no script (it reads: ' + ran + ')', ran === 'script did not run');
-    var ns;
-    try { ns = a.contentDocument.querySelector('noscript p') !== null; } catch (e) { ns = false; }
-    line('and shows its noscript as markup', ns);
+    if (local) {
+        // A local file is an origin of its own, so the first frame's file
+        // is another origin than this one and its document is not ours to
+        // read: these two are the frame's own text to read, not lines.
+        line('not checked from a local file: this page may not read its first frame; the frame\'s own text above ' +
+             'says what it did ("script did not run" means it ran none)', null);
+        line('not checked from a local file: nor whether it shows its noscript ("noscript shown: scripts are off ' +
+             'here" in the frame means it does)', null);
+    } else {
+        var ran;
+        try { ran = a.contentDocument.getElementById('ran').textContent; } catch (e) { ran = e.name; }
+        line('the frame without allow-scripts runs no script (it reads: ' + ran + ')', ran === 'script did not run');
+        var ns;
+        try { ns = a.contentDocument.querySelector('noscript p') !== null; } catch (e) { ns = false; }
+        line('and shows its noscript as markup', ns);
+    }
     var h = heard.hello;
     line('the frame with allow-scripts runs its script, its origin null' + (h ? ' (it said ' + h.origin + ')' : ' (it said nothing)'),
          !!h && h.origin === 'null');
@@ -63,13 +78,16 @@ function finish() {
     console.log('RESULT ' + document.title);
     for (var k = 0; k < presses.length; k++) press(presses[k]);
 }
+// A line is pass (true), FAIL (false) or not checked (null), which the
+// title's count leaves out: the title bar has room for the count alone.
 function show(r) {
     var item = document.createElement('li');
-    item.className = r[1] ? 'pass' : 'fail';
-    item.textContent = (r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    item.className = r[1] === null ? 'note' : r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] === null ? '----  ' : r[1] ? 'pass  ' : 'FAIL  ') + r[0];
     document.getElementById('out').appendChild(item);
     shown.push(r);
-    document.title = 'frames sandbox ' + shown.filter(function (s) { return s[1]; }).length + '/' + shown.length;
+    var checked = shown.filter(function (s) { return s[1] !== null; });
+    document.title = 'frames sandbox ' + checked.filter(function (s) { return s[1]; }).length + '/' + checked.length;
     console.log(item.textContent);
 }
 // A person's press on Send in frame c or d, as a line of its own.
