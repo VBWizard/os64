@@ -2777,17 +2777,19 @@ static int creatable(const char *name, int *ui)
     return C_REFUSED;
 }
 
-static JSValue create_event(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
+/* `ctx` is the realm the event is made in, `own` the member's own, where
+ * what the name's checks throw is made (as Chrome 159 makes them). */
+static JSValue create_event(os64_dom_t *dom, JSContext *own, JSContext *ctx, int argc, JSValueConst *argv)
 {
     int as = C_EVENT, ui = D_UI_NONE;
     if (dom->options.modern) {
-        if (argc < 1) return JS_ThrowTypeError(ctx, "createEvent needs an interface's name");
+        if (argc < 1) return JS_ThrowTypeError(own, "createEvent needs an interface's name");
         DString name = {0};
-        if (!d_string(dom, ctx, argv[0], &name)) return JS_EXCEPTION;
+        if (!d_string(dom, own, argv[0], &name)) return JS_EXCEPTION;
         /* d_string makes a NUL U+FFFD, which no name on the table holds. */
         as = creatable(name.data, &ui);
         d_string_free(dom, &name);
-        if (as == C_REFUSED) return d_error(ctx, "NotSupportedError", "createEvent does not know that interface");
+        if (as == C_REFUSED) return d_error(own, "NotSupportedError", "createEvent does not know that interface");
     }
     if (as == C_UI && dom->ui_prototypes[ui] != NULL) {
         JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[ui]->value, "", false, false, false);
@@ -2837,10 +2839,22 @@ static JSValue create_event(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCo
 static JSValue event_construct(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                                int magic, JSValue *data)
 {
-    (void)self;
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (magic == 1) return create_event(dom, ctx, argc, argv);
+    if (magic == 1) {
+        /* createEvent makes the event in its document's realm (DOM's "this's
+         * relevant realm"), whichever window's Document.prototype the
+         * member was taken from: the binding the document was made in
+         * (d_creation_owner, as d_wrap reads it). What it throws is made in
+         * the member's own realm. */
+        const os64_html_node_t *document = d_node(dom, ctx, self);
+        if (document == NULL) return JS_EXCEPTION;
+        if (document->kind != OS64_HTML_DOCUMENT) return d_throw_receiver(ctx, "Expected a document");
+        if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+            return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+        os64_dom_t *owner = d_creation_owner(dom, document);
+        return create_event(owner, ctx, d_receiver_realm(owner, ctx), argc, argv);
+    }
     return d_event_construct(dom, ctx, argc, argv, JS_UNDEFINED);
 }
 
