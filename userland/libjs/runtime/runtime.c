@@ -953,29 +953,108 @@ JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out,
     return true;
 }
 
-/* An Error's head as Error.prototype.toString lays it out, from the
- * strings it holds as data (error_fields): no getter, no trap. */
-static void diagnostic_error(JSContext *context, JSValueConst error, os64_js_outcome_t *out)
+JS_PUBLIC int os64_js_error_field(JSContext *context, JSValueConst value, const char *key, JSValue *out)
 {
+    *out = JS_UNDEFINED;
+    if (!JS_IsObject(value)) return 0;
+    JSAtom atom = JS_NewAtom(context, key);
+    if (atom == JS_ATOM_NULL) return -1;
+    int status = 0;
+    JSValue at = JS_DupValue(context, value);
+    while (JS_IsObject(at) && JS_GetValueKind(context, at) != JS_VALUE_KIND_PROXY) {
+        JSPropertyDescriptor desc;
+        int has = JS_GetOwnProperty(context, &desc, at, atom);
+        if (has < 0) {
+            status = -1;
+            break;
+        }
+        if (has > 0) {
+            if (!(desc.flags & JS_PROP_GETSET) && JS_IsString(desc.value)) *out = desc.value;
+            else JS_FreeValue(context, desc.value);
+            JS_FreeValue(context, desc.getter);
+            JS_FreeValue(context, desc.setter);
+            break;
+        }
+        JSValue next = JS_GetPrototype(context, at);
+        JS_FreeValue(context, at);
+        at = next;
+        if (JS_IsException(at)) {
+            at = JS_UNDEFINED;
+            status = -1;
+        }
+    }
+    JS_FreeValue(context, at);
+    JS_FreeAtom(context, atom);
+    return status;
+}
+
+typedef struct {
+    const char *text;
+    size_t length;
+} ErrorPiece;
+
+/* The pieces of an Error's head, from its name and message by length
+ * (either may be empty, neither NULL; a NUL inside is text):
+ * os64_js_error_head says how they are laid out. How many of pieces[] to
+ * write. */
+static int error_head_pieces(const char *name, size_t name_length, const char *message,
+                             size_t message_length, ErrorPiece pieces[3])
+{
+    if (name_length == 0 || message_length == 0) {
+        pieces[0] = name_length == 0 ? (ErrorPiece){message, message_length} : (ErrorPiece){name, name_length};
+        return 1;
+    }
+    pieces[0] = (ErrorPiece){name, name_length};
+    pieces[1] = (ErrorPiece){": ", 2};
+    pieces[2] = (ErrorPiece){message, message_length};
+    return 3;
+}
+
+JS_PUBLIC bool os64_js_error_head(JSContext *context, JSValueConst error, char *out, size_t cap, bool *truncated)
+{
+    if (truncated != NULL) *truncated = false;
+    if (out == NULL || cap == 0) return false;
+    out[0] = 0;
     JSValue fields[3];
     if (error_fields(context, error, fields) < 0) {
         discard_exception(context);
-        return;
+        return false;
     }
-    const char *name = JS_IsUndefined(fields[0]) ? NULL : JS_ToCString(context, fields[0]);
-    const char *message = JS_IsUndefined(fields[1]) ? NULL : JS_ToCString(context, fields[1]);
-    if ((name == NULL && !JS_IsUndefined(fields[0])) || (message == NULL && !JS_IsUndefined(fields[1]))) {
+    size_t lengths[2] = {0, 0};
+    const char *name = JS_IsUndefined(fields[0]) ? "" : JS_ToCStringLen(context, &lengths[0], fields[0]);
+    const char *message = JS_IsUndefined(fields[1]) ? "" : JS_ToCStringLen(context, &lengths[1], fields[1]);
+    bool made = name != NULL && message != NULL;
+    if (!made) {
         discard_exception(context);
     } else {
-        const char *shown = name != NULL ? name : "Error", *said = message != NULL ? message : "";
-        int n = shown[0] == 0 ? os64_snprintf(out->message, sizeof(out->message), "%s", said)
-              : said[0] == 0 ? os64_snprintf(out->message, sizeof(out->message), "%s", shown)
-              : os64_snprintf(out->message, sizeof(out->message), "%s: %s", shown, said);
-        if (n < 0 || (size_t)n >= sizeof(out->message)) out->diagnostic_truncated = true;
+        ErrorPiece pieces[3];
+        int count = error_head_pieces(name, lengths[0], message, lengths[1], pieces);
+        size_t at = 0;
+        bool whole = true;
+        for (int i = 0; i < count; i++) {
+            size_t n = pieces[i].length < cap - 1 - at ? pieces[i].length : cap - 1 - at;
+            os64_memcpy(out + at, pieces[i].text, n);
+            at += n;
+            whole = whole && n == pieces[i].length;
+        }
+        out[at] = 0;
+        if (truncated != NULL) *truncated = !whole;
     }
-    if (name != NULL) JS_FreeCString(context, name);
-    if (message != NULL) JS_FreeCString(context, message);
+    if (name != NULL && !JS_IsUndefined(fields[0])) JS_FreeCString(context, name);
+    if (message != NULL && !JS_IsUndefined(fields[1])) JS_FreeCString(context, message);
     for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
+    return made;
+}
+
+/* An Error's head as the uncaught report lays it out (os64_js_error_head):
+ * no getter, no trap. */
+static void diagnostic_error(JSContext *context, JSValueConst error, os64_js_outcome_t *out)
+{
+    char head[sizeof(out->message)];
+    bool cut = false;
+    if (!os64_js_error_head(context, error, head, sizeof(head), &cut)) return;
+    copy_text(out->message, sizeof(out->message), head);
+    out->diagnostic_truncated |= cut;
 }
 
 /* The uncaught report runs what other browsers run for it (CHROME_LIKE.md
@@ -4371,14 +4450,11 @@ static size_t indent_size(uint32_t depth)
     return 2 * (size_t)(depth < CONSOLE_INDENT_MAX ? depth : CONSOLE_INDENT_MAX);
 }
 
-/* Where an Error is written (write_error): its pieces gather here and reach
- * the output a buffer at a time, each line after the first indented as the
- * first was. `indent` is a line's indent owed once something follows its
- * line break, so no line is only an indent. */
+/* Where `print` writes an Error (write_error): its pieces gather here and
+ * reach the output a buffer at a time. */
 typedef struct {
     os64_js_realm_t *realm;
-    uint32_t depth;
-    bool failed, indent;
+    bool failed;
     size_t used;
     char buffer[512];
 } ErrorSink;
@@ -4390,7 +4466,7 @@ static void sink_flush(ErrorSink *sink)
     sink->used = 0;
 }
 
-static void sink_put(ErrorSink *sink, const char *bytes, size_t size)
+static void error_sink(ErrorSink *sink, const char *bytes, size_t size)
 {
     while (size != 0 && !sink->failed) {
         if (sink->used == sizeof(sink->buffer)) sink_flush(sink);
@@ -4402,30 +4478,10 @@ static void sink_put(ErrorSink *sink, const char *bytes, size_t size)
     }
 }
 
-/* Each line after the first indented as the first was. */
-static void error_sink(void *opaque, const char *bytes, size_t size)
-{
-    ErrorSink *sink = opaque;
-    while (size != 0 && !sink->failed) {
-        if (sink->indent && bytes[0] != '\n') {
-            sink_put(sink, kSpaces, indent_size(sink->depth));
-            sink->indent = false;
-        }
-        size_t line = 0;
-        while (line < size && bytes[line] != '\n') line++;
-        bool newline = line < size;
-        if (newline) line++;
-        sink_put(sink, bytes, line);
-        if (newline) sink->indent = true;
-        bytes += line;
-        size -= line;
-    }
-}
-
-/* `key` as a string `object` holds as data, else JS_UNDEFINED: a getter is
- * not called, and `object` is the Error or an ordinary prototype, whose own
- * properties are read without running page code. -1 with the exception
- * pending when the engine cannot allocate. */
+/* `key` as a string `object` holds as its own data, else JS_UNDEFINED: a
+ * getter is not called, and `object` is no Proxy, so its own properties
+ * are read without running page code. -1
+ * with the exception pending when the engine cannot allocate. */
 static int error_field(JSContext *context, JSValueConst object, const char *key, JSValue *out)
 {
     *out = JS_UNDEFINED;
@@ -4442,26 +4498,17 @@ static int error_field(JSContext *context, JSValueConst object, const char *key,
     return 0;
 }
 
-/* An Error's `name`, `message` and `stack` (fields[0] to [2]) as error_field
- * reads them, the first two from its prototype as well when the Error has
- * none and that prototype is an ordinary object (a Proxy's traps would be
- * page code: DEBTS.md). Each a string or undefined, all undefined on -1. */
+/* An Error's `name` and `message` (fields[0] and [1]) as an uncaught report
+ * reads them (os64_js_error_field: the prototype chain's data, no getter,
+ * no trap), and its own `stack` (fields[2], error_field). Each a string or
+ * undefined, all undefined on -1. */
 static int error_fields(JSContext *context, JSValueConst error, JSValue fields[3])
 {
-    static const char *const kKeys[3] = {"name", "message", "stack"};
     for (int i = 0; i < 3; i++) fields[i] = JS_UNDEFINED;
-    JSValue prototype = JS_GetPrototype(context, error), plain = JS_NewObject(context);
-    int status = JS_IsException(prototype) || JS_IsException(plain) ? -1 : 0;
-    bool ordinary = status == 0 && JS_IsObject(prototype) &&
-                    (JS_GetClassID(prototype) == JS_GetClassID(plain) ||
-                     JS_GetClassID(prototype) == JS_GetClassID(error));
-    for (int i = 0; i < 3 && status == 0; i++) {
-        status = error_field(context, error, kKeys[i], &fields[i]);
-        if (status == 0 && i < 2 && JS_IsUndefined(fields[i]) && ordinary)
-            status = error_field(context, prototype, kKeys[i], &fields[i]);
-    }
-    JS_FreeValue(context, prototype);
-    JS_FreeValue(context, plain);
+    int status = os64_js_error_field(context, error, "name", &fields[0]);
+    if (status == 0) status = os64_js_error_field(context, error, "message", &fields[1]);
+    if (status == 0 && JS_GetValueKind(context, error) != JS_VALUE_KIND_PROXY)
+        status = error_field(context, error, "stack", &fields[2]);
     if (status < 0)
         for (int i = 0; i < 3; i++) {
             JS_FreeValue(context, fields[i]);
@@ -4470,29 +4517,15 @@ static int error_fields(JSContext *context, JSValueConst error, JSValue fields[3
     return status;
 }
 
-/* `field`, a string or undefined, through the sink; it is let go of. */
-static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
-{
-    if (JS_IsUndefined(field)) return 0;
-    size_t length;
-    const char *text = JS_ToCStringLen(context, &length, field);
-    JS_FreeValue(context, field);
-    if (text == NULL) return -1;
-    error_sink(sink, text, length);
-    JS_FreeCString(context, text);
-    return 0;
-}
-
-/* An Error as other browsers' consoles print one, with no page code run:
- * its head, the name ("Error" without one) and then ": " and the message
- * when there is one, each a string the Error holds or, failing that, its
- * prototype does when that is an ordinary object (a Proxy's traps would be
- * page code: DEBTS.md); then its own stack on the lines after, less one
- * line break at its end. Under the v8 error dialect a `stack` that is a
- * string is printed alone, less that line break, as Chrome's console
- * prints it: V8 lays the head out at its start, and one the page wrote is
- * shown as written. The dialect asked is the realm's now, which is not the
- * one an Error made before a change of dialect was laid out in (DEBTS.md).
+/* An Error as `print` writes one, with no page code run (a console runs
+ * its ToString instead: console.inc): its head as an uncaught report lays
+ * it out (error_fields, error_head_pieces), then its own stack on the
+ * lines after, less one line break at its end. Under the v8 error dialect
+ * a `stack` that is a string is printed alone, less that line break, as
+ * Chrome's console prints it: V8 lays the head out at its start, and one
+ * the page wrote is shown as written. The dialect asked is the realm's
+ * now, which is not the one an Error made before a change of dialect was
+ * laid out in (DEBTS.md).
  * -1 with the exception pending when the engine cannot allocate. */
 static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
 {
@@ -4509,21 +4542,19 @@ static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
         for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
         return status;
     }
-    if (status == 0 && JS_IsUndefined(fields[0])) error_sink(sink, "Error", 5);
-    if (status == 0) status = sink_string(sink, context, fields[0]);
-    else JS_FreeValue(context, fields[0]);
-    fields[0] = JS_UNDEFINED;
-    if (status == 0 && !JS_IsUndefined(fields[1])) {
-        size_t length;
-        const char *text = JS_ToCStringLen(context, &length, fields[1]);
-        if (text == NULL) status = -1;
-        else {
-            if (length != 0) {
-                error_sink(sink, ": ", 2);
-                error_sink(sink, text, length);
-            }
-            JS_FreeCString(context, text);
+    if (status == 0) {
+        size_t lengths[2] = {0, 0};
+        const char *name = JS_IsUndefined(fields[0]) ? "" : JS_ToCStringLen(context, &lengths[0], fields[0]);
+        const char *message = JS_IsUndefined(fields[1]) ? "" : JS_ToCStringLen(context, &lengths[1], fields[1]);
+        if (name == NULL || message == NULL) {
+            status = -1;
+        } else {
+            ErrorPiece pieces[3];
+            int count = error_head_pieces(name, lengths[0], message, lengths[1], pieces);
+            for (int i = 0; i < count; i++) error_sink(sink, pieces[i].text, pieces[i].length);
         }
+        if (name != NULL && !JS_IsUndefined(fields[0])) JS_FreeCString(context, name);
+        if (message != NULL && !JS_IsUndefined(fields[1])) JS_FreeCString(context, message);
     }
     if (status == 0 && !JS_IsUndefined(fields[2])) {
         size_t length;
@@ -4539,16 +4570,15 @@ static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
     return status;
 }
 
-/* Each value by QuickJS string conversion, spaces between them, but an
- * Error as write_error writes one. `depth` is the open console groups its
- * later lines are indented for. */
+/* `print`'s line: each value by QuickJS string conversion, spaces between
+ * them, but an Error as write_error writes one. */
 static bool write_values(os64_js_realm_t *realm, JSContext *context, int argc,
-                         JSValueConst *args, uint32_t depth, bool *thrown)
+                         JSValueConst *args, bool *thrown)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
     for (int i = 0; i < argc && !observe(runtime); i++) {
         if (JS_IsError(context, args[i])) {
-            ErrorSink sink = {.realm = realm, .depth = depth};
+            ErrorSink sink = {.realm = realm};
             if (i != 0 && !write_output(realm, " ", 1)) return false;
             int status = write_error(&sink, context, args[i]);
             sink_flush(&sink);
@@ -4595,7 +4625,7 @@ static JSValue output_call(JSContext *context, JSValueConst self, int argc,
     JSValue ready = output_ready(realm, context);
     if (JS_IsException(ready)) return ready;
     bool thrown = false;
-    if (write_values(realm, context, argc, args, 0, &thrown) && write_output(realm, "\n", 1))
+    if (write_values(realm, context, argc, args, &thrown) && write_output(realm, "\n", 1))
         return JS_UNDEFINED;
     return thrown ? JS_EXCEPTION : JS_ThrowInternalError(context, "host output failed");
 }

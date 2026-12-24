@@ -2,12 +2,14 @@
 <html><head><meta charset="utf-8"><title>The console runs what Chrome runs</title></head>
 <body>
 <p>A console call runs a page's own functions when they are its hooks: a
-<code>toString</code>, a getter, a Proxy's traps. This page makes Chrome's 1,382
+<code>toString</code>, a getter, a Proxy's traps. This page makes Chrome's 1,512
 calls, less those of methods a console lacks, whose every hook counts itself, and holds the counts against Chrome
 159's for the same calls (CHROME_LIKE.md CL.37 to CL.40). It passes when
-both hook counts below read 0 and no call was lost; calls whose difference
-is the JavaScript engine's own, each booked in DEBTS.md, are counted and
-listed apart. It takes
+both hook counts below read 0, no call ended otherwise than in Chrome and
+no call was lost; calls whose difference is the JavaScript engine's own,
+each booked in DEBTS.md, are counted and listed apart. The two small
+frames are the same-origin and the cross-origin window its class calls
+read. It takes
 a few seconds in Chrome and longer in yonder; the calls' lines go to the
 terminal yonder runs in.</p>
 <p>The page leaves failures on purpose, and yonder's status bar shows them
@@ -25,5 +27,7 @@ the elements its NodeList and HTMLCollection calls read.</p>
 <pre id="sum">running</pre>
 <div id="unlike" style="white-space: pre-wrap; font-family: monospace"></div>
 <pre class="x">one</pre><pre class="x">two</pre>
+<iframe id="same" srcdoc="same origin" width="40" height="20"></iframe>
+<iframe id="cross" sandbox srcdoc="sandboxed" width="40" height="20"></iframe>
 <script src="console-quiet.js"></script>
 </body></html>

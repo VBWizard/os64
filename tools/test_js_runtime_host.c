@@ -318,13 +318,14 @@ static void diagnostic_cases(void)
     check(execute_fixture(runtime, "if(touched)throw Error('getter ran')", &outcome) == OS64_JS_OK,
           "rejection accessors did not execute");
     /* The uncaught report as Chrome's (CHROME_LIKE.md CL.40): an Error's head
-     * from what it holds as data and a Proxy by its kind, running nothing;
-     * any other object by ToString. */
+     * from what its chain holds as data and a Proxy by its kind, running
+     * nothing; any other object by ToString. A name held by an accessor is
+     * no name, and nothing further up is asked. */
     check(execute_fixture(runtime,
           "globalThis.ran='';class GE extends Error{};"
           "Object.defineProperty(GE.prototype,'name',{get(){ran+='name';return 'G'}});"
           "const g=new GE('held');g.toString=function(){ran+='toString';return 'T'};throw g", &outcome) ==
-          OS64_JS_EXCEPTION && strstr(outcome.message, "Error: held") != NULL, "an uncaught Error's head is its data");
+          OS64_JS_EXCEPTION && strcmp(outcome.message, "held") == 0, "an uncaught Error's head is its data");
     check(execute_fixture(runtime,
           "throw new Proxy(new Error('p'),{get(){ran+='get'},getPrototypeOf(){ran+='proto';return null}})",
           &outcome) == OS64_JS_EXCEPTION && strcmp(outcome.message, "[object Proxy]") == 0,
@@ -335,6 +336,40 @@ static void diagnostic_cases(void)
           strcmp(outcome.message, "Symbol(thrown)") == 0, "an uncaught Symbol is its description");
     check(execute_fixture(runtime, "if(ran!=='plain')throw Error('ran '+ran)", &outcome) == OS64_JS_OK,
           "the uncaught report ran only the plain object's ToString");
+    /* The name and the message: the first of each on the whole chain, as
+     * data (chrome_f317r.txt's `uncaught` rows). */
+    static const struct { const char *script, *head, *name; } kHeads[] = {
+        {"class A extends TypeError{};class B extends A{};class C extends B{};throw new C('m')", "TypeError: m",
+         "a name three up"},
+        {"var e=new Error('m'),p=e;for(var i=0;i<10;i++){var q=Object.create(Object.getPrototypeOf(p));"
+         "Object.setPrototypeOf(p,q);p=q}p.name='Top';throw e", "Top: m", "a name ten up"},
+        {"var e=new Error('m'),p=Object.create(Error.prototype);Object.defineProperty(p,'name',{get(){ran+='g'}});"
+         "Object.setPrototypeOf(e,Object.create(p));throw e", "m",
+         "an accessor name, nothing further up asked"},
+        {"var e=new Error('m');e.name=42;throw e", "m", "a name that is not a string"},
+        {"var e=new Error('m');e.name='';throw e", "m", "an empty name"},
+        {"var e=new Error('m');Object.setPrototypeOf(e,null);throw e", "m", "no name on the chain"},
+        {"var e=new Error('m');Object.setPrototypeOf(e,new Proxy(Error.prototype,{get(){ran+='p'},"
+         "getOwnPropertyDescriptor(){ran+='p'}}));throw e", "m", "a Proxy ends the walk, asked nothing"},
+        {"var e=new Error('m'),n=Object.create(new Proxy(Error.prototype,{get(){ran+='p'}}));n.name='Named';"
+         "Object.setPrototypeOf(e,n);throw e", "Named: m", "a name before the Proxy"},
+        {"var f=function(){};Object.setPrototypeOf(f,Error.prototype);var e=new Error('m');"
+         "Object.setPrototypeOf(e,Object.create(f));throw e", "f: m", "a function's own name"},
+        {"var e=new Error();Object.defineProperty(e,'message',{get(){ran+='m'}});throw e", "Error",
+         "an accessor message"},
+        {"var e=new Error();Object.setPrototypeOf(e,Object.create(Object.create(Error.prototype,"
+         "{message:{value:'pm'}})));throw e", "Error: pm", "a message two up"},
+    };
+    for (size_t i = 0; i < sizeof(kHeads) / sizeof(kHeads[0]); i++) {
+        char name[96];
+        snprintf(name, sizeof(name), "an uncaught Error's head: %s", kHeads[i].name);
+        char script[512];
+        snprintf(script, sizeof(script), "(function(){%s})()", kHeads[i].script);
+        check(execute_fixture(runtime, script, &outcome) == OS64_JS_EXCEPTION &&
+              strcmp(outcome.message, kHeads[i].head) == 0, name);
+    }
+    check(execute_fixture(runtime, "if(ran!=='plain')throw Error('ran '+ran)", &outcome) == OS64_JS_OK,
+          "the heads ran no getter and no trap");
     os64_js_destroy(runtime);
 }
 
@@ -878,10 +913,10 @@ static void console_error_cases(void)
           "const k=new Error('z');delete k.stack;Object.setPrototypeOf(k,new Proxy({},{getOwnPropertyDescriptor(){"
           "throw Error('trap ran')}}));print(k);",
           &outcome) == OS64_JS_OK, "Errors with page-made fields printed");
-    static const char third[] = "Error: pre-mmm\nat a\nat b\nRangeError: a\0b\nError: q\n";
+    static const char third[] = "Error: pre-mmm\nat a\nat b\nRangeError: a\0b\nq\n";
     check(output_len > sizeof(third) - 1 && memcmp(output, third, sizeof(third) - 1) == 0,
           "concatenated message and stack whole, a NUL kept, an accessor name not called");
-    check(output_len >= 9 && memcmp(output + output_len - 9, "Error: z\n", 9) == 0,
+    check(output_len >= 3 && memcmp(output + output_len - 3, "\nz\n", 3) == 0,
           "a Proxy prototype is not asked");
     /* Under the v8 dialect a stack begins with the head, so it is printed
      * alone, as Chrome's console prints it; one the page wrote is too. */
@@ -939,7 +974,9 @@ static JSValue console_stop(JSContext *context, JSValueConst self, int argc, JSV
 }
 
 /* `body` after the harness, in a fresh runtime with the console on handle
- * 44; the outcome's status. */
+ * 44, in the v8 error dialect while console_v8 is set; the outcome's
+ * status. */
+static bool console_v8;
 static os64_js_status_t console_page(const os64_js_config_t *config, const char *body, os64_js_outcome_t *outcome)
 {
     reset_io("");
@@ -954,7 +991,9 @@ static os64_js_status_t console_page(const os64_js_config_t *config, const char 
         install_native(runtime, "mark", console_mark) >= 0 && install_native(runtime, "stop", console_stop) >= 0) {
         strcpy(source, kConsoleHarness);
         strcat(source, body);
-        status = execute_fixture(runtime, source, outcome);
+        JSContext *context = console_v8 ? os64_js_context(runtime, OS64_JS_ABI_ID, outcome) : NULL;
+        if (!console_v8 || (context != NULL && JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0))
+            status = execute_fixture(runtime, source, outcome);
     }
     free(source);
     os64_js_destroy(runtime);
@@ -1017,7 +1056,8 @@ static void console_quiet_cases(void)
         "[object Arguments] [object Object] [object Tagged]\n1, 1,,1,\n[object ClassTag]\n"),
         "console: each argument's text runs only what Chrome runs");
 
-    /* The walk's limits (C4), per argument; a refusal writes nothing. */
+    /* The walk's limits (C4), per argument; an argument past one fails, and
+     * a line left empty is not written. */
     status = console_page(&config,
         "function sized(len,c){var x=new Array(len).fill(0);"
         "  Object.defineProperty(x,0,{get(){bump(c+' first');return 'f'}});"
@@ -1040,8 +1080,8 @@ static void console_quiet_cases(void)
           memcmp(console_bytes + console_len - 16, "[object Tagged]\n", 16) == 0,
           "console: 10,000 elements and 33 arrays walked, past either nothing written");
 
-    /* A throw in the text step is the page's: the line is dropped and the
-     * call returns (C5); a hook's own line comes first (C6). */
+    /* A throw in the text step is the page's: its argument fails, leaving no
+     * text, and the call returns (C5); a hook's own line comes first (C6). */
     status = console_page(&config,
         "var e=new Error('x');e.toString=function(){bump('toString');throw Error('boom')};"
         "hooks('error throws',function(){return console.log('before',e)},'toString:1');"
@@ -1057,8 +1097,8 @@ static void console_quiet_cases(void)
         "  console.log('INNER');return 's'}},'tail')},'toString:1');"
         "done()", &outcome);
     check(status == OS64_JS_OK, outcome.message);
-    check(console_output_is("INNER\nOUTER s tail\n"),
-          "console: a dropped line leaves no bytes, and a hook's line comes out first");
+    check(console_output_is("before \nINNER\nOUTER s tail\n"),
+          "console: a failed argument leaves no text, an empty line no bytes, and a hook's line comes out first");
 
     /* The Formatter (C2), and the methods without one. */
     status = console_page(&config,
@@ -1167,8 +1207,8 @@ static void console_quiet_cases(void)
     check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
           "console: a native's uncatchable throw in a hook leaves the call, the runtime not failed");
     /* A stack overflow is the page's like any throw: a hook that logs
-     * itself drops the innermost line and returns; under %s it leaves the
-     * call (chrome_f317_overflow.txt). */
+     * itself fails the innermost argument, so that line is not written, and
+     * returns; under %s it leaves the call (chrome_f317_overflow.txt). */
     status = console_page(&config,
         "var depth=0,e=new Error('m');delete e.stack;"
         "e.toString=function(){depth++;console.log(this);return 'x'};"
@@ -1181,6 +1221,153 @@ static void console_quiet_cases(void)
         all_x = console_bytes[i] == 'x' && console_bytes[i + 1] == '\n';
     check(status == OS64_JS_OK && console_marks == 1 && all_x,
           "console: a self-logging hook's overflow drops its line in the text step and throws under %s");
+}
+
+/* EACH ARGUMENT FAILS BY ITSELF (C5 restated, chrome_f317r.txt's `arg`,
+ * `elem`, `get`, `after`, `limit` and `empty` rows): a failed argument
+ * leaves no text and the next is described; inside one, a description that
+ * throws stops the walk, a read that throws is skipped and the walk goes on
+ * to the next text. */
+static const char kConsoleFailing[] =
+    "function et(c){var e=new Error(c);delete e.stack;e.toString=function(){bump('toString '+c);throw Error(c)};"
+    "  return e}"
+    "function tg(c){return {get [Symbol.toStringTag](){bump('tag '+c);return c}}}"
+    "function tb(c){return {get [Symbol.toStringTag](){bump('tag '+c);throw Error(c)}}}"
+    "function gt(a,i){Object.defineProperty(a,i,{get(){bump('get');throw Error('g')}});return a}"
+    "function nest(n){var x=[],c=x;for(var i=1;i<n;i++){var m=[];c.push(m);c=m}return x}";
+
+static os64_js_status_t console_failing_page(const os64_js_config_t *config, const char *body,
+                                             os64_js_outcome_t *outcome)
+{
+    char *source = malloc(sizeof(kConsoleFailing) + strlen(body) + 1);
+    if (source == NULL) return OS64_JS_HOST_FAILURE;
+    strcpy(source, kConsoleFailing);
+    strcat(source, body);
+    os64_js_status_t status = console_page(config, source, outcome);
+    free(source);
+    return status;
+}
+
+static void console_argument_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    /* The arguments, under each method with data and each directive. */
+    os64_js_status_t status = console_failing_page(&config,
+        "hooks('first',function(){return console.log(et('a'),tg('b'),'p')},'tag b:1 toString a:1');"
+        "hooks('middle',function(){return console.log(tg('a'),et('b'),'p')},'tag a:1 toString b:1');"
+        "hooks('last',function(){return console.log(tg('a'),'p',et('b'))},'tag a:1 toString b:1');"
+        "hooks('alone',function(){return console.log(et('a'))},'toString a:1');"
+        "hooks('twice',function(){return console.log(et('a'),et('b'))},'toString a:1 toString b:1');"
+        "hooks('info',function(){return console.info(et('a'),tg('b'))},'tag b:1 toString a:1');"
+        "hooks('error',function(){return console.error(et('a'),tg('b'))},'tag b:1 toString a:1');"
+        "hooks('assert',function(){return console.assert(false,et('a'),tg('b'))},'tag b:1 toString a:1');"
+        "hooks('%o',function(){return console.log('<%o>',et('a'),tg('b'))},'tag b:1 toString a:1');"
+        "hooks('%_',function(){return console.log('<%_> <%s>',tg('a'),'B')},'tag a:1');"
+        "hooks('%_ fails',function(){return console.log('%_|',et('a'),'z')},'toString a:1');"
+        "hooks('empty',function(){console.log('');console.log();console.log([]);console.info('')},'0');"
+        "hooks('two empty',function(){return console.log('','')},'0');"
+        "hooks('group, its label failed',function(){return console.group(et('a'))},'toString a:1');"
+        "console.log('in');console.groupEnd();console.log('out');"
+        "done()", &outcome);
+    check(status == OS64_JS_OK, outcome.message);
+    check(console_output_is(" [object b] p\n[object a]  p\n[object a] p \n \n [object b]\n [object b]\n"
+                            "Assertion failed  [object b]\n<> [object b]\n<> <B>\n| z\n \n  in\nout\n"),
+          "console: a failed argument leaves no text, the next described; an empty line is not written; "
+          "a group whose label failed opens");
+
+    /* Inside an argument. */
+    status = console_failing_page(&config,
+        "hooks('description stops',function(){return console.log([tg('a'),et('b'),tg('c')])},"
+        "  'tag a:1 toString b:1');"
+        "hooks('then an argument',function(){return console.log([tg('a'),et('b'),tg('c')],'q')},"
+        "  'tag a:1 toString b:1');"
+        "hooks('tag throw stops',function(){return console.log([tg('a'),tb('b'),tg('c')])},'tag a:1 tag b:2');"
+        "hooks('read skipped',function(){return console.log(gt([tg('a'),0,tg('c')],1))},'get:1 tag a:1 tag c:1');"
+        "hooks('reads skipped',function(){return console.log(gt(gt([0,0,tg('c')],0),1))},'get:2 tag c:1');"
+        "var self=[];self.push(self);"
+        "hooks('no text yet',function(){return console.log(gt([0,null,undefined,new Proxy({},{}),self,tg('c'),"
+        "  tg('d')],0))},'get:1 tag c:1');"
+        "hooks('string stops',function(){return console.log(gt([0,'x',tg('c')],0))},'get:1');"
+        "hooks('number stops',function(){return console.log(gt([0,7,tg('c')],0))},'get:1');"
+        "hooks('nested',function(){return console.log(gt([0,[tg('b')],tg('c')],0))},'get:1 tag b:1');"
+        "hooks('wrapper stops',function(){return console.log(gt([0,Object(Symbol('s')),tg('c')],0))},'get:1');"
+        "var e=new Error('e');delete e.stack;e.toString=function(){bump('toString e');return 'E'};"
+        "hooks('error stops',function(){return console.log(gt([0,e,tg('c')],0))},'get:1 toString e:1');"
+        "hooks('over depth stops',function(){return console.log([tg('a'),nest(33),tg('c')],'q')},'tag a:1');"
+        "hooks('over budget stops',function(){return console.log([tg('a'),new Array(9998).fill(0),tg('c')],"
+        "  tg('d'))},'tag a:1 tag d:1');"
+        "hooks('second argument',function(){return console.log(gt([0,tg('a')],0),tg('b'),tg('c'))},"
+        "  'get:1 tag a:1 tag b:1 tag c:1');"
+        "done()", &outcome);
+    check(status == OS64_JS_OK, outcome.message);
+    check(console_output_is(" q\n q\n [object d]\n [object b] [object c]\n"),
+          "console: a description that throws stops the walk; a read that throws is skipped to the next text");
+    /* Under the v8 dialect an Error is its stack alone, which is text too. */
+    console_v8 = true;
+    status = console_failing_page(&config,
+        "var e=new Error('e');e.stack='STACK';"
+        "hooks('v8 stack after a skipped read',function(){return console.log(gt([0,e,tg('c')],0),'q')},'get:1');"
+        "done()", &outcome);
+    console_v8 = false;
+    check(status == OS64_JS_OK, outcome.message);
+    check(console_output_is(" q\n"), "console: an Error's v8 stack after a skipped read stops the walk");
+
+    /* What a script cannot catch leaves the call wherever it is thrown. */
+    status = console_failing_page(&config,
+        "var t={get [Symbol.toStringTag](){stop()}};try{console.log('a',t,'b')}catch(x){mark()}mark()", &outcome);
+    check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
+          "console: an uncatchable throw from a tag getter, not the last argument, leaves the call");
+    status = console_failing_page(&config,
+        "var k=0,t={get [Symbol.toStringTag](){if(k++)stop();throw Error('t')}};"
+        "try{console.log(t,'b')}catch(x){mark()}mark()", &outcome);
+    check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
+          "console: an uncatchable throw from the ToString after a tag's throw leaves the call");
+    status = console_failing_page(&config,
+        "var u=gt([0,0],0);Object.defineProperty(u,1,{get(){stop()}});"
+        "try{console.log(u,'x')}catch(x){mark()}mark()", &outcome);
+    check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
+          "console: an uncatchable read after a skipped one leaves the call");
+    status = console_failing_page(&config,
+        "try{console.log(et('a'),{get [Symbol.toStringTag](){stop()}},'x')}catch(x){mark()}mark()", &outcome);
+    check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
+          "console: an uncatchable throw after a failed argument leaves the call");
+
+    /* The Symbol and BigInt objects as their primitive, running nothing. */
+    status = console_page(&config,
+        "Object.defineProperty(Symbol.prototype,Symbol.toStringTag,{get(){bump('sym tag');return 'T'},"
+        "  configurable:true});"
+        "Symbol.prototype.toString=function(){bump('sym toString');return 'S'};"
+        "BigInt.prototype.toString=function(){bump('big toString');return 'B'};"
+        "Object.defineProperty(BigInt.prototype,Symbol.toStringTag,{get(){bump('big tag');return 'T'}});"
+        "hooks('wrappers',function(){return console.log(Object(Symbol('q')),Object(10n),"
+        "  [Object(Symbol('r')),Object(5n)])},'0');"
+        "done()", &outcome);
+    check(status == OS64_JS_OK, outcome.message);
+    check(console_output_is("Symbol(q) 10n Symbol(r),5n\n"), "console: a Symbol or BigInt object as its primitive");
+
+    /* The cap never cuts a character: a sequence the cap would split is
+     * left out whole, at every offset of every length. */
+    static const char *const kSequences[] = {"\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80"};
+    static const char *const kEscapes[] = {"\\u00e9", "\\u20ac", "\\ud83d\\ude00"};
+    for (size_t k = 0; k < 3; k++) {
+        size_t size = strlen(kSequences[k]);
+        for (size_t fit = 0; fit <= size; fit++) {
+            char body[128];
+            size_t before = 16384 - fit;
+            snprintf(body, sizeof(body), "console.log('x'.repeat(%zu)+'%s'+'z')", before, kEscapes[k]);
+            status = console_page(&config, body, &outcome);
+            size_t kept = fit == size ? size : 0;
+            char tail[48];
+            snprintf(tail, sizeof(tail), " ... (%zu more bytes)\n", size - kept + 1);
+            bool cut = status == OS64_JS_OK && console_len == before + kept + strlen(tail) &&
+                       console_bytes[before - 1] == 'x' && memcmp(console_bytes + before, kSequences[k], kept) == 0 &&
+                       memcmp(console_bytes + before + kept, tail, strlen(tail)) == 0;
+            char name[96];
+            snprintf(name, sizeof(name), "console: a %zu-byte character with %zu of its bytes inside the cap", size, fit);
+            check(cut, name);
+        }
+    }
 }
 
 /* A worker's console is the same line in line mode: the same steps, the
@@ -2330,7 +2517,7 @@ static void output_cases(void)
     reset_io(""); write_limit = 2;
     helper_cases(42);
     output_transaction_cases(42);
-    const char expected[] = "hi 7 a\0b\n\nconverted\n";
+    const char expected[] = "hi 7 a\0b\nconverted\n";
     check(output_len == sizeof(expected)-1 && memcmp(output, expected, sizeof(expected)-1) == 0,
           "partial output writes preserve spacing, newline and embedded NUL");
     check(input_closes == 0, "output installer does not close borrowed handle");
@@ -5408,7 +5595,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--console")) {
         diagnostic_cases(); output_cases(); console_cases(); console_lines_cases(); console_error_cases();
-        console_quiet_cases(); console_quiet_lines_cases();
+        console_quiet_cases(); console_argument_cases(); console_quiet_lines_cases();
         check(live == 0, "console: native and engine allocations balance");
         printf("libjs console: %u checks, %u failures\n", checks, failures);
         return failures != 0;
@@ -5619,7 +5806,7 @@ int main(int argc, char **argv)
         return 1;
     }
     tracked_allocator_cases(); tracked_construction_cases(); set_prototype_refused_cases(); teardown_cases(); runtime_cases(); clock_cases(); diagnostic_cases(); regexp_unicode_sets_cases(); allocation_cases(); thread_cases();
-    file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_lines_cases(); console_error_cases(); console_quiet_cases(); console_quiet_lines_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
+    file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_lines_cases(); console_error_cases(); console_quiet_cases(); console_argument_cases(); console_quiet_lines_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
     execution_scope_cases(); ledger_cases(); collector_cases(); collector_limit_cases(); failed_code_cases(); failure_record_cases(); recovery_barrier_cases(); child_recovery_cases(); retention_cases(); owner_runtime_failure_cases(); owner_admission_failure_cases(); owner_realm_failure_cases(); owner_scope_failure_cases(); owner_failure_host_cases(); owner_setup_failure_cases(); owner_rejection_host_cases(); owner_task_host_cases(); owner_provider_host_cases(); owner_settings_host_cases(); owner_invocation_host_cases(); owner_callback_host_cases();
     realm_cases(); finalization_task_recovery_cases(); realm_host_cases(); promise_failure_cases(); finalization_failure_cases(); import_failure_cases(); neutral_promise_failure_cases();
     job_payload_cases();

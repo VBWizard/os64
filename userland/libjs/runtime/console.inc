@@ -11,39 +11,46 @@
  *   2. The Formatter (console_formatted), for the methods that have one and
  *      only when the first argument is a string: `%s` is String(x), `%d`
  *      and `%i` parseInt(x, 10), `%f` parseFloat(x), a Symbol NaN for the
- *      last three; a throw leaves the call. No other directive converts.
- *   3. Each argument's text (console_value): a string, number, boolean,
- *      null or undefined as itself; a Symbol as String(x) and a BigInt as
- *      its digits and `n`, neither running anything; a Proxy as
- *      `[object Proxy]`, asking it nothing; a String, Number or Boolean
- *      object as its primitive; an Array element by element by [[Get]]
- *      (each by these rules, null and undefined empty, an array already
- *      being walked empty, joined with ","); an Error, function, RegExp or
- *      Date by ToString; any other object by the language's own
- *      Object.prototype.toString, whose one [[Get]] is @@toStringTag. A
- *      throw here is the page's and is not seen: the exception is cleared
- *      and the line dropped (a tag that throws is followed by ToString of
- *      the value first, the line dropped whatever that gives). So is an
- *      argument that would walk more than CONSOLE_ARRAY_BUDGET elements,
- *      counted by each array's length as it is entered, or more than
- *      CONSOLE_ARRAY_DEPTH arrays deep. Those two numbers are Chrome's: a
+ *      last three; a throw leaves the call. `%o`, `%O`, `%c` and `%_`
+ *      take their argument and convert nothing.
+ *   3. Each argument's text (console_argument), each argument by itself: a
+ *      string, number, boolean, null or undefined as itself; a Symbol as
+ *      String(x) and a BigInt as its digits and `n`, neither running
+ *      anything; a Proxy as `[object Proxy]`, asking it nothing; a String,
+ *      Number, Boolean, Symbol or BigInt object as its primitive; an Array
+ *      element by element by [[Get]] (each by these rules, null and
+ *      undefined empty, an array already being walked empty, joined with
+ *      ","); an Error, function, RegExp or Date by ToString; any other
+ *      object by the language's own Object.prototype.toString, whose one
+ *      [[Get]] is @@toStringTag (when that throws, the value's ToString
+ *      runs next). A throw here is the page's and is not seen: the
+ *      exception is cleared and the ARGUMENT FAILS, its text empty, the
+ *      arguments after it described as ever (console_threw). A throwing
+ *      description stops the argument's walk; a throwing element read is
+ *      skipped and the walk goes on until the next text it would add
+ *      (console_text_value), whose hooks run first. An argument that
+ *      would walk more than CONSOLE_ARRAY_BUDGET elements, counted by each
+ *      array's length as it is entered, or more than CONSOLE_ARRAY_DEPTH
+ *      arrays deep, fails the same way. Those two numbers are Chrome's: a
  *      page can count the getters they let run.
  *
  * What a script cannot catch is not the page's to lose: the engine's
  * interrupt, an exception a native marked uncatchable, and any exception
  * while the runtime has failed (its memory, its time), stays pending and
- * leaves the call as it would leave any native (console_threw). A stack overflow is an exception like another:
- * in step 3 its line is dropped, in steps 1 and 2 it leaves the call, as in
- * Chrome.
+ * leaves the call as it would leave any native (console_threw). A stack
+ * overflow is an exception like another: in step 3 its argument fails, in
+ * steps 1 and 2 it leaves the call, as in Chrome.
  *
- * The line is yonder's: the indent, the head, and each argument's text,
- * the Formatter's directives replaced in it (`%c` and its argument's text
- * removed, `%%` as `%`, a directive with no argument left as written), an
- * Error that holds its own `stack` as a data string shown by that stack,
- * and the whole built before anything is written, then written with ONE
- * write_output, so a hook's own line comes out first and a dropped line
- * leaves nothing behind. The text stops at CONSOLE_TEXT_CAP bytes; the
- * steps still run to the end. DIVERGENCES.md § The console's text. */
+ * The line is yonder's: the indent, the head, and each argument's text, a
+ * space between them, the Formatter's directives replaced in it (`%c` and
+ * `%_` and their argument's text removed, `%%` as `%`, a directive with no
+ * argument left as written), an Error that holds its own `stack` as a
+ * data string shown by that stack, and the whole built before anything is
+ * written, then written with ONE write_output, so a hook's own line comes
+ * out first and a failed argument leaves nothing behind. A line that holds
+ * nothing past its indent is not written, as Chrome's log writes none for
+ * an empty text. The text stops at CONSOLE_TEXT_CAP bytes; the steps still
+ * run to the end. DIVERGENCES.md § The console's text. */
 
 #define CONSOLE_ARRAY_BUDGET 10000u
 #define CONSOLE_ARRAY_DEPTH 33u
@@ -52,9 +59,10 @@
 #define CONSOLE_TEXT_TAIL 48u
 #define CONSOLE_TEXT_INLINE 512u
 
-/* A step's result: its text kept; the line dropped, nothing pending; or the
- * call left, the exception pending. */
-enum { CONSOLE_DESCRIBED, CONSOLE_DROPPED, CONSOLE_FAILED };
+/* A step's result: its text kept; the argument failed, nothing pending (its
+ * walk stops, its text is dropped); or the call left, the exception
+ * pending. */
+enum { CONSOLE_DESCRIBED, CONSOLE_STOPPED, CONSOLE_FAILED };
 
 typedef struct {
     JSContext *context;
@@ -65,7 +73,8 @@ typedef struct {
     bool out_of_memory;
     size_t indent;              /* bytes of indent for a line after a line break */
     bool owed;                  /* a line break was written: its indent is owed */
-    uint32_t muted;             /* inside `%c`'s argument: run its steps, keep no text */
+    uint32_t muted;             /* inside `%c`'s or `%_`'s argument: run its steps, keep no text */
+    bool caught;                /* the argument met a throw: it has failed */
     uint32_t budget, depth;
     void *path[CONSOLE_ARRAY_DEPTH];
     char inline_text[CONSOLE_TEXT_INLINE + CONSOLE_TEXT_TAIL];
@@ -78,7 +87,7 @@ static void console_text_open(ConsoleText *s, os64_js_realm_t *realm, size_t ind
     s->text = s->inline_text;
     s->used = s->over = 0;
     s->room = CONSOLE_TEXT_INLINE;
-    s->out_of_memory = s->owed = false;
+    s->out_of_memory = s->owed = s->caught = false;
     s->indent = indent;
     s->muted = s->budget = s->depth = 0;
 }
@@ -159,21 +168,27 @@ static void console_text_end(ConsoleText *s)
 }
 
 /* A step threw. A script-catchable exception is the page's: cleared, and
- * the line dropped. One no script can catch, or any while the runtime has
- * failed, stays pending and leaves the call. */
+ * the argument failed. One no script can catch, or any while the runtime
+ * has failed, stays pending and leaves the call. */
 static int console_threw(ConsoleText *s)
 {
     if (JS_IsUncatchableException(s->context) || observe(s->runtime)) return CONSOLE_FAILED;
     discard_exception(s->context);
-    return CONSOLE_DROPPED;
+    s->caught = true;
+    return CONSOLE_STOPPED;
 }
 
 /* `string`'s text; it is let go of. A value that is not a string is
  * converted the way a number, boolean, null or undefined converts, which
- * runs nothing. */
+ * runs nothing. Text an argument that has failed would add stops its walk
+ * instead, after the hooks that made it, as in Chrome. */
 static int console_text_value(ConsoleText *s, JSValue string)
 {
     if (JS_IsException(string)) return console_threw(s);
+    if (s->caught) {
+        JS_FreeValue(s->context, string);
+        return CONSOLE_STOPPED;
+    }
     size_t length;
     const char *text = s->muted != 0 ? NULL : JS_ToCStringLen(s->context, &length, string);
     JS_FreeValue(s->context, string);
@@ -196,13 +211,14 @@ static int console_primitive(ConsoleText *s, JSValueConst value, bool element)
 static int console_value(ConsoleText *s, JSValueConst value, bool element);
 
 /* An Array by [[Get]] of each index, below its length: an index getter
- * runs, and a hole is read through the prototype chain. */
+ * runs, and a hole is read through the prototype chain. A read that
+ * throws fails the argument and is skipped; the walk goes on. */
 static int console_array(ConsoleText *s, JSValueConst array)
 {
     void *self = JS_VALUE_GET_PTR(array);
     for (uint32_t i = 0; i < s->depth; i++)
         if (s->path[i] == self) return CONSOLE_DESCRIBED;
-    if (s->depth == CONSOLE_ARRAY_DEPTH) return CONSOLE_DROPPED;
+    if (s->depth == CONSOLE_ARRAY_DEPTH) return CONSOLE_STOPPED;
     /* An Array's length is its own data property: reading it runs nothing. */
     int64_t length = 0;
     JSValue held = JS_GetPropertyStr(s->context, array, "length");
@@ -211,14 +227,18 @@ static int console_array(ConsoleText *s, JSValueConst array)
         return console_threw(s);
     }
     JS_FreeValue(s->context, held);
-    if (length < 0 || (uint64_t)length > s->budget) return CONSOLE_DROPPED;
+    if (length < 0 || (uint64_t)length > s->budget) return CONSOLE_STOPPED;
     s->budget -= (uint32_t)length;
     s->path[s->depth++] = self;
     int result = CONSOLE_DESCRIBED;
     for (int64_t i = 0; i < length && result == CONSOLE_DESCRIBED; i++) {
         if (i != 0) console_text_put(s, ",", 1);
         JSValue element = JS_GetPropertyUint32(s->context, array, (uint32_t)i);
-        result = JS_IsException(element) ? console_threw(s) : console_value(s, element, true);
+        if (JS_IsException(element)) {
+            if (console_threw(s) == CONSOLE_FAILED) result = CONSOLE_FAILED;
+            continue;
+        }
+        result = console_value(s, element, true);
         JS_FreeValue(s->context, element);
     }
     s->depth--;
@@ -232,7 +252,7 @@ static int console_array(ConsoleText *s, JSValueConst array)
 static int console_error(ConsoleText *s, JSValueConst error)
 {
     JSValue text = JS_ToString(s->context, error), stack = JS_UNDEFINED;
-    if (JS_IsException(text)) return console_threw(s);
+    if (JS_IsException(text) || s->caught) return console_text_value(s, text);
     if (error_field(s->context, error, "stack", &stack) < 0) {
         JS_FreeValue(s->context, text);
         return console_threw(s);
@@ -256,17 +276,14 @@ static int console_error(ConsoleText *s, JSValueConst error)
 }
 
 /* Any other object by the language's Object.prototype.toString. When its
- * @@toStringTag read throws, Chrome asks the value's ToString next and
- * drops the line whatever that gives. */
+ * @@toStringTag read throws, Chrome asks the value's ToString next, and the
+ * argument has failed whatever that gives. */
 static int console_object(ConsoleText *s, JSValueConst object)
 {
     JSValue text = JS_ObjectProtoToString(s->context, object);
     if (!JS_IsException(text)) return console_text_value(s, text);
     if (console_threw(s) == CONSOLE_FAILED) return CONSOLE_FAILED;
-    JSValue again = JS_ToString(s->context, object);
-    if (JS_IsException(again)) return console_threw(s);
-    JS_FreeValue(s->context, again);
-    return CONSOLE_DROPPED;
+    return console_text_value(s, JS_ToString(s->context, object));
 }
 
 /* One value's text by its kind. `element` is an Array's element, where
@@ -298,13 +315,27 @@ static int console_value(ConsoleText *s, JSValueConst value, bool element)
     }
 }
 
-/* One argument: its own element budget and depth. */
+/* One argument: its own element budget and depth, and its own failure. An
+ * argument that fails leaves no text: the text goes back to where the
+ * argument began. CONSOLE_DESCRIBED or CONSOLE_FAILED. */
 static int console_argument(ConsoleText *s, JSValueConst value)
 {
     if (observe(s->runtime)) return CONSOLE_FAILED;
+    size_t used = s->used, over = s->over;
+    bool owed = s->owed, out_of_memory = s->out_of_memory;
     s->budget = CONSOLE_ARRAY_BUDGET;
     s->depth = 0;
-    return console_value(s, value, false);
+    s->caught = false;
+    int result = console_value(s, value, false);
+    if (result == CONSOLE_FAILED) return CONSOLE_FAILED;
+    if (result == CONSOLE_STOPPED || s->caught) {
+        s->used = used;
+        s->over = over;
+        s->owed = owed;
+        s->out_of_memory = out_of_memory;
+        s->caught = false;
+    }
+    return CONSOLE_DESCRIBED;
 }
 
 static int console_arguments(ConsoleText *s, int from, int argc, JSValueConst *args)
@@ -318,11 +349,18 @@ static int console_arguments(ConsoleText *s, int from, int argc, JSValueConst *a
 }
 
 /* Whether a directive (the byte after a '%') consumes an argument: 's',
- * 'd', 'i' and 'f' convert it (console_converts), 'o', 'O' and 'c' do not. */
+ * 'd', 'i' and 'f' convert it (console_converts), 'o', 'O', 'c' and '_'
+ * do not. */
 static bool console_consumes(char directive)
 {
     return directive == 's' || directive == 'd' || directive == 'i' || directive == 'f' ||
-           directive == 'o' || directive == 'O' || directive == 'c';
+           directive == 'o' || directive == 'O' || directive == 'c' || directive == '_';
+}
+
+/* Whether a directive's argument is described without keeping its text. */
+static bool console_mutes(char directive)
+{
+    return directive == 'c' || directive == '_';
 }
 
 static bool console_converts(char directive)
@@ -380,9 +418,9 @@ static int console_formatted(ConsoleText *s, int argc, JSValueConst *args)
         if (directive == '%') {
             console_text_put(s, "%", 1);
         } else {
-            if (directive == 'c') s->muted++;
+            if (console_mutes(directive)) s->muted++;
             result = console_argument(s, console_converts(directive) ? values[next] : args[next]);
-            if (directive == 'c') s->muted--;
+            if (console_mutes(directive)) s->muted--;
             next++;
         }
         plain = ++at + 1;
@@ -397,7 +435,8 @@ static int console_formatted(ConsoleText *s, int argc, JSValueConst *args)
 /* One console line: the indent its group gives it at the call, the `head`
  * pieces run together, then the arguments (a space between the head and
  * them), through the Formatter when `format` says the method has one;
- * written whole, or not at all. */
+ * written whole, or not at all: not when it holds nothing past its indent,
+ * and not when the call leaves with an exception. */
 static JSValue console_line(os64_js_realm_t *realm, JSContext *context, const char *const *head,
                             size_t pieces, bool format, int argc, JSValueConst *args)
 {
@@ -409,12 +448,12 @@ static JSValue console_line(os64_js_realm_t *realm, JSContext *context, const ch
     int result = format && argc != 0 && JS_IsString(args[0]) ? console_formatted(&s, argc, args)
                                                              : console_arguments(&s, 0, argc, args);
     bool written = true;
-    if (result == CONSOLE_DESCRIBED) {
+    if (result == CONSOLE_DESCRIBED && (s.used != s.indent || s.over != 0 || s.out_of_memory)) {
         console_text_end(&s);
         written = write_output(realm, s.text, s.used);
     }
     console_text_close(&s);
-    if (result == CONSOLE_DROPPED || (result == CONSOLE_DESCRIBED && written)) return JS_UNDEFINED;
+    if (result == CONSOLE_DESCRIBED && written) return JS_UNDEFINED;
     return JS_HasException(context) ? JS_EXCEPTION : JS_ThrowInternalError(context, "host output failed");
 }
 

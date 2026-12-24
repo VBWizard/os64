@@ -1462,8 +1462,9 @@ frames on.
 A console call is a place a page can count: every `toString`, getter
 and trap it reaches is the page's own function. Chrome 159 with nothing
 attached runs a fixed set of them, in a fixed order (V8's console and
-its V8ValueStringBuilder; frames-f3 kit `chrome_f317_cdp.txt`, the probe
-of 1,131 calls), and libjs's console now runs that set and no other
+its V8ValueStringBuilder; frames-f3 kit `chrome_f317_none.txt`, the probe
+of 1,382 calls, and `chrome_f317r.txt`, the arguments, classes and
+directives), and libjs's console runs that set and no other
 (`runtime/console.inc`):
 
 - **The Formatter** runs for `log`, `info`, `warn`, `error`, `debug`,
@@ -1471,29 +1472,41 @@ of 1,131 calls), and libjs's console now runs that set and no other
   argument is a string, and not for `dir`, `dirxml`, `table` or
   `timeLog`'s data. `%s` is `String(x)`, `%d` and `%i` `parseInt(x, 10)`,
   `%f` `parseFloat(x)`, a Symbol `NaN` for those three; every conversion
-  runs before any text is made, and a throw leaves the call. `%o`, `%O`
-  and `%c` convert nothing.
+  runs before any text is made, and a throw leaves the call. `%o`, `%O`,
+  `%c` and `%_` convert nothing; `%c`'s and `%_`'s argument runs its
+  hooks and prints nothing. Every other letter is text.
 - **Each argument's text**: a primitive as itself (a Symbol by
   `String()`, a BigInt with its `n`); a Proxy `[object Proxy]`, asking it
-  nothing; a String, Number or Boolean object its primitive; an Array its
-  elements by [[Get]], joined with commas, null, undefined and a cycle
-  back to an array being walked empty; an Error, function, RegExp or Date
-  by ToString; anything else by the language's
-  `Object.prototype.toString`, whose one read is `@@toStringTag`. A throw
-  here is not seen: the line is dropped and the call returns, and when
-  the tag read throws, the value's ToString runs before the line is
-  dropped, as in Chrome. An argument that would walk more than 10,000
-  array elements (each array charged its length as it is entered), or
-  more than 33 arrays deep, is dropped the same way.
+  nothing; a String, Number, Boolean, Symbol or BigInt object its
+  primitive, running nothing; an Array its elements by [[Get]], joined
+  with commas, null, undefined and a cycle back to an array being walked
+  empty; an Error, function, RegExp or Date by ToString; a module
+  namespace `[object Module]` and a cross-origin Window or Location
+  `[object Object]`, asking them nothing; anything else by the
+  language's `Object.prototype.toString`, whose one read is
+  `@@toStringTag`.
+- **Each argument is described by itself.** An argument that fails
+  leaves no text, its separator stays, and the next argument is
+  described. Inside one, a description that throws stops the walk (a
+  ToString, or a tag read, after which the value's ToString still runs,
+  as in Chrome); an element read that throws is skipped and the walk goes
+  on, the argument failed, until the next text it would add (a string, a
+  number, a Symbol or BigInt, a tag's or ToString's text), whose hooks
+  run first; null, undefined, a Proxy and a cycle add none. An argument
+  that would walk more than 10,000 array elements (each array charged its
+  length as it is entered), or more than 33 arrays deep, fails the same
+  way. A throw here is not seen.
 - **What a script cannot catch leaves the call**: the engine's interrupt
-  at the script limit and an exhausted memory limit, inside any hook. A
-  stack overflow is an exception like any other: a hook that logs itself
-  overflows, the innermost line is dropped and each call returns, and
-  under `%s` or a label the overflow leaves the call (kit
-  `chrome_f317_overflow.txt`).
+  at the script limit, an exhausted memory limit, and a throw a native
+  marked uncatchable, inside any hook. A stack overflow is an exception
+  like any other: a hook that logs itself overflows, the innermost
+  argument fails and each call returns, and under `%s` or a label the
+  overflow leaves the call (kit `chrome_f317_overflow.txt`).
 - **The line is written once**, whole, after every step has run, so a
-  hook's own line comes out before it and a dropped line leaves nothing.
-  What the line says is yonder's (DIVERGENCES.md § The console's text).
+  hook's own line comes out before it; a line holding nothing past its
+  indent is not written, as Chrome writes none for empty text, and a
+  group whose label is empty or failed still opens. What the line says
+  is yonder's (DIVERGENCES.md § The console's text).
 
 A worker's console is the same code in line mode. The engine's part is
 libjs patch 0066: `JS_GetValueKind` tells the kinds apart by class,
@@ -1527,25 +1540,35 @@ enumerable. `context`, `createTask` and `memory` are not there (DEBTS.md).
 ### CL.40 The uncaught report runs what Chrome's runs (every agent)
 
 What libjs reports for a value thrown and not caught runs page code only
-where Chrome's report does: an Error's head is made from the name and
-message it, or its ordinary prototype, holds as data strings, running no
-getter; a Proxy is `[object Proxy]` (Chrome writes `#<Object>`), asking
-it nothing; a Symbol is its description; any other value is ToString'd,
-and a throw there leaves the fixed text. The frames are the engine's
-capture, as CL.30 says.
+where Chrome's report does. An Error's head is `name: message`, each the
+first property of that name on its prototype chain, taken only when it
+is a data string: an accessor or another value there gives no text,
+running nothing and asking nothing further up, and a Proxy on the chain
+ends the walk, asking it nothing. No name found is no name: the head is
+the message alone, the name alone when the message is empty, and nothing
+past `Uncaught` when both are (kit `chrome_f317r.txt`).
+`os64_js_error_head` is that walk, and libdom's report of an Error calls
+it, as `print` does. A Proxy is `[object Proxy]` (Chrome writes
+`#<Object>`), asking it nothing; a Symbol is its description; any other
+value is ToString'd, and a throw there leaves the fixed text. The frames
+are the engine's capture, as CL.30 says.
 
 Tests: `tools/test_js_runtime_host.sh` (`console_quiet_cases`, each
 kind's hooks counted against Chrome's row and its text; the limits; the
 drops; the Formatter; the labels; the namespace; the Error's stack held
 as data, as an accessor, deleted and not a string; one write a line; the
 cap; the interrupt, the memory limit and the overflow;
-`console_quiet_lines_cases`, a worker's line; `diagnostic_cases`, the
-uncaught report; `tools/test_js_console_host.sh` runs these alone),
+`console_quiet_lines_cases`, a worker's line; `console_argument_cases`,
+each argument by itself, the elements after a failed read, the wrappers
+and the cap's UTF-8; `diagnostic_cases`, the uncaught report and its
+heads; `tools/test_js_console_host.sh` runs these alone),
 `tools/test_console_mutants.py` (each rule broken),
 `tools/test_js_prepare.py` (0066), the DOM host's `surface` part (an
-element, a NodeList and a collection by their tags). The page to look
+element, a NodeList and a collection by their tags) and its `report`
+part (an Error's head through the shared walk). The page to look
 at is `tools/pages/console-quiet.html`, in Chrome and in yonder: it says
-how many calls it made and how many it lost, and two lines, "hooks run
+how many calls it made (Chrome's 1,512), how many it lost and how many
+ended otherwise than in Chrome, and two lines, "hooks run
 that Chrome does not run: 0" and "hooks Chrome runs that did not run:
 0". A label's text is the engine's ToString, so two DEBTS.md rows show
 there, and the page lists those calls apart: a callable Proxy's text

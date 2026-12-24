@@ -1,8 +1,9 @@
 # What a console asks of a value without running page code (CHROME_LIKE.md
 # CL.37): the value's kind from its class, a Proxy before anything a Proxy
 # could look like (JS_IsArray and JS_IsFunction look through one); a
-# String, Number or Boolean object's primitive from its own slot; whether
-# the pending exception is one no script can catch (the interrupt). And
+# String, Number, Boolean, Symbol or BigInt object's primitive from its own
+# slot; whether the pending exception is one no script can catch (the
+# interrupt, or one a native marked with JS_SetUncatchableException). And
 # the language's own String(), parseInt(, 10), parseFloat() and
 # Object.prototype.toString as functions a host can call whatever a page
 # put in their place: each runs the page code the original runs and no
@@ -10,7 +11,7 @@
 # in other browsers. No answer changes.
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -48913,6 +48913,67 @@
+@@ -48913,6 +48913,69 @@
      return ret;
  }
  
@@ -36,6 +37,8 @@
 +    case JS_CLASS_STRING:
 +    case JS_CLASS_NUMBER:
 +    case JS_CLASS_BOOLEAN:
++    case JS_CLASS_SYMBOL:
++    case JS_CLASS_BIG_INT:
 +        return JS_VALUE_KIND_WRAPPER;
 +    default:
 +        return JS_IsFunction(ctx, val) ? JS_VALUE_KIND_FUNCTION : JS_VALUE_KIND_OBJECT;
@@ -97,7 +100,7 @@
 +    JS_VALUE_KIND_FUNCTION,     /* callable, not a Proxy */
 +    JS_VALUE_KIND_REGEXP,
 +    JS_VALUE_KIND_DATE,
-+    JS_VALUE_KIND_WRAPPER,      /* a String, Number or Boolean object */
++    JS_VALUE_KIND_WRAPPER,      /* a String, Number, Boolean, Symbol or BigInt object */
 +} JSValueKind;
 +JSValueKind JS_GetValueKind(JSContext *ctx, JSValueConst val);
 +JS_BOOL JS_IsUncatchableException(JSContext *ctx);

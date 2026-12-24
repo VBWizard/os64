@@ -559,8 +559,8 @@ with nothing attached writes nothing anyone reads (`runtime/console.inc`).
 - **The Formatter's directives are replaced in the line.** Chrome hands the
   Formatter's results to its inspector, which shows them; yonder's line is
   text, so `%s`, `%d`, `%i` and `%f` print their conversion's text, `%o`
-  and `%O` the argument's text by the console's rules, `%c` and its
-  argument print nothing (that argument is still described, as Chrome
+  and `%O` the argument's text by the console's rules, `%c` and `%_` and
+  their argument print nothing (that argument is still described, as Chrome
   describes it), `%%` prints `%`, and a directive left without an argument
   prints as written.
 - **An argument prints as its text**, where an inspector shows a preview:
@@ -569,6 +569,11 @@ with nothing attached writes nothing anyone reads (`runtime/console.inc`).
   own `stack` when it holds one as a data string, else its ToString. The
   text is what Chrome's own describer makes of the value
   (V8ValueStringBuilder), so making it runs nothing Chrome does not run.
-- **A line is at most 16,384 bytes of text**, then ` ... (N more bytes)`.
-  The steps that make it still run to the end, so a page counts the same
-  hooks run. Chrome keeps every byte.
+- **An argument whose text failed prints nothing**, its neighbours and
+  their separators printing as usual; Chrome's inspector shows what it can
+  of such a value. A line with nothing past its indent (`console.log('')`,
+  `console.log()`) is not written, as Chrome's own log of the console
+  writes no line for empty text (frames-f3 kit `chrome_f317r.txt`).
+- **A line is at most 16,384 bytes of text**, then ` ... (N more bytes)`,
+  cut at a character's boundary. The steps that make it still run to the
+  end, so a page counts the same hooks run. Chrome keeps every byte.

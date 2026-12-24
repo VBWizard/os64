@@ -250,7 +250,7 @@
 
   // Format specifiers, with the argument kinds that have hooks.
   async function formats() {
-    var specs = ['%s', '%d', '%i', '%f', '%o', '%O', '%c', '%%', '%x', '%j'];
+    var specs = ['%s', '%d', '%i', '%f', '%o', '%O', '%c', '%_', '%%', '%x', '%j'];
     var kinds = ['prim', 'toString', 'valueOf', 'toPrimitive', 'tag', 'accessors', 'error', 'errorSub', 'proxy', 'element', 'symbol', 'bigint', 'date', 'array'];
     for (var si = 0; si < specs.length; si++) {
       var s = specs[si];
@@ -319,6 +319,131 @@
     call('limit 1000 arguments|tag', function () { var args = []; for (var i = 0; i < 1000; i++) args.push(o); return console.log.apply(console, args); }, c);
   }
 
+  // Each argument by itself (C5 restated): a failed one leaves no text and
+  // the next is described; inside one, a description that throws stops the
+  // walk, and a read that throws is skipped and the walk goes on to the
+  // next text. Each value names itself in the counts.
+  function tg(c, n) { var o = {}; Object.defineProperty(o, Symbol.toStringTag, {get: function () { bump(c, 'tag ' + n); return n; }}); return o; }
+  function tb(c, n) { var o = {}; Object.defineProperty(o, Symbol.toStringTag, {get: function () { bump(c, 'tag ' + n); throw new Error(n); }}); return o; }
+  function et(c, n) { var e = new Error(n); Object.defineProperty(e, 'toString', {value: function () { bump(c, 'toString ' + n); throw new Error(n); }}); return e; }
+  function gt(c, a, i) { Object.defineProperty(a, i, {get: function () { bump(c, 'get ' + i); throw new Error('g'); }}); return a; }
+  function nest(n) { var x = [], cur = x; for (var i = 1; i < n; i++) { var m = []; cur.push(m); cur = m; } return x; }
+  async function failures() {
+    await tick();
+    ['log', 'info', 'warn', 'error', 'debug', 'dir', 'dirxml', 'table', 'trace'].forEach(function (m) {
+      var c = {};
+      call('arg failed first|' + m, function () { return console[m](et(c, 'a'), tg(c, 'b'), 'p'); }, c);
+    });
+    var shapes = {
+      'middle': function (c) { return console.log(tg(c, 'a'), et(c, 'b'), 'p'); },
+      'last': function (c) { return console.log(tg(c, 'a'), 'p', et(c, 'b')); },
+      'alone': function (c) { return console.log(et(c, 'a')); },
+      'twice': function (c) { return console.log(et(c, 'a'), et(c, 'b')); },
+      'then an empty string': function (c) { return console.log(et(c, 'a'), ''); },
+      'assert': function (c) { return console.assert(false, et(c, 'a'), tg(c, 'b')); },
+      'group label': function (c) { var r = console.group(et(c, 'a')); console.log('inside'); console.groupEnd(); return r; }
+    };
+    Object.keys(shapes).forEach(function (k) { var c = {}; call('arg failed ' + k + '|log', function () { return shapes[k](c); }, c); });
+    ['%s', '%d', '%o', '%O', '%c', '%_'].forEach(function (d) {
+      var c = {};
+      call('arg failed under ' + d + '|log', function () { return console.log('<' + d + '>', et(c, 'a'), tg(c, 'b')); }, c);
+    });
+    await tick();
+    var self = [];
+    self.push(self);
+    var elements = {
+      'a description throws': function (c) { return [tg(c, 'a'), et(c, 'b'), tg(c, 'c')]; },
+      'a tag throws': function (c) { return [tg(c, 'a'), tb(c, 'b'), tg(c, 'c')]; },
+      'a read throws': function (c) { return gt(c, [tg(c, 'a'), 0, tg(c, 'c')], 1); },
+      'two reads throw': function (c) { return gt(c, gt(c, [0, 0, tg(c, 'c')], 0), 1); },
+      'after a read: null, undefined, Proxy, cycle': function (c) { return gt(c, [0, null, undefined, new Proxy({}, {}), self, tg(c, 'c'), tg(c, 'd')], 0); },
+      'after a read: a string': function (c) { return gt(c, [0, 'x', tg(c, 'c')], 0); },
+      'after a read: a number': function (c) { return gt(c, [0, 7, tg(c, 'c')], 0); },
+      'after a read: an array': function (c) { return gt(c, [0, [tg(c, 'b')], tg(c, 'c')], 0); },
+      'after a read: a Symbol object': function (c) { return gt(c, [0, Object(Symbol('s')), tg(c, 'c')], 0); },
+      'after a read: an Error': function (c) { var e = new Error('e'); Object.defineProperty(e, 'toString', {value: function () { bump(c, 'toString e'); return 'E'; }}); return gt(c, [0, e, tg(c, 'c')], 0); },
+      'over the depth': function (c) { return [tg(c, 'a'), nest(33), tg(c, 'c')]; },
+      'over the budget': function (c) { return [tg(c, 'a'), new Array(9998).fill(0), tg(c, 'c')]; }
+    };
+    Object.keys(elements).forEach(function (k) {
+      var c = {}, v = elements[k](c);
+      call('elem ' + k + '|log', function () { return console.log(v, tg(c, 'z')); }, c);
+    });
+    var empty = {
+      'an empty string': function () { return console.log(''); },
+      'no arguments': function () { return console.log(); },
+      'an empty array': function () { return console.log([]); },
+      'two empty strings': function () { return console.log('', ''); }
+    };
+    Object.keys(empty).forEach(function (k) { call('empty ' + k + '|log', empty[k], {}); });
+  }
+
+  // One row a class, alone and in an array, its prototype's tag and
+  // toString counted; a cross-origin Window and Location are asked nothing.
+  function patchProto(proto, c) {
+    [Symbol.toStringTag, 'toString'].forEach(function (k) {
+      var was = Object.getOwnPropertyDescriptor(proto, k);
+      try {
+        if (k === 'toString')
+          Object.defineProperty(proto, k, {value: function () { bump(c, 'toString'); return was && was.value ? was.value.call(this) : 'TS'; }, configurable: true, writable: true});
+        else
+          Object.defineProperty(proto, k, {get: function () { bump(c, 'tag'); return was ? (was.get ? was.get.call(this) : was.value) : undefined; }, configurable: true});
+        restore.push(function () { try { if (was) Object.defineProperty(proto, k, was); else delete proto[k]; } catch (e) {} });
+      } catch (e) { bump(c, 'unpatchable ' + String(k)); }
+    });
+  }
+  async function classes() {
+    await tick();
+    var sw = document.getElementById('same').contentWindow, xw = document.getElementById('cross').contentWindow;
+    var ns;
+    try { ns = await import('data:text/javascript,export var a = 1;'); } catch (e) { ns = undefined; }
+    function* gen() {}
+    async function af() {}
+    class K {}
+    var make = {
+      'String object': function () { return Object('s'); }, 'Number object': function () { return Object(5); },
+      'Boolean object': function () { return Object(false); }, 'Symbol object': function () { return Object(Symbol('q')); },
+      'BigInt object': function () { return Object(10n); }, 'Date': function () { return new Date(0); },
+      'invalid Date': function () { return new Date(NaN); }, 'RegExp': function () { return /r/g; },
+      'Map': function () { return new Map([[1, 2]]); }, 'Set': function () { return new Set([1]); },
+      'WeakMap': function () { return new WeakMap(); }, 'WeakSet': function () { return new WeakSet(); },
+      'WeakRef': function () { return new WeakRef({}); }, 'Promise': function () { return Promise.resolve(1); },
+      'ArrayBuffer': function () { return new ArrayBuffer(4); }, 'Uint8Array': function () { return new Uint8Array(2); },
+      'Float64Array': function () { return new Float64Array(2); }, 'BigInt64Array': function () { return new BigInt64Array(2); },
+      'DataView': function () { return new DataView(new ArrayBuffer(4)); },
+      'arguments': function () { return (function () { return arguments; })(1, 2); },
+      'generator object': function () { return gen(); }, 'generator function': function () { return gen; },
+      'async function': function () { return af; }, 'class': function () { return K; }, 'class instance': function () { return new K(); },
+      'null prototype': function () { return Object.create(null); }, 'module namespace': function () { return ns; },
+      'globalThis': function () { return globalThis; }, 'Intl.NumberFormat': function () { return new Intl.NumberFormat('en'); },
+      'Node': function () { return document.createElement('div'); }, 'Text': function () { return document.createTextNode('t'); },
+      'NodeList': function () { return document.querySelectorAll('pre.x'); },
+      // Not the 'collection' kind's: a live collection is cached, and that
+      // one keeps the getter the kind gave it.
+      'HTMLCollection': function () { return document.getElementsByClassName('x'); }, 'document': function () { return document; },
+      'same-origin Window': function () { return sw; }, 'same-origin Location': function () { return sw.location; },
+      'our Location': function () { return location; },
+      'cross-origin Window': function () { return xw; }, 'cross-origin Location': function () { return xw.location; }
+    };
+    Object.keys(make).forEach(function (name) {
+      ['alone', 'in an array'].forEach(function (how) {
+        var c = {};
+        call('class ' + name + ' ' + how + '|log', function () {
+          var v = make[name]();
+          if (v === undefined) { bump(c, 'absent'); return undefined; }
+          if (name.indexOf('cross-origin') < 0 && name !== 'module namespace') {
+            var proto = Object.getPrototypeOf(v);
+            if (proto === null) {
+              Object.defineProperty(v, Symbol.toStringTag, {get: function () { bump(c, 'tag'); return undefined; }, configurable: true});
+              Object.defineProperty(v, 'toString', {value: function () { bump(c, 'toString'); return 'TS'; }, configurable: true});
+            } else patchProto(proto, c);
+          }
+          return console.log(how === 'alone' ? v : [v]);
+        }, c);
+      });
+    });
+  }
+
   // The page's own console methods: honoured, and used by the browser?
   async function replaced() {
     var orig = console.log, hits = 0;
@@ -364,6 +489,8 @@
     await methods();
     await formats();
     await limits();
+    await failures();
+    await classes();
     row('calls', cases.length + ' in ' + Math.round(performance.now() - t0) + ' ms');
     await replaced();
     // Quiet: two later tasks, two frames, a pause.
