@@ -727,9 +727,10 @@ not with the stack's depth. The default dialect makes QuickJS's whole
 text at once, as it always has.
 
 **A console prints a v8 `stack` alone.** libjs's console writes an Error
-as its head and then its `stack`; a v8 `stack` already begins with the
-head, so under `v8` a `stack` that is a string is printed alone, as
-Chrome's console prints it (`write_error`, runtime.c).
+that holds its own `stack` as a data string as its text and then that
+`stack`; a v8 `stack` already begins with the head, so under `v8` it is
+printed alone, as Chrome's console prints it (`console_error`,
+runtime/console.inc; CL.37).
 
 **Out of reach, booked in DEBTS.md:** `Error.prepareStackTrace` (V8 calls
 a page's function to lay out every stack; yonder never calls one), the
@@ -1455,3 +1456,121 @@ instance's lines, `then` read and asked, and with the frames' switch on a
 page's timer reading its frame's window). The page to look at is
 `/tests/pages/census-frames.html`, served by `tools/pages_serve.py` with
 frames on.
+
+### CL.37 The console runs what Chrome runs, and nothing else (every agent)
+
+A console call is a place a page can count: every `toString`, getter
+and trap it reaches is the page's own function. Chrome 159 with nothing
+attached runs a fixed set of them, in a fixed order (V8's console and
+its V8ValueStringBuilder; frames-f3 kit `chrome_f317_none.txt`, the probe
+of 1,382 calls, and `chrome_f317r.txt`, the arguments, classes and
+directives), and libjs's console runs that set and no other
+(`runtime/console.inc`):
+
+- **The Formatter** runs for `log`, `info`, `warn`, `error`, `debug`,
+  `trace`, `group`, `groupCollapsed` and `assert`'s data, when the first
+  argument is a string, and not for `dir`, `dirxml`, `table` or
+  `timeLog`'s data. `%s` is `String(x)`, `%d` and `%i` `parseInt(x, 10)`,
+  `%f` `parseFloat(x)`, a Symbol `NaN` for those three; every conversion
+  runs before any text is made, and a throw leaves the call. `%o`, `%O`,
+  `%c` and `%_` convert nothing; `%c`'s and `%_`'s argument runs its
+  hooks and prints nothing. Every other letter is text.
+- **Each argument's text**: a primitive as itself (a Symbol by
+  `String()`, a BigInt with its `n`); a Proxy `[object Proxy]`, asking it
+  nothing; a String, Number, Boolean, Symbol or BigInt object its
+  primitive, running nothing; an Array its elements by [[Get]], joined
+  with commas, null, undefined and a cycle back to an array being walked
+  empty; an Error, function, RegExp or Date by ToString; a module
+  namespace `[object Module]` and a cross-origin Window or Location
+  `[object Object]`, asking them nothing; anything else by the
+  language's `Object.prototype.toString`, whose one read is
+  `@@toStringTag`.
+- **Each argument is described by itself.** An argument that fails
+  leaves no text, its separator stays, and the next argument is
+  described. Inside one, a description that throws stops the walk (a
+  ToString, or a tag read, after which the value's ToString still runs,
+  as in Chrome); an element read that throws is skipped and the walk goes
+  on, the argument failed, until the next text it would add (a string, a
+  number, a Symbol or BigInt, a tag's or ToString's text), whose hooks
+  run first; null, undefined, a Proxy and a cycle add none. An argument
+  that would walk more than 10,000 array elements (each array charged its
+  length as it is entered), or more than 33 arrays deep, fails the same
+  way. A throw here is not seen.
+- **What a script cannot catch leaves the call**: the engine's interrupt
+  at the script limit, an exhausted memory limit, and a throw a native
+  marked uncatchable, inside any hook. A stack overflow is an exception
+  like any other: a hook that logs itself overflows, the innermost
+  argument fails and each call returns, and under `%s` or a label the
+  overflow leaves the call (kit `chrome_f317_overflow.txt`).
+- **The line is written once**, whole, after every step has run, so a
+  hook's own line comes out before it; a line holding nothing past its
+  indent is not written, as Chrome writes none for empty text, and a
+  group whose label is empty or failed still opens. What the line says
+  is yonder's (DIVERGENCES.md § The console's text).
+
+A worker's console is the same code in line mode. The engine's part is
+libjs patch 0066: `JS_GetValueKind` tells the kinds apart by class,
+running nothing, and the conversions are the engine's own builtins
+(`String`, `parseInt`, `parseFloat`, the intrinsic
+`Object.prototype.toString`), so a page that replaces the globals
+changes nothing.
+
+### CL.38 A count's or a timer's label is a DOMString (every agent)
+
+`count`, `countReset`, `time`, `timeLog`, `timeEnd`, `profile`,
+`profileEnd` and `timeStamp` take their label as WebIDL does: undefined
+or absent is `default`, a Symbol is a TypeError, anything else is
+ToString'd (an object's `@@toPrimitive` with the hint `string`), and a
+throw leaves the call. Their other arguments are not read, except
+`timeLog`'s data, which is text without the Formatter.
+
+### CL.39 The console namespace, shaped as Chrome's (every agent)
+
+`console` is an object whose prototype is an empty object over
+`Object.prototype`, with an own `@@toStringTag` of `console`
+(configurable, not writable or enumerable), so
+`Object.prototype.toString.call(console)` is `[object console]`. Its
+methods are in Chrome's order (`debug error info log warn dir dirxml
+table trace group groupCollapsed groupEnd clear count countReset assert
+profile profileEnd time timeLog timeEnd timeStamp`), `profile`,
+`profileEnd` and `timeStamp` among them, which convert their label and
+write nothing. `window.console` is writable and configurable and not
+enumerable. `context`, `createTask` and `memory` are not there (DEBTS.md).
+
+### CL.40 The uncaught report runs what Chrome's runs (every agent)
+
+What libjs reports for a value thrown and not caught runs page code only
+where Chrome's report does. An Error's head is `name: message`, each the
+first property of that name on its prototype chain, taken only when it
+is a data string: an accessor or another value there gives no text,
+running nothing and asking nothing further up, and a Proxy on the chain
+ends the walk, asking it nothing. No name found is no name: the head is
+the message alone, the name alone when the message is empty, and nothing
+past `Uncaught` when both are (kit `chrome_f317r.txt`).
+`os64_js_error_head` is that walk, and libdom's report of an Error calls
+it, as `print` does. A Proxy is `[object Proxy]` (Chrome writes
+`#<Object>`), asking it nothing; a Symbol is its description; any other
+value is ToString'd, and a throw there leaves the fixed text. The frames
+are the engine's capture, as CL.30 says.
+
+Tests: `tools/test_js_runtime_host.sh` (`console_quiet_cases`, each
+kind's hooks counted against Chrome's row and its text; the limits; the
+drops; the Formatter; the labels; the namespace; the Error's stack held
+as data, as an accessor, deleted and not a string; one write a line; the
+cap; the interrupt, the memory limit and the overflow;
+`console_quiet_lines_cases`, a worker's line; `console_argument_cases`,
+each argument by itself, the elements after a failed read, the wrappers
+and the cap's UTF-8; `diagnostic_cases`, the uncaught report and its
+heads; `tools/test_js_console_host.sh` runs these alone),
+`tools/test_console_mutants.py` (each rule broken),
+`tools/test_js_prepare.py` (0066), the DOM host's `surface` part (an
+element, a NodeList and a collection by their tags) and its `report`
+part (an Error's head through the shared walk). The page to look
+at is `tools/pages/console-quiet.html`, in Chrome and in yonder: it says
+how many calls it made (Chrome's 1,512), how many it lost and how many
+ended otherwise than in Chrome, and two lines, "hooks run
+that Chrome does not run: 0" and "hooks Chrome runs that did not run:
+0". A label's text is the engine's ToString, so two DEBTS.md rows show
+there, and the page lists those calls apart: a callable Proxy's text
+reads one more trap than V8's, and a cyclic array's overflows the stack
+(`Array.prototype.join` has no cycle check).

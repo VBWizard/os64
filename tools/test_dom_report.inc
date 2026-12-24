@@ -312,7 +312,12 @@ static void dom_report_nested_cases(void)
         "reportError(new Proxy(new Error('hidden'),trap));reportError(Object.setPrototypeOf(new Error(),new Proxy({},trap)));"
         "assert(!trapped,'no proxy trap runs');"
         "assert(log.join('|')==='error Uncaught Error: like an error false|error Uncaught just a message false|"
-        "error Uncaught an object that is not an Error false|error Uncaught Error false',log.join('|'));log.length=0;",
+        "error Uncaught an object that is not an Error false|error Uncaught  false',log.join('|'));log.length=0;"
+        /* The name as libjs reads it for its own uncaught report: the
+         * first on the whole chain (CHROME_LIKE.md CL.40). */
+        "let far=new Error('far'),at=far;for(let i=0;i<10;i++){const q=Object.create(Object.getPrototypeOf(at));"
+        "Object.setPrototypeOf(at,q);at=q}at.name='Top';reportError(far);"
+        "assert(log.join()==='error Uncaught Top: far false',log.join());log.length=0;",
         "report: reportError fires the error event now");
     check(os64_dom_take_report(f.binding, &outcome) && strstr(outcome.message, "reported") != NULL,
           "report: and the first error it reported is the script's");

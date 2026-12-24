@@ -55,6 +55,20 @@ static void dom_surface_cases(void)
         "console.log('dom',42);alert('notice');assert(confirm('question')===false&&prompt('question')===null);",
         "surface.js");
     check(output_len == 7 && !memcmp(output, "dom 42\n", 7), "console bytes captured");
+    /* A platform object is printed as other browsers print it: by its tag,
+     * its own getters and conversions not run (CHROME_LIKE.md CL.37). */
+    output_len = 0;
+    dom_script(&f, DOM_ASSERT
+        "let ran='';const b=document.body,list=document.childNodes,tags=document.getElementsByTagName('b');"
+        "Object.defineProperty(b,'id',{get(){ran+='id'}});b.toString=function(){ran+='toString';return 'B'};"
+        "Object.defineProperty(list,'length',{get(){ran+='length';return 0}});"
+        "tags[Symbol.iterator]=function(){ran+='iterator';return [][Symbol.iterator]()};"
+        "console.log(b,list,tags,'%s',tags);assert(ran==='','ran '+ran);",
+        "kinds.js");
+    static const char kinds[] =
+        "[object HTMLBodyElement] [object NodeList] [object HTMLCollection] %s [object HTMLCollection]\n";
+    check(output_len == sizeof(kinds) - 1 && !memcmp(output, kinds, sizeof(kinds) - 1),
+          "console: an element, a NodeList and a collection by their tags, nothing of theirs run");
     check(alerts == 1 && alert_length == 6 && !strcmp(alert_text, "notice"), "alert is nonmodal captured host message");
     os64_html_node_t *box = native_id(f.document->document, "renamed");
     check(box && os64_html_attr(box,"class") && !strcmp(os64_html_attr(box,"class")->value,"new"),
