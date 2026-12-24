@@ -317,4 +317,64 @@ static void frames_abort_cases(void) {
           "frame abort: the readystatechange's error is filed under the frame");
     (void)script_land("held.js","");
     frames_load_drop();
+
+    /* document.open() ENDS A FRAME'S NAVIGATION (libdom's open steps, the
+     * frame's load in hand ended by frame_reopen_prepare): asked by the
+     * frame's own location (h3, h4) or by its parent's (g3), or by a `src`
+     * set and not yet followed, nothing navigates and the written document
+     * stays; a fetch already out is cancelled. g.html is answered, so a
+     * navigation left standing would show it. */
+    static const struct { const char *how, *code; } opens[]={
+        {"the frame's own location, then its own open (h3)",
+         "document.getElementById('a').contentWindow.go()"},
+        {"the parent's location on the frame, then its open (g3)",
+         "var w=document.getElementById('a').contentWindow;w.location.href='g.html';"
+         "var d=w.document;d.open();d.write('<p id=w>w</p>');d.close()"},
+        {"a src set and not yet followed, then the open",
+         "var f=document.getElementById('a');f.src='g.html';"
+         "var d=f.contentDocument;d.open();d.write('<p id=w>w</p>');d.close()"},
+    };
+    for (size_t i=0;i<sizeof(opens)/sizeof(opens[0]);i++) {
+        char what[200];
+        fake_answer(NULL,"https://fixture.test/g.html",200,FA_HTML,"<p id=x>new</p>");
+        a=fa_open("<p id=x>kid</p><script>window.go=function(){location.href='g.html';"
+                  "document.open();document.write('<p id=w>w</p>');document.close()}</script>");
+        unsigned submits=frame_submits;
+        check(frames_js(opens[i].code),"frame abort: the open runs");
+        fa_settle();
+        now_ms+=200;
+        fa_settle();
+        a=frames_of(&g.page,"a");
+        snprintf(what,sizeof(what),"frame abort: %s: nothing navigates, the written document stays",opens[i].how);
+        check(a!=NULL && frame_submits==submits && os64_streq(frames_text_in(a,"w"),"w") &&
+              !os64_streq(frames_text_in(a,"x"),"new"),what);
+        frames_load_drop();
+    }
+
+    /* A fetch out when the open comes: cancelled, the written document
+     * stays. */
+    a=fa_open("<p id=x>kid</p>");
+    (void)frames_js("document.getElementById('a').src='g.html'");
+    frames_turn();
+    (void)frames_load_turn();
+    unsigned cancels=frame_cancels;
+    check(nframe_jobs==1,"frame abort: the frame's fetch is out");
+    (void)frames_js("var d=document.getElementById('a').contentDocument;d.open();d.write('<p id=w>w</p>');d.close()");
+    fa_settle();
+    a=frames_of(&g.page,"a");
+    check(frame_cancels==cancels+1 && nframe_jobs==0 && a!=NULL && os64_streq(frames_text_in(a,"w"),"w"),
+          "frame abort: a fetch out when the open comes is cancelled, the written document stays");
+    frames_load_drop();
+
+    /* The top window's own ask goes on (topopen): the root's trip to
+     * next.html starts after the task. yonder's root refuses open() after
+     * its parse (DEBTS.md), so the ask stands whatever the open steps
+     * would do; libdom cancels a frame's alone. */
+    loop_page("<p id=out>-</p>");
+    check(loop_settle(),"frame abort: the top page loads");
+    check(frames_js("location.href='next.html';document.open();document.write('<p id=w>w</p>');document.close()") &&
+          loop_settle() && g.stream.active && pool_work.job!=NULL &&
+          os64_streq(((const yonder_trip_t *)pool_work.job)->url,"http://fixture.test/next.html"),
+          "frame abort: the top window's own navigation asked before its open goes on");
+    loop_drop();
 }

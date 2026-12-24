@@ -2415,8 +2415,13 @@ member releases every item but the running ones, so a deferred script or
 one still being fetched of the old document never runs and an async script
 that called `open()` runs to its end. A refusal here throws and changes
 nothing: an `open()` refused before the erase leaves the document, its
-listeners and its load as they were. (4) libdom erases and empties the
-document, its address the entry document's (its fragment dropped unless it
+listeners and its load as they were. (4) libdom ends a FRAME's navigation
+the host has not taken, as HTML's open steps stop the navigable's loading:
+the request waiting on its context (`d_navigation_cancel`) and a `src` or
+`srcdoc` set and not yet followed (`os64_html_iframe_navigate_clear`), so
+nothing navigates after the written document; a top-level window's own
+ask goes on, as in Chrome 159 (the frames-f3 kit's `h3`, `g3`, `h4`,
+`topopen`). It then erases and empties the document, its address the entry document's (its fragment dropped unless it
 is this document), its readiness `loading`. (5) The host promotes the
 parse (`frame_reopen_commit`), drops what it gathered and laid out of the
 old document (its sheets and pictures still out are cancelled, and a new

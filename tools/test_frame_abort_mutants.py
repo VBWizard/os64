@@ -35,6 +35,7 @@ DOCUMENT = 'userland/libdom/document.c'
 ABORT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=abort bash tools/test_yonder_scripts_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
 DOM = 'bash tools/test_dom_host.sh --document'
+WINDOW = 'userland/libdom/window.c'
 
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
 # replacement expectation.
@@ -135,6 +136,13 @@ mutants = [
      '    c->frame_kept = true;\n    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n}',
      '    c->frame_kept = true;\n    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n'
      '    c->frame_aborted = false;\n}', ABORT),
+    # document.open() ends a frame's navigation not yet followed.
+    ('open-keeps-frame-request', WINDOW,
+     '        d_navigation_cancel(context);\n        if (context->frame_element)',
+     '        if (context->frame_element)', ABORT),
+    ('open-keeps-src-mark', WINDOW,
+     '        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);\n',
+     '', ABORT),
 ]
 
 caught, missed, unbuilt = [], [], []
