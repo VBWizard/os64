@@ -176,8 +176,9 @@ static void no_content_top_cases(const char *mode) {
     saved_diagnostics[0]='\0';
 }
 
-/* A FRAME'S NAVIGATION ANSWERED 204: the frame keeps its document, alive,
- * and its iframe hears no load for it (n_frame_alive204, n_frame_kidnav204,
+/* A FRAME'S NAVIGATION ANSWERED 204: the frame keeps its document, aborted
+ * at the start and alive, and its iframe hears no load for it
+ * (n_frame_alive204, n_frame_kidnav204,
  * n_frame_srcset204, n_frame_src204, n_markup_frame204). A link aimed at a
  * frame and a form submitted in one are IFRAME_TRACKER.csv's F.10.3. */
 static const char *nc_kid_html =
@@ -227,8 +228,8 @@ static void no_content_frame_cases(void) {
               nc_out("[loads,document.getElementById('a').contentWindow.location.pathname,"
                      "document.getElementById('a').contentWindow.kt>k0].join()","1,/kid.html,true"),what);
         if (i==0) {
-            /* The kept document asks for scripts again: a src script and an
-             * inline one it is given after the 204 both run. */
+            /* The kept document, aborted, still asks for scripts: a src
+             * script and an inline one it is given after the 204 both run. */
             check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
                             "s.src='late.js';d.body.appendChild(s);var t=d.createElement('script');"
                             "t.textContent=\"document.getElementById('x').title='inline'\";d.body.appendChild(t)"),
@@ -241,7 +242,7 @@ static void no_content_frame_cases(void) {
             const os64_html_node_t *x=a!=NULL ? probe_id_in(a->way.doc,"x") : NULL;
             const os64_html_attr_t *title=x!=NULL ? os64_html_attr(x,"title") : NULL;
             check(a!=NULL && os64_streq(frames_text_in(a,"x"),"late") && title!=NULL && os64_streq(title->value,"inline"),
-                  "no content (frames on): and both run in it, the supersede lifted");
+                  "no content (frames on): and both run in it");
         }
         frames_load_drop();
     }
@@ -269,23 +270,22 @@ static void no_content_frame_cases(void) {
     load_drop();
 }
 
-/* A FRAME STILL LOADING WHEN ITS NAVIGATION STARTS keeps what was owed
- * from coming when the answer is a 204: the start dropped it
- * (frame_navigate_to's supersede), and frame_no_content gives nothing
- * back. Chrome 159 drops the same (the frames-f3 kit's chrome_f39.txt,
- * kept_loading): the document's DOMContentLoaded and load never fire, its
- * iframe hears no load, a script it was fetching never runs, while its
- * timers run on and a script it is given later runs. Where yonder and
- * Chrome part (DIVERGENCES.md, the frame's 204): Chrome aborts the document
- * at the start, so its readyState reads "complete" (a readystatechange
- * says so) and the rest of a parse never comes, and the parent's load
- * still waits for the document's sheets and images in flight; yonder
- * leaves readyState where it stood, builds the rest of what had arrived
- * with its scripts unrun, and lets the parent's load go at the 204.
- * `land` is what the kid was waiting for, landed after the 204; `want` is
- * the kid's log, whether `#after` was parsed, its readyState, and the
- * parent's log (FLOAD_LOG: `page` its load, `a` the iframe's) as the 204
- * settled and at the end. */
+/* A FRAME STILL LOADING WHEN ITS NAVIGATION STARTS is aborted at the start
+ * (frame_abort), as Chrome 159 aborts it (the frames-f3 kit's
+ * chrome_f39.txt kept_loading, chrome_f315.txt), and keeps that state when
+ * the answer is a 204: its DOMContentLoaded and load never fire, its
+ * iframe hears no load, a script its parse waited for never runs and the
+ * rest of the parse never comes, its readyState reads "complete" with one
+ * readystatechange saying so, while its timers run on and a script it is
+ * given later runs. Where yonder and Chrome part (DIVERGENCES.md, a
+ * frame's abort): the parent's load waits in Chrome for the document's
+ * sheets and images in flight, and goes in yonder at the 204; and yonder's
+ * readiness reaches "interactive" only at a DOMContentLoaded its defers
+ * have let go, where Chrome's is "interactive" before them. `land` is what
+ * the kid was waiting for, landed after the 204; `want` is the kid's log,
+ * whether `#after` was parsed, its readyState, and the parent's log
+ * (FLOAD_LOG: `page` its load, `a` the iframe's) as the 204 settled and at
+ * the end. */
 #define NC_KID_LOG "<script>window.kt=0;setInterval(function(){kt++},10);window.L=[];" \
     "document.addEventListener('readystatechange',function(){L.push('rs:'+document.readyState)});" \
     "addEventListener('load',function(){L.push('load')});"
@@ -294,21 +294,24 @@ static void no_content_loading_cases(void) {
         /* Chrome: rs:interactive|dcl|rs:complete,false,complete,,page */
         {"its load owed (a sheet out), it sends itself at DOMContentLoaded",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl');location.href='nc.php'})</script>"
-         "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css","rs:interactive|dcl,false,interactive,page,page"},
+         "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css",
+         "rs:interactive|dcl|rs:complete,false,complete,page,page"},
         /* Chrome: rs:interactive|dcl|rs:complete,false,complete,,page */
         {"its load owed (a sheet out), its parent sets its src at its DOMContentLoaded",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl');"
          "parent.document.getElementById('a').src='nc.php'})</script>"
-         "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css","rs:interactive|dcl,false,interactive,page,page"},
+         "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css",
+         "rs:interactive|dcl|rs:complete,false,complete,page,page"},
         /* Chrome: rs:interactive|rs:complete,false,complete,page,page */
         {"its DOMContentLoaded owed (a defer out), a timer its parse set sends it",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});"
          "setTimeout(function(){location.href='nc.php'},0)</script><script defer src=held.js></script>"
-         "<p id=x>kid</p>","held.js",",false,loading,page,page"},
+         "<p id=x>kid</p>","held.js","rs:complete,false,complete,page,page"},
         /* Chrome: rs:complete,false,complete,page,page */
         {"its parse running (a script out), it sends itself from an inline script",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});location.href='nc.php'</script>"
-         "<p id=x>kid</p><script src=held.js></script><p id=after>after</p>","held.js",",true,loading,page,page"},
+         "<p id=x>kid</p><script src=held.js></script><p id=after>after</p>","held.js",
+         "rs:complete,false,complete,page,page"},
     };
     char what[300];
     for (size_t i=0;i<sizeof(shapes)/sizeof(shapes[0]);i++) {

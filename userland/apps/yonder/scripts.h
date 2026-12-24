@@ -455,7 +455,7 @@ typedef struct {
     bool cookies_of_holder;
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
-    bool loaded;            // its load has begun as well: its readiness starts "complete"
+    bool loaded;            // its load has begun, or it was aborted: its readiness starts "complete"
     int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
     // Its sandbox word (way/sandbox.h; IFRAME.md § Sandbox), which the
     // member's binding is made with (os64_dom_options_t.sandbox) and a
@@ -590,6 +590,12 @@ bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // true when the frame heard it, which is when it is counted and judged.
 bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
                                 os64_js_outcome_t *out);
+// The readystatechange the frame's document's abort fired
+// (yonder_scripts_abort), dispatched at that document as a task of the
+// frame's, on a modern page alone, as a readiness's move fires it
+// (os64_dom_readiness_after leaves "complete" where it is, so nothing
+// moves twice). True when the frame heard it.
+bool yonder_frame_aborted_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // A FRAGMENT NAVIGATION of the frame's document to `url`, told to its
 // binding (os64_dom_history_moved: its address, a null state) before the
 // window moves anything of its own: false, nothing changed, when the frame
@@ -723,22 +729,25 @@ bool yonder_scripts_run_blocking(yonder_scripts_t *scripts, os64_js_outcome_t *o
 // The parse has ended (`os64_html_parser_end` answered OK): the `defer`
 // scripts may run, in order.
 void yonder_scripts_parse_ended(yonder_scripts_t *scripts);
-// A navigation will replace the host's document: every script it is
-// fetching is cancelled and never runs, and it asks for no script more (a
-// src script it prepares from now on fails as one whose address cannot be
-// fetched). Of what is ready, an async or a script-inserted script still
-// runs, as do the timers and messages, until the new document commits (or
-// for good, when none comes: yonder_scripts_unsupersede); a
-// ready `defer` script runs only if its document's parse had ended, since
-// a parse the navigation cuts never ends, and a parser-blocking one has no
-// parse to resume.
-void yonder_scripts_supersede(yonder_scripts_t *scripts);
-// The navigation that superseded the host's document made none after all
-// (it was answered 204 or 205), so the document stays: it asks for scripts
-// again, a src script it prepares from now on fetched as before the
-// supersede. What the supersede cancelled stays cancelled, and a parse it
-// cut stays cut.
-void yonder_scripts_unsupersede(yonder_scripts_t *scripts);
+// The host's document ABORTED (a navigation of its frame started, as in
+// Chrome 159: yonder.c frame_abort): what waits for its parse is released
+// and never runs (the script the parse is stopped at, and every `defer`
+// script and deferred module, fetching or ready: no parse goes on and none
+// ends), and its readiness is "complete" (yonder_scripts_complete). An
+// async script, a script-inserted one, an async module, the timers and
+// the messages are untouched and run on, and a script prepared from now on
+// is fetched and run as before. True when the readiness moved.
+bool yonder_scripts_abort(yonder_scripts_t *scripts);
+// The host's document reads "complete" from now on, in the host's mirror
+// and in its binding (os64_dom_abort), with nothing fired: true when it
+// moved. One already "complete", or a host that serves no more, moves
+// nothing.
+bool yonder_scripts_complete(yonder_scripts_t *scripts);
+// Whether a script of the host is running now: an item run_item runs, or
+// one libdom runs inside a verb. What the frames' tripwire asks
+// (yonder.c s_frames_abort_inside): a document is never aborted under its
+// own script.
+bool yonder_scripts_running(const yonder_scripts_t *scripts);
 // Whether a `defer` script has yet to run (DOMContentLoaded waits for it).
 bool yonder_scripts_deferring(const yonder_scripts_t *scripts);
 
