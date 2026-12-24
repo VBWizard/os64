@@ -727,11 +727,18 @@ void yonder_scripts_parse_ended(yonder_scripts_t *scripts);
 // fetching is cancelled and never runs, and it asks for no script more (a
 // src script it prepares from now on fails as one whose address cannot be
 // fetched). Of what is ready, an async or a script-inserted script still
-// runs, as do the timers and messages, until the new document commits; a
+// runs, as do the timers and messages, until the new document commits (or
+// for good, when none comes: yonder_scripts_unsupersede); a
 // ready `defer` script runs only if its document's parse had ended, since
 // a parse the navigation cuts never ends, and a parser-blocking one has no
 // parse to resume.
 void yonder_scripts_supersede(yonder_scripts_t *scripts);
+// The navigation that superseded the host's document made none after all
+// (it was answered 204 or 205), so the document stays: it asks for scripts
+// again, a src script it prepares from now on fetched as before the
+// supersede. What the supersede cancelled stays cancelled, and a parse it
+// cut stays cut.
+void yonder_scripts_unsupersede(yonder_scripts_t *scripts);
 // Whether a `defer` script has yet to run (DOMContentLoaded waits for it).
 bool yonder_scripts_deferring(const yonder_scripts_t *scripts);
 

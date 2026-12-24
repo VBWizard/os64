@@ -543,6 +543,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     os64_memset(&s->coop, 0, sizeof(s->coop));
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
+    s->no_content = 0;
     way_frame_load_t *frame = s->frame;
     if (frame != NULL) {
         frame->verdict = WAY_FRAME_ALLOWED;
@@ -660,6 +661,17 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         if (why)
             *why = os64_fetch_status(f);
         leg_say(s, " %s", os64_fetch_reason(f));
+        os64_fetch_close(f);
+        return false;
+    }
+    // A 204 OR 205 IS NO DOCUMENT AT ALL: HTML's navigation makes none for
+    // either, so the one shown stays. Judged at the final head, after the
+    // framing a frame is refused by, which HTML judges first; a body a
+    // server sent after it anyway is never read.
+    if (head->status == 204 || head->status == 205) {
+        s->no_content = head->status;
+        leg_say(s, " %d %s - the answer has no content to show", head->status,
+                head->reason[0] != '\0' ? head->reason : head->status == 204 ? "No Content" : "Reset Content");
         os64_fetch_close(f);
         return false;
     }

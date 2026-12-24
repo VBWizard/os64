@@ -32,13 +32,15 @@ typedef struct yonder_mail yonder_mail_t;
 // How a fetch ended. `page` false means there never was one: `reason` is
 // then libway's sentence, and no head was posted; `offer.url` set means it
 // was a reply that is no page, which the window offers to save instead of
-// showing the sentence.
+// showing the sentence; `no_content` set means it was a 204 or 205, which
+// leaves the document shown where it is.
 typedef struct {
     bool page;
     os64_fetch_status_t fetch;
     char reason[WAY_SENTENCE_MAX];
     way_cookies_short_t cookies_short;      // the leg's (way.h), for the page's record
     way_offer_t offer;                      // the leg's: a reply that was no page, to save
+    int32_t no_content;                     // the leg's: 204, 205, or 0
     // A frame's load with no page: the rule that refused it
     // (way_frame_load_t's verdict, ALLOWED when none did) and the address
     // that drew it. A page's load leaves them ALLOWED and "".

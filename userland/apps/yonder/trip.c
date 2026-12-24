@@ -92,6 +92,7 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
         os64_strcopy(verdict.reason, sizeof(verdict.reason), leg.status);
         verdict.cookies_short = leg.cookies_short;
         verdict.offer = leg.offer;
+        verdict.no_content = leg.no_content;
         if (trip->frame != NULL) {
             verdict.frame = trip->frame->verdict;
             os64_strcopy(verdict.frame_at, sizeof(verdict.frame_at), trip->frame->at);
