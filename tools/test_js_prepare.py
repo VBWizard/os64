@@ -346,6 +346,15 @@ class PrepareTests(unittest.TestCase):
                       '            JS_FreeAtom(ctx, b->debug.filename);\n'
                       '            b->debug.filename = JS_DupAtom(ctx, s->filename);\n        }\n', source)
         self.assertIn('    return JS_ReadObjectInternal(ctx, buf, buf_len, flags, JS_ATOM_NULL);\n', source)
+        # 0066: the console's kinds follow parseFloat, a Proxy before every
+        # kind a Proxy could look like, and the header declares them after
+        # JS_IsError.
+        self.assertIn('    return ret;\n}\n\n/* os64: a value\'s kind and the builtins\' own conversions', source)
+        self.assertIn('    switch(p->class_id) {\n    case JS_CLASS_PROXY:\n        return JS_VALUE_KIND_PROXY;\n'
+                      '    case JS_CLASS_ARRAY:', source)
+        self.assertIn('    return js_object_toString(ctx, val, 0, NULL);\n}\n\n/* Boolean */\n', source)
+        header = (self.root / 'prepared/quickjs.h').read_text()
+        self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
 
     def test_engine_identity(self):
         # The identity a bytecode blob is tied to follows the prepared
