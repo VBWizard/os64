@@ -168,8 +168,8 @@ static void frames_abort_cases(void) {
     /* Reopened first: document.open() erased the document's listeners and
      * made it "loading", so the abort's readystatechange is owed no more;
      * the written document's own end fires as it always does. The kid's
-     * own timer asks for the navigation, so the kid ran last and the
-     * rotation offers the parent's reopen before the kid's next turn. */
+     * own timer asks for the navigation, so the kid ran the last task and
+     * the rotation offers the parent's reopen before the kid's next turn. */
     a=fa_open(NC_KID_LOG "setTimeout(function(){location.href='nc.php'},500)</script>" FA_HELD);
     now_ms+=500;
     for (int i=0;i<20 && a!=NULL && !a->frame_aborted;i++) {
@@ -178,8 +178,13 @@ static void frames_abort_cases(void) {
         a=frames_of(&g.page,"a");
     }
     bool aborted=a!=NULL && a->frame_aborted && (a->frame_events_owed&FRAME_OWES_ABORTED);
-    check(frames_js("var d=document.getElementById('a').contentDocument;d.open();window.heard='';"
-                    "d.addEventListener('readystatechange',function(){heard+=d.readyState+','})"),
+    /* The parent's task asked for directly: frames_js drains the frames'
+     * loads first, which would give the kid its turn. */
+    check(aborted && g.page.turn_last==a->identity &&
+          yonder_scripts_address(g.page.scripts,"javascript:void(function(){"
+                                 "var d=document.getElementById('a').contentDocument;d.open();window.heard='';"
+                                 "d.addEventListener('readystatechange',function(){heard+=d.readyState+','})}())",NULL) &&
+          script_turn(),
           "frame abort: the parent reopens the aborted kid's document before its turn");
     a=frames_of(&g.page,"a");
     owed=!aborted || a==NULL || (a->frame_events_owed&FRAME_OWES_ABORTED) || a->frame_aborted;

@@ -272,17 +272,13 @@ mutants = [
     # (The unheard turn's stop at a step that changes nothing has no
     # mutant: it bounds the turn's work, and the mark that stays up while
     # something is owed is what a case can see.)
-    # What a document is owed goes with it: one a navigation aborted, and
-    # one a commit replaced.
+    # What a document is owed goes with it when a navigation aborts it.
+    # (The commit's own drop of FRAME_OWES_DOCUMENT has no mutant: a
+    # navigation's start has dropped it already, so the commit finds none.)
     ('frame-navigation-drops-loaded-owed', YONDER,
      '        frame_owe(c, FRAME_OWES_ABORTED);\n    }\n'
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '        frame_owe(c, FRAME_OWES_ABORTED);\n    }', CASES),
-    ('frame-commit-drops-loaded-owed', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
-     '    c->frame_load_muted = c->frame_load_unheard = false;',
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
-     '    c->frame_load_muted = c->frame_load_unheard = false;', CASES),
     # A javascript: address loads nothing: on a frame that has loaded it
     # ends nothing and owes no load; at the birth it is the no-src case.
     ('frame-javascript-ends-nothing', YONDER,
