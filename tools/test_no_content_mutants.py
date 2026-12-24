@@ -68,7 +68,8 @@ mutants = [
      "    if (g.page.tree != NULL)\n        say_laid_out(g.laid_ms);\n    else\n        status_rest(\"\");\n}",
      "    status_rest(\"\");\n}", NC),
     # yonder, a frame: the document kept, its scripts asked again, no load
-    # heard, its parent's count left.
+    # heard, nothing its navigation's start dropped given back, its parent's
+    # count left.
     ('frame-no-content-is-a-failure', YONDER,
      "        if (l->verdict.no_content != 0) {\n            frame_no_content(c);",
      "        if (l->verdict.no_content < 0) {\n            frame_no_content(c);", NC),
@@ -81,6 +82,9 @@ mutants = [
     ('frame-load-heard', YONDER,
      "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}",
      "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n}", NC),
+    ('frame-owed-given-back', YONDER,
+     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}",
+     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    c->frame_events_owed |= FRAME_OWES_DOCUMENT;\n}", NC),
 ]
 
 caught, missed, unbuilt = [], [], []

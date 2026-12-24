@@ -2559,7 +2559,9 @@ of body is read, the trip ends with no page and the leg says so
 (`way_leg_t.no_content`, the status, with `why` OK and a sentence). Every
 navigation goes through `way_open`: yonder's top trips and frame trips,
 and wend's loads (`way_load`), where a load answered so is a load that
-returns no page: the page shown stays, with the sentence. A page's own
+returns no page (`leg->no_content` tells it from a failure): the page
+shown stays, with the sentence, and a first page answered so opens the
+session on an empty page with the sentence, as a success. A page's own
 requests (its scripts, sheets, pictures, fonts, media, workers, `fetch`
 and `XMLHttpRequest`) are not navigations and do not go through it, so a
 204 reaches them as it always did: a `fetch` and an `XMLHttpRequest` read
@@ -2590,9 +2592,17 @@ is lifted (`yonder_scripts_unsupersede`): the kept document's timers,
 listeners and messages run, as they did while the trip was out, and so do
 the scripts it is given after the answer, inline or by `src`, and its
 fetches (`n_frame_alive204`). What the navigation's start stopped stays
-stopped: a script it was fetching never runs, and a parse it cut never
-ends (DIVERGENCES.md, "A frame that navigates stops fetching its
-document's scripts at once"). A link aimed at a frame and a form
+stopped, as in Chrome, which aborts the document there (`kept_loading`):
+a `DOMContentLoaded` or a window's `load` the document was still owed
+never comes, so its iframe hears no `load`, and a script its parser was
+fetching never runs. Where yonder and Chrome part, the 204 makes it last
+(DIVERGENCES.md, "A frame that navigates stops fetching its document's
+scripts at once"): a script a script inserted, being fetched, never
+runs; a parse still going was finished on what had arrived, its scripts
+unrun, where Chrome threw that away; the `readyState` stays "loading" or
+"interactive", where Chrome's turned "complete"; and the parent's `load`
+comes at the answer, where Chrome's waits for the document's sheets and
+pictures still arriving. A link aimed at a frame and a form
 submitted in one are F.10.3's, so their rows (`n_frame_target204`,
 `n_frame_form204`) wait for it.
 
@@ -2604,14 +2614,18 @@ never raises").
 
 Cases: yonder's `YONDER_NO_CONTENT_ONLY` (`tools/test_yonder_no_content.inc`:
 the top's trips run for real against the fake libfetch, frames off and
-on; a frame's navigations, its late scripts and the frames born so,
+on; a frame's navigations, its late scripts, the frames born so, and a
+frame still loading when its navigation starts (its load or its
+`DOMContentLoaded` owed, its parse stopped at a script),
 frames on; a script's `fetch` and `XMLHttpRequest`), the window-name 204
 case, and the libway host's no-content heads (`tools/test_way_fetch_host.sh`:
 both statuses, a redirect, a POST, a body sent anyway, the framing first,
 the leg's next load unmarked); their mutants are
 `tools/test_no_content_mutants.py`. Page read by eye, served:
 `tools/pages/frames-nocontent.html`, whose `?status=204` and `205`
-`tools/pages_serve.py` answers with no body.
+`tools/pages_serve.py` answers with no body, and whose frame still
+loading (`frames-nocontent-held.html`) is held by a sheet its `?delay`
+makes late.
 
 ## What the open slices do now
 

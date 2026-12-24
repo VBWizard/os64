@@ -445,7 +445,9 @@ void way_note(way_page_t *page, const way_head_t *head, bool short_of_memory,
 // `leg->status` and `out` empty. True leaves the page in `out` and its note
 // written; the face lays it out and says what laying out found. `why` (may
 // be NULL) is the fetch's own verdict, for a face that turns a failed first
-// page into an exit code.
+// page into an exit code. A reply with no content (204 or 205) is false
+// with `why` OK, as some failures are too: a face tells it from a failure
+// by `leg->no_content`.
 bool way_load(way_leg_t *leg, const char *url, const os64_page_request_t *request,
               way_page_t *out, os64_fetch_status_t *why);
 

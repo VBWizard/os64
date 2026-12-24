@@ -17,7 +17,7 @@ Content</code> makes no document: the window stays on the page it shows,
 at the same address, and that page keeps running. This page sends itself,
 and the frame below it, to such answers, one after another, waiting a
 little after each; it never leaves. It needs no pressing: wait about
-twenty seconds for the lines below. Every line should read
+half a minute for the lines below. Every line should read
 <code>pass</code>, as it does in other browsers; the title says how many
 passed. A <code>FAIL</code> line says what it saw in brackets. If this
 page goes away and something else is shown, that is the failure: report
@@ -154,6 +154,32 @@ var steps = [
                  d.URL === 'about:blank' && d.body !== null && d.body.innerHTML === '' && loads === 0);
             next();
         }, 1500);
+    },
+    function (next) {
+        // A frame still loading (its sheet late) sends itself to a 204 at
+        // its DOMContentLoaded: the load it was owed never comes, in other
+        // browsers as here, and its iframe hears none. Its readyState is
+        // shown, not judged: other browsers say "complete", yonder says
+        // where it stood (DIVERGENCES.md).
+        stepText.textContent = 'now: a frame still loading';
+        var f = document.createElement('iframe'), loads = 0;
+        f.onload = function () { loads++; };
+        f.src = 'frames-nocontent-held.html';
+        document.querySelector('main').appendChild(f);
+        setTimeout(function () {
+            var w = null, log = null, kept = false, rs = '-', k0 = 0;
+            try { w = f.contentWindow; log = w.L; kept = w.document.getElementById('x') !== null; rs = w.document.readyState; k0 = w.kt; } catch (e) {}
+            if (!log) { line('a frame still loading: not checked, it has no document of its own here (frames off?)', null); next(); return; }
+            setTimeout(function () {
+                var ticking = false;
+                try { ticking = w.kt > k0; } catch (e) {}
+                line('a frame still loading when it sends itself to a 204 keeps its document, running, and the load it ' +
+                     'was owed never comes, nor its iframe\'s (heard ' + said(log.join(' ')) + ', loads ' + loads +
+                     ', timers ' + (ticking ? 'running' : 'stopped') + ', readyState ' + rs + ')',
+                     kept && ticking && log.indexOf('dcl') >= 0 && log.indexOf('load') < 0 && loads === 0);
+                next();
+            }, 500);
+        }, 4000);
     },
     function (next) {
         // A script's own fetch of a 204 is no navigation: it reads the status.

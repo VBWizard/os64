@@ -269,6 +269,82 @@ static void no_content_frame_cases(void) {
     load_drop();
 }
 
+/* A FRAME STILL LOADING WHEN ITS NAVIGATION STARTS keeps what was owed
+ * from coming when the answer is a 204: the start dropped it
+ * (frame_navigate_to's supersede), and frame_no_content gives nothing
+ * back. Chrome 159 drops the same (the frames-f3 kit's chrome_f39.txt,
+ * kept_loading): the document's DOMContentLoaded and load never fire, its
+ * iframe hears no load, a script it was fetching never runs, while its
+ * timers run on and a script it is given later runs. Where yonder and
+ * Chrome part (DIVERGENCES.md, the frame's 204): Chrome aborts the document
+ * at the start, so its readyState reads "complete" (a readystatechange
+ * says so) and the rest of a parse never comes, and the parent's load
+ * still waits for the document's sheets and images in flight; yonder
+ * leaves readyState where it stood, builds the rest of what had arrived
+ * with its scripts unrun, and lets the parent's load go at the 204.
+ * `land` is what the kid was waiting for, landed after the 204; `want` is
+ * the kid's log, whether `#after` was parsed, its readyState, and the
+ * parent's log (FLOAD_LOG: `page` its load, `a` the iframe's) as the 204
+ * settled and at the end. */
+#define NC_KID_LOG "<script>window.kt=0;setInterval(function(){kt++},10);window.L=[];" \
+    "document.addEventListener('readystatechange',function(){L.push('rs:'+document.readyState)});" \
+    "addEventListener('load',function(){L.push('load')});"
+static void no_content_loading_cases(void) {
+    static const struct { const char *what, *kid, *land, *want; } shapes[]={
+        /* Chrome: rs:interactive|dcl|rs:complete,false,complete,,page */
+        {"its load owed (a sheet out), it sends itself at DOMContentLoaded",
+         NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl');location.href='nc.php'})</script>"
+         "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css","rs:interactive|dcl,false,interactive,page,page"},
+        /* Chrome: rs:interactive|dcl|rs:complete,false,complete,,page */
+        {"its load owed (a sheet out), its parent sets its src at its DOMContentLoaded",
+         NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl');"
+         "parent.document.getElementById('a').src='nc.php'})</script>"
+         "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css","rs:interactive|dcl,false,interactive,page,page"},
+        /* Chrome: rs:interactive|rs:complete,false,complete,page,page */
+        {"its DOMContentLoaded owed (a defer out), a timer its parse set sends it",
+         NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});"
+         "setTimeout(function(){location.href='nc.php'},0)</script><script defer src=held.js></script>"
+         "<p id=x>kid</p>","held.js",",false,loading,page,page"},
+        /* Chrome: rs:complete,false,complete,page,page */
+        {"its parse running (a script out), it sends itself from an inline script",
+         NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});location.href='nc.php'</script>"
+         "<p id=x>kid</p><script src=held.js></script><p id=after>after</p>","held.js",",true,loading,page,page"},
+    };
+    char what[300];
+    for (size_t i=0;i<sizeof(shapes)/sizeof(shapes[0]);i++) {
+        fake_answer(NULL,"http://fixture.test/nc.php",204,"","");
+        fake_answer(NULL,"http://fixture.test/kid.html",200,"Content-Type: text/html\r\n",shapes[i].kid);
+        load_open(FLOAD_LOG "<iframe id=a src=kid.html onload=\"note('a')\"></iframe>");
+        fload_settle();
+        now_ms+=60;
+        fload_settle();
+        (void)frames_js("window.log0=log.join('|')");
+        if (strstr(shapes[i].land,".css")!=NULL) (void)sheet_land(shapes[i].land,"p{color:#8a1c1c}");
+        else (void)script_land(shapes[i].land,"L.push('ran')");
+        fload_settle();
+        now_ms+=60;
+        fload_settle();
+        Page *a=frames_of(load_root(),"a");
+        snprintf(what,sizeof(what),"no content (frames on): a frame still loading, %s: what was owed never comes",
+                 shapes[i].what);
+        check(a!=NULL && fnav_trip()==NULL &&
+              nc_out("(function(){var w=document.getElementById('a').contentWindow;return [w.L.join('|'),"
+                     "!!w.document.getElementById('after'),w.document.readyState,log0,log.join('|')].join()})()",
+                     shapes[i].want),
+              what);
+        (void)frames_js("window.k0=document.getElementById('a').contentWindow.kt;"
+                        "var d=document.getElementById('a').contentDocument,t=d.createElement('script');"
+                        "t.textContent=\"L.push('given')\";d.body.appendChild(t)");
+        fload_settle();
+        now_ms+=60;
+        fload_settle();
+        snprintf(what,sizeof(what),"no content (frames on): a frame still loading, %s: it runs on",shapes[i].what);
+        check(nc_out("(function(){var w=document.getElementById('a').contentWindow;"
+                     "return [w.kt>k0,w.L[w.L.length-1]].join()})()","true,given"),what);
+        load_drop();
+    }
+}
+
 /* A SCRIPT'S OWN REQUESTS ANSWERED 204 are as they were: no navigation is
  * involved, so a fetch and an XMLHttpRequest read 204 and an empty body. */
 static void no_content_request_cases(const char *mode) {
@@ -297,5 +373,8 @@ static void no_content_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     no_content_top_cases(mode);
     no_content_request_cases(mode);
-    if (s_frames_switch) no_content_frame_cases();
+    if (s_frames_switch) {
+        no_content_frame_cases();
+        no_content_loading_cases();
+    }
 }

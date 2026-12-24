@@ -6232,12 +6232,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         return;
     }
     // THE SUPERSEDE: the document shown until the load commits asks for no
-    // script more, its fetches cancelled, and is owed no DOMContentLoaded;
-    // its ready async and script-inserted scripts, its timers and its
-    // messages run until then (yonder_scripts_supersede says the whole of
-    // it; DIVERGENCES.md: HTML lets that document go on loading until the
-    // commit). A load answered 204 or 205 commits nothing and lifts it
-    // (frame_no_content).
+    // script more, its fetches cancelled, and is owed neither its
+    // DOMContentLoaded nor its window's load; its ready async and
+    // script-inserted scripts, its timers and its messages run until then
+    // (yonder_scripts_supersede says the whole of it; DIVERGENCES.md: other
+    // browsers abort that document here, its readyState "complete"). A load
+    // answered 204 or 205 commits nothing and lifts the supersede, giving
+    // back nothing it dropped (frame_no_content).
     yonder_scripts_supersede(yonder_frame_member(c->frame_host));
     c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
     // A srcdoc document's bytes are the attribute's as it stands now, a
@@ -6796,9 +6797,11 @@ static void frame_load_finish(Page *c)
 // ends, the frame keeps the document it shows, still live, and its iframe
 // hears no `load` for it, as in Chrome 159; its parent's `load` waits for
 // it no more. The supersede the navigation began with is lifted, so the
-// kept document asks for scripts again (yonder_scripts_unsupersede); a
-// script it was fetching then stays cancelled (DIVERGENCES.md). The record
-// says what came, as a fact, since nothing failed.
+// kept document asks for scripts again (yonder_scripts_unsupersede); what
+// the start dropped stays dropped, as in Chrome: a DOMContentLoaded or a
+// load the document was still owed never comes, and a script it was
+// fetching stays cancelled (DIVERGENCES.md says where the two part). The
+// record says what came, as a fact, since nothing failed.
 static void frame_no_content(Page *c)
 {
     char line[32 + OS64_FETCH_URL_MAX];
