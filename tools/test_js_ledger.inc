@@ -250,7 +250,21 @@ static void ledger_cases(void)
     check(os64_js_ledger_enable(runtime, OS64_JS_LEDGER_PROFILE, 0) == OS64_JS_BAD_ARGUMENT &&
           os64_js_ledger_enable(runtime, 0x80, 1) == OS64_JS_BAD_ARGUMENT &&
           os64_js_ledger_enable(NULL, 0, 0) == OS64_JS_BAD_ARGUMENT, "ledger: a bad period, flag or runtime refused");
+    size_t initial = live;
+    cut_arm(&engine_cut, attempts + 2);
+    os64_js_status_t status = os64_js_ledger_enable(runtime, OS64_JS_LEDGER_PROFILE, 1);
+    check(cut_end(&engine_cut) && status == OS64_JS_HOST_FAILURE && live == initial &&
+          !os64_js_ledger_totals(runtime, &t), "ledger: failed profile allocation leaves a new ledger off");
+    check(os64_js_ledger_enable(runtime, 0, 0) == OS64_JS_OK && live == initial + 1,
+          "ledger: plain mode needs no profile allocation");
+    os64_js_ledger_push(runtime, OS64_JS_LEDGER_LAYOUT);
+    os64_js_ledger_pop(runtime);
+    cut_arm(&engine_cut, attempts + 1);
+    status = os64_js_ledger_enable(runtime, OS64_JS_LEDGER_PROFILE, 1);
+    check(cut_end(&engine_cut) && status == OS64_JS_HOST_FAILURE && os64_js_ledger_totals(runtime, &t) &&
+          t.count[OS64_JS_LEDGER_LAYOUT] == 1, "ledger: failed upgrade retains plain totals");
     check(os64_js_ledger_enable(runtime, OS64_JS_LEDGER_PROFILE, 20000) == OS64_JS_OK, "ledger: enabled with a profile");
+    os64_js_ledger_reset(runtime);
 
     static const char source[] =
         "function hot(){let s=0;for(let i=0;i<300000;i++)s=(s+i*7)%1000003;return s}"
@@ -303,6 +317,24 @@ static void ledger_cases(void)
           "dispatch: caller storage released before ledger reset");
     os64_js_ledger_reset(runtime);
     check(os64_js_ledger_totals(runtime, &t) && ledger_sum(&t) == 0 && t.samples == 0, "ledger: reset zeroes it");
+    cursor = 0;
+    check(!os64_js_ledger_sample(runtime, &cursor, &s), "ledger: reset hides the old profile rows");
+    check(os64_js_ledger_enable(runtime, OS64_JS_LEDGER_PROFILE, 1) == OS64_JS_OK &&
+          execute_fixture(runtime, "let wide=[];for(let i=0;i<640;i++)"
+                           "wide.push(Function('for(let j=0;j<20000;j++);return '+i));"
+                           "for(let i=0;i<wide.length;i++)if(wide[i]()!==i)throw i", &outcome) == OS64_JS_OK,
+          "ledger: sample hundreds of distinct bytecode functions");
+    check(os64_js_ledger_enable(runtime, 0, 0) == OS64_JS_OK && os64_js_ledger_totals(runtime, &t),
+          "ledger: pausing sampling preserves the accumulated profile");
+    uint64_t accounted = 0;
+    cursor = 0;
+    seen = 0;
+    while (os64_js_ledger_sample(runtime, &cursor, &s)) {
+        seen++;
+        accounted += s.samples;
+    }
+    check(seen >= 640 && !t.samples_lost && accounted == t.samples,
+          "ledger: iteration reaches late rows and accounts for the sample total");
     os64_js_ledger_disable(runtime);
     check(!os64_js_ledger_totals(runtime, &t), "ledger: disabled, it answers nothing");
     check(execute_fixture(runtime, "work();1", &outcome) == OS64_JS_OK, "ledger: disabled, script and host calls run");

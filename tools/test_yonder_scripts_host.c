@@ -14711,11 +14711,56 @@ static void ledger_departure_cases(void)
     os64_dom_name_host_functions(false);
 }
 
+/* Retain a late, high-cost row and account for the rows outside the
+ * printed list. Give the stationary clock a short sampling period. */
+static void wide_profile_case(void)
+{
+    int64_t started = s_started_us;
+    uint64_t cycles_at_start = s_started_cycles;
+    s_started_us = os64_micros() - 100000000;
+    s_started_cycles = os64_js_ledger_now() - 100000000;
+    s_ledger = YONDER_LEDGER_PROFILE;
+    loop_page("<p id=out>waiting</p><script>var batch=[]</script>");
+    check(loop_settle() && g.page.diag && g.page.scripts, "wide profile: page ready");
+    check(frames_js("for(let i=0;i<640;i++)batch.push(Function('for(let j=0;j<20000;j++);return '+i));"
+                    "for(let i=0;i<640;i++)if(batch[i]()!==i)throw i;"
+                    "function finalLoop(){let x=0;for(let i=0;i<2000000;i++)x+=i%7;return x}"
+                    "document.getElementById('out').textContent=String(finalLoop())") &&
+          probe_text_is("out", "5999995"), "wide profile: late function ran");
+    const os64_js_runtime_t *rt = yonder_scripts_ledger(g.page.scripts);
+    os64_js_ledger_totals_t totals = {0};
+    check(os64_js_ledger_totals(rt, &totals) && !totals.samples_lost, "wide profile: no losses");
+    size_t cursor = 0, pairs = 0;
+    os64_js_ledger_sample_t row;
+    while (os64_js_ledger_sample(rt, &cursor, &row)) pairs++;
+    check(pairs > 640, "wide profile: runtime retained distinct rows");
+    diag_profile_reading(&g.page, 1);
+    const char *text = yonder_diag_fact_value(g.page.diag, "script profile reading 1");
+    char expected[96];
+    snprintf(expected, sizeof(expected), "; %zu pairs recorded, 0 unplaced samples", pairs);
+    check(has(text, "finalLoop at ") && has(text, expected), "wide profile: rank over the whole table");
+    unsigned long sum = 0, count;
+    unsigned groups = 0;
+    for (const char *at = text; at && (at = strstr(at, " ms, ")); at += 5) {
+        if (sscanf(at, " ms, %lu samples", &count) == 1) {
+            sum += count;
+            groups++;
+        }
+    }
+    check(groups == LEDGER_SAMPLES_SHOWN + 1 && sum == totals.samples,
+          "wide profile: displayed pairs and remainder account for all samples");
+    loop_drop();
+    s_ledger = YONDER_LEDGER_OFF;
+    s_started_us = started;
+    s_started_cycles = cycles_at_start;
+}
+
 static void diag_cases(void) {
     diag_unit_cases();
     diag_setting_cases();
     diag_page_cases();
     ledger_departure_cases();
+    wide_profile_case();
     memory_census_cases();
     diag_bytes_case();
     diag_picture_case();

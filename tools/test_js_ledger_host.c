@@ -177,9 +177,9 @@ static ledger_place_t place(const void *fn, const char *name)
 
 static const ledger_sample_t *sample_row(const ledger_t *l, const void *fn, const void *caller)
 {
-    for (unsigned i = 0; i < LEDGER_SAMPLES; i++)
-        if (l->profile[i].used && l->profile[i].at.function == fn && l->profile[i].caller.function == caller)
-            return &l->profile[i];
+    for (unsigned i = 0; i < l->profile->count; i++)
+        if (l->profile->rows[i].at.function == fn && l->profile->rows[i].caller.function == caller)
+            return &l->profile->rows[i];
     return NULL;
 }
 
@@ -188,6 +188,10 @@ static int g1, g2, g3;   /* script functions */
 static void profile_cases(void)
 {
     ledger_t *l = fresh();
+    ledger_profile_t *profile = malloc(sizeof(*profile));
+    if (!profile) abort();
+    ledger_profile_clear(profile);
+    l->profile = profile;
     ledger_place_t a = place(&g1, "f"), b = place(&g2, "g"), c = place(&g3, "h");
     ledger_push(l, LEDGER_ENGINE, 0, NULL, 0);
     check(ledger_sample(l, 10, &a, &b) != NULL, "profile: a sample recorded");
@@ -212,6 +216,8 @@ static void profile_cases(void)
     free(l);
 
     l = fresh();
+    ledger_profile_clear(profile);
+    l->profile = profile;
     ledger_push(l, LEDGER_ENGINE, 0, NULL, 0);
     static int many[LEDGER_SAMPLES + 4];
     for (unsigned i = 0; i < LEDGER_SAMPLES + 4; i++) {
@@ -220,31 +226,37 @@ static void profile_cases(void)
         check(i < LEDGER_SAMPLES ? row && row->at.function == &many[i] : !row,
               "profile: sampling returns the matching row or no placement");
     }
-    check(l->samples_lost == 4 && l->samples == LEDGER_SAMPLES + 4, "profile: samples past a full table counted");
+    check(LEDGER_SAMPLES >= 4096 && l->samples_lost == 4 && l->samples == LEDGER_SAMPLES + 4,
+          "profile: samples past a full table counted");
+    ledger_place_t last = place(&many[LEDGER_SAMPLES - 1], "x");
+    ledger_sample_t *again_full = ledger_sample(l, LEDGER_SAMPLES + 6, &last, NULL);
+    check(again_full && again_full->samples == 2 && again_full->ticks == 3 && l->samples_lost == 4,
+          "profile: full index keeps accumulating existing pairs without charging lost time to them");
+    profile->rows[0].hits = 77;
+    ledger_reset(l, 9999);
+    check(!profile->count && !l->samples_lost && !l->samples && l->depth == 1,
+          "profile: reset forgets a full index and keeps the open engine frame");
+    ledger_sample_t *first_new = ledger_sample(l, 10005, &last, NULL);
+    check(first_new && first_new->samples == 1 && first_new->ticks == 6 && !first_new->hits &&
+          profile->count == 1, "profile: a new span starts with clean counters");
     free(l);
 
     /* a freed function's address reused by another */
     l = fresh();
+    ledger_profile_clear(profile);
+    l->profile = profile;
     ledger_push(l, LEDGER_ENGINE, 0, NULL, 0);
     ledger_place_t old = place(&g1, "func0"), reused = place(&g1, "func1"), again = place(&g1, "func0");
     reused.line = 2;
     ledger_sample(l, 10, &old, NULL);
     ledger_sample(l, 20, &reused, NULL);
     ledger_sample(l, 30, &again, NULL);
-    unsigned rows = 0;
-    const ledger_sample_t *first = NULL, *second = NULL;
-    for (unsigned i = 0; i < LEDGER_SAMPLES; i++)
-        if (l->profile[i].used) {
-            rows++;
-            if (strcmp(l->profile[i].at.name, "func0") == 0)
-                first = &l->profile[i];
-            else if (strcmp(l->profile[i].at.name, "func1") == 0)
-                second = &l->profile[i];
-        }
-    check(rows == 2 && second != NULL && second->samples == 1 && second->at.line == 2,
+    const ledger_sample_t *first = &l->profile->rows[0], *second = &l->profile->rows[1];
+    check(l->profile->count == 2 && second->samples == 1 && second->at.line == 2,
           "profile: a reused address with another definition is a row of its own");
-    check(first != NULL && first->samples == 2 && first->ticks == 20,
+    check(first->samples == 2 && first->ticks == 20,
           "profile: the same definition at the same address merges");
+    free(profile);
     free(l);
 }
 

@@ -655,6 +655,17 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- **Sample coverage.** A runtime can record 4,096 distinct function and
+  caller pairs per span. Repeated observations of a pair reuse its row.
+  The report ranks all recorded pairs by interpreter time. It names the
+  costliest twenty and totals the other recorded pairs' time and samples
+  together. A nonempty profile ends with the number of recorded pairs
+  and the number of unplaced samples. Once the table fills, a sample
+  for a new pair is unplaced. Existing pairs continue accumulating.
+  The headline sample count includes unplaced samples. Their interpreter
+  time stays in the ledger total and is absent from the ranked rows and
+  the remainder.
+
 - **The departure record keeps the final ledger span.** When the root
   script runtime retires, Yonder captures `script ledger` and
   `script ledger calls`, plus `script profile` if profiling is enabled.
@@ -953,8 +964,11 @@ observer below starts sampling.
 
 Without diagnostics, the job path skips the extra clock reads and
 dispatch accounting. The ledger remains independently selectable. Its
-fixed sample table reserves two additional 64-bit counters per row
-(8 KiB per enabled ledger). Sampling adds no new engine poll sites.
+profile table and lookup index use about 1.77 MiB of host memory per
+profiled runtime. A plain ledger needs neither. The runtime allocates
+this storage when profiling is first enabled, reuses it across readings
+and releases it with the ledger. Sampling uses the existing engine polls
+without allocating rows on the heap during a poll.
 
 **Offline worker.** Each running segment ends at suspension or completion.
 The frame count is the requested output length. Worker elapsed time runs
@@ -993,6 +1007,12 @@ modern mode, diagnostics and Web Audio enabled. Compare the page's
 completion listener and promise continuation with the two render records.
 The host observer suite also checks generation changes, sparse coverage,
 counter validity and periodic sampling bias.
+
+To check profile coverage, open `/tests/pages/profile-width.html` with
+scripts, modern mode, diagnostics and `ledger = profile`. After PASS,
+close the page. Check the final profile for the late `finalLoop` function,
+more than 640 recorded pairs and zero unplaced samples. The workload
+keeps 640 distinct functions alive. Sample counts vary with timing.
 
 For a repeatable cost comparison, open `/tests/pages/task-cost.html`
 with scripts and modern mode on. Compare the same page across builds

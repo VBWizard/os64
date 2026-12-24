@@ -44,8 +44,10 @@ typedef enum {
 /* Callee rows, open-addressed by (function, magic); a callee past a full
  * table is counted in `callees_lost` and its time stays in NATIVE. */
 #define LEDGER_CALLEES 1024u
-/* Profile rows, open-addressed by (function, caller). */
-#define LEDGER_SAMPLES 512u
+/* Keep the lookup index at most half full. Even when new pairs no
+ * longer fit, misses can stop at an empty slot. */
+#define LEDGER_SAMPLES 4096u
+#define LEDGER_SLOTS (2u * LEDGER_SAMPLES)
 #define LEDGER_NAME 64u
 #define LEDGER_FILE 128u
 
@@ -70,12 +72,22 @@ typedef struct {
 } ledger_place_t;
 
 typedef struct {
-    bool used;
     ledger_place_t at, caller;
     uint64_t samples;
     uint64_t ticks;           /* interpreter time charged to it */
     uint64_t dispatch, hits;  /* lazily reset per host dispatch */
 } ledger_sample_t;
+
+/* Owned by the runtime once profiling is requested. The index maps
+ * (function, caller) to a one-based row number, with zero for empty. */
+typedef struct {
+    uint16_t index[LEDGER_SLOTS];
+    unsigned count;
+    ledger_sample_t rows[LEDGER_SAMPLES];
+} ledger_profile_t;
+_Static_assert(LEDGER_SAMPLES <= UINT16_MAX, "profile row numbers must fit the index");
+
+void ledger_profile_clear(ledger_profile_t *profile);
 
 typedef struct {
     ledger_kind_t kind;
@@ -97,7 +109,7 @@ typedef struct {
     unsigned depth;           /* open frames, lost ones included */
     ledger_frame_t stack[LEDGER_DEPTH];
     ledger_callee_t callees[LEDGER_CALLEES];
-    ledger_sample_t profile[LEDGER_SAMPLES];
+    ledger_profile_t *profile;
     uint64_t engine_marked;   /* interpreter time at the previous sample */
 } ledger_t;
 

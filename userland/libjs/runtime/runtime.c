@@ -4115,13 +4115,24 @@ JS_PUBLIC os64_js_status_t os64_js_ledger_enable(os64_js_runtime_t *runtime, uns
         /* A ledger started inside a call would see the engine close brackets
          * it never saw open. */
         return OS64_JS_BUSY;
-    if (runtime->ledger == NULL) {
-        /* The host's own memory: the ledger measures the engine's heap, so
-         * it is not charged to it. */
-        runtime->ledger = os64_malloc(sizeof(*runtime->ledger));
-        if (runtime->ledger == NULL)
+    /* Allocate on the host before publishing hooks or changing an existing
+     * ledger. The interrupt handler can then sample without allocating. */
+    ledger_t *l = runtime->ledger;
+    if (!l) {
+        l = os64_malloc(sizeof(*l));
+        if (!l) return OS64_JS_HOST_FAILURE;
+        os64_memset(l, 0, sizeof(*l));
+    }
+    if ((flags & OS64_JS_LEDGER_PROFILE) && !l->profile) {
+        l->profile = os64_malloc(sizeof(*l->profile));
+        if (!l->profile) {
+            if (!runtime->ledger) os64_free(l);
             return OS64_JS_HOST_FAILURE;
-        os64_memset(runtime->ledger, 0, sizeof(*runtime->ledger));
+        }
+        ledger_profile_clear(l->profile);
+    }
+    if (!runtime->ledger) {
+        runtime->ledger = l;
         JS_SetLedgerHooks(runtime->engine, &ledger_hooks, runtime);
         runtime->ledger_since = os64_js_ledger_now();
     }
@@ -4137,6 +4148,7 @@ JS_PUBLIC void os64_js_ledger_disable(os64_js_runtime_t *runtime)
         return;
     if (runtime->engine != NULL && runtime->marker == NULL)
         JS_SetLedgerHooks(runtime->engine, NULL, NULL);
+    if (runtime->ledger->profile) os64_free(runtime->ledger->profile);
     os64_free(runtime->ledger);
     runtime->ledger = NULL;
     runtime->ledger_entered = false;
@@ -4214,18 +4226,14 @@ JS_PUBLIC bool os64_js_ledger_sample(const os64_js_runtime_t *runtime, size_t *c
 {
     if (runtime == NULL || runtime->ledger == NULL || cursor == NULL || out == NULL)
         return false;
-    for (; *cursor < LEDGER_SAMPLES; (*cursor)++) {
-        const ledger_sample_t *s = &runtime->ledger->profile[*cursor];
-        if (!s->used)
-            continue;
-        ledger_place_out(&s->at, &out->at);
-        ledger_place_out(&s->caller, &out->caller);
-        out->samples = s->samples;
-        out->ticks = s->ticks;
-        (*cursor)++;
-        return true;
-    }
-    return false;
+    const ledger_profile_t *p = runtime->ledger->profile;
+    if (!p || *cursor >= p->count) return false;
+    const ledger_sample_t *s = &p->rows[(*cursor)++];
+    ledger_place_out(&s->at, &out->at);
+    ledger_place_out(&s->caller, &out->caller);
+    out->samples = s->samples;
+    out->ticks = s->ticks;
+    return true;
 }
 
 JS_PUBLIC size_t os64_js_heap_headroom(const os64_js_runtime_t *runtime)

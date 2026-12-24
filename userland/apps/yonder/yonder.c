@@ -17555,19 +17555,6 @@ static void ledger_callees_top(os64_js_ledger_callee_t *rows, size_t n, size_t s
     }
 }
 
-static void ledger_samples_top(os64_js_ledger_sample_t *rows, size_t n, size_t shown)
-{
-    for (size_t i = 0; i < n && i < shown; i++) {
-        size_t most = i;
-        for (size_t j = i + 1; j < n; j++)
-            if (rows[j].ticks > rows[most].ticks)
-                most = j;
-        os64_js_ledger_sample_t swap = rows[i];
-        rows[i] = rows[most];
-        rows[most] = swap;
-    }
-}
-
 // A file as the profile names it: its last part, an address's path being
 // long and its host the same for every row.
 static const char *ledger_file(const char *file)
@@ -17578,6 +17565,19 @@ static const char *ledger_file(const char *file)
 
 #define LEDGER_CALLEES_SHOWN 10
 #define LEDGER_SAMPLES_SHOWN 20
+
+// Keep the heaviest rows in descending order as the ledger is read.
+// Equal weights keep their first-seen order. The report's scratch space
+// stays bounded by the number shown, independent of the runtime's limit.
+static void profile_consider(os64_js_ledger_sample_t *top, size_t n, const os64_js_ledger_sample_t *row)
+{
+    size_t at = n < LEDGER_SAMPLES_SHOWN ? n : LEDGER_SAMPLES_SHOWN;
+    while (at && row->ticks > top[at - 1].ticks) {
+        if (at < LEDGER_SAMPLES_SHOWN) top[at] = top[at - 1];
+        at--;
+    }
+    if (at < LEDGER_SAMPLES_SHOWN) top[at] = *row;
+}
 
 /* Count the device-space coverage box the renderer actually prepared. A
  * shadow takes a separate path and has no corresponding foreground mask. */
@@ -17654,16 +17654,23 @@ static bool profile_text(const os64_js_runtime_t *rt, uint64_t per_ms, DiagText 
     os64_js_ledger_totals_t k;
     if (!os64_js_ledger_totals(rt, &k))
         return false;
-    os64_js_ledger_sample_t *samples = os64_malloc(sizeof(*samples) * 512);
+    os64_js_ledger_sample_t *samples = os64_malloc(sizeof(*samples) * LEDGER_SAMPLES_SHOWN);
     if (samples == NULL)
         return false;
     size_t n = 0, cursor = 0;
-    while (n < 512 && os64_js_ledger_sample(rt, &cursor, &samples[n]))
+    uint64_t rest_ticks = 0, rest_samples = 0;
+    os64_js_ledger_sample_t row;
+    while (os64_js_ledger_sample(rt, &cursor, &row)) {
+        profile_consider(samples, n, &row);
         n++;
-    ledger_samples_top(samples, n, LEDGER_SAMPLES_SHOWN);
+        rest_ticks += row.ticks;
+        rest_samples += row.samples;
+    }
     dt_put(u, "%lu samples", (unsigned long)k.samples);
     for (size_t i = 0; i < n && i < LEDGER_SAMPLES_SHOWN; i++) {
         const os64_js_ledger_sample_t *s = &samples[i];
+        rest_ticks -= s->ticks;
+        rest_samples -= s->samples;
         if (s->at.function != NULL)
             dt_put(u, "; %s at %s:%d:%d", s->at.name, ledger_file(s->at.file), s->at.line, s->at.column);
         else
@@ -17675,6 +17682,11 @@ static bool profile_text(const os64_js_runtime_t *rt, uint64_t per_ms, DiagText 
             dt_put(u, " from %s", s->caller.name);
         dt_put(u, ": %lu.%lu ms, %lu samples", LEDGER_MS(ledger_tenths(s->ticks, per_ms)), (unsigned long)s->samples);
     }
+    if (n > LEDGER_SAMPLES_SHOWN)
+        dt_put(u, "; other %lu pairs: %lu.%lu ms, %lu samples", (unsigned long)(n - LEDGER_SAMPLES_SHOWN),
+               LEDGER_MS(ledger_tenths(rest_ticks, per_ms)), (unsigned long)rest_samples);
+    if (k.samples)
+        dt_put(u, "; %lu pairs recorded, %lu unplaced samples", (unsigned long)n, (unsigned long)k.samples_lost);
     os64_free(samples);
     return true;
 }

@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Script profile coverage</title>
+<style>
+body { font: 18px sans-serif; max-width: 38em; margin: 2em; color: #183447; background: #f4f7fb }
+h1 { font-size: 26px }
+#result { font-weight: bold }
+</style>
+<h1>Script profile coverage</h1>
+<p id="result">Waiting for scripts</p>
+<p>Use scripts, modern mode, diagnostics and <code>ledger = profile</code>.
+This page runs 640 different functions, then a longer loop. PASS checks
+the work. After closing the page, check the script profile for
+<code>finalLoop</code>, more than 640 recorded pairs and zero unplaced
+samples. Sampling can vary with the machine.</p>
+<script>
+(function () {
+    const result = document.getElementById("result");
+    const batch = [];
+    // Keep all definitions alive so that distinct bytecode identities
+    // survive until the final measurement.
+    function finalLoop() {
+        let sum = 0;
+        for (let i = 0; i < 2000000; ++i) sum += i % 7;
+        return sum;
+    }
+    function run() {
+        try {
+            for (let i = 0; i < 640; ++i) {
+                batch.push(Function("let x=0, start=performance.now();" +
+                    "for(let k=0;k<100;++k){" +
+                    "for(let j=0;j<12000;++j)x+=j&1;" +
+                    "if(performance.now()-start>=2)break;}" +
+                    "return x>0?" + i + ":-1;"));
+            }
+            for (let i = 0; i < batch.length; ++i) {
+                if (batch[i]() !== i) throw Error("Unexpected result at " + i);
+            }
+            if (finalLoop() !== 5999995) throw Error("Unexpected final sum");
+            result.textContent = "PASS";
+        } catch (e) {
+            result.textContent = "FAIL " + e;
+        }
+        console.log("profile-width " + result.textContent);
+    }
+    result.textContent = "Running 640 functions and a final loop";
+    setTimeout(run, 60);
+})();
+</script>
