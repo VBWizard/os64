@@ -257,4 +257,64 @@ static void frames_abort_cases(void) {
           fa_kid("[w.L.join('|'),!!w.document.getElementById('after'),w.document.readyState].join()","rs:complete,false,complete"),
           "frame abort: the released script never runs, and the document stays complete");
     frames_load_drop();
+
+    /* The readiness decides, not the flags (the kit's wa, wb, wb2): a
+     * written document already "complete" moves nothing when its frame
+     * navigates, its load held or not; one written and not closed moves
+     * once, to "complete", answered by a 204 or by a document. */
+    static const struct { const char *how, *write, *src, *heard; bool aborted; } written[]={
+        {"written and closed, its load held by a sheet (wa)",
+         "d.write('<link rel=stylesheet href=held.css><p id=w>w</p>');d.close()","nc.php","interactive,complete,",false},
+        {"written and not closed (wb)","d.write('<p id=w>x')","nc.php","complete,",true},
+        {"written and not closed, answered by a document (wb2)","d.write('<p id=w>x')","g.html","complete,",true},
+    };
+    for (size_t i=0;i<sizeof(written)/sizeof(written[0]);i++) {
+        char code[400], what[200];
+        fake_answer(NULL,"https://fixture.test/nc.php",204,"","");
+        fake_answer(NULL,"https://fixture.test/g.html",200,FA_HTML,"<p id=x>new</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+        fa_settle();
+        snprintf(code,sizeof(code),"var f=document.getElementById('a'),d=f.contentDocument;d.open();window.heard='';"
+                 "d.addEventListener('readystatechange',function(){heard+=d.readyState+','});%s;"
+                 "setTimeout(function(){f.src='%s'},10)",written[i].write,written[i].src);
+        check(frames_js(code),"frame abort: the parent writes its srcless frame's document");
+        now_ms+=10;
+        fa_settle();
+        a=frames_of(&g.page,"a");
+        bool committed=os64_streq(written[i].src,"g.html");
+        snprintf(what,sizeof(what),"frame abort: %s, its navigation hears %s",written[i].how,written[i].heard);
+        check(a!=NULL && a->frame_aborted==(written[i].aborted && !committed) &&
+              nc_out("heard",written[i].heard),what);
+        if (!committed && written[i].aborted) {
+            snprintf(what,sizeof(what),"frame abort: %s, kept, is counted stopped",written[i].how);
+            check(load_record_says("0 loading, 1 stopped by a navigation"),what);
+        }
+        if (committed) {
+            snprintf(what,sizeof(what),"frame abort: %s, the document committed",written[i].how);
+            check(a!=NULL && os64_streq(frames_text_in(a,"x"),"new"),what);
+        }
+        (void)sheet_land("held.css","p{color:#123456}");
+        fa_settle();
+        frames_load_drop();
+    }
+
+    /* The realm the turn names is the realm of the task it runs: the abort's
+     * readystatechange, owed beside an iframe's load (as a blank commit
+     * that cannot be made leaves one: frame_blank's refusal, which this
+     * harness cannot make, so the case owes it by hand), goes first and
+     * runs in the frame's own realm, so its listener's error is filed
+     * under the frame (realms_frame). */
+    a=fa_open(NC_KID_LOG "document.addEventListener('readystatechange',function(){"
+              "if(document.readyState=='complete')throw new Error('rs threw')})</script>" FA_HELD);
+    (void)frames_js("document.getElementById('a').src='nc.php'");
+    frames_turn();
+    a=frames_of(&g.page,"a");
+    if (a!=NULL) frame_owe(a,FRAME_OWES_ELEMENT_LOAD);
+    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_ABORTED) && (a->frame_events_owed&FRAME_OWES_ELEMENT_LOAD),
+          "frame abort: the abort's readystatechange and an iframe's load owed together");
+    fa_settle();
+    check(frames_member_record_has("FAILED script readystatechange event in https://fixture.test/kid.html: Error: rs threw"),
+          "frame abort: the readystatechange's error is filed under the frame");
+    (void)script_land("held.js","");
+    frames_load_drop();
 }
