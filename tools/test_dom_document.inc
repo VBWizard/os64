@@ -464,8 +464,11 @@ static void dom_document_create_event_cases(void)
     if (!fixture_ready(&f)) return;
     dom_script(&f, STORAGE_ASSERT
         "function proto(n){return Object.getPrototypeOf(document.createEvent(n))}"
-        "for(const n of ['Event','events','HTMLEVENTS','SVGEvents','DragEvent','StorageEvent','TextEvent',"
+        "for(const n of ['Event','events','HTMLEVENTS','SVGEvents','DragEvent','TextEvent',"
         "'BeforeUnloadEvent','DeviceMotionEvent','DeviceOrientationEvent'])assert(proto(n)===Event.prototype,n);"
+        "{const s=document.createEvent('storageEVENT');assert(Object.getPrototypeOf(s)===StorageEvent.prototype&&"
+        "s.key===null&&s.oldValue===null&&s.newValue===null&&s.url===''&&s.storageArea===null&&!s.isTrusted,"
+        "'StorageEvent, F3.14\\'s, with its defaults');}"
         "assert(proto('customevent')===CustomEvent.prototype&&proto('HashChangeEvent')===HashChangeEvent.prototype);"
         "assert(proto('messageEVENT')===MessageEvent.prototype,'MessageEvent, P2b\\'s');"
         "for(const [n,i] of [['UIEvent',UIEvent],['uievents',UIEvent],['MouseEvent',MouseEvent],"

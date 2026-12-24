@@ -111,7 +111,8 @@ static const DModernRow kModern[] = {
      * prototypes and none of window's, so the row lists no name (as P1-Da's
      * document row). */
     {(const char *const[]){NULL}, d_fullscreen_install, NULL},
-    {(const char *const[]){"localStorage", "sessionStorage", "Storage", NULL}, d_storage_install, NULL},
+    {(const char *const[]){"localStorage", "sessionStorage", "Storage", "StorageEvent", "onstorage", NULL},
+     d_storage_install, NULL},
     {(const char *const[]){"performance", "Performance", "PerformanceEntry", "PerformanceMark",
                            "PerformanceMeasure", "PerformanceResourceTiming", "PerformanceNavigationTiming",
                            "PerformanceTiming", "PerformanceNavigation", NULL},
@@ -310,7 +311,7 @@ static const DModernRow kModern[] = {
         "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop",
         "onformdata", "onscrollend", "onsecuritypolicyviolation", "onselectstart", "onselectionchange",
         "ontoggle", "onwheel", "onpointerrawupdate", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
-        "onpageshow", "onstorage", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
+        "onpageshow", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
         "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL, NULL},
     /* The members other browsers have (members.c, MEMBERS.md): members of
      * the interfaces row's prototypes, of the SVG interfaces', of the UI

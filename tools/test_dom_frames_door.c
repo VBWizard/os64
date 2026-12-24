@@ -5322,6 +5322,698 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_
     door_stack_bytes = 0;
 }
 
+/* A store as a host keeps one: an image of a few short items, its identity
+ * moved by every commit, the askings counted, the origin last asked as,
+ * and a hook run inside the next commit (a host that runs a script while
+ * its callback is out). */
+#define DOOR_DISK_ITEMS 16
+typedef struct {
+    char key[DOOR_DISK_ITEMS][24], value[DOOR_DISK_ITEMS][48], origin[64];
+    unsigned count, identities, loads, commits;
+    uint64_t identity;
+    void (*inside)(void *opaque);
+    void *inside_opaque;
+} DoorDisk;
+
+static int door_disk_find(const DoorDisk *disk, const char *key, size_t length)
+{
+    for (unsigned i = 0; i < disk->count; i++)
+        if (strlen(disk->key[i]) == length && !memcmp(disk->key[i], key, length)) return (int)i;
+    return -1;
+}
+
+/* What the store holds for `key`, or NULL. */
+static const char *door_disk_get(const DoorDisk *disk, const char *key)
+{
+    int at = door_disk_find(disk, key, strlen(key));
+    return at < 0 ? NULL : disk->value[at];
+}
+
+static bool door_disk_put(void *opaque, const char *key, size_t key_length, const char *value, size_t value_length)
+{
+    DoorDisk *disk = opaque;
+    int at = door_disk_find(disk, key, key_length);
+    if (value == NULL) {
+        if (at >= 0 && (unsigned)at != --disk->count) {
+            memcpy(disk->key[at], disk->key[disk->count], sizeof(disk->key[at]));
+            memcpy(disk->value[at], disk->value[disk->count], sizeof(disk->value[at]));
+        }
+        return true;
+    }
+    if (at < 0) {
+        if (disk->count == DOOR_DISK_ITEMS || key_length >= sizeof(disk->key[0])) return true;
+        at = (int)disk->count++;
+        snprintf(disk->key[at], sizeof(disk->key[at]), "%.*s", (int)key_length, key);
+    }
+    snprintf(disk->value[at], sizeof(disk->value[at]), "%.*s", (int)value_length, value);
+    return true;
+}
+
+static uint64_t door_disk_identity(void *opaque, const char *origin)
+{
+    DoorDisk *disk = opaque;
+    snprintf(disk->origin, sizeof(disk->origin), "%s", origin);
+    disk->identities++;
+    return disk->identity;
+}
+
+static int64_t door_disk_load(void *opaque, const char *origin, void *out, size_t cap)
+{
+    DoorDisk *disk = opaque;
+    snprintf(disk->origin, sizeof(disk->origin), "%s", origin);
+    disk->loads++;
+    char image[DOOR_DISK_ITEMS * 96 + 32];
+    int length = snprintf(image, sizeof(image), "os64 storage 1\n");
+    for (unsigned i = 0; i < disk->count; i++)
+        length += snprintf(image + length, sizeof(image) - (size_t)length, "+%zu %zu\n%s%s\n", strlen(disk->key[i]),
+            strlen(disk->value[i]), disk->key[i], disk->value[i]);
+    if ((size_t)length <= cap) memcpy(out, image, (size_t)length);
+    return length;
+}
+
+static os64_dom_storage_status_t door_disk_commit(void *opaque, const char *origin, const void *changes,
+    size_t length)
+{
+    DoorDisk *disk = opaque;
+    snprintf(disk->origin, sizeof(disk->origin), "%s", origin);
+    disk->commits++;
+    if (!os64_dom_storage_walk(changes, length, door_disk_put, disk)) return OS64_DOM_STORAGE_FAILED;
+    disk->identity++;
+    void (*inside)(void *) = disk->inside;
+    disk->inside = NULL;
+    if (inside) inside(disk->inside_opaque);
+    return OS64_DOM_STORAGE_OK;
+}
+
+/* `binding`'s localStorage reaches `disk`; NULL, no provider. */
+static void door_disk_provider(os64_dom_t *binding, DoorDisk *disk)
+{
+    const os64_dom_storage_t provider = {door_disk_identity, door_disk_load, door_disk_commit, disk};
+    os64_dom_set_storage(binding, OS64_DOM_STORAGE_LOCAL, disk ? &provider : NULL);
+}
+
+static const char door_storage_html[] =
+    "<!doctype html><html><head><title>parent</title></head><body>"
+    "<iframe id=f0></iframe><iframe id=f1></iframe><iframe id=f2></iframe><iframe id=f3></iframe>"
+    "<iframe id=f4></iframe><iframe id=f5></iframe><iframe id=f6></iframe></body></html>";
+static const char door_storage_child_html[] = "<html><head></head><body></body></html>";
+
+/* The page, with a frames hook as yonder sets one, so a frame whose iframe
+ * is removed reads as removed from that moment. */
+static bool door_storage_open(DoorPage *page)
+{
+    os64_js_outcome_t out;
+    return door_open_showing(page, true, true, door_storage_html) && door_root(page) &&
+        os64_dom_frames_wanted(page->cluster, door_act_wanted, NULL, &out) == OS64_JS_OK;
+}
+
+/* A child of `origin` at `url` (with sandbox word `sandbox`, which names
+ * its own address), seated in the page's iframe `id`. */
+static os64_dom_child_t door_storage_frame(DoorPage *page, const way_origin_t *origin, const char *url,
+    uint32_t sandbox, const char *id)
+{
+    os64_js_outcome_t out;
+    DoorSandboxHeard heard = {0};
+    os64_dom_child_t child = sandbox
+        ? door_sandbox_child(page, origin, door_storage_child_html, sandbox, &heard, NULL, &out)
+        : door_child_showing(page, origin, url, door_storage_child_html, NULL);
+    os64_dom_context_result_t made = os64_dom_context_create(page->cluster, page->context, child.binding,
+        door_find(page->document->document, id), "", &out);
+    door_check(child.state == OS64_DOM_CHILD_ACTIVE && made.context && made.consumed, url);
+    return child;
+}
+
+/* The frame in iframe `id` gone: removed by a script of the page, its
+ * context discarded and its binding's departure finished, as a host does. */
+static void door_storage_remove(DoorPage *page, os64_dom_child_t *child, const char *id, const char *what)
+{
+    char script[96];
+    snprintf(script, sizeof(script), "document.getElementById('%s').remove();", id);
+    door_run(page->realm, script, what);
+    os64_js_outcome_t out;
+    os64_dom_context_t *context = NULL;
+    for (unsigned i = 0; (context = os64_dom_context_child(page->context, i)) != NULL; i++)
+        if (os64_dom_context_active(context, os64_dom_context_generation(context)) == child->binding) break;
+    door_check(context && os64_dom_context_discard(context, os64_dom_context_generation(context), true, &out) == OS64_JS_OK &&
+        os64_dom_depart_finish(child->binding, &out) == OS64_JS_OK, what);
+}
+
+typedef struct {
+    os64_js_realm_t *realm;
+    DoorDisk *disk;
+    os64_js_status_t status;
+    unsigned identities;
+} DoorInsideRun;
+
+/* A host that runs a script in another member while its own commit is
+ * out: what the member's first touch asked the store is kept. */
+static void door_inside_run(void *opaque)
+{
+    DoorInsideRun *run = opaque;
+    static const char source[] = "localStorage.setItem('b','2');globalThis.heardA=localStorage.getItem('a');";
+    unsigned before = run->disk->identities;
+    os64_js_outcome_t out;
+    run->status = os64_js_realm_run(run->realm, source, sizeof(source) - 1, "inside a commit", &out);
+    run->identities = run->disk->identities - before;
+}
+
+/* F3.14: one storage area for each origin and kind, the cluster's, and each
+ * same-origin window's Storage a view of it (IFRAME.md § As built F.14).
+ * The page and its frames' rows are the kit's chrome_f314.txt. */
+static void door_storage_share_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
+{
+    DoorPage page;
+    door_check(door_storage_open(&page),
+        "frames door storage: the page");
+    way_origin_t opaque;
+    door_check(os64_dom_cluster_opaque_origin(page.cluster, &opaque), "frames door storage: an opaque origin");
+    os64_dom_child_t blank = door_storage_frame(&page, &page.a, "about:blank", 0, "f0");
+    os64_dom_child_t addressed = door_storage_frame(&page, &page.a, "https://a.test/first", 0, "f1");
+    os64_dom_child_t srcdoc = door_storage_frame(&page, &page.a, "about:srcdoc", 0, "f2");
+    os64_dom_child_t other = door_storage_frame(&page, &page.b, "https://b.test/other", 0, "f3");
+    os64_dom_child_t kept = door_storage_frame(&page, &page.a, "sandbox allow-same-origin", WAY_SANDBOX_FORMS, "f4");
+    os64_dom_child_t blob = door_storage_frame(&page, &page.a, "blob:https://a.test/0b", 0, "f5");
+    os64_dom_child_t refused = door_storage_frame(&page, &opaque, "sandbox", WAY_SANDBOX_FORMS | WAY_SANDBOX_ORIGIN,
+        "f6");
+    DoorDisk disk = {0}, theirs = {0};
+    os64_dom_t *ours[] = {page.binding, blank.binding, addressed.binding, srcdoc.binding, kept.binding,
+        blob.binding, refused.binding};
+    for (size_t i = 0; i < sizeof(ours) / sizeof(ours[0]); i++) door_disk_provider(ours[i], &disk);
+    door_disk_provider(other.binding, &theirs);
+
+    door_run(page.realm,
+        "const b=frames[0],f=frames[1],s=frames[2];"
+        "b.localStorage.setItem('a','1');"
+        "assert(localStorage.getItem('a')==='1','the page reads a frame\\'s set in the same task');"
+        "localStorage.setItem('c','3');"
+        "assert(f.localStorage.getItem('c')==='3'&&s.localStorage.getItem('c')==='3','and its frames the page\\'s');"
+        "f.localStorage.removeItem('a');"
+        "assert(localStorage.getItem('a')===null&&b.localStorage.getItem('a')===null,'a removal too');"
+        "s.sessionStorage.setItem('ss','x');"
+        "assert(sessionStorage.getItem('ss')==='x'&&b.sessionStorage.getItem('ss')==='x','and session storage');"
+        "assert(localStorage!==b.localStorage&&b.localStorage!==f.localStorage,'each window its own Storage');"
+        "f.localStorage.setItem('d','4');"
+        "const keys=w=>{const k=[];for(let i=0;i<w.localStorage.length;i++)k.push(w.localStorage.key(i));return k.join()};"
+        "assert(localStorage.length===2&&keys(window)==='c,d'&&keys(b)==='c,d'&&keys(s)==='c,d'&&keys(f)==='c,d',"
+        "'length and key() agree: '+keys(window));"
+        "assert(Object.keys(f.localStorage).join()==='c,d'&&b.localStorage.d==='4'&&'c' in s.localStorage,"
+        "'the named properties');"
+        "localStorage.setItem('e','5');"
+        "assert(Object.keys(b.localStorage).join()==='c,d,e'&&b.localStorage.hasOwnProperty('e'),"
+        "'a set by the page is a frame\\'s own property at once');",
+        "frames door storage: the page and its same-origin frames share each area in one task");
+    door_check(disk.identities == 1 && disk.loads == 1 && disk.commits == 0 && !strcmp(disk.origin, "https://a.test"),
+        "frames door storage: one asking of the store for the area, through the first window to touch it");
+    door_run(other.realm,
+        "assert(localStorage.length===0&&localStorage.getItem('c')===null&&localStorage.key(0)===null&&"
+        "Object.keys(localStorage).length===0&&!('c' in localStorage),'another origin sees none of the page\\'s');"
+        "localStorage.setItem('c','b');",
+        "frames door storage: a cross-origin frame has its own origin's area");
+    door_check(!strcmp(theirs.origin, "https://b.test"), "frames door storage: asked as its own origin");
+    door_run(page.realm, "assert(localStorage.getItem('c')==='3'&&localStorage.length===3,'the page keeps its own');",
+        "frames door storage: the cross-origin frame's set is not the page's");
+    door_run(kept.realm, "assert(self.origin==='https://a.test'&&localStorage.getItem('c')==='3','a view');",
+        "frames door storage: a sandboxed frame with allow-same-origin is a view of the page's area");
+    door_run(blob.realm,
+        "assert(localStorage.getItem('d')==='4','a view');localStorage.setItem('bl','1');",
+        "frames door storage: a blob: frame, of the page's origin, is a view of its area");
+    door_run(refused.realm, "denied(()=>localStorage);denied(()=>sessionStorage);",
+        "frames door storage: a sandboxed frame without allow-same-origin is refused");
+    door_run(page.realm, "assert(localStorage.getItem('bl')==='1','the blob: frame\\'s set');",
+        "frames door storage: the page reads the blob: frame's set");
+
+    os64_dom_storage_settle(page.binding);
+    door_check(disk.commits == 1 && door_disk_get(&disk, "c") && !strcmp(door_disk_get(&disk, "c"), "3") &&
+        door_disk_get(&disk, "bl") && !door_disk_get(&disk, "a"),
+        "frames door storage: the page's settle commits every view's changes");
+    for (size_t i = 1; i < sizeof(ours) / sizeof(ours[0]); i++) os64_dom_storage_settle(ours[i]);
+    door_check(disk.commits == 1 && os64_dom_storage_due(blank.binding) == UINT64_MAX,
+        "frames door storage: and leaves the frames' settles nothing to commit");
+    door_disk_put(&disk, "m", 1, "moved", 5);
+    disk.identity++;
+    unsigned loads = disk.loads;
+    door_run(srcdoc.realm, "assert(localStorage.getItem('m')==='moved','the store moved');",
+        "frames door storage: a store moved by another window is read at the next task");
+    door_run(page.realm, "assert(localStorage.getItem('m')==='moved'&&frames[0].localStorage.m==='moved','by all');",
+        "frames door storage: by every view of the area");
+    door_check(disk.loads == loads + 1, "frames door storage: read once for every view");
+
+    door_run(page.realm,
+        "localStorage.setItem('z','1');"
+        "assert(frames[2].localStorage.getItem('z')==='1','before');",
+        "frames door storage: a change not yet committed");
+    os64_dom_storage_forget(page.binding);
+    door_run(srcdoc.realm, "assert(localStorage.getItem('z')===null&&localStorage.getItem('m')==='moved','forgot');",
+        "frames door storage: forgetting the page's areas forgets them for every view");
+
+    door_run(page.realm,
+        "const s=frames[1].localStorage;document.getElementById('f1').remove();"
+        "denied(()=>s.getItem('c'));denied(()=>s.length);denied(()=>s.key(0));denied(()=>{s.x='1'});"
+        "denied(()=>Storage.prototype.setItem.call(s,'k','v'));"
+        "assert(localStorage.getItem('c')==='3','the page\\'s own still answers');",
+        "frames door storage: a removed frame's Storage refuses in the task that removed it");
+    door_close(&page);
+    door_check(settled(), "frames door storage: teardown returns every allocation");
+
+    /* The only writer, a frame removed in the task it wrote in: its change
+     * is committed by the page's settle, or with no other view, by its own
+     * binding's drain. */
+    door_check(door_storage_open(&page),
+        "frames door storage, removed writer: the page");
+    os64_dom_child_t writer = door_storage_frame(&page, &page.a, "https://a.test/writer", 0, "f0");
+    os64_dom_child_t alone = door_storage_frame(&page, &page.a, "https://a.test/alone", 0, "f1");
+    memset(&disk, 0, sizeof(disk));
+    door_disk_provider(page.binding, &disk);
+    door_disk_provider(writer.binding, &disk);
+    door_disk_provider(alone.binding, &disk);
+    door_run(writer.realm, "localStorage.setItem('w','1');", "frames door storage, removed writer: the frame writes");
+    door_run(page.realm,
+        "const s=frames[0].localStorage;document.getElementById('f0').remove();denied(()=>s.length);"
+        "assert(localStorage.getItem('w')==='1','the page\\'s own view holds it');",
+        "frames door storage, removed writer: and is removed");
+    os64_dom_storage_settle(page.binding);
+    door_check(door_disk_get(&disk, "w") && disk.commits == 1,
+        "frames door storage, removed writer: the page's settle commits its change");
+    door_storage_remove(&page, &alone, "f1", "frames door storage, removed writer: the second frame goes");
+    door_close(&page);
+    door_check(settled(), "frames door storage, removed writer: teardown returns every allocation");
+
+    door_check(door_storage_open(&page),
+        "frames door storage, lone writer: the page");
+    writer = door_storage_frame(&page, &page.a, "https://a.test/writer", 0, "f0");
+    memset(&disk, 0, sizeof(disk));
+    door_disk_provider(page.binding, &disk);
+    door_disk_provider(writer.binding, &disk);
+    door_run(writer.realm, "localStorage.setItem('w','1');", "frames door storage, lone writer: the frame writes");
+    door_storage_remove(&page, &writer, "f0", "frames door storage, lone writer: and goes");
+    door_check(door_disk_get(&disk, "w") && disk.commits == 1,
+        "frames door storage, lone writer: its binding's drain commits its change");
+    door_close(&page);
+    door_check(settled(), "frames door storage, lone writer: teardown returns every allocation");
+
+    /* A cluster whose members do not all have a provider: one without asks
+     * nothing and commits nothing, and its changes are committed through a
+     * member that has one. */
+    door_check(door_storage_open(&page),
+        "frames door storage, mixed: the page");
+    os64_dom_child_t with = door_storage_frame(&page, &page.a, "https://a.test/with", 0, "f0");
+    os64_dom_child_t without = door_storage_frame(&page, &page.a, "https://a.test/without", 0, "f1");
+    memset(&disk, 0, sizeof(disk));
+    door_disk_put(&disk, "s", 1, "stored", 6);
+    disk.identity = 1;
+    door_disk_provider(with.binding, &disk);
+    door_run(page.realm, "assert(localStorage.getItem('s')===null,'no provider, no store');localStorage.setItem('p','1');",
+        "frames door storage, mixed: the page, with no provider, touches first");
+    door_run(without.realm, "localStorage.setItem('q','2');assert(localStorage.getItem('p')==='1','shared');",
+        "frames door storage, mixed: a frame with none writes");
+    door_check(disk.identities == 0 && disk.loads == 0, "frames door storage, mixed: neither asked the store");
+    door_check(os64_dom_storage_due(page.binding) == UINT64_MAX && os64_dom_storage_due(without.binding) == UINT64_MAX &&
+        os64_dom_storage_due(with.binding) == UINT64_MAX,
+        "frames door storage, mixed: nothing is due before the member with a provider has a view");
+    door_run(with.realm,
+        "assert(localStorage.getItem('s')==='stored'&&localStorage.getItem('p')==='1'&&localStorage.getItem('q')==='2',"
+        "'the store with the changes over it');",
+        "frames door storage, mixed: the member with a provider reads the store");
+    door_check(disk.identities == 1 && disk.loads == 1 && os64_dom_storage_due(with.binding) == 0 &&
+        os64_dom_storage_due(page.binding) == UINT64_MAX,
+        "frames door storage, mixed: due through it alone");
+    os64_dom_storage_settle(page.binding);
+    os64_dom_storage_settle(without.binding);
+    door_check(disk.commits == 0, "frames door storage, mixed: a settle with no provider commits nothing");
+    os64_dom_storage_settle(with.binding);
+    door_check(disk.commits == 1 && door_disk_get(&disk, "p") && door_disk_get(&disk, "q"),
+        "frames door storage, mixed: its settle commits every member's changes");
+    door_run(without.realm, "localStorage.setItem('r','3');", "frames door storage, mixed: another change");
+    door_storage_remove(&page, &without, "f1", "frames door storage, mixed: the member with none goes");
+    door_check(disk.commits == 1 && os64_dom_storage_due(with.binding) != UINT64_MAX,
+        "frames door storage, mixed: its drain commits nothing, and the change stays owed");
+    door_clock_ms += OS64_DOM_STORAGE_COMMIT_MS;
+    os64_dom_storage_settle(with.binding);
+    door_check(disk.commits == 2 && door_disk_get(&disk, "r"),
+        "frames door storage, mixed: committed through the member with a provider");
+    door_clock_ms = 0;
+    door_close(&page);
+    door_check(settled(), "frames door storage, mixed: teardown returns every allocation");
+
+    /* A frame's first read of an area the page made, under each of its
+     * allocations refused: its view, and the page's changes handed over
+     * before the store is read. A refusal leaves the area as it was, and a
+     * later task's read is whole. */
+    door_check(door_storage_open(&page), "frames door storage, sweep: the page");
+    with = door_storage_frame(&page, &page.a, "https://a.test/with", 0, "f0");
+    memset(&disk, 0, sizeof(disk));
+    door_disk_put(&disk, "s", 1, "stored", 6);
+    disk.identity = 1;
+    door_disk_provider(with.binding, &disk);
+    door_run(page.realm, "localStorage.setItem('p','1');", "frames door storage, sweep: the page, with no provider, writes");
+    bool whole = false;
+    for (size_t at = 1; at < 64 && !whole; at++) {
+        static const char read[] = "try{globalThis.got=localStorage.getItem('s')+localStorage.getItem('p')}"
+            "catch(e){globalThis.got=e.name}";
+        os64_js_outcome_t out;
+        cut(at);
+        door_check(os64_js_realm_run(with.realm, read, sizeof(read) - 1, "sweep", &out) == OS64_JS_OK,
+            "frames door storage, sweep: the read runs");
+        whole = !cut_end();
+        os64_dom_storage_settle(with.binding);
+    }
+    door_check(whole, "frames door storage, sweep: a read under every refusal, then whole");
+    door_run(with.realm,
+        "assert(localStorage.getItem('s')==='stored'&&localStorage.getItem('p')==='1','the store and the page\\'s set');",
+        "frames door storage, sweep: what the frame reads after");
+    door_clock_ms += OS64_DOM_STORAGE_COMMIT_MS;
+    os64_dom_storage_settle(with.binding);
+    door_check(door_disk_get(&disk, "p") && door_disk_get(&disk, "s"),
+        "frames door storage, sweep: the page's set reaches the store");
+    door_clock_ms = 0;
+    door_close(&page);
+    door_check(settled(), "frames door storage, sweep: teardown returns every allocation");
+
+    /* A member's first touch while another member's provider is out: it
+     * asks nothing, and the next task asks, as after a failed load. */
+    door_check(door_storage_open(&page),
+        "frames door storage, mid-loan: the page");
+    os64_dom_child_t late = door_storage_frame(&page, &page.a, "https://a.test/late", 0, "f0");
+    memset(&disk, 0, sizeof(disk));
+    door_disk_provider(page.binding, &disk);
+    door_disk_provider(late.binding, &disk);
+    DoorInsideRun inside = {late.realm, &disk, -1, 0};
+    disk.inside = door_inside_run;
+    disk.inside_opaque = &inside;
+    door_run(page.realm, "localStorage.setItem('a','1');", "frames door storage, mid-loan: the page writes");
+    os64_dom_storage_settle(page.binding);
+    door_check(disk.commits == 1 && inside.status == OS64_JS_OK && inside.identities == 0,
+        "frames door storage, mid-loan: a script run inside the commit touches without asking");
+    door_run(late.realm, "assert(heardA==='1','it read the area');", "frames door storage, mid-loan: what it read");
+    unsigned asked = disk.identities;
+    os64_dom_storage_settle(late.binding);
+    door_run(late.realm, "assert(localStorage.getItem('b')==='2','its own');", "frames door storage, mid-loan: next task");
+    door_check(disk.identities == asked + 1, "frames door storage, mid-loan: the next task asks");
+    door_clock_ms += OS64_DOM_STORAGE_COMMIT_MS;
+    os64_dom_storage_settle(late.binding);
+    door_check(disk.commits == 2 && door_disk_get(&disk, "b") && door_disk_get(&disk, "a"),
+        "frames door storage, mid-loan: what it wrote is committed");
+    door_clock_ms = 0;
+    door_close(&page);
+    door_check(settled(), "frames door storage, mid-loan: teardown returns every allocation");
+
+    /* The quota is the area's, counted once for every view. */
+    door_check(door_storage_open(&page),
+        "frames door storage, quota: the page");
+    door_storage_frame(&page, &page.a, "https://a.test/quota", 0, "f0");
+    door_run(page.realm,
+        "const big='x'.repeat(1400000),f=frames[0];localStorage.setItem('q',big);"
+        "let e;try{f.localStorage.setItem('r',big)}catch(x){e=x}"
+        "assert(e&&e.name==='QuotaExceededError','the frame\\'s set passes the area\\'s quota');"
+        "assert(f.localStorage.getItem('r')===null&&localStorage.length===1,'and changes nothing');"
+        "f.localStorage.removeItem('q');f.localStorage.setItem('r',big);"
+        "assert(localStorage.getItem('r').length===1400000,'room again once the page\\'s is gone');",
+        "frames door storage, quota: counted once for every view");
+    door_close(&page);
+    door_check(settled(), "frames door storage, quota: teardown returns every allocation");
+}
+
+/* What a window of the page's origin records of each `storage` event it
+ * hears (`heard`, taken by take()), and L(), the line a trusted one from a
+ * write of the page's or a frame's should make: its key, old and new values,
+ * url and storageArea, then isTrusted, bubbles, cancelable, its constructor
+ * being this window's StorageEvent, its target this window, and its phase.
+ * U names the page's and two frames' addresses, read while all are there. */
+static const char door_storage_listen[] =
+    "globalThis.heard=[];globalThis.take=()=>{const h=heard.join(';');heard.length=0;return h};"
+    "globalThis.U={page:parent.document.URL,blank:parent.frames[0].document.URL,srcdoc:parent.frames[2].document.URL};"
+    "globalThis.L=(k,o,n,u,a)=>[k,o,n,u,a||'local',true,false,false,true,true,2].map(v=>v===null?'':v).join('|');"
+    "addEventListener('storage',e=>heard.push([e.key,e.oldValue,e.newValue,e.url,"
+    "e.storageArea===localStorage?'local':e.storageArea===sessionStorage?'session':String(e.storageArea),"
+    "e.isTrusted,e.bubbles,e.cancelable,e.constructor===StorageEvent,e.target===window,e.eventPhase]"
+    ".map(v=>v===null?'':v).join('|')));";
+/* A window of another origin records only that it heard one. */
+static const char door_storage_listen_other[] =
+    "globalThis.heard=[];globalThis.take=()=>{const h=heard.join(';');heard.length=0;return h};"
+    "addEventListener('storage',e=>heard.push(String(e.key)));";
+
+/* `body` as one task of `binding`'s, closed as a host closes one: the
+ * script's own outcome, a clean one, is what the settle folds into. */
+static void door_storage_task(os64_dom_t *binding, os64_js_realm_t *realm, const char *body, const char *what)
+{
+    door_run(realm, body, what);
+    os64_js_outcome_t out;
+    memset(&out, 0, sizeof(out));
+    bool ended = os64_dom_script_ended(binding, what, &out);
+    if (!ended || out.status != OS64_JS_OK)
+        fprintf(stderr, "frames door task %s: ended=%d status=%d message=%s\n", what, ended, out.status, out.message);
+    door_check(ended && out.status == OS64_JS_OK, what);
+}
+
+/* Every task the windows were given, run: how many. */
+static unsigned door_storage_fire(os64_dom_t *const *bindings, size_t count)
+{
+    unsigned ran = 0;
+    os64_js_outcome_t out;
+    for (size_t i = 0; i < count; i++)
+        while (ran < 256 && os64_dom_message_fire(bindings[i], &out)) {
+            if (out.status != OS64_JS_OK)
+                fprintf(stderr, "frames door storage task at %zu: status=%d message=%s\n", i, out.status, out.message);
+            door_check(out.status == OS64_JS_OK, "frames door storage events: a task runs clean");
+            ran++;
+        }
+    return ran;
+}
+
+/* What `realm`'s window heard since the last take must be `want`, a JS
+ * expression. */
+static void door_storage_heard(os64_js_realm_t *realm, const char *want, const char *what)
+{
+    char body[768];
+    snprintf(body, sizeof(body), "{const h=take(),w=(%s);assert(h===w,'heard '+h+' wanted '+w)}", want);
+    door_run(realm, body, what);
+}
+
+/* F3.14: the `storage` event. A write that changes an area tells every
+ * other window of the page with the area's origin, each with a task of its
+ * own queued as the writer's task closes; a window of another origin,
+ * and the writer, hear nothing (the kit's chrome_f314.txt, its E rows). */
+static void door_storage_event_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_storage_open(&page), "frames door storage events: the page");
+    way_origin_t opaque;
+    door_check(os64_dom_cluster_opaque_origin(page.cluster, &opaque), "frames door storage events: an opaque origin");
+    os64_dom_child_t blank = door_storage_frame(&page, &page.a, "about:blank", 0, "f0");
+    os64_dom_child_t addressed = door_storage_frame(&page, &page.a, "https://a.test/first", 0, "f1");
+    os64_dom_child_t srcdoc = door_storage_frame(&page, &page.a, "about:srcdoc", 0, "f2");
+    os64_dom_child_t other = door_storage_frame(&page, &page.b, "https://b.test/other", 0, "f3");
+    os64_dom_child_t kept = door_storage_frame(&page, &page.a, "sandbox allow-same-origin", WAY_SANDBOX_FORMS, "f4");
+    os64_dom_child_t blob = door_storage_frame(&page, &page.a, "blob:https://a.test/0b", 0, "f5");
+    os64_dom_child_t refused = door_storage_frame(&page, &opaque, "sandbox", WAY_SANDBOX_FORMS | WAY_SANDBOX_ORIGIN,
+        "f6");
+    os64_dom_t *const all[] = {page.binding, blank.binding, addressed.binding, srcdoc.binding, other.binding,
+        kept.binding, blob.binding, refused.binding};
+    const size_t count = sizeof(all) / sizeof(all[0]);
+    os64_js_realm_t *const same[] = {page.realm, blank.realm, addressed.realm, srcdoc.realm, kept.realm, blob.realm};
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++)
+        door_run(same[i], door_storage_listen, "frames door storage events: a same-origin window listens");
+    door_run(other.realm, door_storage_listen_other, "frames door storage events: the cross-origin frame listens");
+    door_run(refused.realm, door_storage_listen_other, "frames door storage events: the opaque frame listens");
+
+    /* A set of the page's: every same-origin frame hears it. */
+    door_storage_task(page.binding, page.realm, "localStorage.setItem('k','v');",
+        "frames door storage events: the page sets a key");
+    door_check(door_storage_fire(all, count) == 5, "frames door storage events: five windows are given a task");
+    door_storage_heard(page.realm, "''", "frames door storage events: the writer hears nothing");
+    for (size_t i = 1; i < sizeof(same) / sizeof(same[0]); i++)
+        door_storage_heard(same[i], "L('k',null,'v',U.page)",
+            "frames door storage events: each same-origin frame hears the page's set, with every field");
+    door_storage_heard(other.realm, "''", "frames door storage events: the cross-origin frame hears nothing");
+    door_storage_heard(refused.realm, "''", "frames door storage events: the opaque sandboxed frame hears nothing");
+
+    /* A frame's write: its url is the frame's, and the page hears it. */
+    door_storage_task(page.binding, page.realm, "frames[0].localStorage.setItem('k','w');",
+        "frames door storage events: the about:blank frame sets the key");
+    door_storage_fire(all, count);
+    door_storage_heard(blank.realm, "''", "frames door storage events: the frame that wrote hears nothing");
+    door_storage_heard(page.realm, "L('k','v','w',U.blank)", "frames door storage events: the page hears it");
+    door_storage_heard(srcdoc.realm, "L('k','v','w',U.blank)", "frames door storage events: and its siblings");
+    for (size_t i = 2; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+    door_storage_task(srcdoc.binding, srcdoc.realm, "localStorage.removeItem('k');",
+        "frames door storage events: the srcdoc frame removes it");
+    door_storage_fire(all, count);
+    door_storage_heard(page.realm, "U.srcdoc==='about:srcdoc'?L('k','w',null,'about:srcdoc'):'srcdoc '+U.srcdoc",
+        "frames door storage events: a removal, its url about:srcdoc");
+    for (size_t i = 1; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+
+    /* No change, no event: the same value, an absent key, an empty area. */
+    door_storage_task(page.binding, page.realm, "localStorage.setItem('n','1');", "frames door storage events: n set");
+    door_storage_fire(all, count);
+    for (size_t i = 1; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+    door_storage_task(page.binding, page.realm,
+        "localStorage.setItem('n','1');localStorage.removeItem('absent');sessionStorage.clear();"
+        "frames[1].sessionStorage.clear();",
+        "frames door storage events: writes that change nothing");
+    door_check(door_storage_fire(all, count) == 0, "frames door storage events: tell nobody");
+
+    /* clear(): key and both values null; a named set; session storage. */
+    door_storage_task(page.binding, page.realm,
+        "localStorage.clear();localStorage.named='x';sessionStorage.setItem('ss','1');",
+        "frames door storage events: a clear, a named set and a session set");
+    door_storage_fire(all, count);
+    door_storage_heard(kept.realm, "[L(null,null,null,U.page),L('named',null,'x',U.page),"
+        "L('ss',null,'1',U.page,'session')].join(';')",
+        "frames door storage events: in order, each storageArea the listener's own of its kind");
+
+    /* Three writes in one task, the page's, a frame's and the page's again:
+     * each window hears the others', in the order written. */
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+    door_storage_task(page.binding, page.realm,
+        "localStorage.setItem('t','1');frames[0].localStorage.setItem('t','2');localStorage.setItem('t','1');",
+        "frames door storage events: three writes");
+    door_storage_fire(all, count);
+    door_storage_heard(page.realm, "L('t','1','2',U.blank)", "frames door storage events: the page hears the frame's");
+    door_storage_heard(blank.realm, "L('t',null,'1',U.page)+';'+L('t','2','1',U.page)",
+        "frames door storage events: the frame hears the page's two");
+    door_storage_heard(srcdoc.realm, "[L('t',null,'1',U.page),L('t','1','2',U.blank),L('t','2','1',U.page)].join(';')",
+        "frames door storage events: a sibling hears all three, in order");
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+
+    /* The handler; and a listener added later in the writer's task hears. */
+    door_run(addressed.realm, "assert('onstorage' in window&&onstorage===null,'present');"
+        "onstorage=e=>{globalThis.viaHandler=e.key};", "frames door storage events: onstorage");
+    door_storage_task(page.binding, page.realm,
+        "localStorage.setItem('late','1');const s=frames[2];s.addEventListener('storage',e=>{s.lateHeard=e.key});",
+        "frames door storage events: a listener added after the write");
+    door_storage_fire(all, count);
+    door_run(addressed.realm, "assert(viaHandler==='late','the handler heard');", "frames door storage events: onstorage heard");
+    door_run(srcdoc.realm, "assert(lateHeard==='late','late');",
+        "frames door storage events: a listener added after the write, in its task, hears it");
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+
+    /* The cross-origin frame's write is heard by no window of the page's
+     * origin, and by no window at all (it has no peer). */
+    door_storage_task(other.binding, other.realm, "localStorage.setItem('c','b');",
+        "frames door storage events: the cross-origin frame writes");
+    door_check(door_storage_fire(all, count) == 0, "frames door storage events: and no window is told");
+
+    /* A listener removed in the writer's task hears nothing, and is given
+     * no task; a writer removed in it is heard by the rest, with its url. */
+    door_storage_task(page.binding, page.realm, "localStorage.setItem('rm0','1');",
+        "frames door storage events: the page writes, every listener there");
+    unsigned before_removal = door_storage_fire(all, count);
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+    door_storage_task(page.binding, page.realm,
+        "localStorage.setItem('rm','1');document.getElementById('f1').remove();",
+        "frames door storage events: the page writes and removes a listening frame");
+    door_check(door_storage_fire(all, count) + 1 == before_removal,
+        "frames door storage events: the removed frame is given no task");
+    door_storage_heard(addressed.realm, "''", "frames door storage events: the removed frame hears nothing");
+    door_storage_heard(srcdoc.realm, "L('rm',null,'1',U.page)", "frames door storage events: the rest do");
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+    door_storage_task(page.binding, page.realm,
+        "frames[0].localStorage.setItem('gone','1');document.getElementById('f0').remove();",
+        "frames door storage events: a frame writes and is removed");
+    door_storage_fire(all, count);
+    door_storage_heard(page.realm, "L('gone',null,'1',U.blank)", "frames door storage events: the page hears the removed writer");
+    door_storage_heard(kept.realm, "L('gone',null,'1',U.blank)", "frames door storage events: and its siblings");
+    door_storage_heard(blank.realm, "''", "frames door storage events: the removed writer hears nothing");
+    /* A window removed after its task was queued, before the task runs. */
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
+    door_storage_task(page.binding, page.realm, "localStorage.setItem('queued','1');",
+        "frames door storage events: the page writes");
+    door_run(page.realm, "document.getElementById('f5').remove();",
+        "frames door storage events: a listening frame is removed before its task runs");
+    door_storage_fire(all, count);
+    door_storage_heard(blob.realm, "''", "frames door storage events: and hears nothing");
+    door_storage_heard(kept.realm, "L('queued',null,'1',U.page)", "frames door storage events: its sibling hears it");
+    door_close(&page);
+    door_check(settled(), "frames door storage events: teardown returns every allocation");
+
+    /* StorageEvent itself (the E rows' StorageEvent lines). */
+    door_check(door_storage_open(&page), "frames door StorageEvent: the page");
+    door_run(page.realm,
+        "assert(typeof StorageEvent==='function'&&StorageEvent.length===1,'the interface');"
+        "let e=new StorageEvent('storage',{key:'k',oldValue:null,newValue:'n',url:'u',storageArea:localStorage});"
+        "assert([e.key,e.oldValue,e.newValue,e.url,e.storageArea===localStorage,e.isTrusted,e.bubbles].join('|')"
+        "==='k||n|u|true|false|false','made');"
+        "e=new StorageEvent('storage');"
+        "assert(e.key===null&&e.oldValue===null&&e.newValue===null&&e.url===''&&e.storageArea===null,'defaults');"
+        "let t;try{new StorageEvent('storage',{storageArea:{}})}catch(x){t=x}"
+        "assert(t instanceof TypeError,'a storageArea that is no Storage');"
+        "const read=[];new StorageEvent('storage',{get url(){read.push('url');return 'u'},"
+        "get key(){read.push('key');return 'k'},get oldValue(){read.push('oldValue')},"
+        "get newValue(){read.push('newValue')},get storageArea(){read.push('storageArea')}});"
+        "assert(read.join()==='key,newValue,oldValue,storageArea,url','members read in name order: '+read);"
+        "e=document.createEvent('StorageEvent');"
+        "e.initStorageEvent('storage',false,false,'k','o','n','u',sessionStorage);"
+        "assert([e.constructor.name,e.key,e.oldValue,e.newValue,e.url,e.storageArea===sessionStorage].join('|')"
+        "==='StorageEvent|k|o|n|u|true','initStorageEvent');"
+        "let h;addEventListener('storage',x=>{h=x});dispatchEvent(new StorageEvent('storage',{key:'syn'}));"
+        "assert(h&&h.key==='syn'&&!h.isTrusted&&h.storageArea===null,'a synthetic event');"
+        "assert(Object.getOwnPropertyNames(StorageEvent.prototype).join()==="
+        "'constructor,key,oldValue,newValue,url,storageArea,initStorageEvent'||"
+        "Object.getOwnPropertyNames(StorageEvent.prototype).join()==="
+        "'key,oldValue,newValue,url,storageArea,initStorageEvent,constructor',"
+        "Object.getOwnPropertyNames(StorageEvent.prototype).join());",
+        "frames door StorageEvent: the interface, as Chrome 159 has it");
+    door_close(&page);
+    door_check(settled(), "frames door StorageEvent: teardown returns every allocation");
+}
+
+/* `binding`'s task closed as a host closes one, its script run before. */
+static void door_storage_end(os64_dom_t *binding, const char *what)
+{
+    os64_js_outcome_t out;
+    memset(&out, 0, sizeof(out));
+    door_check(os64_dom_script_ended(binding, what, &out) && out.status == OS64_JS_OK, what);
+}
+
+/* A window made in the writer's task, after the write (the kit's
+ * chrome_f314n.txt): the flush asks the cluster as it stands at the task's
+ * close, so the new window hears the write when it listens by then, and a
+ * listener added a task later hears nothing. Chrome 159's new window hears
+ * it even when no window of the origin existed at the write; yonder made no
+ * record then, so it hears nothing (DEBTS.md). */
+static void door_storage_late_window_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_storage_open(&page), "frames door late window: the page");
+    /* N0: no other window at the write. */
+    door_run(page.realm, "localStorage.setItem('n0','v');", "frames door late window: the page writes alone");
+    os64_dom_child_t first = door_storage_frame(&page, &page.a, "about:blank", 0, "f0");
+    door_run(first.realm, door_storage_listen_other, "frames door late window: a window made after it listens");
+    door_storage_end(page.binding, "frames door late window: the writer's task closes");
+    os64_dom_t *const all[] = {page.binding, first.binding};
+    door_check(door_storage_fire(all, 2) == 0, "frames door late window: no record, so no task");
+    door_storage_heard(first.realm, "''", "frames door late window: the window made after a lone write hears nothing");
+    /* N1: a listening window at the write, a second made after it. */
+    door_run(page.realm, "localStorage.setItem('n1','v');", "frames door late window: the page writes again");
+    os64_dom_child_t second = door_storage_frame(&page, &page.a, "about:blank", 0, "f1");
+    door_run(second.realm, door_storage_listen_other, "frames door late window: the second window listens");
+    /* N3: a third made after the write listens only a task later. */
+    os64_dom_child_t third = door_storage_frame(&page, &page.a, "about:blank", 0, "f2");
+    door_storage_end(page.binding, "frames door late window: the writer's task closes again");
+    door_run(third.realm, door_storage_listen_other, "frames door late window: the third listens a task later");
+    os64_dom_t *const three[] = {page.binding, first.binding, second.binding, third.binding};
+    door_check(door_storage_fire(three, 4) == 2, "frames door late window: a task for each window listening at the close");
+    door_storage_heard(first.realm, "'n1'", "frames door late window: the window present at the write hears it");
+    door_storage_heard(second.realm, "'n1'", "frames door late window: the window made after it hears it too");
+    door_storage_heard(third.realm, "''", "frames door late window: one that listened a task later hears nothing");
+    door_close(&page);
+    door_check(settled(), "frames door late window: teardown returns every allocation");
+
+    /* N2: the window present at the write does not listen; the record is
+     * made for it, and the window made after the write hears. */
+    door_check(door_storage_open(&page), "frames door late window: a second page");
+    os64_dom_child_t quiet = door_storage_frame(&page, &page.a, "about:blank", 0, "f0");
+    door_run(page.realm, "localStorage.setItem('n2','v');", "frames door late window: the page writes");
+    os64_dom_child_t late = door_storage_frame(&page, &page.a, "about:blank", 0, "f1");
+    door_run(late.realm, door_storage_listen_other, "frames door late window: the window made after it listens");
+    door_storage_end(page.binding, "frames door late window: the writer's task closes");
+    os64_dom_t *const pair[] = {page.binding, quiet.binding, late.binding};
+    door_check(door_storage_fire(pair, 3) == 1, "frames door late window: one task, for the listener");
+    door_storage_heard(late.realm, "'n2'", "frames door late window: the window made after the write hears it");
+    door_close(&page);
+    door_check(settled(), "frames door late window: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -5356,6 +6048,9 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_own_realm_cases(settled);
     door_receiver_cases(settled);
     door_receiver_window_cases(settled);
+    door_storage_share_cases(settled, cut, cut_end);
+    door_storage_event_cases(settled);
+    door_storage_late_window_cases(settled);
     door_navigation_cases(settled);
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);
