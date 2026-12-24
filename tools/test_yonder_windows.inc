@@ -204,9 +204,9 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
         check(!g.running && s_leaving!=NULL && strstr(s_leaving,"window.close")!=NULL,
               "opened window (superseded): the page it landed closes it");
     } else if (s_window_case==WINDOWS_EXCHANGE) {
-        /* A name is a context's, and only a page with frames on has a root
-         * context (scripts.c frames_root). */
-        const char *named=s_frames_switch ? "name kid" : "name -";
+        /* The window's name is carried to each of its documents, frames on
+         * or off (yonder.c § The window's name). */
+        const char *named="name kid";
         char want[160];
         snprintf(want,sizeof(want),"%s,opener,o back http://fixture.test,o disown http://fixture.test",named);
         check(os64_streq(s_landed[0].said,want),
@@ -410,9 +410,10 @@ static void windows_supersede_case(const char *mode, bool typed) {
 
 /* THE OPENER POLICY AT A HEAD (yonder.c coop_commit): the opener's own
  * navigation meets a head whose policy switches. The cut is made as the
- * head is taken; the window's policy moves only when the page on screen
- * departs for the new one, and a load that ends with no page, or that a
- * second navigation replaces, leaves it as it was. */
+ * head is taken; the window's policy moves, and the switch clears the
+ * window's name, only when the page on screen departs for the new one, and
+ * a load that ends with no page, or that a second navigation replaces,
+ * leaves them as they were. */
 static void windows_policy_head(const char *url, const char *type, way_coop_t coop) {
     way_head_t h=stream_head(type,"",false);
     os64_strcopy(h.url,sizeof(h.url),url);
@@ -431,15 +432,18 @@ static void windows_policy_case(const char *mode) {
           "policy: the page opens a window, linked");
 
     /* A text body's head: the old page is still on screen when it is taken. */
-    check(frames_js("location.href='http://fixture.test/coop'") && fnav_until_trip()!=NULL,"policy: the opener leaves");
-    os64_strcopy(s_opened_name,sizeof(s_opened_name),"named");
+    check(frames_js("name='named';location.href='http://fixture.test/coop'") && fnav_until_trip()!=NULL,
+          "policy: the opener names its window and leaves");
     uint64_t switches=s_coop_switches;
     windows_policy_head("http://fixture.test/coop","text/plain",WAY_COOP_SAME_ORIGIN);
     links_info_t info; links_info(s_links,1,&info);
     links_counts_t c; links_counts(s_links,&c);
-    snprintf(name,sizeof(name),"policy (%s): a head that switches cuts every link as it is taken, clears the window's "
-             "name and is counted",mode);
-    check(info.state==LINKS_SEVERED && c.severed_by_policy==1 && s_coop_switches==switches+1 && s_opened_name[0]=='\0',
+    size_t held_length=0;
+    const char *held=yonder_scripts_window_name(g.page.scripts,&held_length);
+    snprintf(name,sizeof(name),"policy (%s): a head that switches cuts every link as it is taken and is counted, and "
+             "the page on screen keeps the window's name",mode);
+    check(info.state==LINKS_SEVERED && c.severed_by_policy==1 && s_coop_switches==switches+1 && held &&
+          held_length==5 && !memcmp(held,"named",5) && s_window_name==NULL,
           name);
     windows_turn();
     /* The old page is still g.page while the new one streams. */
@@ -449,8 +453,10 @@ static void windows_policy_case(const char *mode) {
     check(g.stream.coop_owed && s_coop.coop==was.coop && way_origin_same(&s_coop.origin,&was.origin),
           "policy: the window's policy waits for the page on screen to depart");
     fnav_trip_drop();
-    check(s_coop.coop==was.coop && way_origin_same(&s_coop.origin,&was.origin) && !g.stream.coop_owed,
-          "policy: a load that ends with no page leaves the window's policy as it was");
+    held=yonder_scripts_window_name(g.page.scripts,&held_length);
+    check(s_coop.coop==was.coop && way_origin_same(&s_coop.origin,&was.origin) && !g.stream.coop_owed &&
+          held && held_length==5 && !memcmp(held,"named",5),
+          "policy: a load that ends with no page leaves the window's policy and its name as they were");
     snprintf(name,sizeof(name),"policy (%s): the severed window sees its opener closed, and exits clean",mode);
     check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
 
@@ -461,6 +467,8 @@ static void windows_policy_case(const char *mode) {
     way_origin_t fixture; way_origin_of("http://fixture.test/",0,&fixture);
     check(s_coop.coop==WAY_COOP_SAME_ORIGIN && way_origin_same(&s_coop.origin,&fixture) && !g.stream.coop_owed,
           "policy: a page that departs the old one takes its head's policy");
+    snprintf(name,sizeof(name),"policy (%s): the switch clears the window's name as the page departs for it",mode);
+    check(s_window_name==NULL && s_window_name_length==0,name);
     stream_post_body((const uint8_t *)"<p id=out>so</p>",16,YONDER_STREAM_CHUNK);
     stream_post_verdict(true,OS64_FETCH_OK,"");
     (void)loop_settle();
@@ -482,7 +490,7 @@ static void windows_policy_case(const char *mode) {
     load_drop();
     windows_table_free();
     s_coop=(way_coop_doc_t){WAY_COOP_UNSAFE_NONE,{.opaque=true},true};
-    s_opened_name[0]='\0';
+    window_name_keep(NULL,0);
 }
 
 /* THE QUESTION (WINDOW_OPEN.md § WO.5, as built): under ask, open answers

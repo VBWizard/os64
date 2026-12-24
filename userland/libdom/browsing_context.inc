@@ -83,23 +83,30 @@ DBrowsingContext *d_browsing_context_create(os64_dom_cluster_t *cluster, DBrowsi
         return NULL;
     }
     if (cluster->context_count == D_REALMS) { outcome->status = OS64_JS_REALM_LIMIT; return NULL; }
-    size_t length = 0;
-    while (length <= D_CONTEXT_NAME_MAX && name[length]) ++length;
-    if (length > D_CONTEXT_NAME_MAX) { outcome->status = OS64_JS_BAD_ARGUMENT; return NULL; }
+    /* The record and its name, charged together; a name is as long as the
+     * cluster's budget allows. */
+    size_t length = os64_strlen(name);
     size_t bytes = sizeof(DBrowsingContext);
-    if (bytes > cluster->limits.dom_bytes - cluster->bytes) {
+    if (length >= cluster->limits.dom_bytes || bytes + length + 1 > cluster->limits.dom_bytes - cluster->bytes) {
         outcome->status = OS64_JS_ADMISSION_REFUSED;
         return NULL;
     }
     DBrowsingContext *context = os64_calloc(1, bytes);
-    if (!context) { outcome->status = OS64_JS_ADMISSION_REFUSED; return NULL; }
+    char *stored = context ? os64_malloc(length + 1) : NULL;
+    if (!stored) {
+        os64_free(context);
+        outcome->status = OS64_JS_ADMISSION_REFUSED;
+        return NULL;
+    }
+    os64_memcpy(stored, name, length + 1);
+    bytes += length + 1;
     context->cluster = cluster;
     context->parent = parent;
     context->active = context->window = initial;
     context->generation = 1;
     context->charged_bytes = bytes;
     context->name_length = length;
-    os64_memcpy(context->name, name, length + 1);
+    context->name = stored;
     context->registry_next = cluster->contexts;
     cluster->contexts = context;
     cluster->context_count++;
@@ -115,17 +122,30 @@ DBrowsingContext *d_browsing_context_create(os64_dom_cluster_t *cluster, DBrowsi
 }
 
 /* Owner-thread commit after conversion. Original target and publication
- * generation must still match; the name is not publication identity. Storage
- * was charged at admission, so failure cannot leave a partial reservation. */
-bool d_browsing_context_rename(DBrowsingContext *context, uint64_t expected,
+ * generation must still match (BAD_ARGUMENT otherwise); the name is not
+ * publication identity. The new name is copied to storage of its own, its
+ * length charged to the cluster in place of the old one's: a name the
+ * budget or the heap cannot take is ADMISSION_REFUSED, and the old name
+ * stays as it was. */
+os64_js_status_t d_browsing_context_rename(DBrowsingContext *context, uint64_t expected,
     os64_dom_t *target, const char *name, size_t length)
 {
-    if (!context || !name || length > D_CONTEXT_NAME_MAX || context->discarded ||
-        context->generation != expected || context->active != target || !d_delivery_active(target)) return false;
-    os64_memmove(context->name, name, length);
-    context->name[length] = 0;
+    if (!context || !name || context->discarded ||
+        context->generation != expected || context->active != target || !d_delivery_active(target))
+        return OS64_JS_BAD_ARGUMENT;
+    os64_dom_cluster_t *cluster = context->cluster;
+    size_t spare = cluster->bytes < cluster->limits.dom_bytes ? cluster->limits.dom_bytes - cluster->bytes : 0;
+    if (length > spare + context->name_length) return OS64_JS_ADMISSION_REFUSED;
+    char *stored = os64_malloc(length + 1);
+    if (!stored) return OS64_JS_ADMISSION_REFUSED;
+    os64_memcpy(stored, name, length);
+    stored[length] = 0;
+    os64_free(context->name);
+    cluster->bytes = cluster->bytes - context->name_length + length;
+    context->charged_bytes = context->charged_bytes - context->name_length + length;
+    context->name = stored;
     context->name_length = length;
-    return true;
+    return OS64_JS_OK;
 }
 
 static bool context_descendant(const DBrowsingContext *context, const DBrowsingContext *ancestor)
@@ -599,16 +619,12 @@ static void context_change_commit(DBrowsingContext *context, os64_dom_t *candida
         context->discarded = true;
         context->ended_owed = context->asked_window;
     } else {
-        /* HTML clears a top-level target name on an origin-changing
-         * document commit, except in a window a script opened whose opener
-         * it still has (its window's parent link, not disowned); nested
-         * names persist. */
-        const os64_dom_t *was = context->window;
-        bool opened = was->parent_link != OS64_DOM_NO_LINK && !was->disowned;
-        if (!context->parent && !opened && !way_origin_same(was->binding_origin, candidate->binding_origin)) {
-            context->name_length = 0;
-            context->name[0] = 0;
-        }
+        /* The context's name outlives the document, a top-level one's as a
+         * frame's, whatever the new document's origin or site: Chrome 159
+         * keeps it across both (the frames-f3 kit's chrome_f38.txt, t_xback
+         * and w_opener_null). It is cleared only when a navigation commits
+         * into another browsing context group by the opener policy, and the
+         * group is the host's to know (dom/windows.h § THE WINDOW'S NAME). */
         context->window = candidate;
         candidate->browsing_context = context;
     }
@@ -674,6 +690,59 @@ const char *d_browsing_context_name(const DBrowsingContext *context)
 size_t d_browsing_context_name_length(const DBrowsingContext *context)
 {
     return context ? context->name_length : 0;
+}
+
+/* ── THE WINDOW'S NAME (dom/windows.h) ──────────────────────────────────────
+ * One store at a time: a binding in a context reads and writes the
+ * context's name, and the binding's own pair is used only by one that is in
+ * no cluster (yonder's frames off), which can never be given a context. A
+ * cluster's member waiting for its context has neither. */
+const char *os64_dom_window_name(const os64_dom_t *dom, size_t *length)
+{
+    size_t unused;
+    if (!length) length = &unused;
+    *length = 0;
+    if (!dom) return NULL;
+    const DBrowsingContext *context = dom->browsing_context;
+    if (context) {
+        if (context->discarded || context->active != dom) return NULL;
+        *length = context->name_length;
+        return context->name;
+    }
+    if (dom->cluster) return NULL;
+    *length = dom->frameless_name_length;
+    return dom->frameless_name ? dom->frameless_name : "";
+}
+
+/* The frameless store's write: a copy in the binding's memory, the old one
+ * freed once the new one is had. */
+os64_js_status_t d_frameless_name_store(os64_dom_t *dom, const char *name, size_t length)
+{
+    if (length == SIZE_MAX) return OS64_JS_ADMISSION_REFUSED;
+    char *stored = d_alloc(dom, length + 1);
+    if (!stored) return OS64_JS_ADMISSION_REFUSED;
+    os64_memcpy(stored, name, length);
+    stored[length] = 0;
+    d_free(dom, dom->frameless_name);
+    dom->frameless_name = stored;
+    dom->frameless_name_length = length;
+    return OS64_JS_OK;
+}
+
+os64_js_status_t os64_dom_window_name_set(os64_dom_t *dom, const char *name, size_t length)
+{
+    if (!dom || !name) return OS64_JS_BAD_ARGUMENT;
+    DBrowsingContext *context = dom->browsing_context;
+    if (context) return d_browsing_context_rename(context, context->generation, dom, name, length);
+    if (dom->cluster) return OS64_JS_BAD_ARGUMENT;
+    return d_frameless_name_store(dom, name, length);
+}
+
+void d_window_name_free(os64_dom_t *dom)
+{
+    d_free(dom, dom->frameless_name);
+    dom->frameless_name = NULL;
+    dom->frameless_name_length = 0;
 }
 
 /* ── THE DOOR (dom/frames.h) ────────────────────────────────────────────────

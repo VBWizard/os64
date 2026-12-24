@@ -4941,6 +4941,11 @@ static void stream_window_drop(void) {
     if(pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
     inputs_drop(); forms_drop(); page_clear(&g.page); page_clear(&g.coming.page); os64_ui_font_release(&g.ui);
     way_history_clear(&g.way);
+    /* The window's name ends with the window, after every page is cleared,
+     * as at yonder's exit (yonder.c `main`): a binding's retire gives the
+     * name back whatever its cause, an arrived page's at its page_clear. The
+     * next case's window starts unnamed. */
+    window_name_keep(NULL,0);
     while(nsheet_jobs>0) yonder_sheet_release(sheet_jobs[--nsheet_jobs].job,NULL);
 }
 /* The real window layout participates in font adoption: a larger interface
@@ -23581,6 +23586,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_workers_page.inc"
 
 #include "test_yonder_windows.inc"
+#include "test_yonder_window_name.inc"
 #include "test_yonder_fragment_doors.inc"
 int main(void)
 {
@@ -23812,6 +23818,15 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"windows: text released");
         check(live==0,"windows: heap empty");
         printf("yonder windows (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_WINDOW_NAME_ONLY")) {
+        /* The window's name across navigations alone (test_yonder_window_name.inc). */
+        window_name_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"window name: text released");
+        check(live==0,"window name: heap empty");
+        printf("yonder window name (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_IMAGES_ONLY")) {
@@ -24076,6 +24091,7 @@ int main(void)
     whole_view_cases();
     title_fit_cases();
     windows_cases();
+    window_name_cases();
     frames_root_cases();
     frames_child_cases();
     frames_turns_cases();

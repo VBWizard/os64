@@ -342,14 +342,23 @@ typedef struct {
     // A window a script's window.open started (WINDOW_OPEN.md § 6), asked
     // with `opaque` at each top document's runtime, before any author
     // script: true for such a window, with its parent link
-    // (OS64_DOM_NO_LINK when it has none), os64_dom_window_opened's flags,
-    // and the name its root context takes, which lives as long as the
-    // program. NULL, or false: an ordinary window.
-    bool (*opened)(void *opaque, os64_dom_link_t *parent, uint32_t *flags, const char **name);
+    // (OS64_DOM_NO_LINK when it has none) and os64_dom_window_opened's
+    // flags. NULL, or false: an ordinary window.
+    bool (*opened)(void *opaque, os64_dom_link_t *parent, uint32_t *flags);
+    // The window's name carried from its last document (yonder.c § The
+    // window's name), TAKEN with `opaque` once a top document's runtime has
+    // its binding (and, with `frames`, its root context), before any author
+    // script: the bytes, `*length` of them, become the caller's to
+    // os64_free, and the window holds none until the document's retire
+    // gives the name back (yonder_scripts_window_name). NULL is "". A
+    // document whose runtime never gets that far takes nothing.
+    char *(*window_name_take)(void *opaque, size_t *length);
     // A root host's retire is beginning, its cluster and every frame
     // context in it going with it, given `opaque` and the root host: the
     // links filed under its frames are severed then, whatever becomes of
-    // each frame's own ending. NULL tells nothing.
+    // each frame's own ending, and the binding is still whole, so the
+    // window's name can be read back (yonder_scripts_window_name). NULL
+    // tells nothing.
     void (*retiring)(void *opaque, const yonder_scripts_t *root);
     // The element of this page's document the window's keyboard focus
     // stands for, or NULL, asked with `opaque` (a frame's member asks with
@@ -1222,5 +1231,12 @@ void yonder_scripts_storage_settle(yonder_scripts_t *scripts);
 // now. The host stays, dead, until the page is freed. Idempotent.
 void yonder_scripts_depart(yonder_scripts_t *scripts);
 void yonder_scripts_storage_forget(yonder_scripts_t *scripts);
+// The window's name as a top document's binding holds it, `*length` bytes
+// (they may hold NULs), borrowed until the binding changes it or ends; ""
+// for one that took it and holds no name now (its context gone); NULL,
+// length 0, for a host whose binding never took the window's name (the
+// options' window_name_take), a member, or none. The windows provider reads
+// it in `retiring`, the binding still alive (yonder.c § The window's name).
+const char *yonder_scripts_window_name(const yonder_scripts_t *scripts, size_t *length);
 
 #endif

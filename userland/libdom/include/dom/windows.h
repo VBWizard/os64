@@ -157,6 +157,25 @@ void os64_dom_set_windows(os64_dom_t *dom, const os64_dom_windows_t *windows);
 os64_js_status_t os64_dom_window_opened(os64_dom_t *top, os64_dom_link_t parent, uint32_t flags,
                                         os64_js_outcome_t *outcome);
 
+/* THE WINDOW'S NAME (window.name). A binding in a context reads and writes
+ * its context's name, which outlives the context's documents; a binding in
+ * no cluster (a window with no frames) keeps the name itself, and one in a
+ * cluster with no context yet has none. A document's name is all libdom
+ * knows: carrying a top-level window's name to its next document, which
+ * yonder gives a cluster of its own, and clearing it where a navigation
+ * changes browsing context group, are the host's.
+ * os64_dom_window_name: the bytes and their length (they may hold NULs),
+ * borrowed until the next rename or the binding's end; NULL, length 0, for
+ * a binding that holds no window's name (no context yet, a discarded one,
+ * or not its context's active document).
+ * os64_dom_window_name_set: the name as a host gives it, the store the
+ * binding uses. BAD_ARGUMENT for a binding that holds no window's name, or
+ * one no longer its context's delivering document; ADMISSION_REFUSED when
+ * the budget (the cluster's, or a frameless binding's own) or the memory
+ * cannot take it, the old name kept. */
+const char *os64_dom_window_name(const os64_dom_t *dom, size_t *length);
+os64_js_status_t os64_dom_window_name_set(os64_dom_t *dom, const char *name, size_t length);
+
 /* A message the host has taken off a link, run NOW as one task of `dom`,
  * the document now in the context the link belongs to (the host resolves
  * it: its page's binding for a window-filed link, os64_dom_context_active

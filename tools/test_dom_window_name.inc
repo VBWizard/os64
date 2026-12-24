@@ -48,20 +48,69 @@ static void window_name_failure_cases(void)
     }
 }
 
+/* A window with no frames (a binding in no cluster) keeps its name itself
+ * (browsing_context.inc § THE WINDOW'S NAME): a script's set read back, the
+ * host's set and read, a set the memory refuses keeping the old name, and
+ * the binding's free giving it back (fixture_free's balance). */
+static void window_name_frameless_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    size_t length = 1;
+    const char *name = os64_dom_window_name(f.binding, &length);
+    check(name != NULL && length == 0 && f.binding->frameless_name == NULL && !f.binding->browsing_context,
+          "frameless name: a window with no frames starts with an empty name of its own");
+    dom_script(&f, STORAGE_ASSERT "assert(name==='');name='a\\0b';assert(name==='a\\0b'&&name.length===3);"
+                   "let d=Object.getOwnPropertyDescriptor(window,'name');"
+                   "assert(typeof d.get==='function'&&typeof d.set==='function')", "frameless-name.js");
+    name = os64_dom_window_name(f.binding, &length);
+    check(name != NULL && name == f.binding->frameless_name && length == 3 && !memcmp(name, "a\0b", 3),
+          "frameless name: the binding holds what its script set, NULs and all");
+    check(os64_dom_window_name_set(f.binding, "carried", 7) == OS64_JS_OK, "frameless name: the host's set");
+    dom_script(&f, STORAGE_ASSERT "assert(name==='carried')", "frameless-carried.js");
+    cut_arm(&binding_cut, dom_attempts + 1);
+    check(os64_dom_window_name_set(f.binding, "cut", 3) == OS64_JS_ADMISSION_REFUSED,
+          "frameless name: a set the memory cannot take refuses");
+    cut_disarm(&binding_cut);
+    dom_script(&f, STORAGE_ASSERT "assert(name==='carried');name='n'.repeat(1<<20);assert(name.length===1<<20)",
+               "frameless-kept.js");
+    fixture_free(&f);
+}
+
 static void dom_window_name_cases(void)
 {
     window_name_failure_cases();
+    window_name_frameless_cases();
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
         CeFixture f; DBrowsingContext *c[5]; os64_js_outcome_t out;
         if (!identity_open(&f, policy, c)) { check(false, "Window.name: fixture"); ce_close(&f); continue; }
-        size_t charged = f.cluster->bytes, before = dom_attempts;
+        size_t charged = f.cluster->bytes, was = c[2]->name_length;
         uint64_t generation = c[2]->generation;
-        check(!d_browsing_context_rename(c[2], generation + 1, f.bindings[2], "bad", 3) &&
-              !d_browsing_context_rename(c[2], generation, f.bindings[0], "bad", 3),
+        check(d_browsing_context_rename(c[2], generation + 1, f.bindings[2], "bad", 3) == OS64_JS_BAD_ARGUMENT &&
+              d_browsing_context_rename(c[2], generation, f.bindings[0], "bad", 3) == OS64_JS_BAD_ARGUMENT,
               "Window.name: stale publication and wrong target refuse");
-        check(d_browsing_context_rename(c[2], generation, f.bindings[2], "native", 6) &&
-              f.cluster->bytes == charged && dom_attempts == before && c[2]->generation == generation,
-              "Window.name: native rename is allocation-free and preserves publication identity");
+        check(d_browsing_context_rename(c[2], generation, f.bindings[2], "native", 6) == OS64_JS_OK &&
+              f.cluster->bytes == charged - was + 6 && c[2]->generation == generation,
+              "Window.name: native rename charges the new length in the old one's place and preserves publication identity");
+        /* The budget and the heap: either refusal keeps the old name. */
+        size_t cap = f.cluster->limits.dom_bytes;
+        f.cluster->limits.dom_bytes = f.cluster->bytes + 9;
+        check(d_browsing_context_rename(c[2], generation, f.bindings[2], "fifteen-letters", 15) == OS64_JS_OK &&
+              d_browsing_context_rename(c[2], generation, f.bindings[2], "sixteen-letters!", 16) == OS64_JS_ADMISSION_REFUSED &&
+              c[2]->name_length == 15 && !memcmp(c[2]->name, "fifteen-letters", 15),
+              "Window.name: a rename past the cluster's budget refuses and keeps the old name");
+        f.cluster->limits.dom_bytes = cap;
+        cut_arm(&binding_cut, dom_attempts + 1);
+        check(d_browsing_context_rename(c[2], generation, f.bindings[2], "cut", 3) == OS64_JS_ADMISSION_REFUSED &&
+              c[2]->name_length == 15 && !memcmp(c[2]->name, "fifteen-letters", 15),
+              "Window.name: a rename the heap cannot take refuses and keeps the old name");
+        cut_disarm(&binding_cut);
+        check(d_browsing_context_rename(c[2], generation, f.bindings[2], "native", 6) == OS64_JS_OK &&
+              f.cluster->bytes == charged - was + 6, "Window.name: the charge follows the name back down");
+        size_t length = 0;
+        check(os64_dom_window_name(f.bindings[2], &length) == c[2]->name && length == 6 &&
+              os64_dom_window_name(f.bindings[0], &length) == c[0]->name && f.bindings[2]->frameless_name == NULL,
+              "Window.name: the window's name is its context's, and a framed binding keeps no name of its own");
         realm_script(ce_realms[0],
             "assert(PC.name==='native'&&window.native===PC);"
             "let d=Object.getOwnPropertyDescriptor(window,'name');"
@@ -77,12 +126,13 @@ static void dom_window_name_cases(void)
             "typeError(()=>{PC.name=Symbol('bad')});assert(PC.name==='outer');"
             "for(let n of ['','a\\0b','\\0','caf\xc3\xa9','\\ud800','\\udc00','\\ud83d\\ude00','then']){"
             "PC.name=n;assert(PC.name===n);if(n)assert(window[n]===PC);else assert(window['']===undefined);}"
-            "assert(window.a===undefined);PC.name='n'.repeat(255);assert(PC.name.length===255);"
-            "let error;try{PC.name='n'.repeat(256)}catch(e){error=e}assert(error&&error.name==='QuotaExceededError'&&PC.name.length===255);"
+            "assert(window.a===undefined);PC.name='n'.repeat(256);assert(PC.name.length===256);"
+            "PC.name='n'.repeat(1<<20);assert(PC.name.length===1<<20);"
             "PC.name=null;assert(PC.name==='null');PC.name=undefined;assert(PC.name==='undefined');PC.name='stable';",
-            "Window.name: descriptor, conversions, receiver authority, exact strings, bounds and nested rename");
+            "Window.name: descriptor, conversions, receiver authority, exact strings, no cap of libdom's own and nested rename");
         check(d_browsing_context_name_length(c[2]) == 6 && !memcmp(d_browsing_context_name(c[2]), "stable", 6) &&
-              c[2]->generation == generation, "Window.name: independent native bytes and unchanged generation");
+              c[2]->generation == generation && f.bindings[2]->frameless_name == NULL,
+              "Window.name: independent native bytes, unchanged generation, and no second store");
         realm_script(ce_realms[1], "PB.name='stable'", "Window.name: first duplicate changed by its own origin");
         realm_script(ce_realms[0], "assert(window.stable===undefined);PC.name='uniqueChild';assert(window.uniqueChild===PC)",
             "Window.name: first foreign duplicate suppresses later same-origin child after rename");
@@ -120,8 +170,12 @@ static void dom_window_name_cases(void)
         check(d_window_identity_prepare(ctx, foreign.binding, c[0]) == 0 &&
               d_browsing_context_replace(c[0], c[0]->generation, foreign.binding, &out) == OS64_JS_OK,
               "Window.name: cross-origin root replacement");
-        realm_script(foreign.binding->realm, STORAGE_ASSERT "assert(name==='')", "Window.name: origin-changing root clears name");
-        check(d_browsing_context_name_length(c[0]) == 0, "Window.name: native reset oracle");
+        /* Chrome 159 keeps a top-level name across origins and sites (the
+         * frames-f3 kit's chrome_f38.txt, t_xback, t_xsite_back). */
+        realm_script(foreign.binding->realm, STORAGE_ASSERT "assert(name==='rootSecret')",
+            "Window.name: origin-changing root keeps its name");
+        check(d_browsing_context_name_length(c[0]) == 10 && !memcmp(d_browsing_context_name(c[0]), "rootSecret", 10),
+              "Window.name: native oracle of the kept name");
         ce_close(&f);
         check(live == 0 && dom_live == 0 && !dom_allocations, "Window.name: balanced root teardown");
 

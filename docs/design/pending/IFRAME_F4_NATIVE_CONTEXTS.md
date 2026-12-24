@@ -15,7 +15,9 @@ parent/top/frame answers, or enable frame loading in Yonder.
 nonzero generation, immutable parent, ordered child links and a copied target
 name. Multiple roots may share a cluster. Duplicate names retain separate
 identities and insertion order; name-based script lookup is a later gate.
-Names are bounded to 255 bytes, with an explicit refusal for larger names.
+A name is as long as the cluster's budget allows, charged at its length; one
+the budget or the heap cannot take refuses the context (F3.8, #962, retired
+the 255-byte bound this audit admitted).
 
 Records and their names are charged to the cluster's DOM cap. The cumulative
 record count is bounded by `D_REALMS`, statically checked against the runtime's

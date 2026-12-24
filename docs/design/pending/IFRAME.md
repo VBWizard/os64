@@ -209,9 +209,8 @@ otherwise stated; function names are search anchors.
   `frameElement` (null), `opener` (null) and `window.open` (absent:
   DEBTS.md's frames row) are where 10/23 left them; `opener` and
   `window.open` are WINDOW_OPEN.md's since.
-- **Still open from 0e:** P3a (`window.name`, `open` with a target,
-  `stop`) has not landed; its DEBTS row stands ("`window.name` and
-  `Node.baseURI` are absent"). P3c (window named access) has: the Window's
+- **Still open from 0e:** P3a's `open` with a target and `stop` have not
+  landed; its `window.name` has (§ The window's name). P3c (window named access) has: the Window's
   named properties are every binding's since 2026-12-21, and its DEBTS
   row ("Window named access is absent") is paid. The sentences § What the
   open slices do now gives P3a still bind whoever builds it, before or
@@ -2472,6 +2471,76 @@ yonder's `YONDER_FRAMES_ONLY=born` (a srcdoc body, a fetched body, a
 frameset, no attribute, a refused document, scripts off, the three
 reopens). Page read by eye: `tools/pages/frames-born-load.html`.
 
+## The window's name
+
+*As built, F3.8 (tracker rows F.21.10 and F.21.11; Chrome 159's answers in the kit's
+`chrome_f38.txt`).*
+
+`window.name` is the window's, not the document's: a name a page sets is
+read by the next document the window shows, whatever its origin or site,
+with an opener or without one (the capture's `t_xback`, `t_xsite_back`,
+`w_noopener_x`, `w_opener_null`). Chrome 159 clears it in one
+case, an opener-policy switch committed with a document (`w_coop`,
+`w_coop_later`); a
+navigation that ends with no page clears nothing (`t_coop_204`'s load1,
+read after a 204 carrying the policy). The name a page sets is carried as
+it stands when the page is left, so a traversal shows the current name,
+not the one its entry was left with (`t_hist`). HTML clears a top-level,
+non-auxiliary window's name on an origin-changing commit; yonder follows
+the capture, and a name a page sets is readable by the next site the
+window visits (DIVERGENCES.md § Windows a page opens).
+
+**The carry** (yonder.c § The window's name). yonder makes a cluster, and
+a binding, for each top document, so the name passes between them through
+the window: HELLO gives an opened window its first; a top document's
+binding takes it before any author script (scripts.h `window_name_take`),
+into its root context's name with frames on or the binding's own with
+frames off; the binding's retire gives it back (`retiring`,
+`yonder_scripts_window_name`), whatever the retire's cause, and the window
+lets its name go at exit only after every page is cleared. A document that
+makes no binding (scripts off, a text body) takes nothing, so the name passes it by.
+The clear moved from the head (`coop_commit`, where the sever stays) to
+the departure (`coop_departs`).
+
+**No cap.** A context's name is heap storage charged to the cluster at its
+length (`d_browsing_context_rename`, ADMISSION_REFUSED on the budget or
+the memory, the old name kept); the frameless store is the binding's
+memory. A carried copy that cannot be had leaves the next document's name
+"" and the navigation goes on. HELLO's 255 bytes stay (DEBTS: "`window.open`
+with a name over 255 bytes answers `null`").
+
+**libdom.** `context_change_commit` no longer clears a root's name on an
+origin change: the name outlives the document, and its one clear is the
+host's to know (`dom/windows.h` § THE WINDOW'S NAME). One accessor pair,
+`os64_dom_window_name` and `os64_dom_window_name_set`, reads and writes
+whichever store holds the name: the context's while the binding has one,
+`frameless_name` while it is in no cluster, never both.
+
+**What frames off cannot do.** No context holds the name, so nothing
+finds it: `window.open(url, ownName)` opens another window, and a link
+whose `target` names it is followed in its own document (DEBTS: "A link
+or a form whose `target` names a window is followed in the document it is
+in").
+
+**The events a page meets as it is left** run nothing in yonder (DEBTS:
+"Handlers for events yonder never raises"), so the copy follows the last
+set a script made. Chrome copies after `beforeunload`'s listeners (a set
+there is carried) and before `pagehide`'s and `visibilitychange`'s (a set
+there is not); its `unload` listeners did not run.
+
+Cases: the DOM host's `--window-name` (the accessor, the frameless store,
+the budget, the cuts, a root replaced cross-origin keeping its name),
+yonder's `YONDER_WINDOW_NAME_ONLY` (frames off and on: the probe's carry
+rows, a reload, a link, a replace, another origin and site, a redirect,
+Back,
+a 204, the policy, the opened window, the memory cuts, a retired root,
+the four leaving events, the window closed with a coming page holding the
+name) and `YONDER_WINDOWS_ONLY`'s policy and exchange
+cases; their mutants are `tools/test_window_name_mutants.py`. Page read
+by eye: `tools/pages/frames-name.html`. Booked with it:
+"A navigation answered 204 or 205 replaces the page with a blank
+document".
+
 ## What the open slices do now
 
 Source reconciliation at `91ad9413`; these are integration obligations,
@@ -2486,10 +2555,11 @@ not a claim that the remaining changes are one-line extensions.
   have separate poster/target roles, presently the same binding;
   clone.c's record is runtime-owned. F1 supplies caller attribution,
   the second binding and their lifetime rules.
-- **0e P3a — NOT LANDED.** When it is: `window.name` lives on the browsing
-  context's name, and `open` with `_self`/`_parent`/`_top`
-  is a navigation ask that takes a stable target context. DEBTS: "`window.name`
-  and `Node.baseURI` are absent".
+- **0e P3a — HALF LANDED.** `window.name` lives on the browsing context's
+  name, and on the binding's own with no context, and is the window's
+  across its navigations (§ The window's name, F3.8). Not landed: `open`
+  with `_self`/`_parent`/`_top` is a navigation ask that takes a stable
+  target context.
 - **0e P3c — LANDED** (F.4's WindowProperties, every binding's since
   2026-12-21): named access on the window resolves frames by name first
   (the standard's order: the child contexts, then the tree's named
