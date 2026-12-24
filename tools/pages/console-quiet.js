@@ -392,6 +392,7 @@
       } catch (e) { bump(c, 'unpatchable ' + String(k)); }
     });
   }
+  var framesOff = false;
   async function classes() {
     await tick();
     var sw = document.getElementById('same').contentWindow, xw = document.getElementById('cross').contentWindow;
@@ -425,6 +426,12 @@
       'our Location': function () { return location; },
       'cross-origin Window': function () { return xw; }, 'cross-origin Location': function () { return xw.location; }
     };
+    // A browser whose frames are off has no window in them: those calls are
+    // not made, and the summary says why.
+    if (!sw || !xw) {
+      framesOff = true;
+      ['same-origin Window', 'same-origin Location', 'cross-origin Window', 'cross-origin Location'].forEach(function (name) { delete make[name]; });
+    }
     Object.keys(make).forEach(function (name) {
       ['alone', 'in an array'].forEach(function (how) {
         var c = {};
@@ -569,24 +576,27 @@
       unlike.push(said);
     });
     // Chrome's calls this page could not make: of the methods this console
-    // lacks (DEBTS.md), and any other, which is a call the page lost.
-    var lacking = 0, lost = 0;
+    // lacks (DEBTS.md), of frames' windows where frames are off, and any
+    // other, which is a call the page lost.
+    var lacking = 0, lost = 0, unframed = 0;
     Object.keys(chrome).forEach(function (k) {
       if (k.slice(0, 2) !== 'c ' || k in mine) return;
       if (/^c (context|createTask)\|/.test(k) && typeof console[k.slice(2, k.indexOf('|'))] !== 'function') lacking++;
+      else if (framesOff && /^c class (same|cross)-origin (Window|Location) /.test(k)) unframed++;
       else lost++;
     });
     var lines = [
       'calls made: ' + made + ' of Chrome\'s ' + chromeCalls + (made ? '' : ': a page that made none proves nothing'),
       'calls of methods this console lacks (context, createTask: DEBTS.md): ' + lacking,
       'calls lost: ' + lost,
+      framesOff ? 'calls of frames\' windows, which are off here (yonder.conf: frames = on): ' + unframed : '',
       'hooks run that Chrome does not run: ' + extra,
       'hooks Chrome runs that did not run: ' + missing,
       'calls that ended otherwise than in Chrome: ' + ended,
       'known, the engine\'s, booked in DEBTS.md: ' + known.length
     ];
     if (!chromeCalls) lines = ['calls made: ' + made, 'console-quiet-chrome.txt did not load: nothing was compared'];
-    document.getElementById('sum').textContent = lines.join('\n');
+    document.getElementById('sum').textContent = lines.filter(function (l) { return l; }).join('\n');
     document.getElementById('unlike').textContent = unlike.concat(known).join('\n');
   }
   main();

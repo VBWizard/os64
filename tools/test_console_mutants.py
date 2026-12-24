@@ -53,7 +53,7 @@ mutants = [
     # described; inside one, a read that throws is skipped to the next text.
     ('failure-kept', CONSOLE,
      '        s->used = used;\n        s->over = over;\n',
-     '        s->over = over;\n'),
+     '        (void)used;\n        s->over = over;\n'),
     ('failure-ends-the-line', CONSOLE,
      '        s->caught = false;\n    }\n    return CONSOLE_DESCRIBED;',
      '        s->caught = false;\n        return CONSOLE_STOPPED;\n    }\n    return CONSOLE_DESCRIBED;'),

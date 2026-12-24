@@ -1318,6 +1318,12 @@ static void console_argument_cases(void)
         "var t={get [Symbol.toStringTag](){stop()}};try{console.log('a',t,'b')}catch(x){mark()}mark()", &outcome);
     check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
           "console: an uncatchable throw from a tag getter, not the last argument, leaves the call");
+    /* ... before the ToString a catchable one would have run next. */
+    status = console_failing_page(&config,
+        "var t={get [Symbol.toStringTag](){stop()},toString(){mark();return 's'}};"
+        "try{console.log(t,'b')}catch(x){mark()}mark()", &outcome);
+    check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
+          "console: an uncatchable throw from a tag getter runs no ToString after it");
     status = console_failing_page(&config,
         "var k=0,t={get [Symbol.toStringTag](){if(k++)stop();throw Error('t')}};"
         "try{console.log(t,'b')}catch(x){mark()}mark()", &outcome);
