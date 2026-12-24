@@ -690,14 +690,20 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
  * that window that was itself checked, so a caller of another origin
  * cannot be here by the rule. The tripwire fails closed if it ever is:
  * one origin compare, after a walk of the cluster (at most its count of
- * bindings, pointer compares) for the caller's binding. It asks the
- * ORIGIN question (os64_js_query_origin_realm), as member_access does: a
- * retired caller, a removed or navigated-away frame's code, is of its
- * origin still and is answered at the receiver's origin, as Chrome 159
- * answers it (kit chrome_f36_xrecv.txt, `rt_xr removed xhlen t`). A
- * caller the cluster cannot name (a failed or staged realm's, or no
- * script's settings open) is refused with it. A binding with no origin
- * carries no policy, as member_access says of the Window members. */
+ * bindings, pointer compares) for the caller's binding. The "caller" is
+ * NATIVE_CALLER, the realm current before the member runs: the calling
+ * script's in `object.member()`, but the MEMBER's own realm when the
+ * member is called through its realm's `Function.prototype.call`
+ * (`kept.call(top.history)`, a page calling a removed frame's kept
+ * member). Either way the tripwire asks the ORIGIN question
+ * (os64_js_query_origin_realm), as member_access does: a retired realm,
+ * a removed or navigated-away frame's, is of its origin still and is
+ * answered at the receiver's origin, as Chrome 159 answers it (kit
+ * chrome_f36_xrecv.txt, `rt_xr removed xhlen t`; chrome_f37k.txt, `KB
+ * history.pushState proto`). A realm the cluster cannot name (a failed
+ * or staged realm, a failed runtime, or no script's settings open) is
+ * refused with it. A binding with no origin carries no policy, as
+ * member_access says of the Window members. */
 static bool receiver_caller_admitted(os64_dom_t *owner)
 {
     if (!owner->binding_origin) return true;

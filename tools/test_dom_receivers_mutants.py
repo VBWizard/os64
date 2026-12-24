@@ -10,7 +10,9 @@ and gets written. A build failure is neither.
 
 What is broken: the resolver answering the member's own window, the
 tripwire gone, admitting a caller with no settings, and refusing a
-retired caller of the receiver's origin (asking settings for origin),
+retired caller of the receiver's origin (asking settings for origin,
+judged by the retired caller's own calls and, apart, by a removed
+frame's kept members called through its Function.prototype.call),
 a kind's object
 left out of the walk, each member that resolves its receiver asking its
 own window again or making what it hands back in the member's realm,
@@ -62,6 +64,12 @@ mutants = [
      '    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);',
      '    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);',
      (AUTHORITY,)),
+    # The same break, judged by the door's kept members alone: a removed
+    # frame's member called through its own realm's Function.prototype.call.
+    ('kept-call-retired-caller-refused', CORE_C,
+     '    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);',
+     '    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);',
+     (DOOR,)),
     ('receiver-no-settings-admitted', CORE_C,
      '            return caller->binding_origin && way_origin_same(caller->binding_origin, owner->binding_origin);\n'
      '    }\n    return false;\n',

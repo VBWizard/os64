@@ -3900,12 +3900,35 @@ static void door_receiver_window_cases(door_settled_fn settled)
         "frames door receivers 2: matchMedia and structuredClone, both ways");
     door_run(page.realm, "const f=frames[0];"
         "globalThis.gone={h:f.history,sel:f.getSelection(),cr:f.crypto,perf:f.performance,d:f.document,"
-        "rng:f.document.createRange(),R:f.Range,A:f.Array};",
+        "rng:f.document.createRange(),R:f.Range,A:f.Array};"
+        "globalThis.kept={push:f.History.prototype.pushState,st:f.setTimeout,ct:f.clearTimeout,"
+        "now:f.Performance.prototype.now,mm:f.matchMedia,gcs:f.getComputedStyle};",
         "frames door receivers 2: the page keeps the frame's objects");
     door_run(page.realm, "document.getElementById('one').remove();", "frames door receivers 2: the frame is removed");
     door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door receivers 2: discard");
+    /* MEMBERS KEPT FROM A REMOVED FRAME, CALLED ON THE PAGE'S OBJECTS (the
+     * kit's chrome_f37k.txt, context K). `kept.push.call(history, ...)`
+     * goes through the removed frame's own Function.prototype.call, so the
+     * realm current before the member runs is the frame's, retired: the
+     * receiver's tripwire and member_access ask it the origin question and
+     * are answered, as Chrome 159 answers them, after the discard and after
+     * the departure has finished. */
+    static const char kKeptCalls[] =
+        "kept.push.call(history,{kept:N},'');assert(history.state.kept===N,'pushState acts on the page');"
+        "const id=kept.st.call(window,()=>{},1000);assert(typeof id==='number','setTimeout on the page');"
+        "kept.ct.call(window,id);"
+        "assert(typeof kept.now.call(performance)==='number','Performance.now on the page\\'s');"
+        "assert(kept.mm.call(window,'(min-width: 50px)').matches===true,'matchMedia on the page');"
+        "assert(Object.getPrototypeOf(kept.gcs.call(window,document.body))==="
+        "Object.getPrototypeOf(getComputedStyle(document.body)),'getComputedStyle makes the page\\'s declaration');";
+    char kept_script[sizeof kKeptCalls + 32];
+    snprintf(kept_script, sizeof kept_script, "{const N=1;%s}", kKeptCalls);
+    door_run(page.realm, kept_script, "frames door receivers 2: a removed frame's kept members act on the page");
     door_check(os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
         "frames door receivers 2: the departure finishes");
+    snprintf(kept_script, sizeof kept_script, "{const N=2;%s}", kKeptCalls);
+    door_run(page.realm, kept_script,
+        "frames door receivers 2: a removed frame's kept members act on the page, the departure finished");
     // Chrome 159's answers for the page's own members on a removed frame's
     // objects, the departure finished (the kit's chrome_f37r.txt, D rows).
     // The rows where yonder answers otherwise are DEBTS' (§ F3.7).

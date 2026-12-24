@@ -2641,7 +2641,11 @@ refused. The receiver's tripwire (core.c `receiver_caller_admitted`)
 asks the same origin question, so the retired code's own History,
 Storage and Performance members called on a same-origin window's
 objects act on that window (`chrome_f36_xrecv.txt`, `xhlen`, `xls`,
-`xperf`).
+`xperf`). So do the page's calls of members it kept from a removed
+frame (`kept.call(history, ...)`): the frame's own
+`Function.prototype.call` makes the frame's retired realm the native
+caller, and that realm is of the page's origin (`chrome_f37k.txt`,
+context K).
 
 **Its window and its code's names.** A removed frame's kept window
 answers `closed` true, no parent, top or frame element, its document
@@ -2682,17 +2686,23 @@ runs after its page.
 and `settings_bridge.h` (the origin query beside the settings query).
 DOM host: `--window-identity` (the reads, the old code's names, the
 acts, the jobs, the drain), `--window-authority` and
-`--binding-authority` (the retired caller's alert and Location replace),
+`--binding-authority` (the retired caller's alert and Location replace,
+and the receiver's tripwire answering a retired caller of the
+receiver's origin and refusing a retired opaque one),
 `--frame-message` (a retired poster), `--window-open` (a retired frame's
 open for the page, its handle's navigations), `--window-name` (a
 navigated-away window's name), `--part retirement` (a retired realm's
-Response read and cloned), `--frames-door` and `--location-context`.
+Response read and cloned), `--frames-door` (with a removed frame's
+kept members called on the page's objects, after the discard and after
+the departure has finished) and `--location-context`.
 Scripted-page host: `tools/test_yonder_frames_modules.inc` (a removed
 frame's `await` resumes; its `import()` rejects). Mutants (written,
 anchors checked, not run): `tools/test_js_realms_mutants.py` removal-*,
 `tools/test_dom_frames_door_mutants.py` retire-*,
 `tools/test_window_name_mutants.py` (the retired window's name), and
-`tools/test_dom_mutants.py` message-poster-*.
+`tools/test_dom_mutants.py` message-poster-*. Run:
+`tools/test_dom_receivers_mutants.py` receiver-retired-caller-refused,
+kept-call-retired-caller-refused and receiver-tripwire-dropped.
 
 ## What the open slices do now
 
