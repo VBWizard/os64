@@ -1756,7 +1756,14 @@ frame-only steps once the head arrives:
   offered without `allow-scripts` (`refresh_if_declared`, as Chrome 159
   refuses the redirect), and `window.open`, forms (a person's submission
   before its validation and its submit event) and the modals are refused
-  as in a frame. Autofocus stays a frame's rule: Chrome 159
+  as in a frame. Its mixed content is judged by its address, as Blink
+  judges an opaque origin by the one it was made from: an https page whose
+  word refuses an origin prohibits the http requests of its scripts, its
+  sheets and its CORS pictures, its workers' and its frames' loads, as
+  it did with no word (`page_precursor_prohibits_mixed`, carried as
+  `way_request_t.prohibits_mixed` and `way_frame_load_t.prohibits_mixed`
+  into `way_frame_mixed`'s `prohibited`); a frame's opaque origin is not
+  judged so (DEBTS.md). Autofocus stays a frame's rule: Chrome 159
   focuses an `autofocus` control in a page its response sandboxes and
   refuses it in a sandboxed frame as a cross-origin subframe's. With
   `frames = off` the standalone binding has no opaque origin to give, so a
@@ -1772,7 +1779,8 @@ frame-only steps once the head arrives:
   `tools/test_way_fetch_host.sh` (the leg, the redirect, the cache, the
   304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`
   (`tools/test_yonder_csp_sandbox.inc`, both frames modes: a page and a
-  frame its response sandboxes, the doors, the adversary's four pages);
+  frame its response sandboxes, the doors, the adversary's four pages,
+  Back to a sandboxed page, its mixed content and its data: worker);
   the `csp-*` mutants of `tools/test_way_sandbox_mutants.py` and
   `tools/test_yonder_csp_sandbox_mutants.py`; and
   `tools/pages/frames-csp-sandbox.html` (served by `tools/pages_serve.py`,
@@ -1797,7 +1805,9 @@ F.7.7 says whether it is wired). `way_frame_bounds` takes the
 frame's chain length and the frames with a Page in the tree, and answers
 `too-deep` past `WAY_FRAME_DEPTH_MAX` (8) before `too-many` at
 `WAY_FRAME_TREE_MAX` (64). `way_frame_mixed` runs before each hop, the
-first request and every redirect target, against the chain.
+first request and every redirect target, against the chain, and against
+the caller's `prohibited` for what the chain's origins cannot say (an
+opaque origin made for an https page).
 `way_frame_framing` reads the final head: every enforced
 `Content-Security-Policy` policy with `frame-ancestors` must match every
 document of the chain, and only when none has it does `X-Frame-Options`

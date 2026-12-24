@@ -5,7 +5,8 @@ redirect's aside (load.c), the one maker of a document's word
 (way_sandbox_document), and yonder's readers of it: a frame's head, a
 page's head, the page's origin and Referer, its scripts' requests and the
 navigations it asks, its scripts with frames off, its meta refresh, its
-javascript: addresses and a person's submission of its forms. Against libway's fetch host
+javascript: addresses, a person's submission of its forms, and the
+mixed content its requests, pictures and frames are judged by. Against libway's fetch host
 (tools/test_way_fetch_host.sh), its sandbox host
 (tools/test_way_sandbox_host.sh) and the scripted-page host's CSP cases
 (YONDER_FRAMES_ONLY=csp, both frames modes). A mutant is CAUGHT when its
@@ -35,6 +36,8 @@ LOAD = 'userland/libway/load.c'
 SANDBOX_H = 'userland/libway/include/way/sandbox.h'
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
+PICTURE = 'userland/apps/yonder/picture.c'
+POLICY = 'userland/libway/frame_policy.c'
 FETCH = 'bash tools/test_way_fetch_host.sh'
 WORD = 'bash tools/test_way_sandbox_host.sh'
 CSP = 'YONDER_FRAMES_ONLY=csp bash tools/test_yonder_scripts_host.sh'
@@ -109,6 +112,18 @@ mutants = [
     ('jsaddress-ignores-sandbox', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {\n        sandbox_refused(s, "a javascript: address',
      '    if (false) {\n        sandbox_refused(s, "a javascript: address', CSP),
+    # Mixed content from a page its response refuses an origin: judged by
+    # its address, for its requests, its pictures and its frames' chain.
+    ('mixed-precursor-ignored', YONDER,
+     '    if (p->parent != NULL || !(p->sandbox & WAY_SANDBOX_ORIGIN))\n        return false;\n    way_origin_t o;',
+     '    if (true)\n        return false;\n    way_origin_t o;', CSP),
+    ('mixed-frame-not-told', YONDER,
+     '    frame->prohibits_mixed = page_precursor_prohibits_mixed(page_root(c));\n', '', CSP),
+    ('mixed-picture-not-told', PICTURE,
+     '        request.request.prohibits_mixed=j->prohibits_mixed;\n', '', CSP),
+    ('mixed-frame-policy-unsaid', POLICY,
+     '    prohibited = prohibited && n > 0;       // no chain is no frame\n',
+     '    prohibited = false;\n', FETCH),
 ]
 
 caught, missed, unbuilt = [], [], []

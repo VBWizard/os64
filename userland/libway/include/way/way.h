@@ -198,6 +198,10 @@ typedef struct {
     // (way/frame_policy.h's chain), `n` of them.
     way_origin_t chain[WAY_FRAME_DEPTH_MAX];
     size_t n;
+    // A document of the chain prohibits mixed content though its origin
+    // there cannot say so: an opaque one made for an https document
+    // (way_frame_mixed's `prohibited`).
+    bool prohibits_mixed;
     // way_open's answer: WAY_FRAME_ALLOWED, or MIXED at a hop (the first
     // request's or a redirect's), or a refusal of the final head
     // (way_frame_framing's). `at` is the address that drew it: the hop's

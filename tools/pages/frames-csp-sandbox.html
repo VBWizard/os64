@@ -63,6 +63,15 @@ that refreshes itself</a> at once to the list of frames pages and has a
 <code>allow-scripts</code>: it stays where it is, and pressing the link
 changes nothing. <a href="frames-csp-top.html">The same page sent no
 line</a> moves on to the list at once.</li>
+<li><a href="frames-csp-asks.html?csp=sandbox%20allow-scripts">a page that
+asks</a>, <code>sandbox allow-scripts</code>, with <code>frames = on</code>:
+its origin is <code>null</code>, so its fetch of its own address is a
+cross-origin request this server does not allow and reads <i>refused
+(TypeError)</i>; its link leads to the same page sent no line, which
+reads <i>came from: (no page named)</i>, since a link from a page with
+no origin names no page. <a href="frames-csp-asks.html">The same page
+sent no line</a> reads <i>answered 200</i>, and its link's page names
+it.</li>
 </ul>
 </main>
 <script>

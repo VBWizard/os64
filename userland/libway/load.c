@@ -467,7 +467,7 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
             s->left_at = hop->number;
     }
     if (s->frame != NULL && parsed &&
-        way_frame_mixed(hop->whole, s->frame->chain, s->frame->n) != WAY_FRAME_ALLOWED) {
+        way_frame_mixed(hop->whole, s->frame->chain, s->frame->n, s->frame->prohibits_mixed) != WAY_FRAME_ALLOWED) {
         s->frame->verdict = WAY_FRAME_MIXED;
         os64_strcopy(s->frame->at, sizeof(s->frame->at), hop->whole);
         leg_say(s, " a frame on an encrypted page may not follow a hop to unencrypted %s", hop->target.host);
@@ -572,7 +572,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
             return false;
         }
         // The first request is a hop as each redirect is (hop_ask).
-        if (way_frame_mixed(url, frame->chain, frame->n) != WAY_FRAME_ALLOWED) {
+        if (way_frame_mixed(url, frame->chain, frame->n, frame->prohibits_mixed) != WAY_FRAME_ALLOWED) {
             frame->verdict = WAY_FRAME_MIXED;
             os64_strcopy(frame->at, sizeof(frame->at), url);
             leg_say(s, " a frame on an encrypted page may not load %s unencrypted", url);

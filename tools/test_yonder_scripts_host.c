@@ -1318,6 +1318,7 @@ static os64_font_status_t probe_fonts(void *ctx, const flow_family_list_t *famil
     return OS64_FONT_OK;
 }
 static bool probe_modern_off;  /* the next probe_page's window: the modern switch off */
+static uint32_t probe_sandbox;  /* the next probe_page's word, as its response's (stream_take_word) */
 static size_t probe_script_memory;  /* the next probe_page's script heap, bytes; 0: libjs's own */
 static yonder_page_memory_t probe_page_memory;  /* the next probe_page's document ceilings; 0s: the libraries' own */
 /* The window's agent's preset lines: not NULL, so a job handed none is told
@@ -1341,6 +1342,7 @@ static void probe_page(const char *html, bool scripts) {
     os64_memset(&s_frames,0,sizeof(s_frames));
     g.scripts_on=scripts; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
     g.modern=g.page.modern=!probe_modern_off;
+    g.page.sandbox=probe_sandbox;
     g.script_memory=probe_script_memory;
     page_memory_set(probe_page_memory);
     g.zoom=g.zoom_default=1000;

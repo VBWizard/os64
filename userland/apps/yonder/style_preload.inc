@@ -45,7 +45,7 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
         os64_strcopy(job->environment, sizeof(job->environment), doc->charset);
     job->quirks = doc->quirks == OS64_HTML_QUIRKS;
     request_origin(p, p->document, &job->request.origin);
-    job->request.ancestors_prohibit_mixed = request_ancestors_prohibit_mixed(p);
+    job->request.prohibits_mixed = request_prohibits_mixed(p);
     job->request.mode = r->mode;
     job->request.credentials = r->credentials;
     job->request.policy = r->policy;

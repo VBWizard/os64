@@ -1572,6 +1572,7 @@ static way_leg_t frame_leg(way_session_t *session, const char *parent)
     memset(&s_frame, 0xA5, sizeof(s_frame));    // way_open sets what it answers
     way_origin_of(parent, 0, &s_frame.chain[0]);
     s_frame.n = 1;
+    s_frame.prohibits_mixed = false;
     way_leg_t leg = way_leg(session);
     leg.frame = &s_frame;
     way_metadata_frame(&leg.metadata, &s_frame.chain[0]);
@@ -1611,6 +1612,30 @@ static void frames_judged(void)
            !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
                strcmp(s_frame.at, "http://b.test/f") == 0 && peer("b.test")->next == 0 &&
                strstr(leg.status, "encrypted page") != NULL, leg.status);
+
+    // An opaque parent made for an https page (a page its response
+    // sandboxes): the chain cannot say it prohibits, the caller does, at the
+    // first request and at a redirect; unsaid, the frame goes.
+    fresh();
+    leg = frame_leg(&session, "data:text/html,x");
+    s_frame.prohibits_mixed = true;
+    dials = s_dials;
+    expect("frame: an http frame under an opaque parent said to prohibit is mixed at once",
+           s_frame.chain[0].opaque && !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               s_dials == dials, leg.status);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "data:text/html,x");
+    s_frame.prohibits_mixed = true;
+    expect("frame: and its hop to http is mixed, and not followed",
+           !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               peer("b.test")->next == 0, leg.status);
+    fresh();
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "data:text/html,x");
+    expect("frame: unsaid, an opaque parent prohibits nothing",
+           frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_ALLOWED, leg.status);
 
     // The final head's framing.
     static const struct {

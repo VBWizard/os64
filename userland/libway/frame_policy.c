@@ -242,9 +242,9 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
 
 // ── Mixed content (Mixed Content § 4.3, § 4.4) ──────────────────────────
 
-way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n)
+way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n, bool prohibited)
 {
-    bool prohibited = false;
+    prohibited = prohibited && n > 0;       // no chain is no frame
     for (size_t i = 0; i < n && !prohibited; i++)
         prohibited = way_origin_prohibits_mixed(&ancestors[i]);
     if (!prohibited || way_url_trustworthy(url))

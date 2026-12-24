@@ -325,6 +325,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
          * document is of the origin it inherited, which its address, the
          * referrer, does not say. */
         request.request.origin=j->hooks.metadata.origin;
+        request.request.prohibits_mixed=j->prohibits_mixed;
         os64_strcopy(request.request.method,sizeof(request.request.method),"GET");
         os64_strcopy(request.referrer,sizeof(request.referrer),j->hooks.referrer);
         yonder_fetched_t *got=NULL;

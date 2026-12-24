@@ -77,6 +77,24 @@ static void csp_root_cases(const char *mode) {
     snprintf(what,sizeof(what),"csp sandbox (%s): the next document, sent no sandbox, is not sandboxed",mode);
     check(csp_settled() && g.page.sandbox==0 && csp_out_is("http://fixture.test|number","next") &&
           !csp_record_has(CSP_LINE),what);
+    /* Back to the first: a new trip, whose response says its word again,
+     * and the page is sandboxed again by that word, not by a kept one. */
+    session_go(-1,WAY_BY_BROWSER,NULL);
+    yonder_trip_t *back=fnav_trip();
+    bool asked=back!=NULL && os64_streq(back->url,"http://fixture.test/final");
+    if (asked) {
+        html=pad_page(CSP_READ);
+        h=stream_head("text/html","",false);
+        os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/final");
+        h.sandbox=WAY_SANDBOX_ALL;
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+        stream_post_verdict(true,OS64_FETCH_OK,"");
+        free(html);
+    }
+    snprintf(what,sizeof(what),"csp sandbox (%s): Back to it, its response's word again sandboxes it again",mode);
+    check(asked && csp_settled() && os64_streq(g.page.way.url,"http://fixture.test/final") &&
+          g.page.sandbox==WAY_SANDBOX_ALL && csp_out_is("-","back"),what);
     loop_drop();
 
     /* allow-scripts alone: with frames on its scripts run in an opaque
@@ -275,10 +293,99 @@ static void csp_frame_cases(void) {
     frames_load_drop();
 }
 
+/* MIXED CONTENT FROM A PAGE ITS RESPONSE REFUSES AN ORIGIN (Mixed Content
+ * § 4.3): judged by its address, as Blink judges an opaque origin by the
+ * one it was made from, so an https page prohibits its sheet's, its
+ * picture's, its frame's and its scripts' http requests as it did with no
+ * word, though their origin is opaque; an http page does not, the control.
+ * Its sheet and picture are asked for both ways, its frame and scripts with
+ * frames on (with frames off it runs none and loads no frame). */
+static void csp_root_mixed_cases(const char *mode) {
+    char what[240];
+    for (int https=1;https>=0;https--) {
+        const char *url=https ? "https://fixture.test/final" : "http://fixture.test/final";
+        const char *says=https ? "prohibits" : "does not prohibit";
+        /* Its sheet, asked for as it parses (the page then waits for it). */
+        csp_page_at(url,WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS,"<link rel=stylesheet href=http://plain.test/s.css>");
+        bool settled=csp_settled();
+        const yonder_sheet_job_t *sheet=frames_sheet_job("plain.test/s.css");
+        snprintf(what,sizeof(what),"csp sandbox (%s): an %s page its response refuses an origin %s its sheet's http "
+                 "request, made as an opaque origin",mode,https ? "https" : "http",says);
+        check(settled && sheet!=NULL && sheet->request.origin.opaque && sheet->request.prohibits_mixed==(https==1),what);
+        loop_drop();
+
+        /* Its picture, frame and script, on the page arrived with that word. */
+        int before=nrequest_jobs;
+        probe_sandbox=WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS;
+        frames_load_page("<img crossorigin=anonymous src=http://plain.test/p.png width=10 height=10>"
+                         "<iframe id=f src=http://plain.test/f.html></iframe>"
+                         "<script>fetch('http://plain.test/x')</script>",url,s_frames_switch);
+        probe_sandbox=0;
+        pictures_start(&g.page);
+        const yonder_picture_job_t *pic=frames_picture_out();
+        snprintf(what,sizeof(what),"csp sandbox (%s): and %s its picture's",mode,says);
+        check(pic!=NULL && os64_streq(pic->url,"http://plain.test/p.png") && pic->prohibits_mixed==(https==1),what);
+        if (s_frames_switch) {
+            frames_turn();
+            (void)frames_load_turn();   /* the frame's trip asked for, not landed */
+            (void)script_turn();
+            const yonder_fetch_job_t *asked=NULL;
+            for (int i=before;i<nrequest_jobs;i++)
+                if (os64_streq(request_jobs[i].job->url,"http://plain.test/x")) asked=request_jobs[i].job;
+            snprintf(what,sizeof(what),"csp sandbox (frames on): and %s its script's fetch",says);
+            check(asked!=NULL && asked->request.origin.opaque && asked->request.prohibits_mixed==(https==1),what);
+            const yonder_trip_t *frame=NULL;
+            for (int i=0;i<nframe_jobs;i++)
+                if (os64_streq(frame_jobs[i].job->url,"http://plain.test/f.html")) frame=frame_jobs[i].job;
+            snprintf(what,sizeof(what),"csp sandbox (frames on): and %s its frame's load, which its chain cannot say",
+                     says);
+            check(frame!=NULL && frame->frame->n==1 && frame->frame->chain[0].opaque &&
+                  frame->frame->prohibits_mixed==(https==1),what);
+        }
+        if (pic!=NULL) frames_picture_fails();
+        frames_load_drop();
+    }
+}
+
+/* A WORKER OF A PAGE ITS RESPONSE REFUSES AN ORIGIN (frames on: with frames
+ * off the page runs no script): one of its address is refused, since an
+ * opaque origin is no worker's script's (libdom worker.c script_allowed),
+ * and a data: one runs in an opaque origin of its own, its http fetch
+ * prohibited as the page's are (request_prohibits_mixed). */
+static void csp_root_worker_case(void) {
+    if (!s_frames_switch) return;
+    fake_fetch_reset();
+    probe_sandbox=WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS;
+    workers_page("<p id=out>-</p><script>var r;try{new Worker('w.js');r='made'}catch(e){r=e.name}"
+                 "var w=new Worker('data:text/javascript,0');"
+                 "w.onmessage=function(e){document.getElementById('out').textContent=r+' '+e.data}</script>");
+    probe_sandbox=0;
+    check(script_land("data:text/javascript,0",
+                      "fetch('http://plain.test/w').then(function(){postMessage(self.origin+' got')},"
+                      "function(){postMessage(self.origin+' refused')})"),
+          "csp sandbox (frames on): a data: worker is the only one its page may start, and it starts");
+    const yonder_fetch_job_t *asked=NULL;
+    for (int i=0;i<200000 && asked==NULL;i++) {
+        windows_turn(); workers_turn();
+        for (int k=0;k<nrequest_jobs;k++)
+            if (os64_streq(request_jobs[k].job->url,"http://plain.test/w")) asked=request_jobs[k].job;
+        if (asked==NULL) link_nap();
+    }
+    check(asked!=NULL && asked->request.origin.opaque && asked->request.prohibits_mixed,
+          "csp sandbox (frames on): the worker's http fetch is made as an opaque origin, prohibited mixed content");
+    check(workers_request_land("/w") && workers_settle() && csp_out_is("SecurityError null refused","worker"),
+          "csp sandbox (frames on): its page cannot start a worker of its address; the data: one's origin is null "
+          "and its fetch is refused");
+    workers_page_drop();
+    fake_fetch_reset();
+}
+
 static void csp_sandbox_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     csp_root_cases(mode);
     csp_root_door_cases(mode);
     csp_root_asks_cases(mode);
+    csp_root_mixed_cases(mode);
+    csp_root_worker_case();
     csp_frame_cases();
 }

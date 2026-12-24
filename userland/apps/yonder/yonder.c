@@ -5746,6 +5746,8 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     document->timing = &c->frame_timing;
 }
 
+static bool page_precursor_prohibits_mixed(const Page *p);
+
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
 // of them in `urls` and `origins`; the answer is how many there are.
 static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
@@ -6562,6 +6564,9 @@ static void frame_load_start(Page *c)
     const char *urls[WAY_FRAME_DEPTH_MAX];
     size_t depth = frame_chain(c, urls, frame->chain);
     frame->n = depth < WAY_FRAME_DEPTH_MAX ? depth : WAY_FRAME_DEPTH_MAX;
+    // The chain's origins say every document's but a page's whose opaque
+    // one was made for an https address (page_precursor_prohibits_mixed).
+    frame->prohibits_mixed = page_precursor_prohibits_mixed(page_root(c));
     yonder_mail_hold(mail);                 // the job's reference
     trip->kind = YONDER_JOB_FRAME;
     trip->mail = mail;
@@ -14162,18 +14167,39 @@ static const char *request_referrer(const Page *p)
     return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : p->way.url;
 }
 
-// Whether a document holding `p`'s is an https one, which prohibits `p`'s
-// requests mixed content whatever its own origin says (Mixed Content § 4.3):
-// an opaque origin, a sandboxed frame's, prohibits nothing by itself, and
-// Chrome 159 blocks such a frame's http fetch under an https page.
-// What its requests carry as way_request_t.ancestors_prohibit_mixed.
-static bool request_ancestors_prohibit_mixed(const Page *p)
+// Whether `p` is a page its sandbox gave an opaque origin at an https
+// address, which prohibits mixed content as the address would: Blink
+// judges an opaque origin by the one it was made from
+// (GetOriginOrPrecursorOriginIfOpaque), so a response that asks for less
+// never lets its page fetch more. A frame's opaque origin is not judged so
+// (DEBTS.md): what it was made from is not always its own address.
+static bool page_precursor_prohibits_mixed(const Page *p)
 {
-    for (const Page *q = p != NULL ? p->parent : NULL; q != NULL; q = q->parent) {
-        way_origin_t o;
-        request_origin(q, 0, &o);
-        if (way_origin_prohibits_mixed(&o))
+    if (p->parent != NULL || !(p->sandbox & WAY_SANDBOX_ORIGIN))
+        return false;
+    way_origin_t o;
+    way_origin_of(p->way.url, 0, &o);
+    return way_origin_prohibits_mixed(&o);
+}
+
+// Whether `p`'s requests are prohibited mixed content where the origin they
+// carry cannot say so (Mixed Content § 4.3): a document holding `p`'s is
+// https (an opaque origin, a sandboxed frame's, prohibits nothing by
+// itself, and Chrome 159 blocks such a frame's http fetch under an https
+// page), or `p` or one holding it has an opaque origin made for an https
+// address (page_precursor_prohibits_mixed). What its requests carry as
+// way_request_t.prohibits_mixed.
+static bool request_prohibits_mixed(const Page *p)
+{
+    for (const Page *q = p; q != NULL; q = q->parent) {
+        if (page_precursor_prohibits_mixed(q))
             return true;
+        if (q != p) {
+            way_origin_t o;
+            request_origin(q, 0, &o);
+            if (way_origin_prohibits_mixed(&o))
+                return true;
+        }
     }
     return false;
 }
@@ -14227,6 +14253,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->reduced_motion = s_reduce_motion;
     job->canvas_request = pic->request_key<4?pic->request_key:0;
     job->display_cors = pic->request_key>=4?pic->request_key-2:0;
+    job->prohibits_mixed = request_prohibits_mixed(p);
     job->cover_w = cover_w;
     job->cover_h = cover_h;
     job->resample = resample;
@@ -26463,7 +26490,7 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
         os64_memcpy(job->body, q->body, q->body_length);
     job->body_len = q->body != NULL ? q->body_length : 0;
     job->request.origin = *origin;
-    job->request.ancestors_prohibit_mixed = request_ancestors_prohibit_mixed(page_of_host(host));
+    job->request.prohibits_mixed = request_prohibits_mixed(page_of_host(host));
     job->request.mode = q->mode;
     job->request.credentials = q->credentials;
     job->request.redirect = q->redirect;

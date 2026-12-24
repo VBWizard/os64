@@ -110,6 +110,7 @@ typedef struct {
     const char *frame;              // FRAMING: the response URL; NULL is https://a.test/
     const char *chain[CHAIN_MAX];   // FRAMING, MIXED, ADDRESS (for ADDRESS, the addresses too)
     const char *url;                // MIXED, ADDRESS
+    bool prohibited;                // MIXED: a document the chain cannot say prohibits
     size_t depth, frames;           // BOUNDS
     way_frame_verdict_t want;
     // ADDRESS: an origin of the chain other than its address's, by index
@@ -339,6 +340,11 @@ static const row_t kRows[] = {
     {"M11 no address under https", MIXED, .chain = {A}, .url = "not a url", .want = WAY_FRAME_MIXED},
     {"M11 an address os64 refuses, under https", MIXED, .chain = {A}, .url = "http://[::1]/", .want = WAY_FRAME_MIXED},
     {"M11 no address under http", MIXED, .chain = {"http://a.test/"}, .url = "not a url", .want = OK},
+    {"M13 http under an opaque top made for https", MIXED, .chain = {"opq"}, .url = "http://b.test/", .prohibited = true, .want = WAY_FRAME_MIXED},
+    {"M13 https under an opaque top made for https", MIXED, .chain = {"opq"}, .url = "https://b.test/", .prohibited = true, .want = OK},
+    {"M13 loopback http under it", MIXED, .chain = {"opq"}, .url = "http://127.0.0.1:8000/", .prohibited = true, .want = OK},
+    {"M13 http under an opaque top, not said", MIXED, .chain = {"opq"}, .url = "http://b.test/", .want = OK},
+    {"M13 said with no chain: a top-level navigation", MIXED, .chain = {NULL}, .url = "http://b.test/", .prohibited = true, .want = OK},
 
     // B: the bounds. IFRAME.md § The Page tree, Load.
     {"B1 depth 1", BOUNDS, .depth = 1, .frames = 0, .want = OK},
@@ -472,7 +478,7 @@ static way_frame_verdict_t judge(const row_t *row)
     if (row->kind == BOUNDS)
         return way_frame_bounds(row->depth, row->frames);
     if (row->kind == MIXED)
-        return way_frame_mixed(row->url, ancestors, n);
+        return way_frame_mixed(row->url, ancestors, n, row->prohibited);
     if (row->kind == ADDRESS) {
         for (size_t i = 0; i < n; i++)
             if (row->origins[i] != NULL)
@@ -537,7 +543,7 @@ static void out_of_memory(void)
     way_origin_t top;
     origin(A, &top);
     fail_at = allocations + 1;
-    way_frame_verdict_t got = way_frame_mixed("http://b.test/", &top, 1);
+    way_frame_verdict_t got = way_frame_mixed("http://b.test/", &top, 1, false);
     fail_at = 0;
     expect("M12 the parse out of memory refuses", got == WAY_FRAME_MIXED, way_frame_verdict_name(got));
     // Nothing allocates in the judgements that read headers.
@@ -664,7 +670,7 @@ static void fuzz(uint32_t rounds)
         for (size_t i = 0; i < ulen; i++)
             if (url[i] == '\0')
                 url[i] = 'x';
-        way_frame_verdict_t mixed = way_frame_mixed(url, ancestors, n);
+        way_frame_verdict_t mixed = way_frame_mixed(url, ancestors, n, rnd(2) != 0);
         if (mixed != WAY_FRAME_ALLOWED && mixed != WAY_FRAME_MIXED)
             expect("fuzz: the hop answers allowed or mixed", false, way_frame_verdict_name(mixed));
         free(url);
