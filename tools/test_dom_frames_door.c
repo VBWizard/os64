@@ -5236,6 +5236,41 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_
         door_close(&page);
         door_check(settled(), "frames door births, parsed then addressed: teardown returns every allocation");
     }
+    /* The count of lists in hand is held by the list and given back at its
+     * end: the page's first list (a fragment of two) reads its second's
+     * window null in the first's load, as K9 does; once the list has
+     * ended, the parsed iframe still owed (the host has not turned it)
+     * reads its window, being in no list. */
+    if (door_birth_open(&page, &r, true, parsed, "frames door births, the count: the page")) {
+        door_run(page.realm,
+            "globalThis.heard=[];const fr=document.createDocumentFragment(),a=mk('ca'),b=mk('cb');let seen=null;"
+            "fr.append(a,b);a.addEventListener('load',()=>{seen=b.contentWindow===null});"
+            "assert(once(()=>st.append(fr))==='ca,cb'&&seen===true,'the first list: '+log+' '+seen);"
+            "assert(document.getElementById('p2').contentWindow!==null,'after the list, an owed iframe in none');",
+            "frames door births, the count: held by a list, given back at its end");
+        door_close(&page);
+        door_check(settled(), "frames door births, the count: teardown returns every allocation");
+    }
+    /* An owed iframe unlinked before the host's turn is owed no turn and
+     * keeps no born document (libhtml's iframe_births_end), whatever
+     * becomes of it: libhtml's own answers for the node, read after a
+     * script removed it and kept it. */
+    if (door_birth_open(&page, &r, true, parsed, "frames door births, unlinked: the page")) {
+        const os64_html_node_t *root = page.document->document, *p2 = NULL;
+        for (const os64_html_node_t *at = root; at != NULL && p2 == NULL;
+             at = os64_html_shadow_including_next(root, at)) {
+            const os64_html_attr_t *id = at->kind == OS64_HTML_ELEMENT ? os64_html_attr(at, "id") : NULL;
+            if (id != NULL && strcmp(id->value, "p2") == 0) p2 = at;
+        }
+        door_check(p2 != NULL && os64_html_iframe_birth_owed(p2) && os64_html_iframe_born(p2),
+            "frames door births, unlinked: the parsed iframe is owed, born");
+        door_run(page.realm, "globalThis.gone=document.getElementById('p2');gone.remove();",
+            "frames door births, unlinked: a script removes it and keeps it");
+        door_check(p2 != NULL && !os64_html_iframe_birth_owed(p2) && !os64_html_iframe_born(p2),
+            "frames door births, unlinked: owed nothing, born no more");
+        door_close(&page);
+        door_check(settled(), "frames door births, unlinked: teardown returns every allocation");
+    }
 
     /* Frames off: no iframe hears a birth load, at a verb or at the host's
      * turn. */

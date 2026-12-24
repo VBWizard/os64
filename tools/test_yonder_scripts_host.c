@@ -19491,6 +19491,23 @@ static void frames_birth_cases(void) {
     check(os64_streq(load_log(),on ? "a" : "undefined"),name);
     load_drop();
 
+    /* No script and no `onload` attribute before the parser's stop: nothing
+     * hears the loads owed there, and a binding the page makes later hears
+     * none of them, at the verb of the iframe its script inserts or at the
+     * host's turn after it. */
+    load_open("<p id=out>-</p><iframe id=a></iframe><script>var L=[];document.addEventListener('load',function(e){"
+              "if(e.target.localName=='iframe')L.push(e.target.id)},true);var b=document.createElement('iframe');"
+              "b.id='b';document.body.appendChild(b);addEventListener('load',function(){setTimeout(function(){"
+              "document.getElementById('out').textContent=L.join(',')||'none'},50)})</script>");
+    fload_settle();
+    now_ms+=100;
+    fload_settle();
+    snprintf(name,sizeof(name),"frames born (%s): loads nothing could hear at the stop reach no later binding",
+             on ? "on" : "off");
+    check(os64_streq(load_log(),on ? "b" : "none"),name);
+    if (!os64_streq(load_log(),on ? "b" : "none")) printf("  heard %s\n",load_log());
+    load_drop();
+
     /* The parent's readiness is still "loading" there (Chrome's "pload
      * rs=loading"). */
     load_open("<p id=out>-</p><iframe onload=\"window.rs=document.readyState\"></iframe>"
