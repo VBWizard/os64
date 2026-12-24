@@ -1507,7 +1507,7 @@ Audit fetch, storage, cookies, messaging, secure-context checks and proxy
 access against that state; redirects must not preserve an obsolete
 origin. Ancestor security affects secure-context eligibility too.
 
-**As built, F3.1 (F.20): a document's origin is the one it was bound with.** `d_document_origin` (libdom url.c) answers a binding's stored origin, `binding_origin`, and for a binding made without one the origin of the address it was made at, worked out once as the binding is made (`address_origin`), so a read parses nothing; what judges a document asks it: `self.origin`, `document.domain` both ways, the storage key, the storage and cookie refusal, the origin a blob or MediaSource URL is named under, a Request's referrer, whether a script's error is muted, a message's origin and a worker script's admission. `location.origin` and a URL's `origin` are an address's and do not ask, so an about:blank frame reads its parent's `self.origin` and `"null"` for `location.origin`, as Chrome 159 does. An opaque origin is refused both storage areas and `document.cookie` (a SecurityError, after a cookie-averse document's `""`) unless it is a file document's, which keeps its areas in memory, as other browsers do; one function, `d_document_storage_refused`, decides it for both. Two same-origin documents of one page key one store but each holds a map of its own, so what one writes the other sees only from a later task (DEBTS.md, "A same-origin frame does not see what its parent stored earlier in the same task"). That exception is carried in the origin VALUE: libway marks an opaque origin made from a `file:` URL (`way_origin_t.file`, which decides no comparison and no serialization), and a cluster's opaque token keeps the mark when a host re-tokens such an origin (`os64_dom_cluster_opaque_origin_for`, which yonder's frames use), so an about:blank frame of a file page keeps its storage and a data: one is refused. A kept born window's storage area was keyed by the origin it inherited, which is the kept document's, so the keep does not remake it. A worker's own requests are left on its address's origin: `script_allowed` already holds a worker's script to the creating document's stored origin. A frame's media requests stay on the address too, until a frame has a media provider (DEBTS.md, the frame providers row). The window's document and every HTML document wrap with an `HTMLDocument.prototype` between them and `Document.prototype`, a document `createDocument` makes with an `XMLDocument.prototype`, both levels empty and present with the modern switch off, their illegal constructors on window with it on; `XMLHttpRequest.responseXML` makes no document (DEBTS.md, "No document from a response"), and `DOMParser`'s XML types still throw where Chrome answers an XMLDocument (DEBTS.md, "`DOMParser` parses HTML only"). `HTMLObjectElement` and `HTMLEmbedElement` are interfaces of their own with `contentDocument`, `contentWindow` and `getSVGDocument()` answering null (an object holds no browsing context) and their plain reflections; the rest of object's members are a DEBTS.md row.
+**As built, F3.1 (F.20): a document's origin is the one it was bound with.** `d_document_origin` (libdom url.c) answers a binding's stored origin, `binding_origin`, and for a binding made without one the origin of the address it was made at, worked out once as the binding is made (`address_origin`), so a read parses nothing; what judges a document asks it: `self.origin`, `document.domain` both ways, the storage key, the storage and cookie refusal, the origin a blob or MediaSource URL is named under, a Request's referrer, whether a script's error is muted, a message's origin and a worker script's admission. `location.origin` and a URL's `origin` are an address's and do not ask, so an about:blank frame reads its parent's `self.origin` and `"null"` for `location.origin`, as Chrome 159 does. An opaque origin is refused both storage areas and `document.cookie` (a SecurityError, after a cookie-averse document's `""`) unless it is a file document's, which keeps its areas in memory, as other browsers do; one function, `d_document_storage_refused`, decides it for both. Two same-origin documents of one page share one area, so each sees the other's write in the same task (§ The `storage` event, As built, F.21.21). That exception is carried in the origin VALUE: libway marks an opaque origin made from a `file:` URL (`way_origin_t.file`, which decides no comparison and no serialization), and a cluster's opaque token keeps the mark when a host re-tokens such an origin (`os64_dom_cluster_opaque_origin_for`, which yonder's frames use), so an about:blank frame of a file page keeps its storage and a data: one is refused. A kept born window's storage area was keyed by the origin it inherited, which is the kept document's, so the keep does not remake it. A worker's own requests are left on its address's origin: `script_allowed` already holds a worker's script to the creating document's stored origin. A frame's media requests stay on the address too, until a frame has a media provider (DEBTS.md, the frame providers row). The window's document and every HTML document wrap with an `HTMLDocument.prototype` between them and `Document.prototype`, a document `createDocument` makes with an `XMLDocument.prototype`, both levels empty and present with the modern switch off, their illegal constructors on window with it on; `XMLHttpRequest.responseXML` makes no document (DEBTS.md, "No document from a response"), and `DOMParser`'s XML types still throw where Chrome answers an XMLDocument (DEBTS.md, "`DOMParser` parses HTML only"). `HTMLObjectElement` and `HTMLEmbedElement` are interfaces of their own with `contentDocument`, `contentWindow` and `getSVGDocument()` answering null (an object holds no browsing context) and their plain reflections; the rest of object's members are a DEBTS.md row.
 
 **Birth: a frame exists the moment its element is in a document.** When
 an `iframe` element is inserted into a document that has a browsing
@@ -2235,6 +2235,112 @@ including a synchronous same-origin cross-frame call in the same task.
 The existing per-binding maps commit at settle points, so shared
 in-process storage needs explicit synchronization, not just event firing.
 No-op writes emit no event. The cross-window event half remains deferred.
+
+**As built, F.21.21 and F.21.22 (F3.14): one storage for the page, and
+the `storage` event.** Chrome 159 is the reference (the kit's
+`f314_probe.html` and its capture `chrome_f314.txt`). ONE AREA: libdom
+keeps one area per origin VALUE and kind on the cluster (libdom
+storage.c § ONE AREA FOR THE PAGE),
+and each window's `localStorage` and `sessionStorage` is a view of it,
+an object of its own in its own realm. So every same-origin document of
+the page reads another's write in the same task, both ways, with `length`
+and `key(i)` agreeing and an iteration seeing a frame's write midway. The
+key is the document's origin value (`d_document_origin`), so:
+- a frame sandboxed with `allow-same-origin`, a born blank, a srcdoc
+  frame and a `blob:` frame of the page's origin are views of the page's
+  area (yonder loads no `blob:` or `data:` address in a frame, a DEBTS.md
+  row, so there such a frame is a document of another origin);
+- a cross-origin frame has areas of its own and never sees the page's
+  keys, values or `length`;
+- an opaque document is refused both areas, as F3.1 has it.
+
+The quota is counted once for the page. `key(i)`'s order stays the map's,
+insertion with a removal moving the last key into its place; Chrome's
+order differed between captures and HTML leaves it to the browser.
+
+THE PROVIDER stays the binding's: a call for the area goes through the
+provider of the member making it (the first touch through the touching
+view's binding, a commit through the settling or draining one), so no
+provider outlives its binding. `dom.h` asks a host to give a cluster's
+members providers that reach one store, and a member with none is
+skipped. What is changed while no view's binding has a provider is the
+map's alone until the first touch through a provider HANDS IT OVER as
+changes (`hand_over`). A first touch while the provider is out on a loan
+(a script run inside another member's commit) reads the map without
+asking and asks at the next task's touch, as a failed load retries.
+
+A WINDOW GONE: a view whose window has gone refuses with SecurityError at
+once, in the task that removed its frame or replaced its document,
+through `d_window_gone`, the predicate `closed` answers from (#963's
+activity check alone let a removed frame's Storage answer until the
+discard). The changes it made stay in the area's list, committed by
+another member's settle or by its own binding's drain, so a frame removed
+in the task it wrote in, the only writer, still reaches the store.
+
+THE EVENT: a write that changes an area makes a record (key, old and new
+values, the writer document's address), kept on the cluster in write
+order across areas until the writer's task closes (`d_task_close` →
+`d_storage_events_flush`). Then each window that hears it gets a task of
+its own on its queue (`d_message_native`, which the host runs as any
+posted message, `os64_dom_message_fire`). That task fires a trusted
+StorageEvent at the window, not bubbling and not cancelable, whose
+`storageArea` is that window's own Storage of the kind. A window hears
+a write when it is another window of the page (never a worker, never the
+writer), its window has not gone, and its document's origin is the
+area's. That is asked again at the flush, and then only of a window that
+listens for `storage` (a counted kind since, `D_EVENT_STORAGE`, so
+`onstorage` counts). So:
+- a listener added later in the writer's task hears it;
+- a window removed in that task, or before its task runs, does not;
+- a writer removed in its own task is still heard, with its address.
+
+What sends nothing: setting a key's own value, removing an absent key,
+and `clear()` of an empty area. `clear()` sends key, old and new values
+all null.
+
+A record is made only when some window could hear the write, so a page
+with no other window of its origin allocates nothing for its events. A
+record is made before the write changes anything, so one whose record
+cannot be made throws QuotaExceededError and changes nothing. One task's
+records hold at most twice the quota per area; a write past that has no
+event, counted in the cluster's `storage_events_dropped` (DEBTS.md). A
+task the flush cannot queue for a window is counted in
+`storage_events_unqueued`, and the other windows still hear it.
+
+Where yonder departs from Chrome: Chrome queues at each write and yonder
+at the task's close, so the event's place among other tasks the writer
+queued at the listener may differ. Chrome's order there varied between
+runs, as did the order among documents, which here is the cluster's.
+
+STORAGEEVENT is an interface (event.c § STORAGEEVENT): its constructor
+reads key, newValue, oldValue, storageArea and url in that order, with
+defaults null, null, null, `""` and null, and throws a TypeError for a
+`storageArea` that is not a Storage. `createEvent('StorageEvent')` makes
+one with `initStorageEvent`, and a dispatched one is untrusted. Another
+WINDOW (a popup) is not this slice: it sees the page's write only after
+the page commits, and hears no event (DEBTS.md).
+
+Cases:
+- `tools/test_dom_frames_door.c`'s storage cases (`door_storage_share_cases`,
+  per capture row: the same task both ways, local and session, the
+  origins, the quota, the refusal, the only writer removed, the mixed
+  providers, the mid-loan touch, forget, drain) and its storage event
+  cases (`door_storage_event_cases`: who hears, every field, the order,
+  the no-ops, the removals, the late listener, `onstorage`, the
+  interface);
+- `tools/test_dom_storage_events.inc` (part `storage-events`): no
+  allocation across 1,000 writes with no peer, the cap, and an
+  allocation sweep from the write to the event;
+- the provider retirement part (`tools/test_dom_provider_retirement.inc`),
+  whose two windows are one origin: the parent reads the departed
+  child's owed write, and the child's drain commits the parent's clear
+  of the area they share;
+- the storage engine's own parts, unchanged.
+
+Mutants: `tools/test_dom_storage_frames_mutants.py`. WPT: webstorage's
+StorageEvent constructor and `initStorageEvent` pages, and createEvent's
+StorageEvent aliases. QEMU page: `/tests/pages/frames-storage.html`,
+served, reads 11/11 in yonder as in Chrome 159.
 
 **As built (F.17).** The front door is `userland/libdom/include/dom/frames.h`, exported from `libdom.so` (`tools/test_dom_frames_exports.sh` holds the list), and a host uses it on a cluster made with the composed callback settings (`os64_dom_cluster_create_with_browser_jobs`, or another constructor built on `..._with_stream_callback_settings`). A ROOT: `os64_dom_create_in_realm_with_origin` for the top document's binding, then, before any author script runs in it, `os64_dom_context_create(cluster, NULL, binding, NULL, name, ...)`, which makes the context and its proxy and installs the proxy as the realm's globalThis in one call. A CHILD: `os64_dom_create_child_with_origin` for the frame's document, then `os64_dom_context_create(cluster, parent, child, iframe, name, ...)` with the iframe connected in the parent's active document and its `name` attribute as the name; the context holds the element with a node hold, is placed among its siblings at creation in the elements' shadow-including tree order (and not moved after: with no hook, a moved or removed frame keeps its record and its index until the host discards it, `frames.length` counts it meanwhile though its `contentWindow` reads null, and an element put back before the discard finds its old context; with a hook, F.7.16 below), and answers `contentWindow`, `contentDocument` and `frameElement`. A child may be made with script on the stack: the host's `os64_dom_frames_wanted` hook is asked by those two getters for a connected iframe with no context, and may make it then. A NAVIGATION: `os64_dom_frames_navigation_policy` once; a script's ask reaches the policy, `os64_dom_context_navigation_dispatch` takes the accepted request, the host loads the new document as a child binding, and `os64_dom_context_replace(context, generation, candidate, ...)` publishes it behind the same proxy, with the outgoing binding and every descendant departed (the host finishes each with `os64_dom_depart_finish`). A REMOVAL: `os64_dom_context_discard(context, generation, ...)` at the host's next safe point, which tombstones the subtree and releases its frame elements; a holder's departure finish and cluster teardown release them too. Replace, discard, a root's creation, navigation dispatch, the policy and the hook need the engine idle and refuse BUSY otherwise. `tools/test_dom_frames_door.c` drives every step through public headers alone (`tools/test_dom_host.sh --frames-door`).
 
