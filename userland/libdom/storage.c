@@ -1090,11 +1090,13 @@ static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *l
  * made before the write changes anything, so a write whose record cannot
  * be made (no memory) throws and changes nothing. The records one task's
  * writes leave for an area hold at most RECORDS_MAX bytes; a write past
- * that has no event, counted in the cluster's storage_events_dropped. That bounds a long task's writes in a page whose
- * same-origin frames never listen as well as one whose frames do, since
- * whether a window listens is asked at the flush: twice the quota is a
- * whole area rewritten in one task, every value's old and new together
- * (ASCII's, which is one byte a code unit where the quota counts two). */
+ * that has no event, counted in the cluster's storage_events_dropped.
+ * That bounds a long task's writes in a page whose same-origin frames
+ * never listen as well as one whose frames do, since whether a window
+ * listens is asked at the flush. Twice the quota is room for a whole area
+ * of ASCII rewritten twice in one task, old and new values both (a
+ * record's text is UTF-8, a byte an ASCII code unit, where the quota
+ * counts two bytes a unit). */
 #define RECORDS_MAX ((size_t)2 * OS64_DOM_STORAGE_QUOTA)
 
 typedef struct DStorageRecord {

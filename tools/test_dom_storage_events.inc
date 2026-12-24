@@ -8,13 +8,22 @@ static const char se_listen[] =
     "globalThis.storageHeard=[];addEventListener('storage',e=>storageHeard.push(e.key+'='+e.newValue));";
 
 /* Every task `binding` has queued, run, failures allowed (a sweep's cut may
- * land in one): how many ran. */
-static unsigned se_drain(os64_dom_t *binding)
+ * land in one): how many ran, and in `*failed` (when given) how many of
+ * them failed. */
+static unsigned se_drain_counted(os64_dom_t *binding, unsigned *failed)
 {
     os64_js_outcome_t out;
     unsigned ran = 0;
-    while (ran < 64 && os64_dom_message_fire(binding, &out)) ran++;
+    while (ran < 64 && os64_dom_message_fire(binding, &out)) {
+        ran++;
+        if (failed != NULL && out.status != OS64_JS_OK) ++*failed;
+    }
     return ran;
+}
+
+static unsigned se_drain(os64_dom_t *binding)
+{
+    return se_drain_counted(binding, NULL);
 }
 
 /* `body` run in `writer`'s realm as one task, closed as a host closes one. */
@@ -111,7 +120,8 @@ static void se_sweep_cases(void)
         cut_arm(&binding_cut, dom_attempts + at);
         fm_script(ce_realms[2], body, "storage events, sweep: C writes");
         os64_dom_script_ended(f.bindings[2], "sweep", &out);
-        se_drain(f.bindings[0]);
+        unsigned failed = 0;
+        se_drain_counted(f.bindings[0], &failed);
         reached = cut_end(&binding_cut);
         char verdict[512];
         snprintf(verdict, sizeof(verdict),
@@ -124,10 +134,13 @@ static void se_sweep_cases(void)
         JSValue global = JS_GetGlobalObject(ce_contexts[0]);
         JSValue v = JS_GetPropertyStr(ce_contexts[0], global, "verdict");
         const char *text = JS_ToCString(ce_contexts[0], v);
-        bool silent = text && !strcmp(text, "silent");
+        /* Silent is a lost event only when the flush counted it or A's
+         * task failed: a write made with no record would be silent too. */
+        bool lost_task = f.cluster->storage_events_unqueued == lost + 1;
+        bool silent = text && !strcmp(text, "silent") && (lost_task || failed == 1);
         if (text && !strcmp(text, "refused")) refused++;
         else if (text && !strcmp(text, "heard")) heard++;
-        else if (silent && f.cluster->storage_events_unqueued == lost + 1) unqueued++;
+        else if (silent && lost_task) unqueued++;
         check(text && (!strcmp(text, "refused") || !strcmp(text, "heard") || silent),
               "storage events, sweep: each cut refuses the write, or loses the event, or is heard");
         if (text) JS_FreeCString(ce_contexts[0], text);

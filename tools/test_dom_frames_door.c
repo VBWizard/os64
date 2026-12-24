@@ -5717,12 +5717,17 @@ static void door_storage_event_cases(door_settled_fn settled)
         "frames door storage events: the cross-origin frame writes");
     door_check(door_storage_fire(all, count) == 0, "frames door storage events: and no window is told");
 
-    /* A listener removed in the writer's task hears nothing; a writer
-     * removed in it is heard by the rest, with its url. */
+    /* A listener removed in the writer's task hears nothing, and is given
+     * no task; a writer removed in it is heard by the rest, with its url. */
+    door_storage_task(page.binding, page.realm, "localStorage.setItem('rm0','1');",
+        "frames door storage events: the page writes, every listener there");
+    unsigned before_removal = door_storage_fire(all, count);
+    for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");
     door_storage_task(page.binding, page.realm,
         "localStorage.setItem('rm','1');document.getElementById('f1').remove();",
         "frames door storage events: the page writes and removes a listening frame");
-    door_storage_fire(all, count);
+    door_check(door_storage_fire(all, count) + 1 == before_removal,
+        "frames door storage events: the removed frame is given no task");
     door_storage_heard(addressed.realm, "''", "frames door storage events: the removed frame hears nothing");
     door_storage_heard(srcdoc.realm, "L('rm',null,'1',U.page)", "frames door storage events: the rest do");
     for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) door_run(same[i], "take()", "reset");

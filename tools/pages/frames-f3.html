@@ -68,6 +68,13 @@ another origin; as a local file it is too.</li>
 to such answers by itself, staying where it is, and after about twenty
 seconds shows eleven lines. As a local file every line says it was not
 checked.</li>
+<li><a href="frames-storage.html">frames-storage.html</a>
+(<i>served</i>): the page and its frames of its origin share one
+<code>localStorage</code>, read in the same task, and each hears the
+others' writes as a <code>storage</code> event; a frame without an origin
+has no storage and hears nothing, and a removed frame's storage refuses.
+It shows eleven lines within about six seconds. As a local file two of
+them say they are not checked, and the title counts nine.</li>
 </ul>
 
 <h2>The frames these build on</h2>
