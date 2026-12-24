@@ -4394,7 +4394,7 @@ static void door_sandbox_handler_keep_cases(door_settled_fn settled)
             "document.body.setAttribute('onmessage','globalThis.attr_heard=1');"
             "assert(typeof onmessage==='function','compiled');",
             "frames door sandbox handlers: one compiled from the body");
-        os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL,
+        os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
             flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0};
         os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
         os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
