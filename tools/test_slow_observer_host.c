@@ -9,6 +9,7 @@
 #include <string.h>
 #include "../userland/apps/yonder/slow_observer.c"
 #include "../userland/apps/yonder/slow_task.h"
+#include <os64/js_engine.h>
 
 static unsigned checks;
 #define CHECK(c) do { ++checks; assert(c); } while (0)
@@ -371,7 +372,7 @@ static void phase_cases(void)
     uint8_t *byte = yonder_slow_marker();
     CHECK(byte != NULL);
     yonder_slow_begin(0, before);
-    CHECK(!*yonder_slow_end(99999, after));
+    CHECK(!*yonder_slow_end(99999, after, 1000000));
     yonder_slow_begin(0, before);
     now = 10000;
     yonder_slow_phase(false);
@@ -393,20 +394,41 @@ static void phase_cases(void)
     yonder_slow_phase(false);
     now += 5000;
     yonder_slow_phase(true);
-    const char *line = yonder_slow_end(100000, after);
+    os64_js_task_metrics_t *m = yonder_slow_metrics();
+    CHECK(m && m->active && m->serial && !m->jobs);
+    uint64_t serial = m->serial;
+    m->jobs = 4;
+    m->job_ticks = 530000;
+    m->longest_ticks = 400000;
+    m->longest_index = 3;
+    m->polls = 12;
+    m->job_polls = 8;
+    m->bytecode = 10;
+    m->c_frame = 2;
+    m->hottest_pair = 6;
+    const char *line = yonder_slow_end(100000, after, 1000000);
+    CHECK(!m->active && strstr(line, "microtasks 4 discarded 0 estimated us 53000 longest #3 40000"));
+    CHECK(strstr(line, "profile polls 12 in jobs 8 bytecode 10 C frame 2 other 0 busiest bytecode pair 6"));
     CHECK(strstr(line, "selection 10000 callback 25000 close 10000 join 20000 finish 35000 other 0"));
     CHECK(strstr(line, "collections 2 ticks 20 marker overflows 1") && strstr(line, "sampling unavailable"));
     yonder_slow_begin(0, before);
+    CHECK(m->active && m->serial != serial && !m->jobs && !m->polls);
+    m->jobs = m->longest_index = 1;
+    m->job_ticks = m->longest_ticks = 1000001;
+    CHECK(strstr(yonder_slow_end(100000, after, 1000000), "microtasks 1 discarded 0 timing unavailable"));
+    yonder_slow_begin(0, before);
     yonder_slow_cancel();
-    CHECK(!*yonder_slow_end(200000, after));
+    CHECK(!m->active);
+    CHECK(!*yonder_slow_end(200000, after, 1000000));
     yonder_slow_begin(0, before);
     after.runtime_id++;
-    line = yonder_slow_end(200000, after);
-    CHECK(strstr(line, "other 200000") && strstr(line, "runtime deltas unavailable"));
+    line = yonder_slow_end(200000, after, 1000000);
+    CHECK(strstr(line, "other 200000") && strstr(line, "runtime deltas unavailable") &&
+          strstr(line, "microtasks unavailable"));
     yonder_slow_begin(0, before);
     now = 150000;
     yonder_slow_phase(false);
-    CHECK(strstr(yonder_slow_end(100000, after), "phases unavailable"));
+    CHECK(strstr(yonder_slow_end(100000, after, 1000000), "phases unavailable"));
     yonder_slow_stop();
     CHECK(!handles && !yonder_slow_marker());
     fail_thread = false;

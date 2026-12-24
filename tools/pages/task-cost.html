@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window task costs</title>
+<style>
+body { margin: 2em; font: 18px sans-serif; color: #183447; background: #f4f7fb }
+h1 { font-size: 26px }
+#dot { position: relative; width: 16px; height: 16px; background: #057f78 }
+pre { white-space: pre-wrap; line-height: 1.4 }
+</style>
+<h1>Window task costs</h1>
+<p>Three rounds of fixed work follow a short animation. The frame estimate
+counts missed 60 Hz intervals between animation callbacks. Compare runs
+on the same display. Check for PASS before using the results.</p>
+<div id="dot"></div>
+<pre id="report">Waiting for scripts
+</pre>
+<script>
+(function () {
+    const report = document.getElementById("report");
+    const dot = document.getElementById("dot");
+    function say(line) {
+        report.textContent += line + "\n";
+        console.log("task-cost " + line);
+    }
+    function check(condition, name) {
+        if (!condition) throw Error(name);
+    }
+    function animate() {
+        return new Promise(resolve => {
+            const gaps = [];
+            let previous, warmup = 2;
+            function frame(now) {
+                if (warmup > 0) --warmup;
+                else gaps.push(now - previous);
+                previous = now;
+                dot.style.left = (gaps.length * 12) + "px";
+                if (gaps.length < 16) requestAnimationFrame(frame);
+                else resolve(gaps);
+            }
+            requestAnimationFrame(frame);
+        });
+    }
+    function arithmetic(n) {
+        let value = 1;
+        for (let i = 0; i < n; ++i) value = (value * 1664525 + 1013904223) | 0;
+        return value;
+    }
+    function promises(n) {
+        const increment = x => x + 1;
+        let tail = Promise.resolve(0);
+        for (let i = 0; i < n; ++i) tail = tail.then(increment);
+        return tail;
+    }
+    function strings(n) {
+        const pattern = /^item-(\d+)-blue$/;
+        let matches = 0;
+        for (let i = 0; i < n; ++i) {
+            const match = pattern.exec(("Item-" + i + "-Blue").toLowerCase());
+            if (match && Number(match[1]) === i) ++matches;
+        }
+        return matches;
+    }
+    function polls(n) {
+        let last = performance.now(), ordered = 0;
+        for (let i = 0; i < n; ++i) {
+            const now = performance.now();
+            if (now >= last) ++ordered;
+            last = now;
+        }
+        return ordered;
+    }
+    const cases = [
+        ["arithmetic", arithmetic, 96000, 1660145409],
+        ["promises", promises, 4800, 4800],
+        ["strings", strings, 3500, 3500],
+        ["polls", polls, 5400, 5400]
+    ];
+    // Each timer starts one case. Include promise creation and the
+    // checkpoint through the last reaction in the chain's time.
+    function measure(work, count, expected, name) {
+        return new Promise((resolve, reject) => setTimeout(async () => {
+            try {
+                const start = performance.now();
+                let result = work(count);
+                if (work === promises) result = await result;
+                const ms = performance.now() - start;
+                check(result === expected && ms >= 0, name);
+                resolve(ms);
+            } catch (error) {
+                reject(error);
+            }
+        }, 0));
+    }
+    async function run() {
+        report.textContent = "Animation and fixed work\n";
+        const gaps = await animate();
+        let missed = 0;
+        for (const gap of gaps) {
+            check(gap > 0, "frame clock");
+            missed += Math.max(0, Math.round(gap * 60 / 1000) - 1);
+        }
+        say("frames missed60=" + missed + " gaps_ms=" + gaps.map(x => x.toFixed(2)).join(","));
+        const lines = [];
+        for (let round = 1; round <= 3; ++round) {
+            for (const [name, work, count, expected] of cases) {
+                const ms = await measure(work, count, expected, name);
+                lines.push(name + " round=" + round + " count=" + count + " ms=" + ms.toFixed(3));
+            }
+        }
+        for (const line of lines) say(line);
+        say("PASS");
+    }
+    run().catch(error => say("FAIL " + error));
+})();
+</script>

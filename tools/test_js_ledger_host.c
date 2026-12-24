@@ -190,7 +190,7 @@ static void profile_cases(void)
     ledger_t *l = fresh();
     ledger_place_t a = place(&g1, "f"), b = place(&g2, "g"), c = place(&g3, "h");
     ledger_push(l, LEDGER_ENGINE, 0, NULL, 0);
-    check(ledger_sample(l, 10, &a, &b), "profile: a sample recorded");
+    check(ledger_sample(l, 10, &a, &b) != NULL, "profile: a sample recorded");
     /* a 50-tick host call between two samples is not interpreter time */
     ledger_push(l, LEDGER_NATIVE, 12, &f1, 0);
     ledger_pop(l, 62);
@@ -216,7 +216,9 @@ static void profile_cases(void)
     static int many[LEDGER_SAMPLES + 4];
     for (unsigned i = 0; i < LEDGER_SAMPLES + 4; i++) {
         ledger_place_t p = place(&many[i], "x");
-        ledger_sample(l, i + 1, &p, NULL);
+        ledger_sample_t *row = ledger_sample(l, i + 1, &p, NULL);
+        check(i < LEDGER_SAMPLES ? row && row->at.function == &many[i] : !row,
+              "profile: sampling returns the matching row or no placement");
     }
     check(l->samples_lost == 4 && l->samples == LEDGER_SAMPLES + 4, "profile: samples past a full table counted");
     free(l);

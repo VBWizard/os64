@@ -276,6 +276,7 @@ typedef struct {
     const os64_dom_audio_live_t *audio_live;
     const os64_dom_audio_graph_t *audio_graph;
     uint8_t *task_marker;
+    struct os64_js_task_metrics *task_metrics;
     void (*task_phase)(bool finishing);
     void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;

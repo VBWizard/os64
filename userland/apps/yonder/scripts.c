@@ -1770,8 +1770,9 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     if (s->options.task_marker) {
         // A replacement runtime can reuse the same allocation.
         static uint64_t serial;
-        s->measured_runtime = os64_js_marker_set(s->runtime, s->options.task_marker, s->options.task_phase)
-                              == OS64_JS_OK ? ++serial : 0;
+        if (os64_js_marker_set(s->runtime, s->options.task_marker, s->options.task_phase) == OS64_JS_OK &&
+            os64_js_marker_measure(s->runtime, s->options.task_metrics) == OS64_JS_OK)
+            s->measured_runtime = ++serial;
     }
     // The ledger from the first compile on; one that cannot be had leaves
     // the page unmeasured, never unrun.

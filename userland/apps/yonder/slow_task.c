@@ -22,6 +22,14 @@ typedef struct {
     yonder_slow_render_t render;
 } WindowTask;
 static WindowTask task;
+// Window-owned. The observer thread sees the atomic marker byte alone.
+// The slot outlives lazy runtime creation and retirement during dispatch.
+static os64_js_task_metrics_t metrics;
+
+os64_js_task_metrics_t *yonder_slow_metrics(void)
+{
+    return enabled ? &metrics : NULL;
+}
 
 void yonder_slow_start(void)
 {
@@ -45,6 +53,7 @@ uint8_t *yonder_slow_marker(void)
 void yonder_slow_cancel(void)
 {
     if (task.active) {
+        metrics.active = false;
         yonder_slow_observer_end(observer, 0, NULL);
         task.active = false;
     }
@@ -56,6 +65,8 @@ void yonder_slow_begin(int64_t now, yonder_slow_counters_t counters)
     yonder_slow_cancel();
     if (!enabled || now < 0) return;
     task = (WindowTask){.active = true, .start = now, .last = now, .before = counters};
+    uint64_t next = metrics.serial + 1;
+    metrics = (os64_js_task_metrics_t){.active = true, .serial = next ? next : 1};
     yonder_slow_observer_begin(observer, now);
 }
 
@@ -147,7 +158,29 @@ static void describe_samples(const yonder_slow_samples_t *s)
     append(" (open widths %lu/%lu reads %lu)", c->first_open_us, c->last_open_us, c->read_us);
 }
 
-const char *yonder_slow_end(int64_t now, yonder_slow_counters_t after)
+// Convert job ticks using this dispatch's two clocks. An unavailable or
+// inconsistent clock leaves counts intact. Job spans overlap the phases.
+static void describe_jobs(uint64_t us, uint64_t ticks)
+{
+    const os64_js_task_metrics_t *m = &metrics;
+    append("; microtasks %lu discarded %lu", m->jobs, m->discarded);
+    if (m->jobs) {
+        if (!ticks || m->clock_invalid || m->in_job || m->job_ticks > ticks || !m->longest_index) {
+            append(" timing unavailable");
+        } else {
+            double scale = (double)us / (double)ticks;
+            append(" estimated us %lu longest #%lu %lu",
+                   (uint64_t)(m->job_ticks * scale + 0.5), m->longest_index,
+                   (uint64_t)(m->longest_ticks * scale + 0.5));
+        }
+    }
+    if (m->polls)
+        append("; profile polls %lu in jobs %lu bytecode %lu C frame %lu other %lu"
+               " busiest bytecode pair %lu unplaced %lu",
+               m->polls, m->job_polls, m->bytecode, m->c_frame, m->other, m->hottest_pair, m->missed);
+}
+
+const char *yonder_slow_end(int64_t now, yonder_slow_counters_t after, uint64_t elapsed_ticks)
 {
     if (!task.active) return "";
     if (now < task.start || now - task.start < YONDER_SLOW_THRESHOLD_US) {
@@ -156,6 +189,7 @@ const char *yonder_slow_end(int64_t now, yonder_slow_counters_t after)
     }
     change(OTHER, now);
     task.active = false;
+    metrics.active = false;
     yonder_slow_samples_t samples;
     yonder_slow_observer_end(observer, now, &samples);
     used = 0;
@@ -181,6 +215,10 @@ const char *yonder_slow_end(int64_t now, yonder_slow_counters_t after)
         append("; collections %lu ticks %lu marker overflows %lu",
                after.runs - b.runs, after.ticks - b.ticks, after.overflows - b.overflows);
     else append("; runtime deltas unavailable");
+    if (after.runtime_id && (!b.runtime_id || b.runtime_id == after.runtime_id))
+        describe_jobs(now - task.start, elapsed_ticks);
+    else
+        append("; microtasks unavailable");
     describe_samples(&samples);
     return text;
 }

@@ -904,6 +904,48 @@ no observed phase. These six fields partition elapsed time. Forced
 layouts and the runtime's collector ticks overlap that partition. Runtime
 deltas require the same instrumented runtime at both ends.
 
+**Microtasks.** A task can drain several queues before returning. For
+example, `microtasks 33 discarded 0 estimated us 53000 longest #3 40000`
+means that the Window ran 33 ordinary jobs across its checkpoints and
+discarded none as ineligible. They took about 53 ms together. The third
+job accounted for about 40 ms. The ordinal counts executed jobs starting
+at one. These include promise reactions and can include other engine jobs.
+Grouped setup work and finalization tasks are separate.
+
+The job clock surrounds execution, including any calls into the host.
+A nested drain counts its jobs and leaves their time in the enclosing job.
+Queue selection and checkpoint cleanup lie outside the measured calls.
+Job time overlaps the six phases above. Two counter reads per outer job
+are scaled by the dispatch's elapsed microseconds and counter ticks.
+A backwards or inconsistent clock can leave the times unavailable. A
+runtime created during the task can contribute jobs. Losing or replacing
+an identified runtime makes the measurement unavailable.
+
+**Script profile.** With `ledger = profile`, a slow task with eligible
+samples also reports `profile polls`. These reuse the profiler's existing
+interrupt checks and sampling period. The count `in jobs` is a subset.
+The following three counts partition the samples.
+
+- `bytecode` means the engine was on top of the ledger and the current
+  frame identified a JavaScript function.
+- `C frame` means the engine was on top with a non-bytecode frame. This
+  can include a built-in or an unmarked host call.
+- `other` covers missing frames and samples outside the engine category.
+
+`busiest bytecode pair` counts the most observations of one function
+and its immediate caller in this dispatch. `unplaced` counts bytecode
+samples that could not be grouped, for example when the profile table
+filled. The reading's script profile lists functions over a wider span.
+A long operation can go without a poll. An absent poll summary gives no
+evidence about the mix of work. Sample counts are neither durations nor
+call counts. They can include the first 100 ms, before the separate
+observer below starts sampling.
+
+Without diagnostics, the job path skips the extra clock reads and
+dispatch accounting. The ledger remains independently selectable. Its
+fixed sample table reserves two additional 64-bit counters per row
+(8 KiB per enabled ledger). Sampling adds no new engine poll sites.
+
 **Offline worker.** Each running segment ends at suspension or completion.
 The frame count is the requested output length. Worker elapsed time runs
 from its first quantum of the segment to publication of the transition.
@@ -941,6 +983,15 @@ modern mode, diagnostics and Web Audio enabled. Compare the page's
 completion listener and promise continuation with the two render records.
 The host observer suite also checks generation changes, sparse coverage,
 counter validity and periodic sampling bias.
+
+For a repeatable cost comparison, open `/tests/pages/task-cost.html`
+with scripts and modern mode on. Compare the same page across builds
+with both settings absent, with just a diagnostics directory, and with
+that directory plus `ledger = profile`. Check for `PASS`. The page reports
+animation frame gaps, then three rounds of arithmetic, promise chains,
+string and regular expression work, and clock reads. The missed-frame
+count assumes 60 Hz. These are elapsed times and can vary with scheduling.
+A fast run can finish each dispatch below the reporting threshold.
 
 Build the separate guest control with `tools/slow_observer/build_guest.sh`.
 Run `/tests/slowcpu` to compare three busy intervals with three sleeps

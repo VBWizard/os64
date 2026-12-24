@@ -82,11 +82,13 @@ static JSValue marker_native(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (magic) {
         os64_js_ledger_disable(ledger_fixture);
         check(os64_js_ledger_enable(ledger_fixture, 0, 0) == OS64_JS_BUSY &&
-              os64_js_marker_set(ledger_fixture, NULL, NULL) == OS64_JS_BUSY,
+              os64_js_marker_set(ledger_fixture, NULL, NULL) == OS64_JS_BUSY &&
+              os64_js_marker_measure(ledger_fixture, NULL) == OS64_JS_BUSY,
               "marker: raw engine brackets reject observer replacement");
     }
     if (!argc) return JS_NewInt32(ctx, before);
-    check(os64_js_marker_set(ledger_fixture, NULL, NULL) == OS64_JS_BUSY,
+    check(os64_js_marker_set(ledger_fixture, NULL, NULL) == OS64_JS_BUSY &&
+          os64_js_marker_measure(ledger_fixture, NULL) == OS64_JS_BUSY,
           "marker: detach refused in an observed call");
     JSValue value = JS_Call(ctx, argv[0], JS_UNDEFINED, 0, NULL);
     check(marker_read() == before, "marker: reentry restores its caller");
@@ -121,6 +123,9 @@ static void marker_cases(void)
           "marker: fixture functions");
     JS_FreeValue(ctx, global);
 
+    os64_js_task_metrics_t metrics = {.active = true, .serial = 1};
+    check(os64_js_marker_measure(runtime, &metrics) == OS64_JS_BAD_ARGUMENT,
+          "dispatch: metrics require an attached marker");
     __atomic_store_n(&marker_byte, 42, __ATOMIC_RELAXED);
     cut_arm(&engine_cut, attempts + 1);
     os64_js_status_t status = os64_js_marker_set(runtime, &marker_byte, marker_phase);
@@ -146,9 +151,28 @@ static void marker_cases(void)
     check(marker_collected == OS64_JS_MARK_GC && marker_read() == 42,
           "marker: collector bracket and restoration outside a wrapper call");
 
+    check(os64_js_marker_measure(runtime, &metrics) == OS64_JS_OK, "dispatch: attach owner counters");
     marker_phases = 0;
     check(execute_fixture(runtime, "Promise.resolve().then(()=>peek())", &out) == OS64_JS_OK &&
           marker_phases == 122, "marker: direct script, return and job drain");
+    check(metrics.jobs == 1 && !metrics.discarded && metrics.longest_index == 1 &&
+          metrics.job_ticks == metrics.longest_ticks && !metrics.clock_invalid && !metrics.in_job &&
+          !metrics.polls, "dispatch: one job measured without enabling a profile");
+    metrics.active = false;
+    check(execute_fixture(runtime, "Promise.resolve().then(()=>1)", &out) == OS64_JS_OK &&
+          metrics.jobs == 1, "dispatch: inactive owner ignores jobs");
+    metrics = (os64_js_task_metrics_t){.active = true, .serial = 2};
+    check(execute_fixture(runtime, "Promise.resolve().then(()=>1).then(()=>{throw 2}).catch(()=>3)", &out)
+          == OS64_JS_OK && metrics.jobs == 3 && !metrics.in_job && metrics.longest_index >= 1 &&
+          metrics.longest_index <= 3 && metrics.job_ticks >= metrics.longest_ticks,
+          "dispatch: chained reactions and throw unwind");
+    check(execute_fixture(runtime, "Promise.resolve().then(()=>1)", &out) == OS64_JS_OK &&
+          metrics.jobs == 4, "dispatch: multiple drains accumulate while the owner is active");
+    metrics = (os64_js_task_metrics_t){.active = true, .serial = 3, .in_job = true};
+    check(execute_fixture(runtime, "Promise.resolve().then(()=>1)", &out) == OS64_JS_OK &&
+          metrics.jobs == 1 && metrics.in_job && !metrics.job_ticks && !metrics.longest_index,
+          "dispatch: a nested drain leaves timing to the enclosing job");
+    metrics.in_job = false;
     marker_phases = 0;
     JSValue listener = JS_NewCFunction(ctx, marker_peek, "listener", 0);
     check(os64_js_checkpoint(runtime, OS64_JS_ABI_ID, &out) == OS64_JS_BAD_ARGUMENT &&
@@ -175,6 +199,9 @@ static void marker_cases(void)
           execute_fixture(runtime, "if(native()!==42)throw 1", &out) == OS64_JS_OK &&
           os64_js_ledger_totals(runtime, &totals) && totals.count[OS64_JS_LEDGER_NATIVE] == 2,
           "marker: detach leaves ledger running");
+    uint64_t detached = metrics.jobs;
+    check(execute_fixture(runtime, "Promise.resolve().then(()=>1)", &out) == OS64_JS_OK &&
+          metrics.jobs == detached, "dispatch: detaching stops jobs without disabling the ledger");
     check(os64_js_marker_set(runtime, &marker_byte, NULL) == OS64_JS_OK &&
           os64_js_marker_overflows(runtime) == 0, "marker: reattach resets counters");
     JSValue disable = JS_NewCFunctionData(ctx, marker_native, 0, 1, 0, NULL);
@@ -258,6 +285,22 @@ static void ledger_cases(void)
         hot = hot || (!strcmp(s.at.name, "hot") && !strcmp(s.at.file, "ledger.js") && s.at.line == 1 && s.ticks > 0);
     check(t.samples > 0 && hot, "ledger: the profile samples the hot function by name, file and line");
 
+    os64_js_task_metrics_t m = {0};
+    uint8_t byte = 0;
+    check(os64_js_marker_set(runtime, &byte, NULL) == OS64_JS_OK &&
+          os64_js_marker_measure(runtime, &m) == OS64_JS_OK,
+          "dispatch: the owner can measure a job inside an existing profile");
+    for (unsigned i = 1; i <= 2; ++i) {
+        m = (os64_js_task_metrics_t){.active = true, .serial = i};
+        check(execute_fixture(runtime, "Promise.resolve().then(hot)", &outcome) == OS64_JS_OK &&
+              m.jobs == 1 && !m.in_job && m.job_polls > 0 && m.job_polls <= m.polls &&
+              m.bytecode + m.c_frame + m.other == m.polls &&
+              m.hottest_pair > 0 && m.hottest_pair <= m.bytecode && !m.missed,
+              "dispatch: repeated bytecode samples are local to one dispatch without a ledger reset");
+    }
+    check(os64_js_marker_measure(runtime, NULL) == OS64_JS_OK &&
+          os64_js_marker_set(runtime, NULL, NULL) == OS64_JS_OK,
+          "dispatch: caller storage released before ledger reset");
     os64_js_ledger_reset(runtime);
     check(os64_js_ledger_totals(runtime, &t) && ledger_sum(&t) == 0 && t.samples == 0, "ledger: reset zeroes it");
     os64_js_ledger_disable(runtime);

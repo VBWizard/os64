@@ -74,6 +74,7 @@ typedef struct {
     ledger_place_t at, caller;
     uint64_t samples;
     uint64_t ticks;           /* interpreter time charged to it */
+    uint64_t dispatch, hits;  /* lazily reset per host dispatch */
 } ledger_sample_t;
 
 typedef struct {
@@ -108,7 +109,7 @@ void ledger_pop(ledger_t *l, uint64_t now);
 /* Interpreter time so far, the open ENGINE frames' share included. */
 uint64_t ledger_engine_live(const ledger_t *l, uint64_t now);
 /* One profile sample at `now`: charged the interpreter time since the
- * previous one. False when the table is full (counted). */
-bool ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const ledger_place_t *caller);
+ * previous one. Return its row, or NULL when the table is full (counted). */
+ledger_sample_t *ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const ledger_place_t *caller);
 
 #endif

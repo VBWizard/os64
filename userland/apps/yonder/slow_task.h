@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 // The winning task owns its copy. No pointers into a page survive dispatch.
-enum { YONDER_SLOW_TEXT = 1344 };
+enum { YONDER_SLOW_TEXT = 1792 };
 
 typedef struct {
     uint64_t runtime_id, runs, ticks, overflows;
@@ -27,11 +27,12 @@ typedef void (*yonder_audio_trace_t)(yonder_slow_audio_t, const yonder_slow_rend
 void yonder_slow_start(void);
 void yonder_slow_stop(void);
 uint8_t *yonder_slow_marker(void);
+struct os64_js_task_metrics *yonder_slow_metrics(void);
 void yonder_slow_begin(int64_t now, yonder_slow_counters_t counters);
 void yonder_slow_phase(bool finishing);
 void yonder_slow_audio(yonder_slow_audio_t event, const yonder_slow_render_t *render);
 void yonder_slow_cancel(void);
 // Borrowed until the next end. Empty for a short or discarded task.
-const char *yonder_slow_end(int64_t now, yonder_slow_counters_t counters);
+const char *yonder_slow_end(int64_t now, yonder_slow_counters_t counters, uint64_t elapsed_ticks);
 
 #endif

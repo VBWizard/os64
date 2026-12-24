@@ -9521,12 +9521,24 @@ static void web_audio_page_cases(void)
         geometry_layout_delay = 0;
         bool measured = probe_text_is("out","done") &&
             strstr(s_cost.task_detail, "offline worker complete segment 1 (4800 frames 1 ch 48000 Hz)") &&
+            strstr(s_cost.task_detail, "microtasks 1 discarded 0") &&
             strstr(s_cost.task_detail, promise ? "finish 250000" : "callback 250000");
         check(measured, "render reports the delay in the event or the promise checkpoint");
         if (!measured) fprintf(stderr, "render %d: %s %s\n", promise, s_cost.task_longest_what, s_cost.task_detail);
         probe_drop();
     }
     yonder_audio_graph_trace(NULL);
+    probe_page("<p id=out>waiting</p>", true);
+    cost_reset();
+    geometry_layout_delay = 250000;
+    check(frames_js("let p=Promise.resolve(0);for(let i=0;i<32;i++)p=p.then(x=>x+1);"
+                    "p.then(x=>{let o=document.getElementById('out');o.style.width='8px';"
+                    "void o.offsetWidth;o.textContent=String(x)})"), "run a chain in a single dispatch");
+    geometry_layout_delay = 0;
+    bool counted = probe_text_is("out", "32") && strstr(s_cost.task_detail, "microtasks 33 discarded 0");
+    check(counted, "report all jobs in a chain without carrying over the previous dispatch");
+    if (!counted) fprintf(stderr, "chain: %s %s\n", s_cost.task_longest_what, s_cost.task_detail);
+    probe_drop();
     yonder_slow_stop();
     cost_reset();
     probe_page("<p id=out>waiting</p>", true);

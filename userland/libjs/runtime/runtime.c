@@ -113,6 +113,7 @@ typedef struct {
     uint8_t *byte;
     void (*phase)(bool finishing);
     uint64_t overflows;
+    os64_js_task_metrics_t *metrics;
     uint8_t saved[LEDGER_DEPTH + 1];
 } ExecutionMarker;
 struct os64_js_runtime {
@@ -503,6 +504,12 @@ static void marker_phase(os64_js_runtime_t *runtime, bool finishing)
         runtime->marker->phase(finishing);
 }
 
+static inline os64_js_task_metrics_t *dispatch_metrics(os64_js_runtime_t *runtime)
+{
+    os64_js_task_metrics_t *m = runtime->marker ? runtime->marker->metrics : NULL;
+    return m && m->active ? m : NULL;
+}
+
 /* Track shared hook nesting even with just the ledger attached. A raw
  * JS_Call can open brackets outside a runtime activation. Do not attach
  * either observer partway through one. The extra saved byte restores the
@@ -623,12 +630,39 @@ static void ledger_profile_sample(os64_js_runtime_t *runtime)
     runtime->ledger_sampled = now;
     JSFrameLocation at, caller;
     ledger_place_t here = {0}, from = {0};
-    if (!JS_GetFrameLocation(runtime->realms[0].context, 0, &at))
+    os64_js_task_metrics_t *m = dispatch_metrics(runtime);
+    if (m) {
+        m->polls++;
+        if (m->in_job) m->job_polls++;
+    }
+    if (!JS_GetFrameLocation(runtime->realms[0].context, 0, &at)) {
+        if (m) m->other++;
         return;
+    }
     ledger_place_of(&at, &here);
     if (JS_GetFrameLocation(runtime->realms[0].context, 1, &caller))
         ledger_place_of(&caller, &from);
-    ledger_sample(runtime->ledger, now, &here, &from);
+    ledger_sample_t *row = ledger_sample(runtime->ledger, now, &here, &from);
+    if (!m) return;
+    // Classify ENGINE polls by the profiler's existing frame identity.
+    // A C frame can also be an unmarked host operation.
+    ledger_t *l = runtime->ledger;
+    if (!l->depth || l->depth > LEDGER_DEPTH || l->stack[l->depth - 1].kind != LEDGER_ENGINE) {
+        m->other++;
+    } else if (!here.function) {
+        m->c_frame++;
+    } else {
+        m->bytecode++;
+        if (!row || !m->serial) {
+            m->missed++;
+            return;
+        }
+        if (row->dispatch != m->serial) {
+            row->dispatch = m->serial;
+            row->hits = 0;
+        }
+        if (++row->hits > m->hottest_pair) m->hottest_pair = row->hits;
+    }
 }
 
 static int interrupt(JSRuntime *engine, void *opaque)
@@ -1167,6 +1201,34 @@ static bool job_eligible(os64_js_runtime_t *runtime, const JSJobInfo *info, JSJo
            job_context_eligible(runtime, info->activity, false, false);
 }
 
+// Keep timing state out of the ordinary job path. Grouped setup jobs and
+// finalization tasks have separate lifetimes. A nested drain sharing this
+// dispatch counts its own jobs, with time included in the enclosing job.
+static __attribute__((noinline)) int marked_job(os64_js_runtime_t *runtime)
+{
+    os64_js_task_metrics_t *m = dispatch_metrics(runtime);
+    if (!m) return JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+    uint64_t index = ++m->jobs;
+    if (m->in_job) return JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+
+    m->in_job = true;
+    uint64_t start = os64_js_ledger_now();
+    int result = JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+    uint64_t end = os64_js_ledger_now();
+    m->in_job = false;
+    if (end < start || end - start > UINT64_MAX - m->job_ticks) {
+        m->clock_invalid = true;
+    } else {
+        uint64_t elapsed = end - start;
+        m->job_ticks += elapsed;
+        if (!m->longest_index || elapsed > m->longest_ticks) {
+            m->longest_ticks = elapsed;
+            m->longest_index = index;
+        }
+    }
+    return result;
+}
+
 /* One visit: 2 discarded, 1 executed, -1 exception, 0 empty/limited.
  * Manual, task and candidate drains charge live execution after eligibility. */
 static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JSContext **context, JSContext **report_context)
@@ -1174,6 +1236,8 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     JSJobInfo info;
     if (!(task ? JS_PeekFinalizationTask : JS_PeekJobGroup)(runtime->engine, group, &info)) return 0;
     if (!job_eligible(runtime, &info, group, task)) {
+        os64_js_task_metrics_t *m = !task && !group ? dispatch_metrics(runtime) : NULL;
+        if (m) m->discarded++;
         (task ? JS_DiscardFinalizationTask : JS_DiscardJobGroup)(runtime->engine, group);
         runtime->discarded_jobs++;
         return 2;
@@ -1195,7 +1259,11 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     /* Admit queries under the existing job guard. Prepared neutral reactions
      * have no entry; their invoked code can still supply current/incumbent. */
     if (prepared) runtime->settings_calls = &settings;
-    int result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
+    int result;
+    if (!task && !group && runtime->marker)
+        result = marked_job(runtime);
+    else
+        result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
     if (prepared) runtime->settings_calls = settings.previous;
     if (runtime->failure_records_enabled) runtime->failure_job = previous;
     *context = report ? report : info.owner != NULL ? info.owner : info.context;
@@ -4022,6 +4090,14 @@ JS_PUBLIC os64_js_status_t os64_js_marker_set(os64_js_runtime_t *runtime, uint8_
         JS_SetLedgerHooks(runtime->engine, &ledger_hooks, runtime);
     }
     *runtime->marker = (ExecutionMarker){.byte = marker, .phase = phase};
+    return OS64_JS_OK;
+}
+
+JS_PUBLIC os64_js_status_t os64_js_marker_measure(os64_js_runtime_t *runtime, os64_js_task_metrics_t *metrics)
+{
+    if (runtime == NULL || runtime->marker == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (runtime->active || runtime->observer_depth) return OS64_JS_BUSY;
+    runtime->marker->metrics = metrics;
     return OS64_JS_OK;
 }
 

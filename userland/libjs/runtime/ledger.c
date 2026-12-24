@@ -155,7 +155,7 @@ static bool same_function(const ledger_place_t *a, const ledger_place_t *b)
            && same_text(a->name, b->name) && same_text(a->file, b->file);
 }
 
-bool ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const ledger_place_t *caller)
+ledger_sample_t *ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const ledger_place_t *caller)
 {
     uint64_t live = ledger_engine_live(l, now);
     uint64_t charge = live > l->engine_marked ? live - l->engine_marked : 0;
@@ -177,8 +177,8 @@ bool ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const le
         }
         s->samples++;
         s->ticks += charge;
-        return true;
+        return s;
     }
     l->samples_lost++;
-    return false;
+    return NULL;
 }

@@ -25935,6 +25935,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
         .task_marker = yonder_slow_marker(), .task_phase = yonder_slow_phase,
+        .task_metrics = yonder_slow_metrics(),
         .audio_render_observer = yonder_slow_marker() ? yonder_audio_graph_selected : NULL,
         .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
         .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
@@ -26122,7 +26123,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // Freeze both clocks before a final procfs read or report formatting.
     bool measure = yonder_slow_marker() != NULL;
     int64_t now = (s_lt.on || s_script_audit || measure) ? os64_micros() : 0;
-    const char *detail = measure ? yonder_slow_end(now, yonder_scripts_slow_counters(host)) : "";
+    const char *detail = measure ? yonder_slow_end(now, yonder_scripts_slow_counters(host), spent) : "";
 
     os64_dom_geometry_stats_t forced = yonder_scripts_geometry_stats(host, false);
     if (s_tr.on) {

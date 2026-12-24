@@ -168,6 +168,19 @@ os64_js_status_t os64_js_marker_set(os64_js_runtime_t *runtime, uint8_t *marker,
 /* Owner thread, since the last attachment. Zero for NULL or detached. */
 uint64_t os64_js_marker_overflows(const os64_js_runtime_t *runtime);
 
+/* Optional owner-thread counters for a host dispatch spanning multiple
+ * checkpoints. Attach with an idle marker, pass NULL to stop measuring.
+ * Keep storage alive until detached, replaced or the runtime dies. Clear
+ * and activate per dispatch with a fresh nonzero serial across its ledgers.
+ * No engine values are retained. Job ticks use the ledger clock, even when
+ * the ledger is off. Profile fields count polls, not elapsed time. */
+typedef struct os64_js_task_metrics {
+    bool active, clock_invalid, in_job;
+    uint64_t serial, jobs, discarded, job_ticks, longest_ticks, longest_index;
+    uint64_t polls, job_polls, bytecode, c_frame, other, missed, hottest_pair;
+} os64_js_task_metrics_t;
+os64_js_status_t os64_js_marker_measure(os64_js_runtime_t *runtime, os64_js_task_metrics_t *metrics);
+
 /* THE LEDGER: where the runtime's script time goes, for measuring a page
  * (JS_SPEED measurement; runtime/ledger.h holds the arithmetic). Off unless
  * enabled explicitly. The ledger shares engine hooks with the execution
