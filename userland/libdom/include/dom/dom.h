@@ -379,7 +379,7 @@ typedef struct {
      * gives a document with no browsing context.
      * readiness: what the document's readiness is as the binding is made;
      * from then on the host's own DOMContentLoaded and load dispatches
-     * move it (os64_dom_readiness_after), and an abort (os64_dom_abort).
+     * move it (os64_dom_readiness_after), as does an abort (os64_dom_abort).
      * A binding made during the parse
      * is LOADING, the zero value; one made after the page's load, COMPLETE.
      * referrer: document.referrer, the Referer the document's own request

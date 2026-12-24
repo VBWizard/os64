@@ -446,7 +446,8 @@ bool os64_dom_abort(os64_dom_t *dom)
 {
     if (dom == NULL || dom->readiness == OS64_DOM_COMPLETE) return false;
     dom->readiness = OS64_DOM_COMPLETE;
-    dom->navigation_queued = true;
+    /* Queued as d_performance_loaded queues it: only an entry there is. */
+    dom->navigation_queued = dom->navigation_entry != NULL;
     return true;
 }
 

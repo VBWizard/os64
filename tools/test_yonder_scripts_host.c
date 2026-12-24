@@ -23652,6 +23652,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_window_name.inc"
 #include "test_yonder_fragment_doors.inc"
 #include "test_yonder_no_content.inc"
+#include "test_yonder_frames_abort.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23670,7 +23671,8 @@ int main(void)
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules, its navigations, its srcdoc documents, the
-         * about:blank a script asks for and its sandbox alone;
+         * about:blank a script asks for, its sandbox and the abort of its
+         * document at a navigation's start alone; =abort that abort alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23762,6 +23764,9 @@ int main(void)
             frames_srcdoc_cases();
             frames_blank_cases();
             frames_sandbox_cases();
+            frames_abort_cases();
+        } else if (os64_streq(only,"abort")) {
+            frames_abort_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -24212,6 +24217,7 @@ int main(void)
     frames_srcdoc_cases();
     frames_blank_cases();
     frames_sandbox_cases();
+    frames_abort_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

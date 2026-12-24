@@ -553,9 +553,67 @@ static void dom_document_links_cases(void)
     fixture_free(&f);
 }
 
+/* THE ABORT (os64_dom_abort): the host says the window's document was
+ * aborted. Its readiness moves to "complete" once, firing nothing; its
+ * navigation entry counts as queued, so a buffered observer made after is
+ * handed it while one registered before is told nothing (the frames-f3
+ * kit's chrome_f315.txt, kp and kp2); a complete document moves nothing;
+ * and a departed binding moves too, with no script to run. */
+static void dom_document_abort_cases(void)
+{
+    view_timing = (os64_dom_timing_t){.origin_us = 1000000, .origin_epoch_us = 1700000000123456};
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++) view_timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    view_us = 1000000 + 5000;
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    options.timing = view_timing_of;
+    options.now_us = view_now_us;
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT
+        "assert(document.readyState==='loading');globalThis.n=0;document.onreadystatechange=()=>n++;"
+        "addEventListener('readystatechange',()=>n++,true);"
+        "globalThis.early=[];new PerformanceObserver(l=>early.push(l.getEntries().length))"
+        ".observe({type:'navigation'});",
+        "abort: a listener and an observer before it");
+    check(os64_dom_abort(f.binding), "abort: a loading document moves");
+    check(!os64_dom_abort(f.binding), "abort: a second abort moves nothing");
+    dom_script(&f, STORAGE_ASSERT
+        "assert(document.readyState==='complete');assert(n===0,'it fires nothing: '+n);"
+        "globalThis.late=[];new PerformanceObserver(l=>late.push(l.getEntries()[0].entryType))"
+        ".observe({type:'navigation',buffered:true});",
+        "abort: complete, unheard, and a buffered observer after it");
+    observer_fire(&f, OS64_JS_OK, "abort: the buffered observer's task");
+    dom_script(&f, STORAGE_ASSERT
+        "assert(late.join()==='navigation','handed the entry: '+late.join());"
+        "assert(early.length===0,'the observer before it is never told: '+early.join());",
+        "abort: the entry is queued, not delivered");
+    os64_dom_event_t loaded = {.type = "load"};
+    os64_js_outcome_t out;
+    check(os64_dom_dispatch(f.binding, NULL, &loaded, NULL, &out) == OS64_JS_OK, "abort: a load after it");
+    observer_fire(&f, OS64_JS_OK, "abort: nothing more to deliver");
+    dom_script(&f, STORAGE_ASSERT "assert(n===0&&early.length===0&&late.length===1,'still nothing: '+n)",
+               "abort: a later load moves nothing and delivers nothing");
+    fixture_free(&f);
+
+    options.readiness = OS64_DOM_COMPLETE;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    check(!os64_dom_abort(f.binding) && !os64_dom_abort(NULL), "abort: a complete document, and none, move nothing");
+    fixture_free(&f);
+
+    options.readiness = OS64_DOM_INTERACTIVE;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    check(os64_dom_depart(f.binding, &out) == OS64_JS_OK, "abort: the binding departs");
+    check(os64_dom_abort(f.binding) && !os64_dom_abort(f.binding), "abort: a departed binding moves, once");
+    fixture_free(&f);
+}
+
 static void dom_document_cases(void)
 {
     dom_document_readiness_cases();
+    dom_document_abort_cases();
     dom_document_links_cases();
     dom_document_member_cases();
     dom_document_focus_cases();
