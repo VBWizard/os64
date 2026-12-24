@@ -145,7 +145,12 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
 {
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if (!d_scheduled_capture(dom, ctx, function, &callback)) return JS_EXCEPTION;
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) goto fail;
+    if (!d_require_active(dom, ctx)) goto fail;
+    /* A callback that can never run (d_capture_retired) is not queued. */
+    if (d_capture_retired(callback.entry, &callback.captured)) {
+        d_scheduled_clear(dom, &callback);
+        return JS_UNDEFINED;
+    }
     os64_dom_t *report;
     uint32_t script = d_callback_record(dom, ctx, function, &report);
     if (script == D_SCRIPT_FAILED) goto fail;

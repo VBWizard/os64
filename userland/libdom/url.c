@@ -1269,8 +1269,9 @@ static JSValue params_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (!d_synchronous_capture(dom, ctx, argv[0], &callback)) return JS_EXCEPTION;
         JSValue result = JS_UNDEFINED;
         JSValueConst that = argc > 1 ? argv[1] : JS_UNDEFINED;
+        /* d_synchronous_call asks at each call whether the callback can
+         * still run. */
         for (size_t i = 0; i < params->count; i++) {
-            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }
             JSValue args[3] = {JS_NewStringLen(ctx, params->pairs[i].value, params->pairs[i].value_length),
                                JS_NewStringLen(ctx, params->pairs[i].name, params->pairs[i].name_length),
                                JS_DupValue(ctx, self)};

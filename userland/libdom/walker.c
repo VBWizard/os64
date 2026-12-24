@@ -176,8 +176,10 @@ done:
  * A function is called with `this` undefined, an object's acceptNode with
  * the object, and a filter that runs this walker again is an
  * InvalidStateError. A retained traversal without a filter remains a pure
- * tree operation; invoking an inactive document or callback's filter is
- * refused with InvalidStateError. */
+ * tree operation. A filter whose node's document is inactive is refused
+ * with InvalidStateError; a captured filter of a retired realm throws
+ * Chrome's plain Error (d_synchronous_invoke), and an uncaptured one
+ * whose realm can no longer run is refused with InvalidStateError. */
 static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_html_node_t *node)
 {
     if (w->active) {

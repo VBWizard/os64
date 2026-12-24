@@ -44,7 +44,14 @@ static JSValue animation_method(JSContext *ctx,JSValueConst self,int argc,
         return JS_ThrowTypeError(ctx,"requestAnimationFrame needs a function");
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if(!d_scheduled_capture(dom,ctx,argv[0],&callback))return JS_EXCEPTION;
-    if(!d_require_active(dom,ctx)||!d_scheduled_live(ctx,&callback))goto fail;
+    if(!d_require_active(dom,ctx))goto fail;
+    /* A callback that can never run (d_capture_retired) takes a handle and
+     * waits for no frame. */
+    if(d_capture_retired(callback.entry,&callback.captured)) {
+        if(dom->animation_handle==UINT32_MAX){d_error(ctx,"QuotaExceededError","Too many animation callbacks");goto fail;}
+        d_scheduled_clear(dom,&callback);
+        return JS_NewUint32(ctx,++dom->animation_handle);
+    }
     os64_dom_t *report_owner;
     uint32_t script=d_callback_record(dom,ctx,argv[0],&report_owner);
     if(script==D_SCRIPT_FAILED)goto fail;
@@ -56,8 +63,11 @@ static JSValue animation_method(JSContext *ctx,JSValueConst self,int argc,
     *entry=(DAnimation){.callback=callback,.handle=++dom->animation_handle,.script=script,.report_owner=report_owner};
     callback=(DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
     uint64_t now=dom->animations?0:d_host_now_ms(dom);
-    if(!d_require_active(dom,ctx)||!d_scheduled_live(ctx,&entry->callback)) {
-        d_scheduled_clear(dom,&entry->callback);d_free(dom,entry);return JS_EXCEPTION;
+    bool active=d_require_active(dom,ctx);
+    if(!active||d_capture_retired(entry->callback.entry,&entry->callback.captured)) {
+        uint32_t handle=entry->handle;
+        d_scheduled_clear(dom,&entry->callback);d_free(dom,entry);
+        return active?JS_NewUint32(ctx,handle):JS_EXCEPTION;
     }
     if(dom->animation_last)dom->animation_last->next=entry;
     else {

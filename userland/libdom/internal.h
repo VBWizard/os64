@@ -646,7 +646,9 @@ struct os64_dom_context {
     os64_dom_cluster_t *cluster;
     DBrowsingContext *registry_next, *parent, *first_child, *last_child;
     DBrowsingContext *previous_sibling, *next_sibling;
-    os64_dom_t *active, *window; /* Last Window survives context discard. */
+    /* The Window shown: both name it until a discard, which clears `active`
+     * and leaves `window` naming the last one shown. */
+    os64_dom_t *active, *window;
     DValue *proxy;
     uint64_t generation;
     size_t charged_bytes;
@@ -1972,9 +1974,8 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * engine has no context for it. What a member throws is made in its own
  * realm, `ctx`. Where Chrome 159 does otherwise the member says so where
  * it makes it (a WebIDL default toJSON's object is the member's;
- * structuredClone's DataCloneError is the receiver's); a SubtleCrypto
- * method's rejection is made in the receiver's realm, where Chrome
- * makes it in the member's (DEBTS.md, booked with F3.7). */
+ * structuredClone's DataCloneError is the receiver's), and a promise
+ * its steps make is the receiver's, rejection and all (d_object_realm). */
 typedef enum {
     D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES,
     D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO, D_RECEIVER_SUBTLE
@@ -1982,6 +1983,28 @@ typedef enum {
 os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
 os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected);
 JSContext *d_receiver_realm(os64_dom_t *owner, JSContext *ctx);
+/* A PROMISE A MEMBER'S STEPS MAKE is made in the realm of the object it
+ * was called on (WebIDL's "relevant realm of this"), and so are its value
+ * and the exception a step rejects it with. Which realm that is, is the
+ * member's to say: a window's member's d_receiver_realm; a body's, a
+ * blob's, a style sheet's and img.decode's d_object_realm, the wrapper's
+ * own creation realm (`ctx` when the engine no longer knows it); media
+ * play's and requestFullscreen's d_receiver_realm of the element's owner
+ * window (d_owner), which a node adopted into another document changes.
+ * A refusal BEFORE the steps make their promise (an argument that does
+ * not convert, an algorithm that does not normalize, a body already read,
+ * exitFullscreen's document with no fullscreen element) is the member's:
+ * WebIDL returns a promise rejected with what the operation threw, both
+ * made in `ctx`. Fetch's network error, the host's refusal at the start
+ * and an answer that is one alike, is the member's too, made in the realm
+ * of the Request the member made, while the promise is the receiver's.
+ * Every half is Chrome 159's, for a live frame's member, a removed one's
+ * and a navigated one's alike (frames-f3 kit chrome_f36b_d.txt and
+ * chrome_f36b_e.txt). So a member kept from a retired frame and called
+ * on a live object settles: a promise of the retired realm's that waits
+ * could never be (libjs realm_call refuses its resolving functions),
+ * while one rejected at once needs no call. */
+JSContext *d_object_realm(JSContext *ctx, JSValueConst object);
 /* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
  * 0051): its body is handed the context it was made in, whoever calls it,
  * the realm WebIDL's operations and attributes run in, where what it
@@ -2683,6 +2706,9 @@ bool d_exception_catchable(JSContext *ctx);
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
+/* d_binding with nothing thrown: NULL alone answers a closed or unavailable
+ * one, for a caller that falls back to a binding of its own. */
+os64_dom_t *d_realm_binding(JSContext *ctx);
 /* The Modern Web arc's surface (modern.c): the table's rows for the
  * binding's kind installed when options.modern is set, and each name a row
  * declares for window (d_modern_name) or for a worker's global
@@ -3004,8 +3030,28 @@ typedef struct {
     os64_js_realm_t *entry;
 } DSynchronousCallback;
 #define D_SYNCHRONOUS_CALLBACK_INIT {OS64_JS_CALLBACK_INIT, NULL}
+/* Whether a captured callback can never run: its own realm (`entry`) or
+ * the incumbent that registered it has retired. Chrome runs a callback
+ * only while both live (Blink's IsCallbackFunctionRunnable, asked at
+ * invoke), and takes a registration of one that cannot run with its
+ * ordinary answer. So a registration that finds this gives that answer
+ * and keeps nothing when nothing it answers later depends on the record (a
+ * timer, a frame, an idle callback, a microtask, a listener), and keeps the
+ * record when something does (a handler attribute reads it back, an
+ * observer observes, a media session's handler stands in the action's
+ * place); a kept record is refused where it would be invoked (libjs
+ * realm_call, "callback realm is no longer executable"; an observer's
+ * d_captured_eligible), the refusal that also meets a callback stored
+ * while both lived whose realm retires later. A page sees the same either
+ * way: the answer, and nothing run. False for a record kept without
+ * settings. */
+bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *captured);
 bool d_synchronous_capture(os64_dom_t *, JSContext *, JSValueConst, DSynchronousCallback *);
 void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
+/* d_capture_retired as the throw of a call that needs the callback's
+ * answer now (a NodeFilter, a forEach): Chrome's plain Error, "The
+ * provided callback is no longer runnable.", which d_synchronous_invoke
+ * throws too for a callback whose realm retired after its capture. */
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
 /* The binding is any of the runtime's: its pass is what the call needs. */
 JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
@@ -3024,6 +3070,9 @@ bool d_scheduled_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCall
 bool d_observer_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCallback *);
 bool d_custom_capture(os64_dom_t *, JSContext *, JSValueConst, DScheduledCallback *);
 int d_captured_eligible(os64_dom_t *, JSContext *, const DScheduledCallback *);
+/* d_capture_retired as a refusal, InvalidStateError, where Chrome answers
+ * otherwise (DEBTS.md, "customElements.define refuses a retired realm's
+ * constructor"). */
 bool d_scheduled_live(JSContext *, const DScheduledCallback *);
 void d_scheduled_clear(os64_dom_t *, DScheduledCallback *);
 void d_scheduled_call(os64_dom_t *, const DScheduledCallback *, JSValueConst,

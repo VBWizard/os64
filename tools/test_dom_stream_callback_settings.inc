@@ -100,7 +100,11 @@ static void dom_stream_callback_settings_cases(void)
                   "stream callbacks: independent role retires");
             realm_script(ce_realms[4],"globalThis.done=0;globalThis.failure=undefined;A.stream.abort().then(()=>done++,e=>failure=e)",
                          "stream callbacks: retained data still schedules checked callback");
-            realm_script(ce_realms[4],role==3?"assert(done===1&&failure===undefined)":"assert(done===0&&failure.name==='InvalidStateError')",
+            /* The callback's realm or its incumbent retired is Chrome's
+             * "no longer runnable" Error (libdom report.c not_runnable). */
+            realm_script(ce_realms[4],role==3?"assert(done===1&&failure===undefined)"
+                : role<2?"assert(done===0&&failure.name==='Error'&&failure.message==='The provided callback is no longer runnable.',String(failure))"
+                : "assert(done===0&&failure.name==='InvalidStateError',String(failure))",
                          "stream callbacks: callback roles gate execution, data-owner departure does not");
             check(sc_calls[2]==(unsigned)(role==3),"stream callbacks: ineligible callback does not execute");ce_close(&f);
         }

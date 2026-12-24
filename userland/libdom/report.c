@@ -375,11 +375,36 @@ void d_synchronous_clear(JSRuntime *rt, DSynchronousCallback *record)
     } else JS_FreeValueRT(rt, held.captured.value);
 }
 
+bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *captured)
+{
+    return captured->runtime != NULL &&
+           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));
+}
+
+/* What a synchronous callback that can never run throws: Chrome 159's plain
+ * Error (frames-f3 kit chrome_f36b_ce.txt, `A TreeWalker filter`;
+ * chrome_f36b_e.txt, the H rows; Blink's own for every callback it will
+ * not run). Chrome's message leads with the member, "Failed to execute
+ * 'nextNode' on 'TreeWalker': ", and this one keeps only the words after
+ * it. It is made in the caller's realm, ctx, where Chrome makes it in the
+ * callback's; DEBTS books both differences. */
+static JSValue not_runnable(JSContext *ctx)
+{
+    JSValue error = JS_NewError(ctx);
+    if (JS_IsException(error)) return error;
+    JSValue text = JS_NewString(ctx, "The provided callback is no longer runnable.");
+    if (JS_IsException(text) ||
+        JS_DefinePropertyValueStr(ctx, error, "message", text, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, error);
+        return JS_EXCEPTION;
+    }
+    return JS_Throw(ctx, error);
+}
+
 bool d_synchronous_live(JSContext *ctx, const DSynchronousCallback *record)
 {
-    if (record->captured.runtime && (os64_js_realm_is_retired(record->entry) ||
-                                    os64_js_realm_is_retired(record->captured.incumbent))) {
-        d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired");
+    if (d_capture_retired(record->entry, &record->captured)) {
+        not_runnable(ctx);
         return false;
     }
     return true;
@@ -399,7 +424,7 @@ JSValue d_synchronous_invoke(os64_dom_t *dom, JSContext *ctx, const DSynchronous
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED
-                ? d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired")
+                ? not_runnable(ctx)
                 : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||
@@ -480,8 +505,7 @@ int d_captured_eligible(os64_dom_t *dom, JSContext *ctx, const DScheduledCallbac
 
 bool d_scheduled_live(JSContext *ctx, const DScheduledCallback *record)
 {
-    if (record->captured.runtime && (os64_js_realm_is_retired(record->captured.incumbent) ||
-                                    os64_js_realm_is_retired(record->entry))) {
+    if (d_capture_retired(record->entry, &record->captured)) {
         d_error(ctx, "InvalidStateError", "Scheduled callback settings have retired");
         return false;
     }

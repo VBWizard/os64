@@ -592,22 +592,33 @@ static int hints_read(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
 }
 
 /* getHighEntropyValues called through `dom`'s function on `owner`'s
- * object: the values are the object's window's, the promise and the task
- * that settles it the function's. */
+ * object: the values, the promise and the task that settles it are the
+ * object's window's (a departed one's promise is never settled); hints
+ * that do not convert are refused before the steps, the function's
+ * (d_object_realm says why). */
 static JSValue high_entropy_values(os64_dom_t *dom, os64_dom_t *owner, JSContext *ctx, int argc, JSValueConst *argv)
 {
+    JSContext *made = d_receiver_realm(owner, ctx);
     bool wanted[H_COUNT] = {0};
     wanted[H_BRANDS] = wanted[H_MOBILE] = wanted[H_PLATFORM] = true;
     if (hints_read(dom, ctx, argc, argv, wanted) < 0) return d_promise_settled(ctx, JS_EXCEPTION);
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(made, resolving);
     if (JS_IsException(promise)) return promise;
-    JSValue data[2] = {resolving[0], ua_values(owner, ctx, wanted)};
-    JSValue answer = JS_IsException(data[1]) ? JS_EXCEPTION : JS_NewCFunctionData(ctx, ua_resolve, 0, 0, 2, data);
+    if (!d_delivery_active(owner)) {
+        /* A departed window's answer has no task to come in: its promise
+         * is handed back and never settles, as Chrome 159's does (frames-f3
+         * kit chrome_f36b_e.txt, `G getHighEntropyValues`). */
+        JS_FreeValue(ctx, resolving[0]);
+        JS_FreeValue(ctx, resolving[1]);
+        return promise;
+    }
+    JSValue data[2] = {resolving[0], ua_values(owner, made, wanted)};
+    JSValue answer = JS_IsException(data[1]) ? JS_EXCEPTION : JS_NewCFunctionData(made, ua_resolve, 0, 0, 2, data);
     JS_FreeValue(ctx, resolving[0]);
     JS_FreeValue(ctx, resolving[1]);
     JS_FreeValue(ctx, data[1]);
-    if (JS_IsException(answer) || d_timer_add(dom, ctx, answer, 0) == 0) {
+    if (JS_IsException(answer) || d_timer_add(owner, made, answer, 0) == 0) {
         JS_FreeValue(ctx, promise);
         return JS_EXCEPTION;
     }
