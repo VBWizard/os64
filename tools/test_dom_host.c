@@ -1368,6 +1368,9 @@ int main(int argc, char **argv)
     /* The cases and the sweep without the cost: the birth mutants' probe. */
     if(argc==2&&!strcmp(argv[1],"--frame-birth-cases")){dom_frame_birth_cases();dom_frame_birth_engine_sweep();printf("DOM frame birth: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true,-1,-1);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    /* The whole run's "retirement" part under a flag of its own, so a
+     * mutant harness can name it as one whole command. */
+    if(argc==2&&!strcmp(argv[1],"--retirement")){dom_retirement_cases();dom_provider_retirement_cases();printf("DOM retirement: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==3&&!strcmp(argv[1],"--part")){dom_part_only=argv[2];}
     if(argc==2&&!strcmp(argv[1],"--parts")){dom_part_listing=true;}
     bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");

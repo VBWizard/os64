@@ -60,6 +60,13 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 CASES = 'bash tools/test_dom_host.sh --frames-door'
+# A mutant's own probe is written out as a whole command, as CASES is:
+# tools/mutants_parallel.py finds the suites to run first by reading the
+# commands written here, so a probe pieced together at run time would be
+# read as the whole DOM suite.
+IDENTITY = 'bash tools/test_dom_host.sh --window-identity'
+OPEN = 'bash tools/test_dom_host.sh --window-open'
+RETIREMENT = 'bash tools/test_dom_host.sh --retirement'
 CONTEXTS = 'userland/libdom/browsing_context.inc'
 FRAMES = 'userland/libdom/frames.c'
 BROWSING = 'userland/libdom/browsing.c'
@@ -414,10 +421,10 @@ mutants = [
     # by a binding that may act.
     ('retire-navigation-as-removal', CONTEXTS,
      '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, true);\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-discard-as-navigation', CONTEXTS,
      '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, false);\n',
-     '--window-identity'),
+     IDENTITY),
     # The discard's reason is the host's (os64_dom_context_discard's
     # `removed`): every discard taken for a removal, against the frames door's
     # discard-reason case.
@@ -437,14 +444,14 @@ mutants = [
      '        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;\n', ''),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-drain-leaves-jobs', CORE,
      '        (void)os64_js_realm_close_jobs(dom->realm, OS64_JS_ABI_ID, &closed);\n', '',
-     '--window-identity'),
+     IDENTITY),
     ('retire-origin-asks-a-live-binding', CORE,
      '        if (binding->realm == realm && binding->binding_origin && !d_closed(binding)) return binding;\n',
      '        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;\n',
-     '--window-identity'),
+     IDENTITY),
     # A retired caller's access by origin alone (core.c member_access): a
     # retired sandboxed caller compared by its opaque origin, a retired
     # caller given a cross-origin window's exempt members as a live one is,
@@ -453,16 +460,16 @@ mutants = [
      '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
      '        (!cross_origin && d_delivery_active(source) &&\n'
      '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-access-refuses-exempt', CORE,
      '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
      '        ((!cross_origin || !d_delivery_active(source)) &&\n'
      '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-access-gone-page-reads', CORE,
      '    if ((!retained_relevant && d_closed(target)) || d_closed(source) || !source->binding_origin ||\n',
      '    if ((!retained_relevant && d_closed(target)) || !source || !source->binding_origin ||\n',
-     '--window-identity'),
+     IDENTITY),
     # The acts of a retired caller (window.c location_member, message.c,
     # window_open.inc): its navigations taken and dropped after the
     # conversion, its reload made, its post's source null once its context
@@ -470,33 +477,33 @@ mutants = [
     ('retire-location-navigates', WINDOW,
      '            return JS_UNDEFINED;\n        }\n    }\n    if (context && !cross_origin && (reads_url',
      '        }\n    }\n    if (context && !cross_origin && (reads_url',
-     '--window-identity'),
+     IDENTITY),
     ('retire-location-unconverted', WINDOW,
      '        if (member != L_RELOAD) {\n            if (set || member == L_ASSIGN || member == L_REPLACE) {\n',
      '        if (member != L_RELOAD) {\n            if (false) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-location-reload-dropped', WINDOW,
      '        if (member != L_RELOAD) {\n', '        if (true) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-post-source-shown', MESSAGE,
      ': context->window != poster ? JS_NULL : d_window_proxy(', ': d_window_proxy(',
-     '--window-identity'),
+     IDENTITY),
     ('retire-open-reader-acts', OPEN,
      'any->binding_origin ? d_origin_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
      'any->binding_origin ? d_settings_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
-     '--window-open'),
+     OPEN),
     ('retire-handle-navigate-refused', OPEN,
      '    if (!source && d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT)) {\n',
      '    if (false) {\n',
-     '--window-open'),
+     OPEN),
     # structuredClone: a removed window answers the page undefined, and a
     # call with no script's settings behind it (its Streams' tee) clones.
     ('retire-clone-answers-page', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;\n',
-     '', '--window-identity'),
+     '', IDENTITY),
     ('retire-clone-refuses-engine-reactions', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
-     '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', '--part retirement'),
+     '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
 ]
 
 caught, missed, unbuilt = [], [], []
@@ -515,7 +522,7 @@ for name, relative, old, new, *probe in mutants:
         path.write_text(text.replace(old, new))
         with log.open('w') as out:
             try:
-                cases = f'bash tools/test_dom_host.sh {probe[0]}' if probe else CASES
+                cases = probe[0] if probe else CASES
                 result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out,
                                         env=dict(os.environ), timeout=2400)
                 code = result.returncode
