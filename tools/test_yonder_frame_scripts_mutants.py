@@ -56,6 +56,8 @@ EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scri
 BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
 SANDBOX = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=sandbox bash tools/test_yonder_scripts_host.sh'
 WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+# Autofocus is flushed by the rendering update the focus cases run.
+FOCUS = 'YONDER_FOCUS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -499,10 +501,10 @@ mutants = [
     # The top page, of another origin, only with the source's activation.
     ('nav-top-needs-activation', SCRIPTS,
      '        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
-     '        return true ? NAV_ALLOWED', NAV),
+     '        return ((void)word, true) ? NAV_ALLOWED', NAV),
     ('nav-top-allowed-with-activation', SCRIPTS,
      '        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
-     '        return false ? NAV_ALLOWED', NAV),
+     '        return ((void)word, false) ? NAV_ALLOWED', NAV),
     ('nav-unfamiliar-refused', SCRIPTS,
      '    return NAV_NOT_FAMILIAR;',
      '    return NAV_ALLOWED;', NAV),
@@ -789,7 +791,7 @@ mutants = [
     # and autofocus read it.
     ('sandbox-snapshot-drops-parent', YONDER,
      '    return way_sandbox_union(parent->sandbox,',
-     '    return way_sandbox_union(0,', SANDBOX),
+     '    return way_sandbox_union(((void)parent, 0),', SANDBOX),
     ('sandbox-reread-at-commit', YONDER,
      '    c->sandbox = word;\n    c->frame_inherits = origin == NULL;',
      '    c->sandbox = frame_sandbox_snapshot(c);\n    c->frame_inherits = origin == NULL;', SANDBOX),
@@ -807,13 +809,20 @@ mutants = [
      '    if (!c->frame_keepable || !c->frame_doc_cluster ||', SANDBOX),
     ('sandbox-parse-runs-scripts', YONDER,
      '    return c->scripting && !(word & WAY_SANDBOX_SCRIPTS);',
-     '    return c->scripting;', SANDBOX),
-    ('sandbox-stop-joins-scriptless', YONDER,
-     '    if (!frame_runs_own_scripts(c, c->sandbox))\n        return YONDER_STOP_RESUME;\n',
-     '', SANDBOX),
-    ('sandbox-host-runs-scripts', SCRIPTS,
-     '    if (!(s->options.sandbox & WAY_SANDBOX_SCRIPTS))\n        return false;',
-     '    if (s->options.sandbox != 0xFFFFFFFFu)\n        return false;', SANDBOX),
+     '    return (void)word, c->scripting;', SANDBOX),
+    # frame_stop's first test, frame_runs_own_scripts(c, c->sandbox), has
+    # no mutant: frame_stop is asked only of a parser that stopped at a
+    # script, libhtml's script_done records none for a parser made with
+    # scripting off, and every frame parser is made with
+    # frame_runs_own_scripts for the word its commit makes c->sandbox
+    # (frame_open, frame_blank, frame_reopen_prepare), so the test is never
+    # false where it is asked. Nor has scripts.c's sandbox_refuses_script:
+    # a parser stop reaches it only through frame_stop or the root's
+    # stream_stop (a top-level document has no sandbox word), and libdom's
+    # d_script_connected marks a script connected in a document whose word
+    # refuses scripts and never offers it to options.script_connected,
+    # reading the word the member hands it (options->sandbox), so the
+    # guard never decides. The rule's cases are the sandbox suite's.
     ('sandbox-member-word-dropped', SCRIPTS,
      '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
@@ -844,7 +853,7 @@ mutants = [
      '    return p->way.url;', SANDBOX),
     ('sandbox-autofocus-not-read', YONDER,
      '    if (c->sandbox != 0)\n        return true;\n    way_origin_t own, above;',
-     '    way_origin_t own, above;', SANDBOX),
+     '    way_origin_t own, above;', FOCUS),
     # A scripts-off document lays out out of scripting mode: its noscript
     # is shown.
     ('sandbox-layout-scripting', YONDER,
@@ -877,10 +886,10 @@ mutants = [
      '        !windows_sandbox_lets(', WINDOWS),
     ('windows-opened-by-anyone', YONDER,
      '        if (info.token == link && info.context != NULL && info.context == page_window_context(p))',
-     '        if (info.token == link)', WINDOWS),
+     '        if (info.token == link && ((void)page_window_context, true))', WINDOWS),
     ('windows-opened-by-none', YONDER,
      '        if (info.token == link && info.context != NULL && info.context == page_window_context(p))',
-     '        if (info.token == link && info.context == NULL)', WINDOWS),
+     '        if (info.token == link && info.context == NULL && ((void)page_window_context, true))', WINDOWS),
     ('close-self-ignores-sandbox', YONDER,
      '    if (p != NULL && p->parent != NULL &&\n        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP,',
      '    if (p != NULL && p->parent != NULL && false &&\n        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP,',
