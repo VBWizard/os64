@@ -591,9 +591,10 @@ mutants = [
      '    (void)initiator;\n    way_origin_of(referrer, 0, &from);', NAV),
     # An empty fragment is the top, owed like any other.
     ('nav-empty-fragment-owed', YONDER,
-     '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment);',
-     '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment) &&\n'
-     "                            url[before_fragment(url) + 1] != '\\0';", NAV),
+     '                  url + before_fragment(url) + 1);\n    if (c->frame_fragment_owed)\n        frame_targeted(c);',
+     '                  url + before_fragment(url) + 1);\n'
+     "    c->frame_fragment_owed = c->frame_fragment_owed && url[before_fragment(url) + 1] != '\\0';\n"
+     '    if (c->frame_fragment_owed)\n        frame_targeted(c);', NAV),
     # The cold read. Activation is a document's: a commit ends a touch.
     ('nav-commit-ends-touch', YONDER,
      '    c->touched = false;\n    c->touched_us = -1;\n', '', NAV),
