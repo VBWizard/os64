@@ -19715,7 +19715,8 @@ static void frames_birth_cases(void) {
  * chrome_f34_bodyon.txt): a frame no script touched whose body or
  * frameset has `onload` is admitted at its load step, so the handler runs
  * once, before its iframe's load; one without the attribute is given no
- * window. Scripts off, or a document refused, none. A body's `onload`
+ * window. Scripts off, a sandbox refusing scripts, or a document refused,
+ * none. A body's `onload`
  * written into the frame's document after its load runs at the written
  * document's load, the old text or the new. */
 static void frames_body_onload_cases(void) {
@@ -19731,6 +19732,9 @@ static void frames_body_onload_cases(void) {
         {"a body without the attribute","<iframe id=a src=f.html></iframe>","<!doctype html><body>x</body>","a,page",
          false},
         {"a refused document","<iframe id=a src=no.html></iframe>",NULL,"a,page",false},
+        {"a sandbox refusing scripts",
+         "<iframe id=a sandbox=allow-same-origin srcdoc=\"<body onload=&quot;parent.note('b')&quot;>x</body>\"></iframe>",
+         NULL,"a,page",false},
     };
     for (size_t i=0;i<sizeof rows/sizeof rows[0];i++) {
         char html[1024], name[200];

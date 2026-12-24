@@ -145,7 +145,8 @@ mutants = [
      '                os64_html_iframe_born(c->frame);',
      '                srcdoc == NULL && way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;', BORN),
     ('spaces-are-about-blank', YONDER,
-     ': src != NULL && !frame_src_empty(src->value) &&', ": src != NULL && src->value[0] != '\\0' &&", BORN),
+     "        if (*value != ' ' && *value != '\\t' && *value != '\\n' && *value != '\\f' && *value != '\\r')\n            return false;",
+     '        return false;', BORN),
     ('no-binding-without-an-onload-drops', SCRIPTS,
      '            os64_html_iframe_births_drop(s->doc);\n            return false;\n', '            return false;\n', BORN),
     # The body's onload (IFRAME.md § The body's onload): the door at the
@@ -153,7 +154,8 @@ mutants = [
     # document that runs scripts; and the erase forgets the slots' text.
     ('body-onload-door', YONDER,
      '    if (c->frame_host == NULL && frame_runs_own_scripts(c, c->sandbox) && frame_body_hears_load(c))\n        (void)frame_join(c);\n',
-     '', BORN),
+     '    if (c->frame_host == NULL && frame_runs_own_scripts(c, c->sandbox) && frame_body_hears_load(c) && false)\n'
+     '        (void)frame_join(c);\n', BORN),
     ('body-onload-door-before-the-dispatch', YONDER,
      '    if (c->frame_host == NULL && frame_runs_own_scripts(c, c->sandbox) && frame_body_hears_load(c))\n        (void)frame_join(c);\n'
      '    yonder_frame_t *f = c->frame_host;',
