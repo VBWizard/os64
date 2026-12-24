@@ -262,14 +262,15 @@ static DEntry *entry_of(JSContext *ctx, JSValueConst value)
 
 /* StructuredSerialize then StructuredDeserialize, which `detail` is given
  * as: the binding's structured clone (clone.c), so what it refuses is a
- * DataCloneError and what a getter throws is thrown. Undefined and null
- * are null. */
+ * DataCloneError and what a getter throws is thrown, in `ctx`. The copy is
+ * made in `dom`'s realm (d_receiver_realm), the entry's buffer's, whichever
+ * window's member made the entry. Undefined and null are null. */
 static JSValue detail_clone(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
     if (JS_IsUndefined(value) || JS_IsNull(value)) return JS_NULL;
     DClone *clone = d_clone_write(dom, ctx, value, NULL, 0);
     if (clone == NULL) return JS_EXCEPTION;
-    JSValue copy = d_clone_read(dom, ctx, clone);
+    JSValue copy = d_clone_read(dom, d_receiver_realm(dom, ctx), clone);
     d_clone_free(dom->engine, clone);
     return copy;
 }
@@ -391,7 +392,9 @@ static JSValue entries_query(os64_dom_t *dom, JSContext *ctx, int kind, JSValueC
         from = to;
         to = swap;
     }
-    result = JS_NewArray(ctx);
+    /* The Array is `dom`'s realm's (d_receiver_realm): the buffer's or the
+     * list's binding's, whichever window's member asked. */
+    result = JS_NewArray(d_receiver_realm(dom, ctx));
     for (uint32_t i = 0; !JS_IsException(result) && i < used; i++) {
         if (JS_DefinePropertyValueUint32(ctx, result, i, from[i].value, JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, result);
@@ -437,7 +440,7 @@ static JSValue query_by(os64_dom_t *dom, JSContext *ctx, bool by_name, int argc,
     bool known = JS_IsUndefined(type) || kind >= 0;
     JS_FreeValue(ctx, type);
     JSValue result = kind == -2 ? JS_EXCEPTION
-                   : !known ? JS_NewArray(ctx)
+                   : !known ? JS_NewArray(d_receiver_realm(dom, ctx))
                    : entries_query(dom, ctx, kind, by_name ? first : JS_UNDEFINED, list, list_count);
     JS_FreeValue(ctx, first);
     return result;
@@ -1043,7 +1046,10 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     case M_NAVIGATION: return JS_DupValue(ctx, dom->performance_navigation->value);
     case M_TO_JSON: {
         /* A worker's Performance has timeOrigin alone: timing and
-         * navigation are a window's. */
+         * navigation are a window's. WebIDL's default toJSON makes its
+         * object in the member's own realm (`ctx`), as Chrome 159 does
+         * when another window's toJSON is called; so do timing's and
+         * navigation's. */
         int count = d_is_worker(dom) ? 1 : 3;
         JSValue object = JS_NewObject(ctx);
         JSValue parts[3] = {JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us)),

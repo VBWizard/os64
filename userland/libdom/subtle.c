@@ -2039,7 +2039,9 @@ static JSValue subtle_method(JSContext *ctx, JSValueConst self, int argc, JSValu
         /* The receiver's window's SubtleCrypto (d_receiver_binding): the
          * promise, and what it settles with, are made in that window's
          * realm and settled by its task (WebCrypto's "the relevant realm of
-         * this"). A refusal before here is the member's own window's. */
+         * this"). A refusal before here is the member's own window's; a
+         * rejection's reason from here on is made in the receiver's realm
+         * too, where Chrome 159 makes it in the member's (DEBTS.md). */
         dom = owner;
         ctx = d_receiver_realm(owner, ctx);
     }

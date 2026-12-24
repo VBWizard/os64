@@ -978,7 +978,9 @@ static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, J
         empty = pseudo.length > 0 && pseudo.data[0] == ':';
         d_string_free(dom, &pseudo);
     }
-    JSValue object = JS_NewObjectClass(ctx, dom->computed_class);
+    /* Made in the receiver window's realm (d_receiver_realm), the window
+     * d_member_callback answered. */
+    JSValue object = JS_NewObjectClass(d_receiver_realm(dom, ctx), dom->computed_class);
     if (JS_IsException(object)) return object;
     DComputed *c = js_mallocz(ctx, sizeof(*c));
     if (c == NULL) {

@@ -1898,24 +1898,39 @@ bool d_same_object(JSValueConst value, const DValue *held);
  *     (`owner`, read from the record by the caller in one load).
  * (A node is the other case: its members, a document's makers among them,
  * take the binding the node was made in, d_owner or d_creation_owner, as
- * d_wrap does, and keep the node rules' own checks.)
+ * d_wrap does, and keep the node rules' own checks: the node is of the
+ * member's cluster, and no tripwire is asked.)
  * Through either function, another binding than `dom` is admitted only
  * when it is of `dom`'s cluster and the caller's settings are of its origin (core.c
- * says why WebIDL asks no such question and this tripwire does). NULL,
+ * says why WebIDL asks no such question and this tripwire does), so every
+ * member that finds its binding from its receiver, by identity or by
+ * record, takes the tripwire. NULL,
  * with a TypeError pending, when there is no such binding
  * (d_throw_receiver's words, `expected` for d_receiver_admit: Blink's
  * under the Chrome agent). The security question of a Window or a
  * Location stays with d_member_access and d_location_access. The
  * binding found is not asked at d_context's door: a cluster's members
  * close together, and one whose install failed holds no object to be
- * found by. A receiver whose window has gone is answered as that
- * window's own member answers it (History's inactive document refuses,
- * for one, and a Storage refuses with a SecurityError, storage.c
- * receiver); what its member reads through a provider is refused there
- * once its document has departed, as for its own member.
+ * found by. A receiver whose window has gone, its departure finished
+ * or not, is still found (its objects stay where the walk and the
+ * records look) and is answered as that window's own member answers
+ * it: History's inactive document refuses with a SecurityError, a
+ * Storage refuses with one (storage.c receiver), and what reads only
+ * the object itself answers (a Selection's count, a Range's clone, a
+ * Performance's clock), as in Chrome 159; what asks the document's host
+ * service (d_require_active: Navigator, Screen, a mark, a Range's rects,
+ * a MediaQueryList's match) is refused with an InvalidStateError once
+ * its document has departed, where Chrome answers (DEBTS.md, booked
+ * with F3.7).
  * d_receiver_realm is where a member makes what it hands back: the
- * receiver's binding's realm, or `ctx` when that realm has been retired
- * (an object made there could never run). */
+ * receiver's binding's realm, retired or not, as Chrome 159 makes a
+ * removed frame's objects in that frame's realm; `ctx` only when the
+ * engine has no context for it. What a member throws is made in its own
+ * realm, `ctx`. Where Chrome 159 does otherwise the member says so where
+ * it makes it (a WebIDL default toJSON's object is the member's;
+ * structuredClone's DataCloneError is the receiver's); a SubtleCrypto
+ * method's rejection is made in the receiver's realm, where Chrome
+ * makes it in the member's (DEBTS.md, booked with F3.7). */
 typedef enum {
     D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES,
     D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO, D_RECEIVER_SUBTLE

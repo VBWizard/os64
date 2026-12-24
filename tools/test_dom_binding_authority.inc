@@ -104,9 +104,9 @@ static void authority_admission_cases(void)
 /* THE RECEIVER'S TRIPWIRE (core.c receiver_caller_admitted). A script holds
  * another window's History only through a read of that window that was
  * itself checked, so no caller of another origin reaches a member with it;
- * the test forges that state by handing each realm's own history across
- * raw. A member of another window then refuses with the TypeError of a
- * receiver it does not take, and changes nothing; a caller of the
+ * the test forges that state by handing each realm's own history and
+ * Storage across raw. A member of another window then refuses with the
+ * TypeError of a receiver it does not take, and changes nothing; a caller of the
  * receiver's origin, tuple or opaque, is answered; a call with no caller
  * settings is refused. A window's own member on its own object asks no
  * such question (the tripwire is the cross-window path's), so every call
@@ -120,6 +120,15 @@ static void authority_receiver_cases(void)
             "globalThis.hist=history;globalThis.push=History.prototype.pushState;"
             "globalThis.histLen=Object.getOwnPropertyDescriptor(History.prototype,'length').get;",
             "authority receiver: each realm saves its own history");
+    // An opaque origin has no storage (HTML § 12.2.2), so the Storage case
+    // uses the three realms of tuple origins: B's is another origin's, C's A's.
+    for(unsigned i=0;i<3;i++)
+        realm_script(ce_realms[i],"globalThis.ss=sessionStorage;globalThis.getItem=Storage.prototype.getItem;",
+            "authority receiver: a tuple origin's realm saves its Storage");
+    realm_script(ce_realms[0],
+        "let e;try{getItem.call(B.ss,'k')}catch(x){e=x}assert(e&&e.name==='TypeError','another origin\\'s Storage');"
+        "assert(getItem.call(C.ss,'k')===null,'the same origin\\'s');",
+        "authority receiver: a Storage member takes the tripwire too");
     realm_script(ce_realms[0],
         "function refused(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='TypeError')}"
         "refused(()=>push.call(B.hist,{b:1},''));refused(()=>histLen.call(B.hist));"

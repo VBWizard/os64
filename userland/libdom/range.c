@@ -1025,10 +1025,13 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_DETACH: return JS_UNDEFINED;
     case M_TO_STRING: return stringify(dom, ctx, r);
     case M_CLIENT_RECTS: case M_BOUNDING: {
+        /* The list and the rect are made in the range's binding's realm
+         * (d_receiver_realm), whichever window's member is called. */
         Rects rects = {.dom = dom};
+        JSContext *made = d_receiver_realm(dom, ctx);
         JSValue result = range_rects(dom, ctx, r, &rects) < 0 ? JS_EXCEPTION
-                       : magic == M_CLIENT_RECTS ? d_rect_list_new(dom, ctx, rects.v, rects.count)
-                                                 : bounding(dom, ctx, &rects);
+                       : magic == M_CLIENT_RECTS ? d_rect_list_new(dom, made, rects.v, rects.count)
+                                                 : bounding(dom, made, &rects);
         d_free(dom, rects.v);
         return result;
     }

@@ -11,8 +11,10 @@ and gets written. A build failure is neither.
 What is broken: the resolver answering the member's own window, the
 tripwire gone and admitting a caller with no settings, a kind's object
 left out of the walk, each member that resolves its receiver asking its
-own window again or making what it hands back in the member's realm, and
-a Storage whose window has gone answering.
+own window again or making what it hands back in the member's realm,
+a maker throwing in the receiver's realm and structuredClone's refusal
+in the member's (each the other way from Chrome 159), a Storage member
+skipping the tripwire, and a Storage whose window has gone answering.
 
 The shape is test_interfaces_mutants.py's: each mutant names the suites
 that judge it, is applied to the tree's copy of its file, the suites are
@@ -92,8 +94,12 @@ mutants = [
      '        os64_dom_t *owner = d_creation_owner(dom, document);',
      '        os64_dom_t *owner = dom;', (DOOR,)),
     ('create-event-member-realm', EVENT_C,
-     '        return create_event(owner, d_receiver_realm(owner, ctx), argc, argv);',
-     '        return create_event(owner, ctx, argc, argv);', (DOOR,)),
+     '        return create_event(owner, ctx, d_receiver_realm(owner, ctx), argc, argv);',
+     '        return create_event(owner, ctx, ctx, argc, argv);', (DOOR,)),
+    ('create-event-throws-in-receiver-realm', EVENT_C,
+     '        return create_event(owner, ctx, d_receiver_realm(owner, ctx), argc, argv);',
+     '        return create_event(owner, d_receiver_realm(owner, ctx), d_receiver_realm(owner, ctx), argc, argv);',
+     (DOOR,)),
     ('create-range-member-window', RANGE_C,
      '    os64_dom_t *owner = d_creation_owner(dom, document);',
      '    os64_dom_t *owner = dom;', (DOOR,)),
@@ -117,7 +123,24 @@ mutants = [
      '    if (m == NULL || (dom = d_receiver_admit(dom, ctx, m->dom, "Expected a MediaQueryList")) == NULL)\n',
      '    if (m == NULL)\n', (DOOR,)),
     ('clone-copy-member-realm', CLONE_C,
-     'd_clone_read(dom, d_receiver_realm(dom, ctx), clone)', 'd_clone_read(dom, ctx, clone)', (DOOR,)),
+     '    JSValue copy = clone != NULL ? d_clone_read(dom, made, clone) : JS_EXCEPTION;',
+     '    JSValue copy = clone != NULL ? d_clone_read(dom, ctx, clone) : JS_EXCEPTION;', (DOOR,)),
+    ('clone-refusal-in-member-realm', CLONE_C,
+     '    DClone *clone = d_clone_write(dom, made, argv[0], transfer, count);',
+     '    DClone *clone = d_clone_write(dom, ctx, argv[0], transfer, count);', (DOOR,)),
+    ('performance-entries-member-realm', PERFORMANCE_C,
+     '    result = JS_NewArray(d_receiver_realm(dom, ctx));', '    result = JS_NewArray(ctx);', (DOOR,)),
+    ('performance-detail-member-realm', PERFORMANCE_C,
+     '    JSValue copy = d_clone_read(dom, d_receiver_realm(dom, ctx), clone);',
+     '    JSValue copy = d_clone_read(dom, ctx, clone);', (DOOR,)),
+    ('range-rects-member-realm', RANGE_C,
+     '        JSContext *made = d_receiver_realm(dom, ctx);', '        JSContext *made = ctx;', (DOOR,)),
+    ('computed-style-member-realm', VIEW_C,
+     'JS_NewObjectClass(d_receiver_realm(dom, ctx), dom->computed_class)',
+     'JS_NewObjectClass(ctx, dom->computed_class)', (DOOR,)),
+    ('storage-tripwire-skipped', STORAGE_C,
+     '    DStorageArea *area = receiver(ctx, self, dom);', '    DStorageArea *area = receiver(ctx, self, NULL);',
+     (AUTHORITY,)),
     ('scrolling-element-own-window', VIEW_C,
      '        os64_dom_t *owner = d_owner(dom, node);\n', '        os64_dom_t *owner = dom;\n', (DOOR,)),
     ('storage-gone-admitted', STORAGE_C,
