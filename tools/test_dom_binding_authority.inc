@@ -101,9 +101,53 @@ static void authority_admission_cases(void)
     }
 }
 
+/* THE RECEIVER'S TRIPWIRE (core.c receiver_caller_admitted). A script holds
+ * another window's History only through a read of that window that was
+ * itself checked, so no caller of another origin reaches a member with it;
+ * the test forges that state by handing each realm's own history across
+ * raw. A member of another window then refuses with the TypeError of a
+ * receiver it does not take, and changes nothing; a caller of the
+ * receiver's origin, tuple or opaque, is answered; a call with no caller
+ * settings is refused. A window's own member on its own object asks no
+ * such question (the tripwire is the cross-window path's), so every call
+ * here is of the calling realm's own member. */
+static void authority_receiver_cases(void)
+{
+    CeFixture f;
+    if(!authority_open(&f,OS64_JS_TEARDOWN_FATAL,0)){check(false,"authority receiver: fixture");ce_close(&f);return;}
+    for(unsigned i=0;i<5;i++)
+        realm_script(ce_realms[i],
+            "globalThis.hist=history;globalThis.push=History.prototype.pushState;"
+            "globalThis.histLen=Object.getOwnPropertyDescriptor(History.prototype,'length').get;",
+            "authority receiver: each realm saves its own history");
+    realm_script(ce_realms[0],
+        "function refused(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='TypeError')}"
+        "refused(()=>push.call(B.hist,{b:1},''));refused(()=>histLen.call(B.hist));"
+        "refused(()=>push.call(D.hist,{d:1},''));"
+        "push.call(C.hist,{c:1},'');assert(C.hist.state.c===1&&C.hist.state instanceof C.Object);"
+        "assert(histLen.call(C.hist)===1);",
+        "authority receiver: another origin's history refuses, the same origin's is answered");
+    realm_script(ce_realms[1],"assert(history.state===null)","authority receiver: the refused call changed nothing");
+    realm_script(ce_realms[3],"push.call(E.hist,{e:1},'');assert(E.hist.state.e===1);",
+        "authority receiver: one opaque origin's history is answered");
+    /* A raw native call has no caller settings, whatever the receiver. */
+    JSContext *ctx=ce_contexts[0];
+    JSValue global=JS_GetGlobalObject(ctx),c=JS_GetPropertyStr(ctx,global,"C");
+    JSValue hist=JS_GetPropertyStr(ctx,c,"hist"),push=JS_GetPropertyStr(ctx,global,"push");
+    JSValue args[2]={JS_NewObject(ctx),JS_NewString(ctx,"")};
+    JSValue result=JS_Call(ctx,push,hist,2,args);
+    JS_FreeValue(ctx,args[0]);JS_FreeValue(ctx,args[1]);
+    check(JS_IsException(result),"authority receiver: no caller settings refuse");
+    if(JS_IsException(result)){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);}
+    JS_FreeValue(ctx,result);JS_FreeValue(ctx,push);JS_FreeValue(ctx,hist);JS_FreeValue(ctx,c);JS_FreeValue(ctx,global);
+    realm_script(ce_realms[2],"assert(history.state.c===1)","authority receiver: the raw call changed nothing");
+    ce_close(&f);
+}
+
 static void dom_binding_authority_cases(void)
 {
     authority_admission_cases();
+    authority_receiver_cases();
     uint64_t serial=UINT64_MAX;way_origin_t token={.id=81};
     check(!d_next_opaque_origin(&serial,&token)&&serial==UINT64_MAX&&token.id==81,
           "authority: issuer exhaustion preserves counter and output");

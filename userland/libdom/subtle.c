@@ -2077,8 +2077,11 @@ static JSValue key_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (magic == W_SUBTLE) {
-        if (!d_same_object(self, dom->crypto)) return JS_ThrowTypeError(ctx, "Expected a Crypto");
-        return JS_DupValue(ctx, dom->subtle->value);
+        /* The receiver's window's SubtleCrypto (d_receiver_binding);
+         * undefined for a window that is no secure context, which makes
+         * none. */
+        if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_CRYPTO)) == NULL) return JS_EXCEPTION;
+        return dom->subtle != NULL ? JS_DupValue(ctx, dom->subtle->value) : JS_UNDEFINED;
     }
     DKey *key = JS_GetOpaque(self, os64_js_class_id(&key_slot));
     if (key == NULL) return JS_ThrowTypeError(ctx, "Expected a CryptoKey");

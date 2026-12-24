@@ -102,6 +102,9 @@ static uint64_t door_us(void *opaque) { (void)opaque; return door_clock_us + doo
  * them puts them back before it ends. */
 static os64_dom_blob_store_t *door_blobs;
 static bool door_media_source;
+/* DOM Range and the Selection API's members, for every binding made while
+ * it is set; a case that sets it clears it before it ends. */
+static bool door_ranges;
 
 /* A blob URL's UUID wants randomness: bytes that never repeat, so no two
  * names are one. */
@@ -121,6 +124,7 @@ static os64_dom_options_t door_options(const char *url, bool modern)
     options.shadow_trees = modern;
     options.blobs = door_blobs;
     options.media_source = door_media_source;
+    options.ranges = door_ranges;
     if (door_blobs) options.entropy = door_entropy;
     options.now_ms = door_ms;
     options.now_us = door_us;
@@ -1757,6 +1761,78 @@ static void door_own_realm_cases(door_settled_fn settled)
         "frames door own realm: the new document, handed the departed function");
     door_close(&page);
     door_check(settled(), "frames door own realm: teardown returns every allocation");
+}
+
+/* A member taken from one same-origin window and called on another's
+ * object acts on the object's window, and makes what it hands back in that
+ * window's realm (internal.h § d_receiver_binding). Chrome 159's answers,
+ * from the frames arc's probe: the frame's History.prototype.pushState
+ * called on the page's history moves the page's address and state; the
+ * page's, on the frame's history, the frame's; the frame's Selection
+ * members read and change the page's selection; the frame's crypto.subtle
+ * getter answers the page's SubtleCrypto; a plain object is refused with
+ * a TypeError; a removed frame's history refuses with a SecurityError. */
+static void door_receiver_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_ranges = true;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door receivers: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door receivers: a same-origin child");
+    door_run(page.realm,
+        "const f=frames[0],H=f.History.prototype;"
+        "assert(H!==History.prototype,'the frame has its own interface');"
+        "H.pushState.call(history,{k:1},'','/pushed');"
+        "assert(location.pathname==='/pushed'&&f.location.pathname==='/first','the frame\\'s pushState moves the page');"
+        "assert(history.state.k===1&&history.state instanceof Object&&!(history.state instanceof f.Object),"
+        "'the page\\'s state, made in the page\\'s realm');"
+        "assert(f.history.state===null,'the frame\\'s history is untouched');"
+        "assert(Object.getOwnPropertyDescriptor(H,'state').get.call(history)===history.state,'the state getter');"
+        "H.replaceState.call(history,{k:2},'');assert(history.state.k===2,'replaceState');"
+        "assert(Object.getOwnPropertyDescriptor(H,'length').get.call(history)===history.length,'length');"
+        "Object.getOwnPropertyDescriptor(H,'scrollRestoration').set.call(history,'manual');"
+        "assert(history.scrollRestoration==='manual'&&f.history.scrollRestoration==='auto','scrollRestoration');"
+        "History.prototype.pushState.call(f.history,{r:1},'','/moved');"
+        "assert(f.location.pathname==='/moved'&&location.pathname==='/pushed','the page\\'s pushState moves the frame');"
+        "assert(f.history.state.r===1&&f.history.state instanceof f.Object,'the frame\\'s state, in its realm');"
+        "let e;try{H.pushState.call({},null,'')}catch(x){e=x}"
+        "assert(e&&e.name==='TypeError','a plain object is refused');",
+        "frames door receivers: History, both ways");
+    door_run(page.realm,
+        "const f=frames[0],S=f.Selection.prototype,s=getSelection();"
+        "assert(S!==Selection.prototype&&s!==f.getSelection(),'two windows, two selections');"
+        "S.selectAllChildren.call(s,document.getElementById('plain'));"
+        "assert(s.rangeCount===1&&f.getSelection().rangeCount===0,'the frame\\'s member selects in the page');"
+        "assert(Object.getOwnPropertyDescriptor(S,'rangeCount').get.call(s)===1,'and reads it');"
+        "const r=S.getRangeAt.call(s,0);"
+        "assert(r===s.getRangeAt(0)&&r instanceof Range&&!(r instanceof f.Range),'the range is the page\\'s');"
+        "assert(S.toString.call(s)===s.toString(),'toString');"
+        "S.removeAllRanges.call(s);assert(s.rangeCount===0,'removeAllRanges');"
+        "Selection.prototype.selectAllChildren.call(f.getSelection(),f.document.body);"
+        "assert(f.getSelection().rangeCount===1&&s.rangeCount===0,'the page\\'s member selects in the frame');"
+        "assert(f.getSelection().getRangeAt(0) instanceof f.Range,'in the frame\\'s realm');"
+        "let e;try{S.toString.call({})}catch(x){e=x}assert(e&&e.name==='TypeError','a plain object is refused');",
+        "frames door receivers: Selection, both ways");
+    door_run(page.realm,
+        "const f=frames[0],g=Object.getOwnPropertyDescriptor(f.Crypto.prototype,'subtle').get;"
+        "assert(g.call(crypto)===crypto.subtle&&crypto.subtle!==f.crypto.subtle,'the page\\'s SubtleCrypto');"
+        "assert(Object.getOwnPropertyDescriptor(Crypto.prototype,'subtle').get.call(f.crypto)===f.crypto.subtle,"
+        "'and the frame\\'s');"
+        "let e;try{g.call({})}catch(x){e=x}assert(e&&e.name==='TypeError','a plain object is refused');"
+        "globalThis.gone={h:f.history,len:Object.getOwnPropertyDescriptor(History.prototype,'length').get};",
+        "frames door receivers: crypto.subtle, both ways");
+    door_run(page.realm, "document.getElementById('one').remove();", "frames door receivers: the frame is removed");
+    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door receivers: discard");
+    door_run(page.realm,
+        "denied(()=>History.prototype.pushState.call(gone.h,null,''));denied(()=>gone.len.call(gone.h));"
+        "assert(location.pathname==='/pushed','the page is untouched');",
+        "frames door receivers: a removed frame's history refuses");
+    door_close(&page);
+    door_ranges = false;
+    door_check(settled(), "frames door receivers: teardown returns every allocation");
 }
 
 /* The audio constructor installs AudioBuffer and AudioContext in a cluster
@@ -4611,6 +4687,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_census_cases(settled);
     door_census_maker_cases(settled);
     door_own_realm_cases(settled);
+    door_receiver_cases(settled);
     door_navigation_cases(settled);
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);

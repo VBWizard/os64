@@ -758,8 +758,8 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     magic &= ~D_SET;
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
     if (magic <= L_TO_STRING) return location_member(dom, ctx, self, value, magic, set);
-    if (magic >= H_BACK && magic <= H_LENGTH && !d_same_object(self, dom->history))
-        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    if (magic >= H_BACK && magic <= H_LENGTH && (dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_HISTORY)) == NULL)
+        return JS_EXCEPTION;
     /* Another binding's window document is that window's host's to open,
      * write and close; window.open, open() with three arguments, is
      * always the caller's own window's. */
@@ -1589,8 +1589,11 @@ static char *copy_text(os64_dom_t *dom, const char *text, size_t length)
 static JSValue state_value(os64_dom_t *dom, JSContext *ctx)
 {
     if (!dom->entry_state_read) {
+        /* Made in the history's own realm, whichever window's member read
+         * it first: every read answers this one object. */
         JSValue value = dom->entry_state != NULL
-            ? JS_ParseJSON(ctx, dom->entry_state, dom->entry_state_length, "<history state>") : JS_NULL;
+            ? JS_ParseJSON(d_receiver_realm(dom, ctx), dom->entry_state, dom->entry_state_length, "<history state>")
+            : JS_NULL;
         if (JS_IsException(value)) return value;
         if (dom->entry_state_value == NULL) {
             if ((dom->entry_state_value = d_retain(dom, ctx, value)) == NULL) return JS_EXCEPTION;
@@ -1632,8 +1635,10 @@ static JSValue update_state(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCo
         if (!has_url) os64_strcopy(target, sizeof(target), page_url(dom));
         bool null_state = os64_strcmp(json.text, "null") == 0;
         char *address = copy_text(dom, target, os64_strlen(target));
-        JSValue value = address != NULL ? JS_ParseJSON(ctx, json.text, json.used, "<history state>")
-                                        : JS_EXCEPTION;
+        /* history.state is the history's own realm's object, whichever
+         * window's member set it (d_receiver_realm). */
+        JSValue value = address != NULL
+            ? JS_ParseJSON(d_receiver_realm(dom, ctx), json.text, json.used, "<history state>") : JS_EXCEPTION;
         if (address == NULL) d_error(ctx, "QuotaExceededError", "No room for a history entry's address");
         if (!JS_IsException(value) && dom->entry_state_value == NULL) {
             dom->entry_state_value = d_retain(dom, ctx, JS_NULL);
@@ -1826,7 +1831,10 @@ static JSValue history_member(JSContext *ctx, JSValueConst self, int argc, JSVal
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (!d_same_object(self, dom->history)) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    /* The receiver's window's history, whichever window's interface the
+     * member was taken from (d_receiver_binding). */
+    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_HISTORY);
+    if (dom == NULL) return JS_EXCEPTION;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     switch (magic) {

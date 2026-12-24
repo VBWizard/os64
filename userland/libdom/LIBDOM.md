@@ -220,6 +220,28 @@ constructs an empty fragment, Text's and Comment's a node holding their
 argument, and the rest are Illegal constructors. The surface is the one
 this file lists.
 
+**The receiver's window** (internal.h § d_receiver_binding, core.c). A
+member of an object each window has one of, taken from one window's
+interface and called on another same-origin window's object (a frame's
+`History.prototype.pushState` called on the page's `history`), acts on
+the window of the object it is called on, as Chrome 159 does, and makes
+what it hands back in that window's realm (the state object, a
+selection's Range). The member's own window is the default receiver of a
+Window member called with no `this`, and nothing else. The member checks
+its receiver's brand, finds that object's window once (its own object,
+one compare; another's, a walk of the cluster bounded by its count) and
+acts on it. History, the Selection API's members, `crypto.subtle`,
+Navigator, Screen and the two plugin lists resolve this way. A
+receiver whose window is gone is answered by that window's own rules
+(History's refuse an inactive document: a removed frame's `history`
+refuses with a SecurityError, as Chrome's does). WebIDL asks no
+security question of these objects, since a script reaches another
+window's only through a read of that window that was itself checked; a
+tripwire of libdom's refuses, with the receiver TypeError, a call whose
+caller's settings are not of the receiver's window's origin, or name no
+member of the cluster, and only on the cross-window path. Window and
+Location keep their own checks (`d_member_access`).
+
 Child collections and tag queries are native live objects with `length`,
 `item(index)` and indexed access. A query refreshes against the HTML version;
 its node-vector replacement is staged before publication. A held collection
@@ -1390,9 +1412,9 @@ location, [LegacyUnforgeable], with its own `valueOf` and
 `Symbol.toPrimitive`, its prototype holding no member. Each object is made
 over a prototype level of its own, empty without the switch, so its chain
 has the same levels either way, and each member checks that it is called
-on its object, with the switch or without; a Navigator member called on
-another window's navigator answers for that window, as other browsers'
-do (`d_receiver_binding`)). With the switch the
+on its object, with the switch or without; a History or Navigator member
+called on another window's object answers for that window, as other
+browsers' do (§ The receiver's window)). With the switch the
 navigator has the rest of HTML's Navigator, beside the classic
 `userAgent`, `appName`, `appVersion` and `platform`: NavigatorID's
 constants (`appCodeName`, `product`, `vendorSub`, and `productSub` and

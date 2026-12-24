@@ -1310,12 +1310,13 @@ static int selection_set(os64_dom_t *dom, JSContext *ctx, JSValue range, uint8_t
     return JS_SetPropertyStr(ctx, dom->ranges->held->value, "r", range) < 0 ? -1 : 0;
 }
 
-/* A new Range at the window's document with both points given; JS_EXCEPTION
- * with the set's refusal thrown. */
+/* A new Range at the window's document with both points given, made in
+ * the window's realm whichever window's member asked (d_receiver_realm);
+ * JS_EXCEPTION with the set's refusal thrown. */
 static JSValue selection_new_range(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *sn, uint32_t so,
                                    const os64_html_node_t *en, uint32_t eo)
 {
-    JSValue object = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);
+    JSValue object = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);
     DRange *r = JS_IsException(object) ? NULL : JS_GetOpaque(object, dom->ranges->range_class);
     if (r == NULL) return object;
     if (set_both(ctx, r, sn, so) < 0 || (en != sn || eo != so ? set_point(ctx, r, 1, en, eo) : 0) < 0) {
@@ -1370,7 +1371,10 @@ static JSValue selection_ranges_member(JSContext *ctx, JSValueConst self, int ar
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (!d_same_object(self, dom->selection)) return JS_ThrowTypeError(ctx, "Expected a Selection");
+    /* The receiver's window's selection (d_receiver_binding); a window made
+     * without ranges has the plain Selection, whose members these are not. */
+    if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_SELECTION)) == NULL) return JS_EXCEPTION;
+    if (dom->ranges == NULL) return d_throw_receiver(ctx, "Expected a Selection");
     JSValue range = JS_UNDEFINED;
     DRange *r;
     Bounds b;

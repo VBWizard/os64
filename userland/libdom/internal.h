@@ -1863,26 +1863,54 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 /* Whether `value` is the very object `held` holds (false for NULL): the
  * brand check of a member of an object the binding makes one of. */
 bool d_same_object(JSValueConst value, const DValue *held);
-/* THE RECEIVER'S BINDING, for a member of an object each window has one
- * of. A page can take such a member from one window's interface and call
- * it on another window's object, and other browsers answer for the window
- * of the object it is called on. This is that window's binding: `dom`
- * when `self` is its own object of `kind`, else the binding of its cluster
- * whose object it is and that was made with the Modern Web's objects or
- * without them as `dom` was. NULL, with a TypeError pending, when there
- * is none (d_throw_receiver's words: Blink's under the Chrome agent). The
- * binding found is not asked at d_context's door: a
- * cluster's members close together, and one whose install failed holds no
- * object to be found by. What its member reads through a provider is
- * refused there once its document has departed, as for its own member. */
-typedef enum { D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES } DReceiver;
+/* THE RECEIVER'S BINDING: A MEMBER ACTS ON THE WINDOW ITS RECEIVER
+ * BELONGS TO. A page can take a member from one window's interface (a
+ * frame's `History.prototype.pushState`) and call it on another window's
+ * object (the page's `history`); other browsers answer for, and act on,
+ * the window of the object it is called on, and make what it makes in
+ * that window's realm. The member's own binding (`dom`, d_callback's) is
+ * the default receiver of a Window member called with no `this`
+ * (d_member_callback) and nothing else. So a member of an object each
+ * window has one of checks the receiver's brand, then finds the
+ * receiver's binding once, and acts on it:
+ *   - d_receiver_binding, for an object the binding holds by identity
+ *     (`kind`): `dom` when `self` is its own object of the kind, one
+ *     compare; else the binding of its cluster whose object it is and
+ *     that was made with the Modern Web's objects or without them as
+ *     `dom` was, a walk of the cluster (at most its count of bindings,
+ *     pointer compares, no allocation, no engine entry).
+ *   - d_receiver_admit, for an object whose record names its binding
+ *     (`owner`, read from the record by the caller in one load).
+ * Either way, another binding than `dom` is admitted only when it is of
+ * `dom`'s cluster and the caller's settings are of its origin (core.c
+ * says why WebIDL asks no such question and this tripwire does). NULL,
+ * with a TypeError pending, when there is no such binding
+ * (d_throw_receiver's words, `expected` for d_receiver_admit: Blink's
+ * under the Chrome agent). The security question of a Window or a
+ * Location stays with d_member_access and d_location_access. The
+ * binding found is not asked at d_context's door: a cluster's members
+ * close together, and one whose install failed holds no object to be
+ * found by. A receiver whose window has gone is answered as that
+ * window's own member answers it (History's inactive document refuses,
+ * for one); what its member reads through a provider is refused there
+ * once its document has departed, as for its own member.
+ * d_receiver_realm is where a member makes what it hands back: the
+ * receiver's binding's realm, or `ctx` when that realm has been retired
+ * (an object made there could never run). */
+typedef enum {
+    D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES,
+    D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO
+} DReceiver;
 os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
+os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected);
+JSContext *d_receiver_realm(os64_dom_t *owner, JSContext *ctx);
 /* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
  * 0051): its body is handed the context it was made in, whoever calls it,
- * so what a frame's member makes, throws and measures for its parent is
- * the frame's, as WebIDL's operations and attributes run in their own
- * realm. NATIVE_CALLER is still the realm current before the call, for
- * the checks that ask (member_access). Each is named as WebIDL names
+ * the realm WebIDL's operations and attributes run in, where what it
+ * throws is made. What it acts on, and what it makes and hands back, are
+ * its receiver's window's (d_receiver_binding). NATIVE_CALLER is still
+ * the realm current before the call, for the checks that ask
+ * (member_access). Each is named as WebIDL names
  * it: an operation `name`, an attribute's functions "get name" and "set
  * name"; `argc` is an operation's `length`, its count of required
  * arguments. The engine pads a call's arguments with undefined up to the
