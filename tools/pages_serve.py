@@ -8,7 +8,8 @@ does not.
 
 Three questions on an address change the answer, for a page's failures and
 slow arrivals: `?status=N` answers status N with a short HTML body whatever
-the path, `?truncate=N` serves the file cut to its first N bytes, as if that
+the path (204 and 205 with none: a navigation answered so makes no
+document), `?truncate=N` serves the file cut to its first N bytes, as if that
 were all of it (its length and its ranges are the cut file's), and
 `?delay=MS` answers only after MS milliseconds (a navigation that takes
 seconds to arrive, the page before it still shown meanwhile). Three more
@@ -84,12 +85,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             time.sleep(int(asks['delay'][0]) / 1000.0)
         if 'status' in asks:
             status = int(asks['status'][0])
-            body = f'<!doctype html><title>{status}</title><p>answered {status}</p>\n'.encode()
             self.send_response(status)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            if status == 204:
+                # A 204 ends at its head: no body, no length, no type.
+                self.end_headers()
+            elif status == 205:
+                # A 205 may say its length, which is none.
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+            else:
+                body = f'<!doctype html><title>{status}</title><p>answered {status}</p>\n'.encode()
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             print(f'{said} {self.path} -> {status} (asked)', flush=True)
             return
         path = self.translate_path(self.path)

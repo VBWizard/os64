@@ -62,6 +62,12 @@ page and back) and ends with seven lines; the last one asks a frame for
 its own name, and says it was not checked with <code>frames = off</code>.
 Served on port 8768 with a second server on 8769, the second page is
 another origin; as a local file it is too.</li>
+<li><a href="frames-nocontent.html">frames-nocontent.html</a>
+(<i>served</i>): a navigation answered <code>204</code> or
+<code>205</code> makes no document. The page sends itself and its frame
+to such answers by itself, staying where it is, and after about twenty
+seconds shows eleven lines. As a local file every line says it was not
+checked.</li>
 </ul>
 
 <h2>The frames these build on</h2>

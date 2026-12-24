@@ -1625,6 +1625,7 @@ policy moves when the old document departs.
 | a picture or sound page | the same head | at the head, with that response's policy |
 | an HTTP error status shown as a page | the same path | at the head |
 | a load that fails | no page: the old page stays and the status line says why | none if no head came; a head that came was checked when taken (Chrome's rule) |
+| a load answered 204 or 205 | no page: libway refuses the head (`way_open`, `no_content`), so the old page stays, its own status line back (IFRAME.md § No content) | none: no head reaches the window, so its policy neither severs nor clears the name (Chrome 159's `n_coop204`, `n_open_coop204`) |
 | `about:blank` or `data:` at the top | refused by libfetch; no head, no page | none |
 | `blob:` at the top | refused by name | none |
 | `file:` | open_local's head, then the parser | at the head, unsafe-none with the file's opaque origin, deciding nothing |
