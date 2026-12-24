@@ -504,7 +504,7 @@ bool d_member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin)
 bool d_location_access(os64_dom_t *relevant, JSContext *ctx, bool cross_origin)
 {
     /* A retained Location keeps its relevant global's origin after replacement.
-     * Its document is selected separately through the stable native context. */
+     * Its document is selected separately (window.c location_member). */
     return member_access(relevant, ctx, cross_origin, relevant->browsing_context != NULL);
 }
 
@@ -538,8 +538,10 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
      * through the proxy (`window.document`) finds the current window's own
      * member and is neither case; an old window's member kept and called on
      * the proxy is the second, and answers for the old window where Chrome
-     * answers for the current one (DIVERGENCES.md). For a window not
-     * navigated away from, the window shown is the owner. */
+     * answers for the current one (DIVERGENCES.md), except a member answered
+     * from the browsing context, which then asks d_context_window for the
+     * window shown now. For a window not navigated away from, the window
+     * shown is the owner. */
     if (JS_IsNull(self) || JS_IsUndefined(self)) {
         os64_dom_t *shown = owner->browsing_context && owner->browsing_context->proxy
             ? owner->browsing_context->window : NULL;
@@ -559,6 +561,27 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
         return NULL;
     }
     return d_member_access(target, ctx, cross) ? target : NULL;
+}
+
+/* A WINDOW MEMBER ANSWERED FROM THE BROWSING CONTEXT (its name, length,
+ * parent, top, frameElement, closed, opener, close, location) answers for
+ * the window the context shows NOW, and its caller is held to that window:
+ * a navigated-away window's code reading its own bare `name`, and a member
+ * kept from it and called on its proxy, read and change the current
+ * window's, and across origins a member the current window does not offer
+ * across origins is a SecurityError. That is Chrome 159's answer to both
+ * (kit chrome_f36x.txt). A removed frame's window, its context discarded,
+ * keeps its own answers. The members answered from the old window's own
+ * binding (its document, its timers) keep the old window, as d_member_callback
+ * resolved it. */
+os64_dom_t *d_context_window(os64_dom_t *dom, JSContext *ctx, bool cross)
+{
+    DBrowsingContext *context = dom->browsing_context;
+    if (!context || !context->proxy || context->discarded || !context->active || context->active == dom)
+        return dom;
+    os64_dom_t *shown = context->active;
+    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;
+    return shown;
 }
 
 JSValue d_binding_global(os64_dom_t *dom, JSContext *ctx)
@@ -1847,8 +1870,11 @@ static bool departure_busy(const os64_dom_t *dom)
 
 static void departure_detach(os64_dom_t *dom)
 {
-    /* No script of this binding runs again to close what it opened, and
-     * the arena may go before the binding does. */
+    /* The arena may go before the binding does. A removed frame's realm
+     * still runs its promise jobs until its cluster drains, but a writer
+     * opened again asks d_require_active, which a departed binding fails,
+     * and an observation is counted no more once frame_observing_released
+     * is set, so nothing reopens what this closes. */
     d_writers_abandon(dom);
     d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host

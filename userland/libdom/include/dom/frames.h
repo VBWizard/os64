@@ -183,8 +183,15 @@ os64_js_status_t os64_dom_context_replace(os64_dom_context_t *, uint64_t expecte
  * A kept proxy answers as a closed, detached window. The record stays a
  * tombstone until root teardown. Refusal (BUSY, BAD_ARGUMENT for a stale
  * generation or an already discarded context, ADMISSION_REFUSED for an
- * exhausted generation in the subtree) changes nothing. */
-os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expected,
+ * exhausted generation in the subtree) changes nothing.
+ * `removed` is the host's word that the frame's element, or an ancestor
+ * frame's, left its document: the discarded realms then retire as REMOVED,
+ * whose promise jobs keep running until the cluster drains (Chrome's
+ * answer; IFRAME.md § A retired realm). False for every other reason a
+ * context goes (a navigation refused its candidate, the document holding
+ * the frame was replaced, the page is going): those realms retire as
+ * departed and run nothing more. */
+os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expected, bool removed,
     os64_js_outcome_t *);
 
 /* A FRAME'S FIRST DOCUMENT IN THE WINDOW IT WAS BORN WITH (HTML reuses the

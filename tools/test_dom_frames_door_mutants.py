@@ -33,9 +33,11 @@ maps, handler attributes, timers, noscript's parse, dialogs, forms,
 document.domain), the window's handlers at a keep, the navigation
 request's restrictions, and the one line per door per document, told as
 every host hook is. And a retired realm (IFRAME.md § A retired realm): the
-kind of its retirement, its jobs closed when its page goes, the origin
-question it answers, access by origin alone, and each act's own gate; a
-mutant naming a probe of its own runs that probe instead of --frames-door.
+kind of its retirement and the host's reason for a discard, its jobs
+closed when its page goes, the origin question it answers, access by
+origin alone, each act's own gate, and the members a navigated-away window
+answers from its browsing context; a mutant naming a probe of its own runs
+that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -154,7 +156,7 @@ mutants = [
      '        return false;\n',
      '    if (!document) return false;\n'),
     ('an-identity-failure-keeps-its-record', CONTEXTS,
-     '    context_change_commit(context, NULL, true);\n    return result;\n',
+     '    context_change_commit(context, NULL, true, false);\n    return result;\n',
      '    return result;\n'),
     ('a-root-binding-writes-an-aliased-outcome', CORE,
      '        if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;\n        return admission;\n',
@@ -411,11 +413,31 @@ mutants = [
     # leaving a removed realm's jobs open, and an origin question answered
     # by a binding that may act.
     ('retire-navigation-as-removal', CONTEXTS,
-     '    context_retire(context->active, discard);\n', '    context_retire(context->active, true);\n',
+     '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, true);\n',
      '--window-identity'),
     ('retire-discard-as-navigation', CONTEXTS,
-     '    context_retire(context->active, discard);\n', '    context_retire(context->active, false);\n',
+     '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, false);\n',
      '--window-identity'),
+    # The discard's reason is the host's (os64_dom_context_discard's
+    # `removed`): every discard taken for a removal, against the frames door's
+    # discard-reason case.
+    ('retire-every-discard-removal', CONTEXTS,
+     '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, discard);\n'),
+    # A member answered from the browsing context (core.c d_context_window,
+    # window.c location_member), against the frames door's kept-context
+    # case: the caller not held to the window shown now, the old window
+    # answering for itself, and a Location kept from a navigated-away window
+    # reading or navigating the document shown now.
+    ('context-member-unheld', CORE,
+     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n', ''),
+    ('context-member-old-window', CORE,
+     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return shown;\n',
+     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return dom;\n'),
+    ('context-kept-location-reads-shown', WINDOW,
+     '    if (document && document != relevant) document = reads_url ? relevant : NULL;\n', ''),
+    ('context-kept-location-acts', WINDOW,
+     '    if (document && document != relevant) document = reads_url ? relevant : NULL;\n',
+     '    if (document && document != relevant && reads_url) document = relevant;\n'),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
      '--window-identity'),

@@ -2111,9 +2111,12 @@ window in the same task. `tools/test_dom_frames_door.c` drives it through
 the public headers alone, and `tools/test_dom_frames_exports.sh` checks the
 built `libdom.so` exports the header's names and none of the hidden ones.
 
-**A retired realm** (IFRAME.md § A retired realm). A discard retires the
-removed frame's realm and its descendants' as REMOVED
-(`os64_js_realm_retire_removed`), a navigation the old document's as
+**A retired realm** (IFRAME.md § A retired realm). A discard the host
+says is a removal (`os64_dom_context_discard`'s `removed`: the frame's
+element, or an ancestor frame's, left its document) retires the frame's
+realm and its descendants' as REMOVED (`os64_js_realm_retire_removed`); a
+navigation, and a discard for any other reason (a refused navigation, the
+holder's document replaced, the page going), retire the old documents as
 navigated; the page's drain closes their jobs. Two lookups answer whose
 code runs: `d_settings_binding` for an act (a retired realm may not act)
 and `d_origin_binding` for a question of origin, which a retired realm

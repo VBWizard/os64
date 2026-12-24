@@ -1572,6 +1572,12 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi);
 os64_dom_t *d_member_callback(JSContext *, JSValueConst, int *, JSValueConst *, const char *);
 bool d_member_access(os64_dom_t *, JSContext *, bool);
 bool d_location_access(os64_dom_t *, JSContext *, bool);
+/* The window a member answered from the BROWSING CONTEXT answers for, from
+ * the window d_member_callback resolved: the window the context shows now
+ * when the resolved one was navigated away from, its caller held to it by
+ * d_member_access with the member's `cross`; otherwise the window itself.
+ * NULL with the exception thrown. */
+os64_dom_t *d_context_window(os64_dom_t *, JSContext *, bool cross);
 /* The origin-bearing, delivery-active member of `any`'s cluster whose realm
  * holds the settings role asked (the engine's entry, incumbent or current
  * realm), or NULL: outside a checked settings scope, for a realm no such

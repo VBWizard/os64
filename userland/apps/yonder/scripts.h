@@ -632,7 +632,10 @@ yonder_scripts_t *yonder_frame_member(const yonder_frame_t *frame);
 // One step of the frame's departure: its context discarded (and with it
 // its frames' contexts), then its binding finished. True once its storage
 // may be freed; false asks again at a later safe moment. NULL is true.
-bool yonder_frame_depart(yonder_frame_t *frame);
+// `removed`: the frame's element, or an ancestor frame's, left its
+// document (os64_dom_context_discard's word), false for any other reason
+// it goes (the document holding it replaced, a refused commit).
+bool yonder_frame_depart(yonder_frame_t *frame, bool removed);
 // The frame's binding while it is live, NULL after; its context always.
 os64_dom_t *yonder_frame_binding(const yonder_frame_t *frame);
 os64_dom_context_t *yonder_frame_context(const yonder_frame_t *frame);

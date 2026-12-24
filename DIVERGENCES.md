@@ -426,7 +426,11 @@ page's script can see them.
   window, so libdom takes its frame's proxy as the old window for both
   (libdom `core.c` `d_member_callback`, IFRAME.md § A retired realm). A read
   through the proxy (`frames[0].document`) finds the new window's member
-  and answers as Chrome does.
+  and answers as Chrome does, and so do the members answered from the
+  frame's browsing context (`name`, `length`, `parent`, `top`,
+  `frameElement`, `closed`, `opener`, `close`, `location`), kept or bare:
+  they answer for the window shown now and hold their caller to it
+  (`core.c` `d_context_window`; kit `chrome_f36x.txt`).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

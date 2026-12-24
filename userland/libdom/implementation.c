@@ -144,11 +144,11 @@ static void writer_free(os64_dom_t *owner, DMadeWriter *writer)
     d_free(owner, writer);
 }
 
-/* The parsers are freed and the trees stay as they stand. No script of the
- * binding runs after its departure or drain, and a script of another
- * binding that writes to one of these documents is refused by the owner's
- * d_require_active in writer_admit, so none writes again. A second call
- * finds no writer. */
+/* The parsers are freed and the trees stay as they stand. A script that
+ * writes to one of these documents afterwards, the binding's own (a
+ * removed frame's promise jobs run until its cluster drains) or another
+ * binding's, is refused by the owner's d_require_active in writer_admit,
+ * so none writes again. A second call finds no writer. */
 void d_writers_abandon(os64_dom_t *dom)
 {
     while (dom->writers != NULL) writer_free(dom, dom->writers);

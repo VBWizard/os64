@@ -1145,7 +1145,7 @@ static void wo_frames_cases(void)
     check(wo.unlinked == 1 && wo.ended == 0, "window.open frames: asked, nothing ended");
     wo_realm_run(realm, "document.getElementById('two').remove();", "window.open frames: its element removed");
     check(wo.ended == 1 && wo.ended_context == c2, "window.open frames: the removed frame ended once");
-    check(os64_dom_context_discard(c2, os64_dom_context_generation(c2), &out) == OS64_JS_OK && wo.ended == 1,
+    check(os64_dom_context_discard(c2, os64_dom_context_generation(c2), true, &out) == OS64_JS_OK && wo.ended == 1,
           "window.open frames: its discard ends nothing more");
     /* A frame that removes its own iframe is no longer fully active: open()
      * asks nothing and answers null, a keyword included, and the
@@ -1175,7 +1175,7 @@ static void wo_frames_cases(void)
         "window.open frames: a frame that removed its own iframe");
     check(wo.opens == opens + 1 && wo.ended == 2 && wo.ended_context == c4,
           "window.open frames: the removed frame asked nothing and ended once");
-    check(os64_dom_context_discard(c4, os64_dom_context_generation(c4), &out) == OS64_JS_OK && wo.ended == 2,
+    check(os64_dom_context_discard(c4, os64_dom_context_generation(c4), true, &out) == OS64_JS_OK && wo.ended == 2,
           "window.open frames: its discard ends nothing more");
     /* A frame still in its document whose realm retires inside the
      * address's conversion no longer delivers: null, nothing asked. */
@@ -1215,7 +1215,7 @@ static void wo_frames_cases(void)
         "window.open frames: the frame removed inside a conversion");
     check(wo.opens == opens + 1 && wo.ended == 2,
           "window.open frames: removed in a conversion, nothing asked and nothing ended");
-    check(os64_dom_context_discard(c5, os64_dom_context_generation(c5), &out) == OS64_JS_OK && wo.ended == 2,
+    check(os64_dom_context_discard(c5, os64_dom_context_generation(c5), true, &out) == OS64_JS_OK && wo.ended == 2,
           "window.open frames: a frame that never asked ends nothing");
     /* A frame whose one ask was for an unlinked window still ends once: the
      * host may hold an ask filed under that context that made no link, and
@@ -1234,7 +1234,7 @@ static void wo_frames_cases(void)
           "window.open frames: asked unlinked under its context, nothing ended");
     wo_realm_run(realm, "document.getElementById('seven').remove();", "window.open frames: the unlinked asker removed");
     check(wo.ended == 3 && wo.ended_context == c7, "window.open frames: the unlinked asker ended once");
-    check(os64_dom_context_discard(c7, os64_dom_context_generation(c7), &out) == OS64_JS_OK && wo.ended == 3,
+    check(os64_dom_context_discard(c7, os64_dom_context_generation(c7), true, &out) == OS64_JS_OK && wo.ended == 3,
           "window.open frames: its discard ends nothing more");
     /* The retired frame's kept function, called by the top on the top's
      * window: Chrome 159 opens a window, whose opener the retired code
@@ -1272,7 +1272,7 @@ static void wo_frames_cases(void)
     wo_realm_run(realm, "globalThis.kept=document.getElementById('jobber').contentWindow;"
                         "document.getElementById('jobber').remove();",
                  "window.open frames: the frame with a job removed");
-    check(cj == NULL || os64_dom_context_discard(cj, os64_dom_context_generation(cj), &out) == OS64_JS_OK,
+    check(cj == NULL || os64_dom_context_discard(cj, os64_dom_context_generation(cj), true, &out) == OS64_JS_OK,
           "window.open frames: and discarded");
     wo_realm_run(realm, "kept.go();", "window.open frames: its job let go");
     wo_realm_run(realm, "assert(kept.res==='null','a removed frame\\'s job opens nothing: '+kept.res);",
@@ -1701,7 +1701,7 @@ static void wo_port_frame_cases(void)
      * own list, and the parent's port hears it once it lands. */
     wo_realm_run(frame.realm, "parent.postMessage('up','*',[fd]);fd=null;", "port frame: the frame ships a port up");
     unsigned port_closes = wo.port_closes;
-    check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), &out) == OS64_JS_OK,
+    check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), true, &out) == OS64_JS_OK,
           "port frame: the frame's context is discarded");
     check(os64_dom_lanes_live(top, wo_token(0)) == 2, "port frame: the lanes live until the document departs");
     check(os64_dom_depart_finish(frame.binding, &out) == OS64_JS_OK, "port frame: the frame's document departs");

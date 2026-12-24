@@ -2740,8 +2740,15 @@ kept with no view, its Location the document's address, and its `name`
 another realm's code, answers undefined and reads nothing; its own
 realm's code, and a call with no script's settings behind it, still
 clone, which is how a body its Streams tee is read after it went
-(clone.c). A navigated-away window's `name` is its frame's, read and
-written (browsing.c `B_NAME`; `chrome_f36_wname.txt`). After a
+(clone.c). A navigated-away window's members answered from its browsing
+context (`name`, `length`, `parent`, `top`, `frameElement`, `closed`,
+`opener`, `close`, `location`) answer for the window its frame shows now,
+called bare by the old code or kept and called on the proxy, and hold
+their caller to that window with each member's own cross-origin word, so
+its `name` is the frame's, read and written, and a SecurityError across
+origins (core.c `d_context_window`; `chrome_f36_wname.txt`,
+`chrome_f36x.txt`). A Location kept from it reads the old document's
+address and navigates nothing (window.c `location_member`). After a
 navigation the old code's own names (`window`, `self`, `globalThis`)
 are the frame's proxy, which shows the new window, while its bare
 `document` is its own old document and a bare `setTimeout` acts on the
@@ -2751,9 +2758,12 @@ Chrome answers otherwise).
 **Its jobs** (libjs runtime.c, the table above `job_eligible`). A promise
 job whose incumbent is retired runs either way; one whose owner or entry
 is retired runs only when the frame was removed (`retired_by_removal`,
-set on the discard path alone, for the removed frame and its
-descendants, and never changed: a realm navigated earlier stays
-navigated). Host jobs, finalization and Web IDL callbacks of a retired
+set when the host's discard says the frame's element, or an ancestor
+frame's, left its document, `os64_dom_context_discard`'s `removed`, for
+that frame and its descendants, and never changed: a realm navigated
+earlier stays navigated, and a discard for another reason, a refused
+navigation's, a replaced holder document's, the page's going, retires
+as navigated). Host jobs, finalization and Web IDL callbacks of a retired
 realm never run. When the page goes, libdom's drain closes every retired
 realm's jobs (`os64_js_realm_close_jobs`), so nothing of a removed frame
 runs after its page.

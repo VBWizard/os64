@@ -266,16 +266,32 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     if (dom == NULL) return JS_EXCEPTION;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
+    /* The members answered from the browsing context answer for the window
+     * it shows now (d_context_window), each held with its own cross-origin
+     * word (core.c d_window_member_magic): the getters of closed, opener,
+     * length, top and parent and the close method are offered across
+     * origins, name, frameElement and the opener's setter are not. A
+     * [Replaceable] member's set stays the window's own property. */
+    bool context_member = magic == B_NAME || magic == B_CLOSED || magic == B_CLOSE || magic == B_OPENER ||
+        (!set && (magic == B_CONTEXT + C_LENGTH || magic == B_CONTEXT + C_TOP ||
+                  magic == B_CONTEXT + C_PARENT || magic == B_CONTEXT + C_FRAME_ELEMENT));
+    if (context_member) {
+        bool cross = magic == B_CLOSED || magic == B_CLOSE || (magic == B_OPENER && !set) ||
+            (magic >= B_CONTEXT && magic != B_CONTEXT + C_FRAME_ELEMENT);
+        dom = d_context_window(dom, ctx, cross);
+        if (dom == NULL) return JS_EXCEPTION;
+    }
     switch (magic) {
     case B_NAME: {
         /* The window's name, from whichever store the binding uses
          * (browsing_context.inc § THE WINDOW'S NAME); a binding that holds
-         * none reads "" and its sets change nothing. A window its context
-         * no longer shows, navigated away from, reads and writes the
-         * context's name, and one whose context is discarded, its frame
+         * none reads "" and its sets change nothing. A window navigated away
+         * from answers for the window its context shows now, above, as
+         * Chrome 159 does (frames-f3 kit chrome_f36_wname.txt and
+         * chrome_f36x.txt); one whose context is discarded, its frame
          * removed, reads "" and its sets convert and change nothing, as
-         * Chrome 159 answers a retired frame's code (frames-f3 kit
-         * chrome_f36_wname.txt, `read own` and `write own`). */
+         * Chrome answers a removed frame's code (chrome_f36_wname.txt,
+         * `read own` and `write own`). */
         DBrowsingContext *context = dom->browsing_context;
         bool gone = context && context->discarded;
         os64_dom_t *shown = context && !gone ? context->active : dom;

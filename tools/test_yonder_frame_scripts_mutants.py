@@ -4,7 +4,8 @@ navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
 F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
 a frame's document.all read from its parent, the fallback base an
 about:blank frame inherits, F.12.3's srcdoc frames, F.12.6's
-about:blank a script asks for and F.13's sandbox), against the
+about:blank a script asks for, F.13's sandbox and the reason a frame's
+discard gives), against the
 scripted-page host's frame script, load event, navigation, module,
 document.all, frame load, kept-window, srcdoc, events, asked-blank and
 sandbox cases:
@@ -421,8 +422,8 @@ mutants = [
     # marked going first, and a parent freed with it is zeroed, so no case
     # can see the count it keeps.)
     ('frame-count-departure-keeps', YONDER,
-     'static void frames_going(Page *c)\n{\n    frame_count_leave(c, FRAME_LEAVES_DEPARTED);',
-     'static void frames_going(Page *c)\n{', CASES),
+     'static void frames_going(Page *c, bool removed)\n{\n    frame_count_leave(c, FRAME_LEAVES_DEPARTED);',
+     'static void frames_going(Page *c, bool removed)\n{', CASES),
     ('frame-count-last-owes-root-load', YONDER,
      '        p->frames_wait_set = 0;\n        page_load_owe(p);',
      '        p->frames_wait_set = 0;\n        (void)page_load_owe;', CASES),
@@ -900,6 +901,14 @@ mutants = [
     ('sandbox-referer-kept', YONDER,
      '    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : page_address(p, &cap);',
      '    return page_address(p, &cap);', SANDBOX),
+    # A frame's discard says why it goes (os64_dom_context_discard's
+    # `removed`): every discard told as a removal, and a refused
+    # navigation's in particular, so the old document's reaction runs.
+    ('frame-every-discard-removal', SCRIPTS,
+     '        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, removed, &out);',
+     '        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, true, &out);', LOAD),
+    ('frame-refused-navigation-removal', SCRIPTS,
+     '    (void)frame_step(f, false, &busy);', '    (void)frame_step(f, true, &busy);', LOAD),
 ]
 # Nor has windows_ask's creator compared as bound (page_bound_origin, not
 # page_origin): the two differ only for a file: page, which no COOP header
