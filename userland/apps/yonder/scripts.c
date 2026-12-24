@@ -140,10 +140,6 @@ struct yonder_scripts {
     // itself tells the new binding where the focus goes, so ensure_runtime
     // hands it nothing first.
     bool focus_moving;
-    // A navigation will replace this host's document (yonder_scripts_supersede):
-    // it asks for no script more, and a src script it prepares fails as
-    // one whose address cannot be fetched (src_fetch).
-    bool superseded;
     bool parse_ended;
     Item *items;
     uint32_t count, cap;
@@ -2723,7 +2719,6 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     yonder_modules_drop(m->modules);
     yonder_modules_free(m->modules);
     m->modules = m->options.modern ? module_map_new(m) : NULL;
-    m->superseded = false;
     m->parse_ended = false;
     m->writing = false;
     m->handlers_scanned = false;
@@ -2980,6 +2975,15 @@ bool yonder_frame_dispatch_fire(yonder_frame_t *f, const os64_html_node_t *node,
     return true;
 }
 
+bool yonder_frame_aborted_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (!yonder_frame_serves(f) || !f->own->options.modern)
+        return false;
+    os64_dom_event_t changed = {.type = "readystatechange"};
+    return yonder_frame_dispatch_fire(f, f->own->doc->document, &changed, out);
+}
+
 bool yonder_frame_fragment(yonder_frame_t *f, const char *url)
 {
     if (url == NULL || !yonder_frame_serves(f))
@@ -3205,8 +3209,6 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
     it->address = keep(url);
-    if (s->superseded)
-        return false;
     const os64_html_attr_t *charset = os64_html_attr(it->node, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
     it->state = STATE_FETCHING;
@@ -3892,20 +3894,31 @@ void yonder_scripts_parse_ended(yonder_scripts_t *s)
         s->parse_ended = true;
 }
 
-void yonder_scripts_supersede(yonder_scripts_t *s)
+bool yonder_scripts_complete(yonder_scripts_t *s)
 {
-    if (s == NULL || s->dead)
-        return;
-    s->superseded = true;
-    for (uint32_t i = 0; i < s->count; i++)
-        if (s->items[i].state == STATE_FETCHING)
-            release_item(s, &s->items[i]);
+    if (s == NULL || s->dead || s->readiness == OS64_DOM_COMPLETE)
+        return false;
+    s->readiness = OS64_DOM_COMPLETE;
+    if (s->dom != NULL)
+        (void)os64_dom_abort(s->dom);
+    return true;
 }
 
-void yonder_scripts_unsupersede(yonder_scripts_t *s)
+bool yonder_scripts_abort(yonder_scripts_t *s)
 {
-    if (s != NULL && !s->dead)
-        s->superseded = false;
+    if (s == NULL || s->dead)
+        return false;
+    s->blocking = -1;
+    for (uint32_t i = 0; i < s->count; i++)
+        if ((s->items[i].mode == MODE_BLOCKING || s->items[i].mode == MODE_DEFER) &&
+            s->items[i].state != STATE_DONE)
+            release_item(s, &s->items[i]);
+    return yonder_scripts_complete(s);
+}
+
+bool yonder_scripts_running(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && (s->running >= 0 || s->inside_top >= 0);
 }
 
 // The next `defer` item that has not run, or NULL.

@@ -205,9 +205,9 @@ static void frames_keep_cases(void) {
 
     /* The window's requests, the document's scripts: a fetch() the
      * about:blank made before the keep is cancelled with its producer and
-     * rejects once; the new document's own script runs (the about:blank's
-     * member asked for no script once its load was queued: it was
-     * superseded), and its fetch() is answered through the window. */
+     * rejects once; the new document's own script runs, asked for by the
+     * member the keep renewed, and its fetch() is answered through the
+     * window. */
     {
         unsigned request_cut=request_cancels;
         fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
