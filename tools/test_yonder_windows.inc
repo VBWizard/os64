@@ -44,8 +44,13 @@
 
 /* The opener's address: the fixture's final address (stream_head). */
 #define WINDOWS_OPENER_ADDRESS "http://fixture.test/final"
-enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED, WINDOWS_JAR, WINDOWS_SUPERSEDE, WINDOWS_LOCAL };
+enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED, WINDOWS_JAR, WINDOWS_SUPERSEDE, WINDOWS_LOCAL,
+       WINDOWS_SANDBOX };
 static int s_window_case;
+/* WINDOWS_SANDBOX: the pages the window lands, and the words its leaving
+ * says, set by the opener before the window is forked. */
+static int s_sandbox_landed;
+static const char *s_sandbox_leaving;
 
 /* The child's record of each page it landed: the trip's address, Referer
  * and initiator, and the page's `out` as it was when the next trip came. */
@@ -152,9 +157,17 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     if (s_nlanded>0) snprintf(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),"%s",load_log());
     const char *kind=s_window_case==WINDOWS_EXCHANGE ? "exchange" : s_window_case==WINDOWS_OPENER_GOES ? "opener goes"
                      : s_window_case==WINDOWS_JAR ? "jar" : s_window_case==WINDOWS_SUPERSEDE ? "superseded"
-                     : s_window_case==WINDOWS_LOCAL ? "typed" : "severed";
+                     : s_window_case==WINDOWS_LOCAL ? "typed" : s_window_case==WINDOWS_SANDBOX ? "sandbox"
+                     : "severed";
     char name[200];
-    if (s_window_case==WINDOWS_LOCAL) {
+    if (s_window_case==WINDOWS_SANDBOX) {
+        snprintf(name,sizeof(name),"opened window (sandbox): it lands %d page%s, child.html first, and its loop ends "
+                 "by %s",s_sandbox_landed,s_sandbox_landed==1 ? "" : "s",s_sandbox_leaving);
+        check(s_nlanded==s_sandbox_landed && os64_streq(s_landed[0].url,"http://b.test/child.html") && !g.running &&
+              s_leaving!=NULL && strstr(s_leaving,s_sandbox_leaving)!=NULL,name);
+        if (s_nlanded!=s_sandbox_landed || s_leaving==NULL || strstr(s_leaving,s_sandbox_leaving)==NULL)
+            fprintf(stderr,"opened window (sandbox): landed %d, leaving %s\n",s_nlanded,s_leaving ? s_leaving : "-");
+    } else if (s_window_case==WINDOWS_LOCAL) {
         check(s_nlanded==1 && os64_streq(s_landed[0].url,"http://b.test/two.html") &&
               os64_streq(s_landed[0].referrer,""),
               "opened window (typed): its first page is the address typed while it waited, with no Referer");
@@ -209,7 +222,7 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     } else if (s_window_case==WINDOWS_OPENER_GOES) {
         check(!g.running && s_leaving!=NULL && strstr(s_leaving,"(CLOSE)")!=NULL,
               "opened window (opener goes): its opener's w.close() ends its loop");
-    } else {
+    } else if (s_window_case!=WINDOWS_SANDBOX) {
         check(opened_orphaned(),"opened window (severed): its opener's frame ending severs its link");
     }
     /* The leaving, as main's: the page goes, then the links. */
@@ -588,6 +601,81 @@ static void windows_link_door_case(const char *mode) {
     s_popups=LINKS_POPUPS_ALLOW;
 }
 
+/* THE SANDBOX AND ANOTHER WINDOW (yonder.c windows_sandbox_lets, scripts.c
+ * yonder_sandbox_lets_navigate; Chrome 159, chrome_f33b_cold_ow.txt): a
+ * sandboxed frame may not navigate or close a window its context did not
+ * open, here the page's own (ow_s, and HTML's close() asks the same rule),
+ * each a SecurityError or nothing and a line on the record, the window
+ * untouched until the page closes it; one it opened itself (with
+ * allow-popups-to-escape-sandbox) it may navigate and close (pp_e). */
+#define WINDOWS_SANDBOX_FRAME "<p id=x>-</p><script>var w;function h(){return w||parent.w}" \
+    "onmessage=function(e){var r='ok';try{" \
+    "if(e.data=='open')r=String(!!(w=open('http://b.test/child.html','fk')));" \
+    "else if(e.data=='nav')h().location.href='http://b.test/two.html';" \
+    "else if(e.data=='close'){h().close();r='closed '+h().closed}" \
+    "}catch(x){r=x.name}document.getElementById('x').textContent=r}</script>"
+/* The sandboxed frame `f`, its own script entered by a message, asked to
+ * do `what`: what it says. */
+static const char *windows_frame_does(const char *what) {
+    char code[128];
+    snprintf(code,sizeof(code),"frames[0].postMessage('%s','*')",what);
+    (void)frames_js(code);
+    frames_scripts_settle();
+    Page *f=frames_of(&g.page,"f");
+    return f!=NULL ? frames_text_in(f,"x") : "(no frame)";
+}
+static void windows_sandbox_case(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    s_window_case=WINDOWS_SANDBOX;
+    /* The page's window. */
+    s_sandbox_landed=1; s_sandbox_leaving="(CLOSE)";
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,WINDOWS_SANDBOX_FRAME);
+    windows_load(WINDOWS_OPENER "<iframe id=f sandbox='allow-scripts allow-same-origin' src=f.html></iframe>");
+    check(frames_js("w=open('http://b.test/child.html','kid');say(w?'handle':'null')") && windows_until(windows_link_open),
+          "windows sandbox: the page opens a window");
+    unsigned long navs=frames_record_times(SANDBOX_WINDOW_NAV_REFUSED);
+    unsigned long closes=frames_record_times(SANDBOX_WINDOW_CLOSE_REFUSED);
+    check(os64_streq(windows_frame_does("nav"),"SecurityError") &&
+          frames_record_times(SANDBOX_WINDOW_NAV_REFUSED)==navs+1,
+          "windows sandbox: a sandboxed frame navigating the page's window throws SecurityError, a line on the record");
+    check(os64_streq(windows_frame_does("close"),"closed false") &&
+          frames_record_times(SANDBOX_WINDOW_CLOSE_REFUSED)==closes+1,
+          "windows sandbox: its close of the page's window does nothing, a line on the record");
+    windows_pass();
+    check(frames_js("w.close()") && windows_until(windows_closed_seen),"windows sandbox: the page closes its window");
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,
+          "windows sandbox: the page's window landed one page and ended by the page's close");
+    load_drop();
+    windows_table_free();
+
+    /* The frame's own window: closed by the frame, then navigated by it. */
+    for (int go=0;go<2;go++) {
+        s_sandbox_landed=go ? 2 : 1; s_sandbox_leaving=go ? "window.close" : "(CLOSE)";
+        s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,WINDOWS_SANDBOX_FRAME);
+        windows_load("<p id=out>-</p><iframe id=f sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox' "
+                     "src=f.html></iframe>");
+        unsigned long navs=frames_record_times(SANDBOX_WINDOW_NAV_REFUSED);
+        unsigned long closes=frames_record_times(SANDBOX_WINDOW_CLOSE_REFUSED);
+        check(os64_streq(windows_frame_does("open"),"true") && windows_until(windows_link_open),
+              "windows sandbox: a frame with allow-popups-to-escape-sandbox opens a window");
+        const char *said=windows_frame_does(go ? "nav" : "close");
+        if (!os64_streq(said,go ? "ok" : "closed true")) printf("windows sandbox: the frame said [%s]\n",said);
+        check(os64_streq(said,go ? "ok" : "closed true") &&
+              frames_record_times(SANDBOX_WINDOW_NAV_REFUSED)==navs &&
+              frames_record_times(SANDBOX_WINDOW_CLOSE_REFUSED)==closes,
+              go ? "windows sandbox: the frame navigates the window it opened"
+                 : "windows sandbox: the frame closes the window it opened");
+        check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,
+              go ? "windows sandbox: the frame's window landed its second page, which closed it"
+                 : "windows sandbox: the frame's window landed one page and ended by the frame's close");
+        load_drop();
+        windows_table_free();
+    }
+    fake_fetch_reset();
+}
+
 static void windows_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     char name[240];
@@ -682,6 +770,7 @@ static void windows_cases(void) {
     windows_link_door_case(mode);
 
     if (!s_frames_switch) return;
+    windows_sandbox_case();
     /* A FRAME'S LINK: filed under the frame's context, severed when the
      * frame goes; and when the page goes, its cluster retired whole. */
     const char *html_type="Content-Type: text/html\r\n";

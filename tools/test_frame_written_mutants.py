@@ -150,7 +150,7 @@ mutants = [
      '    if (it->written)\n        s->writing = it->writing_before;\n', '', WRITTEN),
     # yonder's window: the WRITTEN load.
     ('load-scripting-is-the-frames', YONDER,
-     '    opt.scripting = c->scripting;', '    opt.scripting = false;', WRITTEN),
+     '    opt.scripting = frame_runs_own_scripts(c, c->sandbox);', '    opt.scripting = false;', WRITTEN),
     ('commit-drops-the-old-document', YONDER,
      '    frame_document_drop(c);\n    os64_page_free(c->way.model);',
      '    os64_page_free(c->way.model);', WRITTEN),

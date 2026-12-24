@@ -12,10 +12,10 @@ static void pointer_move(int x, int y, unsigned buttons)
 {
     pointer_window(OS64_GUI_EVENT_MOUSE_MOVE,x,y,0,buttons);
 }
-/* An iframe's click: a stand-in (a box with no Page: frames off, or an
- * iframe refused a Page, a sandboxed one) opens its source after the DOM
- * click, a script's navigation and a cancel or removal taking precedence;
- * with frames on, a framed iframe (a box with a Page, laid out or not,
+/* An iframe's click, sandboxed or not: a stand-in (a box with no Page:
+ * frames off) opens its source after the DOM click, a script's navigation
+ * and a cancel or removal taking precedence; with frames on, a framed
+ * iframe (a box with a Page, laid out or not,
  * loading or not) is in no link, and its click opens nothing but what the
  * parent's script asks. */
 static void pointer_frame_cases(void)
@@ -34,9 +34,9 @@ static void pointer_frame_cases(void)
             "document.getElementById('out').textContent=String(++n);%s};</script>",sandboxed ? " sandbox" : "",handlers[i]);
         loop_page(html);
         check(loop_settle() && g.page.tree!=NULL,"pointer frame: fixture arrives");
-        bool framed=s_frames_switch && !sandboxed;
+        bool framed=s_frames_switch;
         check(framed ? g.page.first_child!=NULL : g.page.first_child==NULL,
-              "pointer frame: an iframe has a Page with frames on unless it is sandboxed");
+              "pointer frame: an iframe has a Page with frames on, a sandboxed one included");
         input_click_at("f");
         check(probe_text_is("out","1"),"pointer frame: exactly one DOM click");
         if(framed && i!=4) {
@@ -66,7 +66,7 @@ static void pointer_frame_cases(void)
         loop_page(sandboxed ? "<iframe id=f sandbox src=#destination></iframe><p id=destination>here</p>"
                             : "<iframe id=f src=#destination></iframe><p id=destination>here</p>");
         check(loop_settle() && g.page.tree!=NULL,"pointer frame: same-document source arrives");
-        bool framed=s_frames_switch && !sandboxed;
+        bool framed=s_frames_switch;
         input_click_at("f");
         if(framed)
             check(!g.stream.active && strstr(g.page.way.url,"#destination")==NULL && scripts_live(),
@@ -121,9 +121,9 @@ static void pointer_disabled_fieldsets(void)
 }
 static void pointer_link_policy(void)
 {
-    /* Mode 3 is an iframe, mode 4 a sandboxed one, which is a stand-in in
-     * both modes: with frames on, mode 3 is a frame and opens nothing,
-     * and mode 4 keeps the stand-in's downgrade judged. */
+    /* Mode 3 is an iframe, mode 4 a sandboxed one: with frames off each
+     * is a stand-in whose downgrade is judged, and with frames on each is
+     * a frame and opens nothing. */
     for (int mode=0;mode<5;mode++) {
         loop_asked=loop_final="https://fixture.test/page";
         loop_encrypted=true;
@@ -138,7 +138,7 @@ static void pointer_link_policy(void)
         check(loop_settle() && g.page.tree!=NULL,"pointer: encrypted link fixture arrives");
         if(mode==1) { now_ms+=200;script_turn(); }
         if(mode!=1) input_click_at("link");
-        if(mode==3 && s_frames_switch) {
+        if(mode>=3 && s_frames_switch) {
             check(g.page.first_child!=NULL && g.asker!=ASK_REQUEST && !g.stream.active,
                   "pointer: a framed iframe's click asks nothing and opens nothing, frames on");
         } else if(mode==1 || mode==2) {

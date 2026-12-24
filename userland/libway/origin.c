@@ -1058,7 +1058,7 @@ way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
         *why = WAY_REFUSE_PORT;
         return WAY_HOP_REFUSED;
     }
-    if (way_mixed_blocked(&r->origin, url)) {
+    if (way_mixed_blocked(&r->origin, url) || (r->ancestors_prohibit_mixed && !way_url_trustworthy(url))) {
         *why = WAY_REFUSE_MIXED;
         return WAY_HOP_REFUSED;
     }
