@@ -1045,7 +1045,7 @@ static JSValue headers_member(JSContext *ctx, JSValueConst self, int argc, JSVal
             h = headers_state(self);
             if (h == NULL || headers_sort(ctx, h) < 0) { result = JS_EXCEPTION; break; }
             if (i >= h->sorted_count) break;
-            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }
+            /* d_synchronous_call asks whether the callback can still run. */
             JSValue args[3] = {d_byte_text(ctx, h->sorted[i].value, h->sorted[i].value_length),
                                d_byte_text(ctx, h->sorted[i].name, h->sorted[i].name_length), JS_DupValue(ctx, self)};
             JSValue done = JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION
@@ -1353,18 +1353,27 @@ static JSValue body_consume(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
             return d_promise_settled(ctx, JS_Throw(ctx, JS_DupValue(ctx, b->aborted)));
         }
     }
+    /* The steps' promise, its value and what rejects it are the body's
+     * object's window's, a refusal before them the member's (d_object_realm
+     * says why): its read and its conversion run there. */
+    JSContext *made = d_object_realm(ctx, self);
+    os64_dom_t *maker = made == ctx ? dom : d_realm_binding(made);
+    if (maker == NULL) {
+        maker = dom;
+        made = ctx;
+    }
     if (body_streamed(b)) {
         int unusable = body_unusable(dom, ctx, b);
         if (unusable != 0) {
             if (unusable > 0) JS_ThrowTypeError(ctx, "The body has already been read");
             return d_promise_settled(ctx, JS_EXCEPTION);
         }
-        JSValue data[2] = {dom->anchor->value, (JSValue)self};
-        JSValue convert = JS_NewCFunctionData(ctx, body_converted, 1, kind, 2, data);
-        if (JS_IsException(convert)) return d_promise_settled(ctx, convert);
-        JSValue promise = d_stream_read_all_then(dom, ctx, b->stream, convert);
-        JS_FreeValue(ctx, convert);
-        return JS_IsException(promise) ? d_promise_settled(ctx, promise) : promise;
+        JSValue data[2] = {maker->anchor->value, (JSValue)self};
+        JSValue convert = JS_NewCFunctionData(made, body_converted, 1, kind, 2, data);
+        if (JS_IsException(convert)) return d_promise_settled(made, convert);
+        JSValue promise = d_stream_read_all_then(maker, made, b->stream, convert);
+        JS_FreeValue(made, convert);
+        return JS_IsException(promise) ? d_promise_settled(made, promise) : promise;
     }
     if (b->has && b->used) return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "The body has already been read"));
     /* "Fully read" takes a reader it never releases. */
@@ -1373,7 +1382,7 @@ static JSValue body_consume(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
     response_settled(ctx, response_state(self));
     const uint8_t *bytes = b->bytes != NULL ? b->bytes : (const uint8_t *)"";
     size_t length = b->has ? b->length : 0;
-    return d_promise_settled(ctx, body_convert(dom, ctx, headers, kind, bytes, length));
+    return d_promise_settled(made, body_convert(maker, made, headers, kind, bytes, length));
 }
 
 /* body's getter: the stream, made once, or null for no body. */
@@ -2581,8 +2590,11 @@ static void fetch_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, c
     JSValue value;
     bool ok = response->ok;
     if (!ok) {
-        /* One fixed message: a network error tells the page nothing. */
-        JS_ThrowTypeError(ctx, "Failed to fetch");
+        /* One fixed message: a network error tells the page nothing. It is
+         * the realm's that called fetch, the Request's, while the promise
+         * is the window's: Chrome 159's every network error (frames-f3 kit
+         * chrome_f36b_e.txt, the E fetch rows, a live frame's alike). */
+        JS_ThrowTypeError(d_object_realm(ctx, object), "Failed to fetch");
         value = JS_GetException(ctx);
     } else {
         value = response_from_network(dom, ctx, response);
@@ -2697,6 +2709,9 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     bool guarded = (magic & D_WINDOW_MEMBER) != 0;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return guarded ? d_promise_settled(ctx, JS_EXCEPTION) : JS_EXCEPTION;
+    /* The promise the steps make below is the receiving window's; a
+     * refusal before it is the member's (d_object_realm says why). */
+    JSContext *made = d_receiver_realm(dom, ctx);
     /* § 5.6: a Request made from the arguments, as `new Request` makes
      * one; whatever that throws rejects. */
     JSValue prototype = JS_GetClassProto(ctx, os64_js_class_id(&request_slot));
@@ -2728,7 +2743,7 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Failed to fetch: a keepalive body is past 64 KiB"));
     }
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(made, resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, request);
         return promise;
@@ -2740,12 +2755,14 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, resolving[1]);
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, request);
-        return d_promise_settled(ctx, JS_EXCEPTION);
+        return d_promise_settled(made, JS_EXCEPTION);
     }
     /* The referrer: the page's address for "about:client", none for "". */
     const char *referrer = os64_streq(q->referrer, "about:client") ? (dom->url != NULL ? dom->url : "") : q->referrer;
     os64_dom_request_t host;
     host_request(q, headers, headers_length, referrer, &host);
+    /* A start the host refuses rejects as a network error does, with an
+     * error of the realm that called fetch (fetch_answered says why). */
     DRequest *out = d_request_start(dom, ctx, &host, fetch_answered);
     js_free(ctx, headers);
     if (out == NULL) {

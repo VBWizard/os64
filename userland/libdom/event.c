@@ -909,20 +909,16 @@ static const os64_html_node_t *document_node(const os64_dom_t *dom)
 }
 
 /* Property callbacks capture the assigning caller. Attribute compilation
- * instead supplies the document's settings explicitly through its own scope. */
+ * instead supplies the document's settings explicitly through its own scope.
+ * A handler that can never run (d_capture_retired) is captured as any other:
+ * the attribute reads it back, and run_record's invocation is refused. */
 static bool handler_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
                             os64_js_callback_t *captured, os64_js_realm_t **entry)
 {
-    os64_js_outcome_t out;
     JSContext *associated = JS_GetObjectRealm(ctx, value);
     *entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
     if (!*entry || os64_js_query_callback_capture(&dom->query, value, captured) != OS64_JS_OK) {
         d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");
-        return false;
-    }
-    if (os64_js_realm_is_retired(*entry) || os64_js_realm_is_retired(captured->incumbent)) {
-        os64_js_callback_clear(dom->runtime, OS64_JS_ABI_ID, captured, &out);
-        d_error(ctx, "InvalidStateError", "Handler callback settings have retired");
         return false;
     }
     return true;
@@ -2484,10 +2480,9 @@ static JSValue target_method_on(os64_dom_t *dom, JSContext *ctx, JSValueConst se
         }
         if (listener_options(ctx, argc, argv, &capture, &once) < 0) { result = JS_EXCEPTION; goto done; }
         if (!present) goto done;
-        if (captured.runtime && !listener_settings_live(&captured, callback_entry)) {
-            result = d_error(ctx, "InvalidStateError", "Listener callback settings have retired");
-            goto done;
-        }
+        /* A listener that can never run is not added (d_capture_retired), so
+         * a later remove finds nothing either. */
+        if (d_capture_retired(callback_entry, &captured)) goto done;
     } else {
         if (JS_IsNull(argv[1]) || JS_IsUndefined(argv[1])) return JS_UNDEFINED;
         if (!JS_IsObject(argv[1])) return JS_ThrowTypeError(ctx, "A listener must be an object");

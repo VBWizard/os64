@@ -746,9 +746,14 @@ static JSValue blob_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     case B_NAME: return JS_NewString(ctx, b->name != NULL ? b->name : "");
     case B_LAST_MODIFIED: return JS_NewInt64(ctx, b->last_modified);
     case B_RELATIVE: return JS_NewString(ctx, "");
-    case B_TEXT: return settled(ctx, d_utf8_decode(ctx, b->bytes, b->length));
-    case B_ARRAY_BUFFER: return settled(ctx, JS_NewArrayBufferCopy(ctx, b->bytes, b->length));
-    case B_BYTES: return settled(ctx, d_uint8_array(ctx, b->bytes, b->length));
+    /* The promise and its value are the blob's realm's (d_object_realm
+     * says why). */
+    case B_TEXT: case B_ARRAY_BUFFER: case B_BYTES: {
+        JSContext *own = d_object_realm(ctx, self);
+        return settled(own, magic == B_TEXT ? d_utf8_decode(own, b->bytes, b->length)
+                          : magic == B_ARRAY_BUFFER ? JS_NewArrayBufferCopy(own, b->bytes, b->length)
+                          : d_uint8_array(own, b->bytes, b->length));
+    }
     case B_STREAM: return d_stream_new(dom, ctx, b->bytes, b->length);
     case B_SLICE: {
         double start = 0, end = (double)b->length;
@@ -1188,7 +1193,7 @@ static JSValue form_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         for (size_t i = 0;; i++) {
             f = form_state(self);
             if (f == NULL || i >= f->count) break;
-            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }
+            /* d_synchronous_call asks whether the callback can still run. */
             JSValue args[3] = {entry_value(ctx, &f->entries[i]),
                                JS_NewStringLen(ctx, f->entries[i].name, f->entries[i].name_length), JS_DupValue(ctx, self)};
             JSValue done = JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION

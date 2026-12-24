@@ -285,7 +285,8 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
 {
     (void)magic,(void)argc,(void)argv;
     JSValue resolving[2];
-    JSValue promise=JS_NewPromiseCapability(ctx,resolving);
+    // The img's (d_object_realm says why).
+    JSValue promise=JS_NewPromiseCapability(d_object_realm(ctx,self),resolving);
     if(JS_IsException(promise))return promise;
     dom=d_owner(dom,node);
     DValue *e=d_find(dom,node);

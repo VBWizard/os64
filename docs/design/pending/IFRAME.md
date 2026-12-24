@@ -598,7 +598,16 @@ declaration, the event, the range, the walker, the `matchMedia` list,
 the `structuredClone` copy); what it throws is made in its own realm,
 as Chrome 159 makes it, with Chrome's two exceptions kept (a WebIDL
 default `toJSON`'s object is the member's, `structuredClone`'s
-DataCloneError the receiver's). A Window member called
+DataCloneError the receiver's). A promise a member's steps make (a
+SubtleCrypto method's, fetch's, a body's or a blob's read, `decode`,
+`play`, the fullscreen pair, `lock`, `whenDefined`, `replace`) is the
+receiver's realm's, and so are its value and what a step rejects it
+with, while a refusal before the steps (conversion, normalization,
+`exitFullscreen` with no fullscreen element) is a promise of the
+member's realm, and fetch's network error is the member's inside the
+receiver's promise: each as Chrome 159 makes it for a live frame's
+member, a removed one's and a navigated one's (the kit's
+chrome_f36b_d.txt and chrome_f36b_e.txt; internal.h `d_object_realm`). A Window member called
 with no `this` keeps its own window as the default receiver, and Window
 and Location keep their own checks (`d_member_access`). WebIDL asks no
 security question of these objects, since a script reaches another
@@ -619,8 +628,7 @@ a Selection, a Range's clone, a Performance's clock and entry list and
 a document's makers answer, made in the removed frame's realm. Where it
 differs, the DEBTS.md rows booked with F3.7 say what: what asks a
 removed document's host service (Navigator, Screen, a mark, a Range's
-rects, a MediaQueryList's match), a SubtleCrypto method's rejection
-made in the receiver's realm, a cross-origin window's `postMessage` called
+rects, a MediaQueryList's match), a cross-origin window's `postMessage` called
 on another window, a navigation entry's members, `location` on
 `Document.prototype`, a removed frame's interfaces, the
 members the sweep did not read (named there, with what it did read), the
@@ -2981,7 +2989,8 @@ runs after its page.
 | `location.reload()` | the document reloads, through the cluster's door (it names no source but the document) | `reload` |
 | `postMessage` on a live window's own method (message.c) | posted; `source` its proxy while its context shows its document, null after; `origin` its own | `pm`, `reply` |
 | `window.open` called on a live window (window_open.inc) | the open asked as that window's own (the entry's popups and sandbox question); the handle readable by origin | `open` |
-| timers, rAF, idle callbacks, listeners, observers, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
+| timers, rAF, idle callbacks, `queueMicrotask`, listeners, handlers, observers, a media session's action handler on a live window | taken with a live call's answer, and never run: a callback whose realm or incumbent has retired is not queued, and an observer or a handler keeps it to be refused at its call; a NodeFilter throws Chrome's Error, "The provided callback is no longer runnable." (`chrome_f36b_ce.txt`); `customElements.define` refuses (DEBTS.md) (report.c `d_capture_retired`; libjs runtime.c `realm_call` refuses one whose realm retired after it was registered) | `chrome_f36b.txt`, the `A` rows |
+| the same on its own window, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
 
 **Cases.** libjs: `removal.h` (the job table, kind by kind, the close)
 and `settings_bridge.h` (the origin query beside the settings query).
