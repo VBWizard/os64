@@ -22,7 +22,8 @@ it got there, or a frame it waits for never answered: report that too,
 with what the page shows. The lines go to the console as well.</p>
 <p>Some pages read differently opened as a local file (from
 <code>/tests/pages</code>) than served over http, because each local file
-is an origin of its own; each says so below. The ones marked
+is an origin of its own; each says so below. A line that begins with
+dashes was not checked, and says why. The ones marked
 <i>served</i> want <code>tools/pages</code> served by
 <code>tools/pages_serve.py</code> and the page opened from it.</p>
 
@@ -37,15 +38,16 @@ one never closed.</li>
 <li><a href="frames-blank.html">frames-blank.html</a>: an
 <code>about:blank</code> a script asks a frame for, whose base, referrer
 and origin are the asker's, then reloaded. Opened as a local file only
-the empty frame's lines run, and the grandchild's two read what other
-browsers do there (a file child is another origin).</li>
+the empty frame's two lines run, and read what other browsers do there
+(the about:blank a local file asks for is a new origin).</li>
 <li><a href="frames-sandbox.html">frames-sandbox.html</a>: a frame
 sandboxed without <code>allow-scripts</code> runs nothing, one without
 <code>allow-same-origin</code> has no origin and may not move the page,
 and two forms you press Send in, one without <code>allow-forms</code>
-(nothing submits) and one with it. Served: opened as a local file the
-first frame is another origin, so its first two lines read FAIL, as they
-do in other browsers.</li>
+(nothing submits) and one with it. Opened as a local file the first frame
+is another origin, which the page may not read, so its first two lines
+say they are not checked (the frame's own text says what it did) and the
+title counts the other lines.</li>
 </ul>
 
 <h2>The frames these build on</h2>

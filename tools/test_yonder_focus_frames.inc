@@ -2,7 +2,8 @@
  * frame's own inline focus() takes the window's focus, its parent's
  * activeElement becoming the frame element; a same-origin frame's
  * autofocus candidate is focused when its parent has nothing focused, and
- * nothing is when the parent has, or when the frame is of another origin;
+ * nothing is when the parent has, or when the frame is of another origin
+ * or sandboxed;
  * then the lifecycle of autofocus's processed flag across the tree, and a
  * frame's focus step asking for the window's frame.
  * Included after the frames input and forms paint helpers (fi_page,
@@ -104,11 +105,15 @@ static void ff_case(bool modern, const char *how, const char *body, const char *
     ff_case_after(modern, how, body, child_url, child, 1, parent_want, frame_want);
 }
 
+/* Attributes ff_nested gives frame `b`'s element besides its id and src,
+ * each with a space before it; "" for none. */
+static const char *ff_inner_attrs = "";
 /* A frame `a` at `a_url`, its document ending in `a_tail`, whose own frame
  * `b` at `b_url` holds an autofocus candidate: the candidate is focused
  * only when every document above it is of its origin (HTML's insertion
- * steps) and no frame document from it up to the root's child is targeted
- * (FOCUS.md § 4). Says too whether `b` was given a member at all. */
+ * steps), no frame document from it up to the root's child is targeted
+ * and its own is not sandboxed (FOCUS.md § 4). Says too whether `b` was
+ * given a member at all. */
 static void ff_nested(bool modern, const char *how, const char *a_url, const char *b_url, const char *a_tail, bool want)
 {
     char name[200], what[200], child[500], plain[200];
@@ -116,7 +121,7 @@ static void ff_nested(bool modern, const char *how, const char *a_url, const cha
                 "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style><input id=g autofocus>");
     snprintf(child, sizeof(child),
              "<style>html,body{margin:0}iframe{display:block;width:200px;height:60px;border:0}</style>"
-             "<iframe id=b src=%s></iframe>%s", b_url, a_tail);
+             "<iframe id=b%s src=%s></iframe>%s", ff_inner_attrs, b_url, a_tail);
     // The frame's address with its fragment answers as the one without.
     os64_strcopy(plain, sizeof(plain), a_url);
     char *hash = strchr(plain, '#');
@@ -236,7 +241,8 @@ static void ff_raf(bool modern, bool by_timer)
  * lifecycle table): a share refused for its origin sets nothing, the
  * root's focus alone is asked, the flag outlives the frame whose candidate
  * set it and refuses a share made after it, an inner frame under one of
- * another origin is refused, a frame's own target refuses its candidates
+ * another origin is refused, a sandboxed frame is, at either depth, a
+ * frame's own target refuses its candidates
  * while it stands, and the window's focus in a frame refuses the root's. */
 static void focus_frames_autofocus_round(bool modern)
 {
@@ -263,6 +269,17 @@ static void focus_frames_autofocus_round(bool modern)
               "https://other.test/ff-gc", "", false);
     ff_nested(modern, "a frame inside one that is targeted", "https://fixture.test/ff-midt#t",
               "https://fixture.test/ff-gc", "<p id=t style='margin-top:400px'>t</p>", false);
+    /* A sandboxed document focuses no candidate, though of the root's
+     * origin and running scripts (Chrome 159: chrome_f33b_mut.txt, af-ss
+     * and af-nest; af-n, unsandboxed, focuses it). */
+    snprintf(child, sizeof(child), "%s<input id=f autofocus>", frame_head);
+    fi_frame_attrs = " sandbox='allow-scripts allow-same-origin'";
+    ff_case(modern, "a sandboxed frame of the root's origin", "", "https://fixture.test/ff-sandbox", child, "", "");
+    fi_frame_attrs = "";
+    ff_inner_attrs = " sandbox='allow-scripts allow-same-origin'";
+    ff_nested(modern, "a sandboxed frame of the root's origin inside one of its origin", "https://fixture.test/ff-mid",
+              "https://fixture.test/ff-gc", "", false);
+    ff_inner_attrs = "";
     snprintf(child, sizeof(child), "%s<input id=f autofocus><p id=t style='margin-top:400px'>t</p>", frame_head);
     fake_answer(NULL, "https://fixture.test/ff-frag", 200, FI_HTML_TYPE, child);
     ff_case(modern, "a frame's address names an element of it", "", "https://fixture.test/ff-frag#t", child, "", "");

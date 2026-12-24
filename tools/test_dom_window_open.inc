@@ -1109,6 +1109,20 @@ static void wo_frames_cases(void)
     wo_realm_run(first.realm,
         "assert(parent.w.close===parent.w.close&&parent.w.close!==parent.fc,'another realm, another function');",
         "window.open frames: a frame reads the top's handle");
+    /* A close the frame calls names the frame, the incumbent whose sandbox
+     * the host holds the close to, whether the function it calls is its
+     * own realm's or the top's (fc, made in the top's realm). Refused
+     * here, so the window stays. */
+    wo.refuse = true;
+    wo.close_source = NULL;
+    wo_realm_run(first.realm, "parent.w.close();assert(parent.w.closed===false,'a refused close leaves it open');",
+                 "window.open frames: a frame closes the top's window");
+    check(wo.close_source == first.binding, "window.open frames: the close names the frame that called it");
+    wo.close_source = NULL;
+    wo_realm_run(first.realm, "parent.fc();assert(parent.w.closed===false,'a refused close leaves it open');",
+                 "window.open frames: a frame calls the top's own close function");
+    check(wo.close_source == first.binding, "window.open frames: and so does the top's function, the frame calling it");
+    wo.refuse = false;
     wo.open_to = -1;
     check(os64_dom_window_opened(first.binding, OS64_DOM_NO_LINK, 0, &out) == OS64_JS_BAD_ARGUMENT,
           "window.open frames: a frame is no opened window");

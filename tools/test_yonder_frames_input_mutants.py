@@ -356,7 +356,7 @@ mutants = [
      '    if (form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
     ('form-door-sandbox-said-twice', YONDER,
      '    if (!quiet)\n        yonder_diag_failed(frames_diag(p), "sandbox",',
-     '    if (true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
+     '    if ((void)quiet, true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
     ('frame-button-sandbox-late', YONDER,
      '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
      '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CASES),
