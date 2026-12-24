@@ -189,8 +189,9 @@ os64_js_status_t os64_dom_context_replace(os64_dom_context_t *, uint64_t expecte
  * whose promise jobs keep running until the cluster drains (Chrome's
  * answer; IFRAME.md § A retired realm). False for every other reason a
  * context goes (a navigation refused its candidate, the document holding
- * the frame was replaced, the page is going): those realms retire as
- * departed and run nothing more. */
+ * the frame was replaced, the page is going): those realms retire as a
+ * navigated-away document's do, and the promise jobs they own stop (libjs
+ * runtime.c, job_eligible's table). */
 os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expected, bool removed,
     os64_js_outcome_t *);
 
