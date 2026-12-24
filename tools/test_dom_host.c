@@ -382,6 +382,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_chrome_frame.inc"
+#include "test_dom_frame_write.inc"
 #include "test_dom_members.inc"
 #include "test_dom_name_only.inc"
 #include "test_dom_recovery.inc"
@@ -1335,6 +1336,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--window-names")){dom_window_names_cases();printf("DOM Window names: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-name")){dom_window_name_cases();printf("DOM Window.name: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--made-write")){dom_made_write_cases();printf("DOM made write: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frame-write")){dom_frame_write_cases();printf("DOM frame write: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--frame-message")){dom_frame_message_cases();dom_port_transfer_cases();printf("DOM frame messages: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();printf("DOM WindowProxy: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-exotic")){dom_location_exotic_cases();printf("DOM Location exotic: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1433,6 +1435,7 @@ int main(int argc, char **argv)
     if(dom_part("classic")){dom_classic_cases();dom_classic_statics_sweep();}
     if(dom_part("modern")){dom_modern_cases();}
     if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
+    if(dom_part("frame-write")){dom_frame_write_cases();}
     if(dom_part("members")){dom_members_cases();}
     if(dom_part("name-only")){dom_name_only_cases();}
     if(dom_part("names")){dom_names_cases();}

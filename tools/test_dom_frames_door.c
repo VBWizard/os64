@@ -13,6 +13,7 @@
 #include <html/html.h>
 #include <page/page.h>
 #include <way/origin.h>
+#include <way/sandbox.h>
 #include <os64/js.h>
 #include <os64/js_engine.h>
 #include <stdio.h>
@@ -190,6 +191,9 @@ static size_t door_memory_scale = 1;
 /* The fallback base a page opened now is handed (os64_dom_options_t
  * .base_url); NULL, its address. */
 static const char *door_root_base;
+/* The sandbox word a page opened now is made with (os64_dom_options_t
+ * .sandbox); 0, none. */
+static uint32_t door_root_sandbox;
 
 static bool door_open_at(DoorPage *page, bool modern, bool settings, const char *html,
     const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live, const char *url);
@@ -231,6 +235,7 @@ static bool door_open_at(DoorPage *page, bool modern, bool settings, const char 
     DoorDocument d = door_parse(html);
     os64_dom_options_t options = door_options(url ? url : "https://a.test/parent", modern);
     if (!url) options.base_url = door_root_base;
+    options.sandbox = door_root_sandbox;
     os64_dom_admission_t admission = provider || live
         ? os64_dom_create_in_realm_with_origin_and_audio(page->cluster, page->realm,
             d.document, d.state, &options, &origin, provider, live, &out)
@@ -2786,9 +2791,9 @@ static void door_keep_refusals(door_settled_fn settled)
     door_check(!os64_dom_context_keeps(blank.context, 1, &page.b) && !os64_dom_context_keeps(blank.context, 1, &opaque)
         && !os64_dom_context_keeps(blank.context, 2, &page.a) && !os64_dom_context_keeps(blank.context, 1, NULL),
         "frames door keep refusals: another origin, an opaque one, another generation and no origin do not");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
-    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE, NULL, NULL};
-    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     bool refused = !os64_dom_context_keep_prepare(blank.context, 2, blank.child.binding, &arrival, &out) &&
         out.status == OS64_JS_BAD_ARGUMENT;
     refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, page.binding, &arrival, &out) &&
@@ -2892,7 +2897,7 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "frames door keep: the second request has its head");
     door_heard_is(heard, "", "frames door keep: nothing heard before");
 
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     /* Every allocation the prepare makes, refused in turn: each refusal
      * leaves the window as it was. */
     os64_dom_keep_t *keep = NULL;
@@ -3041,7 +3046,7 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
         "performance.mark('before');assert(performance.now()===1000,String(performance.now()));"
         "assert(performance.timeOrigin===1234000,String(performance.timeOrigin));",
         "frames door keep clock: the blank's clock");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, &same};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, &same, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3142,7 +3147,7 @@ static void door_keep_image_cases(door_settled_fn settled)
         "globalThis.md=document.implementation.createHTMLDocument('');globalThis.mi=md.createElement('img');"
         "mi.src='https://a.test/j.png';md.body.appendChild(mi);",
         "frames door keep images: an image in the about:blank and one in a made document");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3259,7 +3264,7 @@ static void door_keep_classic_cases(door_settled_fn settled)
      * a Selection class first asked for now would land. */
     static JSClassID taken[1024];
     for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) (void)os64_js_class_id(&taken[i]);
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3324,7 +3329,7 @@ static void door_keep_timeout_cases(door_settled_fn settled)
         "globalThis.c=new AbortController();"
         "fetch('https://a.test/f',{signal:c.signal}).then(()=>ran.push('fetch-ok'),e=>ran.push('fetch:'+e.name));",
         "frames door keep timeout: a request with a timeout out, and a fetch with a signal");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(net.started == 2 && keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3360,7 +3365,7 @@ static void door_keep_commit_refusals(door_settled_fn settled)
     static char heard[256];
     heard[0] = 0;
     door_census(window, heard);
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     os64_dom_keep_t *outlived = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     door_check(keep && outlived, "frames door keep commit refusals: two records");
@@ -3573,7 +3578,7 @@ static void door_keep_transition_cases(door_settled_fn settled)
     DoorBlank blank = door_blank(&page, "one");
     door_check(blank.context != NULL, "frames door keep transition: an initial context");
     if (!blank.context) { door_close(&page); return; }
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     door_run(blank.child.realm, "document.addEventListener('transitionend',()=>{});",
         "frames door keep transition: a listener");
     os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL,
@@ -3824,7 +3829,7 @@ static void door_origin_keep_cases(door_settled_fn settled)
     door_run(blank.child.realm, "localStorage.setItem('born','1');",
         "frames door origin keep: the born about:blank touches storage");
     door_check(!strcmp(store.origin, "https://a.test"), "frames door origin keep: as its parent's origin");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -4043,7 +4048,7 @@ static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
     /* The keep: the arrival's fallback base, handed or not, replaces the
      * about:blank's; its copy is one more allocation the prepare may be
      * refused. */
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(based.context, 1, based.child.binding, &arrival, &out);
     os64_html_parser_t *parser = keep ? door_arrival_parser(based.document) : NULL;
     door_check(parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -4055,7 +4060,7 @@ static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "assert(read.a==='https://a.test/x.html',read.a);",
         "frames door base: the arrival's own address is its fallback base");
 
-    os64_dom_keep_arrival_t inheriting = {"about:blank", NULL, &page.a, OS64_DOM_NO_DATE, "https://a.test/q/", NULL};
+    os64_dom_keep_arrival_t inheriting = {"about:blank", NULL, &page.a, OS64_DOM_NO_DATE, "https://a.test/q/", NULL, 0};
     keep = NULL;
     bool swept = true;
     for (size_t at = 1; at < 64 && !keep; at++) {
@@ -4082,6 +4087,465 @@ static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "frames door base: the door is asked the addresses the handed base resolves");
     door_close(&page);
     door_check(settled(), "frames door base: teardown returns every allocation");
+}
+
+/* THE SANDBOX (IFRAME.md § Sandbox, as built in F3.3a): the word a binding
+ * is made with, the two rules that bind it to its parent and its origin,
+ * and each door libdom shuts by it. */
+static const char door_sandbox_html[] =
+    "<!doctype html><html><head><title>sandboxed</title></head><body>"
+    "<p id=inside onclick='globalThis.clicked=(globalThis.clicked|0)+1'>inside</p>"
+    "<form id=f action='/sent'><input name=q value=v></form>"
+    "<script id=classic>globalThis.parsed=1</script>"
+    "<script id=module type=module>globalThis.parsed=2</script>"
+    "<script id=map type=importmap>{\"imports\":{}}</script></body></html>";
+
+/* What a sandboxed binding told its host: the sandbox's refusals, the
+ * scripts a verb offered, the alerts shown. With `probe` set, the refusal
+ * hook asks the binding for an import map, as a host calling back in from
+ * inside the hook would, and keeps the answer in `inside`. */
+typedef struct {
+    unsigned told, offered, alerts;
+    char last[96];
+    os64_dom_t *probe;
+    os64_js_status_t inside;
+} DoorSandboxHeard;
+
+static bool door_sandbox_map_entry(void *opaque, const char *scope, const char *key, const char *value);
+
+static void door_sandbox_refused(void *opaque, const char *sentence)
+{
+    DoorSandboxHeard *h = opaque;
+    h->told++;
+    snprintf(h->last, sizeof(h->last), "%s", sentence);
+    if (h->probe) {
+        const os64_dom_import_map_walk_t walk = {NULL, door_sandbox_map_entry};
+        os64_js_outcome_t out;
+        h->inside = os64_dom_import_map(h->probe, "map", "{}", 2, &walk, &out);
+    }
+}
+
+static os64_dom_script_answer_t door_sandbox_offered(void *opaque, const os64_html_node_t *script)
+{
+    (void)script;
+    ((DoorSandboxHeard *)opaque)->offered++;
+    return OS64_DOM_SCRIPT_RUN;
+}
+
+static void door_sandbox_alert(void *opaque, const char *utf8, size_t length)
+{
+    (void)utf8;
+    (void)length;
+    ((DoorSandboxHeard *)opaque)->alerts++;
+}
+
+static os64_dom_options_t door_sandbox_options(const char *url, bool modern, uint32_t word, DoorSandboxHeard *heard)
+{
+    os64_dom_options_t options = door_options(url, modern);
+    options.sandbox = word;
+    options.host_opaque = heard;
+    options.sandbox_refused = door_sandbox_refused;
+    options.script_connected = door_sandbox_offered;
+    options.alert = door_sandbox_alert;
+    options.alert_opaque = heard;
+    return options;
+}
+
+/* A child of `origin` showing `html` with sandbox word `word`, not yet in a
+ * context; its document goes to `*document` when that is not NULL. */
+static os64_dom_child_t door_sandbox_child(DoorPage *page, const way_origin_t *origin, const char *html,
+    uint32_t word, DoorSandboxHeard *heard, os64_html_document_t **document, os64_js_outcome_t *out)
+{
+    DoorDocument d = door_parse(html);
+    if (document) *document = d.document;
+    os64_dom_options_t options = door_sandbox_options("https://a.test/sandboxed", page->modern, word, heard);
+    os64_dom_installation_t installation = door_installation();
+    os64_dom_child_t child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options,
+        &installation, origin, out);
+    door_unconsumed(&d, child.consumed);
+    return child;
+}
+
+/* The navigation a sandboxed frame asks, as the policy is handed it. */
+typedef struct {
+    unsigned asked;
+    uint64_t restrictions;
+} DoorSandboxNav;
+
+static bool door_sandbox_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    (void)opaque; (void)source; (void)target;
+    snapshot->target_loaded = true;
+    snapshot->restrictions = 0xdead;
+    return true;
+}
+
+static bool door_sandbox_allow(void *opaque, const os64_dom_frame_nav_request_t *request,
+    os64_dom_frame_nav_phase_t phase)
+{
+    DoorSandboxNav *nav = opaque;
+    if (phase == OS64_DOM_FRAME_NAV_ENQUEUE) {
+        nav->asked++;
+        nav->restrictions = request->snapshot.restrictions;
+    }
+    return false;
+}
+
+static bool door_sandbox_map_entry(void *opaque, const char *scope, const char *key, const char *value)
+{
+    (void)opaque; (void)scope; (void)key; (void)value;
+    return true;
+}
+
+/* Invariants 1 and 2: a frame's word holds its parent's, and a word that
+ * refuses an origin is refused a tuple one, at every door that makes a
+ * binding or gives a window a document. */
+static void door_sandbox_invariant_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorSandboxHeard heard = {0};
+    door_root_sandbox = WAY_SANDBOX_FORMS;
+    bool opened = door_open(&page, true, true) && door_root(&page);
+    door_root_sandbox = 0;
+    door_check(opened, "frames door sandbox: a parent whose sandbox refuses forms");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+
+    os64_dom_child_t lacking = door_sandbox_child(&page, &page.a, door_child_html, WAY_SANDBOX_SCRIPTS, &heard,
+        NULL, &out);
+    os64_dom_context_result_t made = os64_dom_context_create(page.cluster, page.context, lacking.binding, one,
+        "first", &out);
+    door_check(lacking.state == OS64_DOM_CHILD_ACTIVE && !made.context && !made.consumed &&
+        out.status == OS64_JS_BAD_ARGUMENT, "frames door sandbox: a child whose word lacks its parent's bit is refused");
+    os64_dom_child_t holding = door_sandbox_child(&page, &page.a, door_child_html,
+        WAY_SANDBOX_FORMS | WAY_SANDBOX_SCRIPTS, &heard, NULL, &out);
+    made = os64_dom_context_create(page.cluster, page.context, holding.binding, one, "first", &out);
+    door_check(made.context && made.consumed, "frames door sandbox: a child whose word holds its parent's is made");
+    os64_dom_child_t plain = door_child(&page, &page.a, "https://a.test/plain");
+    door_check(os64_dom_context_replace(made.context, 1, plain.binding, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door sandbox: a replacement whose word lacks the parent's bit is refused");
+    os64_dom_child_t blank_lacking = door_sandbox_child(&page, &page.a, door_blank_html, 0, &heard, NULL, &out);
+    door_check(!os64_dom_context_create_initial(page.cluster, page.context, blank_lacking.binding, two, "second",
+        &out).context && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door sandbox: an initial about:blank whose word lacks the parent's bit is refused");
+
+    door_check(door_sandbox_child(&page, &page.a, door_child_html, WAY_SANDBOX_FORMS | WAY_SANDBOX_ORIGIN, &heard,
+        NULL, &out).state != OS64_DOM_CHILD_ACTIVE && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door sandbox: a word refusing an origin is refused a tuple origin");
+    way_origin_t opaque;
+    door_check(os64_dom_cluster_opaque_origin(page.cluster, &opaque) &&
+        door_sandbox_child(&page, &opaque, door_child_html, WAY_SANDBOX_FORMS | WAY_SANDBOX_ORIGIN, &heard, NULL,
+        &out).state == OS64_DOM_CHILD_ACTIVE, "frames door sandbox: ... and given an opaque one");
+    DoorDocument d = door_parse(door_child_html);
+    os64_dom_options_t options = door_sandbox_options("https://a.test/realm", true, WAY_SANDBOX_ORIGIN, &heard);
+    os64_dom_admission_t admitted = os64_dom_create_in_realm_with_origin(page.cluster, page.realm, d.document,
+        d.state, &options, &page.a, &out);
+    door_unconsumed(&d, admitted.consumed);
+    door_check(!admitted.binding && !admitted.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door sandbox: a binding made in a realm is refused a tuple origin too");
+    door_close(&page);
+    door_check(settled(), "frames door sandbox invariants: teardown returns every allocation");
+
+    /* The keep: the arrival's word holds the parent's, refuses a tuple
+     * origin when it refuses an origin, and is the window's from the commit,
+     * with every door heard from again. */
+    door_root_sandbox = WAY_SANDBOX_POINTER_LOCK;
+    opened = door_open(&page, true, true) && door_root(&page);
+    door_root_sandbox = 0;
+    door_check(opened, "frames door sandbox keep: a parent whose sandbox refuses pointer lock");
+    DoorSandboxHeard born = {0};
+    DoorDocument bd = door_parse(door_blank_html);
+    options = door_sandbox_options("about:blank", true, WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_MODALS, &born);
+    options.readiness = OS64_DOM_COMPLETE;
+    os64_dom_installation_t installation = door_installation();
+    os64_html_document_t *blank_document = bd.document;
+    os64_dom_child_t blank = os64_dom_create_child_with_origin(page.cluster, bd.document, bd.state, &options,
+        &installation, &page.a, &out);
+    door_unconsumed(&bd, blank.consumed);
+    os64_dom_context_t *context = blank.state == OS64_DOM_CHILD_ACTIVE
+        ? os64_dom_context_create_initial(page.cluster, page.context, blank.binding,
+              door_find(page.document->document, "one"), "one", &out).context : NULL;
+    door_check(context != NULL, "frames door sandbox keep: a sandboxed born about:blank");
+    door_run(blank.realm, "alert('one');alert('two');assert(confirm('?')===false&&prompt('?')===null);",
+        "frames door sandbox keep: the born window's dialogs");
+    door_check(born.alerts == 0 && born.told == 1, "frames door sandbox keep: none shown, one line told");
+    door_run(blank.realm, "globalThis.fired=0;setTimeout(()=>{fired=1},0);setInterval(()=>{fired=2},5);",
+        "frames door sandbox keep: the born window sets timers");
+    door_check(os64_dom_timer_next(blank.binding) != UINT64_MAX, "frames door sandbox keep: they are queued");
+    os64_dom_keep_arrival_t lacking_arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
+        WAY_SANDBOX_SCRIPTS};
+    os64_dom_keep_arrival_t tuple_arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
+        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_ORIGIN};
+    door_check(!os64_dom_context_keep_prepare(context, 1, blank.binding, &lacking_arrival, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT, "frames door sandbox keep: an arrival lacking the parent's bit is refused");
+    door_check(!os64_dom_context_keep_prepare(context, 1, blank.binding, &tuple_arrival, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door sandbox keep: an arrival refusing an origin is refused its tuple one");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
+        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_MODALS | WAY_SANDBOX_SCRIPTS};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(context, 1, blank.binding, &arrival, &out);
+    os64_html_parser_t *parser = blank.consumed ? door_arrival_parser(blank_document) : NULL;
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door sandbox keep: the keep");
+    if (parser) door_arrival_feed(parser, door_arrived_html);
+    else os64_dom_context_keep_abandon(keep);
+    door_check(!os64_dom_timer_fire(blank.binding, UINT64_MAX / 2, &out) &&
+        os64_dom_timer_next(blank.binding) == UINT64_MAX,
+        "frames door sandbox keep: the old document's timers meet the arrival's word and go unrun");
+    door_run(blank.realm, "assert(fired===0,'unrun');alert('three');", "frames door sandbox keep: the arrival's dialog");
+    door_check(born.alerts == 0 && born.told == 2, "frames door sandbox keep: the arrival's door is heard from again");
+    door_close(&page);
+    door_check(settled(), "frames door sandbox keep: teardown returns every allocation");
+
+    /* A binding of its own is refused a word refusing an origin: it has no
+     * opaque origin to be given. */
+    DoorDocument own = door_parse(door_child_html);
+    os64_js_config_t config = {.limits = {64u << 20, 256 * 1024, 64 * 1024, 1000, 100}};
+    os64_js_runtime_t *runtime = NULL;
+    if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &runtime, &out) != OS64_JS_OK)
+        runtime = NULL;
+    options = door_sandbox_options("https://a.test/own", true, WAY_SANDBOX_ORIGIN, &heard);
+    os64_dom_t *refused = runtime ? os64_dom_create(runtime, own.document, own.state, &options, &out) : NULL;
+    door_check(runtime && !refused && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door sandbox: a binding of its own refusing an origin is refused");
+    if (refused) { os64_dom_drain(refused); os64_dom_free(refused); }
+    if (runtime) os64_js_destroy(runtime);
+    door_unconsumed(&own, false);
+    door_check(settled(), "frames door sandbox: the refused binding leaves nothing behind");
+
+    /* No origin at all would be its address's: a child made with none
+     * (os64_dom_create_child; the door's entry needs an origin whatever
+     * the word) is refused a word refusing an origin, and made without. A
+     * page of its own, since a member with no origin holds every later
+     * context back. */
+    door_check(door_open(&page, true, true), "frames door sandbox: a cluster for children with no origin");
+    for (int refusing = 1; refusing >= 0; refusing--) {
+        DoorDocument nd = door_parse(door_child_html);
+        os64_dom_options_t none_options = door_sandbox_options("https://a.test/none", true,
+            refusing ? WAY_SANDBOX_FORMS | WAY_SANDBOX_ORIGIN : WAY_SANDBOX_FORMS, &heard);
+        os64_dom_installation_t none_installation = door_installation();
+        os64_dom_child_t none = os64_dom_create_child(page.cluster, nd.document, nd.state, &none_options,
+            &none_installation, &out);
+        door_unconsumed(&nd, none.consumed);
+        door_check(refusing ? none.state != OS64_DOM_CHILD_ACTIVE && out.status == OS64_JS_BAD_ARGUMENT
+                            : none.state == OS64_DOM_CHILD_ACTIVE,
+            refusing ? "frames door sandbox: ... and no origin at all, which would be its address's"
+                     : "frames door sandbox: a child with no origin and a word keeping one is made");
+    }
+    door_close(&page);
+    door_check(settled(), "frames door sandbox: the children with no origin leave nothing behind");
+}
+
+/* A window handler across a keep: one compiled from the old document's
+ * body attribute is the old document's and goes with it, so the arrival's
+ * attribute of the same text is a new set, which a word refusing scripts
+ * never compiles; one assigned as a function is the kept window's own and
+ * still runs. The twin with no sandbox compiles the arrival's attribute. */
+static void door_sandbox_handler_keep_cases(door_settled_fn settled)
+{
+    static const char arrived[] =
+        "<!DOCTYPE html><html><head></head><body onmessage=\"globalThis.attr_heard=1\"></body></html>";
+    for (int flagged = 1; flagged >= 0; flagged--) {
+        DoorPage page;
+        os64_js_outcome_t out;
+        door_check(door_open(&page, true, true) && door_root(&page), "frames door sandbox handlers: a parent");
+        DoorBlank blank = door_blank(&page, "one");
+        door_check(blank.context != NULL, "frames door sandbox handlers: a born about:blank with no sandbox");
+        door_run(blank.child.realm,
+            "document.body.setAttribute('onmessage','globalThis.attr_heard=1');"
+            "assert(typeof onmessage==='function','compiled');"
+            "onhashchange=()=>{globalThis.fn_heard=1};",
+            "frames door sandbox handlers: one compiled from the body, one assigned");
+        os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
+            flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0};
+        os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+        os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
+        door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+            "frames door sandbox handlers: the keep");
+        if (parser) door_arrival_feed(parser, arrived);
+        else os64_dom_context_keep_abandon(keep);
+        door_run(blank.child.realm,
+            flagged ? "dispatchEvent(new Event('message'));dispatchEvent(new Event('hashchange'));"
+                      "assert(globalThis.attr_heard===undefined,'attribute');assert(onmessage===null,'none');"
+                      "assert(globalThis.fn_heard===1,'assigned');"
+                    : "dispatchEvent(new Event('message'));dispatchEvent(new Event('hashchange'));"
+                      "assert(globalThis.attr_heard===1,'attribute');assert(globalThis.fn_heard===1,'assigned');",
+            flagged ? "frames door sandbox handlers: the old attribute's handler is silent, the assigned one heard"
+                    : "frames door sandbox handlers: with no sandbox the arrival's attribute is compiled");
+        door_close(&page);
+        door_check(settled(), "frames door sandbox handlers: teardown returns every allocation");
+    }
+}
+
+/* Each door a sandbox without allow-scripts, allow-forms and allow-modals
+ * shuts, beside the same door open in a child with no sandbox; the hook
+ * hears one line per door per document, and nothing allocates after the
+ * first. What the flagged realm's own callbacks are handed by another
+ * realm still runs, as it does in Chrome (DEBTS.md). */
+static void door_sandbox_door_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorSandboxNav nav = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &nav, .snapshot = door_sandbox_snapshot,
+                                          .allow = door_sandbox_allow};
+    door_check(door_open(&page, true, true) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door sandbox doors: a parent and a policy");
+    DoorSandboxHeard shut = {0}, open = {0};
+    os64_html_document_t *shut_document = NULL, *open_document = NULL;
+    const uint32_t word = WAY_SANDBOX_SCRIPTS | WAY_SANDBOX_AUTOMATIC | WAY_SANDBOX_FORMS | WAY_SANDBOX_MODALS |
+        WAY_SANDBOX_DOMAIN | WAY_SANDBOX_TOP;
+    os64_dom_child_t sandboxed = door_sandbox_child(&page, &page.a, door_sandbox_html, word, &shut, &shut_document, &out);
+    os64_dom_child_t free_child = door_sandbox_child(&page, &page.a, door_sandbox_html, 0, &open, &open_document, &out);
+    door_check(os64_dom_context_create(page.cluster, page.context, sandboxed.binding,
+        door_find(page.document->document, "one"), "first", &out).context &&
+        os64_dom_context_create(page.cluster, page.context, free_child.binding,
+        door_find(page.document->document, "two"), "second", &out).context,
+        "frames door sandbox doors: a sandboxed child and a free one");
+
+    /* The parser's scripts: start answers 0 for each kind and tells once.
+     * The host, called back from inside the hook, is refused as
+     * re-entrant. */
+    shut.probe = sandboxed.binding;
+    shut.inside = OS64_JS_OK;
+    const char *kinds[] = {"classic", "module", "map"};
+    for (int i = 0; i < 3; i++) {
+        char name[96];
+        snprintf(name, sizeof(name), "frames door sandbox doors: the parser's %s script is not to run", kinds[i]);
+        door_check(os64_dom_script_start(sandboxed.binding, door_find(shut_document->document, kinds[i])) == 0 &&
+            os64_dom_script_start(free_child.binding, door_find(open_document->document, kinds[i])) == 1, name);
+    }
+    door_check(shut.told == 1 && open.told == 0 && strstr(shut.last, "allow-scripts"),
+        "frames door sandbox doors: three refused scripts are one line");
+    door_check(shut.inside == OS64_JS_BUSY, "frames door sandbox doors: a host call from inside the hook is busy");
+    shut.probe = NULL;
+    const os64_dom_import_map_walk_t walk = {NULL, door_sandbox_map_entry};
+    door_check(os64_dom_import_map(sandboxed.binding, "map", "{\"imports\":{}}", 14, &walk, &out) ==
+        OS64_JS_BAD_ARGUMENT && os64_dom_import_map(free_child.binding, "map", "{\"imports\":{}}", 14, &walk, &out) ==
+        OS64_JS_OK, "frames door sandbox doors: an import map is refused its parse");
+
+    /* A script a verb connects: started, never offered. */
+    const char *insert =
+        "const d=document.getElementById('%s').contentDocument;"
+        "const s=d.createElement('script');s.textContent='globalThis.inserted=1';d.body.appendChild(s);";
+    char script[512];
+    snprintf(script, sizeof(script), insert, "one");
+    door_run(page.realm, script, "frames door sandbox doors: the parent inserts a script in the sandboxed child");
+    snprintf(script, sizeof(script), insert, "two");
+    door_run(page.realm, script, "frames door sandbox doors: ... and in the free one");
+    door_check(shut.offered == 0 && open.offered == 1, "frames door sandbox doors: only the free child's is offered");
+    door_run(sandboxed.realm, "assert(typeof inserted==='undefined','not run');",
+        "frames door sandbox doors: the sandboxed child ran nothing");
+    door_run(free_child.realm, "assert(inserted===1,'run');", "frames door sandbox doors: the free child ran it");
+
+    /* Handler attributes read as none and never run; a function the parent
+     * sets runs. */
+    door_run(sandboxed.realm,
+        "const p=document.getElementById('inside');assert(p.onclick===null,'no handler');p.click();"
+        "assert(typeof clicked==='undefined','not run');",
+        "frames door sandbox doors: a handler attribute is none and does not run");
+    door_run(free_child.realm,
+        "const p=document.getElementById('inside');assert(typeof p.onclick==='function','a handler');p.click();"
+        "assert(clicked===1,'run');",
+        "frames door sandbox doors: ... and is a function that runs where nothing is sandboxed");
+    door_run(page.realm,
+        "const w=document.getElementById('one').contentWindow;globalThis.heard=0;"
+        "w.document.getElementById('inside').addEventListener('click',()=>{heard++});"
+        "w.document.getElementById('inside').onclick=()=>{heard+=10};"
+        "w.document.getElementById('inside').click();assert(heard===11,'the parent\\'s run: '+heard);"
+        "assert(w.eval('1+1')===2,'eval from outside');",
+        "frames door sandbox doors: the parent's listeners and its call of eval run, as Chrome's do");
+
+    /* Timers answer ids and queue nothing; clearing one is fine. */
+    door_run(sandboxed.realm,
+        "const a=setTimeout(()=>{},0),b=setInterval('x',1),c=setTimeout(Function('globalThis.t=1'),0);"
+        "assert(a>0&&b>a&&c>b,'fresh ids');clearTimeout(a);clearInterval(b);",
+        "frames door sandbox doors: a sandboxed window's timers answer ids");
+    door_check(os64_dom_timer_next(sandboxed.binding) == UINT64_MAX,
+        "frames door sandbox doors: ... and none is queued");
+    door_run(free_child.realm, "setTimeout(()=>{},0);", "frames door sandbox doors: a free window's timer");
+    door_check(os64_dom_timer_next(free_child.binding) != UINT64_MAX, "frames door sandbox doors: ... is queued");
+
+    /* Scripting is disabled for the document: noscript parses as markup. */
+    door_run(sandboxed.realm,
+        "document.body.insertAdjacentHTML('beforeend','<noscript><b id=ns></b></noscript>');"
+        "assert(document.getElementById('ns')!==null,'parsed');",
+        "frames door sandbox doors: noscript's content is markup where scripting is disabled");
+    door_run(free_child.realm,
+        "document.body.insertAdjacentHTML('beforeend','<noscript><b id=ns></b></noscript>');"
+        "assert(document.getElementById('ns')===null,'text');",
+        "frames door sandbox doors: ... and text where it is enabled");
+
+    /* Forms: nothing validated, fired or asked. */
+    const char *form =
+        "globalThis.submits=0;const f=document.getElementById('f');"
+        "f.addEventListener('submit',e=>{submits++;e.preventDefault()});f.requestSubmit();f.submit();";
+    door_run(sandboxed.realm, form, "frames door sandbox doors: a sandboxed form is submitted twice");
+    door_run(sandboxed.realm, "assert(submits===0,'no event');", "frames door sandbox doors: ... and fires nothing");
+    door_run(free_child.realm, form, "frames door sandbox doors: a free form is submitted");
+    door_run(free_child.realm, "assert(submits===1,'its event');", "frames door sandbox doors: ... and fires submit");
+
+    /* Modals: nothing shown; confirm false, prompt null. */
+    door_run(sandboxed.realm, "alert('a');assert(confirm('b')===false&&prompt('c')===null,'answers');",
+        "frames door sandbox doors: a sandboxed window's dialogs");
+    door_run(free_child.realm, "alert('a');", "frames door sandbox doors: a free window's alert");
+    door_check(shut.alerts == 0 && open.alerts == 1, "frames door sandbox doors: only the free alert is shown");
+
+    /* document.domain: a SecurityError, allow-same-origin or not. */
+    door_run(sandboxed.realm, "denied(()=>{document.domain='a.test'});",
+        "frames door sandbox doors: a sandboxed document may not set its domain");
+    door_run(free_child.realm, "document.domain='a.test';", "frames door sandbox doors: a free one may");
+    door_check(shut.told == 4 && open.told == 0,
+        "frames door sandbox doors: scripts, forms, modals and domain are one line each");
+
+    /* The navigation a sandboxed frame asks carries its word. */
+    door_run(sandboxed.realm, "try{top.location.href='/away'}catch(e){}",
+        "frames door sandbox doors: the sandboxed child navigates its top");
+    door_check(nav.asked == 1 && nav.restrictions == word,
+        "frames door sandbox doors: the request's restrictions are the source's word, not the snapshot's");
+
+    /* No allocation after the first refusal of a door. */
+    door_run(page.realm,
+        "const d=document.getElementById('one').contentDocument;"
+        "for(let i=0;i<200;i++){const s=d.createElement('script');s.id='s'+i;s.textContent='1';d.head.append(s)}",
+        "frames door sandbox doors: 200 more scripts, never started");
+    os64_dom_t *binding = sandboxed.binding;
+    const os64_html_node_t *nodes[200];
+    bool found = true;
+    for (int i = 0; i < 200; i++) {
+        char id[8];
+        snprintf(id, sizeof(id), "s%d", i);
+        nodes[i] = door_find(shut_document->document, id);
+        found = found && nodes[i] != NULL;
+    }
+    door_check(found, "frames door sandbox doors: the scripts are found");
+    cut(1);
+    bool refused = true;
+    for (int i = 0; found && i < 200; i++) refused = refused && os64_dom_script_start(binding, nodes[i]) == 0;
+    door_check(refused && !cut_end() && shut.told == 4,
+        "frames door sandbox doors: 200 refusals after the first allocate nothing and tell nothing");
+    door_close(&page);
+    door_check(settled(), "frames door sandbox doors: teardown returns every allocation");
+
+    /* A retired binding tells its host nothing: a sandboxed document its
+     * frame replaced, asked to start a script after it. */
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door sandbox retired: a parent");
+    DoorSandboxHeard gone = {0};
+    os64_html_document_t *gone_document = NULL;
+    os64_dom_child_t retiring = door_sandbox_child(&page, &page.a, door_sandbox_html, WAY_SANDBOX_SCRIPTS, &gone,
+        &gone_document, &out);
+    os64_dom_context_t *frame = os64_dom_context_create(page.cluster, page.context, retiring.binding,
+        door_find(page.document->document, "one"), "first", &out).context;
+    os64_dom_child_t after = door_child(&page, &page.a, "https://a.test/after");
+    door_check(frame && os64_dom_context_replace(frame, 1, after.binding, &out) == OS64_JS_OK,
+        "frames door sandbox retired: the sandboxed document is replaced");
+    os64_dom_script_start(retiring.binding, door_find(gone_document->document, "classic"));
+    door_check(gone.told == 0, "frames door sandbox retired: its refusal is told to nobody");
+    door_close(&page);
+    door_check(settled(), "frames door sandbox retired: teardown returns every allocation");
 }
 
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
@@ -4129,4 +4593,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_origin_keep_cases(settled);
     door_file_origin_cases(settled);
     door_origin_cases(settled);
+    door_sandbox_invariant_cases(settled);
+    door_sandbox_door_cases(settled, cut, cut_end);
+    door_sandbox_handler_keep_cases(settled);
 }

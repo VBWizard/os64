@@ -114,6 +114,90 @@ typedef struct {
     const char *message;
 } os64_dom_script_ran_t;
 
+/* THE WINDOW'S DOCUMENT REOPENED (docs/design/pending/IFRAME.md § A
+ * frame's document reopened): the host's half of open(), write() and
+ * close() on a window's document once its own parse is not running a
+ * script, which builds the document again in the same node, as HTML's
+ * document open steps do. The binding asks; the host owns the parser and
+ * the load.
+ *
+ * insertion: the question write() and open() ask first. POINT: a script
+ * the document's parser stopped at, or one it wrote, is running, so a
+ * write goes in at its insertion point (options.write) and open() answers
+ * the document unchanged. NONE_IGNORED: none, and a script that holds
+ * writes off is running (HTML's ignore-destructive-writes counter: a
+ * script from a file, or a module, of this document), so a
+ * write is ignored; open() takes it as NONE. NONE: none.
+ *
+ * prepare: open()'s first change, made before anything of the document
+ * changes: the host makes the parse that builds it again (libhtml's
+ * reopen parser, html.h § A REOPEN) and ends the load in hand, whatever
+ * state it is in. OK, or a refusal that leaves everything as it was:
+ * BAD_ARGUMENT for a document the host does not reopen (open() throws
+ * InvalidStateError), another libhtml status for a limit (thrown as the
+ * binding throws that status). NULL, or commit NULL: the document is
+ * never reopened, so open() and a write that finds no insertion point
+ * throw InvalidStateError before anything is readied (a write the
+ * insertion answers NONE_IGNORED is still ignored).
+ * commit: after the binding has erased the listeners and emptied the
+ * document, its address `url` from now on (copied): the host promotes
+ * the parse, which is the document's from then on. `muted`: the frame
+ * element is hearing a load the binding fires for this document's end
+ * (HTML's iframe load in progress), so the reopened document's loads must
+ * never reach it (HTML's mute iframe load flag, which the host keeps until
+ * the next document commits; the element names none of its ends). It
+ * answers nothing:
+ * an emptying that failed (no memory) is thrown by open() after it, and
+ * a host whose promote libhtml refuses (an element left) lets the parse
+ * go, so the document has none in hand and a later write opens again.
+ *
+ * append, resume and close: the parse made by prepare, its input text
+ * appended (`length` bytes of UTF-8, borrowed for the call), going on
+ * after a script the binding ran, and its input ended. Each answers
+ * libhtml's status, BAD_ARGUMENT when no such parse is in hand (the
+ * document was not reopened, or its parse is over), and what to do now
+ * in `*out`: `inside`, a classic script with no `src` the parse wrote and
+ * stopped at, which the binding runs inside the call (its connection
+ * told through options.script_connected, which the host answers RUN for
+ * it) and then calls resume; `end`, the end reached inside the call, and
+ * what of it fires now (OS64_DOM_WRITTEN_*: the readiness moves to
+ * interactive then complete in either case; DOMContentLoaded unless
+ * deferred scripts hold it; the window's load, then `element`'s load in
+ * the binding that owns it (NULL: no element hears one, as for a muted
+ * document), unless something holds the load). What is
+ * held is the host's to fire later, as the frame's tasks; a later
+ * dispatch that would move the readiness where it already is moves
+ * nothing (os64_dom_readiness_after).
+ *
+ * Each is called on the owner thread inside the script's task, with
+ * `host_opaque`, and must not enter JS. The table lives as long as the
+ * binding. With none, the window's document is never reopened: open()
+ * and write() find an insertion point by an empty write and throw
+ * InvalidStateError without one, and close() does nothing. */
+typedef enum {
+    OS64_DOM_INSERTION_NONE = 0,
+    OS64_DOM_INSERTION_POINT,
+    OS64_DOM_INSERTION_NONE_IGNORED
+} os64_dom_insertion_t;
+enum {
+    OS64_DOM_WRITTEN_ENDED = 1,
+    OS64_DOM_WRITTEN_DOM_LOADED = 2,
+    OS64_DOM_WRITTEN_LOAD = 4
+};
+typedef struct {
+    const os64_html_node_t *inside;
+    uint8_t end;
+    const os64_html_node_t *element;
+} os64_dom_written_t;
+typedef struct {
+    os64_dom_insertion_t (*insertion)(void *opaque);
+    int64_t (*prepare)(void *opaque);
+    void (*commit)(void *opaque, const char *url, bool muted);
+    int64_t (*append)(void *opaque, const char *utf8, size_t length, os64_dom_written_t *out);
+    int64_t (*resume)(void *opaque, os64_dom_written_t *out);
+    int64_t (*close)(void *opaque, os64_dom_written_t *out);
+} os64_dom_reopen_t;
+
 typedef struct {
     /* Covers binding-owned records, strings and live-query storage, including
      * staged allocations. Engine, document and control-state budgets remain
@@ -213,9 +297,13 @@ typedef struct {
      * for the host to hand to its parser (os64_html_parser_write): it answers
      * libhtml's status. OS64_HTML_BAD_ARGUMENT means there is no insertion
      * point, and the script gets InvalidStateError; anything else is not the
-     * script's business. An empty write asks without writing (open()). NULL
-     * is a host with no parser: every write is BAD_ARGUMENT. */
+     * script's business. An empty write asks without writing (open(), for
+     * a host with no `reopen`). NULL is a host with no parser: every write
+     * is BAD_ARGUMENT.
+     * reopen: the window's document reopened (os64_dom_reopen_t, above);
+     * NULL for a host that never reopens it. */
     int64_t (*write)(void *opaque, const char *utf8, size_t length);
+    const os64_dom_reopen_t *reopen;
     /* The host's microsecond clock, monotonic: performance.now() reads it
      * against the timing's origin. NULL reads now_ms's milliseconds. */
     uint64_t (*now_us)(void *opaque);
@@ -249,6 +337,16 @@ typedef struct {
      * task; the host records it and must not enter JS. NULL: the throw is
      * all anyone is told. */
     void (*refused)(void *opaque, const char *sentence);
+    /* The document's sandbox refused something it asked, `sentence`
+     * (static text) naming the door: a form's submission, a modal dialog,
+     * document.domain's setter, a script of its own. Told at most once per
+     * door per document, so a sandboxed page that asks a thousand times
+     * costs one line, and asking again after the first allocates and
+     * formats nothing. On the owner thread; the host records it and must
+     * not enter JS, and a call back into the binding from it is refused as
+     * re-entrant (BUSY); a retired binding tells nothing. NULL: the refusal
+     * is all anyone is told. */
+    void (*sandbox_refused)(void *opaque, const char *sentence);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or
      * an error the binding caught and reported itself (a listener's), of a
@@ -309,6 +407,14 @@ typedef struct {
      * and an entry outlives its store. NULL: URL.createObjectURL refuses,
      * as a page with no store has nowhere to name a Blob. */
     struct os64_dom_blob_store *blobs;
+    /* The document's sandboxing flag set (way/sandbox.h; IFRAME.md
+     * § Sandbox): 0, the default, is a document no sandbox touches. A set
+     * bit is a thing it is refused, and what libdom refuses is the doors
+     * IFRAME.md's as-built text lists. A frame's word may not lack a bit
+     * its parent's has (os64_dom_context_create and its siblings refuse
+     * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
+     * with a tuple origin or none (BAD_ARGUMENT). A worker is made with 0. */
+    uint32_t sandbox;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
@@ -2156,7 +2262,12 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * it reads attributes only and works without a binding. start marks a script
  * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
  * node not of its document. A script parsed by innerHTML, or copied from a started
- * one, is born started; a started script never runs again wherever it moves. */
+ * one, is born started; a started script never runs again wherever it moves.
+ * In a document whose sandbox refuses it scripts (options.sandbox has
+ * WAY_SANDBOX_SCRIPTS) start marks the script, answers 0 and tells the
+ * host's sandbox_refused once. A host MUST NOT run a script it was answered
+ * 0 for, classic, module or import map: the script is over, and a parser
+ * it would have blocked goes on with the parse at once. */
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
@@ -2181,7 +2292,9 @@ bool os64_dom_javascript_mime(const char *value, size_t length);
  * walked. The visitor table is copied for the walk. Retirement stops later
  * entries and returns REALM_RETIRED, including when the last visited entry
  * was accepted; the host must discard that partial result. Provider-reentrant
- * entry is refused. Owner thread, between tasks. */
+ * entry is refused, and so is a document whose sandbox refuses it scripts
+ * (BAD_ARGUMENT: os64_dom_script_start answered 0 for the element). Owner
+ * thread, between tasks. */
 typedef struct {
     void *opaque;
     bool (*entry)(void *opaque, const char *scope, const char *key, const char *value);

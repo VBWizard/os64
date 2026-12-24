@@ -185,7 +185,10 @@ os64_js_status_t os64_dom_import_map(os64_dom_t *dom, const char *name, const ch
     }
     if (!d_delivery_active(dom)) return outcome->status = OS64_JS_REALM_RETIRED;
     if (d_provider_busy(dom)) return outcome->status = OS64_JS_BUSY;
-    if (text[length] != '\0' || walk->entry == NULL) return outcome->status = OS64_JS_BAD_ARGUMENT;
+    /* A sandbox without allow-scripts runs no import map: start answered 0
+     * for its element, so the host had no map to ask about. */
+    if (text[length] != '\0' || walk->entry == NULL || d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))
+        return outcome->status = OS64_JS_BAD_ARGUMENT;
     struct DImportParse parse = {dom, text, length, *walk};
     if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) == OS64_JS_OK) {
         os64_js_outcome_t access, call;

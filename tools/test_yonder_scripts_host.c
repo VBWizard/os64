@@ -18614,15 +18614,11 @@ static void frames_script_cases(void) {
 
     /* document.write from the script a frame's parse is stopped at goes
      * into the frame's document at the script, and a script it writes runs
-     * there too; the page's document takes nothing. A timer's write, with
-     * no insertion point, throws as the page's does. */
+     * there too; the page's document takes nothing. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
                 "<p id=x>-</p><script>document.write('<p id=w>written</p><script>x.textContent=\"nested\"<\\/script>')"
-                "</script><p id=y>after</p><script>setTimeout(function(){try{document.write('late')}"
-                "catch(e){document.getElementById('y').textContent=e.name}},0)</script>");
+                "</script><p id=y>after</p>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
-    frames_scripts_settle();
-    now_ms+=1;
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
     {
@@ -18631,9 +18627,23 @@ static void frames_script_cases(void) {
     check(a!=NULL && a->load==NULL && w!=NULL && y!=NULL && os64_streq(frames_text_in(a,"w"),"written") &&
           os64_streq(frames_text_in(a,"x"),"nested") && probe_id_in(page_doc(&g.page),"w")==NULL,
           "frame scripts: document.write during a frame's parse writes into the frame's document, and its script runs");
-    check(a!=NULL && os64_streq(frames_text_in(a,"y"),"InvalidStateError"),
-          "frame scripts: a frame's timer has no insertion point: its document.write throws");
     }
+    frames_load_drop();
+
+    /* A frame's timer has no insertion point once its parse is over, so
+     * its write opens the document first, as other browsers' does (IFRAME.md
+     * § A frame's document reopened): the old document is gone and the
+     * written parse waits for more, the document loading. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=y>after</p><script>setTimeout(function(){document.write('<p id=late>late</p>')},0)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    now_ms+=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && probe_id_in(a->way.doc,"y")==NULL && os64_streq(frames_text_in(a,"late"),"late") &&
+          a->load!=NULL && a->load->state==FRAME_LOAD_WRITTEN,
+          "frame scripts: a frame's timer's write after its parse opens its document again");
     frames_load_drop();
 
     /* THE WRITER'S OWN PARSER, with others live: a frame writes while the
@@ -21892,7 +21902,9 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_modules.inc"
 #include "test_yonder_frames_keep.inc"
 #include "test_yonder_frames_clock.inc"
+#include "test_yonder_frames_written.inc"
 #include "test_yonder_frames_srcdoc.inc"
+#include "test_yonder_frames_blank.inc"
 #include "test_yonder_dsd_document.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -23235,7 +23247,8 @@ int main(void)
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
-         * load, its modules, its navigations and its srcdoc documents alone;
+         * load, its modules, its navigations, its srcdoc documents and the
+         * about:blank a script asks for alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23243,9 +23256,10 @@ int main(void)
          * =fonts-cost what page_fonts and a text measure cost, =left a
          * frame's request answered after its realm retired, =keep a
          * frame's first document in the window it was born with, =clock a
-         * frame's time origin and navigation timing, =srcdoc a
-         * frame's srcdoc document, =events a frame's load and its
-         * parent's, =dsd the
+         * frame's time origin and navigation timing, =written
+         * a frame's document reopened and written, =srcdoc a frame's
+         * srcdoc document, =blank an about:blank a script asks a frame
+         * for, =events a frame's load and its parent's, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, =all
@@ -23266,8 +23280,12 @@ int main(void)
             frames_keep_cases();
         } else if (os64_streq(only,"clock")) {
             frames_clock_cases();
+        } else if (os64_streq(only,"written")) {
+            frames_written_cases();
         } else if (os64_streq(only,"srcdoc")) {
             frames_srcdoc_cases();
+        } else if (os64_streq(only,"blank")) {
+            frames_blank_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
         } else if (os64_streq(only,"dsd")) {
@@ -23309,6 +23327,7 @@ int main(void)
             frames_navigation_asker_cases();
             frames_navigation_review_cases();
             frames_srcdoc_cases();
+            frames_blank_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -23730,7 +23749,9 @@ int main(void)
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();
+    frames_written_cases();
     frames_srcdoc_cases();
+    frames_blank_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

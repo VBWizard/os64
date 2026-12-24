@@ -45,7 +45,7 @@ bool d_window_document(os64_dom_t *dom, const os64_html_node_t *node)
 bool d_scripting(os64_dom_t *dom, const os64_html_node_t *node)
 {
     dom = d_owner(dom, node);
-    return dom->options.scripting && d_window_document(dom, node);
+    return dom->options.scripting && !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS) && d_window_document(dom, node);
 }
 
 int64_t d_made_in(os64_dom_t *dom, const os64_html_node_t *node, const os64_html_node_t *document)
