@@ -8,8 +8,11 @@ typedef enum {
     OS64_DOM_POINTER_BOUNDARY, OS64_DOM_POINTER_CANCEL
 } os64_dom_pointer_action_t;
 /* One normalized native sample. Coordinates and modifiers are captured before
- * callbacks; buttons uses the DOM bit order. hit is borrowed for the call and
- * may be NULL outside the document. Boundary updates do not synthesize motion. */
+ * callbacks; buttons uses the DOM bit order. event.at_us is the instant the
+ * host took the input, which every event the sample makes carries as its
+ * timeStamp (one input, one stamp, as other browsers give it); 0 stamps each
+ * event as it is made. hit is borrowed for the call and may be NULL outside
+ * the document. Boundary updates do not synthesize motion. */
 typedef struct {
     os64_dom_pointer_action_t action;
     os64_dom_event_t event;

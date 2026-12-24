@@ -452,6 +452,12 @@ typedef struct {
     // member's binding is made with (os64_dom_options_t.sandbox) and a
     // kept window's arrival carries; 0 for none.
     uint32_t sandbox;
+    // Its navigation timing as far as it has gone, copied at admission and
+    // at a renew: its origin is when the navigation that made it began, so
+    // a window made late reads the clock one made at once reads; later
+    // milestones arrive by yonder_scripts_mark. NULL: begun now (a renew
+    // keeps the window's origin and clears the milestones).
+    const os64_dom_timing_t *timing;
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
@@ -625,12 +631,13 @@ void yonder_frame_free(yonder_frame_t *frame);
 // the frames' turn takes it: what was asked and the address it resolved
 // to, whether libdom made it a replacement (the target not yet loaded and
 // no activation, or `replace()`), the source's transient activation when
-// it asked, and the asking document's address (`from`, the Referer),
+// it asked, the asking document's address (`from`, the Referer),
 // origin (the initiator), document base URL (`base`) and encryption as
-// they were at the ask, which an about:blank it asks for is made of. It
-// names no window of the source's: a request outlives its source
-// (frames.h § NAVIGATION), which may have been removed, replaced or
-// navigated since.
+// they were at the ask, which an about:blank it asks for is made of, and
+// when the ask was made on yonder's clock (`asked_us`, where its
+// navigation's time origin is). It names no window of the source's: a
+// request outlives its source (frames.h § NAVIGATION), which may have been
+// removed, replaced or navigated since.
 typedef struct {
     os64_dom_frame_nav_action_t action;
     bool replace, activated, encrypted;
@@ -638,6 +645,7 @@ typedef struct {
     char from[OS64_DOM_URL_MAX];
     char base[OS64_DOM_URL_MAX];
     way_origin_t origin;
+    uint64_t asked_us;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field

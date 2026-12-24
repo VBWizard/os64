@@ -1,0 +1,107 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>yonder: clocks</title>
+<!-- CLOCKS.md's acceptance page: every time a script reads on its page's
+     timeline. Each row shows what yonder reads beside what Chrome 159 read
+     on the same page; judge the two columns by eye. Click the button and
+     type a letter in the field for the input rows. Wants scripts = on, and
+     frames = on for the frame rows. -->
+<style>
+body { font: 15px sans-serif; margin: 16px; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #999; padding: 3px 8px; text-align: left; }
+td.n { font-family: monospace; }
+</style>
+</head>
+<body>
+<h1>Clocks</h1>
+<p><button id=button>Click me</button> <input id=field placeholder="type a letter"></p>
+<table>
+<thead><tr><th>Time</th><th>yonder</th><th>Chrome 159</th></tr></thead>
+<tbody id=rows></tbody>
+</table>
+<script>
+var rows = document.getElementById('rows');
+function round(v) { return typeof v === 'number' ? Math.round(v * 10) / 10 : v; }
+function row(id, label, chrome) {
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td></td><td class=n id="' + id + '">waiting</td><td class=n></td>';
+    tr.cells[0].textContent = label;
+    tr.cells[2].textContent = chrome;
+    rows.appendChild(tr);
+}
+function say(id, v) { document.getElementById(id).textContent = String(round(v)); }
+function spin(ms) { var e = performance.now() + ms; while (performance.now() < e) {} }
+function floored(v) { return Math.abs(v * 10 - Math.round(v * 10)) < 1e-6; }
+
+row('made', 'new Event().timeStamp minus now()', '0');
+row('floor', 'timeStamp floored to 0.1 ms (of 200)', '200');
+row('later', 'an Event dispatched 20 ms after it was made, in its listener', '-20.1');
+row('dcl', 'DOMContentLoaded timeStamp minus domContentLoadedEventStart', '0');
+row('load', 'load timeStamp minus loadEventStart', '0');
+row('message', 'message timeStamp minus now() in its listener (posted, then a 20 ms spin)', 'about -20');
+row('frame-made', 'a frame\'s new Event minus the frame\'s now()', '0');
+row('frame-top', 'a frame\'s new Event minus the top\'s now()', 'the frame origin\'s lead, negative');
+row('frame-now', 'the frame\'s now() called through the top', 'the frame\'s, not the top\'s');
+row('press', 'pointerdown = mousedown, pointerup = mouseup = click', 'true true');
+row('press-age', 'click timeStamp minus now() in its listener', 'about -0.2');
+row('key', 'keydown timeStamp, then input after it (input minus keydown)', '0 or more, a few tenths');
+
+var made = new Event('x');
+say('made', made.timeStamp - performance.now());
+var good = 0;
+for (var i = 0; i < 200; i++) if (floored(new Event('y').timeStamp)) good++;
+say('floor', good);
+var held = new Event('held');
+spin(20);
+addEventListener('held', function (e) { say('later', e.timeStamp - performance.now()); });
+dispatchEvent(held);
+
+document.addEventListener('DOMContentLoaded', function (e) {
+    var n = performance.getEntriesByType('navigation')[0];
+    say('dcl', n ? e.timeStamp - n.domContentLoadedEventStart : 'no entry');
+});
+addEventListener('load', function (e) {
+    var n = performance.getEntriesByType('navigation')[0];
+    say('load', n ? e.timeStamp - n.loadEventStart : 'no entry');
+    addEventListener('message', function (m) { say('message', m.timeStamp - performance.now()); });
+    postMessage('clock', '*');
+    spin(20);
+    var f = document.createElement('iframe');
+    document.body.appendChild(f);
+    var w = f.contentWindow;
+    if (!w || !w.performance) {
+        say('frame-made', 'no frame window');
+        say('frame-top', 'no frame window');
+        say('frame-now', 'no frame window');
+        return;
+    }
+    var e2 = new w.Event('f');
+    say('frame-made', e2.timeStamp - w.performance.now());
+    say('frame-top', e2.timeStamp - performance.now());
+    var theirs = w.performance.now, mine = performance.now();
+    var read = theirs.call(w.performance);
+    say('frame-now', read <= mine ? 'the frame\'s (' + round(read) + ' against ' + round(mine) + ')'
+                                  : 'the top\'s? (' + round(read) + ' against ' + round(mine) + ')');
+});
+
+var stamps = {};
+var press = document.getElementById('button');
+['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (type) {
+    press.addEventListener(type, function (e) { stamps[type] = e.timeStamp; });
+});
+press.addEventListener('click', function (e) {
+    say('press', (stamps.pointerdown === stamps.mousedown) + ' ' +
+                 (stamps.pointerup === stamps.mouseup && stamps.mouseup === stamps.click));
+    say('press-age', e.timeStamp - performance.now());
+});
+var field = document.getElementById('field'), keyAt = null;
+field.addEventListener('keydown', function (e) { keyAt = e.timeStamp; });
+field.addEventListener('input', function (e) {
+    say('key', keyAt === null ? 'no keydown' : round(e.timeStamp - keyAt));
+});
+</script>
+</body>
+</html>

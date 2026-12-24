@@ -443,6 +443,23 @@ static void pt_departure_cases(int policy)
     }
 }
 
+/* A port's message is stamped at its post (CLOCKS.md § 4): its task runs
+ * 5 ms later on the standalone window's clock (p2b's, which a case moves)
+ * and its timeStamp is the post. The clock is moved off 0 first, which is
+ * the host's "no instant". */
+static void pt_post_clock(PtWindow *w)
+{
+    p2b_advance(1000);
+    pt_script(w,
+        "const k=new MessageChannel();globalThis.k=k;k.port2.onmessage=e=>{globalThis.stamp=e.timeStamp};"
+        "globalThis.posted=performance.now();k.port1.postMessage('m');",
+        "a post's clock: posted");
+    p2b_advance(5);
+    pt_check(w, pt_drain(w) == 1, "a post's clock: delivered");
+    pt_script(w, "assert(stamp===posted&&performance.now()>stamp,'stamped at its post: '+stamp+' '+posted);",
+              "a post's clock: stamped at its post");
+}
+
 static void dom_port_transfer_cases(void)
 {
     os64_dom_options_t options = p2b_options(PT_URL);
@@ -452,6 +469,7 @@ static void dom_port_transfer_cases(void)
         PtWindow w = {.where = "standalone", .standalone = &standalone, .binding = standalone.binding,
                       .rt = JS_GetRuntime(os64_js_context(standalone.runtime, OS64_JS_ABI_ID, &out))};
         pt_window_cases(&w);
+        pt_post_clock(&w);
         fixture_free(&standalone);
     }
     pt_nest();

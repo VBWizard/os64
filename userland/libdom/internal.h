@@ -339,6 +339,10 @@ typedef struct DValueMore {
     DValue *implementation;
     /* Stable definition, even after adoption into another registry. */
     struct DDefinition *custom_definition;
+    /* An iframe's: when a script last connected it or set or removed its
+     * src while connected, on the host's clock, until the host takes it
+     * (d_frame_act, os64_dom_frame_act_take); 0 for none. */
+    uint64_t frame_act_us;
     /* An HTML or SVG element's [[CryptographicNonce]] (members.c): its
      * text when `nonce_set`, d_alloc'd, `nonce_length` bytes that may hold
      * a NUL; else the slot follows the nonce attribute, which every change
@@ -1001,7 +1005,7 @@ struct os64_dom {
     DValue *event_target_prototype, *window_prototype;
     /* isTrusted's getter, "get isTrusted", made once at d_event_install and
      * shared by every event of this realm: isTrusted is [LegacyUnforgeable],
-     * so each event holds it as an own accessor (d_event_new_proto). */
+     * so each event holds it as an own accessor (d_event_new_at). */
     DValue *event_trusted_get;
     bool sweep_pending;
     DListener *invoking;
@@ -1133,8 +1137,9 @@ struct os64_dom {
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
      * its timing and navigation objects, the navigation entry, and the
-     * entries' prototypes. The time origin is read once, as the binding is
-     * made. */
+     * entries' prototypes. The time origin is read as the binding is made,
+     * and again when a kept window takes an arrival begun after it
+     * (d_performance_reorigin). */
     DValue *performance, *performance_entries, *performance_timing, *performance_navigation,
         *navigation_entry;
     uint32_t performance_count;
@@ -1503,6 +1508,8 @@ struct os64_dom {
     DMutationConsumer frame_watch;
     bool frame_watching;
     size_t frame_refusals;
+    /* THE ACT (d_frame_act): the placement stamp it last saw. */
+    uint64_t frame_act_placed;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1664,6 +1671,10 @@ int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count
 DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element);
 int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
 void d_frame_list_free(os64_dom_t *dom);
+/* THE ACT (dom/frames.h, os64_dom_frame_act_take): each change to `dom`'s
+ * document, heard by its listener (mutation.c), stamps the iframes a
+ * script's verb connected or whose src it set or removed. */
+void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 /* Whether the binding is closed, or its cluster poisoned or drained: what
  * d_context refuses first, for a member that answers without it. */
@@ -2194,11 +2205,19 @@ JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubb
  * fires so (a checkbox's input). */
 void d_event_set_composed(os64_dom_t *dom, JSValueConst event);
 /* d_event_new with the event's prototype `prototype` when it is an object
- * (an Event interface's own, PopStateEvent's and the rest), else Event's.
- * Every event libdom makes, the host's and a script's, is made here, and
- * given its own isTrusted here. */
+ * (an Event interface's own, PopStateEvent's and the rest), else Event's,
+ * stamped now. Every event libdom makes, the host's and a script's, is
+ * made by d_event_new_at below, which gives it its timeStamp and its own
+ * isTrusted. */
 JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
                           bool bubbles, bool cancelable, bool trusted);
+/* d_event_new_proto for the occurrence at `at_us` on the host's microsecond
+ * clock (0: now). DOM § 2.5 stamps an event with the time of the occurrence
+ * it signals, on the origin of the realm that makes it: a person's input,
+ * a posted message and a load milestone each carry the instant the host or
+ * the poster already read, and its timeStamp is d_performance_at of that. */
+JSValue d_event_new_at(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
+                       bool bubbles, bool cancelable, bool trusted, uint64_t at_us);
 /* `new Event(type, {bubbles, cancelable})`'s steps, the event's prototype
  * `prototype` (d_event_new_proto): what an Event interface's constructor
  * does before it reads the members of its own. */
@@ -2545,6 +2564,19 @@ int d_performance_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueCons
 void d_performance_loaded(os64_dom_t *dom, os64_js_outcome_t *outcome);
 DValue *d_performance_entry_fresh(os64_dom_t *dom, JSContext *ctx, const char *url);
 DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh);
+/* The window's Performance objects, in this order: performance (a plain
+ * event target), the buffer of its marks and measures, timing and
+ * navigation, each held by the registry with its opaque its entry (an
+ * event target's listener record is that entry). d_performance_fresh
+ * makes a set into `made`, -1 with an exception pending and what it made
+ * held there; d_performance_reorigin (allocation-free) makes a set the
+ * window's, its marks and measures none, on the time origin given, and
+ * answers the set it had in `made`, which stays held: a script may keep
+ * any of them, and an event target's entry must outlive its object. */
+#define D_PERFORMANCE_OBJECTS 4
+int d_performance_fresh(os64_dom_t *dom, JSContext *ctx, DValue *made[D_PERFORMANCE_OBJECTS]);
+void d_performance_reorigin(os64_dom_t *dom, DValue *made[D_PERFORMANCE_OBJECTS], uint64_t origin_us,
+                            int64_t origin_epoch_us);
 void d_performance_drain(os64_dom_t *dom);
 void d_performance_free(os64_dom_t *dom);
 int d_url_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -3864,7 +3896,11 @@ int d_post_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *arg
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);
-/* performance.now() at `at_us` on the host's microsecond clock. */
+/* THE PAGE'S TIME (HR-Time § 4): instant `at_us` on the host's microsecond
+ * clock as a relative coarse time, milliseconds after the time origin
+ * floored to 100 microseconds, and 0 for an instant before the origin.
+ * Every DOMHighResTimeStamp libdom hands a script takes its value here, so
+ * all of them share one timeline and one floor (CLOCKS.md § 3). */
 double d_performance_at(const os64_dom_t *dom, uint64_t at_us);
 /* The navigation's timing as performance has it: timeOrigin, each
  * milestone in milliseconds after it (-1 for one that has not happened,
@@ -3925,11 +3961,12 @@ void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:
  * trusted, not bubbling or cancelable, `data` taken, `origin` copied,
- * `source` held, lastEventId "", and `ports` taken: a frozen array
- * (d_clone_ports), or JS_UNDEFINED for an empty one. */
+ * `source` held, lastEventId "", `ports` taken: a frozen array
+ * (d_clone_ports), or JS_UNDEFINED for an empty one, and stamped at
+ * `posted_us`, the post's instant (0: now). */
 int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source, JSValue ports);
+                            JSValueConst source, JSValue ports, uint64_t posted_us);
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);

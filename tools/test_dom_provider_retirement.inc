@@ -224,8 +224,7 @@ static uint64_t retirement_now_ms(void *opaque)
 {
     RetirementProvider *p = opaque;
     if (p->binding) {
-        unsigned kind = (p->kind >= RP_CLOCK_TIMER && p->kind <= RP_CLOCK_PORT) ||
-            p->kind == RP_CLOCK_EVENT || p->kind == RP_CLOCK_IDLE_NATIVE ||
+        unsigned kind = (p->kind >= RP_CLOCK_TIMER && p->kind <= RP_CLOCK_PORT) || p->kind == RP_CLOCK_IDLE_NATIVE ||
             p->kind == RP_CLOCK_WA || p->kind == RP_CLOCK_NOW_MS ||
             p->kind == RP_STORAGE_CLOCK || p->kind == RP_STORAGE_COMMIT_CLOCK ? p->kind : RP_MS;
         bool postpone = kind == RP_STORAGE_COMMIT_CLOCK && p->calls[kind] == 0 && p->armed;
@@ -239,7 +238,8 @@ static uint64_t retirement_now_us(void *opaque)
 {
     RetirementProvider *p = opaque;
     if (p->binding) {
-        unsigned kind = (p->kind >= RP_CLOCK_NOW && p->kind <= RP_CLOCK_MEASURE) ||
+        /* An Event's stamp is the page's time, read on this clock. */
+        unsigned kind = (p->kind >= RP_CLOCK_NOW && p->kind <= RP_CLOCK_EVENT) ||
             p->kind == RP_CLOCK_RAF_NATIVE || p->kind == RP_CLOCK_WA_NATIVE ? p->kind : RP_US;
         retirement_provider_touch(p, kind);
     }
@@ -658,7 +658,9 @@ static void provider_native_retirement_cases(void)
                 "assert(B.navigator.appName==='Netscape'&&B.navigator.language.length>0);"
                 "assert(B.attr.value===''&&B.attr.ownerElement===null);"
                 "assert(B.buffer.byteLength===16);"
-                "assert(refused(()=>B.performance.now()));assert(refused(()=>B.performance.mark('late')));"
+                "assert(Math.abs(B.performance.timeOrigin+B.performance.now()-performance.timeOrigin-performance.now())<1,"
+                "'a retired window reads the cluster clock on its own origin: '+B.performance.now());"
+                "assert(refused(()=>B.performance.mark('late')));"
                 "assert(refused(()=>B.performance.measure('late')));"
                 "assert(B.performance.mark('explicit',{startTime:3}).startTime===3);"
                 "assert(B.performance.measure('explicit',{start:3,end:5}).duration===2);"

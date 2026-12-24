@@ -537,7 +537,8 @@ os64_dom_port_arrival_t os64_dom_port_message(os64_dom_t *dom, os64_dom_link_t l
     /* The node first, so a refusal for memory opens no lane. */
     DMessage *message = d_alloc(home, sizeof(*message));
     if (message == NULL) return OS64_DOM_PORT_DROPPED;
-    *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .target_kind = T_ANY, .posted = now_ms(home)};
+    *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .target_kind = T_ANY, .posted = now_ms(home),
+                          .posted_us = d_host_now_us(home)};
     if (os64_js_realm_task_begin(home->realm, OS64_JS_ABI_ID, "port message", outcome) != OS64_JS_OK) {
         d_free(home, message);
         return OS64_DOM_PORT_REFUSED;
