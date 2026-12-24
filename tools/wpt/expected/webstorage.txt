@@ -163,6 +163,17 @@ defineProperty.window.html	Defining data property with toString for key 9 on loc
 defineProperty.window.html	Defining data property with toString for key 9 on sessionStorage
 defineProperty.window.html	Defining data property with toString for key x on localStorage
 defineProperty.window.html	Defining data property with toString for key x on sessionStorage
+event_constructor.window.html	StorageEvent constructor called as normal function
+event_constructor.window.html	constructor with just type argument
+event_constructor.window.html	constructor with no arguments
+event_constructor.window.html	constructor with null type argument and members
+event_constructor.window.html	constructor with sensible type argument and members
+event_constructor.window.html	constructor with undefined type argument and members
+event_initstorageevent.window.html	initStorageEvent with 0 arguments
+event_initstorageevent.window.html	initStorageEvent with 1 argument
+event_initstorageevent.window.html	initStorageEvent with 8 null arguments
+event_initstorageevent.window.html	initStorageEvent with 8 sensible arguments
+event_initstorageevent.window.html	initStorageEvent with 8 undefined arguments
 missing_arguments.window.html	Should throw TypeError for function "function() { localStorage.getItem(); }".
 missing_arguments.window.html	Should throw TypeError for function "function() { localStorage.key(); }".
 missing_arguments.window.html	Should throw TypeError for function "function() { localStorage.removeItem(); }".
