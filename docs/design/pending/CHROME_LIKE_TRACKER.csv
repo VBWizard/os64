@@ -37,3 +37,7 @@ CL.33,"RegExp's legacy statics, per realm (every agent)",,review,,"Batch 2b item
 CL.34,"The census hears a page ask for a name it lacks, on lines of a kind of their own, and list window or a platform object (diagnostics, every agent)",CL.29,review,,"CHROME_LIKE.md § 5 CL.34; libjs patch 0063"
 CL.35,"SVG's 97 interfaces on window as names with no member, and every SVG element made as its tag's interface (every agent)",,review,,"CHROME_LIKE.md § 5 CL.35; libdom name_only.c, LIBDOM.md § The name-only interfaces"
 CL.36,"The census hears a script that reaches another window of its page, by the window that made the object, and an instance of a platform interface as its interface (diagnostics, every agent)",CL.29 CL.34,code,,"CHROME_LIKE.md § 5 CL.36; libjs patch 0064"
+CL.37,"The console runs the page code Chrome runs for a call and no other: the Formatter, each argument's text, the limits, the line written once (every agent)",,review,,"F3.17. CHROME_LIKE.md § 5 CL.37; libjs patch 0066, runtime/console.inc"
+CL.38,"A count's or a timer's label is a WebIDL DOMString (every agent)",CL.37,review,,"F3.17. CHROME_LIKE.md § 5 CL.38"
+CL.39,"The console namespace shaped as Chrome's: its prototype, its tag, its methods in Chrome's order with profile, profileEnd and timeStamp (every agent)",,review,,"F3.17. CHROME_LIKE.md § 5 CL.39"
+CL.40,"The uncaught report runs what Chrome's runs: nothing for an Error or a Proxy (every agent)",,review,,"F3.17. CHROME_LIKE.md § 5 CL.40"

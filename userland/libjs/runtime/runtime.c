@@ -674,6 +674,7 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
 static void module_free(os64_js_runtime_t *runtime, struct os64_js_module *module);
 static void caught(os64_js_runtime_t *runtime, JSContext *context, JSValueConst error);
 static void discard_exception(JSContext *context);
+static int error_fields(JSContext *context, JSValueConst error, JSValue fields[3]);
 static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                                  os64_js_outcome_t *out);
 
@@ -952,19 +953,56 @@ JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out,
     return true;
 }
 
-/* Conversion and property access can execute script. Keep the original turn
- * armed and the public entry guard held while extracting diagnostics. */
+/* An Error's head as Error.prototype.toString lays it out, from the
+ * strings it holds as data (error_fields): no getter, no trap. */
+static void diagnostic_error(JSContext *context, JSValueConst error, os64_js_outcome_t *out)
+{
+    JSValue fields[3];
+    if (error_fields(context, error, fields) < 0) {
+        discard_exception(context);
+        return;
+    }
+    const char *name = JS_IsUndefined(fields[0]) ? NULL : JS_ToCString(context, fields[0]);
+    const char *message = JS_IsUndefined(fields[1]) ? NULL : JS_ToCString(context, fields[1]);
+    if ((name == NULL && !JS_IsUndefined(fields[0])) || (message == NULL && !JS_IsUndefined(fields[1]))) {
+        discard_exception(context);
+    } else {
+        const char *shown = name != NULL ? name : "Error", *said = message != NULL ? message : "";
+        int n = shown[0] == 0 ? os64_snprintf(out->message, sizeof(out->message), "%s", said)
+              : said[0] == 0 ? os64_snprintf(out->message, sizeof(out->message), "%s", shown)
+              : os64_snprintf(out->message, sizeof(out->message), "%s: %s", shown, said);
+        if (n < 0 || (size_t)n >= sizeof(out->message)) out->diagnostic_truncated = true;
+    }
+    if (name != NULL) JS_FreeCString(context, name);
+    if (message != NULL) JS_FreeCString(context, message);
+    for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
+}
+
+/* The uncaught report runs what other browsers run for it (CHROME_LIKE.md
+ * CL.40): nothing for an Error (its head, diagnostic_error) or a Proxy;
+ * ToString for anything else, a Symbol by String(), which runs nothing.
+ * Conversion can execute script, so keep the original turn armed and the
+ * public entry guard held while extracting diagnostics. */
 static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                        os64_js_outcome_t *out)
 {
     copy_text(out->message, sizeof(out->message), "JavaScript exception; diagnostic unavailable");
     if (observe(runtime)) return;
-    const char *text = JS_ToCString(context, value);
-    if (text != NULL) {
-        out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
-        JS_FreeCString(context, text);
+    JSValueKind kind = JS_GetValueKind(context, value);
+    if (kind == JS_VALUE_KIND_ERROR) {
+        diagnostic_error(context, value, out);
+    } else if (kind == JS_VALUE_KIND_PROXY) {
+        copy_text(out->message, sizeof(out->message), "[object Proxy]");
     } else {
-        discard_exception(context);
+        JSValue string = JS_IsSymbol(value) ? JS_StringFunction(context, value) : JS_ToString(context, value);
+        const char *text = JS_IsException(string) ? NULL : JS_ToCString(context, string);
+        JS_FreeValue(context, string);
+        if (text != NULL) {
+            out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
+            JS_FreeCString(context, text);
+        } else {
+            discard_exception(context);
+        }
     }
     if (!JS_IsObject(value) || observe(runtime)) return;
     /* The frames are the engine's capture, which no script can change, and
@@ -4333,11 +4371,6 @@ static size_t indent_size(uint32_t depth)
     return 2 * (size_t)(depth < CONSOLE_INDENT_MAX ? depth : CONSOLE_INDENT_MAX);
 }
 
-static bool write_indent(os64_js_realm_t *realm, uint32_t depth)
-{
-    return write_output(realm, kSpaces, indent_size(depth));
-}
-
 /* Where an Error is written (write_error): its pieces gather here and reach
  * the output a buffer at a time, each line after the first indented as the
  * first was. `indent` is a line's indent owed once something follows its
@@ -4409,6 +4442,34 @@ static int error_field(JSContext *context, JSValueConst object, const char *key,
     return 0;
 }
 
+/* An Error's `name`, `message` and `stack` (fields[0] to [2]) as error_field
+ * reads them, the first two from its prototype as well when the Error has
+ * none and that prototype is an ordinary object (a Proxy's traps would be
+ * page code: DEBTS.md). Each a string or undefined, all undefined on -1. */
+static int error_fields(JSContext *context, JSValueConst error, JSValue fields[3])
+{
+    static const char *const kKeys[3] = {"name", "message", "stack"};
+    for (int i = 0; i < 3; i++) fields[i] = JS_UNDEFINED;
+    JSValue prototype = JS_GetPrototype(context, error), plain = JS_NewObject(context);
+    int status = JS_IsException(prototype) || JS_IsException(plain) ? -1 : 0;
+    bool ordinary = status == 0 && JS_IsObject(prototype) &&
+                    (JS_GetClassID(prototype) == JS_GetClassID(plain) ||
+                     JS_GetClassID(prototype) == JS_GetClassID(error));
+    for (int i = 0; i < 3 && status == 0; i++) {
+        status = error_field(context, error, kKeys[i], &fields[i]);
+        if (status == 0 && i < 2 && JS_IsUndefined(fields[i]) && ordinary)
+            status = error_field(context, prototype, kKeys[i], &fields[i]);
+    }
+    JS_FreeValue(context, prototype);
+    JS_FreeValue(context, plain);
+    if (status < 0)
+        for (int i = 0; i < 3; i++) {
+            JS_FreeValue(context, fields[i]);
+            fields[i] = JS_UNDEFINED;
+        }
+    return status;
+}
+
 /* `field`, a string or undefined, through the sink; it is let go of. */
 static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
 {
@@ -4435,20 +4496,8 @@ static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
  * -1 with the exception pending when the engine cannot allocate. */
 static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
 {
-    JSValue fields[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
-    static const char *const kKeys[3] = {"name", "message", "stack"};
-    JSValue prototype = JS_GetPrototype(context, error), plain = JS_NewObject(context);
-    int status = JS_IsException(prototype) || JS_IsException(plain) ? -1 : 0;
-    bool ordinary = status == 0 && JS_IsObject(prototype) &&
-                    (JS_GetClassID(prototype) == JS_GetClassID(plain) ||
-                     JS_GetClassID(prototype) == JS_GetClassID(error));
-    for (int i = 0; i < 3 && status == 0; i++) {
-        status = error_field(context, error, kKeys[i], &fields[i]);
-        if (status == 0 && i < 2 && JS_IsUndefined(fields[i]) && ordinary)
-            status = error_field(context, prototype, kKeys[i], &fields[i]);
-    }
-    JS_FreeValue(context, prototype);
-    JS_FreeValue(context, plain);
+    JSValue fields[3];
+    int status = error_fields(context, error, fields);
     if (status == 0 && JS_IsString(fields[2]) && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_V8) {
         size_t length;
         const char *text = JS_ToCStringLen(context, &length, fields[2]);
@@ -4551,49 +4600,34 @@ static JSValue output_call(JSContext *context, JSValueConst self, int argc,
     return thrown ? JS_EXCEPTION : JS_ThrowInternalError(context, "host output failed");
 }
 
-/* THE CONSOLE NAMESPACE (the WHATWG Console Standard): every method writes
- * lines as print does, indented two spaces per open group. The levels (info,
- * warn, error...) are all one stream here, so they print as log does. The
- * counts and timers are kept in the methods' function data, the group depth
- * on the runtime. */
+#include "console.inc"
+
+/* THE CONSOLE NAMESPACE (the WHATWG Console Standard): a method that writes
+ * writes its line through console_line, indented two spaces per open group.
+ * The levels (info, warn, error...) are all one stream here, so they print
+ * as log does; dir, dirxml, table and timeLog's data have no Formatter, and
+ * profile, profileEnd and timeStamp convert their label and write nothing.
+ * The counts and timers are kept in the methods' function data, the group
+ * depth on the realm. The methods are installed in Chrome's order, which a
+ * page can list. */
 enum {
-    CONSOLE_LOG, CONSOLE_ASSERT, CONSOLE_CLEAR, CONSOLE_GROUP, CONSOLE_GROUP_END,
-    CONSOLE_COUNT, CONSOLE_COUNT_RESET, CONSOLE_TIME, CONSOLE_TIME_LOG, CONSOLE_TIME_END
+    CONSOLE_LOG, CONSOLE_DATA, CONSOLE_ASSERT, CONSOLE_CLEAR, CONSOLE_GROUP, CONSOLE_GROUP_END,
+    CONSOLE_COUNT, CONSOLE_COUNT_RESET, CONSOLE_TIME, CONSOLE_TIME_LOG, CONSOLE_TIME_END,
+    CONSOLE_LABEL_ONLY
 };
 
 static const struct { const char *name; int kind; } console_methods[] = {
-    {"log", CONSOLE_LOG}, {"info", CONSOLE_LOG}, {"debug", CONSOLE_LOG},
-    {"warn", CONSOLE_LOG}, {"error", CONSOLE_LOG}, {"trace", CONSOLE_LOG},
-    {"dir", CONSOLE_LOG}, {"dirxml", CONSOLE_LOG}, {"table", CONSOLE_LOG},
-    {"assert", CONSOLE_ASSERT}, {"clear", CONSOLE_CLEAR},
-    {"group", CONSOLE_GROUP}, {"groupCollapsed", CONSOLE_GROUP}, {"groupEnd", CONSOLE_GROUP_END},
-    {"count", CONSOLE_COUNT}, {"countReset", CONSOLE_COUNT_RESET},
+    {"debug", CONSOLE_LOG}, {"error", CONSOLE_LOG}, {"info", CONSOLE_LOG},
+    {"log", CONSOLE_LOG}, {"warn", CONSOLE_LOG},
+    {"dir", CONSOLE_DATA}, {"dirxml", CONSOLE_DATA}, {"table", CONSOLE_DATA},
+    {"trace", CONSOLE_LOG}, {"group", CONSOLE_GROUP}, {"groupCollapsed", CONSOLE_GROUP},
+    {"groupEnd", CONSOLE_GROUP_END}, {"clear", CONSOLE_CLEAR},
+    {"count", CONSOLE_COUNT}, {"countReset", CONSOLE_COUNT_RESET}, {"assert", CONSOLE_ASSERT},
+    {"profile", CONSOLE_LABEL_ONLY}, {"profileEnd", CONSOLE_LABEL_ONLY},
     {"time", CONSOLE_TIME}, {"timeLog", CONSOLE_TIME_LOG}, {"timeEnd", CONSOLE_TIME_END},
+    {"timeStamp", CONSOLE_LABEL_ONLY},
 };
 #define CONSOLE_METHODS (sizeof(console_methods) / sizeof(console_methods[0]))
-
-/* One console line: the indent, the `head` pieces run together, then the
- * values (a space between the head and them). */
-static JSValue console_line(os64_js_realm_t *realm, JSContext *context,
-                            const char *const *head, size_t pieces, int argc, JSValueConst *args)
-{
-    bool thrown = false;
-    bool written = write_indent(realm, realm->console_depth);
-    for (size_t i = 0; written && i < pieces; i++)
-        written = write_output(realm, head[i], os64_strlen(head[i]));
-    written = written && (pieces == 0 || argc == 0 || write_output(realm, " ", 1)) &&
-              write_values(realm, context, argc, args, realm->console_depth, &thrown) &&
-              write_output(realm, "\n", 1);
-    if (written) return JS_UNDEFINED;
-    return thrown ? JS_EXCEPTION : JS_ThrowInternalError(context, "host output failed");
-}
-
-/* A count's or a timer's label: its first argument, or "default". */
-static JSAtom console_label(JSContext *context, int argc, JSValueConst *args)
-{
-    if (argc == 0 || JS_IsUndefined(args[0])) return JS_NewAtom(context, "default");
-    return JS_ValueToAtom(context, args[0]);
-}
 
 /* `<label>: <text>`, or the standard's warning `<before> '<label>' <after>`. */
 static JSValue console_labelled(os64_js_realm_t *realm, JSContext *context, JSAtom label,
@@ -4603,8 +4637,8 @@ static JSValue console_labelled(os64_js_realm_t *realm, JSContext *context, JSAt
     if (name == NULL) return JS_EXCEPTION;
     const char *said[] = {name, ": ", after};
     const char *warned[] = {before, " '", name, "' ", after};
-    JSValue result = before == NULL ? console_line(realm, context, said, 3, argc, args)
-                                    : console_line(realm, context, warned, 5, argc, args);
+    JSValue result = before == NULL ? console_line(realm, context, said, 3, false, argc, args)
+                                    : console_line(realm, context, warned, 5, false, argc, args);
     JS_FreeCString(context, name);
     return result;
 }
@@ -4619,27 +4653,29 @@ static JSValue console_call(JSContext *context, JSValueConst self, int argc,
     if (JS_IsException(ready)) return ready;
     switch (kind) {
     case CONSOLE_LOG:
-        return console_line(realm, context, NULL, 0, argc, args);
+    case CONSOLE_DATA:
+        return console_line(realm, context, NULL, 0, kind == CONSOLE_LOG, argc, args);
     case CONSOLE_ASSERT: {
         if (argc > 0 && JS_ToBool(context, args[0])) return JS_UNDEFINED;
         /* A message that is a string ends the sentence; any other is a value. */
-        if (argc > 1 && JS_IsString(args[1])) {
-            const char *first = JS_ToCString(context, args[1]);
-            if (first == NULL) return JS_EXCEPTION;
-            const char *head[] = {"Assertion failed: ", first};
-            JSValue result = console_line(realm, context, head, 2, argc - 2, args + 2);
-            JS_FreeCString(context, first);
-            return result;
-        }
-        const char *head[] = {"Assertion failed"};
-        return console_line(realm, context, head, 1, argc > 1 ? argc - 1 : 0, args + 1);
+        const char *head[] = {argc > 1 && JS_IsString(args[1]) ? "Assertion failed:" : "Assertion failed"};
+        return console_line(realm, context, head, 1, true, argc > 1 ? argc - 1 : 0, args + 1);
     }
     case CONSOLE_CLEAR:
         /* A stream cannot be cleared; the groups it was in can. */
         realm->console_depth = 0;
         return JS_UNDEFINED;
+    case CONSOLE_LABEL_ONLY: {
+        /* No profiler and no timeline to mark: the label is converted, as
+         * other browsers convert it, and nothing is written. */
+        if (argc == 0 || JS_IsUndefined(args[0])) return JS_UNDEFINED;
+        JSAtom label = console_label(context, argc, args);
+        if (label == JS_ATOM_NULL) return JS_EXCEPTION;
+        JS_FreeAtom(context, label);
+        return JS_UNDEFINED;
+    }
     case CONSOLE_GROUP: {
-        JSValue result = argc > 0 ? console_line(realm, context, NULL, 0, argc, args) : JS_UNDEFINED;
+        JSValue result = argc > 0 ? console_line(realm, context, NULL, 0, true, argc, args) : JS_UNDEFINED;
         if (!JS_IsException(result) && realm->console_depth != UINT32_MAX) realm->console_depth++;
         return result;
     }
@@ -4714,6 +4750,31 @@ static JSValue console_method(JSContext *context, size_t i, JSValue *tables)
     return method;
 }
 
+/* A new namespace object shaped as other browsers make it, which a page can
+ * see: an empty object between it and Object.prototype, and its own
+ * @@toStringTag "console", configurable only. The symbol is read off the
+ * global's Symbol before any script of this realm has run. */
+static JSValue console_namespace(JSContext *context, JSValueConst global)
+{
+    JSValue between = JS_NewObject(context);
+    JSValue console = JS_IsException(between) ? JS_EXCEPTION : JS_NewObjectProto(context, between);
+    JS_FreeValue(context, between);
+    JSValue symbol = JS_GetPropertyStr(context, global, "Symbol");
+    JSValue tag = JS_IsException(symbol) ? JS_EXCEPTION : JS_GetPropertyStr(context, symbol, "toStringTag");
+    JS_FreeValue(context, symbol);
+    JSAtom name = JS_IsSymbol(tag) ? JS_ValueToAtom(context, tag) : JS_ATOM_NULL;
+    if (!JS_IsSymbol(tag) && !JS_IsException(tag)) JS_ThrowTypeError(context, "Symbol.toStringTag is missing");
+    JS_FreeValue(context, tag);
+    if (name == JS_ATOM_NULL || JS_IsException(console) ||
+        JS_DefinePropertyValue(context, console, name, JS_NewString(context, "console"),
+                               JS_PROP_CONFIGURABLE | JS_PROP_THROW) < 0) {
+        JS_FreeValue(context, console);
+        console = JS_EXCEPTION;
+    }
+    JS_FreeAtom(context, name);
+    return console;
+}
+
 static void setup_exception(os64_js_realm_t *realm, os64_js_outcome_t *outcome)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
@@ -4727,7 +4788,7 @@ typedef struct {
     JSValue object, value;
     JSAtom name;
     JSPropertyDescriptor previous;
-    int present;
+    int present, flags;
     bool attempted;
 } OutputProperty;
 
@@ -4739,12 +4800,15 @@ static void free_descriptor(JSContext *context, JSPropertyDescriptor *descriptor
 }
 
 /* Retain the complete descriptor before changing it. Validation and function
- * allocation precede publication; no console getter is used for discovery. */
+ * allocation precede publication; no console getter is used for discovery.
+ * The property is to be writable, enumerable and configurable unless the
+ * caller changes `flags`. */
 static int prepare_output_property(JSContext *context, OutputProperty *property,
                                    JSValueConst object, const char *name, JSValue value)
 {
     property->object = object;
     property->value = value;
+    property->flags = JS_PROP_C_W_E;
     if (JS_IsException(value)) return -1;
     property->name = JS_NewAtom(context, name);
     if (property->name == JS_ATOM_NULL) return -1;
@@ -4826,7 +4890,7 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
         JSAtom name = JS_NewAtom(context, "console");
         console_present = name == JS_ATOM_NULL ? -1 : JS_GetOwnProperty(context, &console_descriptor, global, name);
         JS_FreeAtom(context, name);
-        if (console_present == 0) console = JS_NewObject(context);
+        if (console_present == 0) console = console_namespace(context, global);
         else if (console_present > 0) {
             if (JS_IsObject(console_descriptor.value)) console = JS_DupValue(context, console_descriptor.value);
             else console = JS_ThrowTypeError(context, "console must be an own data object");
@@ -4850,16 +4914,19 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
     if (installed >= 0 && (names & OS64_JS_OUTPUT_PRINT))
         installed = prepare_output_property(context, &properties[count++], global, "print",
                       JS_NewCFunction(context, output_call, "print", 1));
-    if (installed >= 0 && (names & OS64_JS_OUTPUT_CONSOLE) && console_present == 0)
-        installed = prepare_output_property(context, &properties[count++], global, "console",
+    /* The global's console is not enumerable, as other browsers have it. */
+    if (installed >= 0 && (names & OS64_JS_OUTPUT_CONSOLE) && console_present == 0) {
+        installed = prepare_output_property(context, &properties[count], global, "console",
                       JS_DupValue(context, console));
+        properties[count++].flags = JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
+    }
     for (size_t i = 0; installed >= 0 && i < count && !observe(runtime); i++) {
         OutputProperty *property = &properties[i];
         /* DefineProperty may change the value before a later flags allocation
          * fails, so an attempted write also needs restoration on refusal. */
         property->attempted = true;
         installed = JS_DefineProperty(context, property->object, property->name, property->value,
-                      JS_UNDEFINED, JS_UNDEFINED, JS_PROP_C_W_E | JS_PROP_HAS_VALUE |
+                      JS_UNDEFINED, JS_UNDEFINED, property->flags | JS_PROP_HAS_VALUE |
                       JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE | JS_PROP_THROW);
         if (installed == 0) installed = -1;
     }

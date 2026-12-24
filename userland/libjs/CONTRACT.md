@@ -689,13 +689,19 @@ the fixed descriptor table. Both teardown policies apply to this whole set.
 `os64_js_install_output` borrows an already-open output handle and installs
 only the names selected by its bitmask: OS64_JS_OUTPUT_PRINT grants `print`,
 OS64_JS_OUTPUT_CONSOLE grants the WHATWG Console Standard's `console`
-namespace. Its levels (`log`, `info`, `debug`, `warn`, `error`, `trace`,
-`dir`, `dirxml`, `table`) all print as `log` does, to the one handle.
-`print` and every console method write each value as its string
-conversion, but an Error as other browsers' consoles do, reading only
-strings it (or its ordinary prototype) holds, so no page code runs: its
-name and message, then its stack, the later lines indented with the line's
-console group;
+namespace, shaped and ordered as Chrome's (CHROME_LIKE.md § 5 CL.39). Its
+levels (`log`, `info`, `debug`, `warn`, `error`, `trace`, `dir`, `dirxml`,
+`table`) all print as `log` does, to the one handle. `print` writes each
+value as its string conversion, but an Error as other browsers' consoles
+do, reading only strings it (or its ordinary prototype) holds, so no page
+code runs: its name and message, then its stack. A console method runs the
+page code Chrome's console runs for the call and no other, and writes the
+line it makes as one write, or nothing (CHROME_LIKE.md § 5 CL.37 and CL.38;
+DIVERGENCES.md § The console's text): the Formatter where Chrome runs it,
+each argument's text by its kind, an Error by its own data `stack` or its
+ToString, the later lines indented with the line's console group; a throw
+in an argument's text drops the line, and one in the Formatter or a label
+leaves the call;
 `assert` prints `Assertion failed` (with its message) when its condition is
 falsy; `group`/`groupCollapsed` print their label and indent later console
 lines two spaces per level, `groupEnd` closes one and `clear` closes all;
@@ -713,14 +719,16 @@ If a host property trap or allocation failure prevents restoration, the runtime
 is retired instead of returning a reusable partial installation. Unrelated
 side effects of host-supplied traps are outside the property rollback.
 The host keeps a successfully installed handle valid until destruction;
-the library does not close it. Values convert with QuickJS string conversion,
-spaces separate arguments, and one newline terminates a call. Conversion may
-execute script and remains subject to the active execution budget. A conversion
-exception is a script exception. A write failure is HOST_FAILURE with its os64
-error code. Partial writes are retried; zero progress is HOST_FAILURE with
-`host_error` zero because no service code is available. Embedded NUL bytes in
-converted values are written by length. Earlier argument bytes may already be
-written when a later conversion/write fails; output is not atomic.
+the library does not close it. `print` converts values with QuickJS string
+conversion; in both, spaces separate arguments and one newline terminates a
+call. Conversion may execute script and remains subject to the active
+execution budget. A `print` conversion exception is a script exception. A
+write failure is HOST_FAILURE with its os64 error code. Partial writes are
+retried; zero progress is HOST_FAILURE with `host_error` zero because no
+service code is available. Embedded NUL bytes in converted values are
+written by length. `print` may already have written earlier arguments' bytes
+when a later conversion/write fails; a console line is written only once all
+of it is made.
 A blocking handle operation has the handle's ordinary blocking
 semantics; the engine interrupt does not cancel a blocked native write. Hosts
 needing bounded output must choose an appropriate handle or custom binding.
@@ -1710,6 +1718,21 @@ machine's zone (intl.c; CHROME_LIKE.md § 5 CL.14).
 
 Patch 0060 computes `Math.hypot` as V8 does, in every context and dialect,
 so its last digit is V8's (CHROME_LIKE.md § 5 CL.13). It adds no export.
+
+### A value's kind, and the builtins' own conversions
+
+Patch 0066 exports what the console needs to run exactly what Chrome's
+runs (CHROME_LIKE.md § 5 CL.37). `JS_GetValueKind` names a value's kind
+(primitive, Proxy, Array, Error, function, RegExp, Date, a String, Number
+or Boolean object, or another object) by its class, running nothing and
+asking a Proxy nothing; `JS_GetWrappedPrimitive` gives a wrapper's
+primitive without its `valueOf`. `JS_StringFunction`, `JS_ParseIntDecimal`,
+`JS_ParseFloat` and `JS_ObjectProtoToString` are the engine's own
+`String(x)`, `parseInt(x, 10)`, `parseFloat(x)` and intrinsic
+`Object.prototype.toString`, so a page that replaces the globals changes
+nothing they do; each runs what the builtin runs. `JS_IsUncatchableException`
+says the pending exception is one no script can catch (the engine's
+interrupt).
 
 ### Named "not a function"
 
