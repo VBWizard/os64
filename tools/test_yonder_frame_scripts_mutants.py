@@ -319,8 +319,8 @@ mutants = [
     # C3a: A FRAME'S LOAD. Its parse's end owes its load step, which waits
     # for its DOMContentLoaded, its sheets and its own frames.
     ('frame-parse-end-owes-window-load', YONDER,
-     '        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    }\n    frame_owe(c, FRAME_OWES_LOAD);',
-     '        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    }', CASES),
+     '        frame_mark_at(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END, interactive);\n    }\n    frame_owe(c, FRAME_OWES_LOAD);',
+     '        frame_mark_at(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END, interactive);\n    }', CASES),
     # THE COUNT IS TRUE BEFORE IT IS JUDGED: the iframes a frame's
     # document holds are born before its load step can be judged.
     ('frame-parse-over-judged-before-births', YONDER,
@@ -368,8 +368,9 @@ mutants = [
      '    c->frame_failed = true;\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);',
      '    c->frame_failed = true;', CASES),
     ('frame-starting-blank-owes-element-load', YONDER,
-     '            c->loaded = c->load_begun = true;\n            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);',
-     '            c->loaded = c->load_begun = true;', CASES),
+     '            frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, frame_mark(c, OS64_DOM_TIMING_LOAD_END));\n'
+     '            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);',
+     '            frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, frame_mark(c, OS64_DOM_TIMING_LOAD_END));', CASES),
     ('frame-blank-commit-owes-load', YONDER,
      '        } else if (frame_blank(c, NULL, NULL, word)) {\n            frame_owe(c, FRAME_OWES_LOAD);',
      '        } else if (frame_blank(c, NULL, NULL, word)) {\n            frame_owe(c, 0);', CASES),
@@ -388,8 +389,8 @@ mutants = [
     # THE COUNT: a frame joins before its parent's load, leaves by its
     # iframe's load unless loading again, by its departure and by the wait.
     ('frame-count-no-join', YONDER,
-     '    frame_load_end(c, true);\n    frame_count_join(c);\n    switch (verdict) {',
-     '    frame_load_end(c, true);\n    (void)frame_count_join;\n    switch (verdict) {', CASES),
+     '    frame_load_end(c, true);\n    frame_count_join(c);\n    timing_start_at(&c->frame_next, NAV_GO, at_us);',
+     '    frame_load_end(c, true);\n    (void)frame_count_join;\n    timing_start_at(&c->frame_next, NAV_GO, at_us);', CASES),
     ('frame-count-joins-after-load', YONDER,
      '    if (c->frame_counted || p->load_begun)\n        return;\n    c->frame_counted = true;',
      '    if (c->frame_counted)\n        return;\n    c->frame_counted = true;', CASES),
@@ -535,7 +536,7 @@ mutants = [
      '        frame_hashchange_owe(c, old);\n', '        (void)frame_hashchange_owe;\n', NAV),
     # A frame's reload is a load, whatever fragment its address has.
     ('nav-frame-reload-is-a-load', YONDER,
-     '        frame_navigate_to(p, again, &ask);',
+     '        frame_navigate_to(p, again, &ask, ask.at_us);',
      '        page_navigate(p, again, &ask);', NAV),
     # javascript: in a frame is said on the record.
     ('nav-frame-javascript-said', YONDER,

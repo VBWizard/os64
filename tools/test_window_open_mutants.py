@@ -301,7 +301,8 @@ mutants = [
      '        if (partner != NULL && partner->far != NULL) port_disentangle(dom->engine, p);\n',
      '        (void)partner;\n'),
     ('bytes-with-no-record-are-a-message', MESSAGE,
-     '    if (message->clone == NULL)\n        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);\n',
+     '    if (message->clone == NULL)\n        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED,\n'
+     '                                   message->posted_us);\n',
      ''),
     ('a-full-settle-ends-the-lane', LANES,
      '        if (lanes_tell(dom, e->link, &ask, draining, e->worker) == OS64_DOM_LINK_FULL && !draining) {\n',
