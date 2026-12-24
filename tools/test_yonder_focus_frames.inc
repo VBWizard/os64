@@ -266,6 +266,9 @@ static void focus_frames_autofocus_round(bool modern)
     snprintf(child, sizeof(child), "%s<input id=f autofocus><p id=t style='margin-top:400px'>t</p>", frame_head);
     fake_answer(NULL, "https://fixture.test/ff-frag", 200, FI_HTML_TYPE, child);
     ff_case(modern, "a frame's address names an element of it", "", "https://fixture.test/ff-frag#t", child, "", "");
+    /* A frame's trip asks for its address without the fragment, and the
+     * case before took that answer. */
+    fake_answer(NULL, "https://fixture.test/ff-frag", 200, FI_HTML_TYPE, child);
     ff_case(modern, "a frame's address names none", "", "https://fixture.test/ff-frag#nowhere", child, "", "f");
     /* A frame's target follows its fragment after its load (page_target):
      * its own fragment navigation to an element refuses a candidate

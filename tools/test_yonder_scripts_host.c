@@ -5385,6 +5385,7 @@ static void stream_keeps_the_form(void) {
     char *url=os64_malloc(32); strcpy(url,"http://fixture.test/send"); request.url=url;
     char *type=os64_malloc(40); strcpy(type,"application/x-www-form-urlencoded"); request.content_type=type;
     char *body=os64_malloc(4); memcpy(body,"q=1",4); request.body=body; request.body_len=3;
+    char *named=os64_malloc(8); strcpy(named,"done"); request.fragment=named; request.has_fragment=true;
     start_trip(request.url,&request,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     yonder_trip_t *trip=pool_work.job;
     check(g.stream.has_sent && os64_streq(g.stream.sent.url,"http://fixture.test/send") &&
@@ -5397,6 +5398,8 @@ static void stream_keeps_the_form(void) {
     check(stream_turn()==false && g.page.way.posted && g.page.sent.url!=NULL &&
         os64_streq(g.page.sent.url,"http://fixture.test/send") && g.page.sent.body_len==3,
         "stream: the reply to a form keeps the form");
+    check(os64_streq(g.page.way.url,"http://fixture.test/final#done") && g.page.sent.fragment==NULL,
+        "stream: the reply's address has the action's fragment, which the kept form does not");
     /* The page's own location.reload() of it asks first, then sends it
      * again as the page's: its origin, nobody's activation. */
     os64_strcopy(g.page.sent.scheme,sizeof(g.page.sent.scheme),"http");   /* as libpage spells a sent form's */
@@ -5407,6 +5410,8 @@ static void stream_keeps_the_form(void) {
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && !again->metadata.activation &&
           again->metadata.site==WAY_SITE_SAME_ORIGIN && os64_streq(again->metadata.origin.host,"fixture.test"),
         "who: a page's reload of a form's reply resends as the page's");
+    check(g.stream.joins && os64_streq(g.stream.join,"done") && !g.stream.has_fragment,
+        "stream: a form sent again arrives at the reply's address with its fragment, and is not scrolled to it");
     /* The browser's Reload of it replays the entry's own asking (here an
      * address given), as a reload. */
     click_reload(NULL,NULL);
@@ -6186,10 +6191,10 @@ static void loop_hash_unshown(void) {
     for(int i=0;i<2;i++) {
         loop_page(pages[i]);
         /* A fragment navigation: the page arrives at the address with its
-         * fragment, the entry it left behind it in the session. */
+         * fragment, which replaced its entry, the page not yet completely
+         * loaded (HTML's Location-object navigate). */
         check(loop_settle() && !g.stream.active && g.page.tree!=NULL &&
-              os64_streq(g.page.way.url,"http://fixture.test/final#x") && g.way.depth>=1 &&
-              os64_streq(g.way.history[g.way.depth-1].url,"http://fixture.test/final"),
+              os64_streq(g.page.way.url,"http://fixture.test/final#x") && g.way.depth==0,
             i==0 ? "loop: location.hash at DOMContentLoaded arrives instead of fetching the page again"
                  : "loop: location.hash mid-parse arrives instead of fetching the page again");
         check(!status_says("fragment") && !status_says("anchor"),
@@ -6695,13 +6700,15 @@ static void loop_view_owed(void) {
         "owed: each hashchange carries its own addresses, each popstate its entry's state, at once");
     loop_drop();
     // The hash a page already has is no navigation: no entry, no event.
+    // (The first, at load, replaces the page's entry: it has not yet
+    // completely loaded.)
     loop_page("<p id=out>-</p><script>var log=[];function o(){document.getElementById('out').textContent=log.join(',')}"
         "addEventListener('popstate',function(){log.push('pop');o()});"
         "addEventListener('hashchange',function(){log.push('hash');o()});"
         "onload=function(){location.hash='a';setTimeout(function(){log.push('then');location.hash='a';o()},10)}</script>");
     check(loop_settle() && view_turns(),"owed: the hash page arrives");
     now_ms+=100;
-    check(loop_settle() && view_turns() && probe_text_is("out","pop,hash,then") && g.way.depth==1,
+    check(loop_settle() && view_turns() && probe_text_is("out","pop,hash,then") && g.way.depth==0,
         "owed: setting the hash it has changes nothing (HTML's hash setter)");
     loop_drop();
 }
@@ -20432,13 +20439,14 @@ static void frames_navigation_cases(void) {
     check(frames_js("document.getElementById('a').contentWindow.location.reload()"),
           "frame navigation: the page reloads frame a");
     fnav_rounds();
-    check(fnav_job("https://fixture.test/a5.html#here")!=NULL,"frame navigation: a frame's reload loads its address");
+    check(fnav_job("https://fixture.test/a5.html")!=NULL && fnav_job("https://fixture.test/a5.html#here")==NULL,
+          "frame navigation: a frame's reload loads its address, fetched without its fragment");
     /* javascript: with that load in hand: the load goes on. */
     check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 1'"),
           "frame navigation: the page sends frame a, loading, to a javascript: address");
     fnav_rounds();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load!=NULL && fnav_job("https://fixture.test/a5.html#here")!=NULL,
+    check(a!=NULL && a->load!=NULL && fnav_job("https://fixture.test/a5.html")!=NULL,
           "frame navigation: a javascript: address leaves a frame's load in hand going on");
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
@@ -20760,8 +20768,17 @@ static void frames_navigation_asker_cases(void) {
           "frame navigation asker: a frame's replace() of the page's fragment pushes no entry");
     check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns the page a fragment");
     frames_scripts_settle();
+    check(!g.page.loaded && os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth,
+          "frame navigation asker: a frame's assignment of the fragment of a page not yet loaded replaces its entry");
+    /* Once the page has loaded, as its load event leaves it, an assignment
+     * pushes one. */
+    g.page.loaded=true;
+    check(frames_js("frames[0].postMessage('replace','*')"),"frame navigation asker: the frame replaces it back");
+    frames_scripts_settle();
+    check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns it again");
+    frames_scripts_settle();
     check(os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth+1,
-          "frame navigation asker: a frame's assignment of the page's fragment pushes one");
+          "frame navigation asker: a frame's assignment of the fragment of a loaded page pushes one");
     frames_load_drop();
     /* The page's address moved through the address field, which laid out
      * its text; the field is in no tree here, so it is given as one. */
@@ -23212,6 +23229,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_workers_page.inc"
 
 #include "test_yonder_windows.inc"
+#include "test_yonder_fragment_doors.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23244,10 +23262,13 @@ int main(void)
          * for, =events a frame's load and its parent's, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
-         * scrollIntoView through frames and the page read by eye, and =all
-         * a frame's document.all read from its parent. */
+         * scrollIntoView through frames and the page read by eye, =all
+         * a frame's document.all read from its parent, and =fragments an
+         * address's fragment at every door, a frame's among them. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
-        if (os64_streq(only,"input")) {
+        if (os64_streq(only,"fragments")) {
+            fragment_door_cases();
+        } else if (os64_streq(only,"input")) {
             frames_input_cases();
         } else if (os64_streq(only,"reveal")) {
             frames_reveal_cases();
@@ -23726,6 +23747,7 @@ int main(void)
     forms_cost_cases();
     frames_motion_cases();
     frames_keep_cases();
+    fragment_door_cases();
     frames_clock_cases();
     frames_written_cases();
     frames_srcdoc_cases();

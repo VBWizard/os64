@@ -361,9 +361,9 @@ static void frames_scroll_round(void) {
     frames_load_drop();
 
     /* A fragment scrolls the frame to its target, and the parent not. The
-     * fake fetch matches the whole address it is asked for, fragment and
-     * all (libfetch's own drops it before the wire). */
-    fake_answer(NULL,"https://fixture.test/g.html#far",200,html_type,
+     * frame's trip asks for the address without its fragment, as the wire
+     * does, and the frame's document keeps it. */
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,
                 "<style>html{background:#00ff00}body{margin:0}#far{margin-top:300px;height:10px;background:#ff0000}"
                 "</style><div id=far></div><div style=height:500px></div>");
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=g.html#far></iframe><div style=height:2000px></div>",
