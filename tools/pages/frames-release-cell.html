@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames-release's cell</title>
+<!-- One cell of frames-release.html, named by ?k=. It holds a frame `a`
+     that is sent to a 204 while something of its document is still
+     arriving (pages_serve.py's ?delay, 4 s), and tells the page above
+     when its own load came, in seconds from its start, with what went
+     against the case: an open() that threw, the 204 never asked, the
+     kept document gone, or a load heard on `a` after the ask. -->
+<style>body{margin:4px;font:13px sans-serif;color:#2f2b25}iframe{width:180px;height:44px;border:1px solid #b9ae98}</style>
+<p id="k">-</p>
+<iframe id="a"></iframe>
+<script>
+var t0 = Date.now(), k = (location.search.match(/[?&]k=([a-z]+)/) || [])[1] || '?';
+var a = document.getElementById('a'), NC = 'frames-nocontent.html?status=204&k=' + k;
+var asked = false, loadsAfter = 0, threw = null;
+document.getElementById('k').textContent = k;
+// The kept document's own text, which a 204 leaves standing.
+var expect = k === 'parsed' ? 'parsed' : 'written';
+// Called just before the 204 is asked for: by written() below, or by the
+// parsed document itself (frames-release-kid.html).
+function asking() { asked = true; }
+a.addEventListener('load', function () { if (asked) loadsAfter++; });
+addEventListener('load', function () {
+    var against = [];
+    if (threw !== null) against.push('open() threw ' + threw);
+    if (!asked) against.push('the 204 was never asked for');
+    var d = null, text = '';
+    try { d = a.contentDocument; text = d && d.body ? d.body.textContent : ''; } catch (e) {}
+    if (text.indexOf(expect) < 0) against.push('the kept document is gone');
+    if (k === 'inner' && (d === null || d.querySelector('iframe') === null)) against.push('its inner frame is gone');
+    if (loadsAfter !== 0) against.push('its frame heard a load after the 204 was asked for');
+    parent.postMessage({release: k, t: (Date.now() - t0) / 1000, against: against.join('; ')}, '*');
+});
+function written(markup, close) {
+    var d = a.contentDocument;
+    if (d === null) { parent.postMessage({release: k, t: -1}, '*'); return; }
+    try {
+        d.open();
+        d.write(markup);
+        if (close) d.close();
+    } catch (e) {
+        threw = e.name;
+        return;
+    }
+    setTimeout(function () { asking(); a.src = NC; }, 300);
+}
+if (k === 'parsed') {
+    // frames-release-kid.html sends itself to a 204 at its
+    // DOMContentLoaded, its late sheet still arriving.
+    a.src = 'frames-release-kid.html';
+} else if (k === 'written') {
+    written('<link rel="stylesheet" href="frames-release-held.css?delay=4000&k=written"><p>written</p>', true);
+} else if (k === 'open') {
+    written('<link rel="stylesheet" href="frames-release-held.css?delay=4000&k=open"><p>written', false);
+} else if (k === 'inner') {
+    written('<iframe src="frames-nocontent-kid.html?delay=4000&k=inner"></iframe><p>written</p>', true);
+}
+</script>

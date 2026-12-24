@@ -437,6 +437,18 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
     }
     bool failed = false;
     window->reopened++;
+    /* A frame's ongoing navigation stops here, as HTML's open steps stop
+     * the navigable's loading: the request waiting on its context, and a
+     * `src` or `srcdoc` set and not yet followed (the pair a request
+     * replacing a set clears: context_navigate). A load the host has
+     * already taken ends itself as it prepares the reopen. A top-level
+     * window's own ask goes on, as in Chrome 159 (chrome_f315.txt topopen,
+     * h3, g3). */
+    DBrowsingContext *context = window->browsing_context;
+    if (context && context->parent) {
+        d_navigation_cancel(context);
+        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);
+    }
     d_handlers_erase(window, document);
     d_window_handlers_erase(window);
     while (document->first_child != NULL)
