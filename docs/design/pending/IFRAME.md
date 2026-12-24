@@ -2358,14 +2358,16 @@ OWED its birth load (`H_IFRAME_BIRTH`), sandboxed or not. `about:blank#x`
 is owed none (Chrome answers a fragment of the born document with no
 load), nor is anything that addresses a document. Each connecting link
 owes it again (a move, a clone inserted), and an unlink ends the debt.
-The link that owes the turn also records THE BORN FACT
-(`H_IFRAME_BORN`): this connection's document is the born `about:blank`.
-At the turn the attributes are judged as they then stand, as Chrome's
-post-connection steps judge them: an address or a fragment set, or
-removed, between the insertion and the turn, decides it there, and the
-fact is cleared if the born document does not stand. A turn TAKES every
+A link that connects an iframe with no address records THE BORN FACT
+(`H_IFRAME_BORN`): this connection's document is the born `about:blank`,
+a fragment's included, since `about:blank#x` keeps that document. At the
+turn the attributes are judged as they then stand, as Chrome's
+post-connection steps judge them: an address set, or removed, between
+the insertion and the turn decides it there, and the fact is cleared if
+the born document does not stand; the load is heard only when it stands
+with no fragment. A turn TAKES every
 debt it visits (`os64_html_iframe_birth_take`, which settles the fact and
-answers it), heard or not, and a door that stops early (no memory) takes
+answers whether the load is the born document's), heard or not, and a door that stops early (no memory) takes
 the rest unheard, so a debt taken is ended and no later turn finds it.
 After the turn, an attribute that navigates the frame ends the fact, and
 that navigation owes its own load as any later `src` does (K7); before
@@ -2382,7 +2384,9 @@ scripts and runs both after the move, `d_connected_run`), innerHTML and
 `setHTMLUnsafe` (which replace the children by another road,
 `d_births_under`), a written parse's `write()` and `close()` (before each
 script the parse runs inside the call and before its end,
-`d_births_nested`), and the document's own parser, whose host calls
+`d_births_nested`, which walks the document only when its placement stamp
+has moved since the window's last walk, so a write that placed no iframe
+pays one compare), and the document's own parser, whose host calls
 `os64_dom_births` at each parser stop, before any script of the window
 runs. The load is dispatched only when the window is active, the iframe
 is in its document's tree, and something could hear it: an `onload`
@@ -2425,8 +2429,12 @@ script admitted holds its own iframes' births until something admits it
 Cases: libdom's against the frames door host, `tools/test_dom_frames_door.c`
 (`--frames-door`: the kinds, every verb, fragments, moves, clones,
 templates, shadow trees, nesting, removal and a throw inside the load,
-the memory refusal, the parser's door, the bound at two stack sizes);
-yonder's, `YONDER_FRAMES_ONLY=born`. Page read by eye:
+the attributes as they stand at the turn, the memory refusal, a turn
+stopped early taking the rest, the parser's door, the bound at two stack
+sizes); the cost of a write that places no iframe, `--frame-write`;
+yonder's, `YONDER_FRAMES_ONLY=born` (the attributes changed between the
+insertion and the turn, a `src` of spaces, a sandboxed born blank). Page
+read by eye:
 `tools/pages/frames-born-load.html`, which also shows the body's `onload`
 below.
 

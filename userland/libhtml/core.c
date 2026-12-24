@@ -918,12 +918,13 @@ static bool iframe_addresses(const HNode *iframe)
     const HAttr *src = os64_html_attr_ns(iframe, NULL, "src");
     return os64_html_attr_ns(iframe, NULL, "srcdoc") || (src && src->value && iframe_src_addresses(src->value));
 }
-/* Whether an iframe's attributes keep the about:blank it is born with, whose
- * load is then its own (os64_html_iframe_born): it addresses nothing
- * (iframe_addresses) and its `src`, if any, has no fragment, since
- * about:blank#x is a fragment navigation of the born document, which other
- * browsers answer with no load. Its value is then empty or about:blank
- * with an optional query, so a `#` anywhere in it is the fragment's. */
+/* Whether an iframe's attributes keep the about:blank it is born with and
+ * owe that document's load at its turn (os64_html_iframe_birth_owed): it
+ * addresses nothing (iframe_addresses) and its `src`, if any, has no
+ * fragment, since about:blank#x is a fragment navigation of the born
+ * document, which keeps it and which other browsers answer with no load.
+ * Its value is then empty or about:blank with an optional query, so a `#`
+ * anywhere in it is the fragment's. */
 static bool iframe_born_blank(const HNode *iframe)
 {
     if (iframe_addresses(iframe))
@@ -939,10 +940,10 @@ static bool iframe_born_blank(const HNode *iframe)
  * If the link connected it (its shadow-including root is a document), each
  * HTML iframe in its subtree, shadow trees included and a template's
  * contents not, is decided now from its `srcdoc` and `src` as they stand:
- * addressed, or born (iframe_born_blank) and owed its turn, or, for an
- * about:blank with a fragment, neither; a link into a disconnected tree
- * decides nothing. The insertion fact keeps this answer; the born fact is
- * settled at the turn (iframe_birth_settle). */
+ * addressed, or born, and owed its turn unless its about:blank carries a
+ * fragment (iframe_born_blank); a link into a disconnected tree decides
+ * nothing. The insertion fact keeps this answer; the born fact of one owed
+ * its turn is settled there (iframe_birth_settle). */
 static void iframe_addressed_decide(HNode *n)
 {
     if (os64_html_shadow_including_root(n)->kind != OS64_HTML_DOCUMENT)
@@ -952,8 +953,8 @@ static void iframe_addressed_decide(HNode *n)
             *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN);
             if (iframe_addresses(at))
                 *h_word(at) |= H_IFRAME_ADDRESSED;
-            else if (iframe_born_blank(at))
-                *h_word(at) |= H_IFRAME_BIRTH | H_IFRAME_BORN;
+            else
+                *h_word(at) |= H_IFRAME_BORN | (iframe_born_blank(at) ? H_IFRAME_BIRTH : 0);
         }
 }
 /* `n`, about to be unlinked, holds an iframe: its iframes are owed no turn
@@ -964,17 +965,19 @@ static void iframe_births_end(HNode *n)
         if (d_iframe(at))
             *h_word(at) &= ~(H_IFRAME_BIRTH | H_IFRAME_BORN);
 }
-/* An iframe's turn: its debt taken, and its born fact kept only while its
- * attributes as they stand still address nothing and carry no fragment
- * (iframe_born_blank), as other browsers judge them at that turn. True
- * when the born fact stands. */
+/* An iframe's turn: its debt taken, and its attributes judged as they stand,
+ * as other browsers judge them at that turn: its born fact kept only while
+ * they still address nothing (iframe_addresses). True when the load is the
+ * born document's: born, and no fragment (iframe_born_blank), since a
+ * fragment set before the turn is a fragment navigation of the born
+ * document, which keeps it and fires no load. */
 static bool iframe_birth_settle(HNode *iframe)
 {
     size_t word = *h_word(iframe) & ~H_IFRAME_BIRTH;
-    if ((word & H_IFRAME_BORN) && !iframe_born_blank(iframe))
+    if ((word & H_IFRAME_BORN) && iframe_addresses(iframe))
         word &= ~H_IFRAME_BORN;
     *h_word(iframe) = word;
-    return (word & H_IFRAME_BORN) != 0;
+    return (word & H_IFRAME_BORN) != 0 && iframe_born_blank(iframe);
 }
 bool os64_html_iframe_birth_owed(const os64_html_node_t *node)
 {

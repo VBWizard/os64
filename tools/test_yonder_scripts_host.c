@@ -19558,12 +19558,15 @@ static void frames_birth_cases(void) {
      * after it all, `-` with no window. */
     static const struct { const char *what, *pre, *post, *want; } changed[] = {
         {"a src of spaces","f.setAttribute('src','  ');","","1|1|about:blank"},
+        /* A fragment of the born document: no load, ever (K3). Chrome's
+         * document reads about:blank#x (DEBTS.md: a frame's about:blank
+         * document keeps the address about:blank). */
+        {"a fragment at the insertion","f.src='about:blank#x';","","0|0|about:blank"},
         {"its address removed after","f.src='f.html';","f.removeAttribute('src');","0|1|about:blank"},
         {"its address emptied after","f.src='f.html';","f.src='';","0|1|about:blank"},
         {"its srcdoc removed after","f.srcdoc='<p>s</p>';","f.removeAttribute('srcdoc');","0|1|about:blank"},
         {"about:blank set after","","f.src='about:blank';","1|2|about:blank"},
-        /* Chrome's document reads about:blank?x: DEBTS, a frame's blank
-         * keeps the address about:blank. */
+        /* Chrome's document reads about:blank?x (the same DEBTS row). */
         {"about:blank?x set after","","f.src='about:blank?x';","1|2|about:blank"},
         {"spaces set after","","f.src='  ';","1|2|about:blank"},
         {"an address set and removed after","","f.src='f.html';f.removeAttribute('src');","1|2|about:blank"},

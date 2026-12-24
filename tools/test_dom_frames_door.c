@@ -4739,7 +4739,7 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_
             char made[512], verb[512], name[160];
             snprintf(made, sizeof(made), "st.textContent='';log.length=0;%s", stops[v].made);
             snprintf(verb, sizeof(verb),
-                "let threw=false;try{%s}catch(x){threw=true}"
+                "globalThis.threw=false;try{%s}catch(x){threw=true}"
                 "globalThis.before=log.length;globalThis.early=threw&&st.childNodes.length===3&&before<3;",
                 stops[v].verb);
             bool stopped = false;

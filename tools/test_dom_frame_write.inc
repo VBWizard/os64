@@ -599,20 +599,24 @@ static void dom_frame_write_cases(void)
      * nothing for birth loads (the placement stamp, d_births_nested): two
      * hundred writes after three hundred nodes ask libhtml's debt of a few
      * hundred nodes in all, where a walk a write would ask it sixty
-     * thousand times. The iframe placed is still turned. */
+     * thousand times. The iframe placed is still turned: its debt is
+     * taken by the walk after the write that placed it. Who hears that
+     * load is the frames door host's to prove; this fixture's child is
+     * made outside a frame and hears nothing. */
     if (fw_open(&w, &kFwReopen)) {
         os64_js_outcome_t out;
         check(os64_dom_frames_wanted(w.f.cluster, fw_no_frame, NULL, &out) == OS64_JS_OK, "frame write walk: frames on");
         unsigned long before = s_fw_owed_asked;
         realm_script(w.f.parent, STORAGE_ASSERT
-                     "var d=kid.document;d.open();var h='<iframe id=f onload=\"parent.fl=(parent.fl||0)+1\"></iframe>';"
+                     "var d=kid.document;d.open();var h='<iframe id=f></iframe>';"
                      "for(var i=0;i<300;i++)h+='<p>x</p>';"
                      "d.write(h+'<script>for(var i=0;i<200;i++)document.write(\"<b>w</b>\")<\\/script>');d.close();"
-                     "assert(d.getElementsByTagName('b').length===200&&window.fl===1,'written, the iframe heard once: '"
-                     "+d.getElementsByTagName('b').length+' '+window.fl);",
+                     "assert(d.getElementsByTagName('b').length===200,'written: '+d.getElementsByTagName('b').length);",
                      "frame write walk: two hundred writes beside an iframe");
         unsigned long asked = s_fw_owed_asked - before;
-        check(asked < 2000, "frame write walk: a write that placed no iframe walks nothing");
+        const os64_html_node_t *placed = fw_by_id(s_fw.doc->document, "f");
+        check(placed != NULL && !__real_os64_html_iframe_birth_owed(placed), "frame write walk: the iframe placed was turned");
+        check(asked >= 1 && asked < 2000, "frame write walk: a write that placed no iframe walks nothing");
         if (asked >= 2000) fprintf(stderr, "frame write walk: the debt was asked %lu times\n", asked);
         fw_close_fixture(&w);
     }
