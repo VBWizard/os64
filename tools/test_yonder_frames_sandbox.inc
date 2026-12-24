@@ -97,7 +97,7 @@ static const char *const SANDBOX_WINDOW_NAV_REFUSED =
 static const char *const SANDBOX_WINDOW_CLOSE_REFUSED =
     "FAILED navigation: refused: a sandboxed document asked to close a window it did not open";
 static const char *const SANDBOX_POPUP_REFUSED =
-    "FAILED window: refused: a sandboxed frame without allow-popups asked to open a window";
+    "FAILED window: refused: a sandboxed document without allow-popups asked to open a window";
 
 /* The leaf `l` (the page's first frame, sandboxed by `attr`) asked to do
  * `what`: what it says, after the frames settle. */

@@ -321,7 +321,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         request.request.credentials=mode==2?WAY_CREDENTIALS_SAME_ORIGIN:WAY_CREDENTIALS_INCLUDE;
         request.request.redirect=WAY_REDIRECT_FOLLOW;
         request.request.policy=WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-        /* The document's origin, which hooks_ask set: a frame's about:blank
+        /* The document's origin, which hooks_ask_from set: a frame's about:blank
          * document is of the origin it inherited, which its address, the
          * referrer, does not say. */
         request.request.origin=j->hooks.metadata.origin;

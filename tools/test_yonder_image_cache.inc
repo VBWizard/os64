@@ -8,7 +8,9 @@ static yonder_picture_t *image_cache_run(way_cache_t *cache, const char *url,
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), "https://a.test/page");
     /* Who asks, from the page's origin, as picture_submit says it: the
      * worker's request is made from that origin. */
-    hooks_ask(&job->hooks, "https://a.test/page", WAY_DEST_IMAGE);
+    way_origin_t page;
+    way_origin_of("https://a.test/page", 0, &page);
+    hooks_ask_from(&job->hooks, &page, WAY_DEST_IMAGE);
     job->canvas_request = mode;
     if(!mode){job->recoverable=true;job->cover_w=job->cover_h=0;}
     job->svg_enabled = true;

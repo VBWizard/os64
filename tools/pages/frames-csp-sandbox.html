@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a response's sandbox</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}h2{font-size:22px;margin:22px 0 6px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+iframe{width:400px;height:90px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A RESPONSE'S SANDBOX</p>
+<h1>Sandboxed by its response</h1>
+<p>A document can be sandboxed by the server that sends it: its
+response's <code>Content-Security-Policy: sandbox</code> line refuses it
+what an iframe's <code>sandbox</code> attribute would. This page wants
+<code>tools/pages</code> served by <code>tools/pages_serve.py</code>,
+whose <code>?csp=</code> sends that line. The four frames all show the
+same child page; only the line its server sends differs:</p>
+<ol>
+<li><code>sandbox allow-scripts</code>, and the frame has no
+<code>sandbox</code> attribute at all: its script runs, but it has no
+origin (<code>null</code>) and its storage throws.</li>
+<li><code>sandbox allow-same-origin</code>: its script may not run, so it
+says <i>script did not run</i> and shows its <code>noscript</code>.</li>
+<li><code>sandbox allow-scripts</code> again, in a frame whose attribute
+allows both scripts and its origin: the attribute cannot lift what the
+response refuses, so its origin is still <code>null</code>.</li>
+<li>a <code>Content-Security-Policy-Report-Only</code> line saying
+<code>sandbox</code>: a report-only line sandboxes nothing, so its script
+runs with this page's origin.</li>
+</ol>
+<p>With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line below should read <code>pass</code>,
+as it does in other browsers, about two seconds after the page loads.
+Opened as a local file nothing sends the line, and every line says it was
+not checked. Each line goes to the console too.</p>
+<iframe id="a" src="frames-sandbox-child.html?csp=sandbox%20allow-scripts"></iframe>
+<iframe id="b" src="frames-sandbox-child.html?csp=sandbox%20allow-same-origin"></iframe>
+<iframe id="c" sandbox="allow-scripts allow-same-origin" src="frames-sandbox-child.html?csp=sandbox%20allow-scripts"></iframe>
+<iframe id="d" src="frames-sandbox-child.html?cspro=sandbox"></iframe>
+<ol id="out"></ol>
+
+<h2>A page sandboxed by its response</h2>
+<p>These open a page by itself, sandboxed by the line its server sends.
+Read what it shows; use Back to return.</p>
+<ul>
+<li><a href="frames-sandbox-child.html?csp=sandbox%20allow-scripts">the child,
+<code>sandbox allow-scripts</code></a>: with <code>frames = on</code> it
+reads <i>script ran; origin null; localStorage: SecurityError</i>. With
+<code>frames = off</code> yonder cannot give a page an origin of its own,
+so it runs none of its scripts instead: it reads <i>script did not
+run</i> and shows its <code>noscript</code>, and the page's reading
+(<b>Ctrl+Shift+D</b>) has a <code>sandbox</code> line that says
+<code>frames = on</code> is needed.</li>
+<li><a href="frames-sandbox-child.html?csp=sandbox">the child,
+<code>sandbox</code></a>: no script runs, either way; it reads
+<i>script did not run</i> and shows its <code>noscript</code>.</li>
+<li><a href="frames-csp-top.html?csp=sandbox%20allow-same-origin">a page
+that refreshes itself</a> at once to the list of frames pages and has a
+<code>javascript:</code> link, sandboxed without
+<code>allow-scripts</code>: it stays where it is, and pressing the link
+changes nothing. <a href="frames-csp-top.html">The same page sent no
+line</a> moves on to the list at once.</li>
+</ul>
+</main>
+<script>
+var results = [], heard = {}, done = false, local = location.protocol === 'file:';
+function line(what, ok) { results.push([what, ok]); }
+function said(id) { return heard[id]; }
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] === null ? 'note' : r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] === null ? '----  ' : r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    document.getElementById('out').appendChild(item);
+    console.log(item.textContent);
+}
+function finish() {
+    if (done) return;
+    done = true;
+    if (local) {
+        line('not checked from a local file: no server sends the Content-Security-Policy line here', null);
+    } else {
+        var a = said('a'), c = said('c'), d = said('d');
+        line('a frame its response sandboxes with allow-scripts runs its script, its origin null' +
+             (a ? ' (it said ' + a.origin + ')' : ' (it said nothing)'), !!a && a.origin === 'null');
+        line('and its storage throws SecurityError' + (a ? ' (it said ' + a.storage + ')' : ''),
+             !!a && a.storage === 'SecurityError');
+        var ran;
+        try { ran = document.getElementById('b').contentDocument.getElementById('ran').textContent; } catch (e) { ran = e.name; }
+        line('a frame its response sandboxes without allow-scripts runs no script (it reads: ' + ran + ')',
+             ran === 'script did not run' && !said('b'));
+        var ns;
+        try { ns = document.getElementById('b').contentDocument.querySelector('noscript p') !== null; } catch (e) { ns = false; }
+        line('and shows its noscript as markup', ns);
+        line('a frame\'s attribute cannot lift its response\'s refusal: its origin is null' +
+             (c ? ' (it said ' + c.origin + ')' : ' (it said nothing)'), !!c && c.origin === 'null');
+        line('a report-only sandbox sandboxes nothing: the frame has this page\'s origin' +
+             (d ? ' (it said ' + d.origin + ', storage ' + d.storage + ')' : ' (it said nothing)'),
+             !!d && d.origin === location.origin && d.storage === 'object');
+    }
+    var passed = 0, checked = 0;
+    for (var i = 0; i < results.length; i++) {
+        show(results[i]);
+        if (results[i][1] !== null) { checked++; if (results[i][1]) passed++; }
+    }
+    document.title = 'frames csp sandbox ' + passed + '/' + checked;
+    console.log('RESULT ' + document.title);
+}
+addEventListener('message', function (e) {
+    if (!e.data || e.data.who !== 'hello') return;
+    var ids = ['a', 'b', 'c', 'd'];
+    for (var i = 0; i < ids.length; i++)
+        if (document.getElementById(ids[i]).contentWindow === e.source) heard[ids[i]] = e.data;
+});
+setTimeout(finish, 2000);
+</script>

@@ -782,8 +782,8 @@ mutants = [
     # scripts bit runs none of the document's own; the verdict, window.open
     # and autofocus read it.
     ('sandbox-snapshot-drops-parent', YONDER,
-     '    return way_sandbox_union(parent->sandbox,',
-     '    return way_sandbox_union(((void)parent, 0),', SANDBOX),
+     '    return way_sandbox_document(parent->sandbox,',
+     '    return way_sandbox_document(((void)parent, 0),', SANDBOX),
     ('sandbox-reread-at-commit', YONDER,
      '    c->sandbox = word;\n    c->frame_inherits = origin == NULL;',
      '    c->sandbox = frame_sandbox_snapshot(c);\n    c->frame_inherits = origin == NULL;', SANDBOX),
@@ -849,8 +849,8 @@ mutants = [
     # A scripts-off document lays out out of scripting mode: its noscript
     # is shown.
     ('sandbox-layout-scripting', YONDER,
-     '    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS);',
-     '    return p->scripting;', SANDBOX),
+     '    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS) &&',
+     '    return p->scripting &&', SANDBOX),
     # An opaque frame's requests carry its https ancestor's prohibition of
     # mixed content.
     ('sandbox-mixed-ancestors-ignored', YONDER,

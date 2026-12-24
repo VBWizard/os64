@@ -1307,9 +1307,11 @@ typedef struct Page {
     // Written at each commit (frame_commit_facts); a reopened document is
     // no srcdoc document, its address the opener's (frame_reopen_commit).
     // THE SANDBOX (IFRAME.md § Sandbox): `sandbox`, the document's word
-    // (way/sandbox.h), the snapshot its navigation took
-    // (frame_sandbox_snapshot), fixed at its commit and never changed while
-    // it is shown; a root's is 0. With WAY_SANDBOX_ORIGIN set its
+    // (way/sandbox.h): a frame's is the snapshot its navigation took
+    // (frame_sandbox_snapshot) with its response's Content-Security-Policy
+    // sandbox ORed in (frame_load_step), a root's its response's alone
+    // (stream_take_word); fixed at its commit and never changed while it
+    // is shown. With WAY_SANDBOX_ORIGIN set a frame's
     // `frame_origin` is opaque, whatever its address or its inheriting says
     // (frame_commit_facts, frames_birth), while `frame_inherits` keeps
     // saying its base and encryption are its creator's; a reopened document
@@ -1811,12 +1813,15 @@ typedef struct Page {
 } Page;
 
 // Whether `p`'s document is in scripting mode: its page runs scripts and
-// its sandbox does not refuse them (WAY_SANDBOX_SCRIPTS). What its layout
-// and its sheets' media queries read as `scripting` (a `<noscript>` hidden,
-// `(scripting)`), as its parser read it (frame_runs_own_scripts).
+// its sandbox does not refuse them (WAY_SANDBOX_SCRIPTS), nor refuse it an
+// origin with frames off, where no binding can give it an opaque one
+// (stream_take_word). What its layout and its sheets' media queries read
+// as `scripting` (a `<noscript>` hidden, `(scripting)`), as its parser
+// read it (frame_runs_own_scripts, stream_runs_scripts).
 static bool page_scripting(const Page *p)
 {
-    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS);
+    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS) &&
+           (s_frames_switch || !(p->sandbox & WAY_SANDBOX_ORIGIN));
 }
 
 static yonder_scripts_t *page_scripts(const Page *p);
@@ -4979,9 +4984,33 @@ static bool frame_runs_own_scripts(const Page *c, uint32_t word);
 static uint32_t frame_sandbox_word(const Page *parent, const os64_html_node_t *element)
 {
     const os64_html_attr_t *attr = os64_html_attr(element, "sandbox");
-    return way_sandbox_union(parent->sandbox,
-                             way_sandbox_parse(attr != NULL ? attr->value : NULL,
-                                               attr != NULL ? os64_strlen(attr->value) : 0));
+    return way_sandbox_document(parent->sandbox, attr != NULL ? attr->value : NULL,
+                                attr != NULL ? os64_strlen(attr->value) : 0, 0);
+}
+
+// THE RECORD OF A RESPONSE'S SANDBOX: one plain line in `diag` for the
+// document at `url` whose response's Content-Security-Policy refuses it
+// `response` (way_csp_sandbox_hear's word), naming the tokens it is
+// without among those whose doors yonder has. Nothing for 0.
+static void sandbox_said(yonder_diag_t *diag, const char *url, uint32_t response)
+{
+    static const char *const kTokens[] = {"allow-scripts", "allow-same-origin", "allow-forms", "allow-popups",
+                                          "allow-modals", "allow-top-navigation"};
+    if (response == 0 || diag == NULL)
+        return;
+    char key[24 + 160];
+    os64_snprintf(key, sizeof(key), "sandbox %.160s", url);
+    char value[256];
+    size_t n = (size_t)os64_snprintf(value, sizeof(value), "its response's Content-Security-Policy sandboxes it:");
+    const char *sep = " no ";
+    for (size_t i = 0; i < sizeof(kTokens) / sizeof(kTokens[0]) && n < sizeof(value); i++)
+        if (way_sandbox_token(kTokens[i], os64_strlen(kTokens[i])) & response) {
+            n += (size_t)os64_snprintf(value + n, sizeof(value) - n, "%s%s", sep, kTokens[i]);
+            sep = ", no ";
+        }
+    if (sep[0] == ' ')
+        os64_snprintf(value + n, sizeof(value) - n, " every token named is allowed");
+    yonder_diag_fact(diag, key, value);
 }
 
 static uint32_t frame_sandbox_snapshot(const Page *c)
@@ -5472,10 +5501,14 @@ typedef struct FrameLoad {
     char referrer[OS64_FETCH_URL_MAX];
     way_origin_t initiator;
     bool asker;
-    // The sandbox word its document commits with (Page.sandbox), the
+    // The sandbox word its document commits with (Page.sandbox): the
     // navigation's snapshot, taken when it was performed at the frames' turn
-    // (frame_sandbox_snapshot): a `sandbox` changed while it is out does not
-    // reach its document.
+    // (frame_sandbox_snapshot), until its head is in, and from then the
+    // snapshot with what its response's Content-Security-Policy refuses
+    // ORed in (frame_load_step). A `sandbox` changed while it is out does
+    // not reach its document. Every commit and failure reads this field, so
+    // a path that commits before the head, or without it, commits the
+    // snapshot alone.
     uint32_t sandbox;
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
@@ -5601,13 +5634,16 @@ static bool page_base_address(Page *p, char *out, size_t cap)
     return true;
 }
 
-// The origin of `p`'s document: a root's from its address, a frame's as
-// its commit left it (Page.frame_origin).
+// The origin of `p`'s document: a root's from its address, or opaque
+// (equal to nothing, as a sandboxed frame's) when its sandbox refuses it
+// an origin; a frame's as its commit left it (Page.frame_origin).
 static void page_origin(Page *p, way_origin_t *out)
 {
     size_t cap;
     if (p->parent != NULL)
         *out = p->frame_origin;
+    else if (p->sandbox & WAY_SANDBOX_ORIGIN)
+        *out = (way_origin_t){.opaque = true};
     else
         way_origin_of(page_address(p, &cap), 0, out);
 }
@@ -6259,7 +6295,8 @@ static bool frame_src_empty(const char *value)
 // nothing. Whatever document the navigation commits, an empty or a failed
 // one included, has the sandbox snapshot taken here, where the navigation
 // is performed at the frames' turn and before its verdict
-// (frame_sandbox_snapshot), never read again.
+// (frame_sandbox_snapshot), never read again; a fetched document's head
+// adds its response's word to it (frame_load_step).
 static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us)
 {
     if (page_root(c)->frames_departed) {
@@ -7355,6 +7392,10 @@ static void frame_load_step(Page *c)
     FrameLoad *l = c->load;
     if (!l->has_head && (l->mail == NULL || yonder_mail_take_head(l->mail, &l->head))) {
         l->has_head = true;
+        // Before anything commits: the response's own sandbox joins the
+        // snapshot, whatever the body turns out to be.
+        l->sandbox = way_sandbox_document(l->sandbox, NULL, 0, l->head.sandbox);
+        sandbox_said(frames_diag(c), l->head.url, l->head.sandbox);
         // A fetched frame's address is its final address and the fragment it
         // was asked with (fragment_join); a file's has it already.
         size_t hash = before_fragment(l->url);
@@ -12689,8 +12730,21 @@ static void input_queue(InputKind kind, const os64_html_node_t *node, const os64
                         int32_t x, int32_t y, uint8_t was);
 static void inputs_drop(void);
 
+// THE PAGE'S <meta http-equiv=refresh>, followed or offered as libway's
+// rules say (way_refresh_step). A page whose sandbox refuses automatic
+// features (WAY_SANDBOX_AUTOMATIC: no allow-scripts) follows none and
+// offers none, said once on its record, as Chrome 159 refuses the
+// redirect in a document its response sandboxes (f319 rep5, a_rf_*).
 static void refresh_if_declared(void)
 {
+    if (g.page.sandbox & WAY_SANDBOX_AUTOMATIC) {
+        if (!g.page.way.refresh_handled && g.page.way.model != NULL && os64_page_refresh(g.page.way.model) != NULL)
+            yonder_diag_failed(g.page.diag, "sandbox",
+                               "a <meta http-equiv=refresh> (the sandbox has no allow-scripts)");
+        g.page.way.refresh_handled = true;
+        say_way();
+        return;
+    }
     os64_page_request_t request;
     switch (way_refresh_step(&g.way, &g.page.way, &g.chain, &request)) {
     case WAY_REFRESH_JUMP:
@@ -13064,6 +13118,46 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
 // network does.
 static bool stream_parser(const void *first, size_t n);
 
+// THE ARRIVING PAGE'S SANDBOX (IFRAME.md § Sandbox): its word is what its
+// response's Content-Security-Policy refuses (way_sandbox_document, with
+// nothing above it and no attribute), taken at its head, before its parse
+// begins, its first subresource is asked for or its host is made, so every
+// one of those reads it. A page from a file has no response and takes 0.
+// Said on the record when it is not 0 (sandbox_said). With frames off a
+// word that refuses an origin closes the page: the standalone binding has
+// no opaque origin to give, so the page parses with scripting off and gets
+// no host (stream_runs_scripts, stream_wants_host), rather than run with
+// the origin it asked not to have; when its scripts setting is on, one
+// FAILED line says so.
+static void stream_take_word(uint32_t response)
+{
+    g.stream.page.sandbox = way_sandbox_document(0, NULL, 0, response);
+    sandbox_said(g.stream.diag, g.stream.head.url, response);
+    if (!s_frames_switch && (g.stream.page.sandbox & WAY_SANDBOX_ORIGIN) && g.stream.scripting)
+        yonder_diag_failed(g.stream.diag, "sandbox",
+                           "an opaque origin needs frames = on; the page is read with scripts off");
+}
+
+// Whether the arriving page's parser runs its scripts: the page's scripts
+// setting, unless its sandbox refuses scripts, or refuses an origin with
+// frames off (stream_take_word).
+static bool stream_runs_scripts(void)
+{
+    uint32_t word = g.stream.page.sandbox;
+    return g.stream.scripting && !(word & WAY_SANDBOX_SCRIPTS) &&
+           (s_frames_switch || !(word & WAY_SANDBOX_ORIGIN));
+}
+
+// Whether the arriving page may have a scripts host at all: not with
+// frames off and a sandbox that refuses an origin, which no binding there
+// can honour. A sandbox that only refuses scripts still gets one, as a
+// sandboxed frame does: its doors (autofocus, handler attributes, the
+// modals) are the binding's.
+static bool stream_wants_host(void)
+{
+    return s_frames_switch || !(g.stream.page.sandbox & WAY_SANDBOX_ORIGIN);
+}
+
 // The modern switch as the navigation starting now finds it, which is the
 // page's for its life. A record taken with it off says so, so a page that
 // lacks the arc's surface is never read as one that lost it.
@@ -13191,8 +13285,9 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     stream_fragment(fragment, kind);
     stream_join();
     // A file sends no policy: its document is unsafe-none, and decides
-    // nothing.
+    // nothing, and is sandboxed by nothing.
     coop_commit(&g.stream.head, false);
+    stream_take_word(0);
     // A file's head is whole here, and nothing is parsed yet.
     diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);
     g.stream.has_verdict = true;
@@ -14010,29 +14105,27 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
 
 // Who asks for a page's picture, sheet, script or font, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
-// from a document of origin `page` (hooks_ask: from the page at
-// `page_url`). This display-resource path uses no-cors; Modern image
-// requests use fetch_job's hop and CORS checks separately.
+// from a document of origin `page` (request_origin's, so a sandboxed
+// page asks as an opaque one). This display-resource path uses no-cors;
+// Modern image requests use fetch_job's hop and CORS checks separately.
 static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_dest_t dest)
 {
     hooks->identity = g.way.identity;
     way_metadata_request(&hooks->metadata, page, dest, WAY_MODE_NO_CORS);
 }
-static void hooks_ask(way_hooks_t *hooks, const char *page_url, way_dest_t dest)
-{
-    way_origin_t page;
-    way_origin_of(page_url, 0, &page);
-    hooks_ask_from(hooks, &page, dest);
-}
 
 // The origin `p`'s own subresources are asked for from: a frame's
 // document's (an about:blank document's is the one it inherited, which its
 // address does not say), any other page's from its address, `document`
-// naming it when that origin is opaque.
+// naming it when that origin is opaque, which it is whatever the address
+// when the page's sandbox refuses it an origin. The page's word decides,
+// not a binding, so a page with no scripts asks as its sandbox says.
 static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
 {
     if (p->parent != NULL)
         *out = p->frame_origin;
+    else if (p->sandbox & WAY_SANDBOX_ORIGIN)
+        way_origin_of("about:blank", document, out);
     else
         way_origin_of(p->way.url, document, out);
 }
@@ -16693,7 +16786,9 @@ static void webfonts_request(Page *p, WebFonts *t, yonder_webfont_job_t *job, co
     // than the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
     if (t == &s_web) {
         job->blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
-        hooks_ask(&job->hooks, g.page.way.url, WAY_DEST_FONT);
+        way_origin_t page;
+        request_origin(&g.page, 0, &page);
+        hooks_ask_from(&job->hooks, &page, WAY_DEST_FONT);
         return;
     }
     job->blob = os64_dom_blob_url_take(page_blobs(p), url);
@@ -25929,7 +26024,7 @@ static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64
 
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
-                                      yonder_diag_t *diag, bool modern)
+                                      yonder_diag_t *diag, bool modern, uint32_t sandbox)
 {
     char referrer[OS64_URL_REF_MAX];
     int64_t modified;
@@ -25970,7 +26065,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
         .windows = kWindows, .opened = windows_opened, .window_name_take = windows_name_take,
         .retiring = windows_retiring, .workers = kWorkers,
-        .keyboard_at = script_keyboard_at, .window_word = script_window_word};
+        .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = sandbox};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -30464,8 +30559,10 @@ static void page_bound_origin(Page *p, way_origin_t *out)
 }
 
 // Whether frame `c`'s share may not join the tree's flush, which HTML asks
-// of each candidate (FOCUS.md § 4): a sandboxed document (Page.sandbox, as
-// Chrome 159 focuses nothing in one, `allow-scripts` or not); a document
+// of each candidate (FOCUS.md § 4): a sandboxed frame (Page.sandbox, as
+// Chrome 159 focuses nothing in one, `allow-scripts` or not, saying it is
+// a cross-origin subframe's; a top its response sandboxes it focuses as
+// any other, f319 a_af_sa, and the root is not asked here); a document
 // above it of another origin than its own, as bound (the insertion steps
 // ask it of every ancestor document, so a frame of the root's origin under
 // one of another is refused); or a frame document from it up to the root's
@@ -32369,7 +32466,7 @@ static bool stream_parser(const void *first, size_t n)
 {
     page_departs();
     coop_departs();
-    g.stream.parser = body_parser(&g.stream.head, g.stream.scripting, first, n, &g.stream.text_utf8);
+    g.stream.parser = body_parser(&g.stream.head, stream_runs_scripts(), first, n, &g.stream.text_utf8);
     if (g.stream.parser == NULL)
         return false;
     stream_mark(OS64_DOM_TIMING_DOM_LOADING);
@@ -32443,12 +32540,12 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     // A scripted page that ran no script still gets its host: its handler
     // attributes, `<body onload>` first of all, are scripts too. So does a
     // sound's own page, whose element lives in the host's runtime.
-    if (g.stream.scripts == NULL && fresh.scripting && !g.stream.scriptless &&
+    if (g.stream.scripts == NULL && fresh.scripting && !g.stream.scriptless && stream_wants_host() &&
         (g.stream.head.body == WAY_BODY_HTML || g.stream.head.body == WAY_BODY_MEDIA)) {
         g.stream.state = os64_page_state_create(doc, 0);
         g.stream.scripts = g.stream.state != NULL
             ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                           g.stream.diag, g.stream.modern) : NULL;
+                           g.stream.diag, g.stream.modern, g.stream.page.sandbox) : NULL;
         if (g.stream.scripts == NULL) {
             os64_page_state_free(g.stream.state);
             g.stream.state = NULL;
@@ -32542,6 +32639,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     // (page_encrypted).
     page_children_move(&fresh, found);
     fresh.encrypted = found->encrypted;
+    fresh.sandbox = found->sandbox;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
@@ -32705,13 +32803,13 @@ static bool stream_host_make(void)
 {
     if (g.stream.scripts != NULL)
         return true;
-    if (g.stream.scriptless || g.stream.parser == NULL)
+    if (g.stream.scriptless || g.stream.parser == NULL || !stream_wants_host())
         return false;
     os64_html_document_t *doc = os64_html_parser_document(g.stream.parser);
     g.stream.state = os64_page_state_create(doc, 0);
     g.stream.scripts = g.stream.state != NULL
         ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                       g.stream.diag, g.stream.modern) : NULL;
+                       g.stream.diag, g.stream.modern, g.stream.page.sandbox) : NULL;
     if (g.stream.scripts == NULL) {
         os64_page_state_free(g.stream.state);
         g.stream.state = NULL;
@@ -32738,7 +32836,7 @@ static yonder_stop_t stream_stop(os64_html_node_t *script)
         yonder_diag_missing(g.stream.diag, "script", "module", 1);
     if (g.stream.scripting && kind == OS64_DOM_SCRIPT_IMPORTMAP && !g.stream.modern)
         yonder_diag_missing(g.stream.diag, "script", "importmap", 1);
-    if (!g.stream.scripting || g.stream.scriptless || kind == OS64_DOM_SCRIPT_NONE ||
+    if (!stream_runs_scripts() || g.stream.scriptless || kind == OS64_DOM_SCRIPT_NONE ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !g.stream.modern))
         return YONDER_STOP_RESUME;
     if (!stream_host_make())
@@ -32980,6 +33078,7 @@ static bool stream_turn(void)
         g.stream.has_head = true;
         stream_join();
         g.stream.page.encrypted = g.stream.head.encrypted;
+        stream_take_word(g.stream.head.sandbox);
         // Before the old page departs or any of the new one's scripts run:
         // the links a policy cuts go now, whatever the body does.
         coop_commit(&g.stream.head, true);
@@ -38264,8 +38363,9 @@ static void windows_mirror_read(MirrorOrigin *o)
 // document's use and its No, and whether a question is up. An open that
 // starts a window, or asks the person for one, consumes the activation. A
 // question goes up on the bar, or waits there for a page not yet shown.
-// A SANDBOXED DOCUMENT (IFRAME.md § Sandbox) opens no window, by a name or
-// not, unless its sandbox allows popups (WAY_SANDBOX_AUXILIARY clear) and
+// A SANDBOXED DOCUMENT (IFRAME.md § Sandbox), a frame's or a page's its
+// response sandboxed, opens no window, by a name or not, unless its
+// sandbox allows popups (WAY_SANDBOX_AUXILIARY clear) and
 // lets them escape it (WAY_SANDBOX_PROPAGATES clear): yonder makes no
 // sandboxed window, so `allow-popups` alone is refused too, where Chrome
 // opens a window that carries the sandbox (DEBTS.md). Refused with a line
@@ -38276,11 +38376,11 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     if (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)) {
         yonder_diag_failed(frames_diag(p), "window",
                            p->sandbox & WAY_SANDBOX_AUXILIARY
-                               ? "refused: a sandboxed frame without allow-popups asked to open a window"
-                               : "refused: a sandboxed frame asked to open a window its sandbox would follow "
+                               ? "refused: a sandboxed document without allow-popups asked to open a window"
+                               : "refused: a sandboxed document asked to open a window its sandbox would follow "
                                  "into (allow-popups without allow-popups-to-escape-sandbox), which yonder "
                                  "does not make");
-        status_rest("A sandboxed frame asked to open a window; its sandbox does not allow it.");
+        status_rest("A sandboxed document asked to open a window; its sandbox does not allow it.");
         return LINKS_REFUSED;
     }
     if (windows_table() == NULL) {

@@ -255,8 +255,9 @@ typedef struct {
     // The page arrived encrypted (way_head_t.encrypted): what its scripts
     // may do with Secure cookies.
     bool encrypted;
-    // The document's sandbox word (os64_dom_options_t.sandbox): 0 for a
-    // root, which nothing sandboxes; a frame's member takes its document's
+    // The document's sandbox word (os64_dom_options_t.sandbox): a root's is
+    // what its response's Content-Security-Policy refuses (0 when it sent
+    // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
     // The Modern Web arc's surface (os64_dom_options_t.modern), as the
@@ -797,7 +798,9 @@ void yonder_scripts_preload(yonder_scripts_t *scripts);
 // in its turn, named `javascript:#inline-<n>` on the page's record. A
 // string it evaluates to is not made the page (DECLINED.md). False, and
 // nothing queued, when the host is retired, the code is longer than a
-// script may be, the page has run out of scripts, or memory ran out.
+// script may be, the page has run out of scripts, or memory ran out. True
+// with nothing queued when the document's sandbox refuses scripts
+// (WAY_SANDBOX_SCRIPTS), which a FAILED "sandbox" line says.
 bool yonder_scripts_address(yonder_scripts_t *scripts, const char *url, const char *fragment);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:

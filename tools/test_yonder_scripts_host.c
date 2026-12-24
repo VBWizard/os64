@@ -1378,7 +1378,7 @@ static void probe_page(const char *html, bool scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
         g.page.scripts=scripts_host(g.page.way.doc,g.page.state,
-            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
@@ -3452,7 +3452,7 @@ static void bounded_resources(void) {
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     cut_arm(&engine_cut, attempts+1);
-    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true)==NULL,
+    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,0)==NULL,
         "a script host the heap refuses publishes nothing");
     cut_disarm(&engine_cut);
     probe_drop();
@@ -4245,7 +4245,7 @@ static void javascript_page(const char *html, bool scripts) {
     if(!scripts) return;
     yonder_scripts_free(g.page.scripts);
     g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
-        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox);
     for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
         if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
             yonder_scripts_connected(g.page.scripts,n);
@@ -23669,6 +23669,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_fragment_doors.inc"
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
+#include "test_yonder_csp_sandbox.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23699,7 +23700,8 @@ int main(void)
          * frame's time origin and navigation timing, =written
          * a frame's document reopened and written, =srcdoc a frame's
          * srcdoc document, =blank an about:blank a script asks a frame
-         * for, =sandbox an iframe's sandbox, =events a frame's load and its
+         * for, =sandbox an iframe's sandbox and a response's, =csp a
+         * response's sandbox alone, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -23730,6 +23732,9 @@ int main(void)
             frames_blank_cases();
         } else if (os64_streq(only,"sandbox")) {
             frames_sandbox_cases();
+            csp_sandbox_cases();
+        } else if (os64_streq(only,"csp")) {
+            csp_sandbox_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
             frames_birth_cases();
@@ -23780,6 +23785,7 @@ int main(void)
             frames_srcdoc_cases();
             frames_blank_cases();
             frames_sandbox_cases();
+            csp_sandbox_cases();
             frames_abort_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
@@ -24233,6 +24239,7 @@ int main(void)
     frames_srcdoc_cases();
     frames_blank_cases();
     frames_sandbox_cases();
+    csp_sandbox_cases();
     frames_abort_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");

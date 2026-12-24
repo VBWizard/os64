@@ -1,0 +1,199 @@
+/* A RESPONSE'S SANDBOX, yonder's half (IFRAME.md § Sandbox, as built in
+ * F3.19): a document's word is ORed with what its response's
+ * Content-Security-Policy refuses, which libway reads into way_head_t's
+ * `sandbox` (test_way_fetch_host.c has that half). A frame's response
+ * adds to its attribute's snapshot; a page's response is its word alone,
+ * for that document and not the next. Each word with refusals is said on
+ * the page's record. With frames off a page refused an origin parses with
+ * scripts off and gets no host. Values are Chrome 159's (the frames-f3
+ * kit's f319 captures). Included by test_yonder_scripts_host.c after the
+ * frames sandbox cases, whose helpers it uses. */
+
+#define CSP_READ "<p id=out>-</p><noscript><p id=n>ns</p></noscript>" \
+    "<script>var r;try{r=String(self.origin)+'|'+typeof localStorage.length}catch(e){r=String(self.origin)+'|'+e.name}" \
+    "document.getElementById('out').textContent=r</script>"
+#define CSP_LINE "its response's Content-Security-Policy sandboxes it"
+#define CSP_FRAMES_OFF "FAILED sandbox: an opaque origin needs frames = on; the page is read with scripts off"
+
+/* The page `rest` (padded), arrived at `url` with the response word
+ * `word`, as the worker posts it for a trip of the browser's. */
+static void csp_page_at(const char *url, uint32_t word, const char *rest) {
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+    start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page(rest);
+    way_head_t h=stream_head("text/html","",false);
+    os64_strcopy(h.url,sizeof(h.url),url);
+    h.sandbox=word;
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    free(html);
+}
+static void csp_page(uint32_t word, const char *rest) { csp_page_at("http://fixture.test/final",word,rest); }
+static bool csp_settled(void) { return loop_settle() && view_turns(); }
+static bool csp_record_has(const char *line) {
+    static char record[16384];
+    if (g.page.diag==NULL) return false;
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    return strstr(record,line)!=NULL;
+}
+static bool csp_out_is(const char *want, const char *what) {
+    if (probe_text_is("out",want)) return true;
+    printf("csp sandbox: %s read [%s], wanted [%s]\n",what,probe_text_of("out"),want);
+    return false;
+}
+
+/* A PAGE ITS RESPONSE SANDBOXES: every refusal; allow-scripts alone; both
+ * allow-scripts and allow-same-origin; and the next document's word,
+ * which is its own response's. */
+static void csp_root_cases(const char *mode) {
+    char what[200];
+    csp_page(WAY_SANDBOX_ALL,CSP_READ);
+    snprintf(what,sizeof(what),"csp sandbox (%s): a page its response sandboxes runs none of its scripts",mode);
+    check(csp_settled() && g.page.sandbox==WAY_SANDBOX_ALL && csp_out_is("-","all"),what);
+    snprintf(what,sizeof(what),"csp sandbox (%s): its noscript is parsed as markup, and it is said on its record",mode);
+    check(probe_text_is("n","ns") && csp_record_has("sandbox http://fixture.test/final") && csp_record_has(CSP_LINE) &&
+          csp_record_has("no allow-scripts, no allow-same-origin"),what);
+    way_origin_t o;
+    page_origin(&g.page,&o);
+    way_origin_t asks;
+    request_origin(&g.page,7,&asks);
+    snprintf(what,sizeof(what),"csp sandbox (%s): its origin is opaque, and its requests ask as one with no Referer",mode);
+    check(o.opaque && asks.opaque && os64_streq(request_referrer(&g.page),"") &&
+          os64_streq(page_referrer_address(&g.page),""),what);
+    /* The next document is its own response's: no word, and its script
+     * runs with its tuple origin. */
+    start_trip("http://fixture.test/next",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page(CSP_READ);
+    way_head_t h=stream_head("text/html","",false);
+    os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/next");
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    free(html);
+    snprintf(what,sizeof(what),"csp sandbox (%s): the next document, sent no sandbox, is not sandboxed",mode);
+    check(csp_settled() && g.page.sandbox==0 && csp_out_is("http://fixture.test|number","next") &&
+          !csp_record_has(CSP_LINE),what);
+    loop_drop();
+
+    /* allow-scripts alone: with frames on its scripts run in an opaque
+     * origin, storage refused; with frames off, closed. */
+    csp_page(WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS,CSP_READ);
+    if (s_frames_switch) {
+        check(csp_settled() && csp_out_is("null|SecurityError","allow-scripts") && !csp_record_has(CSP_FRAMES_OFF),
+              "csp sandbox (frames on): allow-scripts runs its scripts in an opaque origin, storage refused");
+        check(probe_id("n")==NULL || !probe_text_is("n","ns"),
+              "csp sandbox (frames on): and its noscript is not parsed as markup");
+    } else {
+        check(csp_settled() && csp_out_is("-","allow-scripts") && g.page.scripts==NULL && probe_text_is("n","ns") &&
+              !page_scripting(&g.page),
+              "csp sandbox (frames off): allow-scripts refused an origin runs nothing, no host, noscript shown");
+        check(csp_record_has(CSP_FRAMES_OFF) && csp_record_has(CSP_LINE),
+              "csp sandbox (frames off): and its record says frames = on is needed");
+    }
+    loop_drop();
+
+    csp_page(WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_ORIGIN),CSP_READ);
+    snprintf(what,sizeof(what),"csp sandbox (%s): allow-scripts allow-same-origin runs them with its tuple origin",mode);
+    check(csp_settled() && csp_out_is("http://fixture.test|number","both") && !csp_record_has(CSP_FRAMES_OFF) &&
+          csp_record_has(CSP_LINE),what);
+    loop_drop();
+}
+
+/* THE DOORS A PAGE'S WORD CLOSES: a javascript: address, a meta refresh
+ * and a window. allow-same-origin alone, so the page has a host both
+ * ways and its scripts are what is refused. */
+static void csp_root_door_cases(const char *mode) {
+    char what[200];
+    csp_page(WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN,CSP_READ);
+    check(csp_settled() && g.page.scripts!=NULL && csp_out_is("-","doors"),"csp sandbox: the doors' page");
+    bool queued=yonder_scripts_address(g.page.scripts,"javascript:document.getElementById('out').textContent='ran'",NULL);
+    (void)script_turn();
+    snprintf(what,sizeof(what),"csp sandbox (%s): a javascript: address in it runs nothing, and says why",mode);
+    check(queued && csp_out_is("-","javascript:") &&
+          csp_record_has("FAILED sandbox: a javascript: address (the sandbox has no allow-scripts)"),what);
+    loop_drop();
+
+    /* A refresh at once is refused with no allow-scripts (a_rf_*), and
+     * followed with it: the control. */
+    for (int allow=0;allow<2;allow++) {
+        uint32_t word=allow ? WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC) : WAY_SANDBOX_ALL;
+        csp_page(word,"<meta http-equiv=refresh content='0;url=/elsewhere'><p id=out>-</p>");
+        bool settled=loop_settle();
+        bool going=g.stream.active;
+        if (allow) {
+            snprintf(what,sizeof(what),"csp sandbox (%s): with allow-scripts its meta refresh is followed",mode);
+            check(settled && going && !csp_record_has("a <meta http-equiv=refresh>"),what);
+        } else {
+            snprintf(what,sizeof(what),"csp sandbox (%s): without allow-scripts its meta refresh goes nowhere, said once",
+                     mode);
+            check(settled && !g.stream.active && os64_streq(g.page.way.url,"http://fixture.test/final") &&
+                  csp_record_has("FAILED sandbox: a <meta http-equiv=refresh> (the sandbox has no allow-scripts)"),what);
+        }
+        loop_drop();
+    }
+}
+
+/* A FRAME ITS RESPONSE SANDBOXES (frames on): the response's word is ORed
+ * into the attribute's snapshot at the frame's head, so a frame with no
+ * attribute is sandboxed by its header alone, one with allow-scripts
+ * keeps its header's other refusals, a frame inside it has its word, and
+ * the next document of the frame, sent no header, is not. */
+static void csp_frame_cases(void) {
+    if (!s_frames_switch) return;
+    fake_answer(NULL,"https://fixture.test/h.html",200,SANDBOX_HTML "Content-Security-Policy: sandbox\r\n",
+                "<p id=x>h</p><script>document.getElementById('x').textContent='ran'</script>");
+    fake_answer(NULL,"https://fixture.test/hs.html",200,
+                SANDBOX_HTML "Content-Security-Policy: sandbox allow-scripts\r\n",
+                "<p id=x>-</p><iframe id=kid src=k.html></iframe>"
+                "<script>document.getElementById('x').textContent=String(self.origin)</script>");
+    fake_answer(NULL,"https://fixture.test/e.html",200,
+                SANDBOX_HTML "Content-Security-Policy: sandbox allow-scripts\r\n",
+                "<p id=x>-</p><script>var r=String(self.origin);try{r+='|'+parent.document.title}catch(e){r+='|'+e.name}"
+                "try{r+='|'+localStorage.length}catch(e){r+='|'+e.name}document.getElementById('x').textContent=r</script>");
+    fake_answer(NULL,"https://fixture.test/u.html",200,
+                SANDBOX_HTML "Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n",
+                "<p id=x>-</p><script>document.getElementById('x').textContent=String(self.origin)</script>");
+    fake_answer(NULL,"https://fixture.test/k.html",200,SANDBOX_HTML,"<p id=x>k</p>");
+    fake_answer(NULL,"https://fixture.test/p.html",200,SANDBOX_HTML,"<p id=x>p</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=h.html></iframe>"
+                     "<iframe id=b sandbox='allow-scripts allow-same-origin' src=hs.html></iframe>"
+                     "<iframe id=e src=e.html></iframe><iframe id=u sandbox=allow-scripts src=u.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+    check(a!=NULL && a->sandbox==WAY_SANDBOX_ALL && sandbox_opaque(a) && os64_streq(frames_text_in(a,"x"),"h"),
+          "csp sandbox: a frame its header sandboxes, with no attribute, is opaque and runs no script");
+    check(frames_record_has("sandbox https://fixture.test/h.html") && frames_record_has(CSP_LINE),
+          "csp sandbox: and the page's record says which response sandboxed it");
+    check(b!=NULL && !(b->sandbox&WAY_SANDBOX_SCRIPTS) && (b->sandbox&WAY_SANDBOX_ORIGIN) &&
+          os64_streq(frames_text_in(b,"x"),"null"),
+          "csp sandbox: allow-same-origin on the attribute does not lift the header's refusal of an origin");
+    /* The adversary's pages (kit breakout/, Chrome 159's rows in the
+     * F3.19 brief): h_csp_only, no attribute and the header allowing
+     * scripts, reaches neither its parent nor storage; d_cspunion2, an
+     * attribute refusing an origin that the header would allow, stays
+     * opaque. */
+    Page *e=frames_of(&g.page,"e"), *u=frames_of(&g.page,"u");
+    check(e!=NULL && sandbox_opaque(e) && os64_streq(frames_text_in(e,"x"),"null|SecurityError|SecurityError"),
+          "csp sandbox: a frame whose header alone allows scripts reaches neither its parent nor storage");
+    check(u!=NULL && (u->sandbox&WAY_SANDBOX_ORIGIN) && sandbox_opaque(u) && os64_streq(frames_text_in(u,"x"),"null"),
+          "csp sandbox: a header cannot lift what the attribute refuses: the frame stays opaque");
+    Page *kid=b!=NULL ? frames_of(b,"kid") : NULL;
+    check(kid!=NULL && kid->sandbox==b->sandbox && kid->frame_origin.opaque,
+          "csp sandbox: a frame in a document its header sandboxed has that document's word");
+    (void)frames_js("document.getElementById('a').src='p.html'");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/p.html") && a->sandbox==0 && !a->frame_origin.opaque,
+          "csp sandbox: the frame's next document, sent no header, is not sandboxed");
+    frames_load_drop();
+}
+
+static void csp_sandbox_cases(void) {
+    const char *mode=s_frames_switch ? "frames on" : "frames off";
+    csp_root_cases(mode);
+    csp_root_door_cases(mode);
+    csp_frame_cases();
+}

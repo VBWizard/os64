@@ -1709,6 +1709,72 @@ frame-only steps once the head arrives:
   (`tools/test_yonder_frames_sandbox.inc`), the sandbox mutants of
   `tools/test_yonder_frame_scripts_mutants.py`, and
   `tools/pages/frames-sandbox.html` read by eye.
+
+  **As built, F3.19 (F.21.30 and F.21.31): the sandbox a response asks
+  for.** A document's response can sandbox it: `Content-Security-Policy:
+  sandbox <tokens>` refuses what the attribute's value would, through the
+  attribute's own parser. libway hears it on the leg (`load.c`
+  `leg_header`, `way_csp_sandbox_hear`, pure, in `sandbox.c`): only a
+  header named `Content-Security-Policy` counts, never the Report-Only one;
+  a header is split on `,` into policies and each policy on `;` into
+  directives, a directive's name is its first run of non-space matched
+  whole and without case (`sandboxed` and `sandbox-x` are not it), the
+  first `sandbox` directive of a policy is read and later ones in it are
+  not, and every policy's and every header line's refusals are unioned, as
+  Chrome 159 unions them (the kit's f319 captures). A header line past the
+  fetch layer's 8 KB arrives with no value, and a line that could not be
+  read sandboxes with no allowances (`WAY_SANDBOX_ALL`; DIVERGENCES.md). A
+  redirect's word is set aside at the hop (`hop_ask`, beside the opener
+  policy's lines) and the final head's is the head's
+  (`way_head_t.sandbox`); a load that stops at a redirect shows that
+  head's. A page load never asks the cache and sends no validators, so no
+  word is ever read from a stored head; a 304 sent to one anyway is shown
+  as the page it is, with its own word. THE MAKER is one function,
+  `way_sandbox_document(holder, attribute, response)` (`way/sandbox.h`):
+  what the holder passes down, ORed with the attribute's parse, ORed with
+  the response's word, so the stricter of the three wins flag by flag and
+  no header can lift what an attribute or a holder refuses. A frame's
+  snapshot is its first two (`frame_sandbox_word`) and its head ORs in the
+  third (`frame_load_step`), so every commit path after the head gives the
+  Page the whole word as F3.3b's path gave it the snapshot; the frames a
+  document holds take that whole word as their holder's. A page is held by
+  nothing and has no attribute: its word is its response's alone, taken at
+  its head before its parse begins, its first subresource is asked for or
+  its host is made (`stream_take_word`), and the next document's word is
+  that document's response's, so a navigation from a sandboxed page is not
+  sandboxed and a reload is again. A page from a file takes 0. A page's
+  word reads where a frame's does: its origin is opaque (`page_origin`),
+  its own requests ask as an opaque origin with no Referer
+  (`request_origin`, `request_referrer`), as do the navigations it asks
+  (`page_referrer_address`), its binding is given a fresh opaque origin of
+  its cluster (scripts.c `frames_origin`), its scripts, `<noscript>` and
+  `(scripting)` follow the word (`stream_runs_scripts`, `page_scripting`),
+  a `javascript:` address in it runs nothing without `allow-scripts`
+  (`yonder_scripts_address`, for a frame and a page alike, as Chrome 159
+  runs none), its `<meta http-equiv=refresh>` is neither followed nor
+  offered without `allow-scripts` (`refresh_if_declared`, as Chrome 159
+  refuses the redirect), and `window.open`, forms and the modals are
+  refused as in a frame. Autofocus stays a frame's rule: Chrome 159
+  focuses an `autofocus` control in a page its response sandboxes and
+  refuses it in a sandboxed frame as a cross-origin subframe's. With
+  `frames = off` the standalone binding has no opaque origin to give, so a
+  page whose word refuses an origin parses with scripting off and gets no
+  host at all (`stream_wants_host`): closed, never run with the origin it
+  asked not to have. Every response whose word refuses something is said
+  on the page's record (`sandbox_said`: `sandbox <address>` and the tokens
+  it is without), and the frames-off closing in one `FAILED sandbox` line
+  beside it. Kept differences, each a DEBTS.md row: a worker's script
+  response is not read, the rest of CSP is not enforced, and
+  `allow-downloads` is read by nothing. Cases:
+  `tools/test_way_sandbox_host.sh` (the header's parse and the maker),
+  `tools/test_way_fetch_host.sh` (the leg, the redirect, the cache, the
+  304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`
+  (`tools/test_yonder_csp_sandbox.inc`, both frames modes: a page and a
+  frame its response sandboxes, the doors, the adversary's four pages);
+  the `csp-*` mutants of `tools/test_way_sandbox_mutants.py` and
+  `tools/test_yonder_csp_sandbox_mutants.py`; and
+  `tools/pages/frames-csp-sandbox.html` (served by `tools/pages_serve.py`,
+  whose `?csp=` sends the line) read by eye.
 - **`srcdoc`** is a document from a string: a stream fed from memory, no
   request, with the parent's origin unless the sandbox makes it opaque,
   and the inherited base URL used for relative references. That mechanism

@@ -1464,9 +1464,17 @@ static size_t own_stack_bytes(void)
 // address, or an opaque token of this cluster for an address with no tuple
 // origin (file:, data:, about:blank), keeping a file: address's mark.
 // way_origin_of names no cluster's token, so its opaque answer is never
-// used as one.
+// used as one. A page whose sandbox refuses it an origin (WAY_SANDBOX_ORIGIN,
+// its response's Content-Security-Policy) gets a fresh opaque token of the
+// cluster whatever its address. A token refused leaves the origin zeroed,
+// which the binding's door refuses, so that page runs nothing.
 static void frames_origin(yonder_scripts_t *s, os64_dom_cluster_t *cluster, way_origin_t *origin)
 {
+    if (s->options.sandbox & WAY_SANDBOX_ORIGIN) {
+        if (!os64_dom_cluster_opaque_origin(cluster, origin))
+            os64_memset(origin, 0, sizeof(*origin));
+        return;
+    }
     way_origin_of(s->url, 0, origin);
     if (origin->opaque && !os64_dom_cluster_opaque_origin_for(cluster, origin, origin))
         os64_memset(origin, 0, sizeof(*origin));
@@ -4049,6 +4057,13 @@ bool yonder_scripts_address(yonder_scripts_t *s, const char *url, const char *fr
 {
     if (s == NULL || s->dead || url == NULL)
         return false;
+    // A document whose sandbox refuses scripts runs none from an address
+    // either: its host can exist (a page's scripts setting makes one) while
+    // its word stops every script it holds.
+    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {
+        sandbox_refused(s, "a javascript: address (the sandbox has no allow-scripts)");
+        return true;
+    }
     const char *rest = os64_strchr(url, ':');
     rest = rest != NULL ? rest + 1 : url;
     size_t length = os64_strlen(rest), extra = fragment != NULL ? os64_strlen(fragment) + 1 : 0;
