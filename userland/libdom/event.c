@@ -1615,9 +1615,20 @@ void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document)
         erase_entry(dom, d_find(dom, at));
 }
 
+/* Window's slots forget the text they saw as well: it was the body's, and
+ * the erase comes with the emptying of the document that held that body,
+ * so a body the written document brings feeds them anew, whatever its
+ * text (the same `onload` written again runs again, as in other
+ * browsers). */
 void d_window_handlers_erase(os64_dom_t *dom)
 {
     erase_entry(dom, dom->window);
+    if (dom->window == NULL) return;
+    for (DListener *slot = dom->window->listeners; slot != NULL; slot = slot->next) {
+        if (slot->handler == D_LISTENER || slot->removed) continue;
+        d_free(dom, slot->seen);
+        slot->seen = NULL;
+    }
 }
 
 /* invoke_target at path[i], DOM's "invoke": first the event's target

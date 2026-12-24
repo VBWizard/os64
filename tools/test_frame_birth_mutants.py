@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the born blank's load (IFRAME.md § The
-born blank's load): libhtml's debt and libdom's doors against the frames
-door host (tools/test_dom_frames_door.c, `--frames-door`), and yonder's
-stops and births against the scripted-page host's born cases
-(YONDER_FRAMES_ONLY=born, run with frames off and on). A mutant is CAUGHT
+born blank's load) and to the body's onload (§ The body's onload):
+libhtml's debt and libdom's doors against the frames door host
+(tools/test_dom_frames_door.c, `--frames-door`), the reopen's erase against
+its own (`--frame-write`), and yonder's stops, births and door against the
+scripted-page host's born cases (YONDER_FRAMES_ONLY=born, run with frames
+off and on). A mutant is CAUGHT
 when its cases fail, and MISSED when they pass, which means a test is
 missing and gets written. A build failure is neither. Row H's mutants (an
 end held inside the window's load) are test_frame_written_mutants.py's.
@@ -32,9 +34,11 @@ BIRTH = 'userland/libdom/birth_load.inc'
 NODE = 'userland/libdom/node.c'
 CONTENT = 'userland/libdom/content.c'
 WINDOW = 'userland/libdom/window.c'
+EVENT = 'userland/libdom/event.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 DOOR = 'bash tools/test_dom_host.sh --frames-door'
+DOM_WRITE = 'bash tools/test_dom_host.sh --frame-write'
 BORN = 'YONDER_FRAMES_ONLY=born bash tools/test_yonder_scripts_host.sh'
 # A frame's loads and its parent's (the `scripts` group holds them; the
 # `events` group alone fails a departure-record case at the base, which
@@ -108,6 +112,25 @@ mutants = [
      '                true;', LOADS),
     ('no-binding-without-an-onload-drops', SCRIPTS,
      '            os64_html_iframe_births_drop(s->doc);\n            return false;\n', '            return false;\n', BORN),
+    # The body's onload (IFRAME.md § The body's onload): the door at the
+    # load step, before the dispatch, only for the attribute and a
+    # document that runs scripts; and the erase forgets the slots' text.
+    ('body-onload-door', YONDER,
+     '    if (c->frame_host == NULL && c->scripting && frame_body_hears_load(c))\n        (void)frame_join(c);\n',
+     '', BORN),
+    ('body-onload-door-before-the-dispatch', YONDER,
+     '    if (c->frame_host == NULL && c->scripting && frame_body_hears_load(c))\n        (void)frame_join(c);\n'
+     '    yonder_frame_t *f = c->frame_host;',
+     '    yonder_frame_t *f = c->frame_host;\n'
+     '    if (c->frame_host == NULL && c->scripting && frame_body_hears_load(c))\n        (void)frame_join(c);\n', BORN),
+    ('body-onload-door-asks-the-attribute', YONDER,
+     '            return os64_html_attr(at, "onload") != NULL;', '            return true;', BORN),
+    ('body-onload-door-asks-scripting', YONDER,
+     '    if (c->frame_host == NULL && c->scripting && frame_body_hears_load(c))',
+     '    if (c->frame_host == NULL && frame_body_hears_load(c))', BORN),
+    ('erase-forgets-the-slots-text', EVENT,
+     '        if (slot->handler == D_LISTENER || slot->removed) continue;\n        d_free(dom, slot->seen);\n        slot->seen = NULL;\n',
+     '        if (slot->handler == D_LISTENER || slot->removed) continue;\n', DOM_WRITE),
 ]
 
 caught, missed, unbuilt = [], [], []

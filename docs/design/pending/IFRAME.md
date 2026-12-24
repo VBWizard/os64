@@ -2330,6 +2330,40 @@ the memory refusal, the parser's door, the bound at two stack sizes);
 yonder's, `YONDER_FRAMES_ONLY=born`. Pages read by eye: the kit's
 `probe_f35_cmp.html` and `f34_birth_cmp.html`.
 
+## The body's onload
+
+*As built, F3.5 (tracker row F.21.9; Chrome 159's answers in the kit's
+`chrome_f34_bodyon.txt`).*
+
+A frame's window is made when a script first needs it (F.7.18's MEMBER),
+so a frame no script touched had none, and a body's `onload` there, the
+window's `load` handler a document carries without a script, never ran.
+Other browsers run it once, at the frame's load, before its iframe's.
+
+**The door.** At a frame's load step, a frame with no member whose
+document's body, or frameset, has an `onload` attribute, and whose
+document runs scripts, is admitted (`frame_join`, which refuses a frame
+refused, windowless or going) before the window's `load` is dispatched;
+the attribute becomes the window's handler as the window is made, and the
+dispatch runs it. A frame without the attribute is still given no window.
+The test is one attribute read on the `html` element's children, paid only
+by a frame with no member. A frame sandboxed against scripts must not be
+admitted here; the check belongs with yonder's half of sandbox
+enforcement (F.13, slice F3.3b), which gives a frame its word.
+
+**The reopen.** An `open()` empties the document and erases its window's
+listeners, and the erase makes the window's handler slots forget the text
+they last saw (`d_window_handlers_erase`), so a written body feeds them
+anew. Without it, a body written with the same `onload` text as the old
+one compared unchanged and left the slot empty: Chrome runs the old text
+at the element load and the written one at the written document's load,
+whatever its text.
+
+Cases: the DOM host's `--frame-write` (the same text written again),
+yonder's `YONDER_FRAMES_ONLY=born` (a srcdoc body, a fetched body, a
+frameset, no attribute, a refused document, scripts off, the three
+reopens). Page read by eye: the kit's `f34_bodyon.html`.
+
 ## What the open slices do now
 
 Source reconciliation at `91ad9413`; these are integration obligations,

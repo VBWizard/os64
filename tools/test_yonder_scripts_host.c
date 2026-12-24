@@ -19547,6 +19547,84 @@ static void frames_birth_cases(void) {
         load_drop();
     }
 }
+
+/* THE BODY'S ONLOAD (IFRAME.md § The body's onload; Chrome 159, kit
+ * chrome_f34_bodyon.txt): a frame no script touched whose body or
+ * frameset has `onload` is admitted at its load step, so the handler runs
+ * once, before its iframe's load; one without the attribute is given no
+ * window. Scripts off, or a document refused, none. A body's `onload`
+ * written into the frame's document after its load runs at the written
+ * document's load, the old text or the new. */
+static void frames_body_onload_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    static const struct { const char *what, *frame, *answer, *log; bool member; } rows[] = {
+        {"a srcdoc body","<iframe id=a srcdoc=\"<body onload=&quot;parent.note('b')&quot;>x</body>\"></iframe>",NULL,
+         "b,a,page",true},
+        {"a fetched body","<iframe id=a src=f.html></iframe>","<!doctype html><body onload=\"parent.note('b')\">x</body>",
+         "b,a,page",true},
+        {"a frameset","<iframe id=a src=f.html></iframe>",
+         "<!doctype html><frameset onload=\"parent.note('fs')\"></frameset>","fs,a,page",true},
+        {"a body without the attribute","<iframe id=a src=f.html></iframe>","<!doctype html><body>x</body>","a,page",
+         false},
+        {"a refused document","<iframe id=a src=no.html></iframe>",NULL,"a,page",false},
+    };
+    for (size_t i=0;i<sizeof rows/sizeof rows[0];i++) {
+        char html[1024], name[200];
+        if (rows[i].answer!=NULL) fake_answer(NULL,"http://fixture.test/f.html",200,html_type,rows[i].answer);
+        fake_answer(NULL,"http://fixture.test/no.html",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n",
+                    "<body onload=\"parent.note('b')\">no</body>");
+        snprintf(html,sizeof(html),FLOAD_LOG "%s<script>hear('a')</script>",rows[i].frame);
+        load_open(html);
+        fload_settle();
+        Page *a=frames_of(load_root(),"a");
+        snprintf(name,sizeof(name),"frames body onload: %s, heard %s",rows[i].what,rows[i].log);
+        check(os64_streq(load_log(),rows[i].log) && a!=NULL && (a->frame_host!=NULL)==rows[i].member,name);
+        if (!os64_streq(load_log(),rows[i].log)) printf("  heard %s\n",load_log());
+        load_drop();
+    }
+
+    /* Scripts off: nothing is admitted. */
+    loop_scripts_off=true;
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<body onload=\"parent.note('b')\">x</body>");
+    load_open("<iframe id=a src=f.html></iframe>");
+    fload_settle();
+    Page *off=frames_of(load_root(),"a");
+    check(off!=NULL && off->loaded && off->frame_host==NULL,"frames body onload: scripts off, no window");
+    load_drop();
+    loop_scripts_off=false;
+
+    /* The reopen (f34_bodyon.html's rows): the old text heard at the
+     * element load, then the written document's own, old or new. */
+    static const struct { const char *name, *want; } reopen[] = {
+        {"same","same: [\"old\"] [\"old\",\"old\"] set set"},
+        {"other","other: [\"old\"] [\"old\",\"new\"] set set"},
+        {"src","src: [\"old\"] [\"old\",\"old\"] set set"},
+    };
+    for (size_t i=0;i<sizeof reopen/sizeof reopen[0];i++) {
+        char html[2048], name[160];
+        fake_answer(NULL,"http://fixture.test/c.html",200,html_type,
+                    "<!doctype html><body onload=\"parent.hits.push('old')\">old</body>");
+        snprintf(html,sizeof(html),
+                 "<p id=out>-</p><script>var hits=[],name='%s',f=document.createElement('iframe'),at;"
+                 "var first='<body onload=\"parent.hits.push(\\'old\\')\">old</body>';"
+                 "if(name=='src')f.src='c.html';else f.srcdoc=first;"
+                 "f.onload=function(){f.onload=null;at=JSON.stringify(hits);setTimeout(function(){"
+                 "var d=f.contentDocument;d.open();d.write(name!='other'?first.replace('>old<','>new<'):"
+                 "'<body onload=\"parent.hits.push(\\'new\\')\">new</body>');d.close();"
+                 "setTimeout(function(){document.getElementById('out').textContent=name+': '+at+' '+"
+                 "JSON.stringify(hits)+' '+(d.body&&d.body.onload?'set':'null')+' '+"
+                 "(f.contentWindow.onload?'set':'null')},50)},10)};document.body.appendChild(f)</script>",
+                 reopen[i].name);
+        load_open(html);
+        for (int t=0;t<6;t++) { fload_settle(); now_ms+=40; }
+        snprintf(name,sizeof(name),"frames body onload: the reopen (%s), as Chrome",reopen[i].name);
+        check(os64_streq(load_log(),reopen[i].want),name);
+        if (!os64_streq(load_log(),reopen[i].want)) printf("  got %s\n",load_log());
+        load_drop();
+    }
+}
+
 static void frames_load_event_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     const char *mode=s_frames_switch ? "frames on" : "frames off";
@@ -23353,7 +23431,7 @@ int main(void)
          * a frame's document reopened and written, =srcdoc a frame's
          * srcdoc document, =blank an about:blank a script asks a frame
          * for, =events a frame's load and its parent's, =born the born
-         * blank's load at its insertion alone, =dsd the
+         * blank's load at its insertion and a body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, and =all
@@ -23378,8 +23456,10 @@ int main(void)
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
             frames_birth_cases();
+            frames_body_onload_cases();
         } else if (os64_streq(only,"born")) {
             frames_birth_cases();
+            frames_body_onload_cases();
         } else if (os64_streq(only,"dsd")) {
             declarative_shadow_page_cases();
             dsd_document_cases();
@@ -23414,6 +23494,7 @@ int main(void)
             frames_module_cases();
             frames_load_event_cases();
             frames_birth_cases();
+            frames_body_onload_cases();
             frames_console_cases();
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -23824,6 +23905,7 @@ int main(void)
     frames_module_cases();
     frames_load_event_cases();
     frames_birth_cases();
+    frames_body_onload_cases();
     frames_console_cases();
     frames_navigation_cases();
     frames_navigation_fairness_cases();

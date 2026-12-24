@@ -358,8 +358,8 @@ mutants = [
     # too, and the starting blank of an iframe whose src is javascript:
     # (a born blank's is libdom's: test_frame_birth_mutants.py).
     ('frame-load-owes-element-load', YONDER,
-     '        return false;\n    }\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n    yonder_frame_t *f = c->frame_host;',
-     '        return false;\n    }\n    yonder_frame_t *f = c->frame_host;', CASES),
+     '        return false;\n    }\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n    if (c->frame_host == NULL',
+     '        return false;\n    }\n    if (c->frame_host == NULL', CASES),
     ('frame-fails-owes-element-load', YONDER,
      '    c->frame_failed = true;\n    if (heard)\n        frame_count_leave(c, FRAME_LEAVES_LOADED);\n    else\n'
      '        frame_owe(c, FRAME_OWES_ELEMENT_LOAD);',

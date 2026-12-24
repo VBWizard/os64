@@ -27175,10 +27175,30 @@ static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_
     return ran;
 }
 
+// Whether `c`'s document's body, or its frameset (the `html` element's
+// first such child), has an `onload` attribute: the window's `load`
+// handler a document can carry without a script.
+static bool frame_body_hears_load(const Page *c)
+{
+    const os64_html_node_t *html = c->way.doc != NULL ? os64_html_document_element(c->way.doc) : NULL;
+    if (html == NULL || html->ns != OS64_HTML_NS_HTML || html->tag != OS64_HTML_TAG_HTML)
+        return false;
+    for (const os64_html_node_t *at = html->first_child; at != NULL; at = at->next)
+        if (at->kind == OS64_HTML_ELEMENT && at->ns == OS64_HTML_NS_HTML &&
+            (at->tag == OS64_HTML_TAG_BODY || at->tag == OS64_HTML_TAG_FRAMESET))
+            return os64_html_attr(at, "onload") != NULL;
+    return false;
+}
+
 // A frame's LOAD STEP (frame_load_ready): its window's `load`, which moves
 // its readiness to "complete" and fires readystatechange as a root's does,
 // with the member's timing marks; a frame with no member dispatches
-// nothing. Its iframe's `load` is owed next, as the parent's task. What
+// nothing, unless its body or frameset has an `onload` attribute and its
+// document runs scripts: it is admitted here (frame_join, which refuses a
+// frame refused, windowless or going), before the dispatch, so that
+// handler runs ahead of the iframe's load as in other browsers, at the
+// cost of one attribute read for a frame with no member. Its iframe's
+// `load` is owed next, as the parent's task. What
 // the step changes is changed before the dispatch, so a handler that
 // navigates or removes the frame finds it already loaded. Its count is
 // zero here (frame_load_ready), so no wait of its is on. A load held by an
@@ -27198,6 +27218,8 @@ static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out)
         return false;
     }
     frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
+    if (c->frame_host == NULL && c->scripting && frame_body_hears_load(c))
+        (void)frame_join(c);
     yonder_frame_t *f = c->frame_host;
     yonder_scripts_t *m = yonder_frame_member(f);
     bool ran = false;

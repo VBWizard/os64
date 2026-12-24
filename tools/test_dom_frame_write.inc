@@ -314,6 +314,19 @@ static void dom_frame_write_cases(void)
         fw_close_fixture(&w);
     }
 
+    /* The erase forgets the body's text in window's slots: a body written
+     * with the same `onload` as the document had feeds window's again. */
+    if (fw_open(&w, &kFwReopen)) {
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document,b='<body onload=\"window.h=1\">x</body>';"
+                     "d.open();d.write(b);d.close();var first=kid.onload!==null&&d.body.onload!==null;"
+                     "d.open();d.write(b);d.close();"
+                     "assert(first&&kid.onload!==null&&d.body.onload!==null,'the same text written again');"
+                     "d.open();d.write('<body>y</body>');d.close();assert(kid.onload===null,'and none without it');",
+                     "frame write: a body's onload written again with the same text feeds window's slot");
+        fw_close_fixture(&w);
+    }
+
     /* A document of another origin than the entry document's (each the
      * origin its binding stores, here its address's) is not opened, and
      * its host readies nothing. */
