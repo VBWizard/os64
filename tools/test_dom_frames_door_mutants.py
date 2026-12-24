@@ -522,7 +522,7 @@ mutants = [
      'JS_NewPromiseCapability(ctx,resolving);'),
     ('kept-play-member-promise', MEDIA,
      '    JSValue promise = JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);\n',
-     '    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
+     '    (void)dom;\n    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
     ('kept-fullscreen-member-promise', FULLSCREEN,
      '    /* The element\'s window\'s promise (d_object_realm says why). */\n'
      '    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);',
