@@ -432,7 +432,7 @@ static void door_tree_cases(door_settled_fn settled)
         "assert(frames[0].readFrame()===null,'the child reads its frameElement as null');",
         "frames door: a removed iframe answers null before the host discards");
     door_check(os64_dom_context_frame_element(c1.context, NULL) == one &&
-        os64_dom_context_discard(c1.context, 1, &out) == OS64_JS_OK &&
+        os64_dom_context_discard(c1.context, 1, true, &out) == OS64_JS_OK &&
         !os64_dom_context_frame_element(c1.context, NULL),
         "frames door: the link is held until the discard releases it");
 
@@ -646,7 +646,7 @@ static void door_child_refusals(door_settled_fn settled)
         "frames door child refusals: no child is made under a provider loan");
 
     os64_dom_child_t grandchild = door_child(&page, &page.a, "https://a.test/grandchild");
-    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door child refusals: discard");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door child refusals: discard");
     os64_dom_context_result_t r = os64_dom_context_create(page.cluster, c1, grandchild.binding, two, "", &out);
     door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
         "frames door child refusals: a discarded parent holds no frame");
@@ -682,8 +682,13 @@ static void door_change_cases(door_settled_fn settled)
     door_run(page.realm, "globalThis.kept=frames[0];globalThis.keptSecond=frames[1];",
         "frames door changes: the parent keeps both proxies");
     /* Replacement retires the old document's realm: it runs no script, and
-     * a function it left with the parent is refused every member. */
-    door_run(first.realm, "parent.oldReader=()=>[frameElement,parent,closed];",
+     * a function it left with the parent reads its own window's members
+     * answered from the browsing context, which answer for the window the
+     * frame shows now, held to it, as Chrome 159's do (kit chrome_f36x.txt,
+     * `cross old frameElement`, `old parent`, `old closed`): across origins
+     * frameElement is a SecurityError, parent the page, closed false. */
+    door_run(first.realm,
+        "parent.oldReader=()=>{let fe;try{fe=frameElement}catch(e){fe=e.name}return [fe,parent,closed];};",
         "frames door changes: the first document leaves a reader");
 
     os64_dom_child_t next = door_child(&page, &page.b, "https://b.test/next");
@@ -702,12 +707,12 @@ static void door_change_cases(door_settled_fn settled)
         "assert(parent===top&&parent.frames[0]===window,'new document in place');"
         "assert(frameElement===null,'cross-origin to its holder');",
         "frames door changes: the new document is the frame");
-    door_run(page.realm, "denied(()=>oldReader());",
-        "frames door changes: the replaced document's realm is retired and answers no member");
+    door_run(page.realm, "const r=oldReader();assert(r[0]==='SecurityError'&&r[1]===window&&r[2]===false,String(r));",
+        "frames door changes: the replaced document's realm reads its frame's window as it is now, held to its origin");
 
-    door_check(os64_dom_context_discard(c2, 1, &out) == OS64_JS_OK && os64_dom_context_generation(c2) == 2 &&
+    door_check(os64_dom_context_discard(c2, 1, true, &out) == OS64_JS_OK && os64_dom_context_generation(c2) == 2 &&
         !os64_dom_context_frame_element(c2, NULL) && os64_dom_context_child(page.context, 1) == NULL &&
-        os64_dom_context_discard(c2, 2, &out) == OS64_JS_BAD_ARGUMENT,
+        os64_dom_context_discard(c2, 2, true, &out) == OS64_JS_BAD_ARGUMENT,
         "frames door changes: discard releases the element and leaves a tombstone");
     door_run(page.realm,
         "assert(frames.length===1&&keptSecond.closed===true,'closed');"
@@ -717,6 +722,34 @@ static void door_change_cases(door_settled_fn settled)
     door_close(&page);
     door_check(settled(), "frames door changes: teardown returns every allocation");
 }
+
+/* THE MEMBERS ANSWERED FROM THE BROWSING CONTEXT, after the frame moved on
+ * (core.c d_context_window): the old document's code reading them bare,
+ * and the members it kept called on the frame's proxy, answer for the
+ * window the frame shows now and are held to it with each member's own
+ * cross-origin word. Every row is Chrome 159's (kit chrome_f36x.txt),
+ * across origins (a.test to b.test) and within one, but the Location
+ * object kept from the old window: it follows the document shown now
+ * (window.c location_member), so across origins the page is refused it
+ * and within one it reads the new address and its hash setter asks the
+ * frame's navigation, where Chrome reads the old address and navigates
+ * nothing (DIVERGENCES.md). */
+static const char door_kept_leave[] =
+    "const d=n=>{for(let o=window;o;o=Object.getPrototypeOf(o)){const x=Object.getOwnPropertyDescriptor(o,n);if(x)return x}};"
+    "parent.oldF={name:()=>name,setName:v=>{name=v;return name},length:()=>length,parent:()=>parent,top:()=>top,"
+    "frameElement:()=>frameElement,closed:()=>closed,opener:()=>opener,close:()=>close(),href:()=>location.href,"
+    "setHash:v=>{location.hash=v;return location.hash},loc:location,closeM:close,g:{}};"
+    "for(const n of ['name','length','parent','top','frameElement','closed','opener','location'])parent.oldF.g[n]=d(n);";
+static const char door_kept_rows[] =
+    "const o=oldF,P=frames[keptIndex];"
+    "const t=f=>{try{const v=f();return v===null?'null':v===undefined?'undefined':v===window?'page':v===P?'proxy':"
+    "typeof v==='object'?(v.nodeName||'object'):String(v)}catch(e){return e.name}};"
+    "globalThis.keptRows=[t(o.name),t(()=>o.setName('r2')),t(()=>o.g.name.get.call(P)),t(()=>o.g.name.set.call(P,'r3')),"
+    "t(o.length),t(()=>o.g.length.get.call(P)),t(o.parent),t(()=>o.g.parent.get.call(P)),t(o.top),"
+    "t(()=>o.g.top.get.call(P)),t(o.frameElement),t(()=>o.g.frameElement.get.call(P)),t(o.closed),"
+    "t(()=>o.g.closed.get.call(P)),t(o.opener),t(()=>o.g.opener.get.call(P)),t(o.href),"
+    "t(()=>o.g.location.get.call(P).href),t(()=>o.loc.href),t(()=>{o.loc.hash='h1';return 'set'}),"
+    "t(()=>o.setHash('h2')),t(()=>o.closeM.call(P)),t(o.close),t(()=>P.closed)].join(',');";
 
 /* The holder departs: script stops seeing the frame element at the
  * departure mark, and the finish lets it go. */
@@ -773,7 +806,7 @@ static void door_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t
         os64_dom_context_t *first = os64_dom_context_child(w->page->context, 0);
         bool busy = os64_dom_context_replace(first, os64_dom_context_generation(first), candidate.binding, &out) ==
             OS64_JS_BUSY;
-        busy = busy && os64_dom_context_discard(first, os64_dom_context_generation(first), &out) == OS64_JS_BUSY;
+        busy = busy && os64_dom_context_discard(first, os64_dom_context_generation(first), true, &out) == OS64_JS_BUSY;
         os64_dom_context_result_t root = os64_dom_context_create(w->page->cluster, NULL, candidate.binding, NULL, "",
             &out);
         busy = busy && !root.context && !root.consumed && out.status == OS64_JS_BUSY;
@@ -1056,6 +1089,86 @@ static const char door_nav_html[] =
     "<form id=form action=/sent><button id=send>send</button></form></body></html>";
 static const char door_nav_child_html[] =
     "<!doctype html><html><head><title>child</title></head><body><a id=link href=/inner>link</a></body></html>";
+
+static void door_kept_context_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorAsked asked = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = door_asked_snapshot, .allow = door_asked_allow};
+    door_check(door_open(&page, true, true) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door kept context: parent and a policy");
+    for (int cross = 1; cross >= 0; --cross) {
+        const char *how = cross ? "across origins" : "within its origin";
+        char name[160];
+        const os64_html_node_t *element = door_find(page.document->document, cross ? "one" : "two");
+        os64_dom_child_t old = door_child(&page, &page.a, cross ? "https://a.test/first" : "https://a.test/second");
+        os64_dom_context_t *context =
+            os64_dom_context_create(page.cluster, page.context, old.binding, element, "r1", &out).context;
+        snprintf(name, sizeof(name), "frames door kept context %s: the frame", how);
+        door_check(context != NULL, name);
+        snprintf(name, sizeof(name), "frames door kept context %s: the old document leaves its readers", how);
+        door_run(old.realm, door_kept_leave, name);
+        os64_dom_child_t next = door_child(&page, cross ? &page.b : &page.a,
+            cross ? "https://b.test/next" : "https://a.test/again");
+        snprintf(name, sizeof(name), "frames door kept context %s: the frame moves on", how);
+        door_check(os64_dom_context_replace(context, 1, next.binding, &out) == OS64_JS_OK, name);
+        unsigned asks = asked.asked;
+        snprintf(name, sizeof(name), "frames door kept context %s: each member's answer", how);
+        door_run(page.realm, cross ? "globalThis.keptIndex=0;" : "globalThis.keptIndex=1;", name);
+        door_run(page.realm, door_kept_rows, name);
+        door_run(page.realm, cross
+            ? "assert(keptRows==='SecurityError,SecurityError,SecurityError,SecurityError,0,0,page,page,page,page,"
+              "SecurityError,SecurityError,false,false,null,null,SecurityError,SecurityError,SecurityError,SecurityError,"
+              "SecurityError,undefined,undefined,false',keptRows);"
+            : "assert(keptRows==='r1,r2,r2,undefined,0,0,page,page,page,page,IFRAME,IFRAME,false,false,null,null,"
+              "https://a.test/again,https://a.test/again,https://a.test/again,set,,undefined,undefined,false',keptRows);",
+            name);
+        snprintf(name, sizeof(name), "frames door kept context %s: the window shown now keeps its name, or takes the set", how);
+        door_run(next.realm, cross ? "assert(name==='r1',name);" : "assert(name==='r3',name);", name);
+        os64_dom_navigation_t ask = door_take(next.binding, NULL);
+        snprintf(name, sizeof(name), cross
+            ? "frames door kept context %s: neither the kept Location nor the old code navigates"
+            : "frames door kept context %s: the kept Location's hash asks the frame's navigation, the old code's nothing", how);
+        door_check(asked.asked == asks + (cross ? 0u : 1u) && ask.kind == OS64_DOM_NAVIGATE_NONE, name);
+        door_run(page.realm, "delete globalThis.oldF;delete globalThis.keptRows;", "frames door kept context: forgotten");
+    }
+    door_close(&page);
+    door_check(settled(), "frames door kept context: teardown returns every allocation");
+}
+
+/* THE DISCARD'S REASON is the host's (os64_dom_context_discard's
+ * `removed`): a page reaction whose handler is the frame's code runs after
+ * a discard the host calls a removal, as Chrome runs a removed frame's,
+ * and not after one it does not, which retires the frame as a navigation
+ * does (libjs runtime.c, job_eligible's table). */
+static void door_discard_reason_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door discard reason: parent");
+    door_run(page.realm, "globalThis.box={};globalThis.ps=[];globalThis.rs=[];"
+        "for(let i=0;i<2;i++)ps.push(new Promise(r=>rs.push(r)));",
+        "frames door discard reason: the page's promises");
+    for (int removed = 1; removed >= 0; --removed) {
+        const os64_html_node_t *element = door_find(page.document->document, removed ? "one" : "two");
+        os64_dom_child_t child = door_child(&page, &page.a, removed ? "https://a.test/gone" : "https://a.test/away");
+        os64_dom_context_t *context =
+            os64_dom_context_create(page.cluster, page.context, child.binding, element, "", &out).context;
+        door_check(context != NULL, "frames door discard reason: a frame");
+        door_run(child.realm, removed ? "const b=parent.box;parent.ps[0].then(()=>{b.removed=1});"
+                                      : "const b=parent.box;parent.ps[1].then(()=>{b.away=1});",
+            "frames door discard reason: the frame's code waits on the page's promise");
+        door_check(os64_dom_context_discard(context, 1, removed, &out) == OS64_JS_OK,
+            removed ? "frames door discard reason: discarded as a removal" : "frames door discard reason: discarded as no removal");
+    }
+    door_run(page.realm, "rs[0]();rs[1]();", "frames door discard reason: the page settles both");
+    door_run(page.realm, "assert(box.removed===1&&box.away===undefined,JSON.stringify(box));",
+        "frames door discard reason: the removed frame's reaction runs, the other's does not");
+    door_close(&page);
+    door_check(settled(), "frames door discard reason: teardown returns every allocation");
+}
 
 /* WHO ASKS decides where a navigation goes: a root's own document keeps the
  * binding's queue, with the node, submitter and delta the door cannot carry;
@@ -1548,7 +1661,7 @@ static void door_census_cases(door_settled_fn settled)
     door_heard_is(third_heard, "noSuchBj", "frames door census: the asker's census on, the third window hears it");
     door_heard_is(parent_heard, "", "frames door census: the parent, whose builtin read, hears none of it");
     door_census(third.binding, NULL);
-    door_check(os64_dom_context_discard(c3, 1, &out) == OS64_JS_OK, "frames door census: the third frame is removed");
+    door_check(os64_dom_context_discard(c3, 1, true, &out) == OS64_JS_OK, "frames door census: the third frame is removed");
 
     /* A framed window's prototype chain takes no page's Proxy: each object
      * on it keeps its prototype, so the census's chain test (the proxy's
@@ -1603,7 +1716,7 @@ static void door_census_cases(door_settled_fn settled)
      * navigation retires the one it replaces; its provider gate then
      * admits nothing, so nothing is heard. */
     door_run(page.realm, "globalThis.keptNext=frames[0].navigator;", "frames door census: the parent keeps the navigator");
-    door_check(os64_dom_context_discard(c1, 2, &out) == OS64_JS_OK, "frames door census: the frame is removed");
+    door_check(os64_dom_context_discard(c1, 2, true, &out) == OS64_JS_OK, "frames door census: the frame is removed");
     door_run(page.realm,
         "assert(keptNext.noSuchT===undefined&&!('noSuchU' in keptNext),'removed frame navigator');"
         "assert(kept.closed===true,'closed');",
@@ -1763,14 +1876,19 @@ static void door_own_realm_cases(door_settled_fn settled)
     os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
     door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK,
         "frames door own realm: the same-origin child is replaced");
+    /* The departed code's `window` is the frame's proxy, which shows the
+     * new same-origin document, as Chrome 159's does (kit
+     * chrome_f36_nav.txt, `n_a nav same g window===frame` and `n_a nav
+     * same w.document`): it reads and writes there. */
     door_run(page.realm,
-        "denied(()=>leftRead());denied(()=>leftWrite('late'));"
         "assert(frames[0].x===undefined&&!('x' in frames[0]),'the new document has no x');"
+        "assert(leftRead()===undefined,'the departed function reads the new window');"
+        "leftWrite('late');assert(frames[0].x==='late','and writes it');"
         "frames[0].handed=leftRead;frames[0].handedWrite=leftWrite;",
-        "frames door own realm: a departed document's function reaches nothing");
+        "frames door own realm: a departed document's function reaches the window its frame shows");
     door_run(next.realm,
-        "denied(()=>handed());denied(()=>handedWrite('late'));"
-        "assert(window.x===undefined&&typeof x==='undefined','and its window has none');"
+        "assert(handed()==='late'&&x==='late','the departed function reads this window');"
+        "handedWrite('later');assert(x==='later','and writes it');"
         "window.x='new';assert(x==='new'&&parent.frames[0].x==='new','the new document\\'s own window');",
         "frames door own realm: the new document, handed the departed function");
     door_close(&page);
@@ -1839,7 +1957,7 @@ static void door_receiver_cases(door_settled_fn settled)
         "globalThis.gone={h:f.history,len:Object.getOwnPropertyDescriptor(History.prototype,'length').get};",
         "frames door receivers: crypto.subtle, both ways");
     door_run(page.realm, "document.getElementById('one').remove();", "frames door receivers: the frame is removed");
-    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door receivers: discard");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door receivers: discard");
     door_run(page.realm,
         "denied(()=>History.prototype.pushState.call(gone.h,null,''));denied(()=>gone.len.call(gone.h));"
         "assert(location.pathname==='/pushed','the page is untouched');",
@@ -2113,8 +2231,8 @@ static void door_reader_nested_cases(door_settled_fn settled)
     door_check(os64_dom_context_active(n.outer_context, outer_generation) == n.outer &&
         os64_dom_context_active(inner_context, inner_generation) != NULL,
         "frames door readers, nested: a removed context still answers active until its discard");
-    door_check(os64_dom_context_discard(inner_context, inner_generation, &out) == OS64_JS_OK &&
-        os64_dom_context_discard(n.outer_context, outer_generation, &out) == OS64_JS_OK &&
+    door_check(os64_dom_context_discard(inner_context, inner_generation, true, &out) == OS64_JS_OK &&
+        os64_dom_context_discard(n.outer_context, outer_generation, true, &out) == OS64_JS_OK &&
         os64_dom_context_removed(n.outer_context) && os64_dom_context_removed(inner_context) &&
         !os64_dom_context_active(n.outer_context, outer_generation),
         "frames door readers, nested: the host's discard; a discarded context still reads removed");
@@ -3019,7 +3137,7 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
     door_check(os64_dom_context_generation(blank.context) == 2 && os64_dom_context_active(blank.context, 2) == window &&
         !os64_dom_context_keeps(blank.context, 2, &page.a), "frames door keep: the generation rose; no longer initial");
     door_check(!os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out) &&
-        os64_dom_context_discard(blank.context, 1, &out) == OS64_JS_BAD_ARGUMENT,
+        os64_dom_context_discard(blank.context, 1, true, &out) == OS64_JS_BAD_ARGUMENT,
         "frames door keep: the old generation acts no more");
     door_check(net.cancelled == 3 && net.cancelled_ids[0] == net.ids[0] && net.cancelled_ids[1] == net.ids[1] &&
         net.cancelled_ids[2] == net.ids[2] && os64_dom_fetches_pending(window) == 3,
@@ -3891,12 +4009,35 @@ static void door_receiver_window_cases(door_settled_fn settled)
         "frames door receivers 2: matchMedia and structuredClone, both ways");
     door_run(page.realm, "const f=frames[0];"
         "globalThis.gone={h:f.history,sel:f.getSelection(),cr:f.crypto,perf:f.performance,d:f.document,"
-        "rng:f.document.createRange(),R:f.Range,A:f.Array};",
+        "rng:f.document.createRange(),R:f.Range,A:f.Array};"
+        "globalThis.kept={push:f.History.prototype.pushState,st:f.setTimeout,ct:f.clearTimeout,"
+        "now:f.Performance.prototype.now,mm:f.matchMedia,gcs:f.getComputedStyle};",
         "frames door receivers 2: the page keeps the frame's objects");
     door_run(page.realm, "document.getElementById('one').remove();", "frames door receivers 2: the frame is removed");
-    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door receivers 2: discard");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door receivers 2: discard");
+    /* MEMBERS KEPT FROM A REMOVED FRAME, CALLED ON THE PAGE'S OBJECTS (the
+     * kit's chrome_f37k.txt, context K). `kept.push.call(history, ...)`
+     * goes through the removed frame's own Function.prototype.call, so the
+     * realm current before the member runs is the frame's, retired: the
+     * receiver's tripwire and member_access ask it the origin question and
+     * are answered, as Chrome 159 answers them, after the discard and after
+     * the departure has finished. */
+    static const char kKeptCalls[] =
+        "kept.push.call(history,{kept:N},'');assert(history.state.kept===N,'pushState acts on the page');"
+        "const id=kept.st.call(window,()=>{},1000);assert(typeof id==='number','setTimeout on the page');"
+        "kept.ct.call(window,id);"
+        "assert(typeof kept.now.call(performance)==='number','Performance.now on the page\\'s');"
+        "assert(kept.mm.call(window,'(min-width: 50px)').matches===true,'matchMedia on the page');"
+        "assert(Object.getPrototypeOf(kept.gcs.call(window,document.body))==="
+        "Object.getPrototypeOf(getComputedStyle(document.body)),'getComputedStyle makes the page\\'s declaration');";
+    char kept_script[sizeof kKeptCalls + 32];
+    snprintf(kept_script, sizeof kept_script, "{const N=1;%s}", kKeptCalls);
+    door_run(page.realm, kept_script, "frames door receivers 2: a removed frame's kept members act on the page");
     door_check(os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
         "frames door receivers 2: the departure finishes");
+    snprintf(kept_script, sizeof kept_script, "{const N=2;%s}", kKeptCalls);
+    door_run(page.realm, kept_script,
+        "frames door receivers 2: a removed frame's kept members act on the page, the departure finished");
     // Chrome 159's answers for the page's own members on a removed frame's
     // objects, the departure finished (the kit's chrome_f37r.txt, D rows).
     // The rows where yonder answers otherwise are DEBTS' (§ F3.7).
@@ -5313,7 +5454,7 @@ static void door_storage_remove(DoorPage *page, os64_dom_child_t *child, const c
     os64_dom_context_t *context = NULL;
     for (unsigned i = 0; (context = os64_dom_context_child(page->context, i)) != NULL; i++)
         if (os64_dom_context_active(context, os64_dom_context_generation(context)) == child->binding) break;
-    door_check(context && os64_dom_context_discard(context, os64_dom_context_generation(context), &out) == OS64_JS_OK &&
+    door_check(context && os64_dom_context_discard(context, os64_dom_context_generation(context), true, &out) == OS64_JS_OK &&
         os64_dom_depart_finish(child->binding, &out) == OS64_JS_OK, what);
 }
 
@@ -5893,6 +6034,8 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_element_cases(settled);
     door_child_refusals(settled);
     door_change_cases(settled);
+    door_kept_context_cases(settled);
+    door_discard_reason_cases(settled);
     door_departure_cases(settled);
     door_wanted_cases(settled);
     door_act_cases(settled);

@@ -1367,6 +1367,19 @@ static JSValue clone_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "structuredClone needs a value");
+    /* A window no longer eligible for activity (d_activity_eligible: here,
+     * its realm retired, its frame removed or navigated away from) answers
+     * another realm's code undefined before reading anything, as Chrome
+     * 159 answers the page calling a removed frame's kept window
+     * (kit chrome_f36_recv.txt, `sc` and `scplain`): nothing is copied,
+     * nothing is detached, and a port in the transfer list stays its
+     * sender's, where it would otherwise land on a window that never
+     * delivers. The window's own realm still clones, and so does a call
+     * with no script's settings behind it: its Streams tee a body with this
+     * function (streams.js `cloneChunk`) in reactions that carry none, and
+     * a Response the frame made is read after it went. */
+    JSContext *caller = JS_GetNativeCallerContext(dom->engine);
+    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;
     JSValue *transfer;
     size_t count;
     if (d_clone_transfer(dom, ctx, argc, argv, 1, &transfer, &count) < 0) {

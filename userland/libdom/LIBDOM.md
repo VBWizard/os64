@@ -256,9 +256,11 @@ InvalidStateError there, where Chrome answers (DEBTS.md). WebIDL asks no
 security question of these objects, since a script reaches another
 window's only through a read of that window that was itself checked; a
 tripwire of libdom's refuses, with the receiver TypeError, a call whose
-caller's settings are not of the receiver's window's origin, or name no
-member of the cluster. Every member that finds its window from its
-receiver, by identity or by its record, asks it when that window is
+caller's code is not of the receiver's window's origin, or names no
+member of the cluster. It asks the origin question, so a retired
+caller (a removed or navigated-away frame's code) of the receiver's
+origin is answered, as Chrome answers it. Every member that finds its
+window from its receiver, by identity or by its record, asks it when that window is
 another's; a node's members keep the node rules instead. Window and
 Location keep their own checks (`d_member_access`).
 
@@ -2142,6 +2144,20 @@ window in the same task. `tools/test_dom_frames_door.c` drives it through
 the public headers alone, and `tools/test_dom_frames_exports.sh` checks the
 built `libdom.so` exports the header's names and none of the hidden ones.
 
+**A retired realm** (IFRAME.md § A retired realm). A discard the host
+says is a removal (`os64_dom_context_discard`'s `removed`: the frame's
+element, or an ancestor frame's, left its document) retires the frame's
+realm and its descendants' as REMOVED (`os64_js_realm_retire_removed`); a
+navigation, and a discard for any other reason (a refused navigation, the
+holder's document replaced, the page going), retire the old documents as
+navigated; the page's drain closes their jobs. Two lookups answer whose
+code runs: `d_settings_binding` for an act (a retired realm may not act)
+and `d_origin_binding` for a question of origin, which a retired realm
+still answers until its page goes. `member_access` asks the second, so a
+retired caller is judged by its origin alone; each act it then reaches asks
+its own gate (`location_member`, `d_window_post_message`, the opened
+window's handle, the members' `d_require_active`).
+
 ### The media row
 
 `media.c` (AUDIO_YONDER.md § The element in libdom): `HTMLMediaElement`
@@ -2405,12 +2421,16 @@ origin) or a URL whose origin it is (anything else a SyntaxError, before
 the message is read); then the message is cloned by the current realm's
 binding and queued at the target window, one task each, oldest first. A
 target whose document is no longer active is posted nothing and the call
-returns quietly, which is asked first; a poster or a current realm whose
-own document is no longer active, at the call or during it, refuses with
+returns quietly, which is asked first; a current realm whose own
+document is no longer active, at the call or during it, refuses with
 InvalidStateError (a retired window's kept method refuses on a live
-target and is quiet on its own window), as does a poster with origin
-settings and no browsing context, which has no WindowProxy to be the
-source. The host runs
+target and is quiet on its own window), as do a poster whose page has
+gone and a poster with origin settings and no browsing context, which
+has no WindowProxy to be the source. The poster is asked by origin alone
+(`d_origin_binding`), so a removed or navigated-away frame's code posts
+through a live window's method: its WindowProxy is the source while its
+context still shows its document, and null after (IFRAME.md § A retired
+realm). The host runs
 them (`os64_dom_message_next` says when the oldest was posted, so a host
 can order them among its timers by time; `os64_dom_message_fire` runs
 one). A message whose targetOrigin the document's origin does not match

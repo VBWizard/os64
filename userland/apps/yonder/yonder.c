@@ -1213,11 +1213,14 @@ typedef struct Page {
     // once script touched it and it was admitted, `frame_host` its host;
     // REFUSED (R) when admission said no. `frame_doc_cluster`: its document
     // and state are the cluster's (admission consumed them), so this Page
-    // never frees them. `frame_going`: its element left `frame_doc`, or its
-    // context reads removed, so it goes once its host has departed.
-    // `frame_seen` is frames_match's mark for one walk.
+    // never frees them. `frame_going`: it goes once its host has departed,
+    // because its element left `frame_doc` or its context reads removed
+    // (`frame_removed` then says so, the reason its host's discard gives
+    // libdom: yonder_frame_depart), or because the document holding it is
+    // being replaced (frames_drop). `frame_seen` is frames_match's mark for
+    // one walk.
     yonder_frame_t *frame_host;
-    bool frame_refused, frame_doc_cluster, frame_going, frame_seen;
+    bool frame_refused, frame_doc_cluster, frame_going, frame_removed, frame_seen;
     // The types its document's handler attributes name, at the document
     // version `frame_handlers_version` (frame_handler_types), which a
     // person's press or key reads to admit a frame no script has.
@@ -5063,12 +5066,15 @@ static bool page_gone_for_input(const Page *p)
 // `c` is going (frames_settle frees it once its host has departed): it
 // leaves its parent's count now, so no `load` waits on a frame that is
 // leaving, for input it is gone now (input_going), and what it placed of
-// the moving frames inside it is struck (s_places_struck).
-static void frames_going(Page *c)
+// the moving frames inside it is struck (s_places_struck). `removed`: its
+// element left its document (frame_removed); the first reason it goes for
+// is the one its departure gives.
+static void frames_going(Page *c, bool removed)
 {
     frame_count_leave(c, FRAME_LEAVES_DEPARTED);
     if (!c->frame_going) {
         c->frame_going = true;
+        c->frame_removed = removed;
         s_frames_going++;
         s_places_struck++;
         input_going(c);
@@ -5094,7 +5100,7 @@ static void frames_match(Page *p, const os64_html_document_t *doc)
     }
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
         if (!c->frame_seen)
-            frames_going(c);
+            frames_going(c, true);
 }
 
 // `p`'s frames, and theirs, whose contexts read removed, marked going.
@@ -5102,7 +5108,7 @@ static void frames_mark_removed(Page *p)
 {
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
         if (yonder_frame_removed(c->frame_host))
-            frames_going(c);
+            frames_going(c, true);
         frames_mark_removed(c);
     }
 }
@@ -5183,13 +5189,14 @@ static void frames_follow(Page *p)
         frames_follow(c);
 }
 
-// One step of the departure of `c`'s host and of every host below it;
-// true once all may be freed.
-static bool frames_depart(Page *c)
+// One step of the departure of `c`'s host and of every host below it,
+// each discarded for the reason `c` goes (`removed`: an ancestor's element
+// leaving is theirs too); true once all may be freed.
+static bool frames_depart(Page *c, bool removed)
 {
-    bool done = yonder_frame_depart(c->frame_host);
+    bool done = yonder_frame_depart(c->frame_host, removed);
     for (Page *k = c->first_child; k != NULL; k = k->next_sibling)
-        done = frames_depart(k) && done;
+        done = frames_depart(k, removed) && done;
     return done;
 }
 
@@ -5204,7 +5211,7 @@ static void frames_settle(Page *p)
             frames_settle(c);
             continue;
         }
-        if (!frames_depart(c))
+        if (!frames_depart(c, c->frame_removed))
             continue;
         const os64_html_node_t *element = c->frame;
         const os64_html_document_t *doc = c->frame_doc;
@@ -5341,7 +5348,7 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
     if (c != NULL && c->frame_windowless)
         return;
     if (c != NULL && (c->frame_host != NULL || c->frame_doc_cluster)) {
-        frames_going(c);
+        frames_going(c, true);
         c = NULL;
     }
     if (c == NULL)
@@ -5669,13 +5676,16 @@ static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
 
 // `c`'s frames go with the document they are in: each departed and freed
 // now. False, each kept and marked going, while a host cannot depart yet
-// (a runtime that failed: its root retires first, frames_turn).
+// (a runtime that failed: its root retires first, frames_turn). Their
+// elements stay in their document, so they go as removed only when they
+// were already going for that: the others' realms stop as the replaced
+// document's do.
 static bool frames_drop(Page *c)
 {
     bool done = true;
     for (Page *k = c->first_child; k != NULL; k = k->next_sibling) {
-        frames_going(k);
-        done = frames_depart(k) && done;
+        frames_going(k, false);
+        done = frames_depart(k, k->frame_removed) && done;
     }
     if (done)
         page_children_free(c);
@@ -5934,7 +5944,7 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
                                                            frame_bound_origin(c), &document);
         c->frame_doc_cluster = a.consumed;
         if (a.frame == NULL) {
-            if (yonder_frame_depart(c->frame_host)) {
+            if (yonder_frame_depart(c->frame_host, false)) {
                 yonder_frame_free(c->frame_host);
                 c->frame_host = NULL;
                 frame_view_paid(c);

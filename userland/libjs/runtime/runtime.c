@@ -42,6 +42,12 @@ struct os64_js_realm {
     struct os64_js_module *modules;
     JSValue promise_then;
     bool retired; /* eligibility only; contexts and values stay retained */
+    /* Retired by its frame's removal (os64_js_realm_retire_removed): its
+     * callbacks keep running as promise jobs (job_eligible). Decided when
+     * the realm retires and never changed after. */
+    bool retired_by_removal;
+    /* A retired realm none of whose jobs runs again (os64_js_realm_close_jobs). */
+    bool jobs_closed;
     bool failed; /* irreversible executable containment; backing stays charged */
     bool staged, setup_complete;
     JSJobGroup setup_jobs; /* stable until engine teardown releases entries */
@@ -1050,26 +1056,71 @@ static void sticky(os64_js_runtime_t *runtime, os64_js_outcome_t *out)
     out->host_error = runtime->host_error;
 }
 
-static bool job_context_eligible(os64_js_runtime_t *runtime, JSContext *context)
+/* Which retired realms a job may name and still run. `retired` is any
+ * retirement; `removed` is a realm os64_js_realm_retire_removed retired
+ * (its frame was removed, not navigated away from). A failed realm, a
+ * staged one outside its own setup, and a retired realm whose jobs were
+ * closed (os64_js_realm_close_jobs: the page that kept it is going) never
+ * run anything.
+ *
+ *   job                          realm named    runs when retired?  Chrome 159 (kit chrome_f36_nav.txt)
+ *   promise job                  incumbent      yes, either kind    old code's .then(pageCb): 1 removed, 1 navigated
+ *   promise job                  owner, entry   only removed        old async after await: 1 removed, 0 navigated;
+ *                                                                   page .then(oldFn): 1 removed, 0 navigated
+ *   finalization cleanup job     any            no
+ *   finalization task            any            no
+ *   host job (no callback        owner,         no                  old code's queueMicrotask: 0 navigated
+ *     settings)                  activity                           (a removed frame's: DEBTS.md)
+ *   Web IDL callback             entry,         no                  old code's setTimeout: 0
+ *     (settings_call_admits)     incumbent
+ *
+ * A promise job here is one with callback settings, which it has once the
+ * host has called os64_js_enable_promise_settings; before that it is judged
+ * as a host job. A neutral reaction (os64_js_enable_neutral_promise_settings,
+ * the browser jobs) names no entry or incumbent, so its owner decides.
+ * A promise job (a reaction, a dynamic import) is queued with no activity;
+ * a FinalizationRegistry's cleanup job carries its registry's realm as
+ * activity, which is how job_eligible tells them apart. A promise job's
+ * owner is its handler's realm and its entry the realm the handler runs
+ * in, so a removed frame's `await` resumes and a page reaction whose
+ * handler is the removed frame's function runs, while after a navigation
+ * neither does. Whoever registered the reaction (the incumbent) does not
+ * stop it in either case. What a job then does is still each act's own
+ * gate: a retired realm acts on nothing. A retired realm's jobs are bound
+ * as a live realm's are: they count against the turn's jobs_per_turn, and
+ * a job's code against the time budget. */
+static bool job_context_eligible(os64_js_runtime_t *runtime, JSContext *context, bool removed_runs,
+                                 bool retired_runs)
 {
     if (context == NULL) return true;
     os64_js_realm_t *realm = realm_for_context(runtime, context);
     if (realm == NULL) jsport_fatal("job owner membership", __FILE__, __LINE__);
-    return !realm->failed && !realm->retired && (!realm->staged || runtime->setup_realm == realm);
+    bool retired_ok = !realm->retired || retired_runs || (removed_runs && realm->retired_by_removal);
+    return !realm->failed && !realm->jobs_closed && retired_ok && (!realm->staged || runtime->setup_realm == realm);
 }
 
 static bool job_eligible(os64_js_runtime_t *runtime, const JSJobInfo *info, JSJobGroup *group, bool task)
 {
     if (realm_for_context(runtime, info->context) == NULL)
         jsport_fatal("job execution context membership", __FILE__, __LINE__);
-    bool owner = job_context_eligible(runtime, info->owner);
-    bool activity = job_context_eligible(runtime, info->activity);
     JSContext *entry, *incumbent;
-    if ((task ? JS_PeekFinalizationTaskSettings : JS_PeekJobCallbackSettings)
-            (runtime->engine, group, &entry, &incumbent, NULL))
-        return owner && activity && job_context_eligible(runtime, entry) &&
-               job_context_eligible(runtime, incumbent);
-    return owner && activity;
+    if (task) {
+        bool owner = job_context_eligible(runtime, info->owner, false, false);
+        bool activity = job_context_eligible(runtime, info->activity, false, false);
+        if (JS_PeekFinalizationTaskSettings(runtime->engine, group, &entry, &incumbent, NULL))
+            return owner && activity && job_context_eligible(runtime, entry, false, false) &&
+                   job_context_eligible(runtime, incumbent, false, false);
+        return owner && activity;
+    }
+    if (JS_PeekJobCallbackSettings(runtime->engine, group, &entry, &incumbent, NULL)) {
+        bool promise = info->activity == NULL;
+        return job_context_eligible(runtime, info->owner, promise, false) &&
+               job_context_eligible(runtime, info->activity, false, false) &&
+               job_context_eligible(runtime, entry, promise, false) &&
+               job_context_eligible(runtime, incumbent, promise, promise);
+    }
+    return job_context_eligible(runtime, info->owner, false, false) &&
+           job_context_eligible(runtime, info->activity, false, false);
 }
 
 /* One visit: 2 discarded, 1 executed, -1 exception, 0 empty/limited.
@@ -1692,6 +1743,34 @@ JS_PUBLIC os64_js_status_t os64_js_realm_retire(os64_js_realm_t *realm,
     return OS64_JS_OK;
 }
 
+JS_PUBLIC os64_js_status_t os64_js_realm_retire_removed(os64_js_realm_t *realm,
+                                                      const char *caller_abi,
+                                                      os64_js_outcome_t *outcome)
+{
+    /* The kind is decided by the retirement that happens: a realm already
+     * retired (a navigation left it) stays as it was. */
+    bool first = realm != NULL && !realm->retired;
+    os64_js_status_t result = os64_js_realm_retire(realm, caller_abi, outcome);
+    if (result == OS64_JS_OK && first) realm->retired_by_removal = true;
+    return result;
+}
+
+JS_PUBLIC os64_js_status_t os64_js_realm_close_jobs(os64_js_realm_t *realm, const char *caller_abi,
+                                                  os64_js_outcome_t *outcome)
+{
+    os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
+    if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (outcome_in_use(runtime, outcome)) return OS64_JS_BUSY;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (runtime == NULL || caller_abi == NULL || !realm_member(runtime, realm))
+        return status(outcome, OS64_JS_BAD_ARGUMENT, "member realm and ABI are required");
+    if (os64_strcmp(caller_abi, OS64_JS_ABI_ID) != 0)
+        return status(outcome, OS64_JS_ABI_MISMATCH, "binding header ABI mismatch");
+    if (!realm->retired) return status(outcome, OS64_JS_ADMISSION_REFUSED, "realm is not retired");
+    realm->jobs_closed = true;
+    return OS64_JS_OK;
+}
+
 os64_js_status_t js_owner_runtime_retire(os64_js_runtime_t *runtime, const char *caller_abi,
     JSOwnerTicket ticket, os64_js_outcome_t *outcome)
 {
@@ -1736,13 +1815,18 @@ static os64_js_status_t settings_open(os64_js_runtime_t *runtime, const char **w
     }
     return OS64_JS_OK;
 }
-static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_realm_t *realm, const char **why)
+/* Whether `realm` may answer for a role. `origin` asks only whose code is
+ * running (os64_js_query_origin_realm): a retired realm still answers that,
+ * since its functions still run; a failed one does not. Every other caller
+ * asks whether the realm may act, which a retired realm may not. */
+static os64_js_status_t settings_admits_as(os64_js_runtime_t *runtime, os64_js_realm_t *realm, bool origin,
+                                          const char **why)
 {
     if (realm == NULL || !realm_member(runtime, realm)) {
         *why = "settings realm is not a member";
         return OS64_JS_ADMISSION_REFUSED;
     }
-    if (realm->retired) {
+    if (realm->retired && (!origin || realm->failed)) {
         *why = "settings realm has retired";
         return realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED;
     }
@@ -1751,6 +1835,11 @@ static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_real
         return OS64_JS_REALM_INSTALLING;
     }
     return OS64_JS_OK;
+}
+
+static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_realm_t *realm, const char **why)
+{
+    return settings_admits_as(runtime, realm, false, why);
 }
 
 /* Querying attribution must not consume an exception or run the clock while
@@ -1871,26 +1960,40 @@ JS_PUBLIC os64_js_status_t os64_js_enable_host_settings(os64_js_runtime_t *runti
     return OS64_JS_OK;
 }
 
-static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
-                                        os64_js_status_t *refused, const char **why);
+static os64_js_realm_t *settings_lookup_as(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                           bool origin, os64_js_status_t *refused, const char **why);
 
-static int job_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
+/* The incumbent a job's registration records, or -1 when none may be. A
+ * promise reaction (`retired_ok`) may be registered by a retired realm's
+ * code: job_eligible's table runs it whichever way the realm retired. A
+ * FinalizationRegistry's registration may not. */
+static int job_incumbent_capture_as(os64_js_runtime_t *runtime, JSContext **incumbent, bool retired_ok)
 {
-    (void)context;
-    os64_js_runtime_t *runtime = opaque;
     *incumbent = NULL;
     /* Private interface installation is trusted bootstrap. It cannot expose
      * checked author settings; its transaction keeps the existing job policy. */
     if (runtime->setup_realm != NULL) return 0;
     /* os64_js_settings_realm's checks, without an outcome to zero: the
-     * engine asks once a Promise reaction. */
+     * engine asks once a registration. */
     const char *why;
     os64_js_status_t refused;
     if (settings_open(runtime, &why) != OS64_JS_OK) return -1;
-    os64_js_realm_t *realm = settings_lookup(runtime, OS64_JS_SETTINGS_INCUMBENT, &refused, &why);
+    os64_js_realm_t *realm = settings_lookup_as(runtime, OS64_JS_SETTINGS_INCUMBENT, retired_ok, &refused, &why);
     if (!realm) return -1;
     *incumbent = realm->context;
     return 0;
+}
+
+static int promise_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
+{
+    (void)context;
+    return job_incumbent_capture_as(opaque, incumbent, true);
+}
+
+static int job_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
+{
+    (void)context;
+    return job_incumbent_capture_as(opaque, incumbent, false);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_enable_promise_settings(os64_js_runtime_t *runtime,
@@ -1898,7 +2001,7 @@ JS_PUBLIC os64_js_status_t os64_js_enable_promise_settings(os64_js_runtime_t *ru
 {
     os64_js_status_t result = os64_js_enable_host_settings(runtime, caller_abi, outcome);
     if (result != OS64_JS_OK) return result;
-    JS_SetHostPromiseIncumbent(runtime->engine, job_incumbent_capture, runtime);
+    JS_SetHostPromiseIncumbent(runtime->engine, promise_incumbent_capture, runtime);
     return OS64_JS_OK;
 }
 
@@ -2022,9 +2125,9 @@ static bool settings_scope_active(const os64_js_runtime_t *runtime)
 
 /* The realm answering for a role, once settings_open has passed; NULL with
  * the refusal and its reason otherwise. Shared by the checked and the fast
- * forms. */
-static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
-                                        os64_js_status_t *refused, const char **why)
+ * forms. `origin` admits a retired realm (settings_admits_as). */
+static os64_js_realm_t *settings_lookup_as(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                           bool origin, os64_js_status_t *refused, const char **why)
 {
     if (!settings_role_valid(role)) {
         *refused = OS64_JS_BAD_ARGUMENT;
@@ -2037,10 +2140,16 @@ static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_sett
         return NULL;
     }
     os64_js_realm_t *realm = realm_for_context(runtime, settings_context(runtime, role));
-    *refused = settings_admits(runtime, realm, why);
+    *refused = settings_admits_as(runtime, realm, origin, why);
     if (*refused != OS64_JS_OK) return NULL;
     owner_legacy_escape(runtime);
     return realm;
+}
+
+static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                        os64_js_status_t *refused, const char **why)
+{
+    return settings_lookup_as(runtime, role, false, refused, why);
 }
 
 JS_PUBLIC os64_js_realm_t *os64_js_settings_realm(os64_js_runtime_t *runtime,
@@ -2574,6 +2683,16 @@ JS_PUBLIC os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *q
     os64_js_status_t refused;
     if (settings_open(query->_runtime, &why) != OS64_JS_OK) return NULL;
     return settings_lookup(query->_runtime, role, &refused, &why);
+}
+
+JS_PUBLIC os64_js_realm_t *os64_js_query_origin_realm(const os64_js_query_t *query,
+    os64_js_settings_role_t role)
+{
+    if (!query_open(query)) return NULL;
+    const char *why;
+    os64_js_status_t refused;
+    if (settings_open(query->_runtime, &why) != OS64_JS_OK) return NULL;
+    return settings_lookup_as(query->_runtime, role, true, &refused, &why);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_query_budget(const os64_js_query_t *query)
@@ -3590,7 +3709,7 @@ static os64_js_status_t realm_call(os64_js_realm_t *realm, const char *caller_ab
     CallBody call = {entry ? entry->context : realm->context,
                      JS_DupValue(realm->context, function), this_value, argc, argv};
     JSContext *callback_context = JS_GetFunctionRealm(call.context, call.function);
-    if (callback_context != NULL && !job_context_eligible(runtime, callback_context)) {
+    if (callback_context != NULL && !job_context_eligible(runtime, callback_context, false, false)) {
         JS_FreeValue(realm->context, call.function);
         return refuse(runtime, outcome,
             realm_for_context(runtime, callback_context)->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED,

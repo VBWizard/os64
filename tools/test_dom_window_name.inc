@@ -150,8 +150,14 @@ static void dom_window_name_cases(void)
         check(d_window_identity_prepare(ctx, next.binding, c[2]) == 0 &&
               d_browsing_context_replace(c[2], generation, next.binding, &out) == OS64_JS_OK,
               "Window.name: same-origin child publication");
-        realm_script(ce_realms[0], "assert(PC.name==='uniqueChild'&&window.uniqueChild===PC&&C.name==='uniqueChild');denied(()=>Reflect.apply(d.get,C,[]))",
-            "Window.name: global property receiver follows proxy; explicit departed member receiver refuses");
+        /* The departed window answers its context's name, as a navigated
+         * frame's old code reads its frame's name in Chrome 159 (frames-f3
+         * kit chrome_f36_wname.txt, `navigated read own`), and a set on it
+         * renames the context (`navigated write own`). */
+        realm_script(ce_realms[0], "assert(PC.name==='uniqueChild'&&window.uniqueChild===PC&&C.name==='uniqueChild');"
+            "assert(Reflect.apply(d.get,C,[])==='uniqueChild');"
+            "Reflect.apply(d.set,C,['viaOld']);assert(PC.name==='viaOld'&&window.viaOld===PC);PC.name='uniqueChild'",
+            "Window.name: global property receiver follows proxy; explicit departed member receiver reads its context's name");
         os64_dom_child_t foreign = location_candidate(&f, 1, "https://name.test/foreign");
         ctx = os64_js_realm_context(foreign.binding->realm, OS64_JS_ABI_ID, &out);
         check(d_window_identity_prepare(ctx, foreign.binding, c[2]) == 0 &&
@@ -193,10 +199,19 @@ static void dom_window_name_cases(void)
                 JS_NewCFunctionMagic(ce_contexts[0], ce_retire, "retireNameRealm", 0,
                     JS_CFUNC_generic_magic, retired ? 2 : 0)) >= 0, "Window.name: retirement seam");
             JS_FreeValue(ce_contexts[0], global);
-            realm_script(ce_realms[0], "PC.name='before';denied(()=>{PC.name={toString(){retireNameRealm();return 'after'}}})",
+            /* A caller retired during the conversion still renames a window
+             * of its origin, as a retired frame's code renames a live
+             * same-origin frame in Chrome 159 (frames-f3 kit
+             * chrome_f36_wname.txt, `write B`); a target retired during it
+             * has changed under the conversion, and the rename refuses. */
+            realm_script(ce_realms[0], retired
+                ? "PC.name='before';let e;try{PC.name={toString(){retireNameRealm();return 'after'}}}catch(x){e=x}"
+                  "assert(e&&e.name==='InvalidStateError')"
+                : "PC.name='before';PC.name={toString(){retireNameRealm();return 'after'}}",
                 "Window.name: conversion retirement rechecks caller and target");
-            check(c[2]->name_length == 6 && !memcmp(c[2]->name, "before", 6),
-                "Window.name: retirement cannot commit native bytes");
+            check(retired ? c[2]->name_length == 6 && !memcmp(c[2]->name, "before", 6)
+                          : c[2]->name_length == 5 && !memcmp(c[2]->name, "after", 5),
+                "Window.name: a retired target's rename commits no native bytes, a retired caller's does");
             ce_close(&f);
             check(live == 0 && dom_live == 0 && !dom_allocations, "Window.name: balanced reentry teardown");
         }

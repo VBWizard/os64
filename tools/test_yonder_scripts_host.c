@@ -16875,7 +16875,7 @@ static void frames_child_cases(void) {
         bool admitted = probe_text_is("out","true") && a!=NULL && a->frame_host!=NULL;
         if (how == 0) page_departs();
         else if (how == 1) settings_use(YONDER_AGENT,false,5);
-        bool ended = a!=NULL && (how == 2 || (yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host)));
+        bool ended = a!=NULL && (how == 2 || (yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host,false)));
         frames_turn();
         probe_drop();
         if (how == 1) settings_use(YONDER_AGENT,true,5);
@@ -16899,7 +16899,7 @@ static void frames_child_cases(void) {
     Page *a = frames_of(&g.page,"a");
     size_t busy_after, left_after = yonder_scripts_frames_left(&busy_after);
     check(a!=NULL && a->frame_host!=NULL && !yonder_scripts_alive(g.page.scripts) &&
-          yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host) &&
+          yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host,false) &&
           left_after==left+1 && busy_after==left_busy,
           "frames child: a root retired by its budget inside a frame's function leaves the frame to the drain, "
           "the runtime failed and no call busy");
@@ -17097,7 +17097,7 @@ static turns_cost_t turns_cost(int passes) {
 /* micros_hook's: frame b departed and freed once frame a's callback ran. */
 static void turns_free_b(void) {
     Page *b=frames_of(&g.page,"b");
-    if (b!=NULL && probe_text_is("out","a") && frames_depart(b)) page_child_free(b);
+    if (b!=NULL && probe_text_is("out","a") && frames_depart(b,true)) page_child_free(b);
 }
 /* THE FOLLOWUP'S TIME (script_followup): whether work is owed is asked at
  * a time read after everything in the pass that ran script or took time.
@@ -22687,6 +22687,37 @@ static void frames_load_rules_cases(void) {
               "frames windowless: and the hook refuses it at once after, saying nothing more");
         frames_load_drop();
         if (pass==1) check(live==before,"frames windowless: the drop returns the heap");
+    }
+
+    /* A REFUSED NAVIGATION RETIRES THE OLD DOCUMENT AS NAVIGATED: the
+     * frame's element stays in its document, so the discard is no removal,
+     * and a page reaction whose handler is the old document's code runs no
+     * more (libjs job_eligible: an owner retired by a navigation stops). The
+     * same reaction settled while the frame lives runs. */
+    {
+        probe_script_memory=(size_t)512<<20;
+        fake_answer(NULL,"https://a.test/same.html",200,html_type,"<p id=x>same</p>");
+        frames_load_page("<p id=out>-</p><iframe id=s src=https://a.test/same.html></iframe>","https://fixture.test/page",true);
+        probe_script_memory=0;
+        script_turn(); frames_turn();
+        check(frames_js("window.box={};window.p1=new Promise(function(r){window.res1=r});"
+                        "window.p2=new Promise(function(r){window.res2=r});"
+                        "document.getElementById('s').contentWindow.Function("
+                        "'var b=parent.box;parent.p1.then(function(){b.live=1});parent.p2.then(function(){b.old=1})')();"
+                        "res1();var got=1;"
+                        "for(var i=0;i<80;i++){var f=document.createElement('iframe');document.body.appendChild(f);"
+                        "if(f.contentWindow===null)break;got++;f.remove();}"
+                        "document.getElementById('out').textContent=String(got)") && atoi(probe_text_of("out"))>1,
+              "frames refused: the old document's code waits on the page's promises, the cluster's windows spent");
+        (void)frames_load_settle(NULL);
+        Page *s=frames_of(&g.page,"s");
+        check(s!=NULL && s->frame_windowless && s->frame_host==NULL && frames_record_count("not admitted")==1,
+              "frames refused: the frame's commit is refused its window");
+        check(frames_js("res2()") &&
+              frames_js("document.getElementById('out').textContent=[box.live,box.old].join('|')") &&
+              probe_text_is("out","1|"),
+              "frames refused: the old document's reaction ran while it lived, and runs no more once it is refused");
+        frames_load_drop();
     }
 
     /* SCRIPTS TURNED OFF in the middle of a joined frame's parse: the root

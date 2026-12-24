@@ -373,12 +373,13 @@ static void fmod_self_removal_case(void) {
     check(yonder_scripts_frames_left(NULL)==left,"frame modules: and the frame finishes before its root retires");
 }
 
-/* A frame module's top-level await across the frame's departure: once the
- * frame has gone, its await's continuation is a dead entry that never
- * runs, so its late throw surfaces nowhere, and the parent's own await
- * goes on. (The task that removes a frame still runs the frame's jobs its
- * own checkpoint makes ready: DEBTS.md, "A frame removed by a script runs
- * its jobs until that task ends".) */
+/* A frame module's top-level await across the frame's removal: the await
+ * resumes once the gate opens, as a removed frame's does in Chrome 159
+ * (frames-f3 kit chrome_f36_k4.txt, `gawait`; IFRAME.md § A retired
+ * realm), and writes to the parent it kept, a window of its origin. Its
+ * late throw surfaces nowhere the page can see: the parent's onerror hears
+ * nothing and the record has no FAILED line. The parent's own await goes
+ * on. */
 static void fmod_await_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
                 "<script type=module>var p=parent;await p.gate;p.late='ran';throw Error('late')</script>");
@@ -393,18 +394,18 @@ static void fmod_await_case(void) {
           "frame modules: the frame awaiting goes, then the gate opens");
     frames_scripts_settle();
     check(probe_text_is("out","parent on"),"frame modules: the parent's top-level await goes on");
-    check(frames_js("out.textContent=String(window.late)+' ['+heard+']'") && probe_text_is("out","undefined []") &&
+    check(frames_js("out.textContent=String(window.late)+' ['+heard+']'") && probe_text_is("out","ran []") &&
           strstr(fmod_record(),"FAILED")==NULL,
-          "frame modules: the departed frame's await never resumes, and its throw surfaces nowhere");
+          "frame modules: the removed frame's await resumes, and its throw surfaces nowhere");
     frames_load_drop();
 }
 
-/* import() through a frame function kept past the frame's departure: the
- * call returns its promise, and nothing is asked for and the promise never
- * settles: the engine queues the load as a job of the function's realm,
- * the frame's, and a retired realm's jobs are dead entries. Other browsers
- * reject it with a TypeError (DEBTS.md, "An `import()` through a departed
- * frame's function never settles"). */
+/* import() through a frame function kept past the frame's removal: the
+ * call returns its promise, which rejects with a TypeError, and nothing is
+ * asked for, as Firefox 161 answers (captured 2026-12-08, F.7.20). The
+ * load is a promise job of the function's realm, which runs because the
+ * frame was removed (IFRAME.md § A retired realm), and libjs's module
+ * normaliser refuses a retired realm before the loader is asked. */
 static void fmod_after_departure_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,"<script>function load(){return import('./dyn.js')}</script>");
     fake_answer(NULL,"https://fixture.test/dyn.js",200,FMOD_JS,"export default 1");
@@ -417,9 +418,9 @@ static void fmod_after_departure_case(void) {
                     "p.then(function(){out.textContent='loaded'},function(e){out.textContent=e.name+': '+e.message})}"
                     "catch(e){out.textContent='threw '+e.name+': '+e.message}") && (frames_scripts_settle(),true),
           "frame modules: the parent calls it");
-    check(probe_text_is("out","function") && !frames_requested("https://fixture.test/dyn.js") &&
-          strstr(fmod_record(),"FAILED")==NULL,
-          "frame modules: its import() asks for nothing, settles nothing for the parent, and fails nothing");
+    check(probe_text_is("out","TypeError: module realm is not active") &&
+          !frames_requested("https://fixture.test/dyn.js") && strstr(fmod_record(),"FAILED")==NULL,
+          "frame modules: its import() asks for nothing and rejects with a TypeError, and fails nothing");
     frames_load_drop();
 }
 

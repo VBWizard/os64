@@ -711,18 +711,19 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
  * origin, since only such a window lets a script reach its builtins) is of
  * `dom`'s origin: false
  * for a window with no origin, and for an asker that cannot be named (no
- * settings asking, or none of the cluster's live windows). */
+ * settings asking, or none of the cluster's windows that are not closed:
+ * a removed frame's window still names its code's asker). */
 static bool census_asker_of_origin(os64_dom_t *dom)
 {
     if (dom->binding_origin == NULL) return false;
-    os64_dom_t *source = d_settings_binding(dom, OS64_JS_SETTINGS_CURRENT);
+    os64_dom_t *source = d_origin_binding(dom, OS64_JS_SETTINGS_CURRENT);
     return source != NULL && way_origin_same(dom->binding_origin, source->binding_origin);
 }
 
 /* Whether a question or listing about `dom`'s global or one of its table's
  * objects is heard for the script asking: always for a window with no
  * origin, which grants every window access (member_access), or in no
- * cluster, which has no windows to name an asker among (d_settings_binding)
+ * cluster, which has no windows to name an asker among (d_origin_binding)
  * and no window of another origin; otherwise only for an asker of its
  * origin (census_asker_of_origin), so an asker that cannot be named is not
  * heard. Another origin may still reach such an object, the guarded

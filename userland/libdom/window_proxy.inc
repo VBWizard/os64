@@ -134,7 +134,10 @@ static DWindowProxy *window_proxy_access(JSContext *ctx, JSValueConst value, os6
 {
     DWindowProxy *proxy = JS_GetOpaque(value, os64_js_class_id(&window_proxy_slot));
     if (!proxy || !d_context(proxy->owner, ctx, OS64_JS_ABI_ID)) return NULL;
-    *source = origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT);
+    /* Whose code reads, a removed or navigated-away frame's included: the
+     * answer is a comparison of origins, which a retired realm's code is
+     * held to as a live one's is. */
+    *source = d_origin_binding(proxy->owner, OS64_JS_SETTINGS_CURRENT);
     if (!*source) { window_denied(ctx); return NULL; }
     return proxy;
 }
@@ -518,7 +521,7 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
     os64_dom_t *target = proxy->context->window;
     int has = 1;
     if (JS_IsUndefined(result) && target->global_miss != NULL) {
-        os64_dom_t *source = origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT);
+        os64_dom_t *source = d_origin_binding(proxy->owner, OS64_JS_SETTINGS_CURRENT);
         if (source != NULL && source->global_miss != NULL && d_census_script_listens(target, ctx))
             has = JS_IsNull(proto) || JS_CensusChainLacks(ctx, proto, key) ? 0 : 1;
     }

@@ -153,6 +153,25 @@ static void authority_receiver_cases(void)
     if(JS_IsException(result)){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);}
     JS_FreeValue(ctx,result);JS_FreeValue(ctx,push);JS_FreeValue(ctx,hist);JS_FreeValue(ctx,c);JS_FreeValue(ctx,global);
     realm_script(ce_realms[2],"assert(history.state.c===1)","authority receiver: the raw call changed nothing");
+    /* A retired caller is asked the origin question (core.c
+     * receiver_caller_admitted): A's code, its realm retired, calling A's
+     * own members on its same-origin sibling's History, Storage and
+     * Performance is
+     * answered, as Chrome 159 answers a removed or navigated-away frame's
+     * code (kit chrome_f36_xrecv.txt, `rt_xr removed xhlen t`, `rt_xn
+     * navigated xls B`); another origin's stays refused. */
+    realm_script(ce_realms[0],
+        "retireA();"
+        "assert(histLen.call(C.hist)===1,'a retired caller\\'s own History member on the same origin\\'s');"
+        "assert(getItem.call(C.ss,'k')===null,'and its Storage member');"
+        "assert(typeof Performance.prototype.now.call(C.performance)==='number','and its Performance member');"
+        "{let e;try{histLen.call(B.hist)}catch(x){e=x}assert(e&&e.name==='TypeError','another origin\\'s refuses');}",
+        "authority receiver: a retired caller is answered at its own origin");
+    /* A retired caller of an opaque origin (a removed sandboxed frame's
+     * code) keeps it: a tuple origin's History refuses it. */
+    realm_script(ce_realms[3],
+        "retireD();{let e;try{histLen.call(C.hist)}catch(x){e=x}assert(e&&e.name==='TypeError','a tuple origin\\'s refuses');}",
+        "authority receiver: a retired opaque caller is refused another origin's");
     ce_close(&f);
 }
 
@@ -209,10 +228,18 @@ static void dom_binding_authority_cases(void)
         check(JS_IsException(result),"authority: missing host settings refuse before member read");
         if(JS_IsException(result)){JSValue e=JS_GetException(ce_contexts[2]);JS_FreeValue(ce_contexts[2],e);}
         JS_FreeValue(ce_contexts[2],result);JS_FreeValue(ce_contexts[2],getter);JS_FreeValue(ce_contexts[2],loc);JS_FreeValue(ce_contexts[2],global);
-        realm_script(ce_realms[0],"retireC();denied(()=>Reflect.apply(C.getHref,C.loc,[]))",
-            "authority: retained member refuses departed target");
-        realm_script(ce_realms[0],"retireA();denied(()=>Reflect.apply(B.replace,B.loc,['https://destination.test/']))",
-            "authority: retired caller cannot use a cross-origin-exempt method");
+        /* A retired window's Location reads its document's address, as a
+         * removed frame's does in Chrome 159 (kit chrome_f36.txt, `k_a act
+         * removed same after href`). */
+        realm_script(ce_realms[0],"retireC();assert(typeof Reflect.apply(C.getHref,C.loc,[])==='string')",
+            "authority: retained member reads a departed target's address");
+        /* A retired caller's navigation is taken and dropped: Chrome 159's
+         * removed and navigated-away frames' code is told nothing and
+         * navigates nothing (kit chrome_f36_retired.txt, `rt_a removed
+         * lochash B`). */
+        realm_script(ce_realms[0],"retireA();assert(Reflect.apply(B.replace,B.loc,['https://destination.test/'])===undefined)",
+            "authority: retired caller's cross-origin-exempt method answers nothing");
+        check(!os64_dom_take_navigation(f.bindings[1],&ask),"authority: and asks no navigation");
         ce_close(&f);
     }
 }
