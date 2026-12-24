@@ -416,6 +416,7 @@ static void dom_cut(size_t after)
 static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_frames_refusals.inc"
 #include "test_dom_frame_message.inc"
+#include "test_dom_storage_events.inc"
 #include "test_dom_window_open.inc"
 #include "test_dom_port_transfer.inc"
 #include "test_dom_made_write.inc"
@@ -1398,6 +1399,7 @@ int main(int argc, char **argv)
     if(dom_part("window-names")){dom_window_names_cases();}
     if(dom_part("window-name")){dom_window_name_cases();}
     if(dom_part("frame-message")){dom_frame_message_cases();dom_port_transfer_cases();}
+    if(dom_part("storage-events")){dom_storage_events_cases();}
     if(dom_part("made-document-write")){dom_made_write_cases();}
     if(dom_part("location-exotic")){dom_location_exotic_cases();}
     if(dom_part("location-context")){dom_location_context_cases();}

@@ -217,7 +217,10 @@ int d_proto_parent(int kind);
  * readystatechange, which the binding fires itself (document.c); message
  * and messageerror, which a posted message's task fires at window
  * (message.c); invalid, which constraint validation fires at a control
- * (validity.c); and online, offline, languagechange, visibilitychange and
+ * (validity.c); storage, which a storage write's task queues at the
+ * page's other same-origin windows that listen for it (storage.c, so a
+ * write with no listener queues nothing); and online, offline,
+ * languagechange, visibilitychange and
  * prerenderingchange, whose handlers exist though nothing here ever fires
  * them (browsing.c and document.c say why). A script may listen for any
  * other type. The handler
@@ -267,7 +270,7 @@ enum {
     D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR,
     D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
     D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
-    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_FOCUSIN, D_EVENT_FOCUSOUT, D_EVENT_COUNT
+    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_FOCUSIN, D_EVENT_FOCUSOUT, D_EVENT_STORAGE, D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
  * interfaces that inherit it, HTML's SubmitEvent, which inherits Event,
@@ -741,6 +744,15 @@ struct os64_dom_cluster {
      * rises by one for each, so a host that saw the same number last time
      * knows no context of the cluster has been removed since. */
     uint64_t frames_removed;
+    /* Web storage's areas, one per origin and kind for every member
+     * (storage.c); the task's writes' records for their `storage` events,
+     * in the order written, every area's; and the storage events lost:
+     * `dropped`, a write's past the cap on what one task's writes may hold
+     * for their events; `unqueued`, a listener's whose task could not be
+     * made at the task's close (no memory). */
+    struct DStorageArea *storage_areas;
+    struct DStorageRecord *storage_records, *storage_records_last;
+    uint64_t storage_events_dropped, storage_events_unqueued;
 };
 
 /* Whose global a binding is (WORKERS.md § The binding). A window's has a
@@ -1152,10 +1164,15 @@ struct os64_dom {
      * through that constructor (data_view_learn). */
     DValue *data_view[4];
     bool data_view_known;
-    /* Web storage (storage.c): an area per os64_dom_storage_area_t, made
-     * at its first touch, and the provider each is kept by. */
-    struct DStorageArea *storage[OS64_DOM_STORAGE_AREAS];
+    /* Web storage (storage.c): this window's view of the area of each
+     * os64_dom_storage_area_t, made at its getter's first read, and the
+     * provider this binding reaches the store through. The areas are the
+     * cluster's (storage_areas there); a binding in no cluster holds its
+     * own here. StorageEvent's prototype (event.c). */
+    struct DStorageView *storage[OS64_DOM_STORAGE_AREAS];
     os64_dom_storage_t storage_providers[OS64_DOM_STORAGE_AREAS];
+    struct DStorageArea *storage_areas;
+    DValue *storage_event_prototype;
     /* performance (performance.c): its object (a plain event target), the
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
@@ -2199,6 +2216,13 @@ int d_event_kind(const char *type);
  * it in this binding's document, read from the tree where it sits; or the
  * same for its legacy twin when it has one. */
 bool d_event_listens(os64_dom_t *dom, int kind);
+/* Whether `dom`'s own window waits for a counted `kind`: a listener or a
+ * handler slot holding a handler on the window object, or a content
+ * attribute for it in this binding's document that may compile into one
+ * (a body's, or any element's, which over-answers and never under-answers).
+ * For an event fired at that window alone, where d_event_listens would
+ * answer for every window of the cluster. */
+bool d_window_listens(os64_dom_t *dom, int kind);
 /* A handler slot noticed in a content attribute must keep its place among
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -3206,6 +3230,9 @@ void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence);
  * a page may call in a loop can ask it every time. location.origin and a
  * URL's origin are an ADDRESS's and do not ask here. */
 void d_document_origin(const os64_dom_t *dom, way_origin_t *out);
+/* The same origin where the binding keeps it, for a compare that needs no
+ * copy: valid while the binding is. */
+const way_origin_t *d_document_origin_at(const os64_dom_t *dom);
 /* d_document_origin serialized as d_origin serializes. */
 bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap);
 /* Whether the document's origin refuses it storage and cookies: an opaque
@@ -3240,8 +3267,22 @@ int d_url_rebuilt(os64_dom_t *dom, JSContext *ctx, const char *href, size_t leng
  * requires zero before admitting independent sibling work. */
 int64_t d_storage_drain(os64_dom_t *dom);
 void d_storage_free(os64_dom_t *dom);
-/* The storage maps' steps so far (storage.c's s_steps), for the DOM host. */
+/* Whether `dom`'s window has gone: closed, its context discarded, its frame
+ * removed, or its document no longer the one its context shows. What
+ * `closed` answers (browsing.c), and the test a Storage refuses by from
+ * the moment its window goes, in the same task (storage.c receiver). */
+bool d_window_gone(const os64_dom_t *dom);
+/* The `storage` events the task that just ran owes (storage.c § THE
+ * STORAGE EVENT): each of its writes' records offered to the windows that
+ * hear it, as tasks of theirs. Called as a task closes (d_task_close). */
+void d_storage_events_flush(os64_dom_t *dom);
+/* Whether `value` is a Storage of this runtime, any window's: the brand
+ * check StorageEvent's storageArea takes. */
+bool d_storage_is(JSValueConst value);
+/* The storage maps' steps so far (storage.c's s_steps), and the storage
+ * events' records made so far (s_records), for the DOM host. */
 uint64_t d_storage_steps(void);
+uint64_t d_storage_records(void);
 /* URLSearchParams' record conversion's probes so far (url.c), for the DOM
  * host. */
 uint64_t d_url_record_probes(void);
@@ -4084,6 +4125,13 @@ DMessage *d_message_reserve(os64_dom_t *dom);
 void d_message_reserved_post(os64_dom_t *dom, DMessage *message, const char *kind, DMessageTask run,
                              uint32_t token);
 void d_message_reserved_free(os64_dom_t *dom, DMessage *message);
+/* A task of the binding's own that holds native state, not an engine
+ * value: `run` is called with `native` when the task comes up, and
+ * `release` (may be NULL) when the node is freed, run or not. False on no
+ * memory, with nothing queued and `native` still the caller's. */
+typedef void (*DMessageNative)(os64_dom_t *dom, void *native, os64_js_outcome_t *outcome);
+bool d_message_native(os64_dom_t *dom, const char *kind, DMessageNative run, void *native,
+                      void (*release)(void *native));
 void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:
@@ -4094,6 +4142,13 @@ void d_idle_free(os64_dom_t *dom);
 int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
                             JSValueConst source, JSValue ports, uint64_t posted_us);
+/* StorageEvent (event.c): the interface, installed with Storage's row, and
+ * the `storage` event a write's task makes for a window: trusted, not
+ * bubbling or cancelable, its key, oldValue, newValue and url taken from
+ * `fields` (each a string or JS_NULL; consumed, also on failure) and
+ * `area` held. JS_EXCEPTION with an exception pending. */
+int d_storage_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+JSValue d_storage_event_new(os64_dom_t *dom, JSContext *ctx, JSValue fields[4], JSValueConst area);
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);

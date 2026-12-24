@@ -1669,6 +1669,7 @@ Document-createEvent.https.html	MOUSEEVENTS should be an alias for MouseEvent.
 Document-createEvent.https.html	MessageEvent should be an alias for MessageEvent.
 Document-createEvent.https.html	MouseEvent should be an alias for MouseEvent.
 Document-createEvent.https.html	MouseEvents should be an alias for MouseEvent.
+Document-createEvent.https.html	STORAGEEVENT should be an alias for StorageEvent.
 Document-createEvent.https.html	SVGEVENTS should be an alias for Event.
 Document-createEvent.https.html	SVGEvents should be an alias for Event.
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "AnimationEvent"
@@ -1823,6 +1824,7 @@ Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for pluralized no
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for pluralized non-legacy event interface "WheelEvents"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for pluralized non-legacy event interface "XULCommandEvents"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for unrecognized arguments
+Document-createEvent.https.html	StorageEvent should be an alias for StorageEvent.
 Document-createEvent.https.html	UIEVENT should be an alias for UIEvent.
 Document-createEvent.https.html	UIEVENTS should be an alias for UIEvent.
 Document-createEvent.https.html	UIEvent should be an alias for UIEvent.
@@ -1898,6 +1900,7 @@ Document-createEvent.https.html	keyboardevent should be an alias for KeyboardEve
 Document-createEvent.https.html	messageevent should be an alias for MessageEvent.
 Document-createEvent.https.html	mouseevent should be an alias for MouseEvent.
 Document-createEvent.https.html	mouseevents should be an alias for MouseEvent.
+Document-createEvent.https.html	storageevent should be an alias for StorageEvent.
 Document-createEvent.https.html	svgevents should be an alias for Event.
 Document-createEvent.https.html	uievent should be an alias for UIEvent.
 Document-createEvent.https.html	uievents should be an alias for UIEvent.

@@ -27,7 +27,12 @@ typedef struct {
     unsigned kind, calls[RP_COUNT];
     bool armed;
     unsigned storage_commits;
-    bool storage_reentry, storage_expect_owed;
+    /* storage_cleared: the sibling has cleared the area the two share, so
+     * B's owed key may reach the store as that clear's removal of it.
+     * storage_owed_lines: the commits that carried B's owed key's own
+     * line, its set or that removal. */
+    bool storage_reentry, storage_expect_owed, storage_cleared;
+    unsigned storage_owed_lines;
 } RetirementProvider;
 
 static void retirement_provider_touch(RetirementProvider *p, unsigned kind)
@@ -328,9 +333,16 @@ static os64_dom_storage_status_t retirement_storage_commit(void *opaque, const c
     retirement_provider_touch(p, p->kind == RP_STORAGE_PRESSURE ? p->kind : RP_STORAGE_COMMIT);
     check(os64_dom_storage_walk(changes, length, NULL, NULL),
           "provider retirement: commit bytes survive native reentry");
-    if (p->storage_expect_owed)
-        check(bytes_find(changes, length, "owedbefore", 10) != NULL,
+    /* B's owed key reaches the store once an area: as its set, or, once A
+     * has cleared the area they share, as that clear's removal of it. A
+     * commit that names the key in any other line has lost B's write. */
+    if (p->storage_expect_owed) {
+        bool set = bytes_find(changes, length, "+4 6\nowedbefore\n", 16) != NULL;
+        bool removed = p->storage_cleared && bytes_find(changes, length, "-4\nowed\n", 8) != NULL;
+        if (set || removed) p->storage_owed_lines++;
+        check(set || removed || bytes_find(changes, length, "owed", 4) == NULL,
               "provider retirement: commit preserves owed changes during reentry");
+    }
     return OS64_DOM_STORAGE_OK;
 }
 static void provider_native_retirement_cases(void)
@@ -604,6 +616,15 @@ static void provider_native_retirement_cases(void)
                 realm_script(realms[0], "assert(!operationThrew&&context.getImageData(0,0,1,1).data[0]===255);",
                              "provider retirement: borrowed pixels remain usable until release");
             unsigned calls[RP_COUNT]; memcpy(calls, p[1].calls, sizeof(calls));
+            /* A and B are one origin of one page, so A's localStorage is
+             * the area B wrote its owed change to (storage.c § ONE AREA
+             * FOR THE PAGE): A reads it after B has gone while it is still
+             * owed. The commit kind's settle has committed it, and the
+             * next read takes the store's image, which in this fixture is
+             * the seed whatever was committed. */
+            realm_script(realms[0], p[1].storage_expect_owed && kind != RP_STORAGE_COMMIT ?
+                "globalThis.owedSeen='before';" : "globalThis.owedSeen=null;",
+                "provider retirement: what A should read of B's write");
             realm_script(realms[0],
                 "assert(refused(()=>B.localStorage));assert(refused(()=>B.sessionStorage));"
                 /* A Storage whose window has gone refuses with a
@@ -615,9 +636,12 @@ static void provider_native_retirement_cases(void)
                 "assert(gone(()=>{delete B.store.seed}));assert(gone(()=>Object.keys(B.store)));"
                 "assert(gone(()=>Storage.prototype.getItem.call(B.store,'seed')));"
                 "assert(B.storeRead.call(localStorage,'seed')==='kept');"
-                "assert(B.storeKey.call(localStorage,0)==='seed'&&B.storeLength.call(localStorage)===1);"
+                "assert(B.storeRead.call(localStorage,'owed')===owedSeen,'A reads B\\'s owed write: '+localStorage.getItem('owed'));"
+                "assert(B.storeKey.call(localStorage,0)==='seed'&&"
+                "B.storeLength.call(localStorage)===(owedSeen===null?1:2));"
                 "B.storeClear.call(localStorage);assert(localStorage.length===0);",
                 "provider retirement: storage receiver owns service despite borrowed method realm");
+            p[1].storage_cleared = true;
             check(os64_dom_storage_due(p[1].binding) == UINT64_MAX,
                   "provider retirement: departed storage has no ordinary due work");
             os64_dom_storage_settle(p[1].binding);
@@ -697,10 +721,25 @@ static void provider_native_retirement_cases(void)
             /* The native cleanup entry is exercised directly until public
              * departure finish supplies its broader safe-point barriers. */
             d_storage_drain(p[1].binding);
-            unsigned commits = kind >= RP_STORAGE_IDENTITY && kind <= RP_STORAGE_COMMIT_CLOCK ? 2 :
-                kind == RP_STORAGE_PRESSURE ? 1 : 0;
-            check(p[1].storage_commits == commits && !d_provider_busy(p[0].binding),
-                  "provider retirement: cleanup settles both owed areas exactly once");
+            /* The drain commits each area B views that owes changes, once,
+             * through B's provider: the local area always (A's clear of the
+             * area they share), joined by B's owed write where that is still
+             * owed, and the session area where B wrote one. Before it, the
+             * commit kind settled B's local write once and the pressure kind
+             * committed once. */
+            bool owed = kind >= RP_STORAGE_IDENTITY && kind <= RP_STORAGE_COMMIT_CLOCK;
+            unsigned commits = 1 + (owed ? 1 : 0) +
+                (kind == RP_STORAGE_COMMIT || kind == RP_STORAGE_PRESSURE ? 1 : 0);
+            char settled[160];
+            snprintf(settled, sizeof(settled),
+                     "provider retirement: cleanup settles both owed areas exactly once (kind %u, commits %u, %u expected, A's %u)",
+                     kind, p[1].storage_commits, commits, p[0].storage_commits);
+            check(p[1].storage_commits == commits && !d_provider_busy(p[0].binding), settled);
+            char fate[160];
+            snprintf(fate, sizeof(fate),
+                     "provider retirement: B's owed write reached the store in each area (kind %u, lines %u)",
+                     kind, p[1].storage_owed_lines);
+            check(p[1].storage_owed_lines == (owed ? 2u : 0u), fate);
             d_storage_drain(p[1].binding);
             check(p[1].storage_commits == commits, "provider retirement: repeated storage cleanup is inert");
         }
