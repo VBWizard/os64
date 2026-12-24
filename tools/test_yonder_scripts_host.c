@@ -19633,10 +19633,13 @@ static void frames_birth_cases(void) {
     /* A fragment's second, its src set by the first's listener before its
      * turn: an address hears nothing at the turn, loads it, and a later
      * removal is the navigation to about:blank, its own load (0, 1, 2);
-     * about:blank?x is heard at the turn and nothing after (1, 1). */
+     * about:blank?x is heard at the turn and nothing after (1, 1); a
+     * javascript: address ends the born fact at the turn and keeps the
+     * blank, which owes its one load later (0, 1: kit chrome_f35_class.txt). */
     static const struct { const char *what, *set, *want; } turned[] = {
         {"an address","f.html","0|1|2|about:blank"},
         {"about:blank?x","about:blank?x","1|1|1|"},
+        {"a javascript: address","javascript:void 0","0|1|1|"},
     };
     for (size_t i=0;i<sizeof turned/sizeof turned[0];i++) {
         char html[1400];

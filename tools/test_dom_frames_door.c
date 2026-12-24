@@ -4839,6 +4839,23 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_
         door_close(&page);
         door_check(settled(), "frames door births, parsed: teardown returns every allocation");
     }
+    /* An address set on a parsed iframe before the host's turn: the turn
+     * still takes that debt (owed is the debt alone, whatever the
+     * attributes say) and hears nothing for it; the address removed after
+     * the turn is a navigation, which no later turn answers. */
+    if (door_birth_open(&page, &r, true, parsed, "frames door births, parsed then addressed: the page")) {
+        door_run(page.realm, "globalThis.heard=[];document.getElementById('p2').src='https://a.test/y';",
+            "frames door births, parsed then addressed: p2 given an address");
+        door_check(os64_dom_births(page.binding, &out) && out.status == OS64_JS_OK,
+            "frames door births, parsed then addressed: the host's turn dispatched");
+        door_run(page.realm, "assert(log.join()==='p1','heard '+log);document.getElementById('p2').removeAttribute('src');",
+            "frames door births, parsed then addressed: p2 unheard, then its address removed");
+        door_check(!os64_dom_births(page.binding, &out), "frames door births, parsed then addressed: no later turn finds p2");
+        door_run(page.realm, "assert(log.join()==='p1','heard '+log);",
+            "frames door births, parsed then addressed: p2 never heard");
+        door_close(&page);
+        door_check(settled(), "frames door births, parsed then addressed: teardown returns every allocation");
+    }
 
     /* Frames off: no iframe hears a birth load, at a verb or at the host's
      * turn. */
