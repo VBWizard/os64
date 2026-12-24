@@ -1,0 +1,208 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - an answer with no content</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+#step{font-family:monospace;color:#7a6f5c}
+iframe{width:400px;height:40px;border:2px solid #b9ae98}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / NO CONTENT</p>
+<h1>An answer with no content</h1>
+<p>A navigation answered <code>204 No Content</code> or <code>205 Reset
+Content</code> makes no document: the window stays on the page it shows,
+at the same address, and that page keeps running. This page sends itself,
+and the frame below it, to such answers, one after another, waiting a
+little after each; it never leaves. It needs no pressing: wait about
+twenty seconds for the lines below. Every line should read
+<code>pass</code>, as it does in other browsers; the title says how many
+passed. A <code>FAIL</code> line says what it saw in brackets. If this
+page goes away and something else is shown, that is the failure: report
+which step the line under the heading named.</p>
+<p>Served: it wants <code>tools/pages</code> served by
+<code>tools/pages_serve.py</code>, which answers <code>?status=204</code>
+on any address. Opened as a local file nothing answers 204, so every line
+says it was not checked. With <code>frames = off</code> the frame's lines
+say they were not checked. Each line goes to the console too.</p>
+<p id="step">starting</p>
+<ol id="out"></ol>
+<form id="f" method="post" action="frames-nocontent.html?status=205"><input name="a" value="as sent"></form>
+<iframe id="kid" src="frames-nocontent-kid.html"></iframe>
+<script>
+var out = document.getElementById('out'), stepText = document.getElementById('step');
+var served = location.protocol === 'http:' || location.protocol === 'https:';
+var NC = 'frames-nocontent.html?status=';
+var lines = [], kidLoads = 0;
+var kid = document.getElementById('kid');
+kid.addEventListener('load', function () { kidLoads++; });
+window.mine = 'kept';
+window.ticks = 0;
+setInterval(function () { ticks++; }, 10);
+var startURL = location.href, startLength = history.length;
+
+function line(what, ok) {
+    lines.push([what, ok]);
+    var li = document.createElement('li');
+    li.className = ok === null ? 'note' : ok ? 'pass' : 'fail';
+    li.textContent = (ok === null ? '-- ' : ok ? 'pass ' : 'FAIL ') + lines.length + '. ' + what;
+    out.appendChild(li);
+    console.log(li.textContent);
+}
+function said(v) { return '[' + String(v).slice(0, 80) + ']'; }
+// The page is still this one, running, at its address, its session as it was.
+function stayed() {
+    return window.mine === 'kept' && location.href === startURL && history.length === startLength;
+}
+// `go` asks for a navigation; `then` judges, `wait` ms later, with the
+// ticks moved since the ask.
+function step(name, go, then, wait) {
+    return function (next) {
+        stepText.textContent = 'now: ' + name;
+        var t0 = ticks;
+        try { go(); } catch (e) { line(name + ': the ask threw ' + said(e), false); next(); return; }
+        setTimeout(function () { then(ticks > t0); next(); }, wait || 1500);
+    };
+}
+function topStep(name, go) {
+    return step(name, go, function (ticking) {
+        line(name + ' leaves this page where it was, running (address ' + said(location.pathname + location.search) +
+             ', history.length ' + history.length + ', timers ' + (ticking ? 'running' : 'stopped') + ')',
+             stayed() && ticking);
+    });
+}
+function kidWindow() { try { return kid.contentWindow; } catch (e) { return null; } }
+function kidReady() {
+    var w = kidWindow();
+    try { return w && w.document.getElementById('x') !== null && typeof w.kt === 'number'; } catch (e) { return false; }
+}
+function kidStep(name, go) {
+    return function (next) {
+        if (!kidReady()) {
+            line(name + ': not checked, the frame has no document of its own here (frames off?)', null);
+            next();
+            return;
+        }
+        var w = kidWindow(), k0 = w.kt, loads = kidLoads;
+        stepText.textContent = 'now: ' + name;
+        try { go(); } catch (e) { line(name + ': the ask threw ' + said(e), false); next(); return; }
+        setTimeout(function () {
+            var w2 = kidWindow(), kept = false, ticking = false;
+            try { kept = w2 === w && w2.document.getElementById('x') !== null; ticking = w2.kt > k0; } catch (e) {}
+            line(name + ' keeps the frame\'s document, running, and its iframe hears no load (document ' +
+                 (kept ? 'kept' : 'gone') + ', timers ' + (ticking ? 'running' : 'stopped') + ', loads ' +
+                 (kidLoads - loads) + ')', kept && ticking && kidLoads === loads && stayed());
+            next();
+        }, 1500);
+    };
+}
+
+var steps = [
+    topStep('a link answered 204', function () { location.href = NC + '204'; }),
+    topStep('a link answered 205', function () { location.href = NC + '205'; }),
+    topStep('location.replace answered 204', function () { location.replace(NC + '204'); }),
+    step('a form answered 205', function () {
+        document.getElementById('f').a.value = 'typed';
+        document.getElementById('f').submit();
+    }, function (ticking) {
+        var v = document.getElementById('f').a.value;
+        line('a form answered 205 leaves this page, and its field as typed (' + said(v) + ')',
+             stayed() && ticking && v === 'typed');
+    }),
+    step('a 204 after the window was named', function () {
+        window.name = 'frames-nocontent';
+        location.href = NC + '204';
+    }, function () {
+        line('the window keeps the name it was given before a 204 (' + said(window.name) + ')',
+             stayed() && window.name === 'frames-nocontent');
+        window.name = '';
+    }),
+    kidStep('the frame sent to a 204 by its location', function () { kidWindow().location.href = NC + '204'; }),
+    function (next) {
+        // The frame's kept document takes scripts after the 204: an inline
+        // one and one from an address.
+        if (!kidReady()) { line('the frame\'s late scripts: not checked, the frame has no document here', null); next(); return; }
+        var d = kidWindow().document, s = d.createElement('script'), t = d.createElement('script');
+        s.src = 'frames-nocontent-late.js';
+        d.body.appendChild(s);
+        t.textContent = 'window.inlineRan = true;';
+        d.body.appendChild(t);
+        setTimeout(function () {
+            var w = kidWindow();
+            line('the frame\'s kept document runs a script given after the 204, inline and from an address (inline ' +
+                 (w.inlineRan === true) + ', address ' + (w.lateRan === true) + ')',
+                 w.inlineRan === true && w.lateRan === true);
+            next();
+        }, 1500);
+    },
+    kidStep('the frame sent to a 204 by its src', function () { kid.src = NC + '204'; }),
+    function (next) {
+        // A frame inserted with a 204 address keeps its blank document and
+        // hears no load at all.
+        var f = document.createElement('iframe'), loads = 0;
+        f.onload = function () { loads++; };
+        f.src = NC + '204';
+        document.querySelector('main').appendChild(f);
+        setTimeout(function () {
+            var d = null;
+            try { d = f.contentDocument; } catch (e) {}
+            if (d === null) { line('a frame born with a 204 address: not checked, it has no document here (frames off?)', null); next(); return; }
+            line('a frame born with a 204 address keeps an empty about:blank and hears no load (' + said(d.URL) +
+                 ', body ' + said(d.body ? d.body.innerHTML : '-') + ', loads ' + loads + ')',
+                 d.URL === 'about:blank' && d.body !== null && d.body.innerHTML === '' && loads === 0);
+            next();
+        }, 1500);
+    },
+    function (next) {
+        // A script's own fetch of a 204 is no navigation: it reads the status.
+        stepText.textContent = 'now: fetch';
+        fetch(NC + '204').then(function (r) {
+            return r.text().then(function (t) {
+                line('fetch reads a 204 and an empty body (' + r.status + ', ' + said(t) + ')', r.status === 204 && t === '');
+            });
+        }, function (e) {
+            line('fetch reads a 204 and an empty body (it failed: ' + said(e) + ')', false);
+        }).then(next);
+    },
+    function (next) {
+        stepText.textContent = 'now: XMLHttpRequest';
+        var x = new XMLHttpRequest();
+        x.open('GET', NC + '204');
+        x.onloadend = function () {
+            line('XMLHttpRequest reads a 204 and an empty body (' + x.status + ', ' + said(x.responseText) + ')',
+                 x.status === 204 && x.responseText === '');
+            next();
+        };
+        x.send();
+    }
+];
+
+function finish() {
+    var passed = 0, counted = 0;
+    for (var i = 0; i < lines.length; i++)
+        if (lines[i][1] !== null) { counted++; if (lines[i][1]) passed++; }
+    document.title = 'Frames - no content ' + passed + '/' + counted;
+    console.log('RESULT ' + document.title);
+    stepText.textContent = 'finished';
+}
+function run(i) {
+    if (i >= steps.length) { finish(); return; }
+    steps[i](function () { run(i + 1); });
+}
+if (!served) {
+    for (var i = 0; i < steps.length; i++)
+        line('not checked: opened as a local file, where nothing answers 204', null);
+    finish();
+} else {
+    // The frame's document first, three seconds at most.
+    var waited = 0;
+    (function ready() {
+        if (kidReady() || waited >= 3000) { run(0); return; }
+        waited += 100;
+        setTimeout(ready, 100);
+    })();
+}
+</script>
+</main>

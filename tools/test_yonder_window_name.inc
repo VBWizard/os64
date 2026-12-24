@@ -210,21 +210,22 @@ static void window_name_leaving_case(const char *mode, const char *type, const c
     loop_drop();
 }
 
-/* A 204 leaves the name to the next document (t_coop_204's load1 reads the
- * name set before it). yonder shows a blank document for it where Chrome
- * stays on the page (DEBTS.md, a navigation answered 204 or 205); that
- * document makes no binding, so the name passes it by. */
+/* A 204 makes no document: the page stays, its binding holding the name a
+ * script set, and the next document reads it (t_coop_204's load1 reads the
+ * name set before a 204 carrying the policy). The trip ends as libway ends
+ * it, with no head and the verdict's no_content. */
 static void window_name_204_case(const char *mode) {
     char what[200];
     loop_page(NAME_READ "<script>name='n204'</script>");
     check(name_reads("[]"),"window name: the 204's first page");
     check(name_leave("location.href='/nc'"),"window name: to a 204");
-    way_head_t h=stream_head("text/html","",false);
-    os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/nc");
-    h.status=204;
-    yonder_mail_post_head(g.stream.mail,&h);
-    stream_post_verdict(true,OS64_FETCH_OK,"");
-    (void)loop_settle(); (void)view_turns();
+    yonder_verdict_t v; memset(&v,0,sizeof(v));
+    v.fetch=OS64_FETCH_OK; v.no_content=204;
+    yonder_mail_post_verdict(g.stream.mail,&v);
+    snprintf(what,sizeof(what),"window name (%s): a 204 leaves the page, and the name in its binding",mode);
+    check(loop_settle() && view_turns() && !g.stream.active && os64_streq(g.page.way.url,"http://fixture.test/final") &&
+          probe_text_is("out","[]") && s_window_name==NULL && frames_js("document.getElementById('out').textContent=name") &&
+          view_turns() && probe_text_is("out","n204"),what);
     start_trip("http://fixture.test/after",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     post_arriving(NAME_READ);
     snprintf(what,sizeof(what),"window name (%s): the document after a 204 reads the name set before it",mode);
