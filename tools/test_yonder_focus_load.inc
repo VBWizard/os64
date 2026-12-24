@@ -216,9 +216,14 @@ static void focus_autofocus_target_cases(void)
     snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
              "setTimeout(function(){location.hash='nowhere';},600);" FA_LATE "</script>", 1200);
     focus_autofocus_case_after("arrived at an element, a fragment naming none, then a candidate", page, 8, "late");
-    snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
+    /* The fragment navigation waits for the page's load: one a script asks
+     * for before it replaces the page's entry (page_navigation_replaces),
+     * and there would be no entry to go back to. */
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>addEventListener('load',function(){"
+             "setTimeout(function(){location.hash='t';},0);});"
              "setTimeout(function(){history.back();},600);" FA_LATE "</script>", 1200);
-    focus_autofocus_case_after("arrived at an element, a traversal back to none, then a candidate", page, 8, "late");
+    focus_autofocus_case_after("at an element after the load, a traversal back to none, then a candidate", page, 8,
+                               "late");
     snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
              "setTimeout(function(){location.hash='';},600);setTimeout(function(){history.back();},900);" FA_LATE
              "</script>", 1600);

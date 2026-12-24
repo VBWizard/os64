@@ -547,7 +547,20 @@ static JSValue url_part(JSContext *ctx, const char *url, int part)
     os64_url_t parsed;
     if (os64_url_parse(url, &parsed) != OS64_URL_OK) {
         char scheme[OS64_URL_SCHEME_MAX + 1];
-        if (part == L_PROTOCOL && os64_url_scheme_of(url, scheme, sizeof(scheme) - 1)) {
+        bool named = os64_url_scheme_of(url, scheme, sizeof(scheme) - 1);
+        /* A file: address has no host for the parser, and its path and
+         * query are still the address's: what follows "file://" and its
+         * host, to the fragment. */
+        if (named && os64_streq(scheme, "file") && (part == L_PATHNAME || part == L_SEARCH) &&
+            os64_memcmp(url, "file://", 7) == 0) {
+            const char *path = url + 7;
+            while (path < hash && *path != '/') path++;
+            const char *query = path;
+            while (query < hash && *query != '?') query++;
+            if (part == L_PATHNAME) return JS_NewStringLen(ctx, path, (size_t)(query - path));
+            return JS_NewStringLen(ctx, query, hash - query > 1 ? (size_t)(hash - query) : 0);
+        }
+        if (part == L_PROTOCOL && named) {
             os64_strcopy(scheme + os64_strlen(scheme), 2, ":");
             return JS_NewString(ctx, scheme);
         }
