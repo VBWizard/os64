@@ -8236,6 +8236,15 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     selected.browser_jobs = fixture_browser_jobs;
     return __real_yonder_scripts_new(doc, state, &selected);
 }
+/* The abort's tripwire made to fire (frames_abort_cases): while a case
+ * sets this, every live member reads as running a script, so frame_abort
+ * finds one on the stack. */
+static bool s_scripts_running_forced;
+bool __real_yonder_scripts_running(const yonder_scripts_t *);
+bool __wrap_yonder_scripts_running(const yonder_scripts_t *s)
+{
+    return (s_scripts_running_forced && s != NULL) || __real_yonder_scripts_running(s);
+}
 /* The frames switch's admission (frames_root_cases): the next N refused
  * BAD_ARGUMENT, unconsumed, as the door refuses an origin it will not take.
  * The two counts are the start's rows with no standalone twin, so the
@@ -18764,9 +18773,9 @@ static void frames_script_cases(void) {
     frames_load_drop();
 
     /* A frame navigated to a text body, its head in and none of its bytes,
-     * still shows its parsed document, whose load waits for the sheet it
-     * asked for: a window made for it then reads "interactive", not
-     * "loading". */
+     * still shows its parsed document, whose load waited for the sheet it
+     * asked for when the navigation's start aborted it: a window made for
+     * it then reads "complete" (chrome_f315.txt a, d), not "loading". */
     {
     char *sheeted=frames_long_body("one</p><link rel=stylesheet href=s.css><p>",64*1024);
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,sheeted);
@@ -18784,16 +18793,18 @@ static void frames_script_cases(void) {
     a=frames_of(&g.page,"a");
     check(waits && set && headed && a!=NULL && a->load!=NULL && a->load->has_head && a->load->parser==NULL &&
           frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
-          probe_text_is("out","interactive"),
-          "frame scripts: a window made while a text body's first bytes are awaited reads the shown document interactive");
+          probe_text_is("out","complete"),
+          "frame scripts: a window made while a text body's first bytes are awaited reads the aborted document complete");
     frames_load_drop();
     free(sheeted);
     }
 
-    /* THE SUPERSEDE: a frame navigated while its parse waits for a
-     * script's source, an async one out beside it. The navigation cancels
-     * both fetches, so neither runs in either document, and the new
-     * document is the frame's. */
+    /* THE ABORT (chrome_f315.txt o2, n, tr): a frame navigated while its
+     * parse waits for a script's source, an async one out beside it. The
+     * navigation's start cancels the script the parse waits for, cuts the
+     * parse there (#y, after it, is never parsed) and makes the document
+     * "complete"; the async one lands and runs in the aborted document
+     * until the new one commits. */
     {
         fake_answer(NULL,"https://a.test/f.html",200,html_type,
                     "<p id=x>-</p><script async src=as.js></script><script src=s.js></script><p id=y>after</p>");
@@ -18806,36 +18817,47 @@ static void frames_script_cases(void) {
         unsigned cancels=script_cancels;
         bool set=frames_js("document.getElementById('a').src='https://a.test/g.html'");
         frames_turn();
-        check(set && script_cancels==cancels+2,
-              "frame scripts: a frame's navigation cancels the scripts its document is fetching, the async one too");
-        const char *old="document.getElementById('x').textContent='old';parent.postMessage('old','*')";
-        check(!script_land("/s.js",old) && !script_land("/as.js",old),
-              "frame scripts: a superseded document's scripts have nothing out to land");
+        check(set && script_cancels==cancels+1,
+              "frame scripts: a frame's navigation cancels the script its parse waits for, and not the async one");
+        a=frames_of(&g.page,"a");
+        check(a!=NULL && probe_id_in(a->way.doc,"y")==NULL && a->frame_aborted,
+              "frame scripts: the aborted parse is cut where it stood");
+        /* The frame is another origin's, so its own script says what its
+         * document reads. */
+        const char *old="document.getElementById('x').textContent='old';parent.postMessage('old '+document.readyState,'*')";
+        check(!script_land("/s.js",old) && script_land("/as.js",old),
+              "frame scripts: the cancelled script has nothing out to land, and the async one lands");
+        for (int i=0;i<6;i++) (void)script_turn();
+        check(probe_text_is("out","old complete"),
+              "frame scripts: the async script runs in the aborted document, which reads complete");
         frames_scripts_settle();
         a=frames_of(&g.page,"a");
-        check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"new") && probe_text_is("out","-"),
-              "frame scripts: a superseded parse's scripts run nowhere, and the new document is the frame's");
+        check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"new") && !a->frame_aborted,
+              "frame scripts: and the new document is the frame's, not aborted");
         frames_load_drop();
     }
 
-    /* A superseded document asks for no script more: its timer inserts a
-     * src script after the navigation is queued, before the commit, and
-     * nothing is fetched. */
+    /* An aborted document still asks for scripts (chrome_f315.txt sd): its
+     * timer inserts a src script after the navigation's start, before the
+     * commit, and it is fetched and runs there. */
     {
         fake_answer(NULL,"https://a.test/f.html",200,html_type,
                     "<p id=x>-</p><script>setTimeout(function(){var s=document.createElement('script');"
                     "s.src='late.js';document.body.appendChild(s);x.textContent='inserted'},50)</script>");
         fake_answer(NULL,"https://a.test/g.html",200,html_type,"<p id=x>new</p>");
-        frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+        frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data}</script>"
+                         "<iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
         frames_scripts_settle();
         bool set=frames_js("document.getElementById('a').src='https://a.test/g.html'");
         frames_turn();
         now_ms+=100;
         for (int i=0;i<10;i++) (void)script_turn();
         a=frames_of(&g.page,"a");
-        check(set && a!=NULL && a->load!=NULL && os64_streq(frames_text_in(a,"x"),"inserted") &&
-              !script_land("/late.js","parent.postMessage('late','*')"),
-              "frame scripts: a superseded document's inserted src script is fetched from nowhere");
+        bool landed=script_land("/late.js","parent.postMessage('late','*')");
+        for (int i=0;i<6;i++) (void)script_turn();
+        check(set && a!=NULL && a->load!=NULL && os64_streq(frames_text_in(a,"x"),"inserted") && landed &&
+              probe_text_is("out","late"),
+              "frame scripts: an aborted document's inserted src script is fetched, and runs there");
         frames_scripts_settle();
         frames_load_drop();
     }
@@ -18862,8 +18884,9 @@ static void frames_script_cases(void) {
     frames_load_drop();
 
     /* What a document is owed goes with it. Navigated with its deferred
-     * script out, a parsed document hears no DOMContentLoaded and no
-     * readystatechange before the new one commits; navigated to about:blank
+     * script out, a parsed document is aborted: before the new one commits
+     * it hears no DOMContentLoaded, and one readystatechange, its abort's,
+     * reading "complete" (chrome_f315.txt b); navigated to about:blank
      * while it is owed one, the blank document is dispatched none. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
     fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>new</p>");
@@ -18877,8 +18900,9 @@ static void frames_script_cases(void) {
     for (int i=0;i<10;i++) (void)script_turn();
     a=frames_of(&g.page,"a");
     check(owed && set && a!=NULL && a->load!=NULL &&
-          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","loading,"),
-          "frame scripts: a document a navigation will replace hears no DOMContentLoaded it was owed");
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
+          probe_text_is("out","loading,rcomplete,"),
+          "frame scripts: a document a navigation aborts hears no DOMContentLoaded it was owed, one readystatechange");
     }
     frames_scripts_settle();
     frames_load_drop();
@@ -23637,6 +23661,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_window_name.inc"
 #include "test_yonder_fragment_doors.inc"
 #include "test_yonder_no_content.inc"
+#include "test_yonder_frames_abort.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23655,7 +23680,8 @@ int main(void)
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules, its navigations, its srcdoc documents, the
-         * about:blank a script asks for and its sandbox alone;
+         * about:blank a script asks for, its sandbox and the abort of its
+         * document at a navigation's start alone; =abort that abort alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23747,6 +23773,9 @@ int main(void)
             frames_srcdoc_cases();
             frames_blank_cases();
             frames_sandbox_cases();
+            frames_abort_cases();
+        } else if (os64_streq(only,"abort")) {
+            frames_abort_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -23773,6 +23802,7 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
         unseen_canvases_release();
         check(live==0,"frames: heap empty");
+        check(s_frames_abort_inside==0,"frames: no document was aborted under its own script (s_frames_abort_inside)");
         printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
@@ -24196,11 +24226,13 @@ int main(void)
     frames_srcdoc_cases();
     frames_blank_cases();
     frames_sandbox_cases();
+    frames_abort_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
     unseen_canvases_release();
     check(live==0,"native and engine heap is empty");
+    check(s_frames_abort_inside==0,"frames: no document was aborted under its own script (s_frames_abort_inside)");
 #ifdef OS64_JS_BYTECODE_ROUND_TRIP
     /* The round trip's build: every classic script went through its blob. */
     printf("Yonder scripted-page host: %zu scripts run from their round-tripped bytecode, %zu not (no memory for the blob)\n",

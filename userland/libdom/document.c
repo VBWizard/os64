@@ -11,12 +11,13 @@
  * shows, or a document of its own (implementation.c), which HTML gives no
  * browsing context. For the window's document:
  *
- *   - readyState is its readiness, moved by the host's own dispatches and
- *     nothing else (os64_dom_readiness_after): "loading" until
- *     DOMContentLoaded at the document makes it "interactive", and load at
- *     window "complete", readystatechange fired at the document just before
- *     each (d_readiness_moved). The host says where it stood when the
- *     binding was made (options.readiness);
+ *   - readyState is its readiness, moved by the host's own dispatches
+ *     (os64_dom_readiness_after): "loading" until DOMContentLoaded at the
+ *     document makes it "interactive", and load at window "complete",
+ *     readystatechange fired at the document just before each
+ *     (d_readiness_moved); or moved to "complete" when the host says the
+ *     document aborted (os64_dom_abort), which fires nothing. The host
+ *     says where it stood when the binding was made (options.readiness);
  *   - visibilityState is "visible" and hidden false: the window shows the
  *     page, and nothing here learns of a desktop minimizing it, so
  *     visibilitychange never fires (DEBTS.md);
@@ -439,6 +440,15 @@ os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os
         os64_strcmp(type, "DOMContentLoaded") == 0)
         return OS64_DOM_INTERACTIVE;
     return now;
+}
+
+bool os64_dom_abort(os64_dom_t *dom)
+{
+    if (dom == NULL || dom->readiness == OS64_DOM_COMPLETE) return false;
+    dom->readiness = OS64_DOM_COMPLETE;
+    /* Queued as d_performance_loaded queues it: only an entry there is. */
+    dom->navigation_queued = dom->navigation_entry != NULL;
+    return true;
 }
 
 static JSValue readystatechange_event(os64_dom_t *dom, JSContext *ctx, void *arg)

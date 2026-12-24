@@ -379,7 +379,8 @@ typedef struct {
      * gives a document with no browsing context.
      * readiness: what the document's readiness is as the binding is made;
      * from then on the host's own DOMContentLoaded and load dispatches
-     * move it (os64_dom_readiness_after). A binding made during the parse
+     * move it (os64_dom_readiness_after), as does an abort (os64_dom_abort).
+     * A binding made during the parse
      * is LOADING, the zero value; one made after the page's load, COMPLETE.
      * referrer: document.referrer, the Referer the document's own request
      * carried (NULL or "" for none), copied.
@@ -1672,6 +1673,17 @@ bool os64_dom_report_message(const os64_dom_t *dom, const os64_html_node_t *node
  * script after its load) keeps the readiness it hands over by it. */
 os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_document_t *doc,
                                               const os64_html_node_t *node, const char *type);
+/* The window's document ABORTED (HTML's "abort a document", as Chrome 159
+ * makes it: the frames-f3 kit's chrome_f315.txt): its readiness moves to
+ * COMPLETE and its navigation timing entry counts as queued, so a
+ * buffered observe() made later is handed it, while an observer already
+ * registered is told nothing (rows kp, kp2). Fires nothing: the
+ * readystatechange the move owes is the host's to dispatch, as an event
+ * at the document that finds the readiness already moved. True when the
+ * readiness moved; one already COMPLETE moves nothing. Asks no delivery
+ * state, since the readiness is the document's: a departed binding moves
+ * too. Owner thread, outside JS callbacks. */
+bool os64_dom_abort(os64_dom_t *dom);
 /* document.currentScript (HTML § Document.currentScript): the classic script
  * element the host is about to run, set before it runs and set back to
  * NULL after it and the microtask checkpoint that ends its run. A script

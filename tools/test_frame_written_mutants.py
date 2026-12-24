@@ -156,7 +156,7 @@ mutants = [
      '    frame_document_drop(c);\n    os64_page_free(c->way.model);',
      '    os64_page_free(c->way.model);', WRITTEN),
     ('commit-forgets-what-was-owed', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
      '    for (int32_t i = 0; i < c->nevents; i++)',
      '    for (int32_t i = 0; i < c->nevents; i++)', WRITTEN),
     ('written-load-ends-with-its-frame', YONDER,
