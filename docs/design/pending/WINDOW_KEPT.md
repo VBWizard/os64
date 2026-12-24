@@ -83,7 +83,7 @@ Columns: the frame's context, its binding and realm, yonder's member host
 |---|---|---|---|---|---|
 | 1 | born, untouched | none | none | none | arena A, its document the empty about:blank D1 |
 | 2 | touched (admitted) | made; initial when rules 1 and 2 hold | B1 / R1 | M1 | A: D1 |
-| 3 | its load queued or fetching | unchanged | unchanged, serving timers, fetches, messages | M1 aborted ("complete"; its parser-waiting scripts released, the others run on) | unchanged |
+| 3 | its load queued or fetching | unchanged | unchanged, serving timers, fetches, messages | M1 unchanged: its about:blank is "complete" already, so the navigation's start aborts nothing (nothing released, nothing owed) | unchanged |
 | 4 | head in, not kept | replaced: B2 active, generation + 1, not initial | B2 / R2; B1 departed and finished | M2; M1 ended and freed | a new arena A2 |
 | 4K | head in, kept | generation + 1, not initial | **B1 / R1 kept** | **M1 renewed** | A: D2 the arena's document, D1 held in A |
 | 4K-r | kept, refused at the prepare, the parser or the commit | unchanged by the keep, then row 4 | as row 4 | as row 4 | the arrival parser destroyed before its promote gives back every node it made: A as it was |

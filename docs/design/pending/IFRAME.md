@@ -2830,16 +2830,23 @@ address aborts nothing:
    `os64_dom_abort`, which fires nothing and counts the navigation entry
    queued, so a buffered observer made later is handed it and one made
    before is told nothing; or, for a frame with no member yet,
-   `Page.frame_aborted`, which `frame_document_of` reads). Its timing has
-   `domComplete` and nothing more (`kp`). The one `readystatechange` the
-   move owes is `FRAME_OWES_ABORTED`, dispatched at the frame's next turn
-   (`yonder_frame_aborted_fire`).
+   `Page.frame_aborted`, which `frame_document_of` reads). Only a
+   readiness that MOVED does the rest, and the thing holding it says
+   whether it moved: the member when there is one, else the Page. Then
+   `Page.frame_aborted` is set, its timing gains `domComplete` and nothing
+   more (`kp`), and the one `readystatechange` the move fires is owed,
+   `FRAME_OWES_ABORTED`, dispatched at the frame's next turn
+   (`yonder_frame_aborted_fire`), whose task runs in the frame's realm
+   before an iframe `load` owed beside it.
 6. Its `DOMContentLoaded` and `load` are owed no more, nor its iframe a
    `load` for it.
 
-A document already "complete" (born blank, loaded, or aborted already)
-moves nothing and owes nothing, so a second navigation before the first
-commits fires the event once (`v3`). The owed event goes with its
+A document already "complete" (born blank, loaded, written and closed,
+or aborted already) moves nothing and owes nothing, so a second
+navigation before the first commits fires the event once (`v3`), and a
+written document whose end fired "complete" while a sheet holds its load
+hears nothing more (`wa`); one written and not closed moves (`wb`,
+`wb2`). The owed event goes with its
 document: a commit (`frame_commit_facts`) and a reopen
 (`frame_reopen_commit`) clear it. A frame REMOVED takes the door's
 readiness alone, in `frames_going` (removed), so a document its parent

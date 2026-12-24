@@ -4669,7 +4669,7 @@ static void input_treeless(Page *c);
 static void input_going(Page *c);
 static void frame_forms_moved(Page *c);
 static void frame_load_end(Page *c, bool keep);
-static bool frame_abort_state(Page *c);
+static bool frame_abort_state(Page *c, const yonder_scripts_t *member, bool moved);
 static void frames_mark(Page *c, const os64_gui_rect_t *r);
 static void frame_view_paid(Page *c);
 static flow_point_t page_scroll(const Page *p);
@@ -5084,8 +5084,10 @@ static bool page_gone_for_input(const Page *p)
 static void frames_going(Page *c, bool removed)
 {
     frame_count_leave(c, FRAME_LEAVES_DEPARTED);
-    if (removed)
-        (void)frame_abort_state(c);
+    if (removed) {
+        yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+        (void)frame_abort_state(c, m, yonder_scripts_complete(m));
+    }
     if (!c->frame_going) {
         c->frame_going = true;
         c->frame_removed = removed;
@@ -6130,20 +6132,24 @@ static void frames_loads_end(Page *p)
 
 // THE ABORT'S STATE (Chrome 159's abort of a frame's document; the kit's
 // chrome_f315.txt is the record): the document reads "complete" from now
-// on, in its member and its binding (yonder_scripts_complete, which fires
-// nothing), or on the Page for a member made later (Page.frame_aborted,
-// which frame_document_of reads). True when it moved. A document already
-// "complete" moves nothing: the one a frame is born with, one whose load
-// step has run, and one aborted already (a navigation replaced by
-// another before its answer, or a frame removed after its navigation
-// began).
-static bool frame_abort_state(Page *c)
+// on. True exactly when its readiness MOVED, which only the thing holding
+// that readiness can say: a frame's member, when it has one, whose move
+// `moved` is (yonder_scripts_complete: its mirror and its binding, nothing
+// fired); else the Page, whose readiness a member made later reads
+// (frame_document_of: "complete" once the frame navigated and its load
+// began, before it navigated, and once aborted). A move sets
+// Page.frame_aborted. A document already "complete" moves nothing: the
+// one a frame is born with, one whose load step has run, one written and
+// closed (its end fires "complete" before its load, wa), and one aborted
+// already (a navigation replaced by another before its answer, or a frame
+// removed after its navigation began); a document written and not closed
+// moves (wb).
+static bool frame_abort_state(Page *c, const yonder_scripts_t *member, bool moved)
 {
-    if (!c->frame_navigated || c->load_begun || c->frame_aborted)
-        return false;
-    c->frame_aborted = true;
-    (void)yonder_scripts_complete(yonder_frame_member(c->frame_host));
-    return true;
+    if (member == NULL)
+        moved = c->frame_navigated && !c->load_begun && !c->frame_aborted;
+    c->frame_aborted |= moved;
+    return moved;
 }
 
 // A FRAME'S NAVIGATION STARTED: ITS DOCUMENT IS ABORTED, as Chrome 159
@@ -6192,8 +6198,7 @@ static void frame_abort(Page *c)
     }
     frame_load_end(c, true);
     m = yonder_frame_member(c->frame_host);
-    (void)yonder_scripts_abort(m);
-    if (frame_abort_state(c)) {
+    if (frame_abort_state(c, m, yonder_scripts_abort(m))) {
         frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);
         frame_owe(c, FRAME_OWES_ABORTED);
     }
@@ -28089,8 +28094,12 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
         bool owed = !stop && frame_owed_due(frame, pass_ms(clock));
         if (step > 0 && !owed)
             return false;
-        realm = owed && (frame->frame_events_owed & FRAME_OWES_ELEMENT_LOAD) ? page_realm(frame->parent)
-                                                                              : yonder_frame_member(frame->frame_host);
+        // The realm of the bit frame_owed_task runs: its abort's
+        // readystatechange, owed beside an iframe's load, goes first.
+        uint8_t bits = frame->frame_events_owed;
+        realm = owed && !(bits & FRAME_OWES_ABORTED) && (bits & FRAME_OWES_ELEMENT_LOAD)
+                    ? page_realm(frame->parent)
+                    : yonder_frame_member(frame->frame_host);
         ran = stop   ? frame_resume(frame, what, out)
             : owed   ? frame_owed_task(frame, pass_ms(clock), what, out)
                      : (frame_view_due(frame, pass_ms(clock)) && frame_view_turn(frame, what, out)) ||

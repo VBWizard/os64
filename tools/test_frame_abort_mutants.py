@@ -87,8 +87,18 @@ mutants = [
      '        frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);\n        frame_owe(c, FRAME_OWES_ABORTED);',
      '        frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);', ABORT),
     ('abort-fires-twice', YONDER,
-     '    if (frame_abort_state(c)) {\n        frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);',
-     '    if (frame_abort_state(c) || true) {\n        frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);', ABORT),
+     '    if (frame_abort_state(c, m, yonder_scripts_abort(m))) {\n        frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);',
+     '    if (frame_abort_state(c, m, yonder_scripts_abort(m)) || true) {\n'
+     '        frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);', ABORT),
+    # The readiness decides, not the flags: a written document already
+    # "complete" moves nothing, and one written and not closed moves.
+    ('abort-decides-from-flags', YONDER,
+     '    if (member == NULL)\n        moved = c->frame_navigated',
+     '    moved = c->frame_navigated', ABORT),
+    # The turn names the realm of the bit it runs.
+    ('realm-ignores-aborted', YONDER,
+     'realm = owed && !(bits & FRAME_OWES_ABORTED) && (bits & FRAME_OWES_ELEMENT_LOAD)',
+     'realm = owed && (bits & FRAME_OWES_ELEMENT_LOAD)', ABORT),
     ('aborted-unheard', SCRIPTS,
      '    os64_dom_event_t changed = {.type = "readystatechange"};\n'
      '    return yonder_frame_dispatch_fire(f, f->own->doc->document, &changed, out);',
@@ -110,7 +120,7 @@ mutants = [
      '    for (int32_t i = 0; i < c->nevents; i++)', ABORT),
     # The removal's readiness.
     ('removal-no-abort', YONDER,
-     '    if (removed)\n        (void)frame_abort_state(c);\n',
+     '        (void)frame_abort_state(c, m, yonder_scripts_complete(m));\n',
      '', ABORT),
     # The tripwire, and the reading's count of the kept aborted documents.
     ('abort-inside-tripwire-silent', YONDER,
