@@ -32,7 +32,10 @@ document; the doors it shuts (scripts by a verb and by the parser, import
 maps, handler attributes, timers, noscript's parse, dialogs, forms,
 document.domain), the window's handlers at a keep, the navigation
 request's restrictions, and the one line per door per document, told as
-every host hook is.
+every host hook is. And a retired realm (IFRAME.md § A retired realm): the
+kind of its retirement, its jobs closed when its page goes, the origin
+question it answers, access by origin alone, and each act's own gate; a
+mutant naming a probe of its own runs that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -401,7 +404,7 @@ mutants = [
      '    }\n',
      '    if (dom->options.sandbox_refused != NULL)\n'
      '        dom->options.sandbox_refused(dom->options.host_opaque, sentence);\n'),
-    # A retired realm (IFRAME.md F3.6 as built), against the window-identity
+    # A retired realm (IFRAME.md § A retired realm), against the window-identity
     # probe: the removal mark on a navigation and missing on a discard, a
     # removed frame's descendant retired as navigated, the page's drain
     # leaving a removed realm's jobs open, and an origin question answered

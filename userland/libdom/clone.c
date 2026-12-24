@@ -1370,7 +1370,8 @@ static JSValue clone_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     /* A window no longer eligible for activity (d_activity_eligible: here,
      * its realm retired, its frame removed or navigated away from) answers
      * undefined before reading anything, as Chrome 159 does
-     * (kit chrome_recv.txt): nothing is copied, nothing is detached, and a
+     * (kit chrome_f36_recv.txt, `sc` and `scplain`): nothing is copied,
+     * nothing is detached, and a
      * port in the transfer list stays its sender's, where it would otherwise
      * land on a window that never delivers. */
     if (!d_activity_eligible(dom)) return JS_UNDEFINED;

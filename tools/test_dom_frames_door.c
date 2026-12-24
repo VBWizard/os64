@@ -679,7 +679,10 @@ static void door_change_cases(door_settled_fn settled)
         "frames door changes: the parent keeps both proxies");
     /* Replacement retires the old document's realm: it runs no script, and
      * a function it left with the parent reads its own window's members,
-     * which answer for a document no longer in its frame. */
+     * which answer for a document no longer in its frame, as a removed
+     * frame's kept window answers in Chrome 159 (kit chrome_f36.txt,
+     * `k_403 none early-remove t1000`: frameElement and parent null,
+     * closed true); the navigated window's three are not captured. */
     door_run(first.realm, "parent.oldReader=()=>[frameElement,parent,closed];",
         "frames door changes: the first document leaves a reader");
 
@@ -1762,7 +1765,8 @@ static void door_own_realm_cases(door_settled_fn settled)
         "frames door own realm: the same-origin child is replaced");
     /* The departed code's `window` is the frame's proxy, which shows the
      * new same-origin document, as Chrome 159's does (kit
-     * chrome_f36_nav.txt): it reads and writes there. */
+     * chrome_f36_nav.txt, `n_a nav same g window===frame` and `n_a nav
+     * same w.document`): it reads and writes there. */
     door_run(page.realm,
         "assert(frames[0].x===undefined&&!('x' in frames[0]),'the new document has no x');"
         "assert(leftRead()===undefined,'the departed function reads the new window');"

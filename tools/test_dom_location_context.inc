@@ -57,8 +57,11 @@ static void dom_location_context_cases(void)
         /* A navigated-away realm's builtin (C's call) is the native caller
          * of the first assign: whose code that is decides only an origin
          * (d_origin_binding), and the act is the entry's, the page's, as
-         * Chrome 159 lets a removed frame's builtins run (kit chrome_f36.txt,
-         * `call`). Both ask; the later request is the one dispatched. */
+         * Chrome 159 lets a retired frame's builtins run (kit chrome_f36.txt,
+         * `k_403 none early-remove t1000`, its `call=2`; and a retired
+         * caller's reach is its origin's, chrome_f36_retired.txt `rt_a
+         * navigated` rows on t). Both ask; the later request is the one
+         * dispatched. */
         realm_script(ce_realms[0],"C.assign.call(oldLoc,'next');Reflect.apply(C.assign,oldLoc,['next'])","Location: old assign targets replacement");
         check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.seen.target==same.binding&&
             n.enqueued.source==f.bindings[0]&&n.enqueued.entry==f.bindings[0]&&n.seen.target_generation==2&&

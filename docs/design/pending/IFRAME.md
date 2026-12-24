@@ -1979,7 +1979,8 @@ defines the audit and the additional proof required before a future split.
 
 **Promise jobs** are the runtime's one queue and run in order whatever
 realm queued them, which is the standard's "one event loop per agent".
-A job of a retired realm must be filtered before it executes.
+A job of a retired realm must be filtered before it executes (which
+jobs of a removed frame's realm still run is § A retired realm's).
 `JS_ExecutePendingJob` reports the context of the job it executes; checking
 that output afterward is too late. F1 must provide a pre-execution
 selection/filter hook or remove that realm's queued jobs safely in the
@@ -2099,12 +2100,17 @@ proxy as `source`; it names no binding and no context, so the poster may
 depart before the task runs. A post to a window whose document is no
 longer active returns undefined, before its arguments are read or after
 serialization, queuing and detaching nothing: unlike HTML no
-DataCloneError is thrown for one; that check comes first. A poster or a
-method's window that has retired, before the call or during it, refuses
-with InvalidStateError (so a retired window's kept method refuses on a
-live target and is quiet on its own window), as does a poster with
-origin settings and no context of its own, which has no proxy to be the
-source. The writer knows an object by its engine class, so another
+DataCloneError is thrown for one; that check comes first. A method's
+window that has retired, before the call or during it, refuses with
+InvalidStateError (so a retired window's kept method refuses on a live
+target and is quiet on its own window), as do a poster whose page has
+gone and a poster with origin settings and no context of its own, which
+has no proxy to be the source. A poster whose realm has retired posts
+(§ A retired realm) when the method it calls is a live window's, as a
+same-origin target's own `postMessage` is: its proxy is the source while
+its context still shows its document, and null once the context shows
+another. Across origins the method it calls is the cross-origin wrapper
+its own realm made, whose window is the retired one, so it refuses. The writer knows an object by its engine class, so another
 realm's Map or Blob is written as what it is. A message queued for a document that is replaced
 or discarded never runs and is freed at its departure. `messageerror`
 stays unreachable: yonder gives every binding one Modern Web switch, so
@@ -2541,6 +2547,75 @@ by eye: `tools/pages/frames-name.html`. Booked with it:
 "A navigation answered 204 or 205 replaces the page with a blank
 document".
 
+## A retired realm
+
+**As built, F3.6.** A frame's realm retires when its frame is removed or
+navigates away, and code the page kept from it (a function, a promise
+chain) can still run. Chrome 159 is the rule here, captured by probe pages
+the frames-f3 kit holds (`chrome_f36.txt`, `chrome_f36_k4.txt`,
+`chrome_f36_nav.txt`, `chrome_f36_recv.txt`, `chrome_f36_retired.txt`);
+each host case cites the row it follows. The rule in one line: a retired
+realm keeps answering the question of whose code runs, so it is judged by
+its origin, and every act it reaches asks its own gate.
+
+**The origin question.** libjs answers two questions of a role.
+`os64_js_query_settings_realm` asks whether a realm may act, which a
+retired realm may not; `os64_js_query_origin_realm` asks only whose code
+holds the role, which a retired realm still answers and a failed or
+staged one does not (userland/libjs/CONTRACT.md § Fast queries). libdom's
+`d_origin_binding` is the second over a cluster's members, refusing a
+binding whose page has gone (`d_closed`), and `d_settings_binding` stays
+the first. Reads ask the origin; acts ask the settings.
+
+**Access** (core.c `member_access`). A retired caller reads and changes
+any window of its origin, the page's and a live frame's included, and is
+refused another origin's on every member a live caller is refused, given
+the cross-origin members (`focus`, `closed`, `postMessage`) as a live
+caller is given them. A removed sandboxed frame keeps its opaque origin,
+so it reads nothing of the page's. A caller whose page has gone is
+refused.
+
+**Its window and its code's names.** A removed frame's kept window
+answers `closed` true, no parent, top or frame element, its document
+kept with no view, and its Location the document's address. After a
+navigation the old code's own names (`window`, `self`, `globalThis`)
+are the frame's proxy, which shows the new window, while its bare
+`document` is its own old document and a bare `setTimeout` acts on the
+old window (core.c `d_member_callback`; DIVERGENCES.md names the one call
+Chrome answers otherwise).
+
+**Its jobs** (libjs runtime.c, the table above `job_eligible`). A promise
+job whose incumbent is retired runs either way; one whose owner or entry
+is retired runs only when the frame was removed (`retired_by_removal`,
+set on the discard path alone, for the removed frame and its
+descendants, and never changed: a realm navigated earlier stays
+navigated). Host jobs, finalization and Web IDL callbacks of a retired
+realm never run. When the page goes, libdom's drain closes every retired
+realm's jobs (`os64_js_realm_close_jobs`), so nothing of a removed frame
+runs after its page.
+
+**Its acts.** Each names its caller and asks its own gate:
+
+| act | a retired caller | Chrome's row |
+|---|---|---|
+| Location's setters, `assign`, `replace` (window.c `location_member`) and an opened window's (window_open.inc `handle_navigate`) | the value converted to a string, then nothing parsed, nothing navigated, nothing thrown | `hrefset`, `lochash`, `locnav`, `assign`, `sethash`, `search`, `badhref` |
+| `location.reload()` | the document reloads, through the cluster's door (it names no source but the document) | `reload` |
+| `postMessage` on a live window's own method (message.c) | posted; `source` its proxy while its context shows its document, null after; `origin` its own | `pm`, `reply` |
+| `window.open` called on a live window (window_open.inc) | the open asked as that window's own (the entry's popups and sandbox question); the handle readable by origin | `open` |
+| timers, rAF, idle callbacks, listeners, observers, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
+
+**Cases.** libjs: `removal.h` (the job table, kind by kind, the close)
+and `settings_bridge.h` (the origin query beside the settings query).
+DOM host: `--window-identity` (the reads, the old code's names, the
+acts, the jobs, the drain), `--window-authority` and
+`--binding-authority` (the retired caller's alert and Location replace),
+`--frame-message` (a retired poster), `--window-open` (a retired frame's
+open for the page, its handle's navigations), `--frames-door` and
+`--location-context`. Mutants (written, anchors checked, not run):
+`tools/test_js_realms_mutants.py` removal-*,
+`tools/test_dom_frames_door_mutants.py` retire-*, and
+`tools/test_dom_mutants.py` message-poster-*.
+
 ## What the open slices do now
 
 Source reconciliation at `91ad9413`; these are integration obligations,
@@ -2685,7 +2760,8 @@ The host harnesses: the DOM host gains a two-document runtime (one
 cluster, two realms, two bindings, no layout, no network) and proves the
 proxy's forwarding, the cross-origin list with a mutant per property, the
 wrapper-per-document rule, `postMessage` across realms with the clone,
-and the retired-realm rules (a job of a retired realm never runs; the
+and the retired-realm rules (a job of a retired realm runs only as § A
+retired realm allows; the
 ownership model retains backing while reachable objects need it and
 reclaims it at its documented boundary). Exercise retained Blob bytes,
 Canvas objects, functions and adopted nodes, not just `contentDocument`.

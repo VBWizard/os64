@@ -407,7 +407,7 @@ page's script can see them.
   old code's bare names (`document`, `setTimeout`) reach libdom with the
   same receiver as that call, and Chrome answers those about the old
   window, so libdom takes its frame's proxy as the old window for both
-  (libdom `core.c` `d_member_callback`, IFRAME.md F3.6 as built). A read
+  (libdom `core.c` `d_member_callback`, IFRAME.md § A retired realm). A read
   through the proxy (`frames[0].document`) finds the new window's member
   and answers as Chrome does.
 

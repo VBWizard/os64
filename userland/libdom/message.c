@@ -43,8 +43,12 @@
  *     removed and navigated-away frames' code does (kit
  *     chrome_f36_retired.txt, `pm`): the message keeps its origin, and its
  *     source is its WindowProxy while its context still shows it (a removed
- *     frame's), null once the context shows another document. Only a poster
- *     of a page that went refuses. A poster with origin settings and no
+ *     frame's), null once the context shows another document. It posts
+ *     through a live window's method (a same-origin target's own); across
+ *     origins the method is the wrapper its own realm made, so the current
+ *     realm is its retired one and the rule before refuses (Chrome's answer
+ *     to that is not captured: DEBTS.md). Only a poster of a page that went
+ *     refuses. A poster with origin settings and no
  *     browsing context refuses too: it has no WindowProxy to be the source,
  *     and its raw global is no other window's to hold.
  *   - The task: when the target's document is not of the targetOrigin's

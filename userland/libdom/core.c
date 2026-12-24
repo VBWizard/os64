@@ -530,7 +530,8 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
      * receiver undefined) is first held to the window the owner's context
      * shows now, as Chrome holds it to the proxy: across origins it is a
      * SecurityError; then it acts on the owner, whose own checks refuse it
-     * (Chrome takes it and runs nothing: DEBTS.md, a retired window's acts).
+     * (Chrome takes it and runs nothing: DEBTS.md, "A retired realm's code
+     * is refused what Chrome takes and never runs").
      * An attribute read bare (`document`) is handed the proxy as its
      * receiver by the engine (patch 0043) where Chrome hands the old Window,
      * so the proxy of the owner's own context is taken as the owner. A read
