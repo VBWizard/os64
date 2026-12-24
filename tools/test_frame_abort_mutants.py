@@ -94,7 +94,7 @@ mutants = [
     # "complete" moves nothing, and one written and not closed moves.
     ('abort-decides-from-flags', YONDER,
      '    if (member == NULL)\n        moved = c->frame_navigated',
-     '    moved = c->frame_navigated', ABORT),
+     '    (void)member;\n    moved = c->frame_navigated', ABORT),
     # The turn names the realm of the bit it runs.
     ('realm-ignores-aborted', YONDER,
      'realm = owed && !(bits & FRAME_OWES_ABORTED) && (bits & FRAME_OWES_ELEMENT_LOAD)',
@@ -120,7 +120,8 @@ mutants = [
      '    for (int32_t i = 0; i < c->nevents; i++)', ABORT),
     # The removal's readiness.
     ('removal-no-abort', YONDER,
-     '        (void)frame_abort_state(c, m, yonder_scripts_complete(m));\n',
+     '    if (removed) {\n        yonder_scripts_t *m = yonder_frame_member(c->frame_host);\n'
+     '        (void)frame_abort_state(c, m, yonder_scripts_complete(m));\n    }\n',
      '', ABORT),
     # The tripwire, and the reading's count of the kept aborted documents.
     ('abort-inside-tripwire-silent', YONDER,
