@@ -573,7 +573,7 @@ same-origin sibling handed it, that sibling's:
 | reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
 | reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
 
-**As built, F.22 (F3.7): a member called on another window's object acts
+**As built, F.21.15 (F3.7): a member called on another window's object acts
 on that window.** The realm a member RUNS in is its own (F.7.21); the
 window it ACTS on, and the realm it MAKES what it hands back in, are its
 receiver's. A page that takes a member from one same-origin window's
