@@ -2331,8 +2331,9 @@ Cases: libdom's against the frames door host, `tools/test_dom_frames_door.c`
 (`--frames-door`: the kinds, every verb, fragments, moves, clones,
 templates, shadow trees, nesting, removal and a throw inside the load,
 the memory refusal, the parser's door, the bound at two stack sizes);
-yonder's, `YONDER_FRAMES_ONLY=born`. Pages read by eye: the kit's
-`probe_f35_cmp.html` and `f34_birth_cmp.html`.
+yonder's, `YONDER_FRAMES_ONLY=born`. Page read by eye:
+`tools/pages/frames-born-load.html`, which also shows the body's `onload`
+below.
 
 ## The body's onload
 
@@ -2366,7 +2367,7 @@ whatever its text.
 Cases: the DOM host's `--frame-write` (the same text written again),
 yonder's `YONDER_FRAMES_ONLY=born` (a srcdoc body, a fetched body, a
 frameset, no attribute, a refused document, scripts off, the three
-reopens). Page read by eye: the kit's `f34_bodyon.html`.
+reopens). Page read by eye: `tools/pages/frames-born-load.html`.
 
 ## What the open slices do now
 

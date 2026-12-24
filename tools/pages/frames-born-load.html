@@ -1,0 +1,158 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - the born blank's load</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+.frames{display:flex;gap:16px;flex-wrap:wrap}
+.frames div{flex:1 1 260px}
+iframe{width:100%;height:90px;border:1px solid #b9b0a0;background:#fff}
+#stage iframe{width:60px;height:24px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / THE BORN BLANK'S LOAD</p>
+<h1>An iframe with no address loads where it is inserted</h1>
+<p>An iframe with no <code>src</code> (or an empty one, or
+<code>about:blank</code>) keeps the blank document it is born with, and
+other browsers fire that document's <code>load</code> at the iframe at
+once: inside the <code>appendChild</code> that inserted it, or, for one in
+the page's own markup, before the page's next script. A frame whose
+document has a <code>&lt;body onload&gt;</code> runs it even when no script
+ever touched the frame. Each line below checks one of these.</p>
+<p>The two frames at the foot: the left one's body says
+"<b>its body's onload ran</b>" in green, which its own
+<code>onload</code> attribute wrote; the right one stays plain, having
+none.</p>
+<p>With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>, as in
+Chrome. Each line goes to the console too, so <code>yonder
+--exit-when-loaded</code> prints them. The line about a listener that
+throws throws on purpose: yonder's status bar names that error, where
+Chrome's console stays quiet because the page's <code>onerror</code>
+cancelled it.</p>
+<script>
+var results = [], heard = '';
+function line(what, ok) { results.push([what, ok]); }
+</script>
+<iframe id="parsed" onload="heard += 'p'"></iframe>
+<script>
+line('an iframe in the markup heard its load before the next script', heard === 'p');
+</script>
+<div id="stage"></div>
+<ol id="out"></ol>
+<div class="frames">
+<div><iframe id="body" srcdoc="<body style='font:18px sans-serif;margin:12px' onload=&quot;document.body.innerHTML='<b style=color:#2f6b3a>its body\'s onload ran</b>';parent.bodyLog+='b'&quot;>waiting</body>"></iframe></div>
+<div><iframe id="plain" srcdoc="<body style='font:18px sans-serif;margin:12px'>no onload here</body>"></iframe></div>
+</div>
+<script>
+var stage = document.getElementById('stage');
+function mk(attrs) {
+    var f = document.createElement('iframe');
+    for (var k in attrs || {}) f.setAttribute(k, attrs[k]);
+    return f;
+}
+// How many loads `f` hears inside `insert`, the listener set first.
+function inside(f, insert) {
+    var n = 0;
+    f.addEventListener('load', function () { n++; });
+    insert(f);
+    return n;
+}
+
+var kinds = {'no src': {}, 'an empty src': {src: ''}, 'src about:blank': {src: 'about:blank'},
+             'src about:blank?x': {src: 'about:blank?x'}};
+for (var k in kinds)
+    line(k + ': its load inside appendChild', inside(mk(kinds[k]), function (f) { stage.appendChild(f); }) === 1);
+
+var late = {'src about:blank#x': {src: 'about:blank#x'}, 'a srcdoc': {srcdoc: '<p>x</p>'}};
+var lateCounts = {};
+for (var k in late) {
+    (function (name) {
+        lateCounts[name] = 0;
+        var f = mk(late[name]);
+        f.addEventListener('load', function () { lateCounts[name]++; });
+        stage.appendChild(f);
+        line(name + ': no load inside appendChild', lateCounts[name] === 0);
+    })(k);
+}
+
+var w = mk();
+stage.appendChild(w);
+line('its window is there when appendChild returns, its document complete',
+     w.contentWindow !== null && w.contentDocument.readyState === 'complete');
+var t = w.contentWindow.performance.timing;
+line('and its timing says its load is over', t.loadEventStart > 0 && t.domContentLoadedEventStart > 0);
+
+var after = mk(), afterCount = 0;
+stage.appendChild(after);
+after.addEventListener('load', function () { afterCount++; });
+line('a listener set after the insertion hears nothing then', afterCount === 0);
+
+var holder = document.createElement('div');
+holder.innerHTML = '<span></span>';
+stage.appendChild(holder);
+var viaHtml = 0;
+document.addEventListener('load', function (e) { if (e.target.id === 'viahtml') viaHtml++; }, true);
+holder.innerHTML = '<iframe id="viahtml"></iframe>';
+line('one made by innerHTML hears its load inside the set', viaHtml === 1);
+
+var fr = document.createDocumentFragment(), a = mk(), b = mk(), seen = null, both = '';
+fr.appendChild(a); fr.appendChild(b);
+a.addEventListener('load', function () { both += 'a'; seen = b.isConnected && b.contentWindow === null; });
+b.addEventListener('load', function () { both += 'b'; });
+stage.appendChild(fr);
+line('a fragment of two: both heard inside, the second connected but windowless in the first\'s load',
+     both === 'ab' && seen === true && b.contentWindow !== null);
+
+var outer = mk(), order = '';
+outer.addEventListener('load', function () {
+    order += '[';
+    var inner = mk();
+    inner.addEventListener('load', function () { order += 'i'; });
+    stage.appendChild(inner);
+    order += ']';
+});
+stage.appendChild(outer);
+line('one inserted inside another\'s load hears its own inside the nested call', order === '[i]');
+
+var thrown = mk(), caught = '', prior = window.onerror;
+window.onerror = function () { caught += 'e'; return true; };
+thrown.addEventListener('load', function () { throw new Error('thrown in a load'); });
+thrown.addEventListener('load', function () { caught += 'n'; });
+stage.appendChild(thrown);
+window.onerror = prior;
+line('a listener that throws: onerror inside, the next listener still runs', caught === 'en');
+
+var gone = mk();
+gone.addEventListener('load', function () { gone.remove(); });
+stage.appendChild(gone);
+line('one removed inside its own load: disconnected, no window', !gone.isConnected && gone.contentWindow === null);
+
+// The frame with a body onload and no script: its onload runs before its
+// iframe's load.
+var bodyLog = '';
+var bodyFrame = document.getElementById('body'), finished = false;
+bodyFrame.addEventListener('load', function () { bodyLog += 'a'; });
+
+function finish() {
+    if (finished) return;
+    finished = true;
+    line('src about:blank#x and a srcdoc: the srcdoc\'s load later, the fragment\'s never',
+         lateCounts['src about:blank#x'] === 0 && lateCounts['a srcdoc'] === 1);
+    line('a frame no script touched runs its body\'s onload, before its iframe\'s load', bodyLog === 'ba');
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+    }
+    document.title = 'frames born ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    for (var j = 0; j < results.length; j++) console.log((results[j][1] ? 'pass  ' : 'FAIL  ') + results[j][0]);
+    console.log('RESULT ' + document.title);
+}
+setTimeout(finish, 1500);
+</script>
+</main>
