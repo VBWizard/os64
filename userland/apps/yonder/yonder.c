@@ -5421,10 +5421,12 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // (frame_resume); a stopped load is fed nothing meanwhile. No `load`
 // fires.
 //
-// A load ends at every state (frame_load_end): superseded by a new
-// navigation, or its page departing (page_departs) — its job cancelled,
-// its mail dropped, its parse finished on what came, so the frame keeps
-// that document until the next commit — or with its Page (page_child_free:
+// A load ends at every state (frame_load_end): replaced by a new
+// navigation, whose start first cuts its parse where it stands
+// (frame_abort), or its page departing (page_departs) — its job
+// cancelled, its mail dropped, a parse still going finished on what came,
+// so the frame keeps that document until the next commit — or with its
+// Page (page_child_free:
 // its parse destroyed, or abandoned when its document joined the cluster,
 // which frees it). A frame of a departed page starts no navigation.
 //

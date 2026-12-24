@@ -69,6 +69,23 @@ static void frames_abort_cases(void) {
     check(owed && !script_land("held.js","L.push('ran')") &&
           fa_kid("[w.L.join('|'),!!w.document.getElementById('after'),w.document.readyState].join()","rs:complete,false,complete"),
           "frame abort: re-navigated before its turn, the aborted document hears one readystatechange");
+    check(load_record_says("0 loading, 1 stopped by a navigation"),
+          "frame abort: the reading counts the kept aborted document as stopped, not loading");
+    frames_load_drop();
+
+    /* The tripwire (s_frames_abort_inside): a door run that finds a script
+     * of the frame's running counts, and the reading says so. No case of
+     * yonder's reaches one (H1, below), so this one pretends. */
+    a=fa_open(NC_KID_LOG "</script>" FA_HELD);
+    uint32_t inside=s_frames_abort_inside;
+    (void)frames_js("document.getElementById('a').src='nc.php'");
+    s_scripts_running_forced=true;
+    frames_turn();
+    s_scripts_running_forced=false;
+    fa_settle();
+    check(s_frames_abort_inside==inside+1 && load_record_says("aborted under their own script: 1 (a broken rule)"),
+          "frame abort: a door run under the frame's own script is counted, and the reading says so");
+    s_frames_abort_inside=inside;
     frames_load_drop();
 
     /* H4 (mo): a deferred module is released with the defers and never

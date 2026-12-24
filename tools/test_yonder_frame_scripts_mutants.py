@@ -272,16 +272,16 @@ mutants = [
     # (The unheard turn's stop at a step that changes nothing has no
     # mutant: it bounds the turn's work, and the mark that stays up while
     # something is owed is what a case can see.)
-    # What a document is owed goes with it: one a navigation will replace,
-    # and one a commit replaced.
+    # What a document is owed goes with it: one a navigation aborted, and
+    # one a commit replaced.
     ('frame-navigation-drops-loaded-owed', YONDER,
-     '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));\n'
+     '        frame_owe(c, FRAME_OWES_ABORTED);\n    }\n'
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
-     '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));', CASES),
+     '        frame_owe(c, FRAME_OWES_ABORTED);\n    }', CASES),
     ('frame-commit-drops-loaded-owed', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
      '    c->frame_load_muted = c->frame_load_unheard = false;',
-     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
      '    c->frame_load_muted = c->frame_load_unheard = false;', CASES),
     # A javascript: address loads nothing: on a frame that has loaded it
     # ends nothing and owes no load; at the birth it is the no-src case.
@@ -289,8 +289,8 @@ mutants = [
      '        if (address != NULL || c->frame_navigated || c->load != NULL || c->load_begun)\n            return;',
      '        if (address != NULL)\n            return;', CASES),
     ('frame-javascript-at-birth-hears-nothing', YONDER,
-     '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_load_end(c, true);',
-     '        return;\n    }\n    frame_load_end(c, true);', CASES),
+     '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_abort(c);',
+     '        return;\n    }\n    frame_abort(c);', CASES),
     # A window made while a load awaits its head or a text body's first
     # bytes reads the shown document as parsed.
     ('frame-parsed-while-no-parser', YONDER,
@@ -299,13 +299,8 @@ mutants = [
     ('frame-made-after-parse-interactive', SCRIPTS,
      '                 : document->parsed  ? OS64_DOM_INTERACTIVE',
      '                 : document->parsed  ? OS64_DOM_LOADING', CASES),
-    # A frame's navigation cancels its document's script fetches, and the
-    # superseded document asks for no script more.
-    ('frame-navigation-supersedes', SCRIPTS,
-     '        if (s->items[i].state == STATE_FETCHING)\n            release_item(s, &s->items[i]);\n}',
-     '        if (s->items[i].state == (State)99)\n            release_item(s, &s->items[i]);\n}', CASES),
-    ('frame-superseded-asks-for-nothing', SCRIPTS,
-     '    if (s->superseded)\n        return false;\n', '', CASES),
+    # (What a frame's navigation does to its document's scripts is the
+    # abort's: tools/test_frame_abort_mutants.py.)
     # A member's requests ask as its frame's origin (the origin table).
     ('frame-request-origin-table', YONDER,
      '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
@@ -393,8 +388,8 @@ mutants = [
     # THE COUNT: a frame joins before its parent's load, leaves by its
     # iframe's load unless loading again, by its departure and by the wait.
     ('frame-count-no-join', YONDER,
-     '    frame_load_end(c, true);\n    frame_count_join(c);\n    timing_start_at(&c->frame_next, NAV_GO, at_us);',
-     '    frame_load_end(c, true);\n    (void)frame_count_join;\n    timing_start_at(&c->frame_next, NAV_GO, at_us);', CASES),
+     '    frame_abort(c);\n    frame_count_join(c);\n    timing_start_at(&c->frame_next, NAV_GO, at_us);',
+     '    frame_abort(c);\n    (void)frame_count_join;\n    timing_start_at(&c->frame_next, NAV_GO, at_us);', CASES),
     ('frame-count-joins-after-load', YONDER,
      '    if (c->frame_counted || p->load_begun)\n        return;\n    c->frame_counted = true;',
      '    if (c->frame_counted)\n        return;\n    c->frame_counted = true;', CASES),
@@ -623,14 +618,14 @@ mutants = [
      '         c = os64_dom_context_parent(c)) {', NAV),
     # A commit lets an owed hashchange go: the mark, and the events.
     ('nav-commit-drops-hashchange', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
      '    c->frame_load_muted = c->frame_load_unheard = false;\n    page_session_free(c);',
-     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_ABORTED);\n'
      '    c->frame_load_muted = c->frame_load_unheard = false;\n    page_session_free(c);', NAV),
     ('nav-commit-drops-the-events', YONDER,
-     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);\n'
      '    c->frame_load_muted = c->frame_load_unheard = false;\n    page_session_free(c);',
-     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n'
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_ABORTED);\n'
      '    c->frame_load_muted = c->frame_load_unheard = false;', NAV),
     # For one context one navigation waits, the last asked, whichever door
     # (#867's second review): a root's own ask lets the context's request
@@ -732,8 +727,8 @@ mutants = [
      '        spent = !in_memory;\n',
      '        spent = in_memory || true;\n', EVENTS),
     ('born-blank-reads-interactive', YONDER,
-     '    document->loaded = c->load_begun || !c->frame_navigated;\n',
-     '    document->loaded = c->load_begun;\n', EVENTS),
+     '    document->loaded = c->load_begun || !c->frame_navigated || c->frame_aborted;\n',
+     '    document->loaded = c->load_begun || c->frame_aborted;\n', EVENTS),
     # An about:blank a script asks a frame for is the asker's document, in
     # a new window: its origin, its encryption, its base at the ask, its
     # referrer the asker's origin, its cookies its parent's address's and

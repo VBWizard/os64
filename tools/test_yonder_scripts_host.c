@@ -8236,6 +8236,15 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     selected.browser_jobs = fixture_browser_jobs;
     return __real_yonder_scripts_new(doc, state, &selected);
 }
+/* The abort's tripwire made to fire (frames_abort_cases): while a case
+ * sets this, every live member reads as running a script, so frame_abort
+ * finds one on the stack. */
+static bool s_scripts_running_forced;
+bool __real_yonder_scripts_running(const yonder_scripts_t *);
+bool __wrap_yonder_scripts_running(const yonder_scripts_t *s)
+{
+    return (s_scripts_running_forced && s != NULL) || __real_yonder_scripts_running(s);
+}
 /* The frames switch's admission (frames_root_cases): the next N refused
  * BAD_ARGUMENT, unconsumed, as the door refuses an origin it will not take.
  * The two counts are the start's rows with no standalone twin, so the
