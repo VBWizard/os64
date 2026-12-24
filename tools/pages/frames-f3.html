@@ -76,6 +76,17 @@ small frame, and nothing after the cut; the right one shows "the second
 navigation". After about ten seconds it shows seven lines, the last
 one for a third frame it removes. As a local file every line says it was
 not checked.</li>
+<li><a href="frames-release.html">frames-release.html</a>
+(<i>served</i>): what a frame's document, kept by a <code>204</code>,
+still holds the page's <code>load</code> for. Four small pages each send
+their frame to a <code>204</code> by themselves and report when their own
+<code>load</code> came: late, at about four seconds, where a late sheet
+of a parsed document or a frame inside a written one holds it (lines 1
+and 4), and at about one second where the document was written by
+<code>document.open()</code> and only its sheet is late (lines 2 and 3).
+After about ten seconds it shows four lines. With
+<code>frames = off</code>, or as a local file, every line says it was
+not checked.</li>
 <li><a href="frames-storage.html">frames-storage.html</a>
 (<i>served</i>): the page and its frames of its origin share one
 <code>localStorage</code>, read in the same task, and each hears the
