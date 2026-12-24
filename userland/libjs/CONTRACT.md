@@ -1732,7 +1732,7 @@ primitive without its `valueOf`. `JS_StringFunction`, `JS_ParseIntDecimal`,
 `Object.prototype.toString`, so a page that replaces the globals changes
 nothing they do; each runs what the builtin runs. `JS_IsUncatchableException`
 says the pending exception is one no script can catch (the engine's
-interrupt).
+interrupt, or one a native marked with `JS_SetUncatchableException`).
 
 ### Named "not a function"
 

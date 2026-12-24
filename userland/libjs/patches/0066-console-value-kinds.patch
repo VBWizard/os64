@@ -87,7 +87,7 @@
 +/* os64: what a console asks of a value without running page code. The
 +   kind is read from the object's class, a Proxy before anything a Proxy
 +   could look like; JS_IsUncatchableException says whether the pending
-+   exception is one no script can catch (the interrupt). */
++   exception is one no script can catch (the interrupt, or a native's). */
 +typedef enum JSValueKind {
 +    JS_VALUE_KIND_PRIMITIVE,
 +    JS_VALUE_KIND_OBJECT,       /* none of the kinds below */

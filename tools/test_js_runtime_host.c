@@ -928,6 +928,16 @@ static JSValue console_mark(JSContext *context, JSValueConst self, int argc, JSV
     return JS_UNDEFINED;
 }
 
+/* A native whose throw no script can catch, the runtime not failed: what a
+ * host's native does when what it ran was stopped. */
+static JSValue console_stop(JSContext *context, JSValueConst self, int argc, JSValueConst *args)
+{
+    (void)self; (void)argc; (void)args;
+    JSValue thrown = JS_ThrowInternalError(context, "stopped");
+    JS_SetUncatchableException(context, true);
+    return thrown;
+}
+
 /* `body` after the harness, in a fresh runtime with the console on handle
  * 44; the outcome's status. */
 static os64_js_status_t console_page(const os64_js_config_t *config, const char *body, os64_js_outcome_t *outcome)
@@ -941,7 +951,7 @@ static os64_js_status_t console_page(const os64_js_config_t *config, const char 
     char *source = malloc(sizeof(kConsoleHarness) + strlen(body) + 8);
     os64_js_status_t status = OS64_JS_HOST_FAILURE;
     if (source != NULL && os64_js_install_output(runtime, 44, OS64_JS_OUTPUT_CONSOLE, outcome) == OS64_JS_OK &&
-        install_native(runtime, "mark", console_mark) >= 0) {
+        install_native(runtime, "mark", console_mark) >= 0 && install_native(runtime, "stop", console_stop) >= 0) {
         strcpy(source, kConsoleHarness);
         strcat(source, body);
         status = execute_fixture(runtime, source, outcome);
@@ -1139,8 +1149,9 @@ static void console_quiet_cases(void)
           "console: a line stops at 16,384 bytes, its indent counted, and says how many more there were");
 
     /* What a script cannot catch leaves the call: the interrupt at the
-     * execution limit and the memory limit, inside a hook in the text
-     * step, end the turn before the page's next statement. */
+     * execution limit, the memory limit and a native's uncatchable throw,
+     * inside a hook in the text step, end the turn before the page's next
+     * statement. */
     clock_step = 1000;
     status = console_page(&config, "var e=new Error('i');e.toString=function(){for(;;){}};"
                           "try{console.log(e)}catch(x){mark()}mark()", &outcome);
@@ -1151,6 +1162,10 @@ static void console_quiet_cases(void)
                           "console.log(e);mark()", &outcome);
     check(status == OS64_JS_LIMIT && outcome.limit == OS64_JS_LIMIT_MEMORY && console_marks == 0 &&
           console_len == 0, "console: the memory limit in a hook leaves the call");
+    status = console_page(&config, "var e=new Error('u');e.toString=function(){stop()};"
+                          "try{console.log(e)}catch(x){mark()}mark()", &outcome);
+    check(status == OS64_JS_EXCEPTION && console_marks == 0 && console_len == 0,
+          "console: a native's uncatchable throw in a hook leaves the call, the runtime not failed");
     /* A stack overflow is the page's like any throw: a hook that logs
      * itself drops the innermost line and returns; under %s it leaves the
      * call (chrome_f317_overflow.txt). */

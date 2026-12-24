@@ -30,9 +30,9 @@
  *      page can count the getters they let run.
  *
  * What a script cannot catch is not the page's to lose: the engine's
- * interrupt, and any exception while the runtime has failed (its memory,
- * its time), stays pending and leaves the call as it would leave any
- * native (console_threw). A stack overflow is an exception like another:
+ * interrupt, an exception a native marked uncatchable, and any exception
+ * while the runtime has failed (its memory, its time), stays pending and
+ * leaves the call as it would leave any native (console_threw). A stack overflow is an exception like another:
  * in step 3 its line is dropped, in steps 1 and 2 it leaves the call, as in
  * Chrome.
  *

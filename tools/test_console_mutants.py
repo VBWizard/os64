@@ -29,7 +29,7 @@ mutants = [
     ('clears-everything', CONSOLE,
      '    if (JS_IsUncatchableException(s->context) || observe(s->runtime)) return CONSOLE_FAILED;\n',
      '    if (false) return CONSOLE_FAILED;\n'),
-    ('clears-the-interrupt', CONSOLE,
+    ('clears-the-uncatchable', CONSOLE,
      'if (JS_IsUncatchableException(s->context) || observe(s->runtime))',
      'if (observe(s->runtime))'),
     ('text-throw-propagated', CONSOLE,

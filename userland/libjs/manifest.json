@@ -401,7 +401,7 @@
     },
     {
       "path": "patches/0066-console-value-kinds.patch",
-      "sha256": "130048ef37bf458495af98548facf76a7bce309e3cd6a573637121798c84975b",
+      "sha256": "a19c7cfe77df17aeceae62d489acc19ca8bd7fd13ba112eee48f8ec571dcbf33",
       "reason": "What a console asks of a value without running page code (CHROME_LIKE.md CL.37): JS_GetValueKind, the value's kind from its class (a Proxy before anything a Proxy could look like, then Array, Error, RegExp, Date, a String, Number or Boolean object, a callable, or another object); JS_GetWrappedPrimitive, such an object's primitive from its own slot; JS_IsUncatchableException, whether the pending exception is one no script can catch. And the language's own String, parseInt with radix 10, parseFloat and Object.prototype.toString as functions a host calls whatever a page put in their place (JS_StringFunction, JS_ParseIntDecimal, JS_ParseFloat, JS_ObjectProtoToString): each runs the page code the original runs and no other. No answer changes."
     }
   ],
