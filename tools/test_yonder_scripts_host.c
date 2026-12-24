@@ -14660,10 +14660,62 @@ static void storage_cases(void) {
     storage_modern_off_cases();
 }
 
+/* The file written on departure must include work done after arrival,
+ * even when the next navigation retires the runtime before page_clear. */
+static void ledger_departure_cases(void)
+{
+    enum { CLOSE_PROFILE, NAVIGATE_AFTER_READING, CLOSE_LEDGER, CLOSE_OFF };
+    const yonder_ledger_t modes[] = {YONDER_LEDGER_PROFILE, YONDER_LEDGER_PROFILE, YONDER_LEDGER_ON, YONDER_LEDGER_OFF};
+    int64_t started = s_started_us;
+    s_started_us = os64_micros(); // Use the sampling fallback on the stationary host clock.
+    os64_dom_name_host_functions(true);
+    for (unsigned route = CLOSE_PROFILE; route <= CLOSE_OFF; ++route) {
+        s_ledger = modes[route];
+        loop_page("<p id=out>waiting</p><script>var ready=true</script>");
+        check(loop_settle() && g.page.diag && g.page.scripts, "departure: page ready");
+        char name[64];
+        yonder_diag_file_name(g.page.diag, name, sizeof(name));
+        if (route == NAVIGATE_AFTER_READING) {
+            diag_paint_reading(&g.page, 1);
+            yonder_scripts_ledger_reset(g.page.scripts);
+        }
+        check(frames_js("function lateSpin(){let n=0;for(let i=0;i<1000000;i++)n+=i%7;return n}"
+                        "document.getElementById('out').textContent=String(lateSpin())") &&
+              probe_text_is("out", "2999997"), "departure: late script ran");
+        os64_js_ledger_totals_t totals = {0};
+        if (route != CLOSE_OFF)
+            check(os64_js_ledger_totals(yonder_scripts_ledger(g.page.scripts), &totals) &&
+                  (route == CLOSE_LEDGER || totals.samples > 0), "departure: late work reached the live ledger");
+        if (route == NAVIGATE_AFTER_READING) page_departs();
+        loop_drop();
+        const char *file = diag_file("/tmp/diag", name);
+        check(has(file, "\nwritten: when the page was left\n"), "departure: final file written");
+        if (route == CLOSE_OFF) {
+            check(!has(file, "\nscript ledger") && !has(file, "\nscript profile"), "departure: ledger stays off");
+            continue;
+        }
+        check(has(file, "\nscript ledger calls: ") && has(file, "set textContent: 1 calls"), "departure: late host call in the final ledger");
+        if (route == CLOSE_LEDGER) {
+            check(!has(file, "\nscript profile:"), "departure: plain ledger stays unprofiled");
+        } else {
+            char count[80];
+            snprintf(count, sizeof(count), "\nscript profile: %lu samples", (unsigned long)totals.samples);
+            check(has(file, count) && has(file, "lateSpin at "), "departure: profile includes the late function");
+            if (route == NAVIGATE_AFTER_READING)
+                check(has(file, "\nscript profile reading 1: ") && has(file, "ms since the last reading: script "),
+                      "departure: numbered reading survives and the final span starts at reset");
+        }
+    }
+    s_ledger = YONDER_LEDGER_OFF;
+    s_started_us = started;
+    os64_dom_name_host_functions(false);
+}
+
 static void diag_cases(void) {
     diag_unit_cases();
     diag_setting_cases();
     diag_page_cases();
+    ledger_departure_cases();
     memory_census_cases();
     diag_bytes_case();
     diag_picture_case();
@@ -15321,7 +15373,7 @@ static void ledger_case(void)
     check(k.count[OS64_JS_LEDGER_LAYOUT] >= 5, "ledger: the forced layouts are frames of their own");
     Page *p = page_of_host(host);
     if (p != NULL && p->diag != NULL) {
-        diag_ledger(p);
+        diag_ledger(p->diag, page_scripts(p));
         check(yonder_diag_fact_value(p->diag, "script ledger") != NULL && yonder_diag_fact_value(p->diag, "script ledger calls") != NULL,
               "ledger: the record's ledger lines are written");
     }
@@ -23716,6 +23768,14 @@ int main(void)
     /* YONDER_FRAMES=on runs every case with yonder.conf's frames switch on
      * (test_yonder_scripts_host.sh runs the binary both ways). */
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
+    if (getenv("YONDER_DIAG_ONLY")) {
+        diag_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK, "diagnostics: text released");
+        check(live==0, "diagnostics: heap empty");
+        printf("Yonder diagnostics: %u checks, %u failures\n", checks, failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
          * turns, loads, subresources, layouts, paints, web fonts, geometry

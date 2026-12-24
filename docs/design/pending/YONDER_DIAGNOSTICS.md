@@ -655,6 +655,16 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- **The departure record keeps the final ledger span.** When the root
+  script runtime retires, Yonder captures `script ledger` and
+  `script ledger calls`, plus `script profile` if profiling is enabled.
+  This can happen at the next navigation's parse while the old page is
+  still visible. The file is written after teardown. With no manual
+  reading, these lines cover the runtime from startup through retirement.
+  Otherwise they cover the span since the last successful reading.
+  Numbered readings stay in the record. A final span with no samples
+  can legitimately report `0 samples`.
+
 - With `ledger = profile`, **`canvas drawImage reading N`** groups the
   visible document's calls by the area of the destination paint box in bitmap
   pixels, after transform and clipping, including any retained raster fringe.

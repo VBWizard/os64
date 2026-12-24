@@ -17685,7 +17685,7 @@ static bool profile_text(const os64_js_runtime_t *rt, uint64_t per_ms, DiagText 
 // every reading, "none" or "0 samples" included: a fact stands until it is
 // replaced, so a window with nothing to show would otherwise carry the last
 // window's rows.
-static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
+static void ledger_rows(yonder_diag_t *diag, const os64_js_runtime_t *rt, uint64_t per_ms)
 {
     os64_js_ledger_callee_t *callees = os64_malloc(sizeof(*callees) * 1024);
     size_t n = 0, cursor = 0;
@@ -17694,9 +17694,9 @@ static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
             n++;
     DiagText t = {0};
     if (callees == NULL)
-        yonder_diag_forget(p->diag, "script ledger calls");
+        yonder_diag_forget(diag, "script ledger calls");
     else if (n == 0)
-        yonder_diag_fact(p->diag, "script ledger calls", "none");
+        yonder_diag_fact(diag, "script ledger calls", "none");
     else {
         ledger_callees_top(callees, n, LEDGER_CALLEES_SHOWN);
         for (size_t i = 0; i < n && i < LEDGER_CALLEES_SHOWN; i++) {
@@ -17715,7 +17715,7 @@ static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
         }
         if (n > LEDGER_CALLEES_SHOWN)
             dt_put(&t, "; and %lu more", (unsigned long)(n - LEDGER_CALLEES_SHOWN));
-        yonder_diag_fact(p->diag, "script ledger calls", dt_text(&t));
+        yonder_diag_fact(diag, "script ledger calls", dt_text(&t));
     }
     os64_free(callees);
     os64_free(t.s);
@@ -17723,18 +17723,19 @@ static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
     if (s_ledger != YONDER_LEDGER_PROFILE)
         return;
     if (profile_text(rt, per_ms, &u))
-        yonder_diag_fact(p->diag, "script profile", dt_text(&u));
+        yonder_diag_fact(diag, "script profile", dt_text(&u));
     else
-        yonder_diag_forget_key(p->diag, "script profile");   // never the readings, which begin the same
+        yonder_diag_forget_key(diag, "script profile");   // never the readings, which begin the same
     os64_free(u.s);
 }
 
 // The record's ledger lines: the kinds since the page's runtime began (or
 // the last reading), against the time since then; what is not script is
 // yonder's own work and waiting, which a reading splits.
-static void diag_ledger(Page *p)
+static void diag_ledger(yonder_diag_t *diag, const yonder_scripts_t *host)
 {
-    const os64_js_runtime_t *rt = yonder_scripts_ledger(page_scripts(p));
+    if (diag == NULL) return;
+    const os64_js_runtime_t *rt = yonder_scripts_ledger(host);
     os64_js_ledger_totals_t k;
     if (rt == NULL || !os64_js_ledger_totals(rt, &k))
         return;
@@ -17744,11 +17745,11 @@ static void diag_ledger(Page *p)
     dt_put(&t, "%lu.%lu ms since %s: script %lu.%lu ms: ", LEDGER_MS(ledger_tenths(span, per_ms)),
            k.resets != 0 ? "the last reading" : "the page's script began", LEDGER_MS(ledger_tenths(script, per_ms)));
     ledger_kinds(&t, &k, per_ms);
-    dt_put(&t, "; not script %lu.%lu ms (yonder's own work and waiting: a reading with d splits them)",
+    dt_put(&t, "; not script %lu.%lu ms (yonder's own work and waiting: a reading with Ctrl+Shift+D splits them)",
            LEDGER_MS(ledger_tenths(span > script ? span - script : 0, per_ms)));
-    yonder_diag_fact(p->diag, "script ledger", dt_text(&t));
+    yonder_diag_fact(diag, "script ledger", dt_text(&t));
     os64_free(t.s);
-    ledger_rows(p, rt, per_ms);
+    ledger_rows(diag, rt, per_ms);
 }
 
 // A reading's ledger line: the whole span since the last reading split into
@@ -17956,7 +17957,7 @@ static void diag_paint(Page *p)
     os64_free(t.s);
     os64_free(u.s);
     os64_free(w.s);
-    diag_ledger(p);
+    diag_ledger(p->diag, page_scripts(p));
 }
 
 // Where the thread went in reading `n` (s_tr): its steps and calls, its
@@ -38599,6 +38600,11 @@ static char *windows_name_take(void *opaque, size_t *length)
 static void windows_retiring(void *opaque, const yonder_scripts_t *root)
 {
     (void)opaque;
+    // Navigation can retire this runtime while its page stays on screen.
+    // Capture its final span in the host's own record before the ledger
+    // goes away. The departure write follows teardown and its last reports.
+    if (s_ledger != YONDER_LEDGER_OFF && s_diag.dir[0] != '\0')
+        diag_ledger(yonder_scripts_diag(root), root);
     size_t length;
     const char *name = yonder_scripts_window_name(root, &length);
     if (name != NULL)
