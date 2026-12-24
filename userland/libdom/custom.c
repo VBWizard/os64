@@ -1357,7 +1357,10 @@ static JSValue when_defined(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCo
         return JS_DupValue(ctx, w->promise->value);
     }
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    /* The registry's window's promise, so the one kept for a name is that
+     * window's whoever asked first; a name refused before the steps is the
+     * member's (d_object_realm says why). */
+    JSValue promise = JS_NewPromiseCapability(valid ? d_receiver_realm(dom, ctx) : ctx, resolving);
     JSValue settled = JS_UNDEFINED;
     if (JS_IsException(promise)) {
         settled = JS_EXCEPTION;

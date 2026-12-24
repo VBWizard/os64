@@ -1342,21 +1342,23 @@ static double fresh_position(os64_dom_t *dom, const DMediaElement *m)
     return f.position;
 }
 
-static JSValue promise_new(JSContext *ctx, DMediaPromise *out)
+/* The promise play's steps make, and a rejection they make, are the
+ * element's window's (d_object_realm says why): `dom` is its owner. */
+static JSValue promise_new(os64_dom_t *dom, JSContext *ctx, DMediaPromise *out)
 {
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);
     if (JS_IsException(promise)) return promise;
     *out = (DMediaPromise){JS_DupValue(ctx, promise), resolving[0], resolving[1]};
     return promise;
 }
 
-static JSValue rejected(JSContext *ctx, const char *name, const char *message)
+static JSValue rejected(os64_dom_t *dom, JSContext *ctx, const char *name, const char *message)
 {
     DMediaPromise p;
-    JSValue promise = promise_new(ctx, &p);
+    JSValue promise = promise_new(dom, ctx, &p);
     if (JS_IsException(promise)) return promise;
-    JSValue e = d_error(ctx, name, message);
+    JSValue e = d_error(d_receiver_realm(dom, ctx), name, message);
     JSValue reason = JS_GetException(ctx);
     JS_FreeValue(ctx, e);
     JSValue r = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &reason);
@@ -1371,10 +1373,10 @@ static JSValue rejected(JSContext *ctx, const char *name, const char *message)
 static JSValue play(os64_dom_t *dom, JSContext *ctx, DMediaElement *m)
 {
     if (!allowed(dom, m))
-        return rejected(ctx, "NotAllowedError",
+        return rejected(dom, ctx, "NotAllowedError",
                         "play() failed because the user didn't interact with the document first");
     if (m->error == OS64_DOM_MEDIA_ERR_SRC_NOT_SUPPORTED)
-        return rejected(ctx, "NotSupportedError", "The element has no supported source");
+        return rejected(dom, ctx, "NotSupportedError", "The element has no supported source");
     if (m->pending_count == m->pending_cap) {
         uint32_t cap = m->pending_cap != 0 ? m->pending_cap * 2 : 4;
         DMediaPromise *grown = d_alloc(dom, sizeof(*grown) * cap);
@@ -1384,7 +1386,7 @@ static JSValue play(os64_dom_t *dom, JSContext *ctx, DMediaElement *m)
         m->pending = grown;
         m->pending_cap = cap;
     }
-    JSValue promise = promise_new(ctx, &m->pending[m->pending_count]);
+    JSValue promise = promise_new(dom, ctx, &m->pending[m->pending_count]);
     if (JS_IsException(promise)) return promise;
     m->pending_count++;
     /* HTML's internal play steps. */
@@ -1629,7 +1631,7 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         return r;
     }
     case M_PLAY: {
-        if (!d_provider_enter(dom)) return rejected(ctx, "AbortError", "The document is going away");
+        if (!d_provider_enter(dom)) return rejected(dom, ctx, "AbortError", "The document is going away");
         JSValue promise = play(dom, ctx, m);
         d_provider_leave(dom);
         return promise;

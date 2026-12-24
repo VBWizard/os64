@@ -158,17 +158,6 @@ static void clear_capture(os64_dom_t *dom, os64_js_callback_t *record)
     os64_js_callback_clear(dom->runtime, OS64_JS_ABI_ID, record, &out);
 }
 
-static bool capture_live(JSContext *ctx, const os64_js_callback_t *record,
-                         os64_js_realm_t *entry)
-{
-    if (!record->runtime) return true;
-    if (os64_js_realm_is_retired(record->incumbent) || os64_js_realm_is_retired(entry)) {
-        d_error(ctx, "InvalidStateError", "Timer callback settings have retired");
-        return false;
-    }
-    return true;
-}
-
 /* setTimeout's steps (T_TIMEOUT) or setInterval's over `argv`, the handler
  * first: the timer's id, or an exception. `binding` makes it one the
  * binding set for a page's function (d_timer_page). */
@@ -194,12 +183,13 @@ static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst
     int32_t delay = 0;
     if (argc > 1 && JS_ToInt32(ctx, &delay, argv[1]) < 0) goto fail;
     if (delay < 0) delay = 0;
-    if (!d_require_active(dom, ctx) || !capture_live(ctx, &captured, entry)) goto fail;
+    if (!d_require_active(dom, ctx)) goto fail;
     /* A window whose sandbox refuses scripts answers a page's timer with an
      * id and queues nothing: HTML's timer steps compile and call nothing
      * there, so the timer would never run, and waiting for it costs
-     * nothing. */
-    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {
+     * nothing. A callback that can never run is answered the same way
+     * (d_capture_retired). */
+    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {
         if (dom->timer_id == INT32_MAX) {
             d_error(ctx, "QuotaExceededError", "Too many timers");
             goto fail;
@@ -254,9 +244,16 @@ static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst
     timer->nesting = dom->timer_nesting + 1;
     timer->delay = clamp((uint64_t)delay, timer->nesting);
     timer->due = now_ms(dom) + timer->delay;
-    if (!d_require_active(dom, ctx) || !capture_live(ctx, &timer->captured, entry)) {
+    if (!d_require_active(dom, ctx)) {
         timer_free(dom, timer);
         return JS_EXCEPTION;
+    }
+    /* What ran since the first check can have retired the callback's
+     * realm or its incumbent: its id stands and nothing is queued. */
+    if (d_capture_retired(entry, &timer->captured)) {
+        uint32_t id = timer->id;
+        timer_free(dom, timer);
+        return JS_NewUint32(ctx, id);
     }
     insert(dom, timer);
     dom->timer_count++;

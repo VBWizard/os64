@@ -224,7 +224,9 @@ static JSValue sheet_replace(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (JS_IsException(done) && !d_exception_catchable(ctx)) return JS_EXCEPTION;
     JSValue settle = JS_IsException(done) ? JS_GetException(ctx) : JS_DupValue(ctx, self);
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    /* The sheet's promise, or the member's for what replaceSync would have
+     * thrown, a refusal before the steps (d_object_realm says why). */
+    JSValue promise = JS_NewPromiseCapability(JS_IsException(done) ? ctx : d_object_realm(ctx, self), resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, settle);
         return promise;

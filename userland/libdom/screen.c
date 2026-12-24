@@ -58,24 +58,27 @@ enum {
 
 /* lock(orientation)'s answer, a promise rejected with the exception
  * pending (WebIDL: a promise-returning operation rejects where another
- * would throw) or, when none is, with a NotSupportedError. */
-static JSValue refused(JSContext *ctx)
+ * would throw), the member's, or, when none is, the orientation object's
+ * promise rejected with its NotSupportedError, the steps' own
+ * (d_object_realm says why). */
+static JSValue refused(JSContext *ctx, JSValueConst self)
 {
     /* A runtime that must stop keeps its exception, uncatchable. */
     if (JS_HasException(ctx) && !d_exception_catchable(ctx)) return JS_EXCEPTION;
     JSValue error = JS_GetException(ctx);
     bool thrown = !JS_IsNull(error) && !JS_IsUninitialized(error);
+    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);
     if (!thrown) {
-        (void)d_error(ctx, "NotSupportedError", "screen.orientation.lock() is not available on this device");
+        (void)d_error(made, "NotSupportedError", "screen.orientation.lock() is not available on this device");
         error = JS_GetException(ctx);
     }
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(made, resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, error);
         return promise;
     }
-    JSValue done = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, (JSValueConst *)&error);
+    JSValue done = JS_Call(made, resolving[1], JS_UNDEFINED, 1, (JSValueConst *)&error);
     JS_FreeValue(ctx, error);
     JS_FreeValue(ctx, resolving[0]);
     JS_FreeValue(ctx, resolving[1]);
@@ -143,15 +146,15 @@ static JSValue screen_member(JSContext *ctx, JSValueConst self, int argc, JSValu
                                              "portrait-secondary", "landscape-primary", "landscape-secondary"};
         if (argc < 1) {
             JS_ThrowTypeError(ctx, "lock needs an orientation");
-            return refused(ctx);
+            return refused(ctx, self);
         }
         const char *text = JS_ToCString(ctx, argv[0]);
-        if (text == NULL) return refused(ctx);
+        if (text == NULL) return refused(ctx, self);
         bool known = false;
         for (size_t i = 0; i < sizeof(kLocks) / sizeof(kLocks[0]); i++) known = known || os64_streq(text, kLocks[i]);
         JS_FreeCString(ctx, text);
         if (!known) JS_ThrowTypeError(ctx, "That is not an orientation lock type");
-        return refused(ctx);
+        return refused(ctx, self);
     }
     default: return JS_UNDEFINED;
     }

@@ -223,6 +223,11 @@ typedef struct {
     uint32_t length;
     bool key_data_buffer; /* importKey: keyData was a BufferSource (the last of buffers) */
     DJwk jwk;             /* importKey: keyData was the dictionary */
+    /* The member's own realm, where what is refused before the steps make
+     * their promise (conversion, normalization) is made, the promise with
+     * it (libdom internal.h d_object_realm); `refused` says one was. */
+    JSContext *member;
+    bool refused;
 } SubtleCall;
 
 static void call_free(JSContext *ctx, SubtleCall *c)
@@ -625,6 +630,7 @@ static int number_member(JSContext *ctx, JSValueConst object, const char *name, 
 }
 
 static int normalize(os64_dom_t *dom, JSContext *ctx, JSValueConst algorithm, subtle_op_t op, SubtleParams *p);
+static int normalize_step(os64_dom_t *dom, SubtleCall *c, JSValueConst algorithm, subtle_op_t op, SubtleParams *p);
 
 /* A required HashAlgorithmIdentifier member, (object or DOMString), kept
  * as given into `*out` and normalized for digest once the whole
@@ -1576,7 +1582,7 @@ static JSValue buffer_answer(JSContext *ctx, uint8_t *bytes, size_t length)
  * algorithm is normalized, hashed. */
 static JSValue digest(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, SubtleParams *p)
 {
-    if (normalize(dom, ctx, c->algorithm[0], SUBTLE_OP_DIGEST, p) < 0) return JS_EXCEPTION;
+    if (normalize_step(dom, c, c->algorithm[0], SUBTLE_OP_DIGEST, p) < 0) return JS_EXCEPTION;
     const uint8_t *bytes;
     size_t length;
     if (bytes_of(dom, ctx, c->buffers[0], &bytes, &length) < 0) return JS_EXCEPTION;
@@ -1591,7 +1597,7 @@ static JSValue digest(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, SubtlePara
 /* encrypt and decrypt (§ 14.3.1-2). */
 static JSValue crypt(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, SubtleParams *p, bool encrypt)
 {
-    if (normalize(dom, ctx, c->algorithm[0], encrypt ? SUBTLE_OP_ENCRYPT : SUBTLE_OP_DECRYPT, p) < 0)
+    if (normalize_step(dom, c, c->algorithm[0], encrypt ? SUBTLE_OP_ENCRYPT : SUBTLE_OP_DECRYPT, p) < 0)
         return JS_EXCEPTION;
     const uint8_t *in;
     size_t length;
@@ -1632,7 +1638,7 @@ static JSValue ecdsa(JSContext *ctx, const SubtleParams *p, const DKey *k, bool 
  * a signature that does not match is false, never an error. */
 static JSValue sign(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, SubtleParams *p, bool signing)
 {
-    if (normalize(dom, ctx, c->algorithm[0], signing ? SUBTLE_OP_SIGN : SUBTLE_OP_VERIFY, p) < 0)
+    if (normalize_step(dom, c, c->algorithm[0], signing ? SUBTLE_OP_SIGN : SUBTLE_OP_VERIFY, p) < 0)
         return JS_EXCEPTION;
     const uint8_t *data, *signature = NULL;
     size_t length, signature_length = 0;
@@ -1665,6 +1671,22 @@ static int normalize_wrapping(os64_dom_t *dom, JSContext *ctx, JSValueConst algo
     return normalize(dom, ctx, algorithm, wrap ? SUBTLE_OP_ENCRYPT : SUBTLE_OP_DECRYPT, p);
 }
 
+/* A method's normalization, which every method does before its steps make
+ * their promise: run in the member's realm, a failure marked refused. */
+static int normalize_step(os64_dom_t *dom, SubtleCall *c, JSValueConst algorithm, subtle_op_t op, SubtleParams *p)
+{
+    if (normalize(dom, c->member, algorithm, op, p) == 0) return 0;
+    c->refused = true;
+    return -1;
+}
+
+static int normalize_wrapping_step(os64_dom_t *dom, SubtleCall *c, bool wrap, SubtleParams *p)
+{
+    if (normalize_wrapping(dom, c->member, c->algorithm[0], wrap, p) == 0) return 0;
+    c->refused = true;
+    return -1;
+}
+
 /* AES-KW's own wrap and unwrap (§ 30.3.1-2): RFC 3394 over a multiple of
  * 8 bytes, at least two blocks of it (the RFC's floor, which the spec
  * leaves unsaid), its integrity check refusing anything else; every
@@ -1690,7 +1712,7 @@ static int key_wrap(JSContext *ctx, const DKey *k, bool wrap, const uint8_t *in,
  * one, else encrypted. */
 static JSValue wrap_key(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, SubtleParams *p)
 {
-    if (normalize_wrapping(dom, ctx, c->algorithm[0], true, p) < 0) return JS_EXCEPTION;
+    if (normalize_wrapping_step(dom, c, true, p) < 0) return JS_EXCEPTION;
     const DKey *key = c->keys[0], *wrapping = c->keys[1];
     if (key_fits(ctx, p, wrapping, U_WRAP) < 0) return JS_EXCEPTION;
     if (key_exports(ctx, key) < 0) return JS_EXCEPTION;
@@ -1743,8 +1765,8 @@ static JSValue unwrap_key(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, Subtle
     uint8_t *plain = NULL;
     size_t plain_length = 0;
     DJwk j = {0};
-    if (normalize_wrapping(dom, ctx, c->algorithm[0], false, p) < 0) goto out;
-    if (normalize(dom, ctx, c->algorithm[1], SUBTLE_OP_IMPORT_KEY, &imported) < 0) goto out;
+    if (normalize_wrapping_step(dom, c, false, p) < 0) goto out;
+    if (normalize_step(dom, c, c->algorithm[1], SUBTLE_OP_IMPORT_KEY, &imported) < 0) goto out;
     const uint8_t *wrapped;
     size_t length;
     if (bytes_of(dom, ctx, c->buffers[0], &wrapped, &length) < 0) goto out;
@@ -1850,7 +1872,7 @@ static int derive(JSContext *ctx, os64_dom_t *dom, const SubtleParams *p, const 
 /* deriveBits(algorithm, baseKey, length) (§ 14.3.8). */
 static JSValue derive_bits(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, SubtleParams *p)
 {
-    if (normalize(dom, ctx, c->algorithm[0], SUBTLE_OP_DERIVE_BITS, p) < 0) return JS_EXCEPTION;
+    if (normalize_step(dom, c, c->algorithm[0], SUBTLE_OP_DERIVE_BITS, p) < 0) return JS_EXCEPTION;
     if (key_fits(ctx, p, c->keys[0], U_DERIVE_BITS) < 0) return JS_EXCEPTION;
     uint8_t *bits;
     size_t length;
@@ -1897,9 +1919,9 @@ static JSValue derive_key(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, Subtle
     size_t length = 0;
     bool has_bits = false;
     uint32_t bits = 0;
-    if (normalize(dom, ctx, c->algorithm[0], SUBTLE_OP_DERIVE_BITS, p) == 0 &&
-        normalize(dom, ctx, c->algorithm[1], SUBTLE_OP_IMPORT_KEY, &imported) == 0 &&
-        normalize(dom, ctx, c->algorithm[1], SUBTLE_OP_GET_KEY_LENGTH, &sized) == 0 &&
+    if (normalize_step(dom, c, c->algorithm[0], SUBTLE_OP_DERIVE_BITS, p) == 0 &&
+        normalize_step(dom, c, c->algorithm[1], SUBTLE_OP_IMPORT_KEY, &imported) == 0 &&
+        normalize_step(dom, c, c->algorithm[1], SUBTLE_OP_GET_KEY_LENGTH, &sized) == 0 &&
         key_fits(ctx, p, c->keys[0], U_DERIVE_KEY) == 0 && key_length(ctx, &sized, &has_bits, &bits) == 0 &&
         derive(ctx, dom, p, c->keys[0], has_bits, bits, &secret, &length) == 0) {
         DJwk none = {0};
@@ -1959,11 +1981,13 @@ static JSValue settle_drain(JSContext *ctx, JSValueConst self, int argc, JSValue
     return JS_UNDEFINED;
 }
 
-/* A promise for `result` (taken; JS_EXCEPTION for the failure pending),
- * its answer queued for the settle queue's task, which is queued too when
- * none is. When no task can be had (the page's own timers hold the whole
- * quota, or memory), the promise is settled on the call instead: the
- * answer all the same, only sooner. */
+/* A promise of `ctx`'s realm for `result` (taken; JS_EXCEPTION for the
+ * failure pending), its answer queued for the settle queue's task, `dom`'s
+ * and made in `dom`'s realm, which is queued too when none is: so a refusal
+ * the member's realm made settles though that realm has retired. When no
+ * task can be had (the page's own timers hold the whole quota, or memory),
+ * the promise is settled on the call instead: the answer all the same,
+ * only sooner. */
 static JSValue settle_later(os64_dom_t *dom, JSContext *ctx, JSValue result)
 {
     bool rejected = JS_IsException(result);
@@ -1979,8 +2003,9 @@ static JSValue settle_later(os64_dom_t *dom, JSContext *ctx, JSValue result)
     JS_FreeValue(ctx, resolving[rejected ? 0 : 1]);
     if (!dom->subtle_drain_queued) {
         JSValue fn_data[1] = {dom->anchor->value};
-        JSValue drain = JS_NewCFunctionData(ctx, settle_drain, 0, 0, 1, fn_data);
-        dom->subtle_drain_queued = !JS_IsException(drain) && d_timer_add(dom, ctx, drain, 0) != 0;
+        JSContext *queue = d_receiver_realm(dom, ctx);
+        JSValue drain = JS_NewCFunctionData(queue, settle_drain, 0, 0, 1, fn_data);
+        dom->subtle_drain_queued = !JS_IsException(drain) && d_timer_add(dom, queue, drain, 0) != 0;
     }
     if (!dom->subtle_drain_queued) {
         JSValue done = JS_EXCEPTION;
@@ -2035,17 +2060,21 @@ static JSValue subtle_method(JSContext *ctx, JSValueConst self, int argc, JSValu
         JS_ThrowTypeError(ctx, "SubtleCrypto.%s called on something that is not a SubtleCrypto",
                           kMethods[magic].name);
     os64_dom_t *owner = branded ? d_receiver_binding(dom, ctx, self, D_RECEIVER_SUBTLE) : NULL;
+    c.member = ctx;
+    c.refused = owner == NULL;
     if (owner != NULL) {
         /* The receiver's window's SubtleCrypto (d_receiver_binding): the
-         * promise, and what it settles with, are made in that window's
-         * realm and settled by its task (WebCrypto's "the relevant realm of
-         * this"). A refusal before here is the member's own window's; a
-         * rejection's reason from here on is made in the receiver's realm
-         * too, where Chrome 159 makes it in the member's (DEBTS.md). */
+         * steps' promise, and what they settle it with, are made in that
+         * window's realm and settled by its task (WebCrypto's "the relevant
+         * realm of this"). What is refused before the steps, the receiver
+         * here and the arguments' conversion and normalization below, is
+         * the member's own window's, the promise with it (internal.h
+         * d_object_realm). */
         dom = owner;
         ctx = d_receiver_realm(owner, ctx);
     }
-    if (owner != NULL && convert(dom, ctx, magic, argc, argv, &c) == 0) {
+    if (owner != NULL && convert(dom, c.member, magic, argc, argv, &c) < 0) c.refused = true;
+    else if (owner != NULL) {
         switch (magic) {
         case S_DIGEST: result = digest(dom, ctx, &c, &p); break;
         case S_ENCRYPT: result = crypt(dom, ctx, &c, &p, true); break;
@@ -2053,14 +2082,15 @@ static JSValue subtle_method(JSContext *ctx, JSValueConst self, int argc, JSValu
         case S_SIGN: result = sign(dom, ctx, &c, &p, true); break;
         case S_VERIFY: result = sign(dom, ctx, &c, &p, false); break;
         case S_GENERATE_KEY:
-            if (normalize(dom, ctx, c.algorithm[0], SUBTLE_OP_GENERATE_KEY, &p) == 0)
+            if (normalize_step(dom, &c, c.algorithm[0], SUBTLE_OP_GENERATE_KEY, &p) == 0)
                 result = generate_key(dom, ctx, &p, c.extractable, c.usages);
             break;
         case S_IMPORT_KEY: {
-            if (normalize(dom, ctx, c.algorithm[0], SUBTLE_OP_IMPORT_KEY, &p) < 0) break;
+            if (normalize_step(dom, &c, c.algorithm[0], SUBTLE_OP_IMPORT_KEY, &p) < 0) break;
             /* § 14.3.9 step 8: the key data's type against the format. */
             if ((c.format == F_JWK) == c.key_data_buffer) {
-                JS_ThrowTypeError(ctx, c.format == F_JWK ? "A jwk key is a JsonWebKey" : "That format's key is a BufferSource");
+                JS_ThrowTypeError(c.member, c.format == F_JWK ? "A jwk key is a JsonWebKey" : "That format's key is a BufferSource");
+                c.refused = true;
                 break;
             }
             const uint8_t *raw = NULL;
@@ -2078,7 +2108,7 @@ static JSValue subtle_method(JSContext *ctx, JSValueConst self, int argc, JSValu
     }
     params_free(ctx, &p);
     call_free(ctx, &c);
-    return settle_later(dom, ctx, result);
+    return settle_later(dom, c.refused ? c.member : ctx, result);
 }
 
 static JSValue key_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,

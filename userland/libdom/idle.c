@@ -280,8 +280,14 @@ static JSValue idle_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         JS_FreeValue(ctx, value);
         if (converted < 0) goto fail;
     }
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) goto fail;
+    if (!d_require_active(dom, ctx)) goto fail;
     if (dom->idle_handle == UINT32_MAX) { d_error(ctx, "QuotaExceededError", "Too many idle callbacks"); goto fail; }
+    /* A callback that can never run (d_capture_retired) takes a handle and
+     * waits for no period. */
+    if (d_capture_retired(callback.entry, &callback.captured)) {
+        d_scheduled_clear(dom, &callback);
+        return JS_NewUint32(ctx, ++dom->idle_handle);
+    }
     os64_dom_t *report_owner;
     uint32_t script = d_callback_record(dom, ctx, argv[0], &report_owner);
     if (script == D_SCRIPT_FAILED || !entry_room(dom, ctx)) goto fail;
@@ -293,10 +299,15 @@ static JSValue idle_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         timer = d_timer_add(dom, ctx, call, timeout);
         if (timer == 0) goto fail;
     }
-    /* The timeout's host clock can retire captured settings after conversion. */
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {
+    /* The timeout's host clock can retire captured settings after
+     * conversion; a callback retired so keeps its handle and nothing more. */
+    bool active = d_require_active(dom, ctx);
+    if (!active || d_capture_retired(callback.entry, &callback.captured)) {
         if (timer) d_timer_cancel(dom, timer);
-        goto fail;
+        if (!active) goto fail;
+        d_scheduled_clear(dom, &callback);
+        dom->idle_handle = handle;
+        return JS_NewUint32(ctx, handle);
     }
     dom->idle_handle = handle;
     dom->idle[dom->idle_count++] =
