@@ -472,13 +472,15 @@ static void dom_frame_write_cases(void)
 
     /* A listener of the end before the window's load that reopens the
      * document ends the sequence: what was left belongs to a document
-     * that is gone. At readiness "interactive" Chrome 159 stops too; at
-     * DOMContentLoaded and "complete" it carries the old end on (DEBTS.md,
-     * a kept difference). */
+     * that is gone. At readiness "interactive" Chrome 159 stops too, its
+     * listeners added again after the reopen hearing nothing more (the
+     * kit's chrome_f35_mut.txt); at DOMContentLoaded and "complete" it
+     * carries the old end on (DEBTS.md, a kept difference). */
     static const struct {
         const char *at, *listener, *log;
     } fw_stops[] = {
-        {"interactive", "d.addEventListener('readystatechange',function(){if(d.readyState==='interactive')d.open()});",
+        {"interactive",
+         "d.addEventListener('readystatechange',function(){if(d.readyState==='interactive'){d.open();listen();}});",
          "rs:interactive"},
         {"DOMContentLoaded", "d.addEventListener('DOMContentLoaded',function(){d.open()});", "rs:interactive,dcl@kid"},
         {"complete", "d.addEventListener('readystatechange',function(){if(d.readyState==='complete')d.open()});",

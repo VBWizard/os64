@@ -252,23 +252,64 @@ static void frames_written_cases(void) {
 
     /* open() from a frame's own scripts: an async script from a file
      * (its write after open() has the written parse's insertion point, and
-     * its item lives to its end) and an inline script a verb inserted. */
+     * its item lives to its end, so its element hears its load, the
+     * listeners added after the open's erase: the kit's chrome_f35_mut.txt)
+     * and an inline script a verb inserted. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p><script async src=own.js></script>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_turn();
     (void)frames_load_settle(NULL);
     frames_scripts_settle();
-    check(script_land("own.js","document.open();document.write('<p id=n>new</p>');document.close();"
+    check(script_land("own.js","var me=document.currentScript;document.open();"
+                               "me.addEventListener('load',function(){parent.ownheard='load '+document.readyState});"
+                               "me.onload=function(){parent.ownheard2='onload'};"
+                               "document.write('<p id=n>new</p>');document.close();"
                                "parent.ownsaid='survived '+document.getElementById('n').textContent;"),
           "frames written: the frame's own script lands");
     frames_scripts_settle();
-    written_is(written_run("r=String(window.ownsaid)+'|'+!!d.getElementById('x')"),"survived new|false",
-               "frames written: an async script of the frame opens its document and runs to its end");
+    written_is(written_run("r=[window.ownsaid,window.ownheard,window.ownheard2,!!d.getElementById('x')].join('|')"),
+               "survived new|load complete|onload|false",
+               "frames written: an async script of the frame opens its document, runs to its end and hears its load");
     written_is(written_run("var s=d.createElement('script');"
                            "s.textContent='document.open();document.write(\"<p id=m>made</p>\");document.close();"
                            "parent.made=document.getElementById(\"m\").textContent';"
                            "d.body.appendChild(s);r=String(window.made)+'|'+d.readyState;"),
                "made|complete","frames written: an inserted inline script opens its document inside the insert");
+    frames_load_drop();
+
+    /* The insertion point: a script the frame's own parse stopped at
+     * writes where it stands; a written script writes where it stands in
+     * the write that wrote it, and gives the point back at its end, so a
+     * later open() opens; a second write behind a blocking script waits
+     * with it, and is parsed after it ran (the kit's chrome_f35_mut.txt). */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<script>document.write('<p id=w>w</p>')</script><p id=after>a</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    frames_scripts_settle();
+    written_is(written_run("r=[].map.call(d.querySelectorAll('p'),function(p){return p.id}).join()"),"w,after",
+               "frames written: a script the frame's parse stopped at writes where it stands");
+    frames_load_drop();
+
+    (void)written_page("");
+    written_is(written_run("d.open();d.write('<script>document.write(\"<b id=A>A</b>\")<\\/script><i id=B>B</i>');"
+                           "d.close();r=[].map.call(d.querySelectorAll('b,i'),function(x){return x.id}).join()"),
+               "A,B","frames written: a written script writes where it stands in the write");
+    written_is(written_run("d.open();d.write('<p id=second>s</p>');d.close();"
+                           "r=!!d.getElementById('second')+'|'+!!d.getElementById('A')"),
+               "true|false","frames written: and gives the point back, so a later open() opens");
+    frames_load_drop();
+
+    (void)written_page("");
+    written_is(written_run("d.open();d.write('<script src=behind.js><\\/script>');d.write('<p id=after2>a</p>');"
+                           "r=!!d.getElementById('after2')+'|'+d.readyState"),
+               "false|loading","frames written: a second write waits behind a blocking script");
+    check(script_land("behind.js","parent.behind=!!document.getElementById('after2');"),
+          "frames written: the blocking script lands");
+    frames_scripts_settle();
+    written_is(written_run("r=window.behind+'|'+!!d.getElementById('after2');d.close();"),"false|true",
+               "frames written: and is parsed after the script ran");
     frames_load_drop();
 
     /* What holds the end: a written blocking script waits for the frame's
