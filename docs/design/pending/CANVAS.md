@@ -422,12 +422,10 @@ record both this profile's passes and the broader families awaiting C3–C6.
 
 ## Integration workflow
 
-C1's reusable core is on `userland`. C2 connects Canvas to Yonder and targets
-`canvas-integration`, initially based on `userland` after custom-elements
-cut a (#403). Subsequent Canvas slices target that integration branch or stack
-on an unmerged Canvas slice. Their review merges accumulate there; promotion
-to `userland` is a separate reviewed integration step. Incorporate concurrent
-Yonder changes explicitly and repeat affected checks before that promotion.
+C1's reusable core landed on `userland`. C2 connected Canvas to Yonder on
+`canvas-integration`, based on `userland` after custom-elements cut a (#403).
+Subsequent slices landed on that branch before the combined review and
+merge into `userland` in #458.
 
 
 ## C3 paths, clips and compositing
@@ -754,7 +752,7 @@ follow-ups on the P5. Fable's architectural
 review recommends merging; the dispositions and subsequent Streams S3 merge
 are tracked in [the review response](CANVAS_INTEGRATION_RESPONSE.md).
 Chris accepted the combined S3/Canvas P5 check on 2026-11-04 at `94c1c55d`.
-The integration remains unmerged to userland pending final Codex review.
+PR #458 merged the integration into `userland` at `2390dec55`.
 
 ## Single-texel image painting
 
