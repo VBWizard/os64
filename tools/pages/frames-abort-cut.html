@@ -3,12 +3,14 @@
 <title>frames-abort's cut document</title>
 <!-- frames-abort.html's left frame. Its parse waits for a slow script
      (pages_serve.py's ?delay); meanwhile a timer navigates the frame to a
-     204, which aborts this document there. It logs what it hears in L and
-     runs (kt); its sheet is inserted by script, so it holds back no script
-     and arrives after the cut. -->
+     204, which aborts this document there. It logs what it hears in L,
+     its scripts mark `ran` as they run, and it runs (kt); its sheet is
+     inserted by script, so it holds back no script and arrives after the
+     cut. -->
 <script>
 window.kt = 0; setInterval(function () { kt++; }, 10);
 window.L = [];
+window.ran = {};
 document.addEventListener('readystatechange', function () { L.push('rs:' + document.readyState); });
 addEventListener('DOMContentLoaded', function () { L.push('dcl'); });
 addEventListener('load', function () { L.push('load'); });

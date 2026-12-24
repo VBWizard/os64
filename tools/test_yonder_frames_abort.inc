@@ -119,7 +119,7 @@ static void frames_abort_cases(void) {
 
     /* The removal's state half (i2): the parent holds the kid's document,
      * still loading, and removes the frame; the document it holds reads
-     * "complete" from then on, and nothing is owed to a frame that left. */
+     * "complete" from then on. */
     a=fa_open(NC_KID_LOG "</script><p id=x>kid</p><link rel=stylesheet href=held.css>");
     check(frames_js("window.held=document.getElementById('a').contentDocument;window.r0=held.readyState;"
                     "document.getElementById('a').remove()") && nc_out("r0","interactive"),
@@ -167,15 +167,22 @@ static void frames_abort_cases(void) {
 
     /* Reopened first: document.open() erased the document's listeners and
      * made it "loading", so the abort's readystatechange is owed no more;
-     * the written document's own end fires as it always does. */
-    a=fa_open(NC_KID_LOG "</script>" FA_HELD);
-    (void)frames_js("document.getElementById('a').src='nc.php'");
-    frames_turn();
+     * the written document's own end fires as it always does. The kid's
+     * own timer asks for the navigation, so the kid ran last and the
+     * rotation offers the parent's reopen before the kid's next turn. */
+    a=fa_open(NC_KID_LOG "setTimeout(function(){location.href='nc.php'},500)</script>" FA_HELD);
+    now_ms+=500;
+    for (int i=0;i<20 && a!=NULL && !a->frame_aborted;i++) {
+        (void)script_turn();
+        frames_turn();
+        a=frames_of(&g.page,"a");
+    }
+    bool aborted=a!=NULL && a->frame_aborted && (a->frame_events_owed&FRAME_OWES_ABORTED);
     check(frames_js("var d=document.getElementById('a').contentDocument;d.open();window.heard='';"
                     "d.addEventListener('readystatechange',function(){heard+=d.readyState+','})"),
           "frame abort: the parent reopens the aborted kid's document before its turn");
     a=frames_of(&g.page,"a");
-    owed=a!=NULL && (a->frame_events_owed&FRAME_OWES_ABORTED);
+    owed=!aborted || a==NULL || (a->frame_events_owed&FRAME_OWES_ABORTED) || a->frame_aborted;
     fa_settle();
     bool quiet=nc_out("'['+heard+']'","[]");
     check(frames_js("var d=document.getElementById('a').contentDocument;d.write('<p id=w>w</p>');d.close()"),

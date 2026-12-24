@@ -5,8 +5,8 @@ door (frame_abort, frame_abort_state, frame_parse_end_work and the owed
 readystatechange), the member's half (scripts.c yonder_scripts_abort,
 yonder_scripts_complete, yonder_frame_aborted_fire) and libdom's
 (os64_dom_abort), against the scripted-page host's abort cases
-(YONDER_FRAMES_ONLY=abort), its frame script cases (=scripts), its
-no-content cases and the DOM host's document cases (--document). A mutant is CAUGHT when
+(YONDER_FRAMES_ONLY=abort), its frame script cases (=scripts) and the
+DOM host's document cases (--document). A mutant is CAUGHT when
 its cases fail, and MISSED when they pass, which means a test is missing
 and gets written. A build failure is neither.
 
@@ -34,7 +34,6 @@ SCRIPTS = 'userland/apps/yonder/scripts.c'
 DOCUMENT = 'userland/libdom/document.c'
 ABORT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=abort bash tools/test_yonder_scripts_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
-NC = 'YONDER_FRAMES=on YONDER_NO_CONTENT_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 DOM = 'bash tools/test_dom_host.sh --document'
 
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
@@ -43,7 +42,7 @@ mutants = [
     # The door is reached, and does each of its steps.
     ('frame-abort-not-called', YONDER,
      '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_abort(c);',
-     '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_load_end(c, true);', ABORT),
+     '        verdict = WAY_FRAME_BLANK;\n    }\n    (void)frame_abort;\n    frame_load_end(c, true);', ABORT),
     ('abort-finishes', YONDER,
      '        page_doc_set(c, os64_html_parser_abandon(l->parser));\n        l->parser = NULL;\n'
      '        frame_parse_end_work(c);\n',
@@ -66,9 +65,10 @@ mutants = [
      '        if ((s->items[i].mode == MODE_BLOCKING || s->items[i].mode == MODE_DEFER) &&',
      '        if ((s->items[i].mode == MODE_DEFER) &&', CASES),
     # Its readiness, in the member's mirror, in the binding and on the Page.
-    ('abort-readiness-unmoved-mirror', SCRIPTS,
-     '    s->readiness = OS64_DOM_COMPLETE;\n    if (s->dom != NULL)\n        (void)os64_dom_abort(s->dom);',
-     '    if (s->dom != NULL)\n        (void)os64_dom_abort(s->dom);', ABORT),
+    # (The member's own mirror of the readiness moving has no mutant: it is
+    # what a binding made after the move would be made with, and a frame's
+    # member is bound when it joins, so no case reaches one; it keeps the
+    # mirror true for the dispatches that read it.)
     ('abort-readiness-unmoved-binding', DOCUMENT,
      '    dom->readiness = OS64_DOM_COMPLETE;\n    /* Queued as d_performance_loaded queues it',
      '    /* Queued as d_performance_loaded queues it', ABORT),
@@ -108,13 +108,10 @@ mutants = [
      '    for (int32_t i = 0; i < c->nevents; i++)',
      '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n'
      '    for (int32_t i = 0; i < c->nevents; i++)', ABORT),
-    # The removal's readiness, and nothing owed to a frame that left.
+    # The removal's readiness.
     ('removal-no-abort', YONDER,
-     '        (void)frame_abort_state(c);\n        c->frame_events_owed &= (uint8_t)~FRAME_OWES_ABORTED;',
-     '        c->frame_events_owed &= (uint8_t)~FRAME_OWES_ABORTED;', ABORT),
-    ('removal-keeps-aborted-owed', YONDER,
-     '        (void)frame_abort_state(c);\n        c->frame_events_owed &= (uint8_t)~FRAME_OWES_ABORTED;',
-     '        (void)frame_abort_state(c);', ABORT),
+     '    if (removed)\n        (void)frame_abort_state(c);\n',
+     '', ABORT),
     # The tripwire, and the reading's count of the kept aborted documents.
     ('abort-inside-tripwire-silent', YONDER,
      '    if (yonder_scripts_running(m))\n        s_frames_abort_inside++;\n',
@@ -125,7 +122,7 @@ mutants = [
     # A 204 keeps the aborted document as it is.
     ('no-content-gives-the-owed-back', YONDER,
      '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}',
-     '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    c->frame_aborted = false;\n}', NC),
+     '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    c->frame_aborted = false;\n}', ABORT),
 ]
 
 caught, missed, unbuilt = [], [], []

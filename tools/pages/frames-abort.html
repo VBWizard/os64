@@ -78,11 +78,12 @@ var steps = [
              ', iframe loads ' + loads.cut + ')',
              d.readyState === 'complete' && w.L.join(' ') === 'rs:complete' && loads.cut === 0);
         line('its parse stopped at the cut: the waiting script and the defer script never ran, and nothing ' +
-             'after them was read (slow ' + said(w.slowRan) + ', defer ' + said(w.deferRan) + ', after ' +
+             'after them was read (slow ' + (w.ran.slow ? 'ran' : 'never ran') + ', defer ' +
+             (w.ran.defer ? 'ran' : 'never ran') + ', after ' +
              (d.getElementById('after') ? 'there' : 'absent') + ')',
-             w.slowRan === undefined && w.deferRan === undefined && !d.getElementById('after'));
-        line('its async script and its timers run on (async ' + said(w.asyncRan) + ', timer ' +
-             (w.kt > 0 ? 'running' : 'stopped') + ')', w.asyncRan === true && w.kt > 0);
+             !w.ran.slow && !w.ran.defer && !d.getElementById('after'));
+        line('its async script and its timers run on (async ' + (w.ran.async ? 'ran' : 'never ran') + ', timer ' +
+             (w.kt > 0 ? 'running' : 'stopped') + ')', w.ran.async === true && w.kt > 0);
         // The picture, the red square, is judged by eye: in yonder a
         // frame's img is drawn but not told to its scripts (DEBTS.md).
         line('what it had read is shown: styled by a sheet that arrived after the cut, with its own frame ' +

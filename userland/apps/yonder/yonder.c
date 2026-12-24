@@ -5084,10 +5084,8 @@ static bool page_gone_for_input(const Page *p)
 static void frames_going(Page *c, bool removed)
 {
     frame_count_leave(c, FRAME_LEAVES_DEPARTED);
-    if (removed) {
+    if (removed)
         (void)frame_abort_state(c);
-        c->frame_events_owed &= (uint8_t)~FRAME_OWES_ABORTED;
-    }
     if (!c->frame_going) {
         c->frame_going = true;
         c->frame_removed = removed;
