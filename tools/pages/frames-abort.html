@@ -1,0 +1,149 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a navigation aborts the document</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+#step{font-family:monospace;color:#7a6f5c}
+iframe{width:400px;height:150px;border:2px solid #b9ae98;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / ABORT</p>
+<h1>A navigation aborts the document</h1>
+<p>When a frame starts a navigation, the document it shows is
+<em>aborted</em>: its parse stops where it is, the scripts waiting for the
+parse never run, it reads <code>readyState</code> "complete" (heard once,
+as a <code>readystatechange</code>), and it never hears its
+<code>DOMContentLoaded</code> or <code>load</code>. What it had already
+read stays, styled and with its pictures and frames, and its other
+scripts and timers run on. Each frame below navigates to an answer with
+no content (<code>204</code>), so it keeps the aborted document where you
+can see it. It needs no pressing: wait about fifteen seconds for the
+lines. Every line should read <code>pass</code>, as it does in other
+browsers; the title says how many passed. A <code>FAIL</code> line says
+what it saw in brackets.</p>
+<p>What to look at in the frames: the left frame shows a green line, a
+red square (its picture) and a small frame reading "the frame inside", and no line
+reading "after the cut". The right frame shows "the second
+navigation". The third frame is removed as part of its line.</p>
+<p>Served: it wants <code>tools/pages</code> served by
+<code>tools/pages_serve.py</code>, which answers <code>?status=204</code>
+and <code>?delay=</code> on any address. Opened as a local file every
+line says it was not checked; with <code>frames = off</code> the lines
+say the frames have no document of their own. Each line goes to the
+console too.</p>
+<p id="step">starting</p>
+<ol id="out"></ol>
+<iframe id="cut" src="frames-abort-cut.html"></iframe>
+<iframe id="twice" src="frames-abort-twice.html"></iframe>
+<script>
+var out = document.getElementById('out'), stepText = document.getElementById('step');
+var served = location.protocol === 'http:' || location.protocol === 'https:';
+var lines = [], loads = {cut: 0, twice: 0, held: 0};
+['cut', 'twice'].forEach(function (id) {
+    document.getElementById(id).addEventListener('load', function () { loads[id]++; });
+});
+
+function line(what, ok) {
+    lines.push([what, ok]);
+    var li = document.createElement('li');
+    li.className = ok === null ? 'note' : ok ? 'pass' : 'fail';
+    li.textContent = (ok === null ? '-- ' : ok ? 'pass ' : 'FAIL ') + lines.length + '. ' + what;
+    out.appendChild(li);
+    console.log(li.textContent);
+}
+function said(v) { return '[' + String(v).slice(0, 120) + ']'; }
+function win(id) { try { return document.getElementById(id).contentWindow; } catch (e) { return null; } }
+function own(w) { try { return w && w.L ? w : null; } catch (e) { return null; } }
+
+var steps = [
+    function (next) {
+        // The cut frame navigated itself to a 204 while its parse waited
+        // for a slow script: by now the script has arrived and was let go.
+        stepText.textContent = 'now: the cut document';
+        var w = own(win('cut'));
+        if (!w) { line('the cut document: not checked, the frame has no document of its own here (frames off?)', null); next(); return; }
+        var d = w.document, kid = '-', colour = '-', timing = '-';
+        try { kid = d.getElementById('c').contentDocument.body.textContent.trim(); } catch (e) { kid = 'x:' + e.name; }
+        try { colour = w.getComputedStyle(d.getElementById('s')).color; } catch (e) {}
+        try {
+            var n = w.performance.getEntriesByType('navigation')[0];
+            timing = n ? 'interactive ' + (n.domInteractive > 0 ? 'set' : '0') + ', complete ' +
+                         (n.domComplete > 0 ? 'set' : '0') + ', load ' + (n.loadEventStart > 0 ? 'set' : '0') : 'none';
+        } catch (e) {}
+        line('the frame\'s navigation aborted its document: it reads complete, heard that once, and no ' +
+             'DOMContentLoaded or load, nor its iframe (readyState ' + d.readyState + ', heard ' + said(w.L.join(' ')) +
+             ', iframe loads ' + loads.cut + ')',
+             d.readyState === 'complete' && w.L.join(' ') === 'rs:complete' && loads.cut === 0);
+        line('its parse stopped at the cut: the waiting script and the defer script never ran, and nothing ' +
+             'after them was read (slow ' + said(w.slowRan) + ', defer ' + said(w.deferRan) + ', after ' +
+             (d.getElementById('after') ? 'there' : 'absent') + ')',
+             w.slowRan === undefined && w.deferRan === undefined && !d.getElementById('after'));
+        line('its async script and its timers run on (async ' + said(w.asyncRan) + ', timer ' +
+             (w.kt > 0 ? 'running' : 'stopped') + ')', w.asyncRan === true && w.kt > 0);
+        // The picture, the red square, is judged by eye: in yonder a
+        // frame's img is drawn but not told to its scripts (DEBTS.md).
+        line('what it had read is shown: styled by a sheet that arrived after the cut, with its own frame ' +
+             '(colour ' + said(colour) + ', frame ' + said(kid) + '); its picture is the red square',
+             colour === 'rgb(0, 128, 0)' && kid === 'the frame inside');
+        line('its navigation timing has domComplete and no more (' + timing + ')',
+             timing === 'interactive 0, complete set, load 0');
+        next();
+    },
+    function (next) {
+        // The second frame asked for two navigations, one at once after
+        // the other: one abort, one event.
+        stepText.textContent = 'now: two navigations';
+        var w = own(win('twice'));
+        if (!w) { line('two navigations: not checked, the frame has no document of its own here (frames off?)', null); next(); return; }
+        line('two navigations before either answered abort the document once (heard ' + said(w.L.join(' ')) +
+             ', readyState ' + w.document.readyState + ', iframe loads ' + loads.twice + ')',
+             w.L.join(' ') === 'rs:complete' && w.document.readyState === 'complete' && loads.twice === 0);
+        next();
+    },
+    function (next) {
+        // A frame still loading is removed: a script holding its document
+        // reads it complete.
+        stepText.textContent = 'now: a removed frame';
+        var f = document.createElement('iframe');
+        f.src = 'frames-abort-held.html';
+        document.querySelector('main').appendChild(f);
+        setTimeout(function () {
+            var d = null, before = '-';
+            try { d = f.contentWindow.L ? f.contentDocument : null; before = d.readyState; } catch (e) {}
+            if (!d) { line('a removed frame: not checked, it has no document of its own here (frames off?)', null); f.remove(); next(); return; }
+            f.remove();
+            setTimeout(function () {
+                line('a frame removed while loading leaves its document reading complete (before ' + before +
+                     ', after ' + d.readyState + ')', before === 'loading' && d.readyState === 'complete');
+                next();
+            }, 500);
+        }, 1500);
+    }
+];
+
+function finish() {
+    var passed = 0, counted = 0;
+    for (var i = 0; i < lines.length; i++)
+        if (lines[i][1] !== null) { counted++; if (lines[i][1]) passed++; }
+    document.title = 'Frames - abort ' + passed + '/' + counted;
+    console.log('RESULT ' + document.title);
+    stepText.textContent = 'finished';
+}
+function run(i) {
+    if (i >= steps.length) { finish(); return; }
+    steps[i](function () { run(i + 1); });
+}
+if (!served) {
+    for (var i = 0; i < 7; i++)
+        line('not checked: opened as a local file, where nothing answers 204 or waits', null);
+    finish();
+} else {
+    // The slow script answers after four seconds; the lines are read at
+    // seven, when it has come and been let go.
+    setTimeout(function () { run(0); }, 7000);
+}
+</script>
+</main>

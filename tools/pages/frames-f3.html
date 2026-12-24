@@ -66,8 +66,16 @@ another origin; as a local file it is too.</li>
 (<i>served</i>): a navigation answered <code>204</code> or
 <code>205</code> makes no document. The page sends itself and its frame
 to such answers by itself, staying where it is, and after about twenty
-seconds shows eleven lines. As a local file every line says it was not
+seconds shows twelve lines. As a local file every line says it was not
 checked.</li>
+<li><a href="frames-abort.html">frames-abort.html</a>
+(<i>served</i>): a frame's navigation aborts the document it shows. Two
+frames navigate to <code>204</code> answers by themselves and keep their
+aborted documents: the left one shows a green line, a picture and a
+small frame, and nothing after the cut; the right one shows "the second
+navigation". After about seven seconds it shows seven lines, the last
+one for a third frame it removes. As a local file every line says it was
+not checked.</li>
 <li><a href="frames-storage.html">frames-storage.html</a>
 (<i>served</i>): the page and its frames of its origin share one
 <code>localStorage</code>, read in the same task, and each hears the

@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames-abort's cut document</title>
+<!-- frames-abort.html's left frame. Its parse waits for a slow script
+     (pages_serve.py's ?delay); meanwhile a timer navigates the frame to a
+     204, which aborts this document there. It logs what it hears in L and
+     runs (kt); its sheet is inserted by script, so it holds back no script
+     and arrives after the cut. -->
+<script>
+window.kt = 0; setInterval(function () { kt++; }, 10);
+window.L = [];
+document.addEventListener('readystatechange', function () { L.push('rs:' + document.readyState); });
+addEventListener('DOMContentLoaded', function () { L.push('dcl'); });
+addEventListener('load', function () { L.push('load'); });
+var sheet = document.createElement('link');
+sheet.rel = 'stylesheet';
+sheet.href = 'frames-abort.css?delay=1500';
+document.head.appendChild(sheet);
+</script>
+<style>body{margin:4px;font:15px sans-serif}iframe{width:200px;height:40px;border:1px solid #b9ae98}</style>
+<p id="s">a line read before the cut, green once its sheet arrives</p>
+<img id="i" src="poster-red.png" width="40" height="40" alt="a picture">
+<iframe id="c" src="frames-abort-inside.html"></iframe>
+<script defer src="frames-abort-defer.js"></script>
+<script async src="frames-abort-async.js?delay=1000"></script>
+<script>setTimeout(function () { location.href = 'frames-abort.html?status=204'; }, 300);</script>
+<script src="frames-abort-slow.js?delay=4000"></script>
+<p id="after">after the cut: this line should not be shown</p>
