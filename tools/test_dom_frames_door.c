@@ -10,6 +10,7 @@
 #include <dom/canvas.h>
 #include <dom/dom.h>
 #include <dom/frames.h>
+#include <dom/media.h>
 #include <dom/windows.h>
 #include <html/html.h>
 #include <page/page.h>
@@ -781,16 +782,42 @@ static void door_departure_cases(door_settled_fn settled)
     door_check(settled(), "frames door departure: teardown returns every allocation");
 }
 
+/* A network that answers nothing by itself: it records what it was asked
+ * and what was cancelled. */
+typedef struct {
+    unsigned started, cancelled;
+    uint32_t tokens[4];
+    uint64_t ids[4], cancelled_ids[4];
+} DoorNet;
+
+static uint64_t door_net_start(void *opaque, const os64_dom_request_t *request, uint32_t token)
+{
+    (void)request;
+    DoorNet *n = opaque;
+    if (n->started >= 4) return 0;
+    n->tokens[n->started] = token;
+    n->ids[n->started] = 100 + n->started;
+    return n->ids[n->started++];
+}
+
+static void door_net_cancel(void *opaque, uint64_t id)
+{
+    DoorNet *n = opaque;
+    if (n->cancelled < 4) n->cancelled_ids[n->cancelled] = id;
+    n->cancelled++;
+}
+
 /* A CALLBACK THAT CAN NEVER RUN (libdom report.c d_capture_retired): the
  * page registers a removed frame's functions on its own live window. Each
  * registration answers as a live one does and the callback never runs, as
- * Chrome 159 and Firefox answer (frames-f3 kit chrome_f36b.txt, the A
- * rows): a timer, a frame and an idle callback their handles, the rest
- * undefined, a handler read back as set. A remove finds nothing, an
- * aborted signal stays quiet, and the ones the page registered while the
- * frame lived are refused when they would run (libjs realm_call). A
- * NodeFilter, whose answer the call needs at once, throws Chrome's Error
- * (chrome_f36b_ce.txt, `A TreeWalker filter`). */
+ * Chrome 159 answers (frames-f3 kit chrome_f36b.txt, the A rows): a timer,
+ * a frame and an idle callback their handles, the rest undefined, a
+ * handler read back as set. A remove finds nothing, an aborted signal
+ * stays quiet, and the ones the page registered while the frame lived are
+ * refused when they would run (libjs realm_call). A NodeFilter and a
+ * forEach, whose answers the call needs at once, throw Chrome's Error
+ * (chrome_f36b_ce.txt, `A TreeWalker filter`; chrome_f36b_e.txt, the H
+ * rows). */
 static void door_retired_callback_cases(door_settled_fn settled)
 {
     DoorPage page;
@@ -832,6 +859,18 @@ static void door_retired_callback_cases(door_settled_fn settled)
         "let walked;try{document.createTreeWalker(document.body,1,dead('filter')).nextNode()}catch(e){walked=e}"
         "assert(walked&&walked.name==='Error'&&walked.message==='The provided callback is no longer runnable.',"
         "'a filter that can never run throws as Chrome does: '+walked);"
+        "const fd=new FormData();fd.append('a','1');"
+        "for(const [k,o] of [['URLSearchParams',new URLSearchParams('a=1')],['Headers',new Headers({a:'1'})],['FormData',fd]]){"
+        "let each;try{o.forEach(dead(k))}catch(e){each=e}"
+        "assert(each&&each.name==='Error'&&each.message==='The provided callback is no longer runnable.',"
+        "k+'.forEach throws as Chrome does: '+each)}"
+        /* A live object whose method is the frame's: Chrome runs both
+         * (DEBTS, "A retired realm's code is refused"). */
+        "let accepted;try{accepted=document.createTreeWalker(document.body,1,{acceptNode:dead('acceptNode')}).nextNode()}"
+        "catch(e){accepted=e}"
+        "assert(accepted instanceof Error&&accepted.name==='InvalidStateError',"
+        "'a live filter object\\'s retired acceptNode: '+accepted);"
+        "addEventListener('x',{handleEvent:dead('handleEvent')});"
         "dispatchEvent(new Event('x'));dispatchEvent(new Event('early'));"
         "document.body.dispatchEvent(new Event('click'));"
         "document.body.appendChild(document.createElement('p'));",
@@ -842,6 +881,16 @@ static void door_retired_callback_cases(door_settled_fn settled)
         os64_dom_idle_run(page.binding, &out);
         os64_dom_message_fire(page.binding, &out);
     }
+    /* The media key the session's kept handler stands for: the call meets
+     * the refusal and says nothing, and the handler keeps the action's
+     * place, so the browser's own answer does not run in its stead. */
+    os64_js_outcome_t press;
+    door_check(os64_dom_media_session_action(page.binding, OS64_DOM_MEDIA_SESSION_PLAY, &press) &&
+        press.status == OS64_JS_OK, "frames door retired callback: a play press meets the refusal quietly");
+    os64_dom_media_session_t session;
+    door_check(os64_dom_media_session_state(page.binding, &session) &&
+        (session.handled & (1u << OS64_DOM_MEDIA_SESSION_PLAY)) != 0,
+        "frames door retired callback: the kept handler still answers play, the default with it");
     door_run(page.realm, "assert(box.n===0,box.why.join());",
         "frames door retired callback: none of them ran, the ones registered while the frame lived included");
     door_check(os64_dom_timer_next(page.binding) == UINT64_MAX && os64_dom_animation_next(page.binding) == UINT64_MAX &&
@@ -851,51 +900,94 @@ static void door_retired_callback_cases(door_settled_fn settled)
     door_check(settled(), "frames door retired callback: teardown returns every allocation");
 }
 
+static void door_still_view(void *opaque, os64_dom_view_t *out)
+{
+    (void)opaque;
+    *out = (os64_dom_view_t){.width = 100, .height = 50};
+}
+
 /* A PROMISE A MEMBER'S STEPS MAKE IS ITS RECEIVER'S (libdom internal.h
  * d_object_realm): the page keeps a frame's promise-returning members,
- * removes the frame, and calls each on its own objects. The steps'
- * promise is the page's realm's and settles, a rejection the steps make
- * the page's too, while a refusal before the steps (an argument that does
- * not convert, a body already read, a name that is no custom element's)
- * is a promise of the removed frame's realm rejected with its error:
- * every row is Chrome 159's (frames-f3 kit chrome_f36b_d.txt, the D rows,
- * which a live frame's member answers alike in its DL rows). This host
- * has no network, so its fetch is refused at the start, a step: the
- * page's TypeError by the same rule, as a network error's is. A promise of
- * the removed realm's that waited could never be settled, and neither
- * could a SubtleCrypto answer whose settle queue was asked for from it:
- * the refused digest goes first, so it is what asks. */
-static void door_kept_promise_cases(door_settled_fn settled)
+ * removes the frame or navigates it away, and calls each on its own
+ * objects. The steps' promise is the page's realm's and settles, its value
+ * and a rejection the steps make the page's too, a streamed body's
+ * included, while a refusal before the steps (an argument that does not
+ * convert, a body already read, a name that is no custom element's, a
+ * document with no fullscreen element) is a promise of the frame's realm
+ * rejected with its error, and so is fetch's every network error, the
+ * start the host refuses and the answer that is one: every row is Chrome
+ * 159's (frames-f3 kit chrome_f36b_d.txt, the D rows; chrome_f36b_e.txt
+ * and chrome_f36b_enav.txt, the E rows, a removed frame's and a navigated
+ * one's alike). A promise of the retired realm's that waited could never
+ * be settled, and neither could a SubtleCrypto answer whose settle queue
+ * was asked for from it: the refused digest goes first, so it is what
+ * asks. */
+static void door_kept_promise_run(door_settled_fn settled, bool navigated)
 {
+    const char *gone = navigated ? "frames door kept promise (navigated)" : "frames door kept promise (removed)";
+    char name[160];
     DoorPage page;
     os64_js_outcome_t out;
-    door_check(door_open(&page, true, true) && door_root(&page), "frames door kept promise: parent");
+    snprintf(name, sizeof(name), "%s: parent", gone);
+    door_check(door_open(&page, true, true) && door_root(&page), name);
+    /* A view, so that the view steps run and settle fullscreen's promise. */
+    os64_dom_view_provider_t view = {.read = door_still_view};
+    os64_dom_set_view(page.binding, &view);
     const os64_html_node_t *one = door_find(page.document->document, "one");
     os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
     os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
-    door_check(c1 != NULL, "frames door kept promise: a child");
+    snprintf(name, sizeof(name), "%s: a child", gone);
+    door_check(c1 != NULL, name);
+    snprintf(name, sizeof(name), "%s: the frame's members kept", gone);
     door_run(first.realm,
-        "parent.km={fetch,text:Response.prototype.text,blob:Blob.prototype.text,decode:HTMLImageElement.prototype.decode,"
+        "parent.km={fetch,text:Response.prototype.text,json:Response.prototype.json,"
+        "arrayBuffer:Response.prototype.arrayBuffer,bytes:Response.prototype.bytes,blob:Blob.prototype.text,"
+        "blobAB:Blob.prototype.arrayBuffer,blobBytes:Blob.prototype.bytes,decode:HTMLImageElement.prototype.decode,"
         "wd:CustomElementRegistry.prototype.whenDefined,replace:CSSStyleSheet.prototype.replace,"
         "lock:ScreenOrientation.prototype.lock,fs:Element.prototype.requestFullscreen,"
+        "exitFs:Document.prototype.exitFullscreen,"
         "play:HTMLMediaElement.prototype.play,digest:crypto.subtle&&SubtleCrypto.prototype.digest,"
-        "P:Promise.prototype,E:Error,T:TypeError,X:DOMException};",
-        "frames door kept promise: the frame's members kept");
-    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door kept promise: the frame is removed");
+        "P:Promise.prototype,O:Object};",
+        name);
+    if (navigated) {
+        os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+        snprintf(name, sizeof(name), "%s: the frame is navigated away", gone);
+        door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK, name);
+    } else {
+        snprintf(name, sizeof(name), "%s: the frame is removed", gone);
+        door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, name);
+    }
+    DoorNet net = {0};
+    os64_dom_network_t network = {.start = door_net_start, .cancel = door_net_cancel, .opaque = &net};
+    os64_dom_set_network(page.binding, &network);
+    snprintf(name, sizeof(name), "%s: each member called on the page's own object", gone);
     door_run(page.realm,
         "globalThis.r={};globalThis.mine={};"
-        "const whose=v=>v instanceof Promise?'page':Object.getPrototypeOf(v)===km.P?'frame':'other',"
-        "of=e=>e instanceof Error&&!(e instanceof km.E)?'page':e instanceof km.E?'frame':'other';"
-        "const s=(k,f)=>{try{const p=f();mine[k]=whose(p);r[k]='none';"
-        "p.then(()=>r[k]='ok',e=>r[k]='rejected:'+e.name+':'+of(e))}catch(e){r[k]='threw '+e.name}};"
+        "const whose=v=>v instanceof Promise?'page':Object.getPrototypeOf(v)===km.P?'frame':'other';"
+        "globalThis.of=v=>v===null||(typeof v!=='object'&&typeof v!=='function')?'prim':"
+        "v instanceof Object?'page':v instanceof km.O?'frame':'other';"
+        "globalThis.s=(k,f)=>{try{const p=f();mine[k]=whose(p);r[k]='none';"
+        "p.then(v=>r[k]='ok:'+of(v),e=>r[k]='rejected:'+e.name+':'+of(e))}catch(e){r[k]='threw '+e.name}};"
+        "const json=()=>new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array([123,34,97,34,58,49,125]));c.close()}}));"
         "s('fetch',()=>km.fetch.call(window,'https://a.test/x'));"
+        "s('fetch error',()=>km.fetch.call(window,'https://a.test/y'));"
         "s('text',()=>km.text.call(new Response('x')));"
+        "s('json',()=>km.json.call(new Response('{\"a\":1}')));"
+        "s('json bad',()=>km.json.call(new Response('{')));"
+        "s('arrayBuffer',()=>km.arrayBuffer.call(new Response('x')));"
+        "s('bytes',()=>km.bytes.call(new Response('x')));"
+        "s('text streamed',()=>km.text.call(json()));"
+        "s('json streamed',()=>km.json.call(json()));"
+        "s('arrayBuffer streamed',()=>km.arrayBuffer.call(json()));"
         "s('blob',()=>km.blob.call(new Blob(['x'])));"
+        "s('blob arrayBuffer',()=>km.blobAB.call(new Blob(['x'])));"
+        "s('blob bytes',()=>km.blobBytes.call(new Blob(['x'])));"
         "s('decode',()=>km.decode.call(new Image()));"
         "s('wd',()=>km.wd.call(customElements,'kept-x'));customElements.define('kept-x',class extends HTMLElement{});"
         "s('replace',()=>km.replace.call(new CSSStyleSheet(),'p{}'));"
         "s('lock',()=>km.lock.call(screen.orientation,'any'));"
         "s('fs',()=>km.fs.call(document.body));"
+        "s('exitFs',()=>km.exitFs.call(document));"
         "s('play',()=>km.play.call(document.createElement('audio')));"
         "if(km.digest)s('digest bad',()=>km.digest.call(crypto.subtle,'nope',new Uint8Array(1)));"
         "if(km.digest)s('digest',()=>km.digest.call(crypto.subtle,'SHA-1',new Uint8Array(1)));"
@@ -903,26 +995,119 @@ static void door_kept_promise_cases(door_settled_fn settled)
         "s('text used',()=>{const b=new Response('x');b.text();return km.text.call(b)});"
         "s('wd bad',()=>km.wd.call(customElements,'nodash'));"
         "s('lock none',()=>km.lock.call(screen.orientation));",
-        "frames door kept promise: each member called on the page's own object");
+        name);
+    /* The host answers the first fetch and fails the second; with no
+     * network, the third is refused at its start. */
+    snprintf(name, sizeof(name), "%s: the host was asked for both fetches", gone);
+    door_check(net.started == 2, name);
+    os64_dom_response_t ok = {.ok = true, .type = WAY_TYPE_BASIC, .status = 200, .status_text = "OK",
+        .url = "https://a.test/x", .has_body = true, .body = "hi", .body_length = 2};
+    os64_dom_response_t failed = {.ok = false};
+    snprintf(name, sizeof(name), "%s: the host answers both", gone);
+    door_check(os64_dom_fetched(page.binding, net.tokens[0], &ok, &out) == OS64_JS_OK &&
+        os64_dom_fetched(page.binding, net.tokens[1], &failed, &out) == OS64_JS_OK, name);
+    os64_dom_set_network(page.binding, NULL);
+    snprintf(name, sizeof(name), "%s: a fetch with no network", gone);
+    door_run(page.realm, "s('fetch refused',()=>km.fetch.call(window,'https://a.test/z'));", name);
     for (unsigned turn = 0; turn < 3; turn++) {
         os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out);
+        os64_dom_animation_fire(page.binding, UINT64_MAX / 2, 16667, &out);
         os64_dom_idle_run(page.binding, &out);
+        while (os64_dom_media_fire(page.binding, &out) || os64_dom_view_step(page.binding, &out)) {
+        }
+    }
+    snprintf(name, sizeof(name), "%s: each promise, value and reason is the page's or the frame's as Chrome's", gone);
+    door_run(page.realm,
+        "const J=JSON.stringify(r)+JSON.stringify(mine);"
+        "const want={fetch:'ok:page','fetch error':'rejected:TypeError:frame','fetch refused':'rejected:TypeError:frame',"
+        "text:'ok:prim',json:'ok:page','json bad':'rejected:SyntaxError:page',arrayBuffer:'ok:page',bytes:'ok:page',"
+        "'text streamed':'ok:prim','json streamed':'ok:page','arrayBuffer streamed':'ok:page',"
+        "blob:'ok:prim','blob arrayBuffer':'ok:page','blob bytes':'ok:page',"
+        "decode:'rejected:EncodingError:page',wd:/^ok/,replace:/^ok/,lock:'rejected:NotSupportedError:page',"
+        "fs:'rejected:TypeError:page',exitFs:'rejected:TypeError:frame',play:'rejected:NotAllowedError:page',"
+        "digest:/^ok/,'fetch none':/^rejected:\\w+:frame$/,'text used':/^rejected:\\w+:frame$/,"
+        "'wd bad':/^rejected:\\w+:frame$/,'lock none':/^rejected:\\w+:frame$/,'digest bad':/^rejected:\\w+:frame$/};"
+        "const before=['exitFs','fetch none','text used','wd bad','lock none','digest bad'];"
+        "for(const k in want){if(!(k in mine)&&k.startsWith('digest'))continue;"
+        "assert(mine[k]===(before.includes(k)?'frame':'page'),k+': whose promise '+J);"
+        "const w=want[k];assert(typeof w==='string'?r[k]===w:w.test(r[k]),k+': '+r[k]+' '+J)}",
+        name);
+    door_close(&page);
+    snprintf(name, sizeof(name), "%s: teardown returns every allocation", gone);
+    door_check(settled(), name);
+}
+
+static void door_kept_promise_cases(door_settled_fn settled)
+{
+    door_kept_promise_run(settled, false);
+    door_kept_promise_run(settled, true);
+}
+
+static const char *door_chrome_agent(void *opaque)
+{
+    (void)opaque;
+    return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+           "Chrome/159.0.0.0 Safari/537.36";
+}
+
+/* THE PAGE'S MEMBER ON A REMOVED FRAME'S OBJECT: the frame hands the page
+ * its objects and is removed, and the page calls its own promise members
+ * on them. None throws, and none runs a job in the retired realm: each
+ * answers as the DEBTS row "The page's members on a removed frame's
+ * objects settle where Chrome waits or refuses" records beside Chrome
+ * 159's (frames-f3 kit chrome_f36b_e.txt, the G rows).
+ * getHighEntropyValues and replace are Chrome's exactly. */
+static void door_retired_receiver_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door retired receiver: parent");
+    os64_dom_set_user_agent(page.binding, door_chrome_agent, NULL);
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_set_user_agent(first.binding, door_chrome_agent, NULL);
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door retired receiver: a child");
+    door_run(first.realm,
+        "parent.fo={uad:navigator.userAgentData,resp:new Response('x'),blob:new Blob(['x']),img:new Image(),"
+        "audio:document.createElement('audio'),subtle:crypto.subtle,sheet:new CSSStyleSheet(),"
+        "P:Promise.prototype,O:Object};",
+        "frames door retired receiver: the frame's objects kept");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK,
+        "frames door retired receiver: the frame is removed");
+    door_run(page.realm,
+        "globalThis.r={};globalThis.mine={};"
+        "const whose=v=>v instanceof Promise?'page':Object.getPrototypeOf(v)===fo.P?'frame':'other';"
+        "const of=v=>v===null||(typeof v!=='object'&&typeof v!=='function')?'prim':"
+        "v instanceof Object?'page':v instanceof fo.O?'frame':'other';"
+        "const s=(k,f)=>{try{const p=f();mine[k]=whose(p);r[k]='none';"
+        "p.then(v=>r[k]='ok:'+of(v),e=>r[k]='rejected:'+e.name+':'+of(e))}catch(e){r[k]='threw '+e.name}};"
+        "s('text',()=>Response.prototype.text.call(fo.resp));"
+        "s('blob',()=>Blob.prototype.text.call(fo.blob));"
+        "s('decode',()=>HTMLImageElement.prototype.decode.call(fo.img));"
+        "s('play',()=>HTMLMediaElement.prototype.play.call(fo.audio));"
+        "if(crypto.subtle)s('digest',()=>SubtleCrypto.prototype.digest.call(fo.subtle,'SHA-1',new Uint8Array(1)));"
+        "s('high',()=>NavigatorUAData.prototype.getHighEntropyValues.call(fo.uad,['platformVersion']));"
+        "s('replace',()=>CSSStyleSheet.prototype.replace.call(fo.sheet,'p{}'));",
+        "frames door retired receiver: each of the page's members called on the frame's object");
+    for (unsigned turn = 0; turn < 3; turn++) {
+        os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out);
+        os64_dom_animation_fire(page.binding, UINT64_MAX / 2, 16667, &out);
+        os64_dom_idle_run(page.binding, &out);
+        while (os64_dom_media_fire(page.binding, &out) || os64_dom_view_step(page.binding, &out)) {
+        }
     }
     door_run(page.realm,
         "const J=JSON.stringify(r)+JSON.stringify(mine);"
-        "for(const k of ['fetch','text','blob','decode','wd','replace','lock','fs','play','digest'])"
-        "if(k in mine)assert(mine[k]==='page',k+': the page\\'s promise '+J);"
-        "for(const k of ['fetch','text','blob','decode','wd','replace','lock','digest'])"
-        "if(k in mine)assert(r[k]!=='none',k+' settles '+J);"
-        "assert(r.text==='ok'&&r.blob==='ok'&&r.wd==='ok'&&r.replace==='ok'&&(!('digest' in r)||r.digest==='ok'),J);"
-        "assert(r.decode==='rejected:EncodingError:page'&&r.lock==='rejected:NotSupportedError:page'&&"
-        "r.fetch==='rejected:TypeError:page',"
-        "'what the steps reject with is the page\\'s '+J);"
-        "for(const k of ['fetch none','text used','wd bad','lock none','digest bad'])"
-        "if(k in mine)assert(mine[k]==='frame'&&/^rejected:\\w+:frame$/.test(r[k]),k+': a refusal before the steps is the frame\\'s '+J);",
-        "frames door kept promise: the steps' promises are the page's and settle, a refusal the frame's");
+        "for(const k in r)assert(!r[k].startsWith('threw'),k+' throws nothing '+J);"
+        "assert(mine.high==='frame'&&r.high==='none','getHighEntropyValues: the frame\\'s promise, never settled '+J);"
+        "const want={text:'ok:prim',blob:'ok:prim',decode:'rejected:EncodingError:frame',"
+        "play:'rejected:AbortError:frame',digest:'ok:frame',replace:'ok:frame'};"
+        "for(const k in want){if(!(k in mine))continue;"
+        "assert(mine[k]==='frame',k+': the frame\\'s promise, '+mine[k]);assert(r[k]===want[k],k+': '+r[k])}",
+        "frames door retired receiver: none throws, and each answers as booked");
     door_close(&page);
-    door_check(settled(), "frames door kept promise: teardown returns every allocation");
+    door_check(settled(), "frames door retired receiver: teardown returns every allocation");
 }
 
 /* THE HOST'S HOOK: a script's own iframe answers in the same script. */
@@ -3043,31 +3228,6 @@ static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
 static const char door_blank_html[] = "<html><head></head><body></body></html>";
 static const char door_arrived_html[] =
     "<!doctype html><html><head><title>arrived</title></head><body><p id=arrived>here</p></body></html>";
-
-/* A network that answers nothing by itself: it records what it was asked
- * and what was cancelled. */
-typedef struct {
-    unsigned started, cancelled;
-    uint32_t tokens[4];
-    uint64_t ids[4], cancelled_ids[4];
-} DoorNet;
-
-static uint64_t door_net_start(void *opaque, const os64_dom_request_t *request, uint32_t token)
-{
-    (void)request;
-    DoorNet *n = opaque;
-    if (n->started >= 4) return 0;
-    n->tokens[n->started] = token;
-    n->ids[n->started] = 100 + n->started;
-    return n->ids[n->started++];
-}
-
-static void door_net_cancel(void *opaque, uint64_t id)
-{
-    DoorNet *n = opaque;
-    if (n->cancelled < 4) n->cancelled_ids[n->cancelled] = id;
-    n->cancelled++;
-}
 
 /* The about:blank a frame is born with, of origin a.test, with Range on so
  * that the Selection holds a range, its load done, in an initial context
@@ -6188,6 +6348,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_departure_cases(settled);
     door_retired_callback_cases(settled);
     door_kept_promise_cases(settled);
+    door_retired_receiver_cases(settled);
     door_wanted_cases(settled);
     door_act_cases(settled);
     door_classic_cases(settled);
