@@ -441,7 +441,7 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
      * the navigable's loading: the request waiting on its context, and a
      * `src` or `srcdoc` set and not yet followed (the pair a request
      * replacing a set clears: context_navigate). A load the host has
-     * already taken it ends itself as it prepares the reopen. A top-level
+     * already taken ends itself as it prepares the reopen. A top-level
      * window's own ask goes on, as in Chrome 159 (chrome_f315.txt topopen,
      * h3, g3). */
     DBrowsingContext *context = window->browsing_context;

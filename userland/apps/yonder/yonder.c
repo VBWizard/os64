@@ -6921,9 +6921,10 @@ static void frame_load_finish(Page *c)
 }
 
 // A FRAME'S NAVIGATION ANSWERED 204 OR 205 MAKES NO DOCUMENT: the load
-// ends, the frame keeps the document it shows, aborted at the navigation's
-// start (frame_abort) and still live, and its iframe hears no `load` for
-// it, as in Chrome 159. A frame its parent's count holds owes its release
+// ends, the frame keeps the document it shows, still live (one the
+// navigation's start found loading was aborted there, frame_abort; a born
+// about:blank was not), and its iframe hears no `load` for it, as in
+// Chrome 159. A frame its parent's count holds owes its release
 // (FRAME_OWES_RELEASE): it leaves that count at its turn once nothing
 // holds the kept document (its own frames, and the sheets of one a
 // navigation parsed: frame_release_ready), so the parent's `load` waits

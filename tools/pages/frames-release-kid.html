@@ -9,6 +9,9 @@ var l = document.createElement('link');
 l.rel = 'stylesheet';
 l.href = 'frames-release-held.css?delay=4000&k=parsed';
 document.head.appendChild(l);
-addEventListener('DOMContentLoaded', function () { location.href = 'frames-nocontent.html?status=204&k=parsed'; });
+addEventListener('DOMContentLoaded', function () {
+    parent.asking();
+    location.href = 'frames-nocontent.html?status=204&k=parsed';
+});
 </script>
 <p>parsed</p>

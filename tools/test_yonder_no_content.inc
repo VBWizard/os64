@@ -410,6 +410,49 @@ static void no_content_release_cases(void) {
     (void)script_land("never.js","");
     load_drop();
 
+    /* Held by a frame of its own until that frame's document loads: the
+     * release goes with that load, before the parent's wait runs out. */
+    fake_answer(NULL,"http://fixture.test/g.html",200,"Content-Type: text/html\r\n","<p id=g>g</p>");
+    s_frames_slow_url="http://fixture.test/g.html";
+    a=nc_hold_open(NC_HOLD_KID "<iframe id=g src=g.html></iframe>");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(nc_held(a) && a->frames_loading==1,
+          "no content release: the kept document's own frame, its document not yet answered, holds the release");
+    s_frames_slow_url=NULL;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"page") && a!=NULL && !a->frame_counted && !a->frame_held &&
+          a->frames_loading==0 && !(a->frame_events_owed&FRAME_OWES_RELEASE) && s_frames_count_broken==broken,
+          "no content release: that frame's document loaded, the release goes with it, the count left once");
+    load_drop();
+
+    /* A new navigation while it is owed drops the release: the kept
+     * document's sheet landing while the next document is still out lets
+     * nothing go, and the parent's load waits for that document (Chrome
+     * 159: wa2, s). */
+    a=nc_hold_open(NC_HOLD_KID);
+    fake_answer(NULL,"http://fixture.test/slow.html",200,"Content-Type: text/html\r\n","<p id=x>slow</p>");
+    s_frames_slow_url="http://fixture.test/slow.html";
+    (void)frames_js("document.getElementById('a').src='slow.html'");
+    fload_settle();
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frame_counted &&
+          !(a->frame_events_owed&FRAME_OWES_RELEASE) && s_frames_count_broken==broken,
+          "no content release: the kept document's sheet landing after a new navigation lets nothing go");
+    s_frames_slow_url=NULL;
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"a,page") && a!=NULL && os64_streq(frames_text_in(a,"x"),"slow") &&
+          !a->frame_counted && s_frames_count_broken==broken,
+          "no content release: the next document's load lets the frame go, and the parent's load follows");
+    load_drop();
+
     /* A new navigation while it is owed: the next document's load lets the
      * frame go, and the parent's load waits for it. */
     a=nc_hold_open(NC_HOLD_KID);
@@ -484,10 +527,10 @@ static void no_content_release_cases(void) {
      * still out (Chrome 159: wa, wbs); one holding a frame still loading is
      * held (waf). Frame b holds the parent's load throughout, so the
      * release is read off the frame itself. */
-    static const struct { const char *how, *write; bool held; } written[]={
-        {"written and closed, a sheet out (wa)","d.write('<link rel=stylesheet href=held.css><p id=w>w</p>');d.close()",false},
-        {"written and not closed, a sheet out (wbs)","d.write('<link rel=stylesheet href=held.css><p id=w>x')",false},
-        {"written and closed, a frame of its own loading (waf)","d.write('<iframe src=g.html></iframe><p id=w>w</p>');d.close()",true},
+    static const struct { const char *how, *write; bool held, sheet; } written[]={
+        {"written and closed, a sheet out (wa)","d.write('<link rel=stylesheet href=held.css><p id=w>w</p>');d.close()",false,true},
+        {"written and not closed, a sheet out (wbs)","d.write('<link rel=stylesheet href=held.css><p id=w>x')",false,true},
+        {"written and closed, a frame of its own loading (waf)","d.write('<iframe src=g.html></iframe><p id=w>w</p>');d.close()",true,false},
     };
     for (size_t i=0;i<sizeof(written)/sizeof(written[0]);i++) {
         char code[300], what[200];
@@ -504,6 +547,23 @@ static void no_content_release_cases(void) {
         a=frames_of(load_root(),"a");
         snprintf(what,sizeof(what),"no content release: %s, the written document joins the parent's count",written[i].how);
         check(a!=NULL && a->frame_written && a->frame_counted && os64_streq(load_log(),"-"),what);
+        /* The frames' subresources step, with the mark the writing task
+         * left (task_begin; frames_js runs no task): a written document's
+         * sheet is asked for as it is written, closed or not, as Chrome 159
+         * asks it (wbs: its sheet-load before the close) and yonder in
+         * QEMU (the kit's f315c_wbs.sh), so the sheet is out when the
+         * navigation comes, and what lets the document go is its being
+         * written. */
+        s_frames_owed=true;
+        frames_resources();
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        snprintf(what,sizeof(what),"no content release: %s, %s",written[i].how,
+                 written[i].sheet ? "its sheet is out" : "no sheet is out");
+        check(a!=NULL && sheet_out("held.css")==written[i].sheet,what);
+        if (a!=NULL && sheet_out("held.css")!=written[i].sheet)
+            fprintf(stderr,"no content release: %s: nsheets %d due %llu\n",written[i].how,(int)a->nsheets,
+                    (unsigned long long)a->frame_sheets_due);
         (void)frames_js("document.getElementById('a').src='nc.php'");
         fload_settle();
         now_ms+=60;

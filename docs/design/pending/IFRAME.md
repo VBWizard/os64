@@ -2881,8 +2881,10 @@ with no script of the frame's running: an ask made inside a script waits
 for the frames' turn. `s_frames_abort_inside` counts a door run that
 found one, yonder's `d` reading prints it when it is not 0 ("aborted
 under their own script"), and the scripted host asserts 0 at its end. A
-kept aborted document is counted in the record's frames line as
-"stopped by a navigation". Where yonder and Chrome part, and the
+document a 204 or 205 left in place is counted in the record's frames
+line as "stopped by a navigation" (`Page.frame_kept`): an aborted one,
+and a born `about:blank` the answer kept, which was never aborted (§ No
+content). Where yonder and Chrome part, and the
 refusals before a start: DIVERGENCES.md, "A frame's navigation aborts
 its document at the frames' turn" and "A frame's navigation refused
 before it starts".

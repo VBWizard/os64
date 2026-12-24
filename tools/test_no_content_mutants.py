@@ -98,6 +98,13 @@ mutants = [
     ('leave-keeps-the-release', YONDER,
      "    c->frame_events_owed &= (uint8_t)~(FRAME_HOLDS_WAIT | FRAME_OWES_RELEASE);\n    if (!c->frame_counted)",
      "    c->frame_events_owed &= (uint8_t)~FRAME_HOLDS_WAIT;\n    if (!c->frame_counted)", NC),
+    ('navigation-keeps-release', YONDER,
+     "        frame_owe(c, FRAME_OWES_ABORTED);\n    }\n    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;",
+     "        frame_owe(c, FRAME_OWES_ABORTED);\n    }\n"
+     "    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT & ~FRAME_OWES_RELEASE);", NC),
+    ('count-tests-ignore-release', YONDER,
+     "#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_RELEASE)",
+     "#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)", NC),
     ('written-mark-outlives-its-document', YONDER,
      "    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = c->frame_written = false;",
      "    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;", NC),

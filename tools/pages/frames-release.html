@@ -23,10 +23,14 @@ script wrote with <code>document.open()</code> holds it for nothing but a
 frame inside it still loading. What to look at in the small frames:
 each late sheet turns its kept document's text blue when it lands, and
 the late frame shows "the frame's document"; the line, not the colour,
-says whether the page waited. It needs no pressing: wait about fifteen
-seconds for the lines. Every line should read <code>pass</code>, as it
-does in other browsers; the title says how many passed. A
-<code>FAIL</code> line says what it saw in brackets.</p>
+says whether the page waited. Each line also checks that its case
+happened: the 204 was asked for, the kept document is still there, its
+frame heard no load after the ask, and <code>document.open()</code> did
+not throw; a line where one of those went wrong fails and says which. It
+needs no pressing: wait about fifteen seconds for the lines. Every line
+should read <code>pass</code>, as it does in other browsers; the title
+says how many passed. A <code>FAIL</code> line says what it saw in
+brackets.</p>
 <p>Served: it wants <code>tools/pages</code> served by
 <code>tools/pages_serve.py</code>, which answers <code>?status=204</code>
 and <code>?delay=</code> on any address. Opened as a local file every
@@ -58,15 +62,15 @@ var cells = {
     open: ['a document document.open() wrote and left open, its sheet late', false],
     inner: ['a document document.open() wrote, a frame inside it late', true]
 };
-var order = ['parsed', 'written', 'open', 'inner'], heard = {};
+var order = ['parsed', 'written', 'open', 'inner'], heard = {}, wrongBy = {};
 function finish() {
     for (var i = 0; i < order.length; i++) {
         var k = order[i], c = cells[k], t = heard[k];
         if (t === undefined) { line(c[0] + ': its page never reported its load', false); continue; }
         if (t < 0) { line(c[0] + ': not checked, it has no document of its own here (frames off?)', null); continue; }
-        var waited = t >= 3.0;
+        var waited = t >= 3.0, against = wrongBy[k];
         line(c[0] + ': the page\'s load ' + (c[1] ? 'waits for it' : 'comes at the 204, not waiting for it') +
-             ' [load at ' + t.toFixed(1) + ' s]', waited === c[1]);
+             ' [load at ' + t.toFixed(1) + ' s' + (against ? '; ' + against : '') + ']', waited === c[1] && !against);
     }
     var passed = 0, counted = 0;
     for (var j = 0; j < lines.length; j++)
@@ -79,10 +83,27 @@ function finish() {
 addEventListener('message', function (e) {
     if (!e.data || e.data.release === undefined) return;
     heard[e.data.release] = e.data.t;
+    wrongBy[e.data.release] = e.data.against || '';
 });
+// The cells are frames: with frames off none has a document, and nothing
+// in them runs to report.
+function cellsHaveDocuments() {
+    var frames = document.getElementsByTagName('iframe');
+    for (var i = 0; i < frames.length; i++) {
+        var d = null;
+        try { d = frames[i].contentDocument; } catch (e) {}
+        if (d === null) return false;
+    }
+    return true;
+}
 if (!served) {
     for (var i = 0; i < order.length; i++) line(cells[order[i]][0] + ': not checked, the page is not served', null);
     document.title = 'Frames - release 0/0';
+} else if (!cellsHaveDocuments()) {
+    for (var i = 0; i < order.length; i++)
+        line(cells[order[i]][0] + ': not checked, the frames have no document of their own here (frames off?)', null);
+    document.title = 'Frames - release 0/0';
+    stepText.textContent = 'finished';
 } else {
     setTimeout(finish, 12000);
 }

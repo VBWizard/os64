@@ -6,7 +6,8 @@ readystatechange), the member's half (scripts.c yonder_scripts_abort,
 yonder_scripts_complete, yonder_frame_aborted_fire) and libdom's
 (os64_dom_abort), against the scripted-page host's abort cases
 (YONDER_FRAMES_ONLY=abort), its frame script cases (=scripts) and the
-DOM host's document cases (--document). A mutant is CAUGHT when
+DOM host's document and navigation authority cases (--document,
+--navigation-authority). A mutant is CAUGHT when
 its cases fail, and MISSED when they pass, which means a test is missing
 and gets written. A build failure is neither.
 
@@ -35,6 +36,7 @@ DOCUMENT = 'userland/libdom/document.c'
 ABORT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=abort bash tools/test_yonder_scripts_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
 DOM = 'bash tools/test_dom_host.sh --document'
+NAV = 'bash tools/test_dom_host.sh --navigation-authority'
 WINDOW = 'userland/libdom/window.c'
 
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
@@ -143,6 +145,11 @@ mutants = [
     ('open-keeps-src-mark', WINDOW,
      '        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);\n',
      '', ABORT),
+    # A top-level window's own request is libdom's case alone: yonder's
+    # root refuses open() after its parse.
+    ('open-cancels-root-ask', WINDOW,
+     '    if (context && context->parent) {\n        d_navigation_cancel(context);',
+     '    if (context) {\n        d_navigation_cancel(context);', NAV),
 ]
 
 caught, missed, unbuilt = [], [], []
