@@ -442,8 +442,8 @@ mutants = [
      '        if (s_frames_hosts_moved && root->first_child != NULL && !frames_heard(root))',
      '        if (false && root->first_child != NULL && !frames_heard(root))', CASES),
     ('frame-element-load-survives-navigation', YONDER,
-     '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)',
-     '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_ELEMENT_LOAD)', CASES),
+     '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_RELEASE)',
+     '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_RELEASE | FRAME_OWES_ELEMENT_LOAD)', CASES),
     # THE ROOT: inline with nothing loading; else it waits, bounded.
     ('root-load-waits-for-no-frame', YONDER,
      '    if (g.page.frames_loading > 0)\n        frames_wait_begin(',

@@ -68,19 +68,33 @@ mutants = [
      "    if (g.page.tree != NULL)\n        say_laid_out(g.laid_ms);\n    else\n        status_rest(\"\");\n}",
      "    status_rest(\"\");\n}", NC),
     # yonder, a frame: the document kept, no load heard, nothing its
-    # navigation's start dropped given back, its parent's count left.
+    # navigation's start dropped given back, its release owed.
     ('frame-no-content-is-a-failure', YONDER,
      "        if (l->verdict.no_content != 0) {\n            frame_no_content(c);",
      "        if (l->verdict.no_content < 0) {\n            frame_no_content(c);", NC),
     ('frame-count-held', YONDER,
-     "    frame_load_end(c, true);\n    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);",
-     "    frame_load_end(c, true);", NC),
+     "    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n",
+     "", NC),
     ('frame-load-heard', YONDER,
-     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}",
-     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n}", NC),
+     "        frame_owe(c, FRAME_OWES_RELEASE);\n}",
+     "        frame_owe(c, FRAME_OWES_RELEASE);\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n}", NC),
     ('frame-owed-given-back', YONDER,
-     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}",
-     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    c->frame_events_owed |= FRAME_OWES_DOCUMENT;\n}", NC),
+     "        frame_owe(c, FRAME_OWES_RELEASE);\n}",
+     "        frame_owe(c, FRAME_OWES_RELEASE);\n    c->frame_events_owed |= FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD;\n}", NC),
+    # The release: held by the kept document's own frames, and by its
+    # sheets only when a navigation parsed it (frame_release_ready).
+    ('release-holds-written-sheets', YONDER,
+     "    return c->frames_loading == 0 && (c->frame_written || !frame_sheets_coming(c, now));",
+     "    return c->frames_loading == 0 && !frame_sheets_coming(c, now);", NC),
+    ('release-ignores-frames', YONDER,
+     "    return c->frames_loading == 0 && (c->frame_written || !frame_sheets_coming(c, now));",
+     "    return c->frame_written || !frame_sheets_coming(c, now);", NC),
+    ('release-ignores-sheets', YONDER,
+     "    return c->frames_loading == 0 && (c->frame_written || !frame_sheets_coming(c, now));",
+     "    return c->frames_loading == 0;", NC),
+    ('written-mark-outlives-its-document', YONDER,
+     "    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = c->frame_written = false;",
+     "    c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;", NC),
 ]
 
 caught, missed, unbuilt = [], [], []

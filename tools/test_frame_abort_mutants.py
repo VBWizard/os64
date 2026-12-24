@@ -123,17 +123,18 @@ mutants = [
      '    if (removed) {\n        yonder_scripts_t *m = yonder_frame_member(c->frame_host);\n'
      '        (void)frame_abort_state(c, m, yonder_scripts_complete(m));\n    }\n',
      '', ABORT),
-    # The tripwire, and the reading's count of the kept aborted documents.
+    # The tripwire, and the reading's count of the documents a 204 kept.
     ('abort-inside-tripwire-silent', YONDER,
      '    if (yonder_scripts_running(m))\n        s_frames_abort_inside++;\n',
      '', ABORT),
-    ('aborted-read-as-loading', YONDER,
-     '        else if (c->frame_aborted && c->load == NULL && !c->frame_going)\n            stopped++;\n',
+    ('kept-read-as-loading', YONDER,
+     '        else if (c->frame_kept && c->load == NULL && !c->frame_going)\n            stopped++;\n',
      '', ABORT),
     # A 204 keeps the aborted document as it is.
     ('no-content-gives-the-owed-back', YONDER,
-     '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}',
-     '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    c->frame_aborted = false;\n}', ABORT),
+     '    c->frame_kept = true;\n    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n}',
+     '    c->frame_kept = true;\n    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n'
+     '    c->frame_aborted = false;\n}', ABORT),
 ]
 
 caught, missed, unbuilt = [], [], []
