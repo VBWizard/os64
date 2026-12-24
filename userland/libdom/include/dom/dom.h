@@ -898,6 +898,21 @@ void os64_dom_set_cookies(os64_dom_t *dom, const os64_dom_cookies_t *cookies);
  * about:blank frame of a file inherits), which, like an area with no
  * provider, keeps its map for its own life and nowhere else.
  *
+ * ONE STORE PER CLUSTER. A cluster's same-origin documents share each area:
+ * one map, which every member's Storage is a view of, so a frame's write is
+ * read by its page in the same task. A provider stays the binding's, and
+ * each call goes through the member making it: the first touch in a task
+ * asks through the touching member, a settle commits through the settling
+ * one, and one settle commits every member's changes. A host gives every
+ * member of a cluster a provider reaching the same store for each origin;
+ * a member with none asks and commits nothing, and the area's changes wait
+ * for a member that has one (os64_dom_storage_due answers UINT64_MAX for a
+ * member with none). os64_dom_storage_forget forgets the areas for every
+ * member viewing them. A Storage whose window has gone (closed, its frame
+ * removed, its document replaced) refuses with a SecurityError from that
+ * moment; what it changed stays for another member's settle or its own
+ * binding's drain.
+ *
  * Strings keep every code unit a script gave them, a lone surrogate and
  * U+0000 included, as WTF-8; the store is bytes the host moves and does
  * not read. Browsers keep them so, WPT's webstorage holds a binding to it,

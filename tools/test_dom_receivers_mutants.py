@@ -139,12 +139,12 @@ mutants = [
      'JS_NewObjectClass(d_receiver_realm(dom, ctx), dom->computed_class)',
      'JS_NewObjectClass(ctx, dom->computed_class)', (DOOR,)),
     ('storage-tripwire-skipped', STORAGE_C,
-     '    DStorageArea *area = receiver(ctx, self, dom);', '    DStorageArea *area = receiver(ctx, self, NULL);',
+     '    DStorageView *view = receiver(ctx, self, dom);', '    DStorageView *view = receiver(ctx, self, NULL);',
      (AUTHORITY,)),
     ('scrolling-element-own-window', VIEW_C,
      '        os64_dom_t *owner = d_owner(dom, node);\n', '        os64_dom_t *owner = dom;\n', (DOOR,)),
     ('storage-gone-admitted', STORAGE_C,
-     '    if (!d_activity_eligible(area->dom)) {\n', '    if (false) {\n', (DOOR,)),
+     '    if (!d_activity_eligible(view->dom) || d_window_gone(view->dom)) {\n', '    if (false) {\n', (DOOR,)),
 ]
 
 caught, missed, unbuilt = [], [], []

@@ -739,6 +739,9 @@ struct os64_dom_cluster {
      * rises by one for each, so a host that saw the same number last time
      * knows no context of the cluster has been removed since. */
     uint64_t frames_removed;
+    /* Web storage's areas, one per origin and kind for every member
+     * (storage.c). */
+    struct DStorageArea *storage_areas;
 };
 
 /* Whose global a binding is (WORKERS.md § The binding). A window's has a
@@ -1150,10 +1153,14 @@ struct os64_dom {
      * through that constructor (data_view_learn). */
     DValue *data_view[4];
     bool data_view_known;
-    /* Web storage (storage.c): an area per os64_dom_storage_area_t, made
-     * at its first touch, and the provider each is kept by. */
-    struct DStorageArea *storage[OS64_DOM_STORAGE_AREAS];
+    /* Web storage (storage.c): this window's view of the area of each
+     * os64_dom_storage_area_t, made at its getter's first read, and the
+     * provider this binding reaches the store through. The areas are the
+     * cluster's (storage_areas there); a binding in no cluster holds its
+     * own here. */
+    struct DStorageView *storage[OS64_DOM_STORAGE_AREAS];
     os64_dom_storage_t storage_providers[OS64_DOM_STORAGE_AREAS];
+    struct DStorageArea *storage_areas;
     /* performance (performance.c): its object (a plain event target), the
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
@@ -3225,6 +3232,11 @@ int d_url_rebuilt(os64_dom_t *dom, JSContext *ctx, const char *href, size_t leng
  * requires zero before admitting independent sibling work. */
 int64_t d_storage_drain(os64_dom_t *dom);
 void d_storage_free(os64_dom_t *dom);
+/* Whether `dom`'s window has gone: closed, its context discarded, its frame
+ * removed, or its document no longer the one its context shows. What
+ * `closed` answers (browsing.c), and the test a Storage refuses by from
+ * the moment its window goes, in the same task (storage.c receiver). */
+bool d_window_gone(const os64_dom_t *dom);
 /* The storage maps' steps so far (storage.c's s_steps), for the DOM host. */
 uint64_t d_storage_steps(void);
 /* URLSearchParams' record conversion's probes so far (url.c), for the DOM

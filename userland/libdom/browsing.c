@@ -259,6 +259,13 @@ static JSValue context_answer(os64_dom_t *context, JSContext *ctx, int question)
     }
 }
 
+bool d_window_gone(const os64_dom_t *dom)
+{
+    const DBrowsingContext *context = dom->browsing_context;
+    return dom->closing || (context && context->proxy &&
+        (context->discarded || context->frame_removed || context->active != dom));
+}
+
 static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                JSValue *data)
 {
@@ -308,9 +315,7 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         }
         return own_property(dom, ctx, "opener", argc, argv);
     case B_CLOSED:
-        return JS_NewBool(ctx, dom->closing || (dom->browsing_context && dom->browsing_context->proxy &&
-            (dom->browsing_context->discarded || dom->browsing_context->frame_removed ||
-             dom->browsing_context->active != dom)));
+        return JS_NewBool(ctx, d_window_gone(dom));
     case B_CLOSE:
         d_window_close(dom);
         return JS_UNDEFINED;

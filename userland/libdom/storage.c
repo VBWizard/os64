@@ -7,9 +7,19 @@
  * provider's protocol and the Storage object's exotic shape (WebIDL's
  * legacy platform object with named properties).
  *
- * WHAT A PAGE SEES IS ITS MAP, AND THE STORE IS THE TRUTH. An area loads
+ * ONE AREA FOR THE PAGE. An AREA is one origin's map of one kind: the
+ * cluster holds one per origin value and kind (a binding in no cluster, its
+ * own), so every same-origin document of the page reads and writes the
+ * same map, and sees another's write at once, in the same task, as other
+ * browsers have it (IFRAME.md § As built (F.14)). Each window has its
+ * own Storage object, its VIEW of the area, made in its realm. The origin
+ * is the document's value (d_document_origin): a sandboxed frame given
+ * allow-same-origin has the page's and shares its area; any other origin
+ * is another area, so a cross-origin frame never sees the page's keys.
+ *
+ * WHAT THE PAGE SEES IS ITS MAP, AND THE STORE IS THE TRUTH. An area loads
  * the store at its first touch in a task when the store has moved since it
- * last loaded it, and keeps a CHANGE LIST beside its map: every key this
+ * last loaded it, and keeps a CHANGE LIST beside its map: every key the
  * page set or removed since its last commit, the last word on each. A load
  * replays the change list over what it read, so a page never loses sight
  * of its own writes, and a commit hands over the change list alone, which
@@ -20,9 +30,20 @@
  * removal of every key the
  * page could see, so it cannot take away a key another window added after.
  *
- * An area's map and change list are not the binding's budget's: each is
+ * THE PROVIDER STAYS THE BINDING'S. An area holds none: a call for it goes
+ * through the provider of the member making it (the touching view's
+ * binding for a load, the settling or draining binding for a commit), so
+ * no provider outlives the binding that installed it. dom.h asks a host to
+ * give a cluster's members providers that reach one store; a member with
+ * none is skipped, asking and committing nothing. The change list is kept
+ * while some view's binding has a provider; what is changed while none has
+ * is the map's alone until a view through a provider hands it over
+ * (hand_over).
+ *
+ * An area's map and change list are not a binding's budget's: each is
  * held to the quota (OS64_DOM_STORAGE_QUOTA) and to OS64_DOM_STORAGE_KEYS
- * keys, and freed with the binding. A setItem past either throws; a change
+ * keys, counted once for every view, and freed with the area's last view.
+ * A setItem past either throws; a change
  * list that would pass either is committed early instead, since what it
  * holds is the page's own writes and removals, and a change it still has
  * no room for (no memory to write the list) is refused as a full store's
@@ -30,10 +51,12 @@
  * costs the quota two bytes and the heap a record, and a page could
  * otherwise make millions of them.
  *
- * Retired documents refuse Storage service access, including memory-only
- * maps. Ordinary settlement stops; native cleanup gets one final attempt
- * while providers are valid, then detaches them without freeing retained
- * maps. Provider loans exclude reentrant settlement and map replacement. */
+ * A view whose window has gone refuses (receiver); the changes it made
+ * stay in the area's list for another view's settle or its own binding's
+ * drain. Retired documents refuse Storage service access, including
+ * memory-only maps. Ordinary settlement stops; native cleanup gets one
+ * final attempt while providers are valid, then detaches them. Provider
+ * loans exclude reentrant settlement and map replacement. */
 
 #define MAGIC "os64 storage 1\n"
 #define MAGIC_LENGTH (sizeof(MAGIC) - 1)
@@ -62,7 +85,9 @@ typedef struct {
  * key goes last. A removal takes its key out of the index and moves the
  * last item into its place, so every change is a few steps whatever the
  * map holds: the standard leaves key(n)'s order to the browser, asking
- * only that it hold while the keys do. Nothing else moves an item. */
+ * only that it hold while the keys do, and Chrome 159's order was not
+ * insertion order and differed between captures of the same page. Nothing
+ * else moves an item. */
 typedef struct {
     DItem *items;
     size_t count, cap;
@@ -72,19 +97,33 @@ typedef struct {
                                of every key and value it holds */
 } DMap;
 
+typedef struct DStorageView DStorageView;
+
 typedef struct DStorageArea {
-    os64_dom_t *dom;
+    struct DStorageArea *next;  /* on its cluster's list (areas_of) */
     os64_dom_storage_area_t which;
+    way_origin_t key;           /* the origin value it is for */
     DMap map, changes;
-    DValue *object;
+    DStorageView *views;        /* every window's view of it */
     char origin[OS64_URL_SCHEME_MAX + OS64_URL_HOST_MAX + 16];
     /* `memory`: the area keeps its map for the page's life and asks no
      * provider (a file document's opaque origin, or a store that failed). `loaded`: the map
      * holds what the store held at `identity`. `asked`: this task has asked
-     * the provider already. */
-    bool memory, loaded, asked, committed, committing;
+     * a provider already. `unkept`: the map was changed while no view's
+     * binding had a provider, so the change list does not hold it
+     * (hand_over). */
+    bool memory, loaded, asked, committed, committing, unkept;
     uint64_t identity, committed_at;
 } DStorageArea;
+
+/* A window's view of an area: the Storage object its getter hands out,
+ * made in its realm, and freed with its binding. */
+struct DStorageView {
+    os64_dom_t *dom;
+    DStorageArea *area;
+    DStorageView *next_view;    /* the area's next view */
+    DValue *object;
+};
 
 /* ── The map ─────────────────────────────────────────────────────────── */
 
@@ -424,28 +463,64 @@ static uint64_t now_ms(const os64_dom_t *dom)
     return d_host_now_ms(dom);
 }
 
-static bool kept(const os64_dom_t *dom, const DStorageArea *area)
+/* Whether `dom` reaches the store of `area`'s kind. */
+static bool reaches(const os64_dom_t *dom, const DStorageArea *area)
 {
-    return !area->memory && dom->storage_providers[area->which].load != NULL;
+    return dom->storage_providers[area->which].load != NULL;
 }
 
-/* The area, made at its first touch and keyed by the document's origin
- * (d_document_origin, which no later document of this binding changes: a
- * kept window is kept only for the same origin): an opaque origin, which
- * only a file document's reaches here (d_document_storage_refused), keeps
- * its map in memory alone. NULL on no memory. */
-static DStorageArea *area_of(os64_dom_t *dom, os64_dom_storage_area_t which)
+/* Whether the area is kept by a store: not in memory alone, and viewed by
+ * a binding with a provider. Its change list is kept while it is. */
+static bool kept(const DStorageArea *area)
+{
+    if (area->memory) return false;
+    for (const DStorageView *view = area->views; view != NULL; view = view->next_view)
+        if (reaches(view->dom, area)) return true;
+    return false;
+}
+
+static DStorageArea **areas_of(os64_dom_t *dom)
+{
+    return dom->cluster != NULL ? &dom->cluster->storage_areas : &dom->storage_areas;
+}
+
+/* `dom`'s view of its origin's area of `which`, made at the getter's first
+ * read, with the area when no member has made it: keyed by the document's
+ * origin (d_document_origin, which no later document of this binding
+ * changes: a kept window is kept only for the same origin). An opaque
+ * origin, which only a file document's reaches here
+ * (d_document_storage_refused), keeps its map in memory alone. NULL on no
+ * memory, with nothing made. */
+static DStorageView *view_of(os64_dom_t *dom, os64_dom_storage_area_t which)
 {
     if (dom->storage[which] != NULL) return dom->storage[which];
-    DStorageArea *area = os64_calloc(1, sizeof(*area));
-    if (area == NULL) return NULL;
-    area->dom = dom;
-    area->which = which;
-    if (!d_document_origin_text(dom, area->origin, sizeof(area->origin)))
-        os64_strcopy(area->origin, sizeof(area->origin), "null");
-    area->memory = os64_streq(area->origin, "null");
-    dom->storage[which] = area;
-    return area;
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    DStorageArea **list = areas_of(dom), *area = *list;
+    while (area != NULL && (area->which != which || !way_origin_same(&area->key, &origin))) area = area->next;
+    DStorageArea *made = NULL;
+    if (area == NULL) {
+        area = made = os64_calloc(1, sizeof(*area));
+        if (area == NULL) return NULL;
+        area->which = which;
+        area->key = origin;
+        if (!d_document_origin_text(dom, area->origin, sizeof(area->origin)))
+            os64_strcopy(area->origin, sizeof(area->origin), "null");
+        area->memory = os64_streq(area->origin, "null");
+    }
+    DStorageView *view = os64_calloc(1, sizeof(*view));
+    if (view == NULL) {
+        os64_free(made);
+        return NULL;
+    }
+    if (made != NULL) {
+        made->next = *list;
+        *list = made;
+    }
+    *view = (DStorageView){dom, area, area->views, NULL};
+    area->views = view;
+    dom->storage[which] = view;
+    return view;
 }
 
 static bool only_sets(void *opaque, const char *key, size_t key_length, const char *value, size_t value_length)
@@ -462,15 +537,15 @@ static bool image_valid(const void *image, size_t length)
     return length == 0 || (os64_dom_storage_walk(image, length, only_sets, &sets) && sets);
 }
 
-/* The store read into a fresh map, this page's changes replayed over it,
- * and the map replaced. False with the map as it was: on no memory, or a
+/* The store read through `dom`'s provider into a fresh map, the page's
+ * changes replayed over it, and the map replaced. False with the map as it
+ * was: on no memory, or a
  * store still growing past its room at the last asking (both tried again
  * at the next task), or when the store could not be read or was not in
  * the format (`*broken`, and the area keeps to memory). Retirement stops
  * before interpreting the response or issuing another load. */
-static bool area_load(DStorageArea *area, bool *broken)
+static bool area_load(DStorageArea *area, os64_dom_t *dom, bool *broken)
 {
-    os64_dom_t *dom = area->dom;
     const os64_dom_storage_t *provider = &dom->storage_providers[area->which];
     *broken = false;
     size_t room = LOAD_FIRST;
@@ -517,20 +592,50 @@ static bool area_load(DStorageArea *area, bool *broken)
     return true;
 }
 
-/* The area a script is about to read or change, brought up to the store
- * at the first touch in a task. NULL on inactive service or no memory,
- * with the exception thrown. */
-static DStorageArea *area_touch(os64_dom_t *dom, JSContext *ctx, os64_dom_storage_area_t which)
+/* What members with no provider set while no view's binding had one, made
+ * changes, so the store gains it at the next commit and the load about to
+ * be made keeps it over the store. Every item of the map is handed over: a
+ * map changed so has met the store at no load since its last one, or at
+ * none, so it can have removed nothing of the store's that a set does not
+ * restore; what it removed of an earlier load's keys stays in the store.
+ * False on no memory, with nothing changed. */
+static bool hand_over(DStorageArea *area)
 {
-    if (!d_require_active(dom, ctx)) return NULL;
-    DStorageArea *area = area_of(dom, which);
-    if (area == NULL) {
-        d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
-        return NULL;
+    size_t count = area->map.count;
+    DItem *made = count != 0 ? os64_malloc(count * sizeof(*made)) : NULL;
+    if ((count != 0 && made == NULL) || !map_reserve_n(&area->changes, count)) {
+        os64_free(made);
+        return false;
     }
-    if (!kept(dom, area) || area->asked) return area;
+    for (size_t i = 0; i < count; i++) {
+        const DItem *item = &area->map.items[i];
+        if (!item_make(&made[i], item->bytes, item->key_length, item->bytes + item->key_length, item->value_length)) {
+            while (i != 0) os64_free(made[--i].bytes);
+            os64_free(made);
+            return false;
+        }
+    }
+    for (size_t i = 0; i < count; i++) map_put(&area->changes, made[i]);
+    os64_free(made);
+    area->unkept = false;
+    return true;
+}
+
+/* The area a script is about to read or change through `view`, brought up
+ * to the store at the first touch in a task, through the view's binding's
+ * provider. A binding with no provider asks nothing, and neither does one
+ * whose cluster has a provider loan out (a host callback under way): the
+ * area serves its map, and the next touch asks, as after a failed load.
+ * NULL on inactive service, with the exception thrown. */
+static DStorageArea *area_touch(DStorageView *view, JSContext *ctx)
+{
+    os64_dom_t *dom = view->dom;
+    DStorageArea *area = view->area;
+    if (!d_require_active(dom, ctx)) return NULL;
+    if (!kept(area) || area->asked || !reaches(dom, area) || d_provider_busy(dom)) return area;
+    if (area->unkept && !hand_over(area)) return area;
     area->asked = true;
-    const os64_dom_storage_t *provider = &dom->storage_providers[which];
+    const os64_dom_storage_t *provider = &dom->storage_providers[area->which];
     uint64_t identity = 0;
     if (provider->identity != NULL) {
         if (!d_provider_begin(dom, ctx)) return NULL;
@@ -540,7 +645,7 @@ static DStorageArea *area_touch(os64_dom_t *dom, JSContext *ctx, os64_dom_storag
     }
     if (area->loaded && identity == area->identity) return area;
     bool broken;
-    if (area_load(area, &broken)) {
+    if (area_load(area, dom, &broken)) {
         area->loaded = true;
         area->identity = identity;
     } else if (broken) {
@@ -550,18 +655,17 @@ static DStorageArea *area_touch(os64_dom_t *dom, JSContext *ctx, os64_dom_storag
     return d_require_active(dom, ctx) ? area : NULL;
 }
 
-/* The change list handed to the provider, and forgotten: the page sees
+/* The change list handed to `dom`'s provider, and forgotten: the page sees
  * the store as it then stands at its next touch, which may hold another
  * window's changes merged in. A store that could not be written leaves the
  * area to memory; one that was full drops the changes, so the page reads
  * back what the store kept. Changes that could not be written down for
- * want of memory wait for the next ordinary commit, OS64_DOM_STORAGE_COMMIT_MS on. Cleanup
- * instead drops uncommitted changes after its final attempt. */
-static int64_t area_commit(DStorageArea *area, bool cleanup)
+ * want of memory wait for the next ordinary commit, OS64_DOM_STORAGE_COMMIT_MS on. A
+ * binding with no provider commits nothing. */
+static int64_t area_commit(DStorageArea *area, os64_dom_t *dom, bool cleanup)
 {
-    os64_dom_t *dom = area->dom;
-    if (area->committing || (!cleanup && !d_delivery_active(dom)) ||
-        !kept(dom, area) || area->changes.count == 0) return 0;
+    if (area->committing || (!cleanup && !d_delivery_active(dom)) || area->memory || !reaches(dom, area) ||
+        area->changes.count == 0) return 0;
     area->committing = true;
     uint64_t now = cleanup ? dom->clock_seen_ms : now_ms(dom);
     if (!cleanup && !d_delivery_active(dom)) { area->committing = false; return 0; }
@@ -581,11 +685,16 @@ static int64_t area_commit(DStorageArea *area, bool cleanup)
         area->committing = false;
         return -3; /* Native serialization allocation failed. */
     }
+    /* The list handed over leaves the area before the callback: a script
+     * the host runs in another member while it is out writes to a fresh
+     * list, which the next commit carries. */
+    DMap sent = area->changes;
+    area->changes = (DMap){0};
     const os64_dom_storage_t *provider = &dom->storage_providers[area->which];
     os64_dom_storage_status_t status = provider->commit != NULL
         ? provider->commit(provider->opaque, area->origin, changes, length) : OS64_DOM_STORAGE_FAILED;
     os64_free(changes);
-    map_free(&area->changes);
+    map_free(&sent);
     if (status == OS64_DOM_STORAGE_FAILED) area->memory = true;
     else area->loaded = false;
     d_provider_leave(dom);
@@ -593,9 +702,11 @@ static int64_t area_commit(DStorageArea *area, bool cleanup)
     return status;
 }
 
-static uint64_t area_due(const DStorageArea *area)
+/* When `dom`'s settle owes the area a commit: never for a binding with no
+ * provider, whose settle could not make one. */
+static uint64_t area_due(const DStorageArea *area, const os64_dom_t *dom)
 {
-    if (area == NULL || !kept(area->dom, area) || area->changes.count == 0) return UINT64_MAX;
+    if (area->memory || !reaches(dom, area) || area->changes.count == 0) return UINT64_MAX;
     if (!area->committed) return 0;
     return area->committed_at > UINT64_MAX - OS64_DOM_STORAGE_COMMIT_MS
         ? UINT64_MAX - 1 : area->committed_at + OS64_DOM_STORAGE_COMMIT_MS;
@@ -608,11 +719,15 @@ void os64_dom_set_storage(os64_dom_t *dom, os64_dom_storage_area_t area, const o
     if (storage != NULL) dom->storage_providers[area] = *storage;
     else os64_memset(&dom->storage_providers[area], 0, sizeof(dom->storage_providers[area]));
     if (dom->storage[area] != NULL) {
-        dom->storage[area]->loaded = false;
-        dom->storage[area]->asked = false;
+        dom->storage[area]->area->loaded = false;
+        dom->storage[area]->area->asked = false;
     }
 }
 
+/* The areas `dom` views, settled through its provider: a new task asks the
+ * store again, and a commit due is made. Once one view's settle has
+ * committed, the change list is empty, so another view's settle in the
+ * same pass finds nothing to commit. */
 void os64_dom_storage_settle(os64_dom_t *dom)
 {
     if (!d_delivery_active(dom) || d_provider_busy(dom)) return;
@@ -620,10 +735,10 @@ void os64_dom_storage_settle(os64_dom_t *dom)
     if (!d_delivery_active(dom)) return;
     for (int i = 0; i < OS64_DOM_STORAGE_AREAS; i++) {
         if (!d_delivery_active(dom)) break;
-        DStorageArea *area = dom->storage[i];
-        if (area == NULL) continue;
-        area->asked = false;
-        if (area_due(area) <= now) area_commit(area, false);
+        DStorageView *view = dom->storage[i];
+        if (view == NULL) continue;
+        view->area->asked = false;
+        if (area_due(view->area, dom) <= now) area_commit(view->area, dom, false);
     }
 }
 
@@ -632,21 +747,22 @@ uint64_t os64_dom_storage_due(const os64_dom_t *dom)
     if (!d_delivery_active(dom)) return UINT64_MAX;
     uint64_t due = UINT64_MAX;
     for (int i = 0; i < OS64_DOM_STORAGE_AREAS; i++) {
-        uint64_t one = area_due(dom->storage[i]);
+        uint64_t one = dom->storage[i] != NULL ? area_due(dom->storage[i]->area, dom) : UINT64_MAX;
         if (one < due) due = one;
     }
     return due;
 }
 
+/* The areas `dom` views forgotten, which is every view's of them. */
 void os64_dom_storage_forget(os64_dom_t *dom)
 {
     if (!d_delivery_active(dom) || d_provider_busy(dom)) return;
     for (int i = 0; i < OS64_DOM_STORAGE_AREAS; i++) {
-        DStorageArea *area = dom->storage[i];
-        if (area == NULL) continue;
-        map_free(&area->map);
-        map_free(&area->changes);
-        area->loaded = area->asked = false;
+        DStorageView *view = dom->storage[i];
+        if (view == NULL) continue;
+        map_free(&view->area->map);
+        map_free(&view->area->changes);
+        view->area->loaded = view->area->asked = view->area->unkept = false;
     }
 }
 
@@ -655,28 +771,45 @@ int64_t d_storage_drain(os64_dom_t *dom)
     if (d_provider_busy(dom)) return -4;
     int64_t error = 0;
     for (int i = 0; i < OS64_DOM_STORAGE_AREAS; i++) {
-        DStorageArea *area = dom->storage[i];
-        if (area != NULL) {
-            int64_t status = area_commit(area, true);
+        DStorageView *view = dom->storage[i];
+        if (view != NULL) {
+            int64_t status = area_commit(view->area, dom, true);
             if (error == 0) error = status;
-            /* Final settlement is one attempt, including serialization
-             * failure; retained maps survive but no retry owes the host. */
-            map_free(&area->changes);
         }
         os64_memset(&dom->storage_providers[i], 0, sizeof(dom->storage_providers[i]));
+        /* Final settlement is one attempt, including serialization
+         * failure. The changes stay for a view whose binding still
+         * reaches the store; with none, no retry owes the host, and the
+         * map holds them alone, for a view through a provider to hand
+         * over (hand_over). */
+        if (view != NULL && !kept(view->area) && view->area->changes.count != 0) {
+            map_free(&view->area->changes);
+            view->area->unkept = !view->area->memory;
+        }
     }
     return error;
 }
 
+/* Each of `dom`'s views gone from its area, and an area with no view left
+ * gone from its list, with its maps. */
 void d_storage_free(os64_dom_t *dom)
 {
     for (int i = 0; i < OS64_DOM_STORAGE_AREAS; i++) {
-        DStorageArea *area = dom->storage[i];
-        if (area == NULL) continue;
+        DStorageView *view = dom->storage[i];
+        if (view == NULL) continue;
+        dom->storage[i] = NULL;
+        DStorageArea *area = view->area;
+        DStorageView **link = &area->views;
+        while (*link != view) link = &(*link)->next_view;
+        *link = view->next_view;
+        os64_free(view);
+        if (area->views != NULL) continue;
+        DStorageArea **at = areas_of(dom);
+        while (*at != area) at = &(*at)->next;
+        *at = area->next;
         map_free(&area->map);
         map_free(&area->changes);
         os64_free(area);
-        dom->storage[i] = NULL;
     }
 }
 
@@ -694,32 +827,35 @@ static bool changes_fit(const DMap *changes, size_t count, size_t cost)
 
 /* Room in the change list for `count` more records costing `cost`. A list
  * that would pass the quota or the keys' cap is committed now rather than
- * when it is due: a page that sets and removes key after key in one task
+ * when it is due, through the writing view's binding: a page that sets
+ * and removes key after key in one task
  * would otherwise hold every key it removed until its next commit. False
- * when the commit did not make the room (no memory to write the list): the
+ * when the commit did not make the room (no memory to write the list, or
+ * a writer with no provider): the
  * change is refused, so what this page writes never takes the list past
  * its bound. A clear() of a map another window grew past the keys' cap
  * can, until the next commit. */
-static bool changes_room(DStorageArea *area, size_t count, size_t cost)
+static bool changes_room(DStorageView *view, size_t count, size_t cost)
 {
-    if (!kept(area->dom, area) || changes_fit(&area->changes, count, cost)) return true;
-    area_commit(area, false);
-    return d_delivery_active(area->dom) &&
-           (!kept(area->dom, area) || changes_fit(&area->changes, count, cost));
+    DStorageArea *area = view->area;
+    if (!kept(area) || changes_fit(&area->changes, count, cost)) return true;
+    area_commit(area, view->dom, false);
+    return d_delivery_active(view->dom) && (!kept(area) || changes_fit(&area->changes, count, cost));
 }
 
 /* A change, made to the map and remembered for the commit together, or
  * not at all: false on no memory, or with no room in the change list
  * (changes_room), with neither touched. */
-static bool area_change(DStorageArea *area, const char *key, size_t key_length, const char *value,
+static bool area_change(DStorageView *view, const char *key, size_t key_length, const char *value,
                         size_t value_length)
 {
+    DStorageArea *area = view->area;
     /* A change to a key already in the list replaces its record there. */
     ptrdiff_t listed = map_find(&area->changes, key, key_length, hash_of(key, key_length));
     size_t cost = item_cost(key_length, key, value_length, value);
     size_t replaced = listed >= 0 ? cost_of(&area->changes.items[listed]) : 0;
-    if (!changes_room(area, listed < 0 ? 1 : 0, cost > replaced ? cost - replaced : 0)) return false;
-    bool remember = kept(area->dom, area);
+    if (!changes_room(view, listed < 0 ? 1 : 0, cost > replaced ? cost - replaced : 0)) return false;
+    bool remember = kept(area);
     DItem in_map = {0}, in_changes = {0};
     if (value != NULL && (!map_reserve(&area->map) || !item_make(&in_map, key, key_length, value, value_length)))
         return false;
@@ -734,6 +870,7 @@ static bool area_change(DStorageArea *area, const char *key, size_t key_length, 
         if (at >= 0) map_remove(&area->map, (size_t)at);
     }
     if (remember) map_put(&area->changes, in_changes);
+    else if (!area->memory) area->unkept = true;
     return true;
 }
 
@@ -744,8 +881,9 @@ static bool area_change(DStorageArea *area, const char *key, size_t key_length, 
  * list has its record there replaced, so the room asked for is the keys
  * not yet listed and what the removals cost past the records they
  * replace, as area_change asks for one. */
-static bool area_clear(DStorageArea *area)
+static bool area_clear(DStorageView *view)
 {
+    DStorageArea *area = view->area;
     size_t count = area->map.count;
     if (count == 0) return true;
     size_t fresh = 0, cost = 0, replaced = 0;
@@ -756,8 +894,8 @@ static bool area_clear(DStorageArea *area)
         if (listed >= 0) replaced += cost_of(&area->changes.items[listed]);
         else fresh++;
     }
-    if (!changes_room(area, fresh, cost > replaced ? cost - replaced : 0)) return false;
-    if (kept(area->dom, area)) {
+    if (!changes_room(view, fresh, cost > replaced ? cost - replaced : 0)) return false;
+    if (kept(area)) {
         DItem *made = os64_malloc(count * sizeof(*made));
         if (made == NULL || !map_reserve_n(&area->changes, count)) {
             os64_free(made);
@@ -773,33 +911,36 @@ static bool area_clear(DStorageArea *area)
         }
         for (size_t i = 0; i < count; i++) map_put(&area->changes, made[i]);
         os64_free(made);
+    } else if (!area->memory) {
+        area->unkept = true;
     }
     map_free(&area->map);
     return true;
 }
 
-/* The area `object` is, for `member`'s member (a Storage method, called
+/* The view `object` is, for `member`'s member (a Storage method, called
  * with whichever window's Storage), or with `member` NULL for the object's
  * own named-property doors, which no window's member stands between. */
-static DStorageArea *receiver(JSContext *ctx, JSValueConst object, os64_dom_t *member)
+static DStorageView *receiver(JSContext *ctx, JSValueConst object, os64_dom_t *member)
 {
-    DStorageArea *area = JS_GetOpaque(object, os64_js_class_id(&storage_slot));
-    if (area == NULL) {
+    DStorageView *view = JS_GetOpaque(object, os64_js_class_id(&storage_slot));
+    if (view == NULL) {
         JS_ThrowTypeError(ctx, "Expected a Storage");
         return NULL;
     }
     /* A Storage is its own window's, whichever window's member or code
-     * reaches it; one whose window has gone (closed, or its realm retired:
-     * a removed frame's, held by its parent) refuses with a SecurityError,
-     * as Chrome 159's does. */
-    if (!d_activity_eligible(area->dom)) {
+     * reaches it; one whose window has gone refuses with a SecurityError
+     * from that moment, in the task that removed its frame or replaced
+     * its document (d_window_gone, what `closed` answers by), as well as
+     * once its realm is retired, as Chrome 159's does. */
+    if (!d_activity_eligible(view->dom) || d_window_gone(view->dom)) {
         d_error(ctx, "SecurityError", "The storage's window has gone");
         return NULL;
     }
     /* A member's receiver is admitted as every record-keyed kind's is
      * (internal.h § d_receiver_binding), the tripwire with it. */
-    if (member != NULL) return d_receiver_admit(member, ctx, area->dom, "Expected a Storage") ? area : NULL;
-    return d_context(area->dom, ctx, OS64_JS_ABI_ID) ? area : NULL;
+    if (member != NULL) return d_receiver_admit(member, ctx, view->dom, "Expected a Storage") ? view : NULL;
+    return d_context(view->dom, ctx, OS64_JS_ABI_ID) ? view : NULL;
 }
 
 /* A property key as the string it names: 1 (with `out`), 0 for a Symbol,
@@ -829,15 +970,15 @@ static int visible(JSContext *ctx, JSValueConst object, JSAtom atom)
 
 /* The item a property key names, visible or not: its index in the touched
  * area's map, -1 when there is none, -2 on an exception. */
-static ptrdiff_t named(DStorageArea *area, JSContext *ctx, JSAtom atom, bool *symbol)
+static ptrdiff_t named(DStorageView *view, JSContext *ctx, JSAtom atom, bool *symbol)
 {
     DString key = {0};
-    int is = key_text(area->dom, ctx, atom, &key);
+    int is = key_text(view->dom, ctx, atom, &key);
     *symbol = is == 0;
     if (is <= 0) return is < 0 ? -2 : -1;
-    DStorageArea *touched = area_touch(area->dom, ctx, area->which);
-    ptrdiff_t at = touched == NULL ? -2 : map_find(&area->map, key.data, key.length, hash_of(key.data, key.length));
-    d_string_free(area->dom, &key);
+    DStorageArea *area = area_touch(view, ctx);
+    ptrdiff_t at = area == NULL ? -2 : map_find(&area->map, key.data, key.length, hash_of(key.data, key.length));
+    d_string_free(view->dom, &key);
     return at;
 }
 
@@ -848,19 +989,19 @@ static JSValue item_value(JSContext *ctx, const DItem *item)
 
 static int storage_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
-    DStorageArea *area = receiver(ctx, object, NULL);
-    if (area == NULL) return -1;
+    DStorageView *view = receiver(ctx, object, NULL);
+    if (view == NULL) return -1;
     bool symbol;
-    ptrdiff_t at = named(area, ctx, atom, &symbol);
+    ptrdiff_t at = named(view, ctx, atom, &symbol);
     if (at < 0) return at == -1 ? 0 : -1;
     int shown = visible(ctx, object, atom);
     if (shown <= 0) return shown;
     /* `visible` may have run page code (a Proxy's has trap) that changed
      * the map, so the key is looked up again. */
-    at = named(area, ctx, atom, &symbol);
+    at = named(view, ctx, atom, &symbol);
     if (at < 0) return at == -1 ? 0 : -1;
     if (desc != NULL) {
-        JSValue value = item_value(ctx, &area->map.items[at]);
+        JSValue value = item_value(ctx, &view->area->map.items[at]);
         if (JS_IsException(value)) return -1;
         *desc = (JSPropertyDescriptor){.flags = JS_PROP_C_W_E, .value = value,
                                        .getter = JS_UNDEFINED, .setter = JS_UNDEFINED};
@@ -870,8 +1011,9 @@ static int storage_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSVa
 
 static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
 {
-    DStorageArea *area = receiver(ctx, object, NULL);
-    if (area == NULL || area_touch(area->dom, ctx, area->which) == NULL) return -1;
+    DStorageView *view = receiver(ctx, object, NULL);
+    DStorageArea *area = view != NULL ? area_touch(view, ctx) : NULL;
+    if (area == NULL) return -1;
     size_t count = area->map.count;
     JSPropertyEnum *names = count != 0 ? js_malloc(ctx, count * sizeof(*names)) : NULL;
     if (count != 0 && names == NULL) return -1;
@@ -891,7 +1033,7 @@ static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *l
     uint32_t used = 0;
     for (size_t i = 0; i < count; i++) {
         int shown = visible(ctx, object, names[i].atom);
-        if (shown >= 0 && !d_require_active(area->dom, ctx)) shown = -1;
+        if (shown >= 0 && !d_require_active(view->dom, ctx)) shown = -1;
         if (shown < 0) {
             for (size_t k = i; k < count; k++) JS_FreeAtom(ctx, names[k].atom);
             while (used != 0) JS_FreeAtom(ctx, names[--used].atom);
@@ -908,9 +1050,10 @@ static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *l
 
 /* setItem's steps (HTML § 12.2.1), the named setter's too: the same value
  * is no change, and a value that would pass the quota changes nothing. */
-static JSValue set_item(DStorageArea *area, JSContext *ctx, const DString *key, const DString *value)
+static JSValue set_item(DStorageView *view, JSContext *ctx, const DString *key, const DString *value)
 {
-    if (area_touch(area->dom, ctx, area->which) == NULL) return JS_EXCEPTION;
+    DStorageArea *area = area_touch(view, ctx);
+    if (area == NULL) return JS_EXCEPTION;
     ptrdiff_t at = map_find(&area->map, key->data, key->length, hash_of(key->data, key->length));
     size_t old = 0;
     if (at >= 0) {
@@ -925,17 +1068,18 @@ static JSValue set_item(DStorageArea *area, JSContext *ctx, const DString *key, 
     size_t cost = item_cost(key->length, key->data, value->length, value->data);
     if (area->map.used - old > OS64_DOM_STORAGE_QUOTA || cost > OS64_DOM_STORAGE_QUOTA - (area->map.used - old))
         return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
-    if (!area_change(area, key->data, key->length, value->data, value->length))
-        return d_require_active(area->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+    if (!area_change(view, key->data, key->length, value->data, value->length))
+        return d_require_active(view->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
     return JS_UNDEFINED;
 }
 
-static JSValue remove_item(DStorageArea *area, JSContext *ctx, const DString *key)
+static JSValue remove_item(DStorageView *view, JSContext *ctx, const DString *key)
 {
-    if (area_touch(area->dom, ctx, area->which) == NULL) return JS_EXCEPTION;
+    DStorageArea *area = area_touch(view, ctx);
+    if (area == NULL) return JS_EXCEPTION;
     if (map_find(&area->map, key->data, key->length, hash_of(key->data, key->length)) < 0) return JS_UNDEFINED;
-    if (!area_change(area, key->data, key->length, NULL, 0))
-        return d_require_active(area->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+    if (!area_change(view, key->data, key->length, NULL, 0))
+        return d_require_active(view->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
     return JS_UNDEFINED;
 }
 
@@ -946,14 +1090,14 @@ static JSValue remove_item(DStorageArea *area, JSContext *ctx, const DString *ke
 static int storage_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                           JSValueConst getter, JSValueConst setter, int flags)
 {
-    DStorageArea *area = receiver(ctx, object, NULL);
-    if (area == NULL) return -1;
+    DStorageView *view = receiver(ctx, object, NULL);
+    if (view == NULL) return -1;
     DString key = {0};
-    int is = key_text(area->dom, ctx, atom, &key);
+    int is = key_text(view->dom, ctx, atom, &key);
     if (is < 0) return -1;
     if (is == 0) return JS_DefineProperty(ctx, object, atom, value, getter, setter, flags | JS_PROP_NO_EXOTIC);
     if ((flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) || !(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE))) {
-        d_string_free(area->dom, &key);
+        d_string_free(view->dom, &key);
         if (flags & JS_PROP_THROW) {
             JS_ThrowTypeError(ctx, "A Storage item is a string, not an accessor");
             return -1;
@@ -962,12 +1106,12 @@ static int storage_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSVa
     }
     DString text = {0};
     int result = -1;
-    if (d_string_text(area->dom, ctx, (flags & JS_PROP_HAS_VALUE) ? value : JS_UNDEFINED, &text, false)) {
-        JSValue done = set_item(area, ctx, &key, &text);
+    if (d_string_text(view->dom, ctx, (flags & JS_PROP_HAS_VALUE) ? value : JS_UNDEFINED, &text, false)) {
+        JSValue done = set_item(view, ctx, &key, &text);
         result = JS_IsException(done) ? -1 : 1;
-        d_string_free(area->dom, &text);
+        d_string_free(view->dom, &text);
     }
-    d_string_free(area->dom, &key);
+    d_string_free(view->dom, &key);
     return result;
 }
 
@@ -978,23 +1122,23 @@ static int storage_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSVa
 static int storage_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                        JSValueConst receiver_object, int flags)
 {
-    DStorageArea *area = receiver(ctx, object, NULL);
-    if (area == NULL) return -1;
+    DStorageView *view = receiver(ctx, object, NULL);
+    if (view == NULL) return -1;
     DString key = {0};
-    int is = key_text(area->dom, ctx, atom, &key);
+    int is = key_text(view->dom, ctx, atom, &key);
     if (is < 0) return -1;
     if (is == 1 && JS_IsObject(receiver_object) &&
         JS_VALUE_GET_PTR(receiver_object) == JS_VALUE_GET_PTR(object)) {
         DString text = {0};
         int result = -1;
-        if (d_string_text(area->dom, ctx, value, &text, false)) {
-            result = JS_IsException(set_item(area, ctx, &key, &text)) ? -1 : 1;
-            d_string_free(area->dom, &text);
+        if (d_string_text(view->dom, ctx, value, &text, false)) {
+            result = JS_IsException(set_item(view, ctx, &key, &text)) ? -1 : 1;
+            d_string_free(view->dom, &text);
         }
-        d_string_free(area->dom, &key);
+        d_string_free(view->dom, &key);
         return result;
     }
-    if (is == 1) d_string_free(area->dom, &key);
+    if (is == 1) d_string_free(view->dom, &key);
     JSValue prototype = JS_GetPrototype(ctx, object);
     if (JS_IsException(prototype)) return -1;
     if (JS_IsNull(prototype)) {
@@ -1013,18 +1157,18 @@ static int storage_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValue
  * there deletes. */
 static int storage_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
 {
-    DStorageArea *area = receiver(ctx, object, NULL);
-    if (area == NULL) return -1;
+    DStorageView *view = receiver(ctx, object, NULL);
+    if (view == NULL) return -1;
     bool symbol;
-    ptrdiff_t at = named(area, ctx, atom, &symbol);
+    ptrdiff_t at = named(view, ctx, atom, &symbol);
     if (at == -2) return -1;
     if (at < 0) return 1;
     int shown = visible(ctx, object, atom);
     if (shown <= 0) return shown < 0 ? -1 : 1;
     DString key = {0};
-    if (key_text(area->dom, ctx, atom, &key) < 0) return -1;
-    JSValue done = remove_item(area, ctx, &key);
-    d_string_free(area->dom, &key);
+    if (key_text(view->dom, ctx, atom, &key) < 0) return -1;
+    JSValue done = remove_item(view, ctx, &key);
+    d_string_free(view->dom, &key);
     return JS_IsException(done) ? -1 : 1;
 }
 
@@ -1035,6 +1179,22 @@ static JSClassExoticMethods storage_exotic = {
 };
 
 enum { S_LENGTH, S_KEY, S_GET, S_SET, S_REMOVE, S_CLEAR, S_LOCAL, S_SESSION };
+
+/* `dom`'s Storage of `which`: its view's one object, made in its realm with
+ * the view at the first asking. JS_EXCEPTION with a QuotaExceededError on
+ * no memory. */
+static JSValue storage_object(os64_dom_t *dom, JSContext *ctx, os64_dom_storage_area_t which)
+{
+    DStorageView *view = view_of(dom, which);
+    if (view == NULL) return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
+    if (view->object != NULL) return JS_DupValue(ctx, view->object->value);
+    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&storage_slot));
+    DValue *held = d_retain(dom, ctx, object);
+    if (held == NULL) return JS_EXCEPTION;
+    JS_SetOpaque(object, view);
+    view->object = held;
+    return JS_DupValue(ctx, object);
+}
 
 static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                               JSValue *data)
@@ -1048,20 +1208,11 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
          * (a file document's excepted, as other browsers do). */
         if (d_document_storage_refused(dom))
             return d_error(ctx, "SecurityError", "Access is denied for this document");
-        os64_dom_storage_area_t which = magic == S_LOCAL ? OS64_DOM_STORAGE_LOCAL : OS64_DOM_STORAGE_SESSION;
-        DStorageArea *area = area_of(dom, which);
-        if (area == NULL) return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
-        if (area->object != NULL) return JS_DupValue(ctx, area->object->value);
-        JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&storage_slot));
-        DValue *held = d_retain(dom, ctx, object);
-        if (held == NULL) return JS_EXCEPTION;
-        JS_SetOpaque(object, area);
-        area->object = held;
-        return JS_DupValue(ctx, object);
+        return storage_object(dom, ctx, magic == S_LOCAL ? OS64_DOM_STORAGE_LOCAL : OS64_DOM_STORAGE_SESSION);
     }
-    DStorageArea *area = receiver(ctx, self, dom);
-    if (area == NULL) return JS_EXCEPTION;
-    dom = area->dom;
+    DStorageView *view = receiver(ctx, self, dom);
+    if (view == NULL) return JS_EXCEPTION;
+    dom = view->dom;
     static const int kNeeds[] = {0, 1, 1, 2, 1, 0};
     if (argc < kNeeds[magic])
         return JS_ThrowTypeError(ctx, "Storage's method needs %d argument%s", kNeeds[magic],
@@ -1070,15 +1221,17 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         /* key(n): an unsigned long, so n is taken modulo 2^32. */
         uint32_t index;
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
-        if (area_touch(dom, ctx, area->which) == NULL) return JS_EXCEPTION;
+        DStorageArea *area = area_touch(view, ctx);
+        if (area == NULL) return JS_EXCEPTION;
         if (index >= area->map.count) return JS_NULL;
         const DItem *item = &area->map.items[index];
         return JS_NewStringLen(ctx, item->bytes, item->key_length);
     }
     if (magic == S_LENGTH || magic == S_CLEAR) {
-        if (area_touch(dom, ctx, area->which) == NULL) return JS_EXCEPTION;
+        DStorageArea *area = area_touch(view, ctx);
+        if (area == NULL) return JS_EXCEPTION;
         if (magic == S_LENGTH) return JS_NewInt64(ctx, (int64_t)area->map.count);
-        if (!area_clear(area))
+        if (!area_clear(view))
             return d_require_active(dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
         return JS_UNDEFINED;
     }
@@ -1089,9 +1242,10 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         return JS_EXCEPTION;
     }
     JSValue result = JS_UNDEFINED;
-    if (magic == S_SET) result = set_item(area, ctx, &key, &value);
-    else if (magic == S_REMOVE) result = remove_item(area, ctx, &key);
-    else if (area_touch(dom, ctx, area->which) == NULL) result = JS_EXCEPTION;
+    DStorageArea *area = NULL;
+    if (magic == S_SET) result = set_item(view, ctx, &key, &value);
+    else if (magic == S_REMOVE) result = remove_item(view, ctx, &key);
+    else if ((area = area_touch(view, ctx)) == NULL) result = JS_EXCEPTION;
     else {
         ptrdiff_t at = map_find(&area->map, key.data, key.length, hash_of(key.data, key.length));
         result = at < 0 ? JS_NULL : item_value(ctx, &area->map.items[at]);
@@ -1108,8 +1262,8 @@ static void storage_finalizer(JSRuntime *rt, JSValue value)
 }
 
 /* The row: `Storage`, an interface that constructs nothing, and window's
- * localStorage and sessionStorage, each its area's one object, made at its
- * first read. */
+ * localStorage and sessionStorage, each this window's view's one object,
+ * made at its first read. */
 int d_storage_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSClassID id = os64_js_class_id(&storage_slot);
