@@ -23,7 +23,7 @@ static DLocationExotic *location_exotic(JSContext *ctx, JSValueConst object, os6
 {
     DLocationExotic *e = JS_GetOpaque(object, os64_js_class_id(&location_exotic_slot));
     if (!e || !d_context(e->dom, ctx, OS64_JS_ABI_ID)) return NULL;
-    *source = origin_settings(e->dom, OS64_JS_SETTINGS_CURRENT);
+    *source = d_origin_binding(e->dom, OS64_JS_SETTINGS_CURRENT);
     if (!*source) { navigation_denied(ctx); return NULL; }
     return e;
 }

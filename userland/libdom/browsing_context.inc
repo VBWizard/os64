@@ -164,7 +164,14 @@ static void context_unlink(DBrowsingContext *context)
     context->previous_sibling = context->next_sibling = NULL;
 }
 
-static void context_retire(os64_dom_t *binding)
+/* `removed`: the binding's frame ELEMENT, or an ancestor frame's, left its
+ * document, which the caller of the discard knows and says
+ * (os64_dom_context_discard); a document navigated away from, a refused
+ * navigation's, one whose holder document was replaced, and every one of a
+ * page going retire as departed. A removed realm keeps its promise jobs
+ * running as Chrome does (libjs runtime.c, job_eligible's table); a realm
+ * already retired keeps the kind it retired with. */
+static void context_retire(os64_dom_t *binding, bool removed)
 {
     if (!binding) return;
     os64_js_outcome_t out;
@@ -173,7 +180,9 @@ static void context_retire(os64_dom_t *binding)
      * ran. Retirement is an allocation-free mark, allowed inside a callback,
      * with a fresh outcome and no callbacks; refusal here would violate the
      * native transaction's embedding invariants. */
-    if (os64_dom_depart(binding, &out) != OS64_JS_OK) os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
+    os64_js_status_t status = removed ? os64_js_realm_retire_removed(binding->realm, OS64_JS_ABI_ID, &out)
+                                      : os64_dom_depart(binding, &out);
+    if (status != OS64_JS_OK) os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
 }
 
 /* The one place a frame-element link is let go: the node hold taken at
@@ -587,12 +596,13 @@ static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t
 /* Each descendant of `context` is retired and discarded and lets go of its
  * frame element; one that asked for a window is marked ended_owed, which
  * the caller pays once its commit is whole (context_change_ended).
+ * `removed` is context_retire's, the reason `context` itself goes with.
  * Allocation-free, no host callback, no engine entry. */
-static void context_discard_descendants(DBrowsingContext *context)
+static void context_discard_descendants(DBrowsingContext *context, bool removed)
 {
     for (DBrowsingContext *at = context->cluster->contexts; at; at = at->registry_next) {
         if (at->discarded || !context_descendant(at, context)) continue;
-        context_retire(at->active);
+        context_retire(at->active, removed);
         context_release_frame(at);
         context_unlink(at);
         at->active = NULL;
@@ -605,11 +615,12 @@ static void context_discard_descendants(DBrowsingContext *context)
 
 /* The commit: allocation-free, no host callback, no engine entry. The
  * descendants go (context_discard_descendants); a discarded context lets go
- * of its frame element too, a replaced one keeps it. */
-static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard)
+ * of its frame element too, a replaced one keeps it. `removed` (a discard's
+ * only) is context_retire's. */
+static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard, bool removed)
 {
-    context_retire(context->active);
-    context_discard_descendants(context);
+    context_retire(context->active, discard && removed);
+    context_discard_descendants(context, discard && removed);
     context->active = discard ? NULL : candidate;
     context->generation++;
     context->initial = false;
@@ -631,11 +642,11 @@ static void context_change_commit(DBrowsingContext *context, os64_dom_t *candida
 }
 
 static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expected,
-    os64_dom_t *candidate, bool discard, os64_js_outcome_t *outcome)
+    os64_dom_t *candidate, bool discard, bool removed, os64_js_outcome_t *outcome)
 {
     os64_js_status_t status = context_change_check(context, expected, candidate, discard, false, outcome);
     if (status != OS64_JS_OK) return status;
-    context_change_commit(context, candidate, discard);
+    context_change_commit(context, candidate, discard, removed);
     context_change_ended(context->cluster);
     return OS64_JS_OK;
 }
@@ -643,13 +654,13 @@ static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expec
 os64_js_status_t d_browsing_context_replace(DBrowsingContext *context, uint64_t expected,
     os64_dom_t *candidate, os64_js_outcome_t *outcome)
 {
-    return context_change(context, expected, candidate, false, outcome);
+    return context_change(context, expected, candidate, false, false, outcome);
 }
 
 os64_js_status_t d_browsing_context_discard(DBrowsingContext *context, uint64_t expected,
     os64_js_outcome_t *outcome)
 {
-    return context_change(context, expected, NULL, true, outcome);
+    return context_change(context, expected, NULL, true, true, outcome);
 }
 
 os64_dom_t *d_browsing_context_target(const DBrowsingContext *context, uint64_t expected)
@@ -890,8 +901,10 @@ static os64_dom_context_result_t door_create(os64_dom_cluster_t *cluster, os64_d
         return result;
     }
     /* No context without its identity: the fresh record is discarded, its
-     * binding retired, and its element (connected, as just checked) let go. */
-    context_change_commit(context, NULL, true);
+     * binding retired, and its element (connected, as just checked) let go.
+     * The binding never ran, so it departs as no removed frame's: nothing
+     * of it is owed a job. */
+    context_change_commit(context, NULL, true, false);
     return result;
 }
 
@@ -918,15 +931,15 @@ os64_js_status_t os64_dom_context_replace(os64_dom_context_t *context, uint64_t 
         return outcome->status = OS64_JS_BAD_ARGUMENT;
     status = door_identity(context, candidate, outcome);
     if (status != OS64_JS_OK) return status;
-    context_change_commit(context, candidate, false);
+    context_change_commit(context, candidate, false, false);
     context_change_ended(context->cluster);
     return OS64_JS_OK;
 }
 
-os64_js_status_t os64_dom_context_discard(os64_dom_context_t *context, uint64_t expected,
+os64_js_status_t os64_dom_context_discard(os64_dom_context_t *context, uint64_t expected, bool removed,
     os64_js_outcome_t *outcome)
 {
-    return context_change(context, expected, NULL, true, outcome);
+    return context_change(context, expected, NULL, true, removed, outcome);
 }
 
 /* Asked through d_frame_ask, by frames.c's getters and the window's readers.

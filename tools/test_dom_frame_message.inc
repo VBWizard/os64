@@ -296,13 +296,17 @@ static void fm_lifecycle_cases(int policy)
                 "frame lifecycle: the method's window retires while the post is converted");
             check(fm_empty(b[0]), "frame lifecycle: and nothing was queued");
             /* The poster retires while the message is written through a
-             * method whose window lives: the poster's own rule refuses. */
+             * method whose window lives: a retired poster posts, as Chrome
+             * 159's removed and navigated-away frames' code does (kit
+             * chrome_f36_retired.txt, `rt_a removed pm t`), its transfer
+             * list going with the message. */
             fm_script(ce_realms[2],
-                "let e,kept=new ArrayBuffer(2);"
-                "try{Reflect.apply(D.postMessage,A,[{get v(){retireC();return 1}},'*',[kept]])}catch(x){e=x}"
-                "assert(e&&e.name==='InvalidStateError'&&kept.byteLength===2);",
+                "let kept=new ArrayBuffer(2);"
+                "assert(Reflect.apply(D.postMessage,A,[{get v(){retireC();return 1}},'*',[kept]])===undefined);"
+                "assert(kept.byteLength===0,'the transfer list went with it');",
                 "frame lifecycle: the poster retires while its message is written");
-            check(fm_empty(b[0]), "frame lifecycle: and that was not queued either");
+            check(b[0]->messages_held == 1, "frame lifecycle: and that was queued");
+            fm_drain(b[0]);
         } else if (scene == 7) {
             /* A kept method of a window that has retired: called on a live
              * target it refuses before converting anything; called on its
@@ -316,7 +320,10 @@ static void fm_lifecycle_cases(int policy)
             check(fm_empty(b[2]) && fm_empty(b[1]), "frame lifecycle: and neither was queued");
         } else {
             /* A target that retires while the message is written: the post
-             * returns quietly and detaches nothing. A poster that retires so
+             * returns quietly and detaches nothing. A poster that so retires
+             * posting across origins refuses: the method it calls is the
+             * cross-origin wrapper made in its own realm, which writes the
+             * message (the current realm), and a writer whose document left
              * refuses. */
             fm_script(ce_realms[0],
                 "const buf=new ArrayBuffer(2);"

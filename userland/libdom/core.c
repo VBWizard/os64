@@ -445,17 +445,27 @@ static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin,
      * realm, the role the walk below resolves: the source is then the
      * target, same origin by identity. It skips only the search for the
      * source and the comparison of origins. The settings query's checks
-     * before it resolves the role (os64_js_query_settings_open) and the
-     * target's delivery flags, which the walk demands of that source, are
-     * asked too, and a refusal is left to the walk's own error. */
+     * before it resolves the role (os64_js_query_settings_open) are asked
+     * too, and so are the target's delivery flags, more than the walk asks
+     * of that source (not closed): a retired target takes the walk. A
+     * refusal is left to the walk's own error. */
     if (d_own_realm(target, JS_GetNativeCallerContext(target->engine)) && d_delivery_active(target) &&
         os64_js_query_settings_open(&target->query))
         return true;
-    os64_js_realm_t *realm = os64_js_query_settings_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
+    /* A question of origin alone, asked of whoever's code calls, a removed
+     * or navigated-away frame's included, and of any target that is not
+     * closed: Chrome 159 lets a retired caller read and change any window
+     * of its origin, and refuses it another origin's as it refuses a live
+     * one (kit chrome_f36_retired.txt). What a member then DOES with a
+     * retired caller is the member's own gate: an act that names the
+     * caller (a navigation's source, a message's source, a callback the
+     * caller made) asks the caller's liveness there, and an act on a
+     * retired target asks the target's (d_require_active and its kin). */
+    os64_js_realm_t *realm = os64_js_query_origin_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     os64_dom_t *source = NULL;
     for (size_t i = 0; realm && i < target->cluster->count; ++i)
         if (target->cluster->members[i]->realm == realm) source = target->cluster->members[i];
-    if ((!retained_relevant && !d_delivery_active(target)) || !d_delivery_active(source) || !source->binding_origin ||
+    if ((!retained_relevant && d_closed(target)) || d_closed(source) || !source->binding_origin ||
         (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {
         d_error(ctx, "SecurityError", "Member settings do not permit access");
         return false;
@@ -474,6 +484,17 @@ os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role)
     return NULL;
 }
 
+os64_dom_t *d_origin_binding(os64_dom_t *any, os64_js_settings_role_t role)
+{
+    if (!any->cluster) return NULL;
+    os64_js_realm_t *realm = os64_js_query_origin_realm(&any->query, role);
+    for (size_t i = 0; realm && i < any->cluster->count; ++i) {
+        os64_dom_t *binding = any->cluster->members[i];
+        if (binding->realm == realm && binding->binding_origin && !d_closed(binding)) return binding;
+    }
+    return NULL;
+}
+
 bool d_member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin)
 {
     return member_access(target, ctx, cross_origin, cross_origin &&
@@ -487,9 +508,10 @@ bool d_location_access(os64_dom_t *relevant, JSContext *ctx, bool cross_origin)
     return member_access(relevant, ctx, cross_origin, relevant->browsing_context != NULL);
 }
 
-/* Null/undefined receivers use the function's defining global. Raw Window
- * identity or a private proxy's current target selects other Windows without
- * getters, coercion or a new settings scope. */
+/* Null/undefined receivers use the function's defining global, once the
+ * window its proxy shows admits the caller (below). Raw Window identity or a private
+ * proxy's current target selects other Windows without getters, coercion or
+ * a new settings scope. */
 os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
     JSValueConst *data, const char *abi)
 {
@@ -502,8 +524,32 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
     /* A receiver that is the owner's own window, by its proxy or raw, ends
      * the search where the walk would: no other member has that window, and
      * a proxy is no member's raw window. */
-    if (JS_IsNull(self) || JS_IsUndefined(self)) target = owner;
-    else if (target == owner) {}
+    /* AFTER THE OWNER'S DOCUMENT WAS NAVIGATED AWAY FROM, the old code's
+     * bare names answer for the owner's own window, as Chrome 159's do
+     * (kit chrome_f36_nav.txt). A function called bare (`setTimeout(f)`,
+     * receiver undefined) is first held to the window the owner's context
+     * shows now, as Chrome holds it to the proxy: across origins it is a
+     * SecurityError; then it acts on the owner, whose own checks refuse it
+     * (Chrome takes it and runs nothing: DEBTS.md, "A retired realm's code
+     * is refused what Chrome takes and never runs").
+     * An attribute read bare (`document`) is handed the proxy as its
+     * receiver by the engine (patch 0043) where Chrome hands the old Window,
+     * so the proxy of the owner's own context is taken as the owner. A read
+     * through the proxy (`window.document`) finds the current window's own
+     * member and is neither case; an old window's member kept and called on
+     * the proxy is the second, and answers for the old window where Chrome
+     * answers for the current one (DIVERGENCES.md), except a member answered
+     * from the browsing context, which then asks d_context_window for the
+     * window shown now. For a window not navigated away from, the window
+     * shown is the owner. */
+    if (JS_IsNull(self) || JS_IsUndefined(self)) {
+        os64_dom_t *shown = owner->browsing_context && owner->browsing_context->proxy
+            ? owner->browsing_context->window : NULL;
+        if (shown && shown != owner && shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;
+        target = owner;
+    } else if (target == owner) {}
+    else if (target && owner->browsing_context && d_same_object(self, owner->browsing_context->proxy))
+        target = owner;
     else if (owner->cluster && d_same_object(self, owner->window)) target = owner;
     else if (owner->cluster)
         for (size_t i = 0; i < owner->cluster->count; ++i)
@@ -515,6 +561,27 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
         return NULL;
     }
     return d_member_access(target, ctx, cross) ? target : NULL;
+}
+
+/* A WINDOW MEMBER ANSWERED FROM THE BROWSING CONTEXT (its name, length,
+ * parent, top, frameElement, closed, opener, close, location) answers for
+ * the window the context shows NOW, and its caller is held to that window:
+ * a navigated-away window's code reading its own bare `name`, and a member
+ * kept from it and called on its proxy, read and change the current
+ * window's, and across origins a member the current window does not offer
+ * across origins is a SecurityError. That is Chrome 159's answer to both
+ * (kit chrome_f36x.txt). A removed frame's window, its context discarded,
+ * keeps its own answers. The members answered from the old window's own
+ * binding (its document, its timers) keep the old window, as d_member_callback
+ * resolved it. */
+os64_dom_t *d_context_window(os64_dom_t *dom, JSContext *ctx, bool cross)
+{
+    DBrowsingContext *context = dom->browsing_context;
+    if (!context || !context->proxy || context->discarded || !context->active || context->active == dom)
+        return dom;
+    os64_dom_t *shown = context->active;
+    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;
+    return shown;
 }
 
 JSValue d_binding_global(os64_dom_t *dom, JSContext *ctx)
@@ -640,20 +707,30 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
 /* THE RECEIVER'S WINDOW (internal.h § d_receiver_binding is the rule).
  * The cross-window half both resolvers share: `owner`, another binding
  * than the member's own, is admitted when it is of the member's cluster
- * and, a tripwire of ours, when the caller's settings are of its origin.
+ * and, a tripwire of ours, when the caller's code is of its origin.
  * WebIDL asks no security question of a History, a Storage or a
  * Performance: a script holds another window's only through a read of
  * that window that was itself checked, so a caller of another origin
  * cannot be here by the rule. The tripwire fails closed if it ever is:
  * one origin compare, after a walk of the cluster (at most its count of
- * bindings, pointer compares) for the caller's binding. A caller with no
- * settings the cluster can name (its realm was retired, or the settings
- * are not open) is refused with it. A binding with no origin carries no
- * policy, as member_access says of the Window members. */
+ * bindings, pointer compares) for the caller's binding. The "caller" is
+ * NATIVE_CALLER, the realm current before the member runs: the calling
+ * script's in `object.member()`, but the MEMBER's own realm when the
+ * member is called through its realm's `Function.prototype.call`
+ * (`kept.call(top.history)`, a page calling a removed frame's kept
+ * member). Either way the tripwire asks the ORIGIN question
+ * (os64_js_query_origin_realm), as member_access does: a retired realm,
+ * a removed or navigated-away frame's, is of its origin still and is
+ * answered at the receiver's origin, as Chrome 159 answers it (kit
+ * chrome_f36_xrecv.txt, `rt_xr removed xhlen t`; chrome_f37k.txt, `KB
+ * history.pushState proto`). A realm the cluster cannot name (a failed
+ * or staged realm, a failed runtime, or no script's settings open) is
+ * refused with it. A binding with no origin carries no policy, as
+ * member_access says of the Window members. */
 static bool receiver_caller_admitted(os64_dom_t *owner)
 {
     if (!owner->binding_origin) return true;
-    os64_js_realm_t *realm = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);
+    os64_js_realm_t *realm = os64_js_query_origin_realm(&owner->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     for (size_t i = 0; realm && i < owner->cluster->count; ++i) {
         os64_dom_t *caller = owner->cluster->members[i];
         if (caller->realm == realm)
@@ -1793,8 +1870,11 @@ static bool departure_busy(const os64_dom_t *dom)
 
 static void departure_detach(os64_dom_t *dom)
 {
-    /* No script of this binding runs again to close what it opened, and
-     * the arena may go before the binding does. */
+    /* The arena may go before the binding does. A removed frame's realm
+     * still runs its promise jobs until its cluster drains, but a writer
+     * opened again asks d_require_active, which a departed binding fails,
+     * and an observation is counted no more once frame_observing_released
+     * is set, so nothing reopens what this closes. */
     d_writers_abandon(dom);
     d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host
@@ -1807,6 +1887,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.script_ran = NULL;
     dom->options.activate = NULL;
     dom->options.write = NULL;
+    dom->options.reopen = NULL;
     dom->options.timing = NULL;
     dom->options.zoom = NULL;
     dom->options.broken = NULL;
@@ -2121,6 +2202,12 @@ static void binding_drain(os64_dom_t *dom)
 {
     if (dom == NULL || dom->closed) return;
     dom->closed = true;
+    /* A removed frame's realm ran its promise jobs because the page kept
+     * them (os64_js_realm_retire_removed); the page going, none runs. */
+    if (dom->realm && os64_js_realm_is_retired(dom->realm)) {
+        os64_js_outcome_t closed;
+        (void)os64_js_realm_close_jobs(dom->realm, OS64_JS_ABI_ID, &closed);
+    }
     d_writers_abandon(dom);
     d_observing_release(dom);
     d_observers_member_gone(dom);

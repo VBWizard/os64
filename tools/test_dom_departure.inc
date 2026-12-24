@@ -55,6 +55,16 @@ static os64_dom_storage_status_t departure_commit(void *opaque, const char *orig
     return fake_commit(&p->store, origin, changes, length);
 }
 
+/* A reopen table (dom.h's os64_dom_reopen_t) whose verbs take host_opaque:
+ * a departed binding keeps no pointer to it. */
+static os64_dom_insertion_t departure_insertion(void *opaque)
+{
+    DepartureProbe *p = opaque;
+    check(!p->freed, "departure: no reopen verb reaches freed host storage");
+    return OS64_DOM_INSERTION_NONE;
+}
+static const os64_dom_reopen_t kDepartureReopen = {departure_insertion, NULL, NULL, NULL, NULL, NULL};
+
 static void dom_departure_cases(void)
 {
     for (int policy=OS64_JS_TEARDOWN_FATAL; policy<=OS64_JS_TEARDOWN_RECLAIM; ++policy)
@@ -76,6 +86,7 @@ static void dom_departure_cases(void)
             os64_dom_options_t options=p2b_options("https://departure.example/");
             options.alert=departure_alert; options.alert_opaque=&p;
             options.now_ms=departure_clock; options.host_opaque=&p;
+            options.reopen=&kDepartureReopen;
             os64_dom_admission_t a=os64_dom_create_in_realm(cluster,realms[i],f.document,f.state,&options,&out);
             bindings[i]=a.binding;
             check(a.binding&&a.consumed,"departure: binding installed");
@@ -176,7 +187,7 @@ static void dom_departure_cases(void)
                          "departure: child observer payload discarded before sibling delivery");
             check(p.binding->departure_finished&&!p.binding->closed&&p.cancellations==1&&p.store.commits==1,
                   "departure: cancellation and final storage commit occur once without drain");
-            check(!p.binding->options.host_opaque&&!p.binding->options.alert_opaque&&
+            check(!p.binding->options.host_opaque&&!p.binding->options.alert_opaque&&!p.binding->options.reopen&&
                   !p.binding->network.opaque&&!p.binding->storage_providers[0].opaque&&
                   !p.binding->timer_count&&!p.binding->animations&&!p.binding->idle_count&&
                   !p.binding->messages&&os64_dom_fetches_pending(p.binding)==0,
