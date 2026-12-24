@@ -343,34 +343,44 @@ page's script can see them.
   Other browsers start a download from a frame, which is how a page can
   push a file at someone who never asked for it (yonder.c § A frame's
   load).
-- **A frame that navigates stops fetching its document's scripts at
-  once.** When a frame's navigation is queued, every script its document
-  is still fetching is cancelled and never runs, an `async` one included,
-  a `src` script it prepares from then on fails as one whose address
-  cannot be fetched, and that document is owed neither its
-  `DOMContentLoaded` nor its window's `load`. Its ready async and
-  script-inserted scripts, its timers and its messages still run until
-  the new document commits; a parse not yet ended is finished on what
-  had arrived, the scripts in it unrun, and nothing more comes, so its
-  `defer` scripts never run; its `readyState` stays where it stood
-  (yonder.c `frame_navigate_to`, scripts.h `yonder_scripts_supersede`,
-  IFRAME.md F.7.18 as built). Chrome 159 aborts the document as the
-  navigation starts, as HTML's navigate does (the frames-f3 kit's
-  `chrome_f39.txt`, `kept_loading`): its parse stops where it is, what
-  had arrived thrown away, its `readyState` turns "complete" with a
-  `readystatechange`, its owed `DOMContentLoaded` and `load` never come,
-  and the scripts its parser was fetching never run; a script a script
-  inserted goes on being fetched and runs (`n_frame_alive204`), and its
-  sheets and pictures go on loading, holding its parent's `load`. A
-  navigation answered 204 or 205 commits nothing and the frame keeps
-  that document (IFRAME.md § No content), so these differences last: it
-  asks for scripts again (`yonder_scripts_unsupersede`), and its timers,
-  listeners and messages, the scripts it is given after the answer,
-  inline or by `src`, and its fetches all run, as in Chrome; what the
-  start stopped stays stopped, as in Chrome, but a script inserted by a
-  script that was being fetched never runs, its `readyState` stays
-  "loading" or "interactive" for good, and its parent's `load` comes at
-  the answer, not when its sheets and pictures have.
+- **A frame's navigation aborts its document at the frames' turn, not
+  inside the act that asked.** Chrome 159 aborts the document a frame
+  shows as the navigation starts, as HTML's navigate does (the frames-f3
+  kit's `chrome_f315.txt`), and so does yonder (yonder.c `frame_abort`,
+  IFRAME.md § A frame's navigation aborts its document): its parse stops
+  where it is and the rest is thrown away, what it had parsed is styled
+  and its frames and pictures load; the script its parser waited for, its
+  `defer` scripts and its deferred modules never run; its async scripts
+  and modules, the scripts a script inserts, its timers, messages and
+  fetches run on; its `readyState` turns "complete", its timing has
+  `domComplete` and no load, and its `DOMContentLoaded`, its `load` and
+  its iframe's `load` never come. Where they part: Chrome's readiness is
+  "complete" before the asking act's next statement, yonder's at the
+  frames' turn that starts the navigation, so until then the document is
+  as it was and its parse may go on (an ask made by a script the parser
+  ran lets the parse's next stops run in the same pass). Chrome fires the
+  abort's `readystatechange` inside the act; yonder at the frame's next
+  turn, and not at all when the new document commits first (`ab`, `y`)
+  or the frame is removed, whose held document reads "complete" all the
+  same (`i2`). A document aborted while its `defer` scripts were out
+  never reads "interactive" in yonder, whose readiness moves there at the
+  `DOMContentLoaded` the defers let go, where Chrome's is "interactive"
+  at the parse's end. A frame of the aborted document is not aborted in
+  either, and loads on, but Chrome fires no `load` in it (`gk`, one
+  capture, its cause unknown) and yonder does. A navigation answered 204
+  or 205 commits nothing and the frame keeps the aborted document
+  (IFRAME.md § No content); its parent's `load` waits in Chrome for that
+  document's sheets and pictures still loading, and comes in yonder at
+  the answer.
+- **A frame's navigation refused before it starts replaces its document
+  with an empty one.** yonder judges some navigations before they start
+  and refuses them with an empty document, an opaque origin's or, past
+  the nesting bounds, its parent's (yonder.c `frame_fails`), so the
+  document the frame showed goes at once. Chrome 159 leaves that document as it was for a `file:` address
+  asked from an http page, which runs on and loads (the frames-f3 kit's
+  `chrome_f315.txt`, `fi`), and for an address of a scheme it does not
+  know aborts it and keeps it, as after a 204 (`ex`). yonder's other
+  refusals before the start were not captured.
 - **The parser's iframe with no `src`, or `about:blank`, hears its `load`
   where the parse stops, not where the iframe is.** Other browsers fire
   that `load` at the insertion: inside the call for a script's, and, for

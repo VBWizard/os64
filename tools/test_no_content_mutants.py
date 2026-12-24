@@ -67,18 +67,14 @@ mutants = [
     ('top-status-line-left-at-rest', YONDER,
      "    if (g.page.tree != NULL)\n        say_laid_out(g.laid_ms);\n    else\n        status_rest(\"\");\n}",
      "    status_rest(\"\");\n}", NC),
-    # yonder, a frame: the document kept, its scripts asked again, no load
-    # heard, nothing its navigation's start dropped given back, its parent's
-    # count left.
+    # yonder, a frame: the document kept, no load heard, nothing its
+    # navigation's start dropped given back, its parent's count left.
     ('frame-no-content-is-a-failure', YONDER,
      "        if (l->verdict.no_content != 0) {\n            frame_no_content(c);",
      "        if (l->verdict.no_content < 0) {\n            frame_no_content(c);", NC),
-    ('frame-supersede-stays', YONDER,
-     "    yonder_scripts_unsupersede(yonder_frame_member(c->frame_host));\n    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);",
-     "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);", NC),
     ('frame-count-held', YONDER,
-     "    yonder_scripts_unsupersede(yonder_frame_member(c->frame_host));\n    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);",
-     "    yonder_scripts_unsupersede(yonder_frame_member(c->frame_host));", NC),
+     "    frame_load_end(c, true);\n    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);",
+     "    frame_load_end(c, true);", NC),
     ('frame-load-heard', YONDER,
      "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}",
      "    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n}", NC),

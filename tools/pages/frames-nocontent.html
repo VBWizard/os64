@@ -158,9 +158,8 @@ var steps = [
     function (next) {
         // A frame still loading (its sheet late) sends itself to a 204 at
         // its DOMContentLoaded: the load it was owed never comes, in other
-        // browsers as here, and its iframe hears none. Its readyState is
-        // shown, not judged: other browsers say "complete", yonder says
-        // where it stood (DIVERGENCES.md).
+        // browsers as here, and its iframe hears none. The navigation's
+        // start aborted it, so it reads "complete" and heard that move.
         stepText.textContent = 'now: a frame still loading';
         var f = document.createElement('iframe'), loads = 0;
         f.onload = function () { loads++; };
@@ -174,9 +173,10 @@ var steps = [
                 var ticking = false;
                 try { ticking = w.kt > k0; } catch (e) {}
                 line('a frame still loading when it sends itself to a 204 keeps its document, running, and the load it ' +
-                     'was owed never comes, nor its iframe\'s (heard ' + said(log.join(' ')) + ', loads ' + loads +
+                     'was owed never comes, nor its iframe\'s, and it reads complete (heard ' + said(log.join(' ')) + ', loads ' + loads +
                      ', timers ' + (ticking ? 'running' : 'stopped') + ', readyState ' + rs + ')',
-                     kept && ticking && log.indexOf('dcl') >= 0 && log.indexOf('load') < 0 && loads === 0);
+                     kept && ticking && log.indexOf('dcl') >= 0 && log.indexOf('load') < 0 && loads === 0 &&
+                     rs === 'complete' && log.indexOf('rs:complete') >= 0);
                 next();
             }, 500);
         }, 4000);
