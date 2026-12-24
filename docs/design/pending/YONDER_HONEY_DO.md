@@ -622,3 +622,36 @@ Not for now, on Chris's word; for the list.
   the same backwards. The row: the page's widgets join the tree in
   document order, and a positive `tabindex` orders before the rest. Seen on `tools/pages/video-alone.html`,
   whose Full screen button comes after its video but is reached first.
+
+## Added 2026-12-23, from the P5 and the bench (integration-1211)
+
+- **A maximize while a page loads is not taken.** Chris, on the P5: yonder
+  at about three quarters of the screen, maximized while a busy page was
+  still loading; the page kept its old width and never took the new one
+  (no late repaint either). Restore and maximize again, once the load had
+  ended, filled the window. The row: a resize that arrives during a load
+  is kept and applied, at the latest when the load ends.
+- **The diagnostics switches are in `yonder.conf` alone.** `diagnostics`
+  (the folder page records go to) and `diagnostics_network` are read from
+  the file and have no row in Settings, so turning a record on for one
+  test means editing the file by hand and starting yonder again. The row:
+  both in Settings, beside the others, written back by the config writer.
+- **A page's console lines and yonder's own cannot be told apart in a
+  piped log.** yonder's lines start `yonder: `; a page's `console.log` is
+  written bare. Chris wants a mark on one of them; the wording is his
+  pick and has not been made.
+- **A declared refresh to a local file waits for an input event.** A page
+  whose `<meta http-equiv="refresh">` names a `file:` page, with no delay,
+  sits on the interim page until the mouse moves or a key is pressed, then
+  goes. Seen on `/tests/pages/fragment-doors.html`'s refresh door, on the
+  P5 and in QEMU, and it predates that page's slice. The row: the refresh's
+  timer wakes the loop by itself.
+- **A link is not a Tab stop.** Tab on a page with links before its first
+  button goes to the button. It is the document-order row above (2026-11-28)
+  seen from the other side: that row's order includes links, and nothing
+  puts them in the walk.
+- **Page Down and the arrow keys do not scroll while a button or a field
+  has the focus.** With nothing focused they scroll the page. Other
+  browsers give a key the focused control does not use to the page: Page
+  Down and Space on a button's page scroll it, and the arrows do unless
+  the control is a field, a select or a slider that takes them.
