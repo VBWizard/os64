@@ -28000,7 +28000,7 @@ static bool frame_aborted_task(Page *c, const char **what, os64_js_outcome_t *ou
 }
 
 // A frame whose navigation was answered 204 or 205 (frame_no_content) and
-// whose kept document nothing holds (frame_load_ready) leaves its parent's
+// whose kept document nothing holds (frame_release_ready) leaves its parent's
 // count, which fires nothing in its own realm: its iframe hears no load.
 static bool frame_release_task(Page *c, const char **what)
 {
