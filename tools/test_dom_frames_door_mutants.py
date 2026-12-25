@@ -40,13 +40,14 @@ answers from its browsing context, and a live window's registration of a
 callback whose realm has retired, answered without running it at each
 door (report.c d_capture_retired); and the owner's door (internal.h), a
 retired window's member answering its inert row, counted, and the page's
-microtask through it queued as the callback's window's. And a page tree's
-blob URLs (BLOB_URLS.md § 6): a take and a revoke held to the asker's
-origin, the host token an opaque origin with no identity names and takes
-as, the owner a window's first createObjectURL issues, each window's
-entries ended with it where a window ends, and a host token honoured only
-as issued. A mutant naming a probe of its own runs that probe instead of
---frames-door.
+microtask through it queued as the callback's window's, and a removed
+frame's made document still opened, written and closed (implementation.c
+writer_admit). And a page tree's blob URLs (BLOB_URLS.md § 6): a take and
+a revoke held to the asker's origin, the host token an opaque origin with
+no identity names and takes as, the owner a window's first createObjectURL
+issues, each window's entries ended with it where a window ends, and a
+host token honoured only as issued. A mutant naming a probe of its own
+runs that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -854,6 +855,13 @@ mutants = [
     ('inert-computed-fallback-lost', VIEW,
      '    if(look.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);',
      '    if(look.is==D_OWNER_INERT)return JS_NewString(ctx,"inert");'),
+    # A removed frame's made HTML document refused open, write and close
+    # (what yonder did before Chrome's answer was taken: InvalidStateError).
+    ('made-retired-refused', IMPLEMENTATION,
+     '    if (d_owner_look(owner, ctx).is == D_OWNER_THROWN) return -1;',
+     '    d_owner_t door = d_owner_look(owner, ctx);\n'
+     '    if (door.is == D_OWNER_INERT) d_error(ctx, "InvalidStateError", "retired");\n'
+     '    if (door.is != D_OWNER_LIVE) return -1;'),
 ]
 
 caught, missed, unbuilt = [], [], []

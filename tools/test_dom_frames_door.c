@@ -4726,6 +4726,59 @@ static void door_departed_measure_cases(door_settled_fn settled)
     door_check(settled(), "frames door measure: teardown returns every allocation");
 }
 
+/* A document a frame made (DOMImplementation) is opened, written and closed
+ * after the frame is removed, as while it lived, and an XML one throws
+ * InvalidStateError from all four whoever owns it (frames-f3 kit
+ * chrome_f36b_m.txt, the ML and MR rows). The departed rows are yonder's own
+ * step past the capture: the frame's departure finished, the same answers,
+ * and what the writes left open is returned at teardown. */
+static void door_made_departed_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door made: parent");
+    os64_dom_child_t kid = door_child_showing(&page, &page.a, "https://a.test/first",
+        "<!doctype html><body>frame</body>", NULL);
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, kid.binding,
+        door_find(page.document->document, "one"), "first", &out).context;
+    door_check(c1 != NULL, "frames door made: a same-origin child");
+    static const char rows[] =
+        "globalThis.m={};const impl=frames[0].document.implementation;"
+        "m.make=()=>({xml:impl.createDocument(null,'x',null),html:impl.createHTMLDocument('t'),"
+        "xml2:impl.createDocument(null,'x',null),html2:impl.createHTMLDocument('t')});"
+        "m.ask=d=>{const r={"
+        "'xml open':()=>{const v=d.xml.open();return v===d.xml?'itself':v},"
+        "'xml write':()=>d.xml.write('<p>w</p>'),"
+        "'xml writeln':()=>d.xml2.writeln('<p>w</p>'),"
+        "'xml close':()=>d.xml2.close(),"
+        "'html open':()=>{const v=d.html.open();return v===d.html?'itself':v},"
+        "'html write':()=>d.html.write('<p id=w>w</p>'),"
+        "'html written':()=>d.html.getElementById('w')?'yes':'no',"
+        "'html close':()=>d.html.close(),"
+        "'html2 write unopened':()=>d.html2.write('<p id=v>v</p>'),"
+        "'html2 written':()=>d.html2.getElementById('v')?'yes':'no'};"
+        "return Object.keys(r).map(k=>{let v;try{v=r[k]();v=v===undefined?'undefined':String(v)}"
+        "catch(e){v='throws '+e.name}return k+' = '+v})};"
+        "m.want='xml open = throws InvalidStateError; xml write = throws InvalidStateError; "
+        "xml writeln = throws InvalidStateError; xml close = throws InvalidStateError; "
+        "html open = itself; html write = undefined; html written = yes; html close = undefined; "
+        "html2 write unopened = undefined; html2 written = yes';"
+        "m.check=(d,tag)=>{const got=m.ask(d),w=m.want.split('; '),bad=got.filter((g,i)=>g!==w[i]);"
+        "assert(bad.length===0&&got.length===w.length,tag+': '+bad.join('; '))};"
+        "m.check(m.make(),'ML');m.gone=m.make();m.late=m.make();";
+    door_run(page.realm, rows, "frames door made: the ML rows while the frame lives");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door made: the frame is removed");
+    door_run(page.realm, "m.check(m.gone,'MR');", "frames door made: the MR rows once the frame is removed");
+    door_check(os64_dom_depart(kid.binding, &out) == OS64_JS_OK &&
+        os64_dom_depart_finish(kid.binding, &out) == OS64_JS_OK,
+        "frames door made: the frame's departure finishes");
+    /* An open stream left on m.late's html2 for teardown to return. */
+    door_run(page.realm, "m.check(m.late,'departed');m.late.html2.write('<p>open');",
+        "frames door made: the same answers once the departure has finished");
+    door_close(&page);
+    door_check(settled(), "frames door made: teardown returns every allocation");
+}
+
 /* F3.7's second half: a member taken from another same-origin window acts
  * on, and makes what it makes in, its receiver's window; and a Storage
  * whose window has gone refuses with a SecurityError. */
@@ -7088,6 +7141,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_receiver_window_cases(settled);
     door_inert_cases(settled);
     door_departed_measure_cases(settled);
+    door_made_departed_cases(settled);
     door_storage_share_cases(settled, cut, cut_end);
     door_storage_event_cases(settled);
     door_storage_late_window_cases(settled);
