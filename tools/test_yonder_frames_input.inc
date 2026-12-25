@@ -347,6 +347,23 @@ static void fi_hover(bool modern) {
     if (!fi_log_is(a,"mouseover:t|mouseout:t")) fi_report("hover out",a);
     frames_load_drop();
 
+    if (modern) {
+        /* A frame's document is entered and left as a page's is: from and
+         * to nothing, the document too (kit frames-f3/click
+         * CLICK2_STATE.md §§ B1, B2, B12). */
+        child=FI_CHILD_HEAD "<script>for(const t of ['pointerenter','mouseenter','pointerleave','mouseleave'])"
+            "document.addEventListener(t,e=>{if(e.target===document)L(t+':doc')},true)</script>";
+        a=fi_page("","https://fixture.test/f.html",child,modern);
+        fi_move(50,20,0);
+        fi_move(150,80,0);
+        fi_move(160,85,0);
+        fi_move(500,400,0);
+        check(fi_log_is(a,"pointerenter:doc|mouseenter:doc|pointerleave:doc|mouseleave:doc"),
+              fi_name(name,sizeof(name),"a frame's document is entered from nothing and left for nothing"));
+        if (!fi_log_is(a,"pointerenter:doc|mouseenter:doc|pointerleave:doc|mouseleave:doc")) fi_report("frame document",a);
+        frames_load_drop();
+    }
+
     /* Two deep: the frame round the inner frame hears its frame element
      * entered at its own point, never at the inner frame's. */
     fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,FI_CHILD_HEAD);

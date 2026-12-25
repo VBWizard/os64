@@ -188,8 +188,18 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
         // The hit is compared as the sample made it (pointer_hit_in), so a
         // press over no element, the root element's, still replays and
         // still lets the focus go (FOCUS.md m10).
-        if (node != pointer_hit_in(&g.page, element_at(p->native.mouse.x, p->native.mouse.y, NULL), false) ||
-            (node && os64_html_attr(node, "disabled"))) return true;
+        if (node != pointer_hit_in(&g.page, element_at(p->native.mouse.x, p->native.mouse.y, NULL), false))
+            return true;
+        // A disabled control's widget takes no press, and the press still
+        // lets the focused element go, as other browsers do (libdom sends
+        // the press no mousedown but runs this default).
+        if (node && os64_html_attr(node, "disabled")) {
+            if (!press_on_bar(p->native.mouse.x, p->native.mouse.y)) {
+                os64_ui_set_focus(&g.ui, &g.view);
+                focus_press(&g.page, node);
+            }
+            return true;
+        }
     }
     s_pointer_replay = true;
     ui_dispatch(&p->native);
