@@ -7,7 +7,8 @@ main{max-width:900px;margin:24px auto;padding:0 24px}
 h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
 #out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
 #step{font-family:monospace;color:#7a6f5c}
-iframe{width:200px;height:90px;border:2px solid #b9ae98;vertical-align:top}
+#cells{display:flex;flex-wrap:wrap;gap:12px}
+iframe{width:370px;height:210px;border:2px solid #b9ae98;vertical-align:top}
 </style>
 <main>
 <p class="eyebrow">YONDER / FRAMES / NO CONTENT / RELEASE</p>
@@ -15,12 +16,12 @@ iframe{width:200px;height:90px;border:2px solid #b9ae98;vertical-align:top}
 <p>A frame sent to an answer with no content (<code>204</code>) keeps the
 document it showed. Whether the page holding that frame waits for what
 the kept document is still loading before its own <code>load</code>
-depends on how the document was made. Each small frame below is such a
+depends on how the document was made. Each frame below is such a
 page, with a frame inside it sent to a 204 while something arrives four
 seconds late; the line says when that page's <code>load</code> came.
 A document a navigation parsed holds the load for its late sheet; one a
 script wrote with <code>document.open()</code> holds it for nothing but a
-frame inside it still loading. What to look at in the small frames:
+frame inside it still loading. What to look at in the frames:
 each late sheet turns its kept document's text blue when it lands, and
 the late frame shows "the frame's document"; the line, not the colour,
 says whether the page waited. Each line also checks that its case
@@ -37,12 +38,14 @@ and <code>?delay=</code> on any address. Opened as a local file every
 line says it was not checked; with <code>frames = off</code> the lines say
 the frames have no document of their own. Each line goes to the console
 too.</p>
-<p id="step">waiting for the four pages</p>
+<p id="step">nothing to press: the four lines come in about fifteen seconds</p>
 <ol id="out"></ol>
+<div id="cells">
 <iframe src="frames-release-cell.html?k=parsed"></iframe>
 <iframe src="frames-release-cell.html?k=written"></iframe>
 <iframe src="frames-release-cell.html?k=open"></iframe>
 <iframe src="frames-release-cell.html?k=inner"></iframe>
+</div>
 <script>
 var out = document.getElementById('out'), stepText = document.getElementById('step');
 var served = location.protocol === 'http:' || location.protocol === 'https:';
@@ -99,6 +102,7 @@ function cellsHaveDocuments() {
 if (!served) {
     for (var i = 0; i < order.length; i++) line(cells[order[i]][0] + ': not checked, the page is not served', null);
     document.title = 'Frames - release 0/0';
+    stepText.textContent = 'not checked: open this page from tools/pages_serve.py';
 } else if (!cellsHaveDocuments()) {
     for (var i = 0; i < order.length; i++)
         line(cells[order[i]][0] + ': not checked, the frames have no document of their own here (frames off?)', null);
