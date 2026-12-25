@@ -123,11 +123,16 @@ for source in "${host_suffix_sources[@]}" "${dom_host_support[@]}" tools/test_do
 done
 # THE FRONT DOOR'S CASE calls libdom's exported names and nothing else, so it
 # is compiled with the public include directories alone and may not include
-# a header by a quoted path (a private header is one quote away).
-if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frames_door.c; then
+# a header by a quoted path (a private header is one quote away). The one
+# quoted name it may include is the inert table's rows, generated beside it;
+# gen_inert.py --check holds those rows, libdom's table and its names to the
+# same inert_rows.txt.
+if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frames_door.c |
+    grep -v '#include "test_dom_frames_door_inert.inc"$'; then
     echo "test_dom_frames_door.c: a quoted #include (above); the door's case takes public headers alone" >&2
     exit 1
 fi
+python3 tools/gen_inert.py --check || exit 1
 compile cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
     -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
     -Iuserland/libjs/include -Iuserland/libos64/include -Iuserland/libcanvas/include \
