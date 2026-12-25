@@ -190,8 +190,9 @@ static const DModernRow kModern[] = {
                            "SVGTextPositioningElement", "SVGTitleElement", "SVGTransform", "SVGTransformList",
                            "SVGUnitTypes", "SVGUseElement", "SVGViewElement", NULL},
      d_name_only_install, NULL},
-    /* SVGGeometryElement's isPointInFill, a member of the row above's
-     * prototype and none of window's (as P1-Da's row). */
+    /* SVGGeometryElement's isPointInFill, SVGGraphicsElement's getBBox,
+     * SVGSVGElement's createSVGRect and SVGRect's numbers: members of the
+     * row above's prototypes and none of window's (as P1-Da's row). */
     {(const char *const[]){NULL}, d_svg_geometry_install, NULL},
     {(const char *const[]){"ImageData", NULL}, d_image_data_install, kSame},
     {(const char *const[]){"CanvasRenderingContext2D", "CanvasGradient", "TextMetrics", "Path2D", NULL}, d_canvas_install, NULL},

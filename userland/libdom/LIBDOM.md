@@ -1709,8 +1709,13 @@ has but `SVGElement`, which `classic.c` makes and which is the rows' root.
   takes the name as given.
 - **What else hangs on a row.** A row's prototype is reachable by name
   (`d_name_only_prototype`), which is how `svg_geometry.c` puts
-  `isPointInFill` on SVGGeometryElement's: such a member lives in the
-  file of the feature that makes it work, on a row of the table.
+  `isPointInFill` on SVGGeometryElement's, `getBBox` on
+  SVGGraphicsElement's, `createSVGRect` on SVGSVGElement's and SVGRect's
+  four numbers on its own: such a member lives in the file of the feature
+  that makes it work, on a row of the table. A value interface given
+  members makes its objects as a class whose prototype is its row's
+  (`JS_SetClassProto`), so `instanceof`, the tag and the census stay the
+  row's.
 - **The census** names a row as it names every constructor on window
   (§ The member census): its prototype as `SVGCircleElement.x`, its
   interface as `SVGCircleElement::x`. A read on an element interface's

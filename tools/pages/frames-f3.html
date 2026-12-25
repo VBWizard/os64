@@ -113,6 +113,13 @@ which it fetches; after some seconds, its two hook lines should read 0
 and its calls lost 0, with the calls the JavaScript engine answers
 otherwise listed apart. When the fetch fails, as it does from a local
 file in other browsers, it compares nothing and says so.</li>
+<li><a href="svg-measure.html">svg-measure.html</a>: SVG's
+<code>getBBox()</code>. Every shape is outlined in magenta by the box it
+answers, and each outline should hug its shape's geometry, inside a thick
+stroke and around a curve's real top; the rotated group's outline turns
+with it. The frame on the right is measured from the page. Below, a table
+puts each box beside Chrome 159's, and a row that differs is pink. It
+reads the same served or as a file.</li>
 </ul>
 
 <h2>The frames these build on</h2>
