@@ -1011,8 +1011,12 @@ the end and fires `readystatechange` (interactive), `DOMContentLoaded` and
 `readystatechange` (complete) at the document before it returns, and no
 `load`: Firefox's order, and the binding follows Firefox where it and the
 standard differ. The writer is the record of the binding whose arena holds
-the document, whichever window's method was called; a binding that has
-departed or drained refuses with nothing touched, and a write to ANOTHER
+the document, whichever window's method was called. A retired binding (a
+removed frame's) still serves it, opened, written and closed as while the
+frame lived, as Chrome does, and what it opens after departure is freed
+when the cluster drains or the binding is freed; a closed or recovering
+binding throws. An XML document throws InvalidStateError from all four
+before anything else is asked, whoever owns it. A write to ANOTHER
 window's own document throws InvalidStateError (that window's methods
 write it). A write's text is handed over as QuickJS holds it, so a stream
 of small ASCII writes allocates nothing in the binding or the parser's
@@ -1714,9 +1718,13 @@ has but `SVGElement`, which `classic.c` makes and which is the rows' root.
   tag names in HTML text (`clippath` is `clipPath`); `createElementNS`
   takes the name as given.
 - **What else hangs on a row.** A row's prototype is reachable by name
-  (`d_name_only_prototype`), which is how `svg_geometry.c` puts
-  `isPointInFill` on SVGGeometryElement's: such a member lives in the
-  file of the feature that makes it work, on a row of the table.
+  (`d_name_only_prototype`), which is how `svg_geometry.c` puts SVG's
+  geometry members on their rows (`isPointInFill` on SVGGeometryElement's,
+  for one): such a member lives in the file of the feature that makes it
+  work, on a row of the table. A value interface given
+  members makes its objects as a class whose prototype is its row's
+  (`JS_SetClassProto`), so `instanceof`, the tag and the census stay the
+  row's.
 - **The census** names a row as it names every constructor on window
   (§ The member census): its prototype as `SVGCircleElement.x`, its
   interface as `SVGCircleElement::x`. A read on an element interface's

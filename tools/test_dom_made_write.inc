@@ -405,8 +405,8 @@ static void made_write_tell_cost_cases(void)
  * window's document is refused; a made parser whose open element was moved
  * into the child's document is refused whole (MDW.1's foreign rule); a
  * child that departs with a writer open is abandoned, and the parent's
- * write to the child's document afterwards is refused with nothing
- * touched; the drain frees what is left open. */
+ * open and write of the child's document afterwards are served by a new
+ * writer of the departed binding's; the drain frees what is left open. */
 static void made_write_frames_cases(void)
 {
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
@@ -438,12 +438,15 @@ static void made_write_frames_cases(void)
                   os64_dom_depart_finish(f.bindings[2], &out) == OS64_JS_OK && f.bindings[2]->writers == NULL,
               "made write frames: the child departs, its writer abandoned");
         fm_script(ce_realms[0],
-            /* A departed binding's document is written and opened by
-             * nothing: the owner's door's INERT answers, no throw. */
-            "assert(dc.write('<b>')===undefined&&!dc.querySelector('b'),'a departed binding\\'s document is written');"
-            "assert(dc.open()===dc&&dc.getElementById('inc'),'a departed binding\\'s document is opened');"
+            /* A departed binding's document is written and opened as
+             * before its departure (Chrome 159, kit chrome_f36b_m.txt). */
+            "assert(dc.write('<b>')===undefined&&dc.querySelector('b'),'a departed binding\\'s document is written');"
+            "assert(dc.open()===dc&&!dc.getElementById('inc'),'a departed binding\\'s document is opened');"
+            "dc.write('<p id=again>');"
             "globalThis.left=document.implementation.createHTMLDocument('');left.write('<p>left open at the drain');",
             "made write frames: after the departure");
+        check(f.bindings[2]->writers != NULL && f.bindings[2]->writers->next == NULL,
+              "made write frames: the departed binding holds the writer its document's open made");
         ce_close(&f);
     }
 }

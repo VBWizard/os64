@@ -50,12 +50,18 @@ static const char event_html[] =
     "<div id=first onclick=\"log.push('attribute first')\"></div>"
     "<span id=wrapless onmousedown=\"log.push('ancestor attribute')\"><b id=deep>deep</b></span>"
     "</body></html>";
-static DomFixture event_fixture_switched(const char *html, const char *url, bool modern);
+static DomFixture event_fixture_with(const char *html, const char *url, bool modern, bool shadow_trees);
 static DomFixture event_fixture(const char *html, const char *url)
 {
-    return event_fixture_switched(html, url, true);
+    return event_fixture_with(html, url, true, false);
 }
 static DomFixture event_fixture_switched(const char *html, const char *url, bool modern)
+{
+    return event_fixture_with(html, url, modern, false);
+}
+/* shadow_trees: an event's composed is a member only with shadow trees
+ * (shadow.c), so a case reading it asks for them. */
+static DomFixture event_fixture_with(const char *html, const char *url, bool modern, bool shadow_trees)
 {
     DomFixture fixture = {0};
     os64_html_options_t html_options = os64_html_options_default();
@@ -70,6 +76,7 @@ static DomFixture event_fixture_switched(const char *html, const char *url, bool
     fixture.runtime = create_fixture(&config);
     os64_dom_options_t options = os64_dom_default_options();
     options.modern = modern;
+    options.shadow_trees = shadow_trees;
     options.url = url;
     options.now_ms = event_now;
     options.script_connected = event_connected;
@@ -419,6 +426,56 @@ static void dom_ui_host_cases(void)
           OS64_JS_OK, "ui host: a click dispatches");
     dom_script(&f, DOM_ASSERT "assert(!document.getElementById('box').checked,'the host ticks its own boxes')",
                "ui-host-click.js");
+    /* Chrome 159 (kit frames-f3/click, the c1 capture's T15, button and
+     * which rows, and chrome_c1_submit.txt): a window's own focus and blur
+     * are plain Events, whatever kind the host names; a host's submit is
+     * composed with a submitter and not without; a host button of -1 (none)
+     * reads which 0, MouseEvent's button 0 and PointerEvent's -1. */
+    fixture_free(&f);
+    f = event_fixture_with(kPage, "http://example.test/", true, true);
+    if (!fixture_ready(&f)) return;
+    p = native_id(f.document->document, "p");
+    button = native_id(f.document->document, "b");
+    submit.related = button;
+    dom_script(&f, "globalThis.win=[];for(const t of ['focus','blur'])addEventListener(t,e=>{if(e.target===window)"
+                   "win.push(e.type+' '+e.constructor.name+' '+e.composed+' '+e.bubbles+' '+e.cancelable+' '+e.isTrusted)});"
+                   "globalThis.subs=[];document.addEventListener('submit',e=>{subs.push(e.composed);e.preventDefault()});"
+                   "globalThis.btns=[];for(const t of ['mousemove','pointermove'])"
+                   "document.addEventListener(t,e=>btns.push(e.type+' '+e.button+' '+e.which+' '+e.buttons));",
+               "ui-host-chrome-setup.js");
+    os64_dom_event_t wfocus = plain_event("focus", false, false), wblur = plain_event("blur", false, false);
+    wfocus.kind = wblur.kind = OS64_DOM_EVENT_FOCUS;
+    wfocus.related = button;
+    os64_dom_event_t lone = plain_event("submit", true, true);
+    lone.kind = OS64_DOM_EVENT_SUBMIT;
+    os64_dom_event_t mmove = plain_event("mousemove", true, true), pmove = plain_event("pointermove", true, true);
+    mmove.kind = OS64_DOM_EVENT_MOUSE;
+    pmove.kind = OS64_DOM_EVENT_POINTER;
+    mmove.button = pmove.button = -1;
+    os64_html_node_t *form = native_id(f.document->document, "f");
+    check(os64_dom_dispatch(f.binding, NULL, &wfocus, &prevented, &outcome) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, NULL, &wblur, &prevented, &outcome) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, form, &submit, &prevented, &outcome) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, form, &lone, &prevented, &outcome) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, p, &mmove, &prevented, &outcome) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, p, &pmove, &prevented, &outcome) == OS64_JS_OK,
+          "ui host: Chrome's rows dispatch");
+    dom_script(&f, DOM_ASSERT
+        "assert(win.join()==='focus Event false false false true,blur Event false false false true',"
+        "'a window\\'s focus and blur are plain Events: '+win);"
+        "assert(subs.join()==='true,false','a host submit is composed with a submitter only: '+subs);"
+        "assert(btns.join()==='mousemove 0 0 0,pointermove -1 0 0','no button: '+btns);"
+        /* A script's submission composes the same way, and its activation's
+         * input is composed and change is not (the c1 capture's T6 rows). */
+        "var b=document.getElementById('b'),form=document.getElementById('f');subs.length=0;"
+        "b.click();form.requestSubmit();form.requestSubmit(b);"
+        "assert(subs.join()==='true,false,true','a script\\'s submit is composed with a submitter only: '+subs);"
+        "var box=document.createElement('input');box.type='checkbox';document.body.append(box);var made=[];"
+        "for(const t of ['input','change'])box.addEventListener(t,e=>made.push(t+' '+e.composed));box.click();"
+        "assert(made.join()==='input true,change false','a checkbox\\'s input is composed, its change not: '+made);"
+        "var resets=[];form.addEventListener('reset',e=>resets.push(e.composed));form.reset();"
+        "assert(resets.join()==='false','a reset is not composed');",
+        "ui-host-chrome.js");
     fixture_free(&f);
 
     f = event_fixture_switched(kPage, "http://example.test/", false);

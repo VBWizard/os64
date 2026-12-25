@@ -23714,6 +23714,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_svg_measure.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23782,6 +23783,8 @@ int main(void)
             csp_sandbox_cases();
         } else if (os64_streq(only,"blob")) {
             frames_blob_cases();
+        } else if (os64_streq(only,"svg")) {
+            frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
             frames_birth_cases();
@@ -23834,6 +23837,7 @@ int main(void)
             frames_sandbox_cases();
             csp_sandbox_cases();
             frames_blob_cases();
+            frames_svg_measure_cases();
             frames_abort_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
@@ -23866,6 +23870,19 @@ int main(void)
         check(s_frames_abort_inside==0,"frames: no document was aborted under its own script (s_frames_abort_inside)");
         printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_SVG_ONLY")) {
+        /* The SVG queries alone (isPointInFill, getBBox); with
+         * YONDER_FRAMES=on, a frame's too. */
+        svg_fill_hit_cases();
+        svg_measure_cases();
+        svg_measure_refusal_cases();
+        svg_measure_stream_cases();
+        frames_svg_measure_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"SVG: released text context");
+        fprintf(stderr,"Yonder SVG: %u checks, %u failed\n",checks,failures);
+        return failures != 0;
     }
     if (getenv("YONDER_WEB_AUDIO_ONLY")) {
         web_audio_page_cases();
@@ -24183,6 +24200,9 @@ int main(void)
     hit_cases();
     range_rect_cases();
     svg_fill_hit_cases();
+    svg_measure_cases();
+    svg_measure_refusal_cases();
+    svg_measure_stream_cases();
     geometry_pseudo_cases();
     geometry_body_cases();
     geometry_shadow_cases();
@@ -24289,6 +24309,7 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     frames_blob_cases();
+    frames_svg_measure_cases();
     frames_abort_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");

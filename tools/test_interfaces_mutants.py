@@ -69,6 +69,9 @@ COMPARE_C = 'userland/libdom/compare.c'
 INTERNAL_H = 'userland/libdom/internal.h'
 UI_CONTROLS_C = 'userland/libos64/ui_controls.c'
 DOM = 'tools/test_dom_host.sh'
+# The modern probe alone, for a mutant whose catching case is one of its
+# own: the whole DOM suite runs past a case's timeout, which is no verdict.
+DOM_MODERN = 'tools/test_dom_host.sh --modern'
 PAGE = 'tools/test_libpage_host.sh'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 HTML = 'tools/test_html_fragment_host.sh'
@@ -280,7 +283,7 @@ mutants = [
      '        if (mode < -1) {\n            JS_FreeCString(ctx, added);', (DOM,)),
     # P2: the select event
     ('select-never-queued', SELECTION_C, '    uint32_t timer;\n    return d_timer_add(dom, ctx, fired, 0, &timer).is == D_OWNER_THROWN ? -1 : 0;\n}',
-     '    JS_FreeValue(ctx, fired);\n    return 0;\n}', (DOM,)),
+     '    JS_FreeValue(ctx, fired);\n    return 0;\n}', (DOM_MODERN,)),
     ('select-on-every-set', SELECTION_C,
      '        (now_start == start && now_end == end && now_direction == direction))\n        return 0;',
      '        (false && now_start == start && now_end == end && now_direction == direction))\n        return 0;', (DOM,)),

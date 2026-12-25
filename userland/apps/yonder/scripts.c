@@ -1646,6 +1646,7 @@ static void binding_presenters(yonder_scripts_t *s)
     }
     os64_dom_set_geometry(s->dom, s->options.geometry, s->options.opaque);
     os64_dom_set_svg_hit(s->dom, s->options.svg_hit, s->options.opaque);
+    os64_dom_set_svg_measure(s->dom, s->options.svg_measure, s->options.opaque);
     os64_dom_set_hit(s->dom, s->options.hit, s->options.opaque);
     os64_dom_set_text_rects(s->dom, s->options.text_rects, s->options.opaque);
     os64_dom_set_intersections(s->dom, s->options.intersections, s->options.opaque);

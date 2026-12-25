@@ -2036,6 +2036,7 @@ static void departure_detach(os64_dom_t *dom)
     os64_memset(&dom->canvas_text, 0, sizeof(dom->canvas_text));
     dom->geometry = NULL; dom->geometry_opaque = NULL;
     dom->svg_hit = NULL; dom->svg_hit_opaque = NULL;
+    dom->svg_measure = NULL; dom->svg_measure_opaque = NULL;
     dom->hit = NULL; dom->hit_opaque = NULL;
     dom->text_rects = NULL; dom->text_rects_opaque = NULL;
     dom->user_agent = NULL; dom->user_agent_opaque = NULL;
