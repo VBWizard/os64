@@ -30,12 +30,11 @@ baseline more patient than the harness would pass suites whose cases the
 harness then times out and counts as caught.
 
 --baseline-deadline SECONDS gives the baseline a deadline of its own instead.
-A baseline runs every suite the harness names, whichever mutants --only
-picked, while a case runs only the suites its mutant names, so a harness
-whose suites together outgrew its case timeout fails every baseline though
-each case fits. The case timeout stays the harness's: raising it to fit the
-baseline would let a case that stalls run longer before a harness counts its
-timeout as caught.
+A full run's baseline runs every suite the harness names, while a case runs
+only the suites its mutant names, so a harness whose suites together outgrew
+its case timeout fails every baseline though each case fits. The case
+timeout stays the harness's: raising it to fit the baseline would let a case
+that stalls run longer before a harness counts its timeout as caught.
 
 A harness's mutants are its `mutants = [` list, split into as many balanced
 shares as there are workers, and each is run with `--only <name>`. The
@@ -44,8 +43,13 @@ a worker reports verdicts for its own share only, so a mutant another
 worker ran by accident never stands in for one its own worker did not.
 
 --only takes exact mutant names, from any of the harnesses named, and runs
-those alone: a review round's few through the same copies, baselines and
-cleanup as a full run. A name no harness has stops the run before it starts.
+those alone: a review round's few through the same copies and cleanup as a
+full run. A worker's baseline is then the suites its own mutants' entries
+name, spelled in the entry or through a constant of the harness the entry
+names, so a few mutants of a harness with a long suite do not wait on it;
+a worker holding a mutant whose entry names no suite that way runs every
+suite the harness names. A name no harness has stops the run before it
+starts.
 
 A RUN CLEANS UP AFTER ITSELF. A suite keeps its work directory when it fails,
 so a person can look at the failure, and under a harness every caught mutant
@@ -153,9 +157,13 @@ for d in dirs:
         sys.exit(f'mutants_parallel: {src / d} is not a directory')
 
 NAME = re.compile(r"^\s{4}\('([^']+)',", re.M)
-# A harness is not a suite, so a name ending _mutants.py is never one.
+# A harness is not a suite, so a name ending _mutants.py is never one. A
+# quoted spelling's flag may carry a value (`--part events,focus`).
 SUITE = re.compile(r"\b((?:bash|python3) tools/(?!\w*_mutants\.py)\w+\.(?:sh|py)(?: --[\w-]+)*)")
-BARE = re.compile(r"""['"](tools/(?!\w*_mutants\.py)\w+\.(sh|py)(?: --[\w-]+)*)['"]""")
+BARE = re.compile(r"""['"](tools/(?!\w*_mutants\.py)\w+\.(sh|py)(?: --[\w-]+(?: [^\s'"-][^\s'"]*)?)*)['"]""")
+# A harness constant: an upper-case name assigned at the start of a line.
+CONSTANT = re.compile(r'^([A-Z][A-Z0-9_]*)\s*=\s*(.+)$', re.M)
+WORD = re.compile(r'\b[A-Z][A-Z0-9_]*\b')
 VERDICT = re.compile(r'^([a-z0-9][a-z0-9-]*): (caught|MISSED|did not build)$', re.M)
 TIMEOUT = re.compile(r'\btimeout=(\w+)')
 
@@ -175,6 +183,27 @@ def case_limit(harness, text):
     return min(limits, default=BASELINE_SECONDS)
 
 
+def suites_in(text):
+    """The suites spelled in `text`, as the shell lines that run them."""
+    found = set(SUITE.findall(text))
+    found |= {('bash ' if kind == 'sh' else 'python3 ') + path for path, kind in BARE.findall(text)}
+    return found
+
+
+def entry_suites(text, at):
+    """For each mutant in the list at `at`, the suites its own entry names:
+    spelled in the entry, or through a harness constant the entry names."""
+    constants = {m.group(1): m.group(2) for m in CONSTANT.finditer(text)}
+    end = text.find('\n]', at)
+    entries = list(NAME.finditer(text, at, end if end >= 0 else len(text)))
+    named = {}
+    for i, m in enumerate(entries):
+        entry = text[m.start():entries[i + 1].start() if i + 1 < len(entries) else end]
+        named[m.group(1)] = suites_in(entry + '\n'.join(constants[w] for w in set(WORD.findall(entry))
+                                                         if w in constants))
+    return named
+
+
 def plan(spec):
     harness, _, n = spec.partition(':')
     text = (src / 'tools' / harness).read_text()
@@ -186,18 +215,23 @@ def plan(spec):
         names = [n for n in names if n in only]
         if not names:
             return []
-    suites = set(SUITE.findall(text))
-    suites |= {('bash ' if kind == 'sh' else 'python3 ') + path for path, kind in BARE.findall(text)}
-    suites = sorted(suites)
+    suites = sorted(suites_in(text))
     if not names or not suites:
         sys.exit(f'mutants_parallel: {harness} names no mutants or no suites to check first')
+    named = entry_suites(text, at) if only is not None else {}
     limit = args.baseline_deadline or case_limit(harness, text)
     workers = max(1, min(int(n or 1), len(names)))
     share, extra = divmod(len(names), workers)
     jobs, at = [], 0
     for k in range(workers):
         size = share + (k < extra)
-        jobs.append((harness, k, names[at:at + size], suites, limit))
+        mine = names[at:at + size]
+        # Under --only a worker's baseline is the suites its own mutants
+        # name; a mutant whose entry names none the harness's way keeps
+        # the whole set, which is never less than it runs.
+        own = set().union(*(named.get(name, set()) for name in mine))
+        baseline = sorted(own) if only is not None and all(named.get(name) for name in mine) else suites
+        jobs.append((harness, k, mine, baseline, limit))
         at += size
     return jobs
 
