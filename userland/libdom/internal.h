@@ -93,7 +93,7 @@ void d_image_changed(os64_dom_t *,const os64_html_change_t *);
 /* An img wrapper's source changed: its decode() promises are rejected
  * (canvas_image.c). */
 void d_image_decodes_changed(DValue *e);
-/* `root`'s tree, `from`'s, is moving to another document: the decode()
+/* `root`'s tree, `from`'s, has moved to another document: the decode()
  * promises its imgs keep are rejected, as a change of source rejects them. */
 void d_image_decodes_adopted(os64_dom_t *from, const os64_html_node_t *root);
 JSValue d_image_dimension(os64_dom_t *, JSContext *, const os64_html_node_t *, bool height);
@@ -2161,22 +2161,13 @@ JSValue d_canvas_method(JSContext *ctx, JSValueConst self, JSValue *data, d_canv
  * not show. The image check's next pass walks its images whatever the
  * provider says. */
 void d_images_moved(os64_dom_t *dom);
-/* Before `node` goes under `parent` (dom, the parent's owner): when it
- * comes from another document, d_images_moved for the binding it leaves and
- * the one it enters, and in *moved what d_documents_committed needs to
- * reject the decodes its images' old binding kept, once the move is made:
- * `node`, or a fragment's children, which end up before `stop`. A move
- * refused (NotFoundError, HierarchyRequestError, memory) leaves them
- * pending. */
-typedef struct DMoved {
-    const os64_html_node_t *first, *stop;
-    bool one;
-    os64_dom_t *from;
-} DMoved;
-void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node,
-                       const os64_html_node_t *stop, DMoved *moved);
-/* After the verb: its status, and the decodes rejected when it moved. */
-void d_documents_committed(const DMoved *moved, int64_t status);
+/* `root`'s tree has moved from document `from` to `to` (dom, a binding of
+ * the cluster that holds `to`): d_images_moved for the binding it left and
+ * the one it entered, the decodes its old binding kept rejected, and an
+ * adoptedCallback queued for each custom element. Called for adoptNode and
+ * for each node an insertion's change says it adopted (adopted_from). */
+void d_documents_adopted(os64_dom_t *dom, const os64_html_node_t *root, const os64_html_node_t *from,
+                         const os64_html_node_t *to);
 /* The record of the node's wrapper, the wrapper made when it has none, and
  * the wrapper itself in *held, which the caller frees when it is done with
  * the record. NULL with an exception pending when it could not be made. */
@@ -4517,17 +4508,19 @@ int d_custom_create(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *doc
  * fragment's (createContextualFragment). 0, or -1 with an exception
  * pending. */
 int d_custom_upgrade_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root);
-/* Borrowed native transaction scope; mutations publish without entering JS. */
-typedef struct DAdopting {
-    struct DAdopting *previous;
-    const os64_html_node_t *first, *from, *to;
-    size_t count;
-} DAdopting;
-void d_adopting_begin(os64_dom_t *, DAdopting *, const os64_html_node_t *, const os64_html_node_t *);
-void d_adopting_end(os64_dom_t *, DAdopting *);
+/* A native verb under way, on the caller's stack: while one is, the
+ * changes it publishes queue reactions and enter no JS (d_custom_busy). */
+typedef struct DNativeVerb {
+    struct DNativeVerb *previous;
+} DNativeVerb;
+void d_verb_begin(os64_dom_t *, DNativeVerb *);
+void d_verb_end(os64_dom_t *, DNativeVerb *);
+/* The listener's custom-element half: reactions owed for an attribute or
+ * children change, and the adopting steps of each node a children change
+ * adopted. */
 void d_custom_changed(os64_dom_t *, const os64_html_change_t *);
-/* adoptNode moved `root`'s tree from document `from` to `to`: each custom
- * element in it is owed an adoptedCallback. */
+/* `root`'s tree moved from document `from` to `to`: each custom element in
+ * it is owed an adoptedCallback. */
 void d_custom_adopted(os64_dom_t *dom, const os64_html_node_t *root, const os64_html_node_t *from,
                       const os64_html_node_t *to);
 /* Teardown: the listener taken away with the engine's values; the

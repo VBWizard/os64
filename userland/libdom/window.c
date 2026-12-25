@@ -2421,9 +2421,27 @@ int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node)
     return 1;
 }
 
+static bool script_empty(const os64_html_node_t *script, bool src);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    if (dom == NULL || node == NULL || !os64_html_owns_node(dom->document, node)) return -1;
+    if (dom == NULL || node == NULL) return -1;
+    bool owned = os64_html_owns_node(dom->document, node);
+    /* A script element a parser of this document stopped at after a script
+     * moved it into another document of the group. HTML's prepare steps
+     * mark it started once it has a `src` or text, is connected and is of a
+     * script type, and then end at "the parser document is not the
+     * element's node document", before they ask whether scripting is on,
+     * so no sandbox refuses it. One that fails those tests is left
+     * unmarked, as prepare leaves it (script_empty's rule), and answers -1. */
+    if (html_element(node, OS64_HTML_TAG_SCRIPT) && os64_html_node_document(node) != dom->document->document &&
+        (owned || (dom->cluster != NULL && d_owner(dom, node) != NULL))) {
+        if (os64_dom_script_kind(node) == OS64_DOM_SCRIPT_NONE || !d_connected(node) ||
+            script_empty(node, os64_html_attr(node, "src") != NULL))
+            return -1;
+        (void)d_script_mark(dom, node);
+        return 0;
+    }
+    if (!owned) return -1;
     int marked = d_script_mark(dom, node);
     if (marked != 1 || !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return marked;
     d_sandbox_refused(dom, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");

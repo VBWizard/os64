@@ -316,17 +316,14 @@ mutants = [
     ('turn-image-room-unmade', 'turn', 'node', '        !d_turn_list_room(dom, &dom->images, dom->nimages, &dom->images_cap, dom->nimages + 1)) {', '        false) {'),
     ('turn-image-made-unmoved', 'turn', 'node', '        d_images_moved(dom);\n    }\n    return JS_DupValue(ctx, entry->value);', '    }\n    return JS_DupValue(ctx, entry->value);'),
     ('turn-source-change-unmoved', 'turn', 'canvas_image', '    if(!same)d_image_decodes_changed(e);\n    d_images_moved(dom);\n}', '    if(!same)d_image_decodes_changed(e);\n}'),
-    # A verb that stops reporting a move across documents: the turn's image
-    # list is not marked and no kept decode is adopted; a catch by a check of
-    # either counts.
-    ('turn-insertion-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, before, &moved);\n', '    moved = (DMoved){0};\n'),
-    ('turn-documents-moved-never', 'turn', 'node', '    if (!node || !parent || os64_html_node_document(node) == os64_html_node_document(parent)) return;', '    if (parent || !parent) return;'),
-    ('turn-replace-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, old != NULL ? old->next : NULL, &moved);\n', '    moved = (DMoved){0};\n'),
-    ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement, NULL, &moved);\n', '    moved = (DMoved){0};\n'),
-    # The move's report itself, without the verbs: the turn rule alone.
-    ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (from != dom) d_images_moved(from);', '    if (from != dom) d_images_moved(from);'),
+    # An insertion's change that stops handing its adopted nodes to the
+    # adopting steps: the turn's image list is not marked and no kept decode
+    # is adopted; a catch by a check of either counts.
+    ('turn-insertion-across-documents-unmoved', 'turn', 'custom', '        if (c->adopted_from != NULL) d_documents_adopted(dom, n, c->adopted_from, document);\n', ''),
+    # The adopting steps themselves, without the doors: the turn rule alone.
+    ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (was != NULL && was != dom) d_images_moved(was);', '    if (was != NULL && was != dom) d_images_moved(was);'),
     ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', '        (void)moved;\n'),
-    ('turn-adoption-unmoved', 'turn', 'implementation', '        d_images_moved(dom);\n        d_custom_adopted(dom, node, from, document);', '        d_custom_adopted(dom, node, from, document);'),
+    ('turn-adoption-unmoved', 'turn', 'implementation', '    if (from != document) d_documents_adopted(dom, node, from, document);', '    (void)from;'),
     ('turn-key-ignores-answers', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(1^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-key-ignores-serial', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(answers^(0*serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-quiet-after-a-find', 'turn', 'canvas_image', '    if(owed||stop)return owed;', '    if(owed||stop){dom->image_quiet=quiet;return owed;}'),
@@ -835,8 +832,8 @@ mutants = [
      '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
      '    return body;'),
     ('members-decodes-unadopted', 'members', 'node',
-     '        d_image_decodes_adopted(moved->from, at);',
-     '        (void)at;'),
+     '    d_image_decodes_adopted(was, root);',
+     '    (void)root;'),
     # The HTML family (test_dom_members_html.inc): parseHTMLUnsafe and its
     # document's writes make declarative roots, the setHTMLUnsafe members
     # place what their fragment parse made, getHTML picks the roots it
@@ -1064,7 +1061,7 @@ mutants = [
     # slice 1a), against a fake measure provider; what a real layout
     # answers is test_yonder_svg_measure_mutants.py's.
     ('measure-bbox-any-svg-element', 'measure', 'svg_geometry',
-     'd_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement")', 'd_name_only_inherits(tag_row(dom, n), "SVGElement")'),
+     'measured(ctx, self, data, "SVGGraphicsElement", &answer)', 'measured(ctx, self, data, "SVGElement", &answer)'),
     ('measure-create-rect-any-graphics', 'measure', 'svg_geometry',
      'd_name_only_inherits(tag_row(dom, n), "SVGSVGElement")', 'd_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement")'),
     ('measure-inherits-own-row-only', 'measure', 'name_only',
@@ -1079,13 +1076,13 @@ mutants = [
     ('measure-rect-read-only', 'measure', 'svg_geometry',
      'd_accessor(dom,ctx,rect,kRectNames[i],svg_rect_member,i,true)', 'd_accessor(dom,ctx,rect,kRectNames[i],svg_rect_member,i,false)'),
     ('measure-no-provider-zeros', 'measure', 'svg_geometry',
-     'return d_error(ctx, "InvalidStateError", "No SVG geometry provider");', 'return svg_rect_new(ctx, box);'),
+     'return d_error(ctx, "InvalidStateError", "No SVG geometry provider");', 'return JS_UNDEFINED;'),
     ('measure-refusal-answered', 'measure', 'svg_geometry',
      '    if (result != OS64_GEOMETRY_OK)\n        return d_error(ctx,', '    if (false)\n        return d_error(ctx,'),
     ('measure-limit-not-quota', 'measure', 'svg_geometry',
      'result == OS64_GEOMETRY_LIMIT || result == OS64_GEOMETRY_NO_MEMORY ? "QuotaExceededError"', 'false ? "QuotaExceededError"'),
     ('measure-box-crossed', 'measure', 'svg_geometry',
-     'box[0] = answer.x; box[1] = answer.y;', 'box[0] = answer.y; box[1] = answer.x;'),
+     'const double box[4] = {answer.x, answer.y,', 'const double box[4] = {answer.y, answer.x,'),
     ('measure-created-rect-not-zeros', 'measure', 'svg_geometry',
      'const double zeros[4] = {0, 0, 0, 0};', 'const double zeros[4] = {0, 0, 0, 1};'),
 ]

@@ -4,9 +4,11 @@
  * from. The last three rows are Chrome's in the kit's svgt_mutcases.html:
  * an ellipse of no width is placed at its centre less its radii, and a
  * percentage in defs resolves against the root while its use's instance
- * resolves it against the svg holding the use. Text is measured by a
- * later slice and answers zeros here, so the root's box is its shapes'
- * alone (the capture's root row counts its text, five pixels lower). */
+ * resolves it against the svg holding the use. This host opens no system
+ * face (s_faces), so a text has no face, is omitted and answers zeros
+ * here, and the root's box is its shapes' alone (the capture's root row
+ * counts its text, five pixels lower). Text measured with real faces is
+ * the SVG host's (test_yonder_svg_text_measure.inc). */
 #define SVG_MEASURE_SHAPES \
     "<svg id=root width=600 height=400>" \
     "<rect id=rect x=10 y=20 width=50 height=30 fill=red />" \
@@ -74,11 +76,14 @@ static void svg_measure_cases(void)
         "if(box(d.getBBox())!=='0,0,0,0')bad.push('detached '+box(d.getBBox()));"
         /* A box read a thousand times keeps its answer. */
         "for(var i=0;i<1000;i++)if(r.getBBox().width!==80){bad.push('repeat');break}"
+        /* getComputedTextLength through the same provider: no face, 0. */
+        "if(document.getElementById('text1').getComputedTextLength()!==0)bad.push('length');"
         "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
         "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>",true);
     for(unsigned i=0;i<20;i++)if(!script_turn())break;
     if(!probe_text_is("result","passed 40"))fprintf(stderr,"SVG measure: %s console %s\n",probe_text_of("result"),yonder_host_console);
     check(probe_text_is("result","passed 40"),"SVG getBBox: the capture's shapes, groups, use, viewports and the not rendered");
+    check(g.page.svg_glyphs == NULL, "SVG measure: a text measured makes no glyph cache");
     probe_drop();
 }
 
@@ -162,7 +167,7 @@ static const struct {
     {17, "s:10,490,20,20 g:10,490,40,20", "a var() falling back to calc() in a paint"},
     {15, "s:0,0,60,30 i:0,0,60,30 g:10,430,60,30", "overflow: scroll, which clips no box"},
     {16, "s:0,0,60,30 g:10,460,60,30", "a one-axis overflow"},
-    {20, "s:0,0,0,0 g:260,10,10,10", "text answers zeros and its group leaves it out"},
+    {20, "s:0,0,0,0 g:260,10,10,10", "text with no face answers zeros and its group leaves it out"},
     {21, "s:0,0,0,0 g:260,50,10,10", "image answers zeros and its group leaves it out"},
     {22, "s:0,0,0,0 g:260,80,10,10", "foreignObject answers zeros and its group leaves it out"},
     {23, "s:0,0,0,0 i:200,110,20,20 g:260,110,10,10", "a answers zeros, its rect its own box"},

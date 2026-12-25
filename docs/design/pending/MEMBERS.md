@@ -490,7 +490,7 @@ Each family's reason:
 | The seven `aria...Element(s)` element reflections | Moved by R3: built for real in slice 2, for every agent (§ The aria element reflections); they are attribute reflection, which needs no accessibility tree |
 | `evaluate`, `createExpression`, `createNSResolver` | XPath. Nothing in the specification fails: a page calls `evaluate` and uses its result. An XPath engine is its own arc |
 | `caretPositionFromPoint`, `caretRangeFromPoint` | Hit testing to a text position, which yonder's layout does not answer |
-| `getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the nine SVGTextContentElement methods, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
+| `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, SVGTextContentElement's methods but `getComputedTextLength`, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories but `createSVGRect`, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
 | `attachInternals` | Form-associated custom elements: ElementInternals does not exist |
 | `computedStyleMap` | CSS Typed OM |
 | `setHTML` (Element, ShadowRoot), and the safe partial updates off the sampled set | The safe form needs a sanitizer (R6, question 4); Element's throw NotSupportedError under a Chrome agent (§ The sampled set) |
@@ -1650,12 +1650,13 @@ what follows is what the code does.
   the page's verbs act on a host the parser still holds open: removed or
   moved, the parse goes on into it where it is; adopted into a document of
   the page's own arena, the same. Adopted into another frame's document,
-  the later links are left out (DEBTS.md, a parser does not build into
-  another frame's arena); adopted there before its template's start tag,
-  the host is no declarative host, as `attachShadow`'s rule for another
-  arena's host has it, so the template is an ordinary one and is left out
-  too. The page's first script may be the root's: the script binding made
-  then associates the page's inert template document, which takes ordinary
+  the same too: each later link is that document's insert (libhtml tree.c,
+  attach). Adopted there before its template's start tag, the host is no
+  declarative host, as `attachShadow`'s rule for another arena's host has
+  it, so the template is an ordinary one, linked under the host there
+  (DEBTS.md books the root other browsers make). The page's first script
+  may be the root's: the script binding made then associates the page's
+  inert template document, which takes ordinary
   templates' contents and leaves the open root, and what is parsed into
   it, in the page's document. `attachShadow` on the open host hands back the
   root emptied, and the parse goes on into it. `document.write` inside

@@ -84,4 +84,37 @@ p { max-width:720px; line-height:1.5; }
 <rect x="8" y="8" width="124" height="68" fill="none" stroke="#9aa7c4" stroke-dasharray="2 2"/>
 <text x="20" y="46" font-size="12" font-family="DejaVu Sans" rotate="20">Turned letters</text>
 </svg><p>Each letter turned on its own is not drawn yet, so the dashed box is empty. Nothing else on this page should be missing.</p></div>
+
+<div class="card wide" id="measured"><h2>10. Measured by a script</h2>
+<svg viewBox="0 0 300 150">
+<g font-family="DejaVu Sans" fill="#26304a">
+<text class="m" x="10" y="24" font-size="11">Eleven, from the start</text>
+<text class="m" x="150" y="50" font-size="13" text-anchor="middle">Thirteen, centred</text>
+<text class="m" x="290" y="80" font-size="16" text-anchor="end">Sixteen, to the end</text>
+<text class="m" x="10" y="108" font-size="13" letter-spacing="3">Spaced <tspan class="m" fill="#c8402b">and red</tspan></text>
+<text class="m" x="230" y="136" font-size="20" letter-spacing="-20">H</text>
+</g>
+<g id="drawn" fill="none"></g>
+</svg>
+<p id="measure-note">The script has not run: turn scripts on to see this card.</p>
+<p>A script asked each line for its box and its length. Each line sits inside a thin blue box that just holds it, from the top of its tallest letter to the bottom of its lowest, with a green rule under it as long as the line itself; the red words have a box and a rule of their own. At 150% zoom the boxes and rules stay on their words. The lone H at the bottom right steps back: it has no length, so no rule, and its box covers the letter and the step back, where other browsers box the letter alone.</p></div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', drawn = document.getElementById('drawn');
+  var lines = document.querySelectorAll('#measured .m'), said = [];
+  function add(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    drawn.appendChild(e);
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i], b = t.getBBox(), n = t.getComputedTextLength();
+    var start = t.localName === 'tspan' ? b.x : b.x + (b.width - n) * (t.getAttribute('text-anchor') === 'end' ? 1 : t.getAttribute('text-anchor') === 'middle' ? 0.5 : 0);
+    add('rect', {x: b.x, y: b.y, width: b.width, height: b.height, stroke: '#2f5bb7', 'stroke-width': 0.4});
+    if (n > 0) add('line', {x1: start, y1: b.y + b.height + 1.5, x2: start + n, y2: b.y + b.height + 1.5, stroke: '#2a7a4b', 'stroke-width': 1});
+    said.push(t.textContent.slice(0, 8) + ' ' + n.toFixed(2));
+  }
+  document.getElementById('measure-note').textContent = 'Lengths: ' + said.join(', ') + '.';
+})();
+</script>
 </body></html>

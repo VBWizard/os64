@@ -328,45 +328,28 @@ const os64_html_node_t *d_node(os64_dom_t *dom, JSContext *ctx, JSValueConst val
     return node;
 }
 
-/* Native verbs preflight and migrate state before publishing changes.
- * The borrowed adoption scope lets reactions queue adoption between source
- * removal and destination connection, including an unwrapped detached run. */
-void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node,
-                       const os64_html_node_t *stop, DMoved *moved)
+/* HTML's adopting steps as the binding keeps them (DOM § 4.2.3, adopt):
+ * the images answer to another binding, which a provider's answers for
+ * either document need not show, the decodes their old binding kept are
+ * rejected, and each custom element is owed an adoptedCallback. */
+void d_documents_adopted(os64_dom_t *dom, const os64_html_node_t *root, const os64_html_node_t *from,
+                         const os64_html_node_t *to)
 {
-    *moved = (DMoved){0};
-    if (!node || !parent || os64_html_node_document(node) == os64_html_node_document(parent)) return;
-    os64_dom_t *from = d_owner(dom, node);
+    os64_dom_t *was = d_owner(dom, from);
     d_images_moved(dom);
-    if (from != dom) d_images_moved(from);
-    /* Decodes kept by wrappers `from` made, not its document's images'
-     * (internal.h, image_decoders). */
-    if (!from->image_decoders) return;
-    /* A fragment is empty once its children are in, so the run they make
-     * under the parent, which ends at `stop`, is remembered. */
-    bool fragment = node->kind == OS64_HTML_FRAGMENT;
-    *moved = (DMoved){fragment ? node->first_child : node, stop, !fragment, from};
-    if (moved->first == NULL) moved->from = NULL;
-}
-void d_documents_committed(const DMoved *moved, int64_t status)
-{
-    if (moved->from == NULL || status != OS64_HTML_OK) return;
-    for (const os64_html_node_t *at = moved->first; at != NULL && at != moved->stop;
-         at = moved->one ? NULL : at->next)
-        d_image_decodes_adopted(moved->from, at);
+    if (was != NULL && was != dom) d_images_moved(was);
+    d_image_decodes_adopted(was, root);
+    d_custom_adopted(dom, root, from, to);
 }
 int64_t d_insert(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *node,
                   os64_html_node_t *before)
 {
     dom = d_owner(dom, parent);
     d_ranges_sweep(dom);
-    DMoved moved;
-    d_documents_moved(dom, parent, node, before, &moved);
-    DAdopting scope;
-    d_adopting_begin(dom, &scope, node, parent);
+    DNativeVerb verb;
+    d_verb_begin(dom, &verb);
     int64_t status = os64_page_node_insert(dom->state, parent, node, before);
-    d_documents_committed(&moved, status);
-    d_adopting_end(dom, &scope);
+    d_verb_end(dom, &verb);
     return status;
 }
 int64_t d_remove(os64_dom_t *dom, os64_html_node_t *node)
@@ -380,13 +363,10 @@ int64_t d_replace(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *n
 {
     dom = d_owner(dom, parent);
     d_ranges_sweep(dom);
-    DMoved moved;
-    d_documents_moved(dom, parent, node, old != NULL ? old->next : NULL, &moved);
-    DAdopting scope;
-    d_adopting_begin(dom, &scope, node, parent);
+    DNativeVerb verb;
+    d_verb_begin(dom, &verb);
     int64_t status = os64_page_node_replace(dom->state, parent, node, old);
-    d_documents_committed(&moved, status);
-    d_adopting_end(dom, &scope);
+    d_verb_end(dom, &verb);
     return status;
 }
 
