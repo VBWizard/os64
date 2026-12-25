@@ -229,6 +229,19 @@ What S1 does NOT fix, said in the code and in DEBTS: the hole in § 1 (2).
   4. On the P5 (mine over SSH, output to /tmp): yonder leaving a heavy page,
      `/sys/memory/shootdown` and `/sys/cpu/waits` before and after; the
      longest `unmap` stretch is the number.
+- Measured in QEMU, 8 CPUs, 2026-12-25 (base 7aa9f22a3, two runs each):
+  1. Leaving the memory page: 11 and 14 unmaps in 0.66 and 0.93 s, the old
+     page cleared in 0.61 and 0.90 s; after, 12 and 10 unmaps in 37 and
+     27 ms, cleared in 50 and 48 ms. The sandbox page 6/6 both ways. (On
+     1d0447870, before the pin: 34 unmaps in 2.48 s, cleared in 2.43 s;
+     after, 38 in 99 ms, cleared in 126 ms.) The leave sent 989 and 992
+     broadcasts for about 77,600 frames in about 650 batches.
+  2. `memphase map touch 1`: 5.39 s a round to 0.16 s; `memphase heap
+     touch 6`: 80.9 s to 14.5 s.
+  On 1d0447870 and the batch over it, booted with nothing else running,
+  `task_teardown_leak` passes on both, and 400 runs of `/tests/glutton`
+  move `/sys/memory/frames`' used bytes by the same amount on both (65,584
+  bytes for the second 400). Items 3 and 4 are open.
 - What the speedup removes, to be stated with the P5's measured size and
   never QEMU's: the IPIs. The poison and the per-page locks stay.
 
