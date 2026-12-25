@@ -18441,13 +18441,20 @@ static uint64_t frames_view_waits(void) {
     }
     return at;
 }
+/* A frame trip the settles leave out while it is set, a slow document's:
+ * it stays out until a case clears this or lands it itself, and while it is
+ * out no settle moves the clock to a wait. */
+static const char *s_frames_slow_url;
 /* The frames' turns, their loads and the root's turn, until a round runs
  * nothing; a frame's view step owed but not yet due is waited for as the
  * loop waits, the clock moved on to it. */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
         frames_turn();
-        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        for (int i=0;i<nframe_jobs;) {
+            if (s_frames_slow_url!=NULL && os64_streq(frame_jobs[i].job->url,s_frames_slow_url)) i++;
+            else (void)frame_land(frame_jobs[i].job->url);
+        }
         bool stepped=frames_load_turn();
         bool ran=script_turn();
         if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) {

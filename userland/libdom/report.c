@@ -375,11 +375,36 @@ void d_synchronous_clear(JSRuntime *rt, DSynchronousCallback *record)
     } else JS_FreeValueRT(rt, held.captured.value);
 }
 
+bool d_capture_retired(const os64_js_realm_t *entry, const os64_js_callback_t *captured)
+{
+    return captured->runtime != NULL &&
+           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));
+}
+
+/* What a synchronous callback that can never run throws: Chrome 159's plain
+ * Error (frames-f3 kit chrome_f36b_ce.txt, `A TreeWalker filter`;
+ * chrome_f36b_e.txt, the H rows; Blink's own for every callback it will
+ * not run). Chrome's message leads with the member, "Failed to execute
+ * 'nextNode' on 'TreeWalker': ", and this one keeps only the words after
+ * it. It is made in the caller's realm, ctx, where Chrome makes it in the
+ * callback's; DEBTS books both differences. */
+static JSValue not_runnable(JSContext *ctx)
+{
+    JSValue error = JS_NewError(ctx);
+    if (JS_IsException(error)) return error;
+    JSValue text = JS_NewString(ctx, "The provided callback is no longer runnable.");
+    if (JS_IsException(text) ||
+        JS_DefinePropertyValueStr(ctx, error, "message", text, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, error);
+        return JS_EXCEPTION;
+    }
+    return JS_Throw(ctx, error);
+}
+
 bool d_synchronous_live(JSContext *ctx, const DSynchronousCallback *record)
 {
-    if (record->captured.runtime && (os64_js_realm_is_retired(record->entry) ||
-                                    os64_js_realm_is_retired(record->captured.incumbent))) {
-        d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired");
+    if (d_capture_retired(record->entry, &record->captured)) {
+        not_runnable(ctx);
         return false;
     }
     return true;
@@ -399,7 +424,7 @@ JSValue d_synchronous_invoke(os64_dom_t *dom, JSContext *ctx, const DSynchronous
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED
-                ? d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired")
+                ? not_runnable(ctx)
                 : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||
@@ -480,8 +505,7 @@ int d_captured_eligible(os64_dom_t *dom, JSContext *ctx, const DScheduledCallbac
 
 bool d_scheduled_live(JSContext *ctx, const DScheduledCallback *record)
 {
-    if (record->captured.runtime && (os64_js_realm_is_retired(record->captured.incumbent) ||
-                                    os64_js_realm_is_retired(record->entry))) {
+    if (d_capture_retired(record->entry, &record->captured)) {
         d_error(ctx, "InvalidStateError", "Scheduled callback settings have retired");
         return false;
     }
@@ -700,43 +724,19 @@ void d_report_free(os64_dom_t *dom)
     dom->script_name_count = dom->script_name_cap = 0;
 }
 
-/* A string-valued data property, the object's own or its nearest
- * prototype's, found without running anything: the walk goes only through
- * ordinary objects and errors (a proxy's trap is the page's code), stops at
- * an accessor, and gives up after a few levels. NULL when there is none. */
+/* `name` as the uncaught report reads it (os64_js_error_field: the
+ * prototype chain's data, nothing run), as text. NULL when there is none. */
 static const char *data_string(JSContext *ctx, JSValueConst object, const char *name)
 {
-    JSValue probes[2] = {JS_NewObject(ctx), JS_NewError(ctx)};
-    JSClassID plain = JS_GetClassID(probes[0]), error = JS_GetClassID(probes[1]);
-    bool made = !JS_IsException(probes[0]) && !JS_IsException(probes[1]);
-    JS_FreeValue(ctx, probes[0]);
-    JS_FreeValue(ctx, probes[1]);
-    if (!made) { discard(ctx); return NULL; }
-    JSAtom atom = JS_NewAtom(ctx, name);
-    if (atom == JS_ATOM_NULL) { discard(ctx); return NULL; }
-    const char *text = NULL;
-    JSValue at = JS_DupValue(ctx, object);
-    for (int level = 0; level < 8 && JS_IsObject(at); level++) {
-        JSClassID id = JS_GetClassID(at);
-        if (id != plain && id != error) break;
-        JSPropertyDescriptor descriptor;
-        int present = JS_GetOwnProperty(ctx, &descriptor, at, atom);
-        if (present < 0) { discard(ctx); break; }
-        if (present > 0) {
-            if (!(descriptor.flags & JS_PROP_GETSET) && JS_IsString(descriptor.value))
-                text = JS_ToCString(ctx, descriptor.value);
-            JS_FreeValue(ctx, descriptor.value);
-            JS_FreeValue(ctx, descriptor.getter);
-            JS_FreeValue(ctx, descriptor.setter);
-            break;
-        }
-        JSValue next = JS_GetPrototype(ctx, at);
-        JS_FreeValue(ctx, at);
-        at = next;
-        if (JS_IsException(at)) { discard(ctx); at = JS_UNDEFINED; }
+    JSValue value;
+    if (os64_js_error_field(ctx, object, name, &value) < 0) {
+        discard(ctx);
+        return NULL;
     }
-    JS_FreeValue(ctx, at);
-    JS_FreeAtom(ctx, atom);
+    if (JS_IsUndefined(value)) return NULL;
+    const char *text = JS_ToCString(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (text == NULL) discard(ctx);
     return text;
 }
 
@@ -765,12 +765,16 @@ void d_error_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, char *out
         } else discard(ctx);
         return;
     }
-    /* An error, or an object that carries a message as one does (a
-     * library's own error type, made without the Error constructor). */
+    /* An Error's head as libjs lays it out for the uncaught report, or an
+     * object that carries a message as one does (a library's own error
+     * type, made without the Error constructor). */
+    if (JS_IsError(ctx, value)) {
+        if (!os64_js_error_head(ctx, value, out, cap, NULL)) out[0] = '\0';
+        return;
+    }
     const char *own_name = data_string(ctx, value, "name");
     const char *own_message = data_string(ctx, value, "message");
-    if (JS_IsError(ctx, value)) name_and_message(out, cap, own_name, own_message);
-    else if (own_message != NULL) {
+    if (own_message != NULL) {
         if (own_name != NULL) name_and_message(out, cap, own_name, own_message);
         else os64_strcopy(out, cap, own_message);
     }

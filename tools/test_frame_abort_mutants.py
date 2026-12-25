@@ -6,7 +6,8 @@ readystatechange), the member's half (scripts.c yonder_scripts_abort,
 yonder_scripts_complete, yonder_frame_aborted_fire) and libdom's
 (os64_dom_abort), against the scripted-page host's abort cases
 (YONDER_FRAMES_ONLY=abort), its frame script cases (=scripts) and the
-DOM host's document cases (--document). A mutant is CAUGHT when
+DOM host's document and navigation authority cases (--document,
+--navigation-authority). A mutant is CAUGHT when
 its cases fail, and MISSED when they pass, which means a test is missing
 and gets written. A build failure is neither.
 
@@ -35,6 +36,8 @@ DOCUMENT = 'userland/libdom/document.c'
 ABORT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=abort bash tools/test_yonder_scripts_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
 DOM = 'bash tools/test_dom_host.sh --document'
+NAV = 'bash tools/test_dom_host.sh --navigation-authority'
+WINDOW = 'userland/libdom/window.c'
 
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
 # replacement expectation.
@@ -123,17 +126,30 @@ mutants = [
      '    if (removed) {\n        yonder_scripts_t *m = yonder_frame_member(c->frame_host);\n'
      '        (void)frame_abort_state(c, m, yonder_scripts_complete(m));\n    }\n',
      '', ABORT),
-    # The tripwire, and the reading's count of the kept aborted documents.
+    # The tripwire, and the reading's count of the documents a 204 kept.
     ('abort-inside-tripwire-silent', YONDER,
      '    if (yonder_scripts_running(m))\n        s_frames_abort_inside++;\n',
      '', ABORT),
-    ('aborted-read-as-loading', YONDER,
-     '        else if (c->frame_aborted && c->load == NULL && !c->frame_going)\n            stopped++;\n',
+    ('kept-read-as-loading', YONDER,
+     '        else if (c->frame_kept && c->load == NULL && !c->frame_going)\n            stopped++;\n',
      '', ABORT),
     # A 204 keeps the aborted document as it is.
     ('no-content-gives-the-owed-back', YONDER,
-     '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n}',
-     '    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);\n    c->frame_aborted = false;\n}', ABORT),
+     '    c->frame_kept = true;\n    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n}',
+     '    c->frame_kept = true;\n    if (c->frame_counted)\n        frame_owe(c, FRAME_OWES_RELEASE);\n'
+     '    c->frame_aborted = false;\n}', ABORT),
+    # document.open() ends a frame's navigation not yet followed.
+    ('open-keeps-frame-request', WINDOW,
+     '        d_navigation_cancel(context);\n        if (context->frame_element)',
+     '        if (context->frame_element)', ABORT),
+    ('open-keeps-src-mark', WINDOW,
+     '        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);\n',
+     '', ABORT),
+    # A top-level window's own request is libdom's case alone: yonder's
+    # root refuses open() after its parse.
+    ('open-cancels-root-ask', WINDOW,
+     '    if (context && context->parent) {\n        d_navigation_cancel(context);',
+     '    if (context) {\n        d_navigation_cancel(context);', NAV),
 ]
 
 caught, missed, unbuilt = [], [], []

@@ -673,4 +673,23 @@ os64_js_status_t os64_js_set_rejection_router(os64_js_runtime_t *runtime, const 
  * not allocate a name's text, whose exception is discarded. No script
  * runs. */
 bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated);
+
+/* AN ERROR'S `name` OR `message` AS AN UNCAUGHT REPORT READS IT (Chrome's,
+ * CHROME_LIKE.md CL.40), without running page code: the first object on
+ * `value`'s prototype chain, `value` first, that has an own property
+ * `key`, read as data. *out is that property's value when it is a string,
+ * else undefined: when no object has it, when the first that has it holds
+ * an accessor (which is not called) or anything but a string, and when
+ * the walk reaches a Proxy (whose traps would be page code, and which is
+ * not asked). 0, or -1 with the exception pending when the engine cannot
+ * allocate or a host's object refuses the read. */
+int os64_js_error_field(JSContext *context, JSValue value, const char *key, JSValue *out);
+
+/* AN ERROR'S HEAD as an uncaught report lays it out, from the name and the
+ * message os64_js_error_field reads: "name: message", the name alone when
+ * the message is empty, the message alone when the name is (an Error with
+ * no string name has none). No script runs. False, with `out` empty and
+ * the exception discarded, when the engine could not allocate; *truncated
+ * (may be NULL) when the text did not fit. */
+bool os64_js_error_head(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated);
 #endif

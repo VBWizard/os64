@@ -3,7 +3,8 @@
 
 Use tools/mutants_parallel.py test_js_realms_mutants.py:12 for isolated
 workers, each with an unmodified passing baseline. Direct execution restores
-the exact original runtime bytes after each case, including on interruption.
+the mutated source's exact original bytes after each case, including on
+interruption.
 """
 import argparse
 import pathlib
@@ -21,10 +22,10 @@ SUITE = 'tools/test_js_realms_host.sh'
 mutants = [
     ('retirement-slot-reuse', 'realm->retired = true;\n    return OS64_JS_OK;',
      'realm->retired = true; runtime->realm_count--;\n    return OS64_JS_OK;'),
-    ('staging-drains-siblings', 'step_job_group(runtime, &realm->setup_jobs, &context)',
-     'step_job_group(runtime, NULL, &context)'),
-    ('staging-aborts-siblings', 'while (JS_DiscardJobGroup(runtime->engine, &realm->setup_jobs))',
-     'while (JS_DiscardJobGroup(runtime->engine, NULL))'),
+    ('staging-drains-siblings', 'step_job_group(runtime, &realm->setup_jobs, &context, NULL)',
+     'step_job_group(runtime, NULL, &context, NULL)'),
+    ('staging-aborts-siblings', 'while (JS_DiscardJobGroup(runtime->engine, &realm->setup_jobs) ||',
+     'while (JS_DiscardJobGroup(runtime->engine, NULL) ||'),
     ('staging-untagged-jobs', 'JS_SetJobGroup(runtime->engine, &realm->setup_jobs)',
      'JS_SetJobGroup(runtime->engine, NULL)'),
     ('staging-early-activation', '!realm->staged || !realm->setup_complete || runtime->setup_realm != NULL',
@@ -33,7 +34,7 @@ mutants = [
      'runtime->jobs = 0; JSJobGroup *previous = JS_SetJobGroup(runtime->engine, &realm->setup_jobs);'),
     ('retirement-allow-dead-owner',
      'bool retired_ok = !realm->retired || retired_runs || (removed_runs && realm->retired_by_removal);',
-     'bool retired_ok = true;'),
+     'bool retired_ok = true;\n    (void)retired_runs;\n    (void)removed_runs;'),
     ('retirement-enqueue-context-owner',
      '    return job_context_eligible(runtime, info->owner, false, false) &&\n           job_context_eligible(runtime, info->activity, false, false);\n}',
      '    return job_context_eligible(runtime, info->context, false, false) &&\n           job_context_eligible(runtime, info->activity, false, false);\n}'),
@@ -48,7 +49,7 @@ mutants = [
     ('removal-close-ignored', '    realm->jobs_closed = true;\n    return OS64_JS_OK;', '    return OS64_JS_OK;'),
     ('removal-close-live-realm', '    if (!realm->retired) return status(outcome, OS64_JS_ADMISSION_REFUSED, "realm is not retired");\n', ''),
     ('removal-owner-any-retired', '(removed_runs && realm->retired_by_removal)', '(removed_runs)'),
-    ('removal-owner-refused', '(removed_runs && realm->retired_by_removal)', '(false)'),
+    ('removal-owner-refused', '(removed_runs && realm->retired_by_removal)', '(false && removed_runs)'),
     ('removal-promise-incumbent-refused', 'return job_incumbent_capture_as(opaque, incumbent, true);',
      'return job_incumbent_capture_as(opaque, incumbent, false);'),
     ('removal-finalization-incumbent-admitted', 'return job_incumbent_capture_as(opaque, incumbent, false);',
@@ -56,11 +57,13 @@ mutants = [
     ('removal-retired-incumbent-job-discarded', 'job_context_eligible(runtime, incumbent, promise, promise);',
      'job_context_eligible(runtime, incumbent, promise, false);'),
     ('removal-finalization-job-as-promise', 'bool promise = info->activity == NULL;', 'bool promise = true;'),
-    ('origin-refuses-retired', 'if (realm->retired && (!origin || realm->failed)) {', 'if (realm->retired) {'),
+    ('origin-refuses-retired', 'if (realm->retired && (!origin || realm->failed)) {',
+     'if (realm->retired || (origin && false)) {'),
     ('settings-admits-retired', 'if (realm->retired && (!origin || realm->failed)) {',
      'if (realm->retired && (origin || realm->failed)) {'),
     ('retirement-charge-discard', 'runtime->discarded_jobs++;\n        return 2;', 'runtime->discarded_jobs++; runtime->jobs++;\n        return 2;'),
-    ('retirement-execute-discard', 'JS_DiscardJobGroup(runtime->engine, group);', 'JS_ExecuteJobGroup(runtime->engine, group, NULL);'),
+    ('retirement-execute-discard', '        (task ? JS_DiscardFinalizationTask : JS_DiscardJobGroup)(runtime->engine, group);',
+     '        (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);'),
     ('retirement-reset-budget', 'realm->retired = true;\n    return OS64_JS_OK;', 'realm->retired = true; runtime->jobs = 0;\n    return OS64_JS_OK;'),
     ('retirement-host-callback-bypass', 'if (callback_context != NULL && !job_context_eligible(runtime, callback_context, false, false))',
      'if (false && callback_context != NULL && !job_context_eligible(runtime, callback_context, false, false))'),
@@ -80,8 +83,12 @@ mutants = [
      'JS_Call(context, primary(realm->runtime)->promise_then, promise, 2, args)'),
     ('output-handle-primary', 'os64_write(realm->output_handle, bytes, size)',
      'os64_write(primary(runtime)->output_handle, bytes, size)'),
-    ('console-depth-primary', 'write_indent(realm, realm->console_depth)',
-     'write_indent(realm, primary(realm->runtime)->console_depth)'),
+    ('output-retired-refused', 'if (realm->staged || realm->failed)\n        return JS_ThrowTypeError(context, "output realm is not active");',
+     'if (realm->staged || realm->failed || realm->retired)\n        return JS_ThrowTypeError(context, "output realm is not active");'),
+    ('output-retired-unwritten', 'while (size != 0 && !realm->failed && !realm->staged && !observe(runtime)) {',
+     'while (size != 0 && !realm->retired && !realm->failed && !realm->staged && !observe(runtime)) {'),
+    ('console-depth-primary', 'console_text_open(&s, realm, indent_size(realm->console_depth));',
+     'console_text_open(&s, realm, indent_size(primary(realm->runtime)->console_depth));'),
     ('exception-host-primary', 'os64_js_realm_t *realm = realm_for_context(runtime, context);\n    if (realm == NULL) jsport_fatal("exception context membership", __FILE__, __LINE__);',
      'os64_js_realm_t *realm = primary(runtime);\n    if (realm == NULL) jsport_fatal("exception context membership", __FILE__, __LINE__);'),
     ('late-module-owner-primary', 'caught(runtime, module->realm->context, reason);',
@@ -97,12 +104,14 @@ mutants = [
     ('console-owner-caller', 'os64_js_realm_t *realm = data_realm(context, data[2]);',
      'os64_js_realm_t *realm = JS_GetContextOpaque(context);'),
 ]
-source = root / RUNTIME
-original = source.read_bytes()
+# The mutants whose site is in a file runtime.c includes, not in runtime.c.
+ELSEWHERE = {'console-depth-primary': 'userland/libjs/runtime/console.inc'}
 failed = False
 for name, old, new in mutants:
     if args.only and args.only not in name:
         continue
+    source = root / ELSEWHERE.get(name, RUNTIME)
+    original = source.read_bytes()
     text = original.decode()
     if text.count(old) != 1:
         raise SystemExit(f'{name}: expected one mutation site, got {text.count(old)}')
@@ -129,5 +138,5 @@ for name, old, new in mutants:
     finally:
         source.write_bytes(original)
         if source.read_bytes() != original:
-            raise SystemExit('runtime restoration failed')
+            raise SystemExit(f'{source.name} restoration failed')
 raise SystemExit(failed)

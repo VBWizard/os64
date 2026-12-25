@@ -8,10 +8,20 @@ if [ -n "${DOM_HOST_WORK:-}" ]; then
     work=$DOM_HOST_WORK
     mkdir -p "$work"
 else
+    # A failed run keeps its folder to be looked at, so each run first clears
+    # this test's old ones (tools/host_tmp_sweep.sh says which and when).
+    bash tools/host_tmp_sweep.sh os64-dom-host
     work=$(mktemp -d -t os64-dom-host.XXXXXX)
     cleanup() {
         result=$?
-        if [ "$result" -eq 0 ] && [ "${DOM_HOST_KEEP:-0}" = 0 ]; then rm -rf "$work"; else echo "DOM host artifacts: $work" >&2; fi
+        if [ "$result" -eq 0 ] && [ "${DOM_HOST_KEEP:-0}" = 0 ]; then
+            # Removed by the name mktemp gave it, never by the variable alone.
+            case "$work" in
+            */os64-dom-host.??????) rm -rf -- "$work" ;;
+            esac
+        else
+            echo "DOM host artifacts: $work (swept once stale: tools/host_tmp_sweep.sh)" >&2
+        fi
     }
     trap cleanup EXIT
 fi

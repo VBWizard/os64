@@ -598,7 +598,16 @@ declaration, the event, the range, the walker, the `matchMedia` list,
 the `structuredClone` copy); what it throws is made in its own realm,
 as Chrome 159 makes it, with Chrome's two exceptions kept (a WebIDL
 default `toJSON`'s object is the member's, `structuredClone`'s
-DataCloneError the receiver's). A Window member called
+DataCloneError the receiver's). A promise a member's steps make (a
+SubtleCrypto method's, fetch's, a body's or a blob's read, `decode`,
+`play`, the fullscreen pair, `lock`, `whenDefined`, `replace`) is the
+receiver's realm's, and so are its value and what a step rejects it
+with, while a refusal before the steps (conversion, normalization,
+`exitFullscreen` with no fullscreen element) is a promise of the
+member's realm, and fetch's network error is the member's inside the
+receiver's promise: each as Chrome 159 makes it for a live frame's
+member, a removed one's and a navigated one's (the kit's
+chrome_f36b_d.txt and chrome_f36b_e.txt; internal.h `d_object_realm`). A Window member called
 with no `this` keeps its own window as the default receiver, and Window
 and Location keep their own checks (`d_member_access`). WebIDL asks no
 security question of these objects, since a script reaches another
@@ -619,8 +628,7 @@ a Selection, a Range's clone, a Performance's clock and entry list and
 a document's makers answer, made in the removed frame's realm. Where it
 differs, the DEBTS.md rows booked with F3.7 say what: what asks a
 removed document's host service (Navigator, Screen, a mark, a Range's
-rects, a MediaQueryList's match), a SubtleCrypto method's rejection
-made in the receiver's realm, a cross-origin window's `postMessage` called
+rects, a MediaQueryList's match), a cross-origin window's `postMessage` called
 on another window, a navigation entry's members, `location` on
 `Document.prototype`, a removed frame's interfaces, the
 members the sweep did not read (named there, with what it did read), the
@@ -2415,8 +2423,13 @@ member releases every item but the running ones, so a deferred script or
 one still being fetched of the old document never runs and an async script
 that called `open()` runs to its end. A refusal here throws and changes
 nothing: an `open()` refused before the erase leaves the document, its
-listeners and its load as they were. (4) libdom erases and empties the
-document, its address the entry document's (its fragment dropped unless it
+listeners and its load as they were. (4) libdom ends a FRAME's navigation
+the host has not taken, as HTML's open steps stop the navigable's loading:
+the request waiting on its context (`d_navigation_cancel`) and a `src` or
+`srcdoc` set and not yet followed (`os64_html_iframe_navigate_clear`), so
+nothing navigates after the written document; a top-level window's own
+ask goes on, as in Chrome 159 (the frames-f3 kit's `h3`, `g3`, `h4`,
+`topopen`). It then erases and empties the document, its address the entry document's (its fragment dropped unless it
 is this document), its readiness `loading`. (5) The host promotes the
 parse (`frame_reopen_commit`), drops what it gathered and laid out of the
 old document (its sheets and pictures still out are cancelled, and a new
@@ -2760,9 +2773,23 @@ navigation it starts is answered 204 or 205").
 
 **In a frame** (yonder.c `frame_no_content`): the frame's load ends with
 its document kept, a fact on the page's record, and the iframe hears no
-`load` for it (`n_frame_kidnav204`, `n_frame_srcset204`); its parent's
-`load` waits for it no more (`frame_count_leave`,
-`FRAME_LEAVES_NO_CONTENT`; `n_markup_frame204`). A frame born with an
+`load` for it (`n_frame_kidnav204`, `n_frame_srcset204`). A frame its
+parent's count holds owes its RELEASE (`FRAME_OWES_RELEASE`): at its turn
+once nothing holds the kept document it leaves that count
+(`frame_release_task`, `FRAME_LEAVES_NO_CONTENT`; `n_markup_frame204`),
+so its parent's `load` waits as Chrome's does. WHAT HOLDS IT
+(`frame_release_ready`) is one rule: a frame inside the kept document
+still loading holds it, whatever made the document (`kept_loading` `gk`,
+`pmf`, `waf`), and its sheets hold it only when a navigation parsed it,
+its parse ended or cut (`a`, `c`, `pm`), not when `document.open()` began
+it, closed or not (`Page.frame_written`; `wa`, `wbs`). Chrome's pictures
+follow the sheets' rule (`d`, `e`, `pmi` hold; `wai`, `wbi` do not) and
+hold nothing in yonder. The release is a document's own, gone
+with it at the next navigation's start, a commit or a reopen, and any
+other leave of the count (the parent's bounded wait, the frame's removal,
+the page leaving) takes it, so the count moves once. The record's frames
+line counts a kept document as stopped by a navigation, not as loading
+(`Page.frame_kept`). A frame born with an
 address answered so keeps its initial `about:blank`, empty, and hears no
 `load` at all (`n_frame_src204`). The document it keeps is the one the
 navigation's start aborted (§ A frame's navigation aborts its document):
@@ -2774,8 +2801,9 @@ timers, listeners and messages run, as they did while the trip was out,
 and so do the scripts it is given after the answer, inline or by `src`,
 and its fetches (`n_frame_alive204`). Where yonder and Chrome part
 (DIVERGENCES.md, "A frame's navigation aborts its document at the
-frames' turn"): the parent's `load` comes at the answer, where Chrome's
-waits for the document's sheets and pictures still arriving. A link aimed at a frame and a form
+frames' turn"): Chrome's parent `load` waits for the kept document's
+pictures and `async` scripts as well, which hold no frame's `load` in
+yonder. A link aimed at a frame and a form
 submitted in one are F.10.3's, so their rows (`n_frame_target204`,
 `n_frame_form204`) wait for it.
 
@@ -2798,7 +2826,11 @@ the leg's next load unmarked); their mutants are
 `tools/pages/frames-nocontent.html`, whose `?status=204` and `205`
 `tools/pages_serve.py` answers with no body, and whose frame still
 loading (`frames-nocontent-held.html`) is held by a sheet its `?delay`
-makes late.
+makes late; and `tools/pages/frames-release.html`, four pages whose
+frame is sent to a 204 with a sheet or a frame of its own late, the line
+saying when each page's `load` came (a parsed document's sheet and a
+written one's frame hold it; a written one's sheet, closed or not, does
+not).
 
 ## A frame's navigation aborts its document
 
@@ -2857,8 +2889,10 @@ with no script of the frame's running: an ask made inside a script waits
 for the frames' turn. `s_frames_abort_inside` counts a door run that
 found one, yonder's `d` reading prints it when it is not 0 ("aborted
 under their own script"), and the scripted host asserts 0 at its end. A
-kept aborted document is counted in the record's frames line as
-"stopped by a navigation". Where yonder and Chrome part, and the
+document a 204 or 205 left in place is counted in the record's frames
+line as "stopped by a navigation" (`Page.frame_kept`): an aborted one,
+and a born `about:blank` the answer kept, which was never aborted (§ No
+content). Where yonder and Chrome part, and the
 refusals before a start: DIVERGENCES.md, "A frame's navigation aborts
 its document at the frames' turn" and "A frame's navigation refused
 before it starts".
@@ -2955,7 +2989,8 @@ runs after its page.
 | `location.reload()` | the document reloads, through the cluster's door (it names no source but the document) | `reload` |
 | `postMessage` on a live window's own method (message.c) | posted; `source` its proxy while its context shows its document, null after; `origin` its own | `pm`, `reply` |
 | `window.open` called on a live window (window_open.inc) | the open asked as that window's own (the entry's popups and sandbox question); the handle readable by origin | `open` |
-| timers, rAF, idle callbacks, listeners, observers, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
+| timers, rAF, idle callbacks, `queueMicrotask`, listeners, handlers, observers, a media session's action handler on a live window | taken with a live call's answer, and never run: a callback whose realm or incumbent has retired is not queued, and an observer or a handler keeps it to be refused at its call; a NodeFilter throws Chrome's Error, "The provided callback is no longer runnable." (`chrome_f36b_ce.txt`); `customElements.define` refuses (DEBTS.md) (report.c `d_capture_retired`; libjs runtime.c `realm_call` refuses one whose realm retired after it was registered) | `chrome_f36b.txt`, the `A` rows |
+| the same on its own window, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
 
 **Cases.** libjs: `removal.h` (the job table, kind by kind, the close)
 and `settings_bridge.h` (the origin query beside the settings query).

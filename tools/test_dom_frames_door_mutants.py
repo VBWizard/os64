@@ -36,7 +36,9 @@ every host hook is. And a retired realm (IFRAME.md § A retired realm): the
 kind of its retirement and the host's reason for a discard, its jobs
 closed when its page goes, the origin question it answers, access by
 origin alone, each act's own gate, and the members a navigated-away window
-answers from its browsing context; a mutant naming a probe of its own runs
+answers from its browsing context, and a live window's registration of a
+callback whose realm has retired, answered without running it at each
+door (report.c d_capture_retired); a mutant naming a probe of its own runs
 that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
@@ -60,6 +62,13 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 CASES = 'bash tools/test_dom_host.sh --frames-door'
+# A mutant's own probe is written out as a whole command, as CASES is:
+# tools/mutants_parallel.py finds the suites to run first by reading the
+# commands written here, so a probe pieced together at run time would be
+# read as the whole DOM suite.
+IDENTITY = 'bash tools/test_dom_host.sh --window-identity'
+OPENS = 'bash tools/test_dom_host.sh --window-open'
+RETIREMENT = 'bash tools/test_dom_host.sh --retirement'
 CONTEXTS = 'userland/libdom/browsing_context.inc'
 FRAMES = 'userland/libdom/frames.c'
 BROWSING = 'userland/libdom/browsing.c'
@@ -87,6 +96,27 @@ OPEN = 'userland/libdom/window_open.inc'
 CLONE = 'userland/libdom/clone.c'
 TIMER = 'userland/libdom/timer.c'
 EVENT = 'userland/libdom/event.c'
+ANIMATION = 'userland/libdom/animation.c'
+IDLE = 'userland/libdom/idle.c'
+OBSERVER = 'userland/libdom/observer.c'
+RESIZE = 'userland/libdom/resize.c'
+INTERSECTION = 'userland/libdom/intersection.c'
+MEDIA_SESSION = 'userland/libdom/media_session.c'
+BLOB = 'userland/libdom/blob.c'
+CANVAS_IMAGE = 'userland/libdom/canvas_image.c'
+MEDIA = 'userland/libdom/media.c'
+FULLSCREEN = 'userland/libdom/fullscreen.c'
+SCREEN = 'userland/libdom/screen.c'
+CUSTOM = 'userland/libdom/custom.c'
+ADOPTED = 'userland/libdom/adopted.c'
+SUBTLE = 'userland/libdom/subtle.c'
+CHROME = 'userland/libdom/chrome.c'
+# A registration of a callback that can never run (report.c
+# d_capture_retired) refused again, at each door that answers it quietly.
+QUIET_REFUSAL = 'd_error(ctx, "InvalidStateError", "refused"); goto fail;'
+OBSERVER_QUIET = '     * delivery refused. */\n    if (!d_require_active(dom, ctx)) {\n'
+OBSERVER_REFUSED = ('     * delivery refused. */\n'
+                    '    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {\n')
 IMPORTMAP = 'userland/libdom/importmap.c'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
            '        !os64_dom_context_keeps(context, expected, arrival->origin) ||\n')
@@ -383,7 +413,9 @@ mutants = [
      '    if (text[length] != \'\\0\' || walk->entry == NULL)\n'),
     ('sandbox-handler-compiled', EVENT,
      '    if (slot->handler == D_SLOT_UNCOMPILED && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return JS_NULL;\n', ''),
-    ('sandbox-timer-queued', TIMER, '    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {\n', '    if (false) {\n'),
+    ('sandbox-timer-queued', TIMER,
+     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {\n',
+     '    if (d_capture_retired(entry, &captured)) {\n'),
     ('sandbox-old-timer-runs', TIMER,
      '    if (dom != NULL && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))\n        for (',
      '    if (false)\n        for ('),
@@ -414,10 +446,10 @@ mutants = [
     # by a binding that may act.
     ('retire-navigation-as-removal', CONTEXTS,
      '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, true);\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-discard-as-navigation', CONTEXTS,
      '    context_retire(context->active, discard && removed);\n', '    context_retire(context->active, false);\n',
-     '--window-identity'),
+     IDENTITY),
     # The discard's reason is the host's (os64_dom_context_discard's
     # `removed`): every discard taken for a removal, against the frames door's
     # discard-reason case.
@@ -427,20 +459,140 @@ mutants = [
     # against the frames door's kept-context case: the caller not held to
     # the window shown now, and the old window answering for itself.
     ('context-member-unheld', CORE,
-     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n', ''),
+     '    return shown_access(shown, ctx, cross) ? shown : NULL;\n', '    (void)ctx, (void)cross;\n    return shown;\n'),
     ('context-member-old-window', CORE,
-     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return shown;\n',
-     '    if (shown->binding_origin && !d_member_access(shown, ctx, cross)) return NULL;\n    return dom;\n'),
+     '    return shown_access(shown, ctx, cross) ? shown : NULL;\n',
+     '    return shown_access(shown, ctx, cross) ? dom : NULL;\n'),
+    # The old code's bare call (core.c d_member_callback), not held to the
+    # window its proxy shows now.
+    ('context-bare-call-unheld', CORE,
+     '        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;\n',
+     '        (void)shown;\n'),
+    ('quiet-timer-refuses', TIMER,
+     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {\n',
+     '    if (d_capture_retired(entry, &captured)) { ' + QUIET_REFUSAL + ' }\n'
+     '    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {\n'),
+    ('quiet-frame-refuses', ANIMATION,
+     '    if(d_capture_retired(callback.entry,&callback.captured)) {\n',
+     '    if(d_capture_retired(callback.entry,&callback.captured)) {d_error(ctx,"InvalidStateError","refused");goto fail;}\n'
+     '    if(0) {\n'),
+    ('quiet-idle-refuses', IDLE,
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_scheduled_clear(dom, &callback);\n',
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        ' + QUIET_REFUSAL + '\n'),
+    ('quiet-microtask-refuses', BROWSING,
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_scheduled_clear(dom, &callback);\n',
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        ' + QUIET_REFUSAL + '\n'),
+    ('quiet-listener-refuses', EVENT,
+     'if (d_capture_retired(callback_entry, &captured)) goto done;',
+     'if (d_capture_retired(callback_entry, &captured)) { result = d_error(ctx, "InvalidStateError", "refused"); goto done; }'),
+    ('quiet-handler-refuses', EVENT,
+     '        d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");\n        return false;\n    }\n    return true;',
+     '        d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");\n        return false;\n    }\n'
+     '    if (d_capture_retired(*entry, captured)) {\n        os64_js_outcome_t refused;\n'
+     '        os64_js_callback_clear(dom->runtime, OS64_JS_ABI_ID, captured, &refused);\n'
+     '        d_error(ctx, "InvalidStateError", "refused");\n        return false;\n    }\n    return true;'),
+    ('quiet-mutation-observer-refuses', OBSERVER, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-resize-observer-refuses', RESIZE, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-intersection-observer-refuses', INTERSECTION, OBSERVER_QUIET, OBSERVER_REFUSED),
+    ('quiet-media-session-refuses', MEDIA_SESSION,
+     '            if (!d_require_active(dom, ctx) ||\n                (script',
+     '            if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback) ||\n                (script'),
+    ('quiet-filter-invalid-state', REPORT,
+     '    JSValue error = JS_NewError(ctx);\n',
+     '    return d_error(ctx, "InvalidStateError", "refused");\n    JSValue error = JS_NewError(ctx);\n'),
+    ('quiet-retired-runs', REPORT,
+     '    return captured->runtime != NULL &&\n           (os64_js_realm_is_retired(entry) || os64_js_realm_is_retired(captured->incumbent));',
+     '    (void)entry;\n    return captured->runtime != NULL && os64_js_realm_is_retired(captured->incumbent);'),
+    # A promise a member's steps make is the receiver's, a refusal before
+    # them the member's (internal.h d_object_realm): each site put back.
+    ('kept-fetch-member-promise', FETCH,
+     '    JSValue promise = JS_NewPromiseCapability(made, resolving);\n',
+     '    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
+    ('kept-fetch-start-receiver', FETCH,
+     '    DRequest *out = d_request_start(dom, ctx, &host, fetch_answered);',
+     '    DRequest *out = d_request_start(dom, made, &host, fetch_answered);'),
+    ('kept-fetch-error-receiver', FETCH,
+     '        JS_ThrowTypeError(d_object_realm(ctx, object), "Failed to fetch");',
+     '        JS_ThrowTypeError(ctx, "Failed to fetch");'),
+    ('kept-fetch-refusal-receiver', FETCH,
+     'return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "fetch needs an input"));',
+     'return d_promise_settled(made, JS_ThrowTypeError(ctx, "fetch needs an input"));'),
+    ('kept-body-member-promise', FETCH,
+     '    return d_promise_settled(made, body_convert(maker, made, ',
+     '    return d_promise_settled(ctx, body_convert(maker, made, '),
+    ('kept-body-value-member', FETCH,
+     '    return d_promise_settled(made, body_convert(maker, made, ',
+     '    return d_promise_settled(made, body_convert(dom, ctx, '),
+    ('kept-body-stream-member', FETCH,
+     '        JSValue promise = d_stream_read_all_then(maker, made, b->stream, convert);',
+     '        JSValue promise = d_stream_read_all_then(dom, ctx, b->stream, convert);'),
+    ('kept-foreach-invalid-state', URL,
+     '        /* d_synchronous_call asks at each call whether the callback can\n',
+     '        if (!d_require_callback(dom, ctx, argv[0])) return JS_EXCEPTION;\n'
+     '        /* d_synchronous_call asks at each call whether the callback can\n'),
+    ('kept-headers-foreach-invalid-state', FETCH,
+     '            /* d_synchronous_call asks whether the callback can still run. */\n',
+     '            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }\n'),
+    ('kept-formdata-foreach-invalid-state', BLOB,
+     '            /* d_synchronous_call asks whether the callback can still run. */\n',
+     '            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }\n'),
+    ('kept-blob-value-member', BLOB,
+     '                          : magic == B_ARRAY_BUFFER ? JS_NewArrayBufferCopy(own, ',
+     '                          : magic == B_ARRAY_BUFFER ? JS_NewArrayBufferCopy(ctx, '),
+    ('kept-exit-fullscreen-receiver', FULLSCREEN,
+     '    if (f != NULL && (f->element == NULL || os64_html_node_document(f->element) != document))\n',
+     '    if (false)\n'),
+    ('kept-high-entropy-throws', CHROME,
+     '    if (!d_delivery_active(owner)) {\n',
+     '    if (false) {\n'),
+    ('kept-body-refusal-receiver', FETCH,
+     '    if (b->has && b->used) return d_promise_settled(ctx, ',
+     '    if (b->has && b->used) return d_promise_settled(d_object_realm(ctx, self), '),
+    ('kept-blob-member-promise', BLOB,
+     '        return settled(own, magic == B_TEXT ? ',
+     '        return settled(ctx, magic == B_TEXT ? '),
+    ('kept-decode-member-promise', CANVAS_IMAGE,
+     'JS_NewPromiseCapability(d_object_realm(ctx,self),resolving);',
+     'JS_NewPromiseCapability(ctx,resolving);'),
+    ('kept-play-member-promise', MEDIA,
+     '    JSValue promise = JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);\n',
+     '    (void)dom;\n    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
+    ('kept-fullscreen-member-promise', FULLSCREEN,
+     '    /* The steps\' promise is the element\'s owner window\'s (internal.h\n'
+     '     * d_object_realm). */\n'
+     '    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);',
+     '    JSValue result = answer(ctx, prefixed, &held);'),
+    ('kept-lock-member-promise', SCREEN,
+     '    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);',
+     '    (void)self;\n    JSContext *made = ctx;'),
+    ('kept-lock-refusal-receiver', SCREEN,
+     '    JSContext *made = thrown ? ctx : d_object_realm(ctx, self);',
+     '    JSContext *made = d_object_realm(ctx, self);'),
+    ('kept-defined-member-promise', CUSTOM,
+     'JS_NewPromiseCapability(valid ? d_receiver_realm(dom, ctx) : ctx, resolving);',
+     'JS_NewPromiseCapability(ctx, resolving);'),
+    ('kept-defined-refusal-receiver', CUSTOM,
+     'JS_NewPromiseCapability(valid ? d_receiver_realm(dom, ctx) : ctx, resolving);',
+     'JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);'),
+    ('kept-replace-member-promise', ADOPTED,
+     'JS_NewPromiseCapability(JS_IsException(done) ? ctx : d_object_realm(ctx, self), resolving);',
+     'JS_NewPromiseCapability(ctx, resolving);'),
+    ('kept-subtle-refusal-receiver', SUBTLE,
+     '    if (normalize(dom, c->member, algorithm, op, p) == 0) return 0;\n    c->refused = true;\n',
+     '    if (normalize(dom, c->member, algorithm, op, p) == 0) return 0;\n'),
+    ('kept-subtle-drain-member', SUBTLE,
+     '        JSContext *queue = d_receiver_realm(dom, ctx);\n',
+     '        JSContext *queue = ctx;\n'),
     ('retire-descendant-as-navigation', CONTEXTS,
      '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-drain-leaves-jobs', CORE,
      '        (void)os64_js_realm_close_jobs(dom->realm, OS64_JS_ABI_ID, &closed);\n', '',
-     '--window-identity'),
+     IDENTITY),
     ('retire-origin-asks-a-live-binding', CORE,
      '        if (binding->realm == realm && binding->binding_origin && !d_closed(binding)) return binding;\n',
      '        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;\n',
-     '--window-identity'),
+     IDENTITY),
     # A retired caller's access by origin alone (core.c member_access): a
     # retired sandboxed caller compared by its opaque origin, a retired
     # caller given a cross-origin window's exempt members as a live one is,
@@ -449,16 +601,16 @@ mutants = [
      '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
      '        (!cross_origin && d_delivery_active(source) &&\n'
      '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-access-refuses-exempt', CORE,
      '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
      '        ((!cross_origin || !d_delivery_active(source)) &&\n'
      '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-access-gone-page-reads', CORE,
      '    if ((!retained_relevant && d_closed(target)) || d_closed(source) || !source->binding_origin ||\n',
      '    if ((!retained_relevant && d_closed(target)) || !source || !source->binding_origin ||\n',
-     '--window-identity'),
+     IDENTITY),
     # The acts of a retired caller (window.c location_member, message.c,
     # window_open.inc): its navigations taken and dropped after the
     # conversion, its reload made, its post's source null once its context
@@ -466,33 +618,33 @@ mutants = [
     ('retire-location-navigates', WINDOW,
      '            return JS_UNDEFINED;\n        }\n    }\n    if (context && !cross_origin && (reads_url',
      '        }\n    }\n    if (context && !cross_origin && (reads_url',
-     '--window-identity'),
+     IDENTITY),
     ('retire-location-unconverted', WINDOW,
      '        if (member != L_RELOAD) {\n            if (set || member == L_ASSIGN || member == L_REPLACE) {\n',
      '        if (member != L_RELOAD) {\n            if (false) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-location-reload-dropped', WINDOW,
      '        if (member != L_RELOAD) {\n', '        if (true) {\n',
-     '--window-identity'),
+     IDENTITY),
     ('retire-post-source-shown', MESSAGE,
      ': context->window != poster ? JS_NULL : d_window_proxy(', ': d_window_proxy(',
-     '--window-identity'),
+     IDENTITY),
     ('retire-open-reader-acts', OPEN,
      'any->binding_origin ? d_origin_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
      'any->binding_origin ? d_settings_binding(any, OS64_JS_SETTINGS_CURRENT) : any;',
-     '--window-open'),
+     OPENS),
     ('retire-handle-navigate-refused', OPEN,
      '    if (!source && d_origin_binding(reader, OS64_JS_SETTINGS_INCUMBENT)) {\n',
      '    if (false) {\n',
-     '--window-open'),
+     OPENS),
     # structuredClone: a removed window answers the page undefined, and a
     # call with no script's settings behind it (its Streams' tee) clones.
     ('retire-clone-answers-page', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;\n',
-     '', '--window-identity'),
+     '', IDENTITY),
     ('retire-clone-refuses-engine-reactions', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
-     '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', '--part retirement'),
+     '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
 ]
 
 caught, missed, unbuilt = [], [], []
@@ -511,7 +663,7 @@ for name, relative, old, new, *probe in mutants:
         path.write_text(text.replace(old, new))
         with log.open('w') as out:
             try:
-                cases = f'bash tools/test_dom_host.sh {probe[0]}' if probe else CASES
+                cases = probe[0] if probe else CASES
                 result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out,
                                         env=dict(os.environ), timeout=2400)
                 code = result.returncode

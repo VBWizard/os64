@@ -267,6 +267,9 @@ static void no_content_frame_cases(void) {
     check(nc_out("['b','c'].map(function(i){var d=document.getElementById(i).contentDocument;"
                  "return d.URL+'|'+d.body.innerHTML}).join()","about:blank|,about:blank|"),
           "no content (frames on): both frames keep an empty about:blank");
+    /* Neither frame is loading: the record counts both as kept. */
+    check(load_record_says("0 loaded, 0 refused or failed, 0 loading, 2 stopped by a navigation"),
+          "no content (frames on): the record counts the frames sent to a 204 as kept, not loading");
     load_drop();
 }
 
@@ -277,11 +280,11 @@ static void no_content_frame_cases(void) {
  * iframe hears no load, a script its parse waited for never runs and the
  * rest of the parse never comes, its readyState reads "complete" with one
  * readystatechange saying so, while its timers run on and a script it is
- * given later runs. Where yonder and Chrome part (DIVERGENCES.md, a
- * frame's abort): the parent's load waits in Chrome for the document's
- * sheets and images in flight, and goes in yonder at the 204; and yonder's
- * readiness reaches "interactive" only at a DOMContentLoaded its defers
- * have let go, where Chrome's is "interactive" before them. `land` is what
+ * given later runs, and the parent's load waits for the kept document's
+ * sheets in flight (FRAME_OWES_RELEASE). Where yonder and Chrome part
+ * (DIVERGENCES.md, a frame's abort): yonder's readiness reaches
+ * "interactive" only at a DOMContentLoaded its defers have let go, where
+ * Chrome's is "interactive" before them. `land` is what
  * the kid was waiting for, landed after the 204; `want` is the kid's log,
  * whether `#after` was parsed, its readyState, and the parent's log
  * (FLOAD_LOG: `page` its load, `a` the iframe's) as the 204 settled and at
@@ -295,13 +298,13 @@ static void no_content_loading_cases(void) {
         {"its load owed (a sheet out), it sends itself at DOMContentLoaded",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl');location.href='nc.php'})</script>"
          "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css",
-         "rs:interactive|dcl|rs:complete,false,complete,page,page"},
+         "rs:interactive|dcl|rs:complete,false,complete,,page"},
         /* Chrome: rs:interactive|dcl|rs:complete,false,complete,,page */
         {"its load owed (a sheet out), its parent sets its src at its DOMContentLoaded",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl');"
          "parent.document.getElementById('a').src='nc.php'})</script>"
          "<p id=x>kid</p><link rel=stylesheet href=held.css>","held.css",
-         "rs:interactive|dcl|rs:complete,false,complete,page,page"},
+         "rs:interactive|dcl|rs:complete,false,complete,,page"},
         /* Chrome: rs:interactive|rs:complete,false,complete,page,page */
         {"its DOMContentLoaded owed (a defer out), a timer its parse set sends it",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});"
@@ -348,6 +351,293 @@ static void no_content_loading_cases(void) {
     }
 }
 
+/* THE KEPT DOCUMENT'S RELEASE (FRAME_OWES_RELEASE; IFRAME.md § No
+ * content): a frame its parent's count holds, answered 204, leaves that
+ * count once nothing holds the document it keeps, and exactly once,
+ * whichever leave comes first. The kid sends itself to the 204 at its
+ * DOMContentLoaded with its sheet still out, so the parent's load waits
+ * (Chrome 159: kept_loading a, the sheet holding the parent's load). Each
+ * shape checks the parent's log (FLOAD_LOG: `page` its load, `a` the
+ * iframe's) and that the count never went below zero. */
+#define NC_HOLD_KID NC_KID_LOG "addEventListener('DOMContentLoaded',function(){location.href='nc.php'})</script>" \
+    "<p id=x>kid</p><link rel=stylesheet href=held.css>"
+static Page *nc_hold_open(const char *kid) {
+    fake_answer(NULL,"http://fixture.test/nc.php",204,"","");
+    fake_answer(NULL,"http://fixture.test/kid.html",200,"Content-Type: text/html\r\n",kid);
+    load_open(FLOAD_LOG "<iframe id=a src=kid.html onload=\"note('a')\"></iframe>");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    return frames_of(load_root(),"a");
+}
+static bool nc_held(const Page *a) {
+    return a!=NULL && a->frame_kept && a->frame_counted && (a->frame_events_owed&FRAME_OWES_RELEASE) &&
+           os64_streq(load_log(),"-");
+}
+static void no_content_release_cases(void) {
+    uint32_t broken=s_frames_count_broken;
+
+    /* Held by its sheet, let go when the sheet lands: the parent's load
+     * comes then, once, and the frames line counts the kept document as
+     * stopped, not loading. */
+    Page *a=nc_hold_open(NC_HOLD_KID);
+    check(nc_held(a) && load_record_says("0 loaded, 0 refused or failed, 0 loading, 1 stopped by a navigation"),
+          "no content release: the kept document's sheet holds the parent's load, and the record counts it kept");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"page") && a!=NULL && !a->frame_counted && a->frame_events_owed==0 &&
+          s_frames_count_broken==broken,
+          "no content release: the sheet landed, the frame leaves the count once and the parent's load comes");
+    load_drop();
+
+    /* Held by a frame of its own that never loads: the parent's bounded
+     * wait lets it go, the release goes with that leave, and the count is
+     * not left again. */
+    fake_answer(NULL,"http://fixture.test/g.html",200,"Content-Type: text/html\r\n","<script src=never.js></script>");
+    a=nc_hold_open(NC_HOLD_KID "<iframe id=g src=g.html></iframe>");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(nc_held(a) && a->frames_loading==1,
+          "no content release: a frame of the kept document's own, still loading, holds the release");
+    now_ms+=FRAMES_WAIT_MS+100;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"page") && a!=NULL && !a->frame_counted && a->frame_held &&
+          !(a->frame_events_owed&FRAME_OWES_RELEASE) && s_frames_count_broken==broken,
+          "no content release: the parent's wait runs out on it, the release goes with it, the count left once");
+    (void)script_land("never.js","");
+    load_drop();
+
+    /* Held by a frame of its own until that frame's document loads: the
+     * release goes with that load, before the parent's wait runs out. */
+    fake_answer(NULL,"http://fixture.test/g.html",200,"Content-Type: text/html\r\n","<p id=g>g</p>");
+    s_frames_slow_url="http://fixture.test/g.html";
+    a=nc_hold_open(NC_HOLD_KID "<iframe id=g src=g.html></iframe>");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(nc_held(a) && a->frames_loading==1,
+          "no content release: the kept document's own frame, its document not yet answered, holds the release");
+    s_frames_slow_url=NULL;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"page") && a!=NULL && !a->frame_counted && !a->frame_held &&
+          a->frames_loading==0 && !(a->frame_events_owed&FRAME_OWES_RELEASE) && s_frames_count_broken==broken,
+          "no content release: that frame's document loaded, the release goes with it, the count left once");
+    load_drop();
+
+    /* A new navigation while it is owed drops the release: the kept
+     * document's sheet landing while the next document is still out lets
+     * nothing go, and the parent's load waits for that document (Chrome
+     * 159: wa2, s). */
+    a=nc_hold_open(NC_HOLD_KID);
+    fake_answer(NULL,"http://fixture.test/slow.html",200,"Content-Type: text/html\r\n","<p id=x>slow</p>");
+    s_frames_slow_url="http://fixture.test/slow.html";
+    (void)frames_js("document.getElementById('a').src='slow.html'");
+    fload_settle();
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frame_counted &&
+          !(a->frame_events_owed&FRAME_OWES_RELEASE) && s_frames_count_broken==broken,
+          "no content release: the kept document's sheet landing after a new navigation lets nothing go");
+    s_frames_slow_url=NULL;
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"a,page") && a!=NULL && os64_streq(frames_text_in(a,"x"),"slow") &&
+          !a->frame_counted && s_frames_count_broken==broken,
+          "no content release: the next document's load lets the frame go, and the parent's load follows");
+    load_drop();
+
+    /* A new navigation while it is owed: the next document's load lets the
+     * frame go, and the parent's load waits for it. */
+    a=nc_hold_open(NC_HOLD_KID);
+    fake_answer(NULL,"http://fixture.test/next.html",200,"Content-Type: text/html\r\n","<p id=x>next</p>");
+    (void)frames_js("document.getElementById('a').src='next.html'");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"a,page") && a!=NULL && os64_streq(frames_text_in(a,"x"),"next") &&
+          !a->frame_counted && s_frames_count_broken==broken,
+          "no content release: a navigation while the release is owed keeps the count for the next document's load");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    load_drop();
+
+    /* Removed while it is owed: it leaves once, and the parent's load
+     * comes. */
+    a=nc_hold_open(NC_HOLD_KID);
+    (void)frames_js("document.getElementById('a').remove()");
+    fload_settle();
+    check(os64_streq(load_log(),"page") && s_frames_count_broken==broken,
+          "no content release: the frame removed while the release is owed leaves the count once");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    load_drop();
+
+    /* Answered 204 after its parent's load: it was never counted, so it
+     * owes no release and leaves nothing. */
+    fake_answer(NULL,"http://fixture.test/nc.php",204,"","");
+    fake_answer(NULL,"http://fixture.test/kid.html",200,"Content-Type: text/html\r\n",NC_KID_LOG "</script><p id=x>kid</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=kid.html onload=\"note('a')\"></iframe>");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    (void)frames_js("document.getElementById('a').src='nc.php'");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"a,page") && a!=NULL && a->frame_kept && !a->frame_counted &&
+          !(a->frame_events_owed&FRAME_OWES_RELEASE) && s_frames_count_broken==broken,
+          "no content release: a frame answered 204 after its parent's load owes no release");
+    load_drop();
+
+    /* The page leaving while it is owed: the frames leave their counts, the
+     * release with them. */
+    a=nc_hold_open(NC_HOLD_KID);
+    page_departs();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && !a->frame_counted && !(a->frame_events_owed&FRAME_OWES_RELEASE) &&
+          s_frames_count_broken==broken,
+          "no content release: the page leaving takes the release with the count, once");
+    load_drop();
+
+    /* The kept document reopened by its parent while it is owed: the
+     * written document's end lets the frame go, its iframe hears one load,
+     * and the parent's load follows (Chrome 159: g2). */
+    a=nc_hold_open(NC_HOLD_KID);
+    (void)frames_js("var d=document.getElementById('a').contentDocument;d.open();d.write('<p id=w>w</p>');d.close()");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"a,page") && a!=NULL && os64_streq(frames_text_in(a,"w"),"w") &&
+          !a->frame_counted && s_frames_count_broken==broken,
+          "no content release: the kept document reopened leaves the count at the written document's end, once");
+    if (!os64_streq(load_log(),"a,page")) fprintf(stderr,"no content release: reopened, the log %s\n",load_log());
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    load_drop();
+
+    /* What holds the release is one rule (frame_release_ready): a frame of
+     * the kept document's own still loading, whatever made it, and its
+     * sheets only when a navigation parsed it. A document document.open()
+     * began, closed or not, is let go at the navigation with its sheet
+     * still out (Chrome 159: wa, wbs); one holding a frame still loading is
+     * held (waf). Frame b holds the parent's load throughout, so the
+     * release is read off the frame itself. */
+    static const struct { const char *how, *write; bool held, sheet; } written[]={
+        {"written and closed, a sheet out (wa)","d.write('<link rel=stylesheet href=held.css><p id=w>w</p>');d.close()",false,true},
+        {"written and not closed, a sheet out (wbs)","d.write('<link rel=stylesheet href=held.css><p id=w>x')",false,true},
+        {"written and closed, a frame of its own loading (waf)","d.write('<iframe src=g.html></iframe><p id=w>w</p>');d.close()",true,false},
+    };
+    for (size_t i=0;i<sizeof(written)/sizeof(written[0]);i++) {
+        char code[300], what[200];
+        fake_answer(NULL,"http://fixture.test/nc.php",204,"","");
+        fake_answer(NULL,"http://fixture.test/b.html",200,"Content-Type: text/html\r\n","<script src=never.js></script>");
+        fake_answer(NULL,"http://fixture.test/g.html",200,"Content-Type: text/html\r\n","<script src=never2.js></script>");
+        load_open(FLOAD_LOG "<iframe id=a></iframe><iframe id=b src=b.html></iframe>");
+        fload_settle();
+        now_ms+=60;
+        fload_settle();
+        snprintf(code,sizeof(code),"var d=document.getElementById('a').contentDocument;d.open();%s",written[i].write);
+        (void)frames_js(code);
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        snprintf(what,sizeof(what),"no content release: %s, the written document joins the parent's count",written[i].how);
+        check(a!=NULL && a->frame_written && a->frame_counted && os64_streq(load_log(),"-"),what);
+        /* The frames' subresources step, with the mark the writing task
+         * left (task_begin; frames_js runs no task): a written document's
+         * sheet is asked for as it is written, closed or not, as Chrome 159
+         * asks it (wbs: its sheet-load before the close) and yonder in
+         * QEMU (the kit's f315c_wbs.sh), so the sheet is out when the
+         * navigation comes, and what lets the document go is its being
+         * written. */
+        s_frames_owed=true;
+        frames_resources();
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        snprintf(what,sizeof(what),"no content release: %s, %s",written[i].how,
+                 written[i].sheet ? "its sheet is out" : "no sheet is out");
+        check(a!=NULL && sheet_out("held.css")==written[i].sheet,what);
+        if (a!=NULL && sheet_out("held.css")!=written[i].sheet)
+            fprintf(stderr,"no content release: %s: nsheets %d due %llu\n",written[i].how,(int)a->nsheets,
+                    (unsigned long long)a->frame_sheets_due);
+        (void)frames_js("document.getElementById('a').src='nc.php'");
+        fload_settle();
+        now_ms+=60;
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        snprintf(what,sizeof(what),"no content release: %s, kept, %s",written[i].how,
+                 written[i].held ? "holds the release" : "is let go at the navigation");
+        check(a!=NULL && a->frame_kept && a->frame_counted==written[i].held &&
+              ((a->frame_events_owed&FRAME_OWES_RELEASE)!=0)==written[i].held &&
+              os64_streq(load_log(),"-") && s_frames_count_broken==broken,what);
+        (void)sheet_land("held.css","p{color:#8a1c1c}");
+        (void)script_land("never2.js","");
+        (void)script_land("never.js","");
+        load_drop();
+    }
+
+    /* The written mark goes with the written document: navigated from it to
+     * a parsed one whose sheet is out, and that one's next navigation
+     * answered 204, the sheet holds the release. */
+    fake_answer(NULL,"http://fixture.test/nc.php",204,"","");
+    fake_answer(NULL,"http://fixture.test/b.html",200,"Content-Type: text/html\r\n","<script src=never.js></script>");
+    fake_answer(NULL,"http://fixture.test/kid.html",200,"Content-Type: text/html\r\n",
+                "<p id=x>kid</p><link rel=stylesheet href=held.css>");
+    load_open(FLOAD_LOG "<iframe id=a></iframe><iframe id=b src=b.html></iframe>");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    (void)frames_js("var d=document.getElementById('a').contentDocument;d.open();d.write('<p id=w>w</p>');d.close()");
+    fload_settle();
+    (void)frames_js("document.getElementById('a').src='kid.html'");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && !a->frame_written && os64_streq(frames_text_in(a,"x"),"kid"),
+          "no content release: a navigation from a written document clears its mark");
+    (void)frames_js("document.getElementById('a').src='nc.php'");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->frame_kept && a->frame_counted && (a->frame_events_owed&FRAME_OWES_RELEASE) &&
+          s_frames_count_broken==broken,
+          "no content release: the parsed document it committed, kept with a sheet out, holds the release");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    (void)script_land("never.js","");
+    load_drop();
+
+    /* A document a navigation parsed, cut mid-parse by its next navigation
+     * with a sheet out: the sheet holds the release (Chrome 159: pm). */
+    fake_answer(NULL,"http://fixture.test/nc.php",204,"","");
+    fake_answer(NULL,"http://fixture.test/kid.html",200,"Content-Type: text/html\r\n",
+                "<link rel=stylesheet href=held.css><script src=slow.js></script><p id=x>after</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=kid.html onload=\"note('a')\"></iframe>");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    (void)frames_js("document.getElementById('a').src='nc.php'");
+    fload_settle();
+    now_ms+=60;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->frame_kept && !a->frame_written && a->frame_counted &&
+          (a->frame_events_owed&FRAME_OWES_RELEASE) && os64_streq(load_log(),"-"),
+          "no content release: a parsed document cut mid-parse with a sheet out holds the release");
+    (void)sheet_land("held.css","p{color:#8a1c1c}");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"page") && a!=NULL && !a->frame_counted && s_frames_count_broken==broken,
+          "no content release: its sheet landed, the parent's load comes");
+    (void)script_land("slow.js","");
+    load_drop();
+}
+
 /* A SCRIPT'S OWN REQUESTS ANSWERED 204 are as they were: no navigation is
  * involved, so a fetch and an XMLHttpRequest read 204 and an empty body. */
 static void no_content_request_cases(const char *mode) {
@@ -379,5 +669,6 @@ static void no_content_cases(void) {
     if (s_frames_switch) {
         no_content_frame_cases();
         no_content_loading_cases();
+        no_content_release_cases();
     }
 }

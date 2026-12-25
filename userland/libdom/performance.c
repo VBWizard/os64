@@ -1370,7 +1370,9 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
     JSClassID id = os64_js_class_id(&observer_slot);
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) goto failed;
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {
+    /* A callback that can never run (d_capture_retired) is kept, and its
+     * delivery refused. */
+    if (!d_require_active(dom, ctx)) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }

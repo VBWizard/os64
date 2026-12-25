@@ -1409,13 +1409,15 @@ static JSValue scroll_result(JSContext *ctx)
 JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
                       int argc, JSValueConst *argv)
 {
-    (void)self, (void)magic;
+    (void)magic;
     os64_dom_reveal_t how;
     bool failed = reveal_options(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &how) < 0;
     if (failed && !d_exception_catchable(ctx)) return JS_EXCEPTION;
     JSValue refusal = failed ? JS_GetException(ctx) : JS_UNDEFINED;
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    /* The element's promise, or the member's for options that do not
+     * convert, a refusal before the steps (d_object_realm says why). */
+    JSValue promise = JS_NewPromiseCapability(failed ? ctx : d_object_realm(ctx, self), resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, refusal);
         return promise;

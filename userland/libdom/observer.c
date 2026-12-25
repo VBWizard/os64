@@ -699,7 +699,9 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
         JS_FreeValue(ctx, prototype);
         prototype = JS_GetClassProto(ctx, s->observer_class);
     }
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {
+    /* A callback that can never run (d_capture_retired) is kept, and its
+     * delivery refused. */
+    if (!d_require_active(dom, ctx)) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }
