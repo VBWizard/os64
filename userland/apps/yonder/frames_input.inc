@@ -503,6 +503,7 @@ static void input_scrub(Page *c, bool freed)
             g.inputs[i].page = NULL;
             g.inputs[i].node = g.inputs[i].related = NULL;
         }
+    activating_let_go(page_doc(c));
     if (freed && s_focus_want == c)
         s_focus_want = c->parent;
     if (freed && s_focus_page == c)

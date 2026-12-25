@@ -237,6 +237,78 @@ Status svg_lower(Context *c, const svg_path_t *p, const Map *map, double toleran
     }
     return c->why;
 }
+/* Glyphs [first, *next) of a glyph leaf as outlines in its user space: each
+ * outline's points scaled and moved to its glyph's origin, the same commands
+ * a path holding them would lower to. Each outline begins a subpath; after a
+ * CLOSE, a drawing command continues from the closed subpath's start. The
+ * glyphs taken are as many as fit `budget` commands, counting each glyph at
+ * twice its outline (a MOVE may be added before every drawing command that
+ * follows a CLOSE), and one at least, held then to the geometry limit.
+ * `*inout`, when not NULL, is the geometry of the batch before, emptied and
+ * filled again: its storage is allocated once for a leaf, since allocating
+ * is work the render's budget counts. On failure it is freed and NULL. */
+Status svg_glyph_lower(Context *c, const svg_glyphs_t *glyphs, size_t first, size_t budget,
+                       size_t *next, svg_geometry_t **inout)
+{
+    *next = first;
+    svg_geometry_t *g = *inout;
+    if (!g) {
+        g = svg_alloc(c, sizeof(*g));
+        if (!g)
+            return c->why;
+        *g = (svg_geometry_t){.owner = c};
+        ++c->stats.geometries;
+    }
+    *inout = NULL;
+    g->count = 0;
+    size_t spent = 0;
+    for (size_t i = first; i < glyphs->count && c->why == SVG_OK; ++i) {
+        size_t cost = glyphs->glyphs[i].outline->count;
+        cost = cost > SIZE_MAX / 2 - 1 ? SIZE_MAX / 2 : 2 * cost + 1;
+        if (i > first && cost > budget - spent)
+            break;
+        spent = cost > budget - spent ? budget : spent + cost;
+        *next = i + 1;
+        const svg_glyph_t *glyph = &glyphs->glyphs[i];
+        const svg_glyph_outline_t *o = glyph->outline;
+        double s = glyphs->scale;
+        Point start = {glyph->x, glyph->y};
+        bool open = false;
+        for (size_t j = 0; j < o->count; ++j) {
+            const os64_geometry_command_t *cmd = &o->commands[j];
+            if (cmd->verb > OS64_GEOMETRY_CLOSE) {
+                c->why = SVG_PROVIDER_ERROR;
+                break;
+            }
+            os64_geometry_command_t mapped = {.verb = cmd->verb};
+            unsigned n = cmd->verb == OS64_GEOMETRY_CLOSE       ? 0
+                         : cmd->verb == OS64_GEOMETRY_CUBIC     ? 3
+                         : cmd->verb == OS64_GEOMETRY_QUADRATIC ? 2
+                                                                : 1;
+            for (unsigned k = 0; k < n; ++k)
+                mapped.p[k] = (Point){glyph->x + cmd->p[k].x * s, glyph->y + cmd->p[k].y * s};
+            if (cmd->verb == OS64_GEOMETRY_CLOSE) {
+                if (!open)
+                    continue;
+                open = false;
+            } else if (cmd->verb == OS64_GEOMETRY_MOVE) {
+                start = mapped.p[0];
+                open = true;
+            } else if (!open) {
+                if (!simple(c, g, OS64_GEOMETRY_MOVE, start))
+                    break;
+                open = true;
+            }
+            if (!emit(c, g, mapped))
+                break;
+        }
+    }
+    if (c->why == SVG_OK)
+        *inout = g;
+    else
+        svg_free_geometry(c, g);
+    return c->why;
+}
 const os64_geometry_command_t *svg_geometry_commands(const svg_geometry_t *g, size_t *count)
 {
     if (count)
