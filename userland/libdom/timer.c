@@ -175,19 +175,11 @@ static d_owner_t timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCon
     bool function = JS_IsFunction(ctx, handler);
     os64_js_callback_t captured = OS64_JS_CALLBACK_INIT;
     os64_js_realm_t *entry = NULL;
+    bool uncaptured = false;
     if (function && d_settings(dom, timer)) {
         JSContext *associated = JS_GetCallbackRealm(ctx, handler);
         entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
-        if (!entry || os64_js_query_callback_capture(&dom->query, handler, &captured) != OS64_JS_OK)
-        {
-            /* A retired window's timer set by its own code, whose incumbent
-             * no capture holds: taken, and nothing queued, as Chrome 159
-             * takes it (frames-f3 kit chrome_f36_k4.txt, gtimer). */
-            d_owner_t door = d_owner_live(dom, ctx);
-            if (door.is != D_OWNER_LIVE) return door;
-            d_error(ctx, "InvalidStateError", "Timer callback settings are unavailable");
-            return owner;
-        }
+        uncaptured = !entry || os64_js_query_callback_capture(&dom->query, handler, &captured) != OS64_JS_OK;
     }
     // The old web's setTimeout("tick()", 1000): a string is a script.
     if (!function && !d_string(dom, ctx, handler, &source)) return owner;
@@ -195,9 +187,17 @@ static d_owner_t timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCon
     int32_t delay = 0;
     if (argc > 1 && JS_ToInt32(ctx, &delay, argv[1]) < 0) goto fail;
     if (delay < 0) delay = 0;
+    /* The door, after both conversions. It also answers a retired window's
+     * timer set by its own code, whose incumbent no capture holds: taken,
+     * and nothing queued, as Chrome 159 takes it (frames-f3 kit
+     * chrome_f36_k4.txt, gtimer). */
     d_owner_t door = d_owner_live(dom, ctx);
     if (door.is != D_OWNER_LIVE) {
         owner = door;
+        goto fail;
+    }
+    if (uncaptured) {
+        d_error(ctx, "InvalidStateError", "Timer callback settings are unavailable");
         goto fail;
     }
     /* A window whose sandbox refuses scripts answers a page's timer with an

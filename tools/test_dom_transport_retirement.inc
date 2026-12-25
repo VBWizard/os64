@@ -218,7 +218,10 @@ static void dom_transport_retirement_cases(void)
                 check(p[1].runs == 1 && p[1].releases == 1,
                       "transport retirement: synchronous loan released despite cleared provider");
             } else if (mode == TR_START || mode == TR_REFUSE || mode == TR_CLOCK) {
-                realm_script(realms[0], "var s=said(()=>B.x.send('body'));assert(s==='NetworkError',s);assert(deliveries===0);",
+                /* The request was never sent, so its abort() has nothing
+                 * to end: it stays open (XHR § abort()). */
+                realm_script(realms[0], "var s=said(()=>B.x.send('body'));assert(s==='NetworkError',s);assert(deliveries===0);"
+                             "B.x.abort();assert(B.x.readyState===1,'aborted to '+B.x.readyState);",
                              "transport retirement: send cannot publish work after callback retirement");
                 check(p[1].cancels == (mode == TR_REFUSE ? 0u : 1u) &&
                       os64_dom_fetches_pending(p[1].binding) == 0,

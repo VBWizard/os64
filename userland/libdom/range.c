@@ -929,8 +929,13 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
     /* An end Text node at offset 0 is never reached by the walk, which
      * stops at a node not before the end: it is partly selected all the
      * same, its zero-width rect the answer. */
-    if (!end_done && b.end->kind == OS64_HTML_TEXT && b.end != b.start && b.end_offset == 0)
-        return text_rects(ctx, r, b.end, 0, 0);
+    if (!end_done && b.end->kind == OS64_HTML_TEXT && b.end != b.start && b.end_offset == 0) {
+        if (text_rects(ctx, r, b.end, 0, 0) < 0) return -1;
+        if ((owner = d_owner_look(dom, ctx)).is != D_OWNER_LIVE) {
+            r->count = 0;
+            return owner.is == D_OWNER_INERT ? 0 : -1;
+        }
+    }
     return 0;
 }
 

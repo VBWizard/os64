@@ -1036,14 +1036,18 @@ static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
     x->send_time = now_ms(dom);
     if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
         terminate(dom, x);
+        x->send_flag = false;
         result = send_refused(ctx, owner);
         goto done;
     }
     if (timer_set(dom, ctx, self) < 0) result = JS_EXCEPTION;
     /* A window that retired while its clock was read answers as one
-     * retired before the send (timer_set counted it). */
-    else if ((owner = d_owner_look(dom, ctx)).is == D_OWNER_INERT) {
+     * retired before the send (timer_set counted it), its request not
+     * sent, so a later abort() fires nothing. */
+    else if ((owner = d_owner_look(dom, ctx)).is != D_OWNER_LIVE) {
         terminate(dom, x);
+        x = xhr_state(self);
+        x->send_flag = false;
         result = send_refused(ctx, owner);
     }
     if (!d_delivery_active(dom)) terminate(dom, x);

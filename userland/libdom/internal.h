@@ -1859,7 +1859,10 @@ bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, cons
 
 static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KIND_WORKER; }
 /* THE OWNER'S DOOR (core.c): what a member that needs its owner's
- * document services may do, asked after argument conversion. LIVE: go on.
+ * document services may do, asked after argument conversion unless the
+ * member says why it asks sooner, and asked again after any call that can
+ * retire the owner (a provider read, the page's code) and before what the
+ * member leaves behind it: an entry, a registration, a request. LIVE: go on.
  * INERT: the owner's realm has retired and nothing else is wrong with the
  * binding; nothing is thrown, one quiet act is counted, and the member
  * answers its inert answer (inert.inc), as Chrome 159 answers a removed

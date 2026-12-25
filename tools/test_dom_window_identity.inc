@@ -191,10 +191,11 @@ static void identity_retired_cases(void)
          * SecurityError across origins; its own document is the old one,
          * with no view. A bare setTimeout is held to the window shown
          * (SecurityError across origins); same origin it is taken and runs
-         * nothing, in Chrome and here (kit chrome_f36_k4.txt, gtimer: libdom
-         * timer.c timer_set). Another window of its origin is the old code's to
-         * read, the page's document included (kit chrome_f36_retired.txt,
-         * `rt_a navigated doc t`). */
+         * nothing, in Chrome and here (kit chrome_f36_retired.txt,
+         * `rt_a navigated timer t`: libdom timer.c timer_set). Another
+         * window of its origin is the old code's to read, the page's
+         * document included (kit chrome_f36_retired.txt, `rt_a navigated
+         * doc t`). */
         realm_script(ce_realms[0],
             "{let r=C.oldRead();assert(r.w&&r.s&&r.g,'the old code\\'s window is the proxy');"
             "assert(r.d&&r.v===null,'its document is its own, with no view: '+r.d+' '+(r.v===PC?'PC':String(r.v)));"

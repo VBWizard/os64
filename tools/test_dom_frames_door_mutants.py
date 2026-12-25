@@ -730,10 +730,27 @@ mutants = [
      '    return d_error(ctx, "InvalidStateError", "No style provider is installed");',
      '    (void)owner; (void)row;\n'
      '    return d_error(ctx, "InvalidStateError", "No style provider is installed");'),
-    # A retired window naming a blob URL that would outlive it.
+    # A retired window asking the host for a blob URL's entropy.
     ('retired-blob-named', BLOB_URL,
-     '    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;',
-     '    if (retired < 0) return JS_EXCEPTION;'),
+     '    int retired = retired_owner(dom, ctx);\n'
+     '    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;\n'
+     '    if (dom->options.blobs == NULL)',
+     '    int retired = retired_owner(dom, ctx);\n'
+     '    if (retired < 0) return JS_EXCEPTION;\n'
+     '    if (dom->options.blobs == NULL)'),
+    # A window retired by its URL's entropy read naming an entry that
+    # misses its revoke.
+    ('retired-blob-named-mid-call', BLOB_URL,
+     '    retired = retired_owner(dom, ctx);\n'
+     '    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;\n'
+     '    if (dom->blob_owner == 0)',
+     '    retired = retired_owner(dom, ctx);\n'
+     '    if (retired < 0) return JS_EXCEPTION;\n'
+     '    if (dom->blob_owner == 0)'),
+    # A retired window striking an entry of its origin.
+    ('retired-blob-struck', BLOB_URL,
+     '    if (retired != 0) {\n        JS_FreeCString(ctx, url);',
+     '    if (retired < 0) {\n        JS_FreeCString(ctx, url);'),
     # A retired request never opened answering its state before the door.
     ('retired-send-state-first', XHR,
      '    if (door.is != D_OWNER_LIVE) {\n        if (door.is == D_OWNER_INERT) d_quiet_act(dom);',

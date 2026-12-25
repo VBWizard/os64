@@ -327,8 +327,10 @@ static int name_entry(os64_dom_blob_store_t *s, const char *origin, const way_or
     return 0;
 }
 
-/* A retired window's URL members name and strike nothing: its entries went
- * when its window ended (os64_dom_blob_revoke_own), and one named after it would
+/* A retired window's URL members name and strike nothing: its entries go
+ * when its window ends (os64_dom_blob_revoke_own, which a frame discarded
+ * without a removal never reaches: DEBTS.md, "A frame refused its next
+ * window keeps its old window's blob URLs"), and one named after that would
  * stay until the page goes. Chrome 159's createObjectURL answers "" there
  * (frames-f3 kit chrome_f36w.txt, R static URL.createObjectURL()). 1 for a
  * retired window, a quiet act; -1 with the door's refusal thrown; 0 to go
@@ -364,6 +366,12 @@ static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
         return JS_ThrowOutOfMemory(ctx);
     if (!d_uuid_text(dom, ctx, uuid))
         return JS_EXCEPTION;
+    /* The host asked for the UUID's entropy may retire this window before
+     * it answers, and the bytes then come from a live member
+     * (d_crypto_entropy); an entry named after that would miss the
+     * window's revoke. So the door is asked again before the entry is. */
+    retired = retired_owner(dom, ctx);
+    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
     if (dom->blob_owner == 0)
         dom->blob_owner = __atomic_add_fetch(&s_owners, 1, __ATOMIC_RELAXED);
     const char *made = NULL;
