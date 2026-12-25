@@ -4071,6 +4071,7 @@ typedef struct {
     // in its tree's pixels (page_hit_deep's).
     int32_t view_x, view_y, doc_x, doc_y;
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
+    bool keyed;                         // IN_CHECK, IN_BUTTON: a key clicked it, not a pointer (mouse_event)
     int8_t tab;                         // IN_FOCUS: 1 a Tab's move, -1 a Shift+Tab's, 0 neither (tab_carry_on)
     bool pressed;                       // IN_FOCUS: a press moved it, not a key (OS64_DOM_FOCUS_POINTER)
     bool held;                          // the primary button was down as it was queued
@@ -31281,7 +31282,8 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
     g.inputs[g.ninputs++] = (Input){kind, p, node, related, doc, x, y,
                                     at != NULL ? at->view_x : 0, at != NULL ? at->view_y : 0,
                                     at != NULL ? at->doc_x : 0, at != NULL ? at->doc_y : 0,
-                                    was, 0, false, held, s_event_tick, is_input ? input_us() : 0};
+                                    was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,
+                                    0, false, held, s_event_tick, is_input ? input_us() : 0};
 }
 
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
@@ -31489,9 +31491,13 @@ static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Inp
 {
     os64_dom_event_t ev = {.type = type, .bubbles = true, .cancelable = cancelable,
                            .kind = OS64_DOM_EVENT_MOUSE, .at_us = in->at_us};
+    // Under the Modern Web a click a key made counts no click, as Chrome
+    // 159's Space and Enter clicks say (kit frames-f3/click, the c1
+    // capture's T4 and T5 rows: detail 0).
+    bool keyed = g.modern && in->keyed;
     bool press = in->kind == IN_MOUSEDOWN || in->kind == IN_MOUSEUP || in->kind == IN_CLICK ||
                  in->kind == IN_BUTTON || in->kind == IN_CHECK;
-    ev.detail = press ? 1 : 0;
+    ev.detail = press && !keyed ? 1 : 0;
     ev.buttons = in->held ? 1 : 0;
     uint32_t zoom = g.zoom != 0 ? g.zoom : 1000;
     bool frame = in->page != &g.page;
@@ -32338,8 +32344,9 @@ static void inputs_run(void)
             page_focus_in(&g.page, in.node, OS64_DOM_FOCUS_POINTER);
             break;
         case IN_WFOCUS: case IN_WBLUR: {
-            // A window's, any document's of the tree (focus_page_move).
-            os64_dom_event_t ev = {.type = in.kind == IN_WFOCUS ? "focus" : "blur", .kind = OS64_DOM_EVENT_FOCUS};
+            // A window's, any document's of the tree (focus_page_move): a
+            // plain Event, as libdom makes any window's focus and blur.
+            os64_dom_event_t ev = {.type = in.kind == IN_WFOCUS ? "focus" : "blur", .kind = OS64_DOM_EVENT_PLAIN};
             page_event_in(in.page, &ev, NULL, 0);
             break;
         }

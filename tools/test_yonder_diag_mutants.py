@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the page files and the badge
 (docs/design/pending/YONDER_DIAGNOSTICS.md), against the scripted-page
-harness, and the DOM host for libdom's half of where a script failed: a
+harness, the workers' host for a worker's census lines, and the DOM host
+for libdom's half of where a script failed: a
 mutant is CAUGHT when its harness fails, MISSED when it passes,
 which means a test is missing and gets written. A build failure is neither.
 
@@ -35,7 +36,10 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 DIAG = 'userland/apps/yonder/diag.c'
+DIAG_H = 'userland/apps/yonder/diag.h'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
+WORKER = 'userland/apps/yonder/worker.c'
+WORKERS = 'tools/test_yonder_workers_host.sh'
 YONDER = 'userland/apps/yonder/yonder.c'
 WINDOW = 'tools/test_yonder_scripts_host.sh'
 REPORT = 'userland/libdom/report.c'
@@ -353,8 +357,18 @@ mutants = [
      '        dom->member_miss(dom->member_miss_opaque, entry->name, name, entry->statics);', WINDOW),
     # What a page asks or reads of a member the language asks of every
     # resolved value is no line.
-    ('a-left-out-member-is-a-line', SCRIPTS,
-     '    return os64_strcmp(name, "then") == 0;', '    (void)name;\n    return false;', WINDOW),
+    ('a-left-out-member-is-a-line', DIAG_H,
+     '    return n <= 64 && !(upper && lower_seen && underscore) && !then;',
+     '    return n <= 64 && !(upper && lower_seen && underscore);', WINDOW),
+    # A worker's census: its lines carry its realm in their kind, and its
+    # member lines pass the window's filter.
+    ('a-workers-global-line-is-the-windows-kind', WORKER,
+     '    serving_miss(opaque, "worker-global", name);', '    serving_miss(opaque, "global", name);', WORKERS),
+    ('a-workers-member-line-is-the-windows-kind', WORKER,
+     '        serving_miss(opaque, "worker-member", line);', '        serving_miss(opaque, "member", line);', WORKERS),
+    ('a-workers-member-line-is-unfiltered', WORKER,
+     '    if (!yonder_diag_member_counted(name))\n        return;\n    char line[WORKER_MISS_NAME];',
+     '    char line[WORKER_MISS_NAME];', WORKERS),
     # An instance of a platform interface is heard as its interface, save
     # the families whose missing names are a page's data or another
     # engine's gap, each a rule of its own.

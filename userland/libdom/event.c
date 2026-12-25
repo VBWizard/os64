@@ -180,8 +180,10 @@ typedef struct {
      * KeyboardEvent's key and code, an InputEvent's data, null or a string,
      * and inputType, a CompositionEvent's data) are detail[0] to [3]
      * (U_VIEW on), traced with the event; the rest are here. `which` is
-     * UIEventInit's; `modifiers` a bit each in EventModifierInit's member
-     * order (kModifiers). A PointerEvent uses U_TEXT for pointerType. */
+     * UIEventInit's, or a key's code (a mouse family event reads its
+     * button instead: ui_member); `modifiers` a bit each in
+     * EventModifierInit's member order (kModifiers). A PointerEvent uses
+     * U_TEXT for pointerType. */
     uint8_t ui;
     int32_t ui_detail;
     uint32_t which, location, char_code, key_code;
@@ -2138,11 +2140,13 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
  * (UI Events, Pointer Events), so it reaches the page through shadow
  * roots, except the boundary events that go to each element entered or
  * left on their own (mouseenter, mouseleave, pointerenter, pointerleave);
- * a form's submit is not. */
-static bool host_composed(int kind, const char *type)
+ * a form's submit is composed exactly when the event it made has a
+ * submitter (d_submit_event_new says whose rule that is). */
+static bool host_composed(int kind, const char *type, const DEvent *event)
 {
     static const char *const kUncomposed[] = {"mouseenter", "mouseleave", "pointerenter", "pointerleave"};
-    if (kind == D_UI_NONE || kind == D_UI_SUBMIT) return false;
+    if (kind == D_UI_NONE) return false;
+    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);
     for (size_t i = 0; i < sizeof(kUncomposed) / sizeof(kUncomposed[0]); i++)
         if (os64_streq(type, kUncomposed[i])) return false;
     return true;
@@ -2165,7 +2169,7 @@ static JSValue host_event(os64_dom_t *dom, JSContext *ctx, void *arg)
         }
     }
     DEvent *event = JS_IsException(object) ? NULL : JS_GetOpaque(object, dom->event_class);
-    if (event != NULL) event->composed = host_composed(kind, ev->type);
+    if (event != NULL) event->composed = host_composed(kind, ev->type, event);
     return object;
 }
 
@@ -2224,6 +2228,19 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
     bool window_load = node == NULL && os64_strcmp(ev->type, "load") == 0;
     bool loading = dom->window_loading;
     dom->window_loading = loading || window_load;
+    /* The window's own focus and blur are plain Events, uncomposed, neither
+     * bubbling nor cancelable, whatever kind the host named: Chrome 159's
+     * answer in the top window and in frames (kit frames-f3/click, the c1
+     * capture's T15 rows). An element's pair stays FocusEvent. */
+    os64_dom_event_t window_focus;
+    if (node == NULL && ev->kind == OS64_DOM_EVENT_FOCUS) {
+        window_focus = *ev;
+        window_focus.kind = OS64_DOM_EVENT_PLAIN;
+        window_focus.bubbles = false;
+        window_focus.cancelable = false;
+        window_focus.related = NULL;
+        ev = &window_focus;
+    }
     if (os64_dom_listens(dom, ev->type))
         d_host_dispatch(dom, node, NULL, ev->type, host_event, (void *)ev, prevented, outcome);
     dom->window_loading = loading;
@@ -4693,14 +4710,19 @@ static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case UM_DELTA_MODE: return JS_NewUint32(ctx, event->delta_mode);
     case UM_VIEW: return JS_DupValue(ctx, event->detail[U_VIEW]);
     case UM_DETAIL: return JS_NewInt32(ctx, event->ui_detail);
-    case UM_WHICH: return JS_NewUint32(ctx, event->which);
+    /* Blink's rule (kit frames-f3/click DESIGN_STATE.md § C1.D): a mouse
+     * family event's which is its stored button plus one, trusted or
+     * constructed, and MouseEvent's button reads a stored -1 (none) as 0,
+     * where PointerEvent's reads it as it is. */
+    case UM_WHICH:
+        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1) : event->which);
     case UM_SCREEN_X: return JS_NewFloat64(ctx, event->screen_x);
     case UM_SCREEN_Y: return JS_NewFloat64(ctx, event->screen_y);
     case UM_CLIENT_X: return JS_NewFloat64(ctx, event->client_x);
     case UM_CLIENT_Y: return JS_NewFloat64(ctx, event->client_y);
     case UM_PAGE_X: return JS_NewFloat64(ctx, event->page_x);
     case UM_PAGE_Y: return JS_NewFloat64(ctx, event->page_y);
-    case UM_BUTTON: return JS_NewInt32(ctx, event->button);
+    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);
     case UM_BUTTONS: return JS_NewInt32(ctx, event->buttons);
     case UM_RELATED: return JS_DupValue(ctx, event->detail[U_RELATED]);
     case UM_ALT: return JS_NewBool(ctx, (event->modifiers & 1u << MOD_ALT) != 0);
@@ -4772,9 +4794,10 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
         event->client_y = ev->client_y;
         event->page_x = ev->page_coordinates ? ev->page_x : ev->client_x;
         event->page_y = ev->page_coordinates ? ev->page_y : ev->client_y;
+        /* The host's button as it is, -1 for none: which and button are
+         * read from it (ui_member's UM_WHICH). */
         event->button = (int16_t)ev->button;
         event->buttons = ev->buttons;
-        event->which = (uint32_t)(ev->button + 1);
         /* Movement is a move's alone, and the sample's being dispatched
          * (pointer.c): a click or a boundary event at the same sample has
          * none. */
@@ -4832,7 +4855,6 @@ JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
         event->page_y = from->page_y;
         event->button = from->button;
         event->buttons = from->buttons;
-        event->which = from->which;
         if (from->ui == D_UI_POINTER) {
             ui_set(ctx, event, U_TEXT, JS_DupValue(ctx, from->detail[U_TEXT]));
             event->pointer_id = from->pointer_id;
@@ -4843,11 +4865,18 @@ JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
     return object;
 }
 
+/* The submit a form's submission fires: trusted whatever started it (a
+ * script's requestSubmit() too), as Chrome 159 and Firefox answer. It is
+ * composed exactly when it has a submitter, which is Chrome's alone: HTML
+ * fires it uncomposed, and so does Firefox (kit frames-f3/click,
+ * chrome_c1_submit.txt against firefox_c1_submit.txt: button.click() and
+ * requestSubmit(button) composed, requestSubmit() not). With the switch off
+ * it is a plain Event with no submitter, uncomposed. */
 JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *submitter)
 {
-    if (dom->ui_prototypes[D_UI_SUBMIT] == NULL) return d_event_new(dom, ctx, "submit", true, true, false);
+    if (dom->ui_prototypes[D_UI_SUBMIT] == NULL) return d_event_new(dom, ctx, "submit", true, true, true);
     JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_SUBMIT]->value, "submit", true, true,
-                                       false);
+                                       true);
     if (JS_IsException(object)) return object;
     DEvent *event = JS_GetOpaque(object, dom->event_class);
     JSValue by = submitter != NULL ? d_wrap(dom, ctx, submitter) : JS_NULL;
@@ -4857,6 +4886,7 @@ JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node
         return JS_EXCEPTION;
     }
     ui_set(ctx, event, U_RELATED, by);
+    event->composed = submitter != NULL;
     return object;
 }
 

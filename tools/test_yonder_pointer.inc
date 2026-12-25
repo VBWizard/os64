@@ -163,7 +163,7 @@ static void pointer_chrome_motion(void)
     for (int capture=0;capture<2;capture++) {
         char html[1000];snprintf(html,sizeof(html),"<!doctype html><style>body{margin:0}#pad{width:100px;height:80px}</style>"
             "<div id=pad></div><p id=out></p><script>var p=document.getElementById('pad'),log=[];"
-            "function note(e){log.push(e.type+':'+(e.target.id||'window'));"
+            "function note(e){log.push(e.type+':'+(e.target===window?'window':e.target.id||e.target.nodeName));"
             "document.getElementById('out').textContent=log.join('|')}"
             "window.onpointermove=window.onmousemove=note;"
             "p.onpointerout=p.onpointerleave=p.onmouseout=p.onmouseleave=note;"
@@ -184,8 +184,8 @@ static void pointer_chrome_motion(void)
         pointer_move(40,-10,1);
         check(strstr(probe_text_of("out"),capture ?
               "pointermove:pad|mousemove:pad|pointermove:pad|mousemove:pad" :
-              "pointermove:window|mousemove:window|pointermove:window|mousemove:window")!=NULL,
-              "pointer: active captured and uncaptured drags retain outside movement");
+              "pointermove:HTML|mousemove:HTML|pointermove:HTML|mousemove:HTML")!=NULL,
+              "pointer: active captured and uncaptured drags retain outside movement, an uncaptured one at <html>");
         pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,40,-10,0,0);
         probe_drop();
     }
@@ -294,8 +294,49 @@ static void pointer_clock_classic_cases(void)
     probe_drop();
     probe_modern_off=was_off;
 }
+/* CLICK-1 (kit frames-f3/click DESIGN_STATE.md § C1.B and condition 2): a
+ * pointer over none of a page's elements is heard at <html>, never the
+ * window, and a press there still lets the focus go (FOCUS.md m10); a
+ * Space's click on a checkbox counts no click (T4: detail 0, pointerId -1,
+ * pointerType ""), as Chrome 159's does. */
+static void pointer_chrome_targets(void)
+{
+    probe_page("<!doctype html><style>body{margin:0;height:100px}</style><input id=t><input id=c type=checkbox>"
+        "<p id=out>-</p><script>var log=[];function note(e){log.push(e.type+':'+"
+        "(e.target===window?'window':e.target.id||e.target.nodeName));document.getElementById('out').textContent=log.join('|')}"
+        "for(let t of ['pointermove','mousemove','pointerdown','mousedown','click'])addEventListener(t,note);"
+        "document.getElementById('c').addEventListener('click',e=>{log.push('box '+e.detail+' '+e.pointerId+' \"'+"
+        "e.pointerType+'\" '+e.isTrusted);document.getElementById('out').textContent=log.join('|')});"
+        "document.getElementById('t').focus();</script>",true);
+    check(script_turn(),"pointer targets: page initializes");
+    pointer_move(400,300,0);
+    check(probe_text_is("out","pointermove:HTML|mousemove:HTML"),"pointer targets: a move over no element is heard at <html>");
+    if(!probe_text_is("out","pointermove:HTML|mousemove:HTML")) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    pointer_page_js("log=[];");
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,400,300,0,1);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,400,300,0,0);
+    inputs_run();
+    pointer_page_js("document.getElementById('out').textContent=log.join('|')+' '+"
+        "(document.activeElement===document.body?'body':document.activeElement.id);");
+    check(probe_text_is("out","pointerdown:HTML|mousedown:HTML|click:HTML body"),
+          "pointer targets: a press over no element is heard at <html> and lets the focus go");
+    if(!probe_text_is("out","pointerdown:HTML|mousedown:HTML|click:HTML body"))
+        fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    pointer_page_js("log=[];document.getElementById('c').focus();");
+    os64_ui_set_focus(&g.ui,probe_field("c")->w);
+    os64_gui_event_t space={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii=' '}};
+    window_event(NULL,&space);
+    os64_gui_event_t up={.type=OS64_GUI_EVENT_KEY_UP,.key={.ascii=' '}};
+    window_event(NULL,&up);
+    inputs_run();
+    check(strstr(probe_text_of("out"),"box 0 -1 \"\" true")!=NULL,"pointer targets: a Space's click counts no click");
+    if(strstr(probe_text_of("out"),"box 0 -1 \"\" true")==NULL) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    probe_drop();
+}
 static void pointer_window_cases(void)
 {
+    pointer_chrome_targets();
     pointer_clock_cases();
     pointer_clock_classic_cases();
     pointer_link_policy();

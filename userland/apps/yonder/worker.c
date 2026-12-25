@@ -95,7 +95,7 @@ typedef struct Out {
 } Out;
 
 typedef struct Miss {
-    char kind[8];
+    char kind[16];
     char name[WORKER_MISS_NAME];
     uint32_t times;
 } Miss;
@@ -980,17 +980,23 @@ static void serving_miss(Serving *s, const char *kind, const char *name)
     m->times = 1;
 }
 
+// The census's lines for a worker's realm: the window's two kinds with the
+// realm in the word (`worker-global`, `worker-member`), so a record tells
+// a name its worker missed from one its window did; a member line is
+// filtered as the window's is (yonder_diag_member_counted).
 static void serving_global_miss(void *opaque, const char *name)
 {
-    serving_miss(opaque, "global", name);
+    serving_miss(opaque, "worker-global", name);
 }
 
 static void serving_member_miss(void *opaque, const char *interface, const char *name, bool statics)
 {
+    if (!yonder_diag_member_counted(name))
+        return;
     char line[WORKER_MISS_NAME];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
     if (n > 0 && (size_t)n < sizeof(line))
-        serving_miss(opaque, "member", line);
+        serving_miss(opaque, "worker-member", line);
 }
 
 static const char *serving_agent(void *opaque)

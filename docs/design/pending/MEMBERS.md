@@ -552,7 +552,7 @@ members already have the same shape where nothing else is said.
 | Which prototype | The interface's: a GlobalEventHandlers member on HTMLElement, SVGElement and Document (and window itself); an HTMLOrSVGElement member on HTMLElement and SVGElement; ARIAMixin's on Element | The interface's, except where yonder already places the whole family elsewhere (the list below): the new GlobalEventHandlers rows go where yonder's existing handlers are, on Element.prototype |
 | Accessor descriptor | `{get, set, enumerable: true, configurable: true}`; no setter for a readonly attribute | `d_accessor`'s, the same |
 | Getter and setter names and lengths | `get alt`/0 and `set alt`/1 | the same (`d_accessor`) |
-| Method descriptor | `{value, writable, enumerable, configurable}`, all true; `name` and `length` as the IDL | `d_method`'s: name and length the same, **not enumerable** (an existing difference, listed below) |
+| Method descriptor | `{value, writable, enumerable, configurable}`, all true; `name` and `length` as the IDL | `d_method`'s, the same |
 | A wrong receiver (a plain object) | TypeError "Illegal invocation" from the getter, the setter and a method | TypeError, with libdom's message |
 | The prototype as receiver | TypeError, as a plain object | the same |
 | A receiver of another element kind | TypeError | TypeError: a row is brand-checked against its interface (below) |
@@ -567,9 +567,10 @@ These are not fixed here (the brief's rule). Each is a later slice or a
 DEBTS row; the capture test's expectation file names each one, so none
 can change unnoticed:
 
-1. **Methods are not enumerable.** `d_method` defines a method writable
-   and configurable only; WebIDL and both browsers make it enumerable.
-   485 methods of interfaces both have differ only in this.
+1. ~~**Methods are not enumerable.**~~ Paid 2026-12-25: `d_method`
+   defines an operation writable, enumerable and configurable, as WebIDL
+   and both browsers do (DEBTS, "WebIDL operations are not enumerable").
+   485 methods of interfaces both have had differed only in this.
 2. **`Function.prototype.toString` is QuickJS's three-line form.** Chrome
    prints one line; Firefox prints three lines and omits `get `.
 3. **The wrong-receiver message** is libdom's ("Expected a node from this
