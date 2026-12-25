@@ -20,7 +20,10 @@ Firefox 161 on the development host. Probe 2 is the second probe page.
 | font-family, font-size, font-weight, font-style, letter-spacing | drawn (§ 3, § 4) |
 | fill, stroke, their opacities, opacity, transforms, `use` of a text, text in a symbol | drawn: a text is a group of glyph leaves, and the scene's painting applies to them |
 | SVG's white space: newlines and tabs are spaces, runs collapse across the whole text and its ends are stripped; `xml:space="preserve"` and `white-space: pre`, `pre-wrap` and `break-spaces` keep every space | drawn |
-| `display: none` on a tspan | its characters leave the layout |
+| `display: none` on a tspan | its characters leave the layout, and nothing under it is consulted: a rotate, textLength, textPath, baseline, size or spacing there omits nothing (§ 5). Under `visibility: hidden` the characters are still laid out, so those omit the text there as anywhere |
+| a tspan's or link's opacity | drawn: the opacities between a character and its text multiply onto its glyph leaf, which composites its own glyphs as one group (§ 5) |
+| a tspan's or link's `transform`, written or styled | not applied, as Chrome applies none; one that does not read is not read |
+| a tspan's or link's clip-path, mask or filter | the whole text is OMITTED: Chrome applies each to the tspan's characters, the layout none |
 | dominant-baseline and alignment-baseline `middle` and `central` | drawn (§ 5) |
 | `<title>`, `<desc>`, unknown elements, shapes, `<g>`, `<switch>`, a nested `<text>` inside a text | skipped with their subtree, as Chrome and Firefox both do; the characters on either side stay one run |
 | `textPath`, `rotate`, `textLength`, any other baseline, a length in a unit the adapter does not resolve, a face that will not open | the whole text is OMITTED and counted in `omitted_subtrees`. Nothing is drawn wrong to look present, and the rest of the drawing still draws |
@@ -39,7 +42,7 @@ node alone.
 | State | Entered by | Holds | Left by |
 |---|---|---|---|
 | unlaid | the scene's first visit to the text | nothing | the first leaf's style call |
-| laid | `text_layout`: white space, faces, positions, pieces, anchors | per segment: its glyph references, scale and box | the adapter's end (`text_end`) |
+| laid | `text_layout`: white space, faces, positions, pieces, anchors | per segment: its glyph references, scale and box; the text's box | the adapter's end (`text_end`) |
 | omitted | the layout meets anything § 1 omits | nothing | the adapter's end |
 | failed | NO_MEMORY or LIMIT in the layout | nothing (partial work freed) | the status ends the preparation |
 
@@ -88,17 +91,54 @@ has the hinted-size fault; it is a DEBTS row.
 - A chunk's anchor shifts the whole chunk by its advance total A: -A/2
   for middle, -A for end.
 - A segment's box: x spans its pieces, y = baseline - ascent, and height =
-  ascent + descent, from the face's metrics rather than the ink. A text's
-  box (its leaves' boxes, which libsvg unites) stands for its glyphs
-  wherever bounds are taken.
+  ascent + descent, from the face's metrics rather than the ink. The
+  text's box is the union of its shown segments' boxes, and every glyph
+  leaf gives libsvg the TEXT's box, not its segment's: an
+  objectBoundingBox paint resolves against the text element's box, as
+  Chrome resolves it for a paint set on the text or on a tspan (the kit's
+  `svgt_codex1.html`: `HH` and `H<tspan></tspan>H` paint the same pixels,
+  and a gradient on the second half's tspan starts at the text's middle
+  colour). The text's own box, the union of its leaves', is the same.
 - Each segment's baseline is its `alignment-baseline` unless that is auto
-  or baseline, else its inherited `dominant-baseline`. `middle` moves the
-  segment down by half the x-height, read from the top of the unhinted
-  "x" outline. `central` moves it down by (ascent - descent) / 2. Chrome
+  or baseline, else its `dominant-baseline`. `middle` moves the segment
+  down by half the x-height, read from the top of the unhinted "x"
+  outline. `central` moves it down by (ascent - descent) / 2. Chrome
   honours both on a tspan as well as on a text, and yonder does the same.
   alignment-baseline is not inherited: a tspan inside an aligned one keeps
   its own, auto, as Chrome draws it (the kit's `svgt_nested.html`).
-  Firefox ignores alignment-baseline.
+  Firefox ignores alignment-baseline. Every word, as Chrome 159 reads it
+  (the kit's `svgt_codex1.html` and `svgt_codex1b.html`, font-size 20,
+  the box's top against y; alphabetic is -19):
+
+  | Word | dominant-baseline | alignment-baseline | Chrome's top | yonder |
+  |---|---|---|---|---|
+  | auto | alphabetic on a text or any element outside one; the parent's on a tspan or link | the dominant-baseline | -19, or the parent's | drawn |
+  | baseline | refused | the dominant-baseline | -19, or the dominant's | drawn |
+  | alphabetic | alphabetic | alphabetic, whatever the dominant one is | -19 | drawn |
+  | use-script | alphabetic (the scripts the layout shapes) | refused | -19 | drawn |
+  | no-change, reset-size | the parent's | refused | the parent's | drawn |
+  | middle | middle | middle | -13.5 | drawn |
+  | central | central | central | -12 | drawn |
+  | ideographic, text-after-edge | taken | taken | -24 | omitted |
+  | after-edge | refused | taken | -24 | omitted |
+  | mathematical | taken | taken | -9.5 | omitted |
+  | hanging | taken | taken | -3.8 | omitted |
+  | text-before-edge | taken | taken | 0 | omitted |
+  | before-edge | refused | taken | 0 | omitted |
+  | text-top, text-bottom | refused | refused | as if unset | as if unset |
+
+  A refused word is dropped by the cascade, so the property keeps its
+  inherited or initial value, as Chrome's computed style reads.
+- A tspan's or link's opacity is not inherited, so it reaches its
+  characters only through `text_opacity`: compute_below multiplies the
+  opacities of the shown tspans and links between a character and its
+  text, and its glyph leaf draws with the product. A leaf composites its
+  own glyphs as one group, as Chrome composites the tspan; two
+  character-data nodes under one translucent tspan composite once each,
+  so where their glyphs overlap they are darker than Chrome's one group
+  (DEBTS.md § SVG text). Chrome applies a tspan's clip-path, mask and
+  filter, and the layout none of them, so each omits the text; it applies
+  no transform of a tspan, and neither does yonder.
 
 ## 6. libsvg's glyph leaf, and the glyph outline cache
 

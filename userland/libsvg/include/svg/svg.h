@@ -163,9 +163,11 @@ typedef struct {
     const svg_glyph_t *glyphs;
     size_t count;
     double scale; /* Outline units to user units: finite, nonnegative. */
-    /* The leaf's extent for bounds, standing for its glyphs wherever bounds
-     * are taken (object bounds, objectBoundingBox units, a group's union):
-     * a text's box is its font's cells, not its ink. */
+    /* The extent bounds take for the leaf, standing for its glyphs wherever
+     * bounds are taken (object bounds, objectBoundingBox units, a group's
+     * union): a text's box is its font's cells, not its ink, and a leaf of
+     * a text may stand for the whole text, whose box objectBoundingBox
+     * units name. What the leaf covers comes from its glyphs alone. */
     svg_bounds_t box;
 } svg_glyphs_t;
 

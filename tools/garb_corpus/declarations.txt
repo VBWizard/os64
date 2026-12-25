@@ -1825,7 +1825,21 @@ IN: dominant-baseline: text-before-edge
 OUT: dominant-baseline: text-before-edge
 IN: dominant-baseline: baseline
 OUT: invalid
+IN: dominant-baseline: no-change
+OUT: dominant-baseline: no-change
+IN: dominant-baseline: use-script
+OUT: dominant-baseline: use-script
+IN: dominant-baseline: text-top
+OUT: invalid
+IN: dominant-baseline: text-bottom
+OUT: invalid
 IN: alignment-baseline: baseline
 OUT: alignment-baseline: baseline
+IN: alignment-baseline: alphabetic
+OUT: alignment-baseline: alphabetic
+IN: alignment-baseline: text-top
+OUT: invalid
+IN: alignment-baseline: text-bottom
+OUT: invalid
 IN: alignment-baseline: middle central
 OUT: invalid

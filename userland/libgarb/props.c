@@ -2458,16 +2458,16 @@ static const char *const kSvgVector[] = {"none",         "non-scaling-stroke", "
 static const char *const kSvgColor[] = {"auto", "srgb", "linearrgb", NULL};
 static const char *const kSvgPaint[] = {"none", "context-fill", "context-stroke", NULL};
 static const char *const kSvgAnchor[] = {"start", "middle", "end", NULL};
-// Inline 3's words, and the SVG 1.1 edges Chrome 159 still takes.
-static const char *const kSvgDominant[] = {"auto", "text-bottom", "alphabetic", "ideographic",
-                                           "middle", "central", "mathematical", "hanging",
-                                           "text-top", "text-before-edge", "text-after-edge",
-                                           NULL};
-static const char *const kSvgAlignment[] = {"auto", "baseline", "text-bottom", "alphabetic",
-                                            "ideographic", "middle", "central", "mathematical",
-                                            "text-top", "before-edge", "after-edge",
-                                            "text-before-edge", "text-after-edge", "hanging",
-                                            NULL};
+// Chrome 159's words: Inline 3's but text-top and text-bottom, which it
+// refuses on both properties, and the SVG 1.1 words it still takes.
+static const char *const kSvgDominant[] = {"auto", "alphabetic", "ideographic", "middle",
+                                           "central", "mathematical", "hanging",
+                                           "text-before-edge", "text-after-edge", "use-script",
+                                           "no-change", "reset-size", NULL};
+static const char *const kSvgAlignment[] = {"auto", "baseline", "alphabetic", "ideographic",
+                                            "middle", "central", "mathematical", "before-edge",
+                                            "after-edge", "text-before-edge", "text-after-edge",
+                                            "hanging", NULL};
 static const Longhand kLonghands[] = {
     {GARB_X, G_SVG_POSITION, NULL},
     {GARB_Y, G_SVG_POSITION, NULL},

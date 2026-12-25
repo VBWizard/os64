@@ -29,11 +29,25 @@ typedef struct {
     uint16_t font_weight;
     bool italic, preserve, size_refused, spacing_refused;
     uint8_t anchor, dominant, alignment; // TEXT_ANCHOR_*, TEXT_BASELINE_*
+    // The product of the opacities of the shown tspans and links between a
+    // character and its text, which its glyph leaf draws with.
+    double text_opacity;
 } Computed;
 enum { TEXT_ANCHOR_START, TEXT_ANCHOR_MIDDLE, TEXT_ANCHOR_END };
-// What a baseline value moves a text by: nothing, half the x-height, half
-// of ascent less descent, or a value the layout does not draw.
-enum { TEXT_BASELINE_AUTO, TEXT_BASELINE_MIDDLE, TEXT_BASELINE_CENTRAL, TEXT_BASELINE_OTHER };
+// A baseline value. AUTO is alphabetic as a dominant-baseline and "take the
+// dominant-baseline" as an alignment-baseline; ALPHABETIC is an alignment
+// that names it, so a shifted dominant does not move it; MIDDLE and CENTRAL
+// move the text down by half the x-height and by half of ascent less
+// descent; OTHER is a value the layout does not draw. AUTO_UNRESOLVED is a
+// dominant-baseline of auto until compute knows the element it is on.
+enum {
+    TEXT_BASELINE_AUTO,
+    TEXT_BASELINE_ALPHABETIC,
+    TEXT_BASELINE_MIDDLE,
+    TEXT_BASELINE_CENTRAL,
+    TEXT_BASELINE_OTHER,
+    TEXT_BASELINE_AUTO_UNRESOLVED
+};
 // font-size's initial value, `medium`, in user units.
 #define TEXT_MEDIUM 16.0
 typedef struct {
@@ -48,8 +62,9 @@ typedef struct {
 // holds no geometry, or it is left out of the scene with its subtree.
 enum { MEASURE_REFUSED_ITEM = 1, MEASURE_REFUSED_OMITTED = 2 };
 // One text element's layout for one instance (§ Text): its character-data
-// nodes in tree order, each the glyphs it places, and the glyph list they
-// share. `shown` is false for a node under a display:none tspan.
+// nodes in tree order, each the glyphs it places and the box they cover,
+// the glyph list they share, and the text's box, the union of the shown
+// nodes' boxes. `shown` is false for a node under a display:none tspan.
 typedef struct {
     const os64_html_node_t *node;
     bool shown;
@@ -64,6 +79,7 @@ typedef struct {
     size_t nsegments, segments_capacity, cursor;
     svg_glyph_t *glyphs;
     size_t nglyphs, glyphs_capacity;
+    svg_bounds_t box;
 } TextLayout;
 // An outline made for one paint, freed with its adapter (§ The glyph cache).
 typedef struct Unkept {
@@ -560,7 +576,7 @@ static uint32_t color(garb_color_t c, uint32_t current)
 static Computed initial(uint32_t ink)
 {
     return (Computed){.s = svg_initial_style(), .color = ink, .font_size = TEXT_MEDIUM,
-                      .font_weight = 400};
+                      .font_weight = 400, .text_opacity = 1};
 }
 static void copy_property(Computed *d, const Computed *s, garb_prop_t p)
 {
@@ -814,6 +830,10 @@ static svg_status_t apply(Adapter *a, Computed *c, const Computed *parent, garb_
         bool inherit = same_word(v->keyword, "inherit") ||
                        (!same_word(v->keyword, "initial") && garb_prop_inherited(prop));
         copy_property(c, inherit ? parent : &defaults, prop);
+        // dominant-baseline's initial value is auto, which depends on the
+        // element as a written auto does.
+        if (prop == GARB_DOMINANT_BASELINE && !inherit)
+            c->dominant = TEXT_BASELINE_AUTO_UNRESOLVED;
         return SVG_OK;
     }
     double n = 0;
@@ -957,16 +977,30 @@ static svg_status_t apply(Adapter *a, Computed *c, const Computed *parent, garb_
                     : keyword(v, "end")  ? TEXT_ANCHOR_END
                                          : TEXT_ANCHOR_START;
         break;
+    // Chrome's reading of each word (SVG_TEXT.md § 5). A dominant-baseline
+    // of no-change or reset-size keeps the parent's, and use-script is
+    // alphabetic for the scripts the layout shapes. An alignment-baseline of
+    // baseline takes the dominant-baseline as auto does, where alphabetic
+    // names the alphabetic baseline whatever the dominant one is.
     case GARB_DOMINANT_BASELINE:
-    case GARB_ALIGNMENT_BASELINE: {
-        uint8_t *b = prop == GARB_DOMINANT_BASELINE ? &c->dominant : &c->alignment;
-        *b = keyword(v, "auto") || keyword(v, "alphabetic") || keyword(v, "baseline")
-                 ? TEXT_BASELINE_AUTO
-             : keyword(v, "middle")  ? TEXT_BASELINE_MIDDLE
-             : keyword(v, "central") ? TEXT_BASELINE_CENTRAL
-                                     : TEXT_BASELINE_OTHER;
+        if (keyword(v, "auto"))
+            c->dominant = TEXT_BASELINE_AUTO_UNRESOLVED;
+        else if (keyword(v, "no-change") || keyword(v, "reset-size"))
+            c->dominant = parent->dominant;
+        else
+            c->dominant = keyword(v, "alphabetic") || keyword(v, "use-script")
+                              ? TEXT_BASELINE_AUTO
+                          : keyword(v, "middle")  ? TEXT_BASELINE_MIDDLE
+                          : keyword(v, "central") ? TEXT_BASELINE_CENTRAL
+                                                  : TEXT_BASELINE_OTHER;
         break;
-    }
+    case GARB_ALIGNMENT_BASELINE:
+        c->alignment = keyword(v, "auto") || keyword(v, "baseline") ? TEXT_BASELINE_AUTO
+                       : keyword(v, "alphabetic")                   ? TEXT_BASELINE_ALPHABETIC
+                       : keyword(v, "middle")                       ? TEXT_BASELINE_MIDDLE
+                       : keyword(v, "central")                      ? TEXT_BASELINE_CENTRAL
+                                                                    : TEXT_BASELINE_OTHER;
+        break;
     default:
         break;
     }
@@ -1034,7 +1068,8 @@ static svg_status_t remember(Adapter *a, const svg_style_request_t *r)
 // (§ Text): its parent elements up to the text (tspans and links, which the
 // scene has no instance for) and from there the instance chain. A tspan's
 // display:none hides what is under it however deep, so those elements
-// keep a hidden parent hidden, as the scene's groups do for their subtrees.
+// keep a hidden parent hidden, as the scene's groups do for their subtrees,
+// and their opacities multiply into `text_opacity`.
 static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uint64_t instance,
                                   Computed *c)
 {
@@ -1142,9 +1177,22 @@ static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uin
                 c->italic = a->root_style->font_style == FLOW_FONT_ITALIC;
             }
         }
+        // A dominant-baseline of auto keeps the parent's on a tspan or link
+        // inside a text and is alphabetic on any other element, as Chrome
+        // draws it.
+        if (c->dominant == TEXT_BASELINE_AUTO_UNRESOLVED)
+            c->dominant = depth < nbelow ? parent.dominant : TEXT_BASELINE_AUTO;
         if (depth < nbelow)
             c->s.display = c->s.display && parent.s.display;
-        if (p->ns == OS64_HTML_NS_SVG && !winner(a->cascade, p, GARB_TRANSFORM)) {
+        if (depth < nbelow && c->s.display && c->opacity_css) {
+            double opacity;
+            if (!value(c->opacity_css, 1, &opacity))
+                return SVG_UNSUPPORTED;
+            c->text_opacity *= fmax(0, fmin(1, opacity));
+        }
+        // Chrome applies no transform of a tspan or link, written or styled.
+        if (p->ns == OS64_HTML_NS_SVG && depth >= nbelow &&
+            !winner(a->cascade, p, GARB_TRANSFORM)) {
             Scanner scan;
             if (!scanner(attr(p, "transform"), &scan))
                 return SVG_LIMIT;
@@ -1525,11 +1573,13 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
     // Inline roots leave their outer box effects to flow. Image roots own
     // these effects, including opacity of the complete image contents.
     bool inline_root = n == a->root && a->mode == SVG_MODE_INLINE;
-    // A glyph leaf's opacity, transform and clip are its text's, which its
-    // group already applies.
+    // A glyph leaf's transform and clip are its text's, which its group
+    // already applies. Its opacity is its tspans' and links' product: the
+    // leaf composites its own glyphs as one group, where Chrome composites
+    // each tspan as one (DEBTS § SVG text).
     bool glyphs = n->kind != OS64_HTML_ELEMENT;
     if (inline_root || glyphs) {
-        out->opacity = 1;
+        out->opacity = glyphs ? c.text_opacity : 1;
         out->transform = identity;
     }
     if (glyphs)
@@ -1650,12 +1700,13 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
 // tree order, through its tspans and links, each a GLYPHS leaf whose style
 // is its parent elements' (compute_below). The text is laid out once per
 // instance when the scene first meets it (text_layout), at the reference
-// size svg.h describes, and each leaf answers its own glyphs and box from
-// that layout. What the layout does not draw (textPath, rotate,
-// textLength, a baseline other than auto, alphabetic, middle and central,
-// a size or a spacing it cannot resolve, a position list it cannot read, a
-// face that will not open) omits the whole text, which is counted as any
-// omitted element is.
+// size svg.h describes, and each leaf answers its own glyphs and the
+// text's box from that layout. What the layout does not draw (textPath,
+// rotate, textLength, a baseline word it does not place, a tspan's
+// clip-path, mask or filter, a size or a spacing it cannot resolve, a
+// position list it cannot read, a face that will not open) omits the
+// whole text, which is counted as any omitted element is; under a
+// display:none tspan none of these is consulted.
 
 static svg_status_t text_alloc(const os64_geometry_memory_t *m, size_t bytes, void **out)
 {
@@ -1985,7 +2036,38 @@ static bool text_refuses(const os64_html_node_t *e)
 {
     return *attr(e, "rotate") || *attr(e, "textLength");
 }
-static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, size_t depth)
+// A tspan's or link's effects that Chrome applies to its characters and the
+// layout does not: a clip-path, a mask, a filter. Its opacity is drawn
+// (compute_below), and its transform is not one Chrome applies.
+static bool text_effect_refused(Adapter *a, const os64_html_node_t *e)
+{
+    const garb_prop_t props[] = {GARB_CLIP_PATH, GARB_FILTER, GARB_MASK_IMAGE};
+    for (size_t i = 0; i < sizeof(props) / sizeof(props[0]); ++i) {
+        const garb_val_t *v = winner(a->cascade, e, props[i]);
+        if (v && v->kind != GARB_V_WIDE && !keyword(v, "none"))
+            return true;
+    }
+    // The presentation attributes, which the cascade may not carry.
+    const char *names[] = {"mask", "filter"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        const char *v = attr(e, names[i]);
+        if (*v && !same_word(v, "none"))
+            return true;
+    }
+    return false;
+}
+static bool text_display_none(Adapter *a, const os64_html_node_t *e)
+{
+    const garb_val_t *v = winner(a->cascade, e, GARB_DISPLAY);
+    return v && v->kind != GARB_V_WIDE && keyword(v, "none");
+}
+// The text's character data in tree order, each a segment with its style,
+// and whether anything in it omits the text. Nothing under a display:none
+// element is laid out, so nothing there can omit the text: its character
+// data is a hidden segment whose style is never computed. Hidden by
+// visibility, a character is still laid out, and omits as a shown one does.
+static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, bool hidden,
+                                 size_t depth)
 {
     if (depth > SVG_DEPTH_MAX)
         return SVG_LIMIT;
@@ -1999,6 +2081,8 @@ static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, size_t 
                 return status;
             TextWorkSegment *s = &w->segs[w->nsegs++];
             *s = (TextWorkSegment){.node = n};
+            if (hidden)
+                continue;
             status = compute_below(w->a, n, w->instance, &s->style);
             if (status == SVG_UNSUPPORTED || status == SVG_MALFORMED)
                 w->omitted = true;
@@ -2009,14 +2093,16 @@ static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, size_t 
                 (c->size_refused || c->spacing_refused || c->dominant == TEXT_BASELINE_OTHER ||
                  c->alignment == TEXT_BASELINE_OTHER))
                 w->omitted = true;
-        } else if (svg_named(n, "textPath")) {
-            w->omitted = true;
-        } else if (text_container(n)) {
-            if (text_refuses(n))
+        } else if (svg_named(n, "textPath") || text_container(n)) {
+            bool none = hidden || text_display_none(w->a, n);
+            if (!none && (svg_named(n, "textPath") || text_refuses(n) ||
+                          text_effect_refused(w->a, n)))
                 w->omitted = true;
-            svg_status_t status = text_collect(w, n, depth + 1);
-            if (status != SVG_OK)
-                return status;
+            else if (text_container(n)) {
+                svg_status_t status = text_collect(w, n, none, depth + 1);
+                if (status != SVG_OK)
+                    return status;
+            }
         }
     }
     return SVG_OK;
@@ -2379,12 +2465,15 @@ static svg_status_t text_place(TextWork *w, TextLayout *l)
         text_chunk_end(w, l, anchor, chunk_x0, pen_x, glyph0, piece0);
     for (size_t i = 0; i < w->npieces; ++i) {
         const TextPiece *p = &w->pieces[i];
-        svg_bounds_t *box = &l->segments[p->segment].box;
-        if (box->empty)
-            *box = (svg_bounds_t){false, p->x0, p->y0, p->x1, p->y1};
-        else
-            *box = (svg_bounds_t){false, fmin(box->min_x, p->x0), fmin(box->min_y, p->y0),
-                                  fmax(box->max_x, p->x1), fmax(box->max_y, p->y1)};
+        svg_bounds_t *boxes[] = {&l->segments[p->segment].box, &l->box};
+        for (size_t b = 0; b < 2; ++b) {
+            svg_bounds_t *box = boxes[b];
+            if (box->empty)
+                *box = (svg_bounds_t){false, p->x0, p->y0, p->x1, p->y1};
+            else
+                *box = (svg_bounds_t){false, fmin(box->min_x, p->x0), fmin(box->min_y, p->y0),
+                                      fmax(box->max_x, p->x1), fmax(box->max_y, p->y1)};
+        }
     }
     return SVG_OK;
 }
@@ -2396,8 +2485,8 @@ static svg_status_t text_layout(Adapter *a, uint64_t instance, bool *omitted)
     a->width = a->instances[instance].width;
     a->height = a->instances[instance].height;
     TextWork w = {.a = a, .instance = instance, .omitted = text_refuses(text)};
-    TextLayout l = {.instance = instance};
-    svg_status_t status = w.omitted ? SVG_OK : text_collect(&w, text, 0);
+    TextLayout l = {.instance = instance, .box = {.empty = true}};
+    svg_status_t status = w.omitted ? SVG_OK : text_collect(&w, text, false, 0);
     if (status == SVG_OK && !w.omitted)
         status = text_spaces(&w);
     if (status == SVG_OK && !w.omitted && w.nchars) {
@@ -2494,7 +2583,11 @@ static svg_status_t glyphs(void *ctx, void *snapshot, const svg_style_request_t 
     const TextSegment *seg = text_segment(a, r->parent_instance, (const void *)(uintptr_t)r->source, &l);
     if (!seg)
         return SVG_PROVIDER_ERROR;
-    *out = (svg_glyphs_t){l->glyphs + seg->first, seg->count, seg->scale, seg->box};
+    // Every leaf stands for the whole text where bounds are taken: an
+    // objectBoundingBox paint resolves against the text element's box, as
+    // Chrome resolves it for a paint set on the text or on a tspan, and the
+    // text's own box, the union of its leaves', is the same box.
+    *out = (svg_glyphs_t){l->glyphs + seg->first, seg->count, seg->scale, l->box};
     if (!seg->count)
         out->glyphs = NULL;
     return SVG_OK;

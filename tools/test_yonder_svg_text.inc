@@ -299,8 +299,19 @@ static void text_omission_cases(void)
         "<text x=10 y=50 textLength=100>H</text>",
         "<text x=10 y=50>H<tspan rotate=10>H</tspan></text>",
         "<defs><path id=p d='M0 0H100'/></defs><text x=10 y=50><textPath href='#p'>H</textPath></text>",
+        // Every baseline word the layout does not draw, on each property.
         "<text x=10 y=50 dominant-baseline=hanging>H</text>",
+        "<text x=10 y=50 dominant-baseline=ideographic>H</text>",
+        "<text x=10 y=50 dominant-baseline=mathematical>H</text>",
+        "<text x=10 y=50 dominant-baseline=text-before-edge>H</text>",
+        "<text x=10 y=50 dominant-baseline=text-after-edge>H</text>",
         "<text x=10 y=50><tspan alignment-baseline=mathematical>H</tspan></text>",
+        "<text x=10 y=50><tspan alignment-baseline=ideographic>H</tspan></text>",
+        "<text x=10 y=50><tspan alignment-baseline=hanging>H</tspan></text>",
+        "<text x=10 y=50><tspan alignment-baseline=before-edge>H</tspan></text>",
+        "<text x=10 y=50><tspan alignment-baseline=after-edge>H</tspan></text>",
+        "<text x=10 y=50><tspan alignment-baseline=text-before-edge>H</tspan></text>",
+        "<text x=10 y=50><tspan alignment-baseline=text-after-edge>H</tspan></text>",
         "<text x='10em' y=50>H</text>",
         "<text x=10 y=50 style='font-size:5vw'>H</text>",
         // A size of its own replaces a refused size, never a refused spacing.
@@ -449,6 +460,261 @@ static void text_allocation_cases(void)
         }
     fixture_free(&f);
 }
+// One text's 200x100 picture at 1:1, kept for comparing pixels.
+typedef struct {
+    uint32_t *pixels;
+    int w, h;
+    size_t omitted;
+} TextPicture;
+static TextPicture text_picture(const char *body)
+{
+    char html[8192];
+    snprintf(html, sizeof(html),
+             "<!doctype html><body style='margin:0'><svg id=art width=200 height=100 "
+             "viewBox='0 0 200 100' style='display:block'><defs><linearGradient id=g x1=0 x2=1 "
+             "y1=0 y2=0><stop offset=0 stop-color='#ff0000'/><stop offset=1 "
+             "stop-color='#0000ff'/></linearGradient><pattern id=pat width=8 height=8 "
+             "patternUnits=userSpaceOnUse><rect width=8 height=8 fill='#00ff00'/></pattern>"
+             "<clipPath id=tiny><rect width=1 height=1/></clipPath><mask id=hide><rect "
+             "width=200 height=100/></mask><filter id=flood><feFlood flood-color='#ff0000'/>"
+             "</filter></defs>%s</svg>",
+             body);
+    Fixture f = fixture_make(html);
+    SvgLedger l = {.cap = 64 << 20};
+    yonder_svg_pixels_t p;
+    assert(text_draw(&f, &l, NULL, &p) == SVG_OK);
+    TextPicture out = {NULL, p.rect.w, p.rect.h, p.omitted_subtrees};
+    size_t bytes = (size_t)p.rect.w * (size_t)p.rect.h * sizeof(uint32_t);
+    out.pixels = calloc(1, bytes ? bytes : 1);
+    assert(out.pixels);
+    if (p.pixels)
+        memcpy(out.pixels, p.pixels, bytes);
+    pixels_free(&l, &p);
+    fixture_free(&f);
+    return out;
+}
+static bool text_same_picture(const char *a, const char *b)
+{
+    TextPicture pa = text_picture(a), pb = text_picture(b);
+    bool same = pa.w == pb.w && pa.h == pb.h && pa.omitted == pb.omitted &&
+                !memcmp(pa.pixels, pb.pixels, (size_t)pa.w * (size_t)pa.h * sizeof(uint32_t));
+    free(pa.pixels);
+    free(pb.pixels);
+    return same;
+}
+static uint32_t text_pixel(const char *body, int x, int y, size_t *omitted)
+{
+    TextPicture p = text_picture(body);
+    uint32_t v = p.pixels[y * p.w + x];
+    if (omitted)
+        *omitted = p.omitted;
+    free(p.pixels);
+    return v;
+}
+// What a tspan or link carries that is not inherited (the kit's
+// svgt_codex1.html, as Chrome 159 draws it): opacity multiplies down to the
+// glyphs, a clip-path, mask or filter omits the text, a transform is not
+// applied. U+2588, the full block, at 40 units from x=10 covers 10 to 40.
+#define BLOCK "\xe2\x96\x88"
+static void text_tspan_effect_cases(const char *dir)
+{
+    size_t omitted = 99;
+    Ink one = text_one("<text x=10 y=50 font-size=20>H</text>", NULL, NULL, NULL);
+    Ink hidden = text_one("<text x=10 y=50 font-size=20>H<tspan opacity=0>H</tspan></text>", NULL,
+                          NULL, &omitted);
+    assert(omitted == 0 && hidden.x1 == one.x1 && hidden.n == one.n);
+    uint32_t v = text_pixel("<text x=10 y=50 font-size=40 fill='#0000ff'><tspan opacity=.5><tspan "
+                            "opacity=.5>" BLOCK "</tspan></tspan></text>",
+                            25, 40, &omitted);
+    assert(omitted == 0 && near(v >> 24, 64, 3) && (v & 0xffffff) == 0x0000ff);
+    v = text_pixel("<text x=10 y=50 font-size=40><a opacity=.5>" BLOCK "</a></text>", 25, 40, NULL);
+    assert(near(v >> 24, 128, 3));
+    v = text_pixel("<text x=10 y=50 font-size=40><tspan opacity=.5><tspan opacity=0>" BLOCK
+                   "</tspan>" BLOCK "</tspan></text>",
+                   25, 40, NULL);
+    assert((v >> 24) == 0);
+    // One character-data node composites its overlapping glyphs as one
+    // group, as Chrome composites the tspan. Two nodes under one translucent
+    // tspan composite twice where they overlap, where Chrome's group does
+    // not (DEBTS.md § SVG text, with Chrome's picture).
+    const char *one_node = "<text x=10 y=50 font-size=40 fill='#0000ff'><tspan opacity=.5 "
+                           "letter-spacing=-12>" BLOCK BLOCK "</tspan></text>";
+    const char *two_nodes = "<text x=10 y=50 font-size=40 fill='#0000ff'><tspan opacity=.5>" BLOCK
+                            "<tspan dx=-12>" BLOCK "</tspan></tspan></text>";
+    assert(near(text_pixel(one_node, 35, 40, NULL) >> 24, 128, 3));
+    assert(near(text_pixel(two_nodes, 20, 40, NULL) >> 24, 128, 3));
+    assert(near(text_pixel(two_nodes, 35, 40, NULL) >> 24, 191, 4));
+    text_one(two_nodes, dir, "text-tspan-overlap", NULL);
+    // A tspan's transform, written or styled, and one that does not read,
+    // move nothing and omit nothing.
+    const char *flat = "<text x=10 y=50 font-size=20>HH</text>";
+    assert(text_same_picture(
+        flat, "<text x=10 y=50 font-size=20>H<tspan transform='translate(0,30)'>H</tspan></text>"));
+    assert(text_same_picture(flat, "<text x=10 y=50 font-size=20>H<tspan "
+                                   "style='transform:translate(0px,30px)'>H</tspan></text>"));
+    assert(text_same_picture(
+        flat, "<text x=10 y=50 font-size=20>H<tspan transform='bogus('>H</tspan></text>"));
+    static const char *const effects[] = {"clip-path='url(#tiny)'", "style='clip-path:url(#tiny)'",
+                                          "mask='url(#hide)'", "style='mask:url(#hide)'",
+                                          "filter='url(#flood)'",
+                                          "style='filter:url(#flood)'"};
+    for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); ++i) {
+        char body[256];
+        snprintf(body, sizeof(body), "<text x=10 y=50 font-size=20>H<a %s>H</a></text>",
+                 effects[i]);
+        TextPicture p = text_picture(body);
+        assert(p.omitted == 1 && !text_ink(&(yonder_svg_pixels_t){.pixels = p.pixels,
+                                                                  .rect = {0, 0, p.w, p.h}},
+                                           UINT32_MAX)
+                                     .n);
+        free(p.pixels);
+        snprintf(body, sizeof(body),
+                 "<text x=10 y=50 font-size=20>H<tspan display=none %s>H</tspan>H</text>",
+                 effects[i]);
+        assert(text_same_picture(flat, body));
+    }
+}
+// Each baseline word as Chrome 159 reads it (the kit's svgt_codex1.html
+// and svgt_codex1b.html): auto and baseline take the dominant baseline as
+// an alignment-baseline, alphabetic names its own; a dominant-baseline of
+// auto keeps the parent's on a tspan and is alphabetic elsewhere,
+// no-change and reset-size keep the parent's, use-script is alphabetic;
+// text-top and text-bottom are refused, so the text draws as if unset.
+static void text_baseline_word_cases(void)
+{
+    Ink h = text_one("<text x=10 y=50 font-size=20>H</text>", NULL, NULL, NULL);
+    Ink mid = text_one("<text x=10 y=50 font-size=20 dominant-baseline=middle>H</text>", NULL,
+                       NULL, NULL);
+    double shift = mid.y1 - h.y1;
+    assert(shift > 3);
+    static const struct {
+        const char *text, *tspan;
+        bool moved;
+    } rows[] = {
+        {"dominant-baseline=middle", "alignment-baseline=alphabetic", false},
+        {"dominant-baseline=middle", "alignment-baseline=baseline", true},
+        {"dominant-baseline=middle", "alignment-baseline=auto", true},
+        {"dominant-baseline=middle", "dominant-baseline=auto", true},
+        {"dominant-baseline=middle", "dominant-baseline=no-change", true},
+        {"dominant-baseline=middle", "dominant-baseline=reset-size", true},
+        {"dominant-baseline=middle", "dominant-baseline=use-script", false},
+        {"dominant-baseline=middle", "dominant-baseline=alphabetic", false},
+        {"", "dominant-baseline=middle", true},
+        {"", "alignment-baseline=middle", true},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        char html[512];
+        snprintf(html, sizeof(html),
+                 "<!doctype html><body style='margin:0'><svg id=art width=200 height=100 "
+                 "viewBox='0 0 200 100'><text x=10 y=50 font-size=20 %s>H<tspan %s "
+                 "fill='#ff0000'>H</tspan></text></svg>",
+                 rows[i].text, rows[i].tspan);
+        Fixture f = fixture_make(html);
+        SvgLedger l = {.cap = 64 << 20};
+        yonder_svg_pixels_t p;
+        assert(text_draw(&f, &l, NULL, &p) == SVG_OK && p.omitted_subtrees == 0);
+        Ink red = text_ink(&p, 0xff0000);
+        assert(near(red.y1, rows[i].moved ? h.y1 + shift : h.y1, 1));
+        pixels_free(&l, &p);
+        fixture_free(&f);
+    }
+    // Outside a text a dominant-baseline of auto is alphabetic, and
+    // no-change keeps the parent's.
+    Ink g_auto = text_one("<g dominant-baseline=middle><g dominant-baseline=auto><text x=10 y=50 "
+                          "font-size=20>H</text></g></g>",
+                          NULL, NULL, NULL);
+    Ink g_keep = text_one("<g dominant-baseline=middle><g dominant-baseline=no-change><text "
+                          "x=10 y=50 font-size=20>H</text></g></g>",
+                          NULL, NULL, NULL);
+    assert(g_auto.y1 == h.y1 && g_keep.y1 == mid.y1);
+    size_t omitted = 99;
+    static const char *const refused[] = {
+        "<text x=10 y=50 font-size=20 dominant-baseline=text-top>H</text>",
+        "<text x=10 y=50 font-size=20 dominant-baseline=text-bottom>H</text>",
+        "<text x=10 y=50 font-size=20><tspan alignment-baseline=text-top>H</tspan></text>",
+        "<text x=10 y=50 font-size=20><tspan alignment-baseline=text-bottom>H</tspan></text>",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        Ink ink = text_one(refused[i], NULL, NULL, &omitted);
+        assert(omitted == 0 && ink.y1 == h.y1 && ink.y0 == h.y0);
+    }
+}
+// Nothing under a display:none tspan is laid out, so nothing there omits
+// the text; under visibility:hidden it is laid out, and omits.
+static void text_hidden_trigger_cases(void)
+{
+    const char *flat = "<text x=10 y=50 font-size=20>HH</text>";
+    static const char *const inside[] = {
+        "rotate=30",
+        "textLength=100",
+        "alignment-baseline=hanging",
+        "dominant-baseline=ideographic",
+        "style='font-size:5vw'",
+        "style='letter-spacing:5vw'",
+        "x='10em'",
+        "style='opacity:var(--o)'",
+    };
+    for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); ++i) {
+        char body[256];
+        snprintf(body, sizeof(body),
+                 "<text x=10 y=50 font-size=20>H<tspan display=none %s>HH</tspan>H</text>",
+                 inside[i]);
+        assert(text_same_picture(flat, body));
+        snprintf(body, sizeof(body),
+                 "<text x=10 y=50 font-size=20>H<tspan display=none><tspan %s>HH</tspan></tspan>"
+                 "H</text>",
+                 inside[i]);
+        assert(text_same_picture(flat, body));
+    }
+    assert(text_same_picture(flat, "<defs><path id=p d='M0 0H100'/></defs><text x=10 y=50 "
+                                   "font-size=20>H<tspan display=none><textPath href='#p'>H"
+                                   "</textPath></tspan>H</text>"));
+    assert(text_same_picture(flat, "<defs><path id=p d='M0 0H100'/></defs><text x=10 y=50 "
+                                   "font-size=20>H<textPath display=none href='#p'>H</textPath>"
+                                   "H</text>"));
+    size_t omitted = 0;
+    Ink ink = text_one("<text x=10 y=50 font-size=20>H<tspan visibility=hidden "
+                       "rotate=30>H</tspan>H</text>",
+                       NULL, NULL, &omitted);
+    assert(omitted == 1 && !ink.n);
+    ink = text_one("<text x=10 y=50 font-size=20>H<tspan visibility=hidden "
+                   "alignment-baseline=hanging>H</tspan>H</text>",
+                   NULL, NULL, &omitted);
+    assert(omitted == 1 && !ink.n);
+}
+// Every leaf of a text stands for the whole text where an object bounding
+// box is taken: an objectBoundingBox gradient on the text spans all of it
+// however its character data is divided, and one on a tspan spans the
+// text, not the tspan (the kit's svgt_codex1.html).
+static void text_object_box_cases(void)
+{
+    assert(text_same_picture("<text x=10 y=50 font-size=20 fill='url(#g)'>HH</text>",
+                             "<text x=10 y=50 font-size=20 fill='url(#g)'>H<tspan></tspan>H</text>"));
+    assert(text_same_picture(
+        "<text x=10 y=50 font-size=20 fill='url(#g)'>HHHH</text>",
+        "<text x=10 y=50 font-size=20 fill='url(#g)'>H<tspan>H</tspan>H<tspan fill='url(#g)'>H"
+        "</tspan></text>"));
+    TextPicture p = text_picture("<text x=10 y=50 font-size=40 fill='#000000'>" BLOCK BLOCK
+                                 "<tspan fill='url(#g)'>" BLOCK BLOCK "</tspan></text>");
+    yonder_svg_pixels_t view = {.pixels = p.pixels, .rect = {0, 0, p.w, p.h}};
+    Ink black = text_ink(&view, 0x000000);
+    uint32_t first = p.pixels[40 * p.w + black.x1 + 3];
+    assert(p.omitted == 0 && black.n && ((first >> 16) & 0xff) > 90 &&
+           ((first >> 16) & 0xff) < 170 && (first & 0xff) > 90);
+    free(p.pixels);
+    // An objectBoundingBox clip on the text is the group's, over the text's
+    // box: the same picture however its character data is divided.
+    assert(text_same_picture(
+        "<clipPath id=half clipPathUnits=objectBoundingBox><rect width=.5 height=1/></clipPath>"
+        "<text x=10 y=50 font-size=20 clip-path='url(#half)'>HHHH</text>",
+        "<clipPath id=half clipPathUnits=objectBoundingBox><rect width=.5 height=1/></clipPath>"
+        "<text x=10 y=50 font-size=20 clip-path='url(#half)'>HH<tspan>HH</tspan></text>"));
+    // A pattern paint is not drawn: its character data is left out.
+    TextPicture pat = text_picture(
+        "<text x=10 y=50 font-size=20>H<tspan fill='url(#pat)'>H</tspan></text>");
+    assert(pat.omitted == 1);
+    free(pat.pixels);
+}
 static void text_image_cases(const char *dir)
 {
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100'>"
@@ -480,6 +746,10 @@ static void text_cases(const char *dir)
     assert(os64_text_create(&o, &s_svg_text) == OS64_FONT_OK);
     text_paint_cases(dir);
     text_omission_cases();
+    text_tspan_effect_cases(dir);
+    text_baseline_word_cases();
+    text_hidden_trigger_cases();
+    text_object_box_cases();
     text_cache_cases();
     text_allocation_cases();
     text_image_cases(dir);
@@ -487,5 +757,6 @@ static void text_cases(const char *dir)
         os64_text_font_release(s_text_faces[i]);
     assert(os64_text_destroy(s_svg_text) == OS64_FONT_OK);
     puts("SVG text: placement, anchors, sizes, baselines, white space, positions, families, "
-         "omissions, glyph cache, allocation refusals and image road pass");
+         "omissions, tspan effects, baseline words, hidden triggers, object boxes, glyph cache, "
+         "allocation refusals and image road pass");
 }
