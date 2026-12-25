@@ -190,9 +190,9 @@ static void identity_retired_cases(void)
          * proxy, which shows the NEW window: its document same origin, a
          * SecurityError across origins; its own document is the old one,
          * with no view. A bare setTimeout is held to the window shown
-         * (SecurityError across origins); same origin Chrome takes it and
-         * runs nothing, where the old window refuses it (DEBTS.md, a retired
-         * window's acts). Another window of its origin is the old code's to
+         * (SecurityError across origins); same origin it is taken and runs
+         * nothing, in Chrome and here (kit chrome_f36_k4.txt, gtimer: libdom
+         * timer.c timer_set). Another window of its origin is the old code's to
          * read, the page's document included (kit chrome_f36_retired.txt,
          * `rt_a navigated doc t`). */
         realm_script(ce_realms[0],
@@ -206,7 +206,7 @@ static void identity_retired_cases(void)
              * live caller is refused, and given focus as one is (kit
              * chrome_f36_retired.txt, `rt_a navigated <act> X`). */
             "assert(B.oldX()==='SecurityError,SecurityError,SecurityError,SecurityError,ok','across origins: '+B.oldX());"
-            "assert(r.t==='InvalidStateError','same origin: a bare setTimeout acts on the old window: '+r.t);"
+            "assert(r.t==='set','same origin: a bare setTimeout is taken: '+r.t);"
             "assert(r.pd==='read','another window of its origin read: '+r.pd);}"
             "C.reg();PC.pP=pP;PC.log=log;",
             "retired: a navigated-away realm's code reads its window and document");
