@@ -27,9 +27,10 @@ the shape other browsers give and that the numbers move. Every line should
 read <code>pass</code> and the title should say
 <code>performance memory 8/8</code>; the three frame lines want
 <code>frames = on</code>. The note under the lines is not checked: it shows
-what the sandboxed frame read beside this page's numbers. Here they are the
-same heap, so they agree; a browser that puts that frame in a process of
-its own shows that process's numbers. Serve it: opened as a local file,
+what the sandboxed frame read as it loaded, beside what this page reads
+when the frame's message arrives, a moment later. Here both are readings
+of one heap, the page's, which moves between the two; a browser that puts
+that frame in a process of its own shows that process's numbers. Serve it: opened as a local file,
 other browsers round every number to a step of ten million, and the line
 saying the used number grows then fails.</p>
 <div id="now"><div><b>usedJSHeapSize</b><span id="used">-</span></div>
@@ -93,7 +94,8 @@ addEventListener('message', function (e) {
         var mine = three(performance.memory);
         line(ok && m[2] === mine[2], 'the same-origin frame reads this page\'s limit', m && m[2] + ' / ' + mine[2]);
     } else if (ok) {
-        note('the sandboxed frame read used ' + grouped(m[0]) + ', this page ' + grouped(three(performance.memory)[0]));
+        note('the sandboxed frame read used ' + grouped(m[0]) + ' as it loaded, this page reads ' +
+             grouped(three(performance.memory)[0]) + ' now');
     }
 });
 setTimeout(function () {
