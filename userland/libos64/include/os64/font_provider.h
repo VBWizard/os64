@@ -121,6 +121,12 @@ bool os64_font_family_known(const os64_font_family_cache_t *, const os64_font_fa
 os64_font_status_t os64_font_family_open(os64_font_family_cache_t *,
     const os64_font_family_list_t *, bool bold, bool italic,
     uint32_t pixel_height, os64_font_role_view_t *out);
+/* As os64_font_family_open, whose faces are OS64_FONT_HINT_NORMAL, with the
+ * outline faces opened at `hint`; a size held at both hintings is two
+ * entries. Any other hint is BAD_ARGUMENT. */
+os64_font_status_t os64_font_family_open_hinted(os64_font_family_cache_t *,
+    const os64_font_family_list_t *, bool bold, bool italic,
+    uint32_t pixel_height, os64_font_hint_t hint, os64_font_role_view_t *out);
 
 /* All set/context/run calls need caller serialization. A view is borrowed until
  * set release. Do not release its font handles. A retained set keeps its context
