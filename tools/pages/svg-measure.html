@@ -57,6 +57,59 @@ way from this page. Needs <code>scripts = on</code>.</p>
 </svg>
 </div><iframe id="fr" srcdoc='<svg xmlns="http://www.w3.org/2000/svg" width="150" height="100"><rect id="fr_rect" x="10" y="15" width="40" height="20" fill="#a0d8a8"/></svg>'></iframe><iframe id="gone" srcdoc='<svg xmlns="http://www.w3.org/2000/svg" width="150" height="60"><rect id="g_rect" x="3" y="4" width="10" height="12"/></svg>'></iframe>
 <table id="rows"><tr><th>element</th><th>getBBox here</th><th>Chrome 159</th></tr></table>
+<h2>Where the drawing refuses</h2>
+<p>These are measured from an svg kept out of sight, because yonder does
+not draw several of them. Each case is a group <code>gN</code> holding a
+subject <code>sN</code> beside a plain rectangle. Paint (opacities, stroke
+widths, dashes, markers, masks, filters, gradients) never changes a box,
+so those rows are Chrome's. The rows marked <em>booked</em> are a known
+gap with its own DEBTS row, shown beside Chrome's answer: a kind yonder
+does not draw answers zeros and its group leaves it out; geometry yonder
+cannot resolve refuses that element alone (InvalidStateError) and its
+group leaves it out. A row that is neither is pink.</p>
+<p id="refuseSummary">The script has not run.</p>
+<div style="height:0;overflow:hidden;font:16px 'DejaVu Sans'">
+<svg id="refuseRoot" xmlns="http://www.w3.org/2000/svg" width="800" height="600">
+  <defs>
+    <mask id="m"><rect width="10" height="10" fill="white"/></mask>
+    <filter id="f"><feGaussianBlur stdDeviation="2"/></filter>
+    <marker id="mk" markerWidth="4" markerHeight="4"><rect width="4" height="4"/></marker>
+    <linearGradient id="lg"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+  </defs>
+  <g id="g1"><rect id="s1" x="10" y="10" width="20" height="20" style="fill-opacity:calc(0.5)"/><rect x="40" y="10" width="10" height="10"/></g>
+  <g id="g2"><rect id="s2" x="10" y="40" width="20" height="20" style="stroke-opacity:calc(0.5)" stroke="black"/><rect x="40" y="40" width="10" height="10"/></g>
+  <g id="g3"><rect id="s3" x="10" y="70" width="20" height="20" style="opacity:calc(0.5)"/><rect x="40" y="70" width="10" height="10"/></g>
+  <g id="g4"><rect id="s4" x="10" y="100" width="20" height="20" stroke="black" style="stroke-width:1em"/><rect x="40" y="100" width="10" height="10"/></g>
+  <g id="g5"><rect id="s5" x="10" y="130" width="20" height="20" stroke="black" style="stroke-miterlimit:calc(4)"/><rect x="40" y="130" width="10" height="10"/></g>
+  <g id="g6"><path id="s6" d="M10 170 L60 170" stroke="black" stroke-dasharray="4 2" pathLength="10"/><rect x="70" y="160" width="10" height="10"/></g>
+  <g id="g7"><rect id="s7" x="10" y="190" width="20" height="20" stroke="black" style="stroke-dasharray:1em"/><rect x="40" y="190" width="10" height="10"/></g>
+  <g id="g8"><rect id="s8" x="10" y="220" width="20" height="20" stroke="black" vector-effect="non-scaling-stroke"/><rect x="40" y="220" width="10" height="10"/></g>
+  <g id="g9"><rect id="s9" x="10" y="250" width="20" height="20" fill="url(#lg)" color-interpolation="linearRGB"/><rect x="40" y="250" width="10" height="10"/></g>
+  <g id="g10"><rect id="s10" x="10" y="280" width="20" height="20" mask="url(#m)"/><rect x="40" y="280" width="10" height="10"/></g>
+  <g id="g11"><rect id="s11" x="10" y="310" width="20" height="20" filter="url(#f)"/><rect x="40" y="310" width="10" height="10"/></g>
+  <g id="g12"><path id="s12" d="M10 350 L60 350" stroke="black" marker-end="url(#mk)"/><rect x="70" y="340" width="10" height="10"/></g>
+  <g id="g13"><rect id="s13" x="10" y="370" width="20" height="20" stroke="black" paint-order="stroke"/><rect x="40" y="370" width="10" height="10"/></g>
+  <g id="g14"><rect id="s14" x="10" y="400" width="20" height="20" fill="url(#nope)"/><rect x="40" y="400" width="10" height="10"/></g>
+  <g id="g15"><svg id="s15" x="10" y="430" width="40" height="20" style="overflow:scroll"><rect id="i15" x="0" y="0" width="60" height="30"/></svg><rect x="60" y="430" width="10" height="10"/></g>
+  <g id="g16"><svg id="s16" x="10" y="460" width="40" height="20" style="overflow-x:hidden;overflow-y:visible"><rect x="0" y="0" width="60" height="30"/></svg><rect x="60" y="460" width="10" height="10"/></g>
+  <g id="g17"><rect id="s17" x="10" y="490" width="20" height="20" style="fill-opacity:var(--nope, calc(0.25))"/><rect x="40" y="490" width="10" height="10"/></g>
+  <g id="g20"><text id="s20" x="200" y="30">Hi</text><rect x="260" y="10" width="10" height="10"/></g>
+  <g id="g21"><image id="s21" x="200" y="50" width="30" height="20"/><rect x="260" y="50" width="10" height="10"/></g>
+  <g id="g22"><foreignObject id="s22" x="200" y="80" width="40" height="20"><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject><rect x="260" y="80" width="10" height="10"/></g>
+  <g id="g23"><a id="s23" href="#x"><rect id="i23" x="200" y="110" width="20" height="20"/></a><rect x="260" y="110" width="10" height="10"/></g>
+  <g id="g24"><switch id="s24"><rect id="i24" x="200" y="140" width="20" height="20"/></switch><rect x="260" y="140" width="10" height="10"/></g>
+  <g id="g30"><rect id="s30" x="1em" y="10" width="20" height="20"/><rect x="400" y="10" width="10" height="10"/></g>
+  <g id="g31"><rect id="s31" x="350" y="40" height="20" style="width:calc(10px + 5px)"/><rect x="400" y="40" width="10" height="10"/></g>
+  <g id="g32"><line id="s32" x1="1em" y1="70" x2="380" y2="80" stroke="black"/><rect x="400" y="70" width="10" height="10"/></g>
+  <g id="g33"><rect id="s33" x="350" y="100" width="20" height="20" style="rotate:30deg"/><rect x="400" y="100" width="10" height="10"/></g>
+  <g id="g34"><rect id="s34" x="350" y="130" width="20" height="20" transform="rotate("/><rect x="400" y="130" width="10" height="10"/></g>
+  <g id="g35"><rect id="s35" x="350" y="160" width="20" height="20" style="transform:translate(1em)"/><rect x="400" y="160" width="10" height="10"/></g>
+  <g id="g36"><use id="s36" href="other.svg#x" x="5" y="5"/><rect x="400" y="190" width="10" height="10"/></g>
+  <g id="g37"><svg id="s37" x="350" y="220" width="40" height="20" viewBox="0 0 zz"><rect id="i37" x="0" y="0" width="10" height="10"/></svg><rect x="400" y="220" width="10" height="10"/></g>
+  <g id="g38"><rect id="s38" x="350" y="250" width="20" height="20" style="transform-origin:0 0"/><rect x="400" y="250" width="10" height="10"/></g>
+</svg>
+</div>
+<table id="refuseRows"><tr><th>element</th><th>getBBox here</th><th>Chrome 159</th><th></th></tr></table>
 <script>
 // Chrome 159's answers on this page (the kit's capture of the same shapes).
 var CHROME = [
@@ -113,6 +166,51 @@ function run() {
     table.appendChild(tr);
   });
   document.getElementById('summary').textContent = same + ' of ' + CHROME.length + ' boxes are the ones Chrome 159 gives; a row that differs is pink.';
+  refusals();
+}
+// Chrome 159's answers (the kit's svg_measure/chrome_svgm_refuse.txt;
+// Firefox gives the same), and yonder's where a DEBTS row books the gap.
+var R = 'InvalidStateError';
+var REFUSE = [
+  ['s1','10,10,20,20'], ['g1','10,10,40,20'], ['s2','10,40,20,20'], ['g2','10,40,40,20'],
+  ['s3','10,70,20,20'], ['g3','10,70,40,20'], ['s4','10,100,20,20'], ['g4','10,100,40,20'],
+  ['s5','10,130,20,20'], ['g5','10,130,40,20'], ['s6','10,170,50,0'], ['g6','10,160,70,10'],
+  ['s7','10,190,20,20'], ['g7','10,190,40,20'], ['s8','10,220,20,20'], ['g8','10,220,40,20'],
+  ['s9','10,250,20,20'], ['g9','10,250,40,20'], ['s10','10,280,20,20'], ['g10','10,280,40,20'],
+  ['s11','10,310,20,20'], ['g11','10,310,40,20'], ['s12','10,350,50,0'], ['g12','10,340,70,10'],
+  ['s13','10,370,20,20'], ['g13','10,370,40,20'], ['s14','10,400,20,20'], ['g14','10,400,40,20'],
+  ['s16','0,0,60,30'], ['g16','10,460,60,30'], ['s17','10,490,20,20'], ['g17','10,490,40,20'],
+  ['s15','0,0,60,30', R], ['i15','0,0,60,30'], ['g15','10,430,60,30', '60,430,10,10'],
+  ['s20','200,15,16.48,19', '0,0,0,0'], ['g20','200,10,70,24', '260,10,10,10'],
+  ['s21','200,50,30,20', '0,0,0,0'], ['g21','200,50,70,20', '260,50,10,10'],
+  ['s22','200,80,40,20', '0,0,0,0'], ['g22','200,80,70,20', '260,80,10,10'],
+  ['s23','200,110,20,20', '0,0,0,0'], ['i23','200,110,20,20'], ['g23','200,110,70,20', '260,110,10,10'],
+  ['s24','200,140,20,20', '0,0,0,0'], ['i24','200,140,20,20'], ['g24','200,140,70,20', '260,140,10,10'],
+  ['s30','16,10,20,20', R], ['g30','16,10,394,20', '400,10,10,10'],
+  ['s31','350,40,15,20', R], ['g31','350,40,60,20', '400,40,10,10'],
+  ['s32','16,70,364,10', '0,70,380,10'], ['g32','16,70,394,10', '0,70,410,10'],
+  ['s33','350,100,20,20', R], ['g33','243.11,100,166.89,188.92', '400,100,10,10'],
+  ['s34','350,130,20,20', R], ['g34','350,130,60,20', '400,130,10,10'],
+  ['s35','350,160,20,20', R], ['g35','366,160,44,20', '400,160,10,10'],
+  ['s36','0,0,0,0', R], ['g36','400,190,10,10'],
+  ['s37','0,0,10,10', R], ['i37','0,0,10,10', R], ['g37','350,220,60,10', '400,220,10,10'],
+  ['s38','350,250,20,20', R], ['g38','350,250,60,20', '400,250,10,10'],
+  ['refuseRoot','10,10,400,500', '0,10,410,500']];
+function refusals() {
+  var table = document.getElementById('refuseRows'), same = 0, booked = 0, other = 0;
+  REFUSE.forEach(function (row) {
+    var el = document.getElementById(row[0]), b = el ? measure(el) : 'no element';
+    var got = typeof b === 'object' ? text(b) : String(b), note = '';
+    if (got === row[1]) { same++; note = "Chrome's"; }
+    else if (row.length > 2 && got === row[2]) { booked++; note = 'booked'; }
+    else other++;
+    var tr = document.createElement('tr');
+    if (!note) tr.className = 'differs';
+    [row[0], got, row[1], note].forEach(function (t) { var td = document.createElement('td'); td.textContent = t; tr.appendChild(td); });
+    table.appendChild(tr);
+  });
+  document.getElementById('refuseSummary').textContent = same + ' rows are Chrome 159\'s, ' + booked +
+    ' are booked gaps, ' + other + ' differ (pink), of ' + REFUSE.length + '.';
 }
 window.addEventListener('load', run);
 </script>

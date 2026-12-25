@@ -23856,6 +23856,7 @@ int main(void)
          * YONDER_FRAMES=on, a frame's too. */
         svg_fill_hit_cases();
         svg_measure_cases();
+        svg_measure_refusal_cases();
         svg_measure_stream_cases();
         frames_svg_measure_cases();
         os64_text_font_release(probe_font);
@@ -24180,6 +24181,7 @@ int main(void)
     range_rect_cases();
     svg_fill_hit_cases();
     svg_measure_cases();
+    svg_measure_refusal_cases();
     svg_measure_stream_cases();
     geometry_pseudo_cases();
     geometry_body_cases();

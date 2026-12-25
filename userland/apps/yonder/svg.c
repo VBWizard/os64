@@ -23,9 +23,13 @@ typedef struct {
     const os64_html_node_t *source;
     uint64_t parent;
     bool instanced;
+    uint8_t refused; // A measure's: MEASURE_REFUSED_ITEM or MEASURE_REFUSED_OMITTED.
     const garb_val_t *clip_css;
     double width, height; // Descendant percentage basis in viewport user units.
 } Instance;
+// How a measure refused an element (measure_refuses): it keeps an item that
+// holds no geometry, or it is left out of the scene with its subtree.
+enum { MEASURE_REFUSED_ITEM = 1, MEASURE_REFUSED_OMITTED = 2 };
 typedef struct {
     const os64_html_document_t *doc;
     const garb_cascade_t *cascade;
@@ -41,9 +45,10 @@ typedef struct {
     Instance *instances;
     size_t capacity;
     bool base_checked, clip_geometry, clip_style, query_without_viewport;
-    // A measure scene's (yonder_svg_bbox): paint, dash, markers, masks and
-    // filters are neither read nor refused; anything else the drawing
-    // refuses still refuses.
+    // A measure scene's (yonder_svg_bbox): paint, opacity, dash, markers,
+    // masks and filters are never computed, so none of their values can
+    // refuse; geometry the drawing refuses refuses its own element alone
+    // (measure_refuses).
     bool measuring;
     svg_mode_t mode;
     svg_viewport_t image_viewport;
@@ -864,7 +869,7 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
         garb_style_t style = garb_style_for(a->cascade, p);
         // Resolve color first. An inherited currentColor paint stays symbolic
         // until the descendant's own color has been computed.
-        const garb_val_t *cv = winner(a->cascade, p, GARB_COLOR);
+        const garb_val_t *cv = a->measuring ? NULL : winner(a->cascade, p, GARB_COLOR);
         if (cv) {
             svg_status_t s = apply(a, c, &parent, GARB_COLOR, cv);
             if (s != SVG_OK)
@@ -880,6 +885,11 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
             // paint semantics; even unsupported paint values cannot alter them.
             if (a->clip_style && prop != GARB_DISPLAY && prop != GARB_VISIBILITY &&
                 prop != GARB_TRANSFORM && prop != GARB_CLIP_PATH && prop != GARB_CLIP_RULE)
+                continue;
+            // A box is geometry alone: paint is never computed for one, so
+            // no value the painter refuses can refuse a measure.
+            if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY &&
+                prop != GARB_TRANSFORM && prop != GARB_OVERFLOW_X && prop != GARB_OVERFLOW_Y)
                 continue;
             // HTML ancestors contribute inherited paint/color, not their box
             // transforms. The outer SVG's CSS transform is painted by flow.
@@ -1068,10 +1078,21 @@ static svg_status_t line_coordinate(Adapter *a, const os64_html_node_t *n, const
     *out = parsed;
     return SVG_OK;
 }
-static svg_status_t shape(void *ctx, void *snapshot, const svg_style_request_t *r, svg_shape_t *out)
+// In a measure, geometry it cannot resolve (a unit or calc() in a length, a
+// transform it cannot read, a viewport it does not draw, a reference it
+// cannot follow) refuses the element it belongs to and no other: the
+// element is marked, a read of its own box is refused, and the boxes around
+// it leave it out, as they leave out a kind yonder does not draw. A limit,
+// memory or cancellation still ends the whole measure.
+static bool measure_refuses(Adapter *a, uint64_t instance, svg_status_t status, uint8_t how)
 {
-    Adapter *a = ctx;
-    (void)snapshot;
+    if (!a->measuring || (status != SVG_UNSUPPORTED && status != SVG_MALFORMED))
+        return false;
+    a->instances[instance].refused = how;
+    return true;
+}
+static svg_status_t shape_of(Adapter *a, const svg_style_request_t *r, svg_shape_t *out)
+{
     const os64_html_node_t *n = (const void *)(uintptr_t)r->source;
     *out = (svg_shape_t){0};
     if (same_word(n->name, "polyline") || same_word(n->name, "polygon")) {
@@ -1127,6 +1148,19 @@ static svg_status_t shape(void *ctx, void *snapshot, const svg_style_request_t *
         out->ry = out->rx;
     return SVG_OK;
 }
+static svg_status_t shape(void *ctx, void *snapshot, const svg_style_request_t *r, svg_shape_t *out)
+{
+    Adapter *a = ctx;
+    (void)snapshot;
+    svg_status_t status = shape_of(a, r, out);
+    // A refused shape keeps its item with no points, which adds nothing to
+    // any box around it.
+    if (measure_refuses(a, r->instance, status, MEASURE_REFUSED_ITEM)) {
+        *out = (svg_shape_t){.kind = SVG_SHAPE_POLYLINE, .points = {"", 0}};
+        return SVG_OK;
+    }
+    return status;
+}
 static svg_node_kind_t node_kind(const os64_html_node_t *n)
 {
     if (n->ns != OS64_HTML_NS_SVG)
@@ -1151,46 +1185,15 @@ static svg_status_t node(void *ctx, void *snapshot, uint64_t source, svg_node_t 
 }
 static svg_status_t gradient_paint(Adapter *, const garb_val_t *, uint32_t, unsigned,
                                    svg_paint_t *);
-static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *r, svg_style_t *out,
-                          svg_string_t *d)
+// The style of an element the scene draws, once its instance is remembered.
+static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool symbol, svg_style_t *out,
+                               svg_string_t *d)
 {
-    Adapter *a = ctx;
-    (void)snapshot;
     const os64_html_node_t *n = (const void *)(uintptr_t)r->source;
-    const os64_html_node_t *parent =
-        r->parent_instance ? a->instances[r->parent_instance].source : NULL;
-    bool symbol = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "symbol");
-    if (image_inert(a, n) || ignored(n) ||
-        (symbol && !(parent && parent->ns == OS64_HTML_NS_SVG && same_word(parent->name, "use")))) {
-        *out = svg_initial_style();
-        out->display = false;
-        return SVG_OK;
-    }
-    if (node_kind(n) == SVG_NODE_UNSUPPORTED) {
-        // This is a drawing occurrence, not clip/paint resource resolution.
-        // Omit it before reading its paints, transforms or descendants. Keep
-        // libsvg's unsupported-style refusal for artwork we actually render.
-        if (!adapter_spend(a, 1))
-            return a->stopped;
-        const garb_val_t *display = winner(a->cascade, n, GARB_DISPLAY);
-        bool instanced = parent && (a->instances[r->parent_instance].instanced ||
-                         (parent->ns == OS64_HTML_NS_SVG && same_word(parent->name, "use")));
-        // DOM-resolved variables are not a use-instance display oracle. In
-        // that case report the omission even if the source was display:none.
-        if (!keyword(display, "none") ||
-            (instanced && garb_style_needs_substitution(a->cascade, n)))
-            ++a->omitted_subtrees;
-        *out = svg_initial_style();
-        out->display = false;
-        return SVG_OK;
-    }
-    svg_status_t status = remember(a, r);
-    if (status != SVG_OK)
-        return status;
     a->width = a->instances[r->instance].width;
     a->height = a->instances[r->instance].height;
     Computed c;
-    status = compute(a, r->instance, &c);
+    svg_status_t status = compute(a, r->instance, &c);
     if (status != SVG_OK)
         return status;
     *out = c.s;
@@ -1311,6 +1314,50 @@ static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *
     *d = (svg_string_t){data, len};
     return SVG_OK;
 }
+static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *r, svg_style_t *out,
+                          svg_string_t *d)
+{
+    Adapter *a = ctx;
+    (void)snapshot;
+    const os64_html_node_t *n = (const void *)(uintptr_t)r->source;
+    const os64_html_node_t *parent =
+        r->parent_instance ? a->instances[r->parent_instance].source : NULL;
+    bool symbol = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "symbol");
+    if (image_inert(a, n) || ignored(n) ||
+        (symbol && !(parent && parent->ns == OS64_HTML_NS_SVG && same_word(parent->name, "use")))) {
+        *out = svg_initial_style();
+        out->display = false;
+        return SVG_OK;
+    }
+    if (node_kind(n) == SVG_NODE_UNSUPPORTED) {
+        // This is a drawing occurrence, not clip/paint resource resolution.
+        // Omit it before reading its paints, transforms or descendants. Keep
+        // libsvg's unsupported-style refusal for artwork we actually render.
+        if (!adapter_spend(a, 1))
+            return a->stopped;
+        const garb_val_t *display = winner(a->cascade, n, GARB_DISPLAY);
+        bool instanced = parent && (a->instances[r->parent_instance].instanced ||
+                         (parent->ns == OS64_HTML_NS_SVG && same_word(parent->name, "use")));
+        // DOM-resolved variables are not a use-instance display oracle. In
+        // that case report the omission even if the source was display:none.
+        if (!keyword(display, "none") ||
+            (instanced && garb_style_needs_substitution(a->cascade, n)))
+            ++a->omitted_subtrees;
+        *out = svg_initial_style();
+        out->display = false;
+        return SVG_OK;
+    }
+    svg_status_t status = remember(a, r);
+    if (status != SVG_OK)
+        return status;
+    status = occurrence(a, r, symbol, out, d);
+    if (measure_refuses(a, r->instance, status, MEASURE_REFUSED_OMITTED)) {
+        *out = svg_initial_style();
+        out->display = false;
+        return SVG_OK;
+    }
+    return status;
+}
 static int hex(char c)
 {
     if (c >= '0' && c <= '9')
@@ -1423,6 +1470,12 @@ static svg_status_t reference(void *ctx, void *snapshot, const svg_style_request
     (void)snapshot;
     const os64_html_node_t *use = (const void *)(uintptr_t)r->source;
     svg_status_t status = href_target(a, use, source);
+    // A reference a measure cannot follow refuses the use alone, which then
+    // holds nothing.
+    if (measure_refuses(a, r->instance, status, MEASURE_REFUSED_ITEM)) {
+        *source = 0;
+        return SVG_OK;
+    }
     if (status != SVG_OK || !*source)
         return status;
     size_t depth = 0;
@@ -2275,10 +2328,12 @@ svg_status_t yonder_svg_contains(const os64_html_document_t *doc,const garb_casc
  * It is made by preparing the root's scene as the painter does, measuring
  * (geometry alone), reading each item's box, and letting the scene go: the
  * table is what is kept, and the scene's own memory is the preparation's
- * scratch. */
+ * scratch. An element whose geometry the measure refused (measure_refuses)
+ * is in the table too, marked, so a read of it is refused. */
 typedef struct {
     const os64_html_node_t *node;
     double box[4];
+    bool refused;
 } MeasureEntry;
 typedef struct {
     const os64_html_node_t *root; // NULL: a free slot
@@ -2445,6 +2500,9 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     const svg_scene_item_t *items = status == SVG_OK ? svg_scene_items(scene, &count) : NULL;
     for (size_t i = 0; i < count; ++i)
         kept += !a.instances[items[i].instance].instanced;
+    // The elements refused and left out of the scene have no item.
+    for (size_t i = 1; status == SVG_OK && i < a.capacity; ++i)
+        kept += a.instances[i].refused == MEASURE_REFUSED_OMITTED && !a.instances[i].instanced;
     size_t bytes = kept * sizeof(MeasureEntry);
     // Room for it, the least recently read tables going first.
     while (status == SVG_OK && bytes && m->bytes + bytes > YONDER_SVG_MEASURE_BYTES) {
@@ -2468,10 +2526,15 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     for (size_t i = 0; i < count && status == SVG_OK; ++i) {
         if (a.instances[items[i].instance].instanced)
             continue;
-        entries[made] = (MeasureEntry){.node = (const void *)(uintptr_t)items[i].source};
-        status = item_box(&a, c, scene, i, &items[i], entries[made].box);
+        bool refused = a.instances[items[i].instance].refused != 0;
+        entries[made] = (MeasureEntry){.node = (const void *)(uintptr_t)items[i].source, .refused = refused};
+        if (!refused)
+            status = item_box(&a, c, scene, i, &items[i], entries[made].box);
         ++made;
     }
+    for (size_t i = 1; status == SVG_OK && i < a.capacity; ++i)
+        if (a.instances[i].refused == MEASURE_REFUSED_OMITTED && !a.instances[i].instanced)
+            entries[made++] = (MeasureEntry){.node = a.instances[i].source, .refused = true};
     if (status == SVG_OK) {
         sort_entries(entries, made);
         s->entries = entries;
@@ -2579,7 +2642,9 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
     if (status == SVG_OK) {
         s->read = ++m->clock;
         const MeasureEntry *e = measure_find(s, node);
-        if (e)
+        if (e && e->refused)
+            status = SVG_UNSUPPORTED;
+        else if (e)
             os64_memcpy(box, e->box, sizeof(e->box));
         else
             status = left_out(doc, cascade, tree, node, root, zoom, scratch, cancelled, cctx, box);
