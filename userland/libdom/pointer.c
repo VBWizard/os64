@@ -87,6 +87,24 @@ typedef struct {
     void *opaque;
     bool failed;
 } Packet;
+/* The button an event of `type` reports for sample `s`, -1 for none (which
+ * reads it plus one, and MouseEvent's button reads -1 as 0: event.c
+ * ui_member). Chrome 159's answers (kit frames-f3/click, the c1
+ * capture's button and which rows): a move or boundary event reports the
+ * held button, the lowest of primary, auxiliary and secondary, or none;
+ * pointermove reports the button its sample changed (a chord), else none;
+ * gotpointercapture none; a press, a release and what they make, the
+ * sample's own. */
+static int32_t emit_button(const char *type, const os64_dom_event_t *s)
+{
+    static const char *const kHeld[] = {"mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave",
+                                        "pointerover", "pointerout", "pointerenter", "pointerleave"};
+    for (size_t i = 0; i < sizeof(kHeld) / sizeof(kHeld[0]); i++)
+        if (os64_streq(type, kHeld[i]))
+            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;
+    if (os64_streq(type, "gotpointercapture")) return -1;
+    return s->button;
+}
 static bool emit(Packet *q, const char *type, const os64_html_node_t *node,
                   const os64_html_node_t *related, bool pointer, bool bubbles, bool cancelable,
                   bool native_default, bool *prevented)
@@ -101,7 +119,7 @@ static bool emit(Packet *q, const char *type, const os64_html_node_t *node,
      * pointerup instead has no pressed buttons and reports zero. */
     e.pressure = os64_streq(type, "pointercancel") ? q->dom->pointer.last.pressure : e.buttons ? 0.5 : 0;
     e.detail = !pointer && (os64_streq(type, "mousedown") || os64_streq(type, "mouseup")) ? 1 : 0;
-    if (!pointer && os64_streq(type, "mousemove")) e.button = 0;
+    e.button = emit_button(type, &q->event);
     if (os64_streq(type, "click") || os64_streq(type, "auxclick")) {
         e.is_primary = false; e.pressure = 0; e.detail = 1;
     }

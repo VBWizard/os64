@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Clicks: what a person's click makes</title>
+<!--
+  CLICK-1, judged by eye with a real mouse. Do these in order, and each
+  line turns from "waiting" to pass or FAIL:
+
+  1 move the pointer over the page's left margin (the strip left of the
+    grey box) with no button held;
+  2 click the checkbox;
+  3 click Send;
+  4 click Clear;
+  5 click inside the frame, then click the page's margin again.
+
+  What Chrome 159 answers, which every line checks: the events a click
+  makes for a control (input, change, submit, reset) are trusted, input
+  and a submit with a submitter are composed; a pointer over no element is
+  heard at <html>, never at the window; a window's own focus and blur are
+  plain Events, not composed; a move with no button held says button 0,
+  which 0, and buttons 0.
+-->
+<style>
+html{background:#fff}
+body{margin:0 0 0 60px;font:16px sans-serif;color:#222}
+#box{background:#eee;padding:10px 14px;width:520px}
+.row{margin:0 0 12px}
+iframe{width:320px;height:70px;border:1px solid #999}
+ol{margin:12px 0;padding-left:28px}
+li{margin:3px 0}
+.pass{color:#060}.fail{color:#b00}.wait{color:#777}
+</style>
+<div id="box">
+<div class="row"><label><input type="checkbox" id="c"> the checkbox</label></div>
+<form id="f" class="row" onsubmit="return false">
+<input name="q" value="typed"> <button id="send">Send</button> <button id="clear" type="reset">Clear</button>
+</form>
+<div class="row"><iframe id="fr" srcdoc="<!doctype html><body style='margin:0;font:14px sans-serif'><p style='margin:20px 10px'>click here, inside the frame</p><script>
+  addEventListener('focus', function (e) { if (e.target === window) parent.postMessage({frame: 'focus', ctor: e.constructor.name, composed: e.composed, bubbles: e.bubbles}, '*'); });
+</script>"></iframe></div>
+</div>
+<ol id="out"></ol>
+<script>
+var lines = {};
+var order = ['input', 'change', 'submit', 'reset', 'margin', 'focus', 'framefocus', 'move', 'over'];
+var label = {
+  input: 'the checkbox\'s input: trusted and composed',
+  change: 'the checkbox\'s change: trusted, not composed',
+  submit: 'Send\'s submit: trusted, composed, its submitter Send',
+  reset: 'Clear\'s reset: trusted, not composed',
+  margin: 'a move over the margin is heard at <html>, never the window',
+  focus: 'this window\'s focus: a plain Event, not composed, not bubbling',
+  framefocus: 'the frame\'s window\'s focus: a plain Event, not composed',
+  move: 'a move with no button held: button 0, which 0, buttons 0',
+  over: 'an over with no button held: button 0, which 0, buttons 0'
+};
+function draw() {
+  var out = document.getElementById('out');
+  out.textContent = '';
+  var passed = 0;
+  order.forEach(function (k) {
+    var li = document.createElement('li');
+    var v = lines[k];
+    li.className = v === undefined ? 'wait' : v === true ? 'pass' : 'fail';
+    li.textContent = (v === undefined ? 'waiting' : v === true ? 'pass' : 'FAIL [' + v + ']') + ': ' + label[k];
+    if (v === true) passed++;
+    out.appendChild(li);
+  });
+  document.title = 'Clicks: ' + passed + '/' + order.length;
+}
+// A line keeps its first verdict, except that a FAIL is never overwritten
+// by a later pass: one wrong event is the thing to report.
+function say(k, ok, saw) {
+  if (lines[k] === undefined || (lines[k] === true && !ok)) lines[k] = ok ? true : saw;
+  console.log((ok ? 'pass ' : 'FAIL ') + k + (ok ? '' : ' [' + saw + ']'));
+  draw();
+}
+function facts(e) { return 'trusted ' + e.isTrusted + ' composed ' + e.composed; }
+var c = document.getElementById('c'), f = document.getElementById('f');
+c.addEventListener('input', function (e) { say('input', e.isTrusted && e.composed, facts(e)); });
+c.addEventListener('change', function (e) { say('change', e.isTrusted && !e.composed, facts(e)); });
+f.addEventListener('submit', function (e) {
+  var by = e.submitter ? e.submitter.id : 'null';
+  say('submit', e.isTrusted && e.composed && by === 'send', facts(e) + ' submitter ' + by);
+});
+f.addEventListener('reset', function (e) { say('reset', e.isTrusted && !e.composed, facts(e)); });
+addEventListener('mousemove', function (e) {
+  if (e.target === window) { say('margin', false, 'the window'); return; }
+  if (e.target === document.documentElement) say('margin', true);
+  if (e.buttons === 0) say('move', e.button === 0 && e.which === 0, 'button ' + e.button + ' which ' + e.which);
+});
+addEventListener('mouseover', function (e) {
+  if (e.buttons === 0) say('over', e.button === 0 && e.which === 0, 'button ' + e.button + ' which ' + e.which);
+});
+addEventListener('focus', function (e) {
+  if (e.target !== window) return;
+  say('focus', e.constructor.name === 'Event' && !e.composed && !e.bubbles,
+      e.constructor.name + ' composed ' + e.composed + ' bubbles ' + e.bubbles);
+});
+addEventListener('message', function (e) {
+  var d = e.data;
+  if (d && d.frame === 'focus')
+    say('framefocus', d.ctor === 'Event' && !d.composed && !d.bubbles, d.ctor + ' composed ' + d.composed + ' bubbles ' + d.bubbles);
+});
+draw();
+</script>

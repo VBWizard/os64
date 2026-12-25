@@ -373,7 +373,10 @@ static void dom_modern_cases(void)
         "throws(()=>new UIEvent(),'a type');"
         "var m=new MouseEvent('m');"
         "assert(m.screenX===0&&m.clientX===0&&m.pageX===0&&m.button===0&&m.buttons===0&&m.relatedTarget===null&&"
-        "!m.ctrlKey&&m.which===0&&m.detail===0,'MouseEvent defaults');"
+        /* which is the button plus one (Chrome 159: kit frames-f3/click
+         * DESIGN_STATE.md § C1.D, new MouseEvent('mouseover') reads 1) */
+        "!m.ctrlKey&&m.which===1&&m.detail===0,'MouseEvent defaults');"
+        "assert(new MouseEvent('m',{which:7,button:2}).which===3,'a MouseEvent\\'s which is never its own');"
         "m=new MouseEvent('m',{clientX:1.5,clientY:-2,screenX:7,screenY:8,button:65537,buttons:-1,ctrlKey:true,"
         "modifierCapsLock:true,relatedTarget:document.body,detail:3});"
         "assert(m.clientX===1.5&&m.x===1.5&&m.clientY===-2&&m.pageX===1.5&&m.pageY===-2&&m.screenX===7&&"
@@ -453,10 +456,21 @@ static void dom_modern_cases(void)
         "form.addEventListener('submit',e=>{got.push(e);e.preventDefault()});"
         "btn.click();assert(got.length===2&&got[0]instanceof MouseEvent&&got[0].view===window&&got[0].detail===0&&"
         "!got[0].isTrusted,'click() is a MouseEvent');"
-        "assert(got[1]instanceof SubmitEvent&&got[1].submitter===btn&&!got[1].isTrusted,"
-        "'its submission\\'s submitter is the button');"
-        "form.requestSubmit();assert(got.length===3&&got[2].submitter===null,'requestSubmit() has none');"
-        "form.requestSubmit(btn);assert(got[3].submitter===btn,'requestSubmit(button)\\'s is the button');"
+        /* Chrome 159 (kit frames-f3/click, the c1c capture's T2 rows) */
+        "assert(got[0].pointerId===-1&&got[0].pointerType===''&&!got[0].isPrimary&&got[0].which===1,"
+        "'click()\\'s pointer: id -1, no type, not primary, which 1');"
+        /* Chrome 159 (kit frames-f3/click, chrome_c1_submit.txt): the
+         * submission's SubmitEvent is trusted whoever asked (its composed is
+         * read where shadow trees make it a member: test_dom_events.inc's
+         * ui-host-chrome.js). */
+        "assert(got[1]instanceof SubmitEvent&&got[1].submitter===btn&&got[1].isTrusted,"
+        "'its submission\\'s submitter is the button, trusted');"
+        "form.requestSubmit();assert(got.length===3&&got[2].submitter===null&&got[2].isTrusted,"
+        "'requestSubmit() has none, trusted');"
+        "form.requestSubmit(btn);assert(got[3].submitter===btn&&got[3].isTrusted,"
+        "'requestSubmit(button)\\'s is the button, trusted');"
+        "var resets=[];form.addEventListener('reset',e=>resets.push(e.isTrusted+' '+e.bubbles));"
+        "form.reset();assert(resets.join()==='true true','form.reset()\\'s reset is trusted: '+resets);"
         /* DOM § 2.9: a MouseEvent click a script dispatches activates its
          * target, or the nearest ancestor that has an activation behaviour. */
         "var sp=btn.appendChild(document.createElement('span'));got.length=0;"
@@ -471,8 +485,13 @@ static void dom_modern_cases(void)
         "var box=document.createElement('input');box.type='checkbox';form.append(box);var heard=[];"
         "box.addEventListener('click',e=>heard.push('click:'+box.checked));"
         "box.addEventListener('input',()=>heard.push('input'));box.addEventListener('change',()=>heard.push('change'));"
+        "var made=[];for(var t of ['input','change'])box.addEventListener(t,e=>made.push(e.type+' '+e.isTrusted));"
         "box.dispatchEvent(new MouseEvent('click'));"
         "assert(box.checked&&heard.join()==='click:true,input,change','pre-activation, then input and change: '+heard);"
+        /* Chrome 159 (kit frames-f3/click, the c1 capture's T6 rows): the
+         * events a script's click makes a checkbox fire are trusted (their
+         * composed: test_dom_events.inc's ui-host-chrome.js). */
+        "assert(made.join()==='input true,change true','its input and change are trusted: '+made);"
         "heard.length=0;box.addEventListener('click',e=>e.preventDefault(),{once:true});"
         "box.dispatchEvent(new MouseEvent('click',{cancelable:true}));"
         "assert(box.checked&&heard.join()==='click:false','a cancelled click puts the box back: '+heard);"

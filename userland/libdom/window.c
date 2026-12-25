@@ -1080,11 +1080,15 @@ static int fire_made(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     return result;
 }
 
-/* Fire a plain event a script's action raises. */
+/* Fire a plain event the browser fires for an element's activation or a
+ * form verb: trusted whatever started it, a script's click() or reset()
+ * included, as HTML's "fire an event" says and Chrome 159 and Firefox
+ * answer (kit frames-f3/click, chrome_c1_submit.txt, firefox_c1_submit.txt,
+ * the c1 capture's T6, T7 and T10 rows). */
 static int fire(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *type,
                 bool bubbles, bool cancelable)
 {
-    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, false));
+    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, true));
 }
 
 /* What the host performs for an element: a form's reset, which the host
@@ -1241,8 +1245,8 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
             if (status < 0) { d_page_error(ctx, status); return -1; }
         } else if (os64_page_node_checked(d_owner(dom, node)->state, node, &now) >= 0 && now != saved->was) {
             /* HTML's checkbox and radio activation: input is composed,
-             * change is not. */
-            JSValue input = d_event_new(dom, ctx, "input", true, false, false);
+             * change is not, and both are trusted (fire's reason). */
+            JSValue input = d_event_new(dom, ctx, "input", true, false, true);
             if (!JS_IsException(input)) d_event_set_composed(dom, input);
             result = fire_made(dom, ctx, node, input);
             if (result >= 0) result = fire(dom, ctx, node, "change", true, false);
@@ -1297,7 +1301,8 @@ static int click_activate(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
     }
     DActivation saved;
     if (d_activation_before(dom, ctx, node, &saved) < 0) return -1;
-    int result = fire(dom, ctx, node, "click", true, true);
+    /* A script's synthetic click, untrusted, unlike what its activation fires. */
+    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, false));
     if (result < 0) return result;
     return d_activation_after(dom, ctx, node, result == 0, &saved);
 }
