@@ -621,7 +621,11 @@ static Status paint_path(Render *r, const svg_scene_item_t *s, Item *p, Layer *s
                                          .stride = b.x1 - b.x0,
                                          .capacity = area(b),
                                          .pixels = coverage,
-                                         .even_odd = !part && s->style.even_odd};
+                                         // A glyph fills nonzero whatever
+                                         // fill-rule it inherits: overlapping
+                                         // glyphs never cancel.
+                                         .even_odd = !part && s->style.even_odd &&
+                                                     s->kind != SVG_NODE_GLYPHS};
         Status status = SVG_OK;
         if (!raster_work(r, area(b)))
             status = r->c->why;

@@ -739,6 +739,142 @@ static void text_image_cases(const char *dir)
     pixels_free(&l, &p);
     yonder_svg_document_free(d);
 }
+// A pen that goes back, as Chrome 159 places it (the kit's svgt_codex2.html
+// and svgt_codex2b.html): letter-spacing and dx move it either way, and a
+// chunk's anchor puts its extent, from the lowest piece start to the
+// highest piece end, at the chunk's x; a piece of two or more characters
+// with a negative advance ends at its start. Each text is in the initial
+// family at 20 units, and its H's advance A is measured; a row expects the
+// least H origin at 100 + la*A + lb and the greatest at 100 + ha*A + hb,
+// read off the ink against one H's (Chrome's own numbers are these with
+// its A of 15.03; each formula holds for an A between 10 and 20).
+static void text_pen_back_cases(void)
+{
+    Ink one = text_one("<text x=100 y=50 font-size=20>H</text>", NULL, NULL, NULL);
+    Ink near_one = text_one("<text x=5 y=50 font-size=20>H</text>", NULL, NULL, NULL);
+    Ink ten = text_one("<text x=5 y=50 font-size=20>HHHHHHHHHH</text>", NULL, NULL, NULL);
+    double a = (ten.x1 - near_one.x1) / 9.0;
+    assert(a > 10 && a < 20);
+    static const struct {
+        const char *attributes, *content;
+        double la, lb, ha, hb;
+    } rows[] = {
+        // One piece stepping left: no anchor moves it.
+        {"x=100 letter-spacing=-20", "HHH", 2, -40, 0, 0},
+        {"x=100 letter-spacing=-20 text-anchor=middle", "HHH", 2, -40, 0, 0},
+        {"x=100 letter-spacing=-20 text-anchor=end", "HHH", 2, -40, 0, 0},
+        {"x=100 style='letter-spacing:-20px' text-anchor=end", "HHH", 2, -40, 0, 0},
+        // A piece per character: its starts are the extent's left end, its
+        // ends its right.
+        {"x=100 letter-spacing=-20 dx='0 0 0'", "HHH", 0, 0, -2, 40},
+        {"x=100 letter-spacing=-20 dx='0 0 0' text-anchor=middle", "HHH", 0.5, -10, -1.5, 30},
+        {"x=100 letter-spacing=-20 dx='0 0 0' text-anchor=end", "HHH", 1, -20, -1, 20},
+        // One character's negative advance is its end.
+        {"x=100 letter-spacing=-20", "H", 0, 0, 0, 0},
+        {"x=100 letter-spacing=-20 text-anchor=end", "H", -1, 20, -1, 20},
+        // dx leftwards, at the start and at the end.
+        {"x=100 dx='0 -30 0'", "HHH", 0, 0, 1, 0},
+        {"x=100 dx='0 -30 -30' text-anchor=end", "HHH", 1, -60, -1, 0},
+        {"x=100 dx='0 0 -60'", "HHH", 0, 0, -1, 60},
+        // A tspan's piece that goes back ends where it starts.
+        {"x=100 text-anchor=end", "H<tspan letter-spacing=-40>HH</tspan>H", 2, -80, 0, 0},
+        {"x=100 text-anchor=middle", "H<tspan letter-spacing=-40>HH</tspan>H", 1, -40, -1, 40},
+        // An x list going left is a chunk per character.
+        {"x='150 100 50' text-anchor=end", "HHH", -1, -50, -1, 50},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        char body[512];
+        snprintf(body, sizeof(body), "<text y=50 font-size=20 %s>%s</text>", rows[i].attributes,
+                 rows[i].content);
+        size_t omitted = 1;
+        Ink ink = text_one(body, NULL, NULL, &omitted);
+        double lo = rows[i].la * a + rows[i].lb, hi = rows[i].ha * a + rows[i].hb;
+        if (omitted || !near(ink.x0 - one.x0, lo, 1.2) || !near(ink.x1 - one.x1, hi, 1.2)) {
+            fprintf(stderr, "pen back row %zu: ink %d..%d, H %d..%d, A %.2f, omitted %zu\n", i,
+                    ink.x0, ink.x1, one.x0, one.x1, a, omitted);
+            assert(false);
+        }
+    }
+}
+// White space against xml:space, as Chrome 159 resolves them (the kit's
+// svgt_codex2.html and svgt_codex2c.html): where no author rule sets
+// white-space, xml:space on a text or tspan is pre or nowrap and a text is
+// otherwise nowrap, inheriting nothing; any author white-space wins.
+static void text_white_space_cases(void)
+{
+    Ink tight = text_one("<text x=10 y=50 font-size=20>a b</text>", NULL, NULL, NULL);
+    Ink kept = text_one("<text x=10 y=50 font-size=20 xml:space=preserve>a  b</text>", NULL,
+                        NULL, NULL);
+    assert(kept.x0 == tight.x0 && kept.x1 > tight.x1 + 4);
+    static const struct {
+        const char *body;
+        bool keeps;
+    } rows[] = {
+        {"<text x=10 y=50 font-size=20 xml:space=preserve style='white-space:normal'>a  b</text>",
+         false},
+        {"<text x=10 y=50 font-size=20 xml:space=preserve style='white-space:initial'>a  b"
+         "</text>",
+         false},
+        {"<g xml:space=preserve><text x=10 y=50 font-size=20>a  b</text></g>", false},
+        {"<g style='white-space:pre'><text x=10 y=50 font-size=20>a  b</text></g>", false},
+        {"<g style='white-space:pre'><text x=10 y=50 font-size=20 style='white-space:inherit'>"
+         "a  b</text></g>",
+         true},
+        {"<g style='white-space:normal'><text x=10 y=50 font-size=20 xml:space=preserve>a  b"
+         "</text></g>",
+         true},
+        {"<text x=10 y=50 font-size=20 style='white-space:pre'>a  b</text>", true},
+        {"<text x=10 y=50 font-size=20 style='white-space:pre'><tspan>a  b</tspan></text>", true},
+        {"<text x=10 y=50 font-size=20 xml:space=preserve>a<tspan style='white-space:normal'>"
+         "  </tspan>b</text>",
+         false},
+        {"<text x=10 y=50 font-size=20 xml:space=preserve>a<tspan xml:space=default>  </tspan>b"
+         "</text>",
+         false},
+        {"<text x=10 y=50 font-size=20 style='white-space:normal'>a<tspan xml:space=preserve>"
+         "  </tspan>b</text>",
+         true},
+        {"<text x=10 y=50 font-size=20>a<a xml:space=preserve>  </a>b</text>", false},
+        {"<text x=10 y=50 font-size=20 style='white-space:pre'>a<a>  </a>b</text>", true},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        Ink ink = text_one(rows[i].body, NULL, NULL, NULL);
+        Ink want = rows[i].keeps ? kept : tight;
+        if (ink.x0 != want.x0 || ink.x1 != want.x1) {
+            fprintf(stderr, "white space row %zu: ink %d..%d, want %d..%d\n", i, ink.x0, ink.x1,
+                    want.x0, want.x1);
+            assert(false);
+        }
+    }
+}
+// What a path's properties do to glyphs, as Chrome 159 draws them (the
+// kit's svgt_codex2.html part B): a glyph fills nonzero whatever fill-rule
+// it inherits, so overlapping glyphs never cancel; Chrome's paint-order is
+// one the scene does not draw.
+static void text_glyph_rule_cases(void)
+{
+    static const char *const ruled[] = {
+        "<text x=10 y=50 font-size=40 letter-spacing=-14 fill-rule=evenodd>HH</text>",
+        "<g fill-rule=evenodd><text x=10 y=50 font-size=40 letter-spacing=-14>HH</text></g>",
+        "<text x=10 y=50 font-size=40 letter-spacing=-14><tspan fill-rule=evenodd>HH</tspan>"
+        "</text>",
+    };
+    const char *plain = "<text x=10 y=50 font-size=40 letter-spacing=-14>HH</text>";
+    for (size_t i = 0; i < sizeof(ruled) / sizeof(ruled[0]); ++i)
+        assert(text_same_picture(ruled[i], plain));
+    // A paint order the scene does not draw omits a text that names it; a
+    // tspan's is not read.
+    size_t omitted = 0;
+    text_one("<text x=10 y=50 font-size=40 stroke=red paint-order=stroke>H</text>", NULL, NULL,
+             &omitted);
+    assert(omitted == 1);
+    text_one("<text x=10 y=50 font-size=40 stroke=red><tspan paint-order=stroke>H</tspan></text>",
+             NULL, NULL, &omitted);
+    assert(omitted == 0);
+    // The fixture's own control: a path with the same rule does cancel.
+    assert(!text_same_picture("<path d='M10 10h40v40h-40zM30 10h40v40h-40z' fill-rule=evenodd />",
+                              "<path d='M10 10h40v40h-40zM30 10h40v40h-40z'/>"));
+}
 static void text_cases(const char *dir)
 {
     os64_text_options_t o = {.memory = {NULL, text_alloc_cb, text_free_cb},
@@ -750,6 +886,9 @@ static void text_cases(const char *dir)
     text_baseline_word_cases();
     text_hidden_trigger_cases();
     text_object_box_cases();
+    text_pen_back_cases();
+    text_white_space_cases();
+    text_glyph_rule_cases();
     text_cache_cases();
     text_allocation_cases();
     text_image_cases(dir);
@@ -757,6 +896,7 @@ static void text_cases(const char *dir)
         os64_text_font_release(s_text_faces[i]);
     assert(os64_text_destroy(s_svg_text) == OS64_FONT_OK);
     puts("SVG text: placement, anchors, sizes, baselines, white space, positions, families, "
-         "omissions, tspan effects, baseline words, hidden triggers, object boxes, glyph cache, "
+         "omissions, tspan effects, baseline words, hidden triggers, object boxes, a pen that "
+         "goes back, white space against xml:space, glyph fill rules, glyph cache, "
          "allocation refusals and image road pass");
 }

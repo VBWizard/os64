@@ -19,7 +19,11 @@ Firefox 161 on the development host. Probe 2 is the second probe page.
 | `text-anchor` start / middle / end, per chunk; a chunk starts at a character with an absolute x or y and takes the anchor of its first character | drawn |
 | font-family, font-size, font-weight, font-style, letter-spacing | drawn (§ 3, § 4) |
 | fill, stroke, their opacities, opacity, transforms, `use` of a text, text in a symbol | drawn: a text is a group of glyph leaves, and the scene's painting applies to them |
-| SVG's white space: newlines and tabs are spaces, runs collapse across the whole text and its ends are stripped; `xml:space="preserve"` and `white-space: pre`, `pre-wrap` and `break-spaces` keep every space | drawn |
+| SVG's white space: newlines and tabs are spaces, runs collapse across the whole text and its ends are stripped; a character whose white-space is `pre`, `pre-wrap` or `break-spaces` keeps every space, and xml:space says pre or nowrap as Chrome's built-in style does (§ 5) | drawn |
+| negative letter-spacing, dx that goes left, an x list that goes left | drawn: the pen goes back, and an anchor measures the chunk as Chrome does (§ 5) |
+| word-spacing | not read: libgarb has no such property, for page text either. Chrome reads it, and a negative one moves the pen back (the kit's `svgt_codex2.html`). DEBTS.md § SVG text |
+| fill-rule on a text, an ancestor or a tspan | glyphs fill nonzero whatever the rule, as Chrome fills them: overlapping glyphs never cancel (the kit's `svgt_codex2.html`, part B) |
+| stroke-linejoin, stroke-miterlimit, stroke-dasharray, stroke-linecap | drawn on a glyph's stroke as on a path's, as Chrome draws them (part B) |
 | `display: none` on a tspan | its characters leave the layout, and nothing under it is consulted: a rotate, textLength, textPath, baseline, size or spacing there omits nothing (§ 5). Under `visibility: hidden` the characters are still laid out, so those omit the text there as anywhere |
 | a tspan's or link's opacity | drawn: the opacities between a character and its text multiply onto its glyph leaf, which composites its own glyphs as one group (§ 5) |
 | a tspan's or link's `transform`, written or styled | not applied, as Chrome applies none; one that does not read is not read |
@@ -85,11 +89,39 @@ has the hinted-size fault; it is a DEBTS row.
   kerning does not cross a piece or a tspan.
 - The pen starts at the first x and y. `dx` and `dy` add to the pen, and
   dy persists for the characters after it. The pen advances by each run's
-  advance, with letter-spacing after every character. The letter-spacing
+  advance, with letter-spacing after every character. The text engine
+  lays each run out without the spacing, because its caret never goes
+  back; `text_piece` adds the spacing to each cluster's origin itself, so
+  a negative spacing larger than a glyph's advance steps the pen left, as
+  Chrome steps it (`letter-spacing="-20"` on `HHH` at 20 px: 300, 295,
+  290). libos64's rule for page text is unchanged. The letter-spacing
   inherited across the inline root is flow's computed length, as its size
   is.
-- A chunk's anchor shifts the whole chunk by its advance total A: -A/2
-  for middle, -A for end.
+- A chunk's anchor puts its extent at the chunk's x (its first
+  character's position): the extent's left end for start, its middle for
+  middle, its right end for end. The extent is Chrome 159's, fitted to
+  the kit's `svgt_codex2.html` and `svgt_codex2b.html` (48 rows; the
+  model agrees within 0.05 px with the character positions Chrome
+  reports, and within a pixel with its ink): it runs from the least
+  piece START to the greatest piece END. A piece's end is its start plus
+  its advance, except that a piece of two or more characters whose
+  advance is negative ends at its start. The
+  anchoring step of SVG 2's text layout algorithm takes the least and the
+  greatest of each character's position and position plus advance; Chrome
+  departs from it twice, and yonder follows Chrome: the left end is the
+  least piece start, never a position plus a negative advance, and a
+  one-character piece's right end is its position plus its advance even
+  where that lies left of the position.
+
+  | Row (20 px, H advance 15.03) | spec's shift for start / end | Chrome's | which departure |
+  |---|---|---|---|
+  | `letter-spacing=-20`, `HHH`, any anchor | +14.91 / 0 | 0 / 0 | the left end: one piece, starting at 300, ending there |
+  | the same with `dx="0 0 0"` (a piece per character) | +14.91 / 0 | +9.94 / +4.97 | both |
+  | `letter-spacing=-20`, `H`, end | 0 | +4.97 | the right end |
+
+  With every advance positive, as almost all text has, the model and the
+  spec agree: start does not move the chunk, end moves it by its advance
+  total, middle by half.
 - A segment's box: x spans its pieces, y = baseline - ascent, and height =
   ascent + descent, from the face's metrics rather than the ink. The
   text's box is the union of its shown segments' boxes, and every glyph
@@ -139,6 +171,32 @@ has the hinted-size fault; it is a DEBTS row.
   (DEBTS.md § SVG text). Chrome applies a tspan's clip-path, mask and
   filter, and the layout none of them, so each omits the text; it applies
   no transform of a tspan, and neither does yonder.
+- White space follows Chrome 159's built-in style (the kit's
+  `svgt_codex2.html` and `svgt_codex2c.html`, 36 rows). Where no author
+  rule sets white-space on it, an element's xml:space decides: on a text,
+  tspan or textPath, `preserve` is pre and `default` is nowrap; a text with
+  neither is nowrap, so it inherits nothing from a g or svg above it
+  (`xml:space` or `white-space: pre` on a g collapses the text's spaces);
+  a tspan or link with neither inherits. Any author white-space wins over
+  xml:space on the same element, `initial` and `unset` among them, and the
+  cascade's winner says whether one was set (compute_below). A character
+  keeps its spaces when its own white-space is pre, pre-wrap or
+  break-spaces; pre-line, nowrap and normal collapse. `white-space-collapse`
+  is not a property libgarb reads; Chrome's `preserve` and `break-spaces`
+  keep spaces and its `preserve-breaks` collapses them.
+- A glyph fills nonzero whatever fill-rule it inherits (libsvg's glyph
+  leaf), so overlapping glyphs, and a glyph's own overlapping contours,
+  never cancel, as Chrome fills them from a text, an ancestor g or a
+  tspan. Chrome's clip-rule `evenodd` on a text inside a clipPath does not
+  cancel overlapping glyphs either; a text inside a clipPath is not a
+  silhouette yonder's clip takes, so the element it clips is left out
+  (DEBTS.md § SVG text). The stroke's join,
+  miter limit, dashes and caps apply to a glyph's stroke as to a path's.
+  Chrome honours `paint-order="stroke"` (the fill over the stroke); the
+  scene draws no paint order but the normal one, so the attribute on a
+  text omits the text as it omits any element, while on a tspan, or in
+  CSS, which libgarb does not read, it is not read and the glyphs paint in
+  the normal order (DEBTS.md § SVG text).
 
 ## 6. libsvg's glyph leaf, and the glyph outline cache
 
@@ -188,10 +246,13 @@ the shared allocator's trim frees every glyph no paint is using.
 - `tools/test_yonder_svg_text.inc` (in `tools/test_svg_core.py --yonder`)
   draws through real FreeType and the DejaVu faces. It checks placement,
   anchors, sizes, a viewBox's equivalence, baselines, white space,
-  positions, families, every omission, the cache (a repaint makes no
+  positions, families, every omission, a pen that goes back (fifteen rows
+  of § 5's anchoring model, its formulas in the font's measured advance),
+  white space against xml:space (thirteen of Chrome's rows), glyphs under
+  an inherited fill-rule, the cache (a repaint makes no
   outline, eviction, a full cache, trim, a ledger move), every allocation
   refused on both ledgers, and the image road.
 - `tools/test_svg_glyphs.inc` (`--paint`): a glyph leaf paints exactly the
-  pixels a path holding its outlines paints, in one batch and in several,
+  pixels a nonzero path holding its outlines paints, in one batch and in several,
   filled and stroked, with every allocation refused.
 - `tools/pages/svg-text.html` is the page to judge by eye.

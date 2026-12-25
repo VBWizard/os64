@@ -1064,6 +1064,10 @@ static svg_status_t remember(Adapter *a, const svg_style_request_t *r)
                                           same_word(parent.source->name, "use"))};
     return SVG_OK;
 }
+static bool svg_named(const os64_html_node_t *n, const char *name)
+{
+    return n && n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_SVG && same_word(n->name, name);
+}
 // The style of `below`, a text's character data, under the text's instance
 // (§ Text): its parent elements up to the text (tspans and links, which the
 // scene has no instance for) and from there the instance chain. A tspan's
@@ -1176,6 +1180,18 @@ static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uin
                 c->font_weight = a->root_style->font_weight;
                 c->italic = a->root_style->font_style == FLOW_FONT_ITALIC;
             }
+        }
+        // White space as Chrome's UA sheet gives it where no author rule
+        // sets white-space: xml:space on a text, tspan or textPath is pre
+        // (preserve) or nowrap (default), a text is otherwise nowrap and so
+        // inherits nothing, and a tspan, textPath or link inherits.
+        if (below && depth <= nbelow && !winner(a->cascade, p, GARB_WHITE_SPACE)) {
+            bool own = depth == nbelow || svg_named(p, "tspan") || svg_named(p, "textPath");
+            const char *space = own ? attr(p, "xml:space") : "";
+            if (same_word(space, "preserve"))
+                c->preserve = true;
+            else if (same_word(space, "default") || depth == nbelow)
+                c->preserve = false;
         }
         // A dominant-baseline of auto keeps the parent's on a tspan or link
         // inside a text and is alphabetic on any other element, as Chrome
@@ -1471,10 +1487,6 @@ static svg_status_t shape(void *ctx, void *snapshot, const svg_style_request_t *
         return SVG_OK;
     }
     return status;
-}
-static bool svg_named(const os64_html_node_t *n, const char *name)
-{
-    return n && n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_SVG && same_word(n->name, name);
 }
 // What a text draws: its character data, and its tspans' and links' (a
 // link styles and places its characters as a tspan does). Every other
@@ -2013,10 +2025,11 @@ typedef struct {
     size_t byte0, nbytes, char0, nchars;
 } TextWorkSegment;
 // A run of one segment's characters laid out from one pen position, and
-// the box it covers.
+// the box it covers. `start` is that pen position and `reach` where the
+// run ends for its chunk's anchor (text_chunk_end).
 typedef struct {
     size_t segment;
-    double x0, x1, y0, y1;
+    double x0, x1, y0, y1, start, reach;
 } TextPiece;
 typedef struct {
     Adapter *a;
@@ -2107,22 +2120,11 @@ static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, bool hi
     }
     return SVG_OK;
 }
-// xml:space="preserve" on the node's nearest element that says either.
-static bool text_xml_preserve(Adapter *a, const os64_html_node_t *n)
-{
-    for (n = n->parent; n && n->kind == OS64_HTML_ELEMENT; n = n->parent) {
-        if (!adapter_spend(a, 1))
-            return false;
-        const char *v = attr(n, "xml:space");
-        if (*v)
-            return same_word(v, "preserve");
-    }
-    return false;
-}
 // SVG's white space: a newline or a tab is a space; by default runs of
 // spaces collapse to one across the whole text, whatever divides it, and
-// the text's ends are stripped; xml:space="preserve" and white-space: pre,
-// pre-wrap and break-spaces keep every space.
+// the text's ends are stripped; a character whose white-space is pre,
+// pre-wrap or break-spaces (xml:space="preserve" among the ways to say
+// pre, compute_below) keeps every space.
 static svg_status_t text_spaces(TextWork *w)
 {
     bool last_space = true;
@@ -2132,7 +2134,7 @@ static svg_status_t text_spaces(TextWork *w)
         s->char0 = w->nchars;
         if (!s->style.s.display)
             continue;
-        bool preserve = s->style.preserve || text_xml_preserve(w->a, s->node);
+        bool preserve = s->style.preserve;
         size_t len = s->node->text ? s->node->text_len : 0;
         if (len > TEXT_BYTES_MAX - w->nbytes)
             return SVG_LIMIT;
@@ -2267,13 +2269,26 @@ static void text_layout_free(Adapter *a, TextLayout *l)
     *l = (TextLayout){0};
 }
 // A chunk ends: its glyphs and pieces move by its anchor, the one of its
-// first character, by the advance from its first piece to the pen.
-static void text_chunk_end(TextWork *w, TextLayout *l, uint8_t anchor, double x0, double pen,
-                           size_t glyph0, size_t piece0)
+// first character, which puts the chunk's extent at its first character's
+// position x0: its left end for start, its middle for middle, its right
+// end for end. The extent runs from the leftmost piece's start to the
+// furthest piece's reach, as Chrome measures a chunk whose pen goes back
+// (SVG_TEXT.md § 5): a piece's reach is its start plus its advance, or
+// for a piece of more than one cluster whose advance is negative, its
+// start.
+static void text_chunk_end(TextWork *w, TextLayout *l, uint8_t anchor, double x0, size_t glyph0,
+                           size_t piece0)
 {
-    double shift = anchor == TEXT_ANCHOR_MIDDLE ? -(pen - x0) / 2
-                   : anchor == TEXT_ANCHOR_END  ? -(pen - x0)
-                                                : 0;
+    double lo = INFINITY, hi = -INFINITY;
+    for (size_t i = piece0; i < w->npieces; ++i) {
+        lo = fmin(lo, w->pieces[i].start);
+        hi = fmax(hi, w->pieces[i].reach);
+    }
+    if (piece0 == w->npieces)
+        return;
+    double shift = anchor == TEXT_ANCHOR_MIDDLE ? x0 - (lo + hi) / 2
+                   : anchor == TEXT_ANCHOR_END  ? x0 - hi
+                                                : x0 - lo;
     if (!shift)
         return;
     for (size_t i = glyph0; i < l->nglyphs; ++i)
@@ -2343,21 +2358,24 @@ static svg_status_t text_baseline(Adapter *a, const Computed *c, os64_text_font_
     return SVG_OK;
 }
 // One piece: `w->bytes[b0, b1)` of segment `k` laid out at the pen, its
-// glyphs appended, its box recorded and the pen advanced.
+// glyphs appended, its box recorded and the pen advanced. The text engine
+// lays the run out without letter-spacing, whose caret never goes back;
+// the spacing is added here, after each cluster, so a negative spacing
+// moves the pen back as SVG's does.
 static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, size_t b1,
                                os64_text_font_t *const *fonts, size_t nfonts, double scale,
                                double shift, double *pen_x, double pen_y)
 {
     Adapter *a = w->a;
     const Computed *c = &w->segs[k].style;
-    double advance = 0, ascent = 0, descent = 0;
+    double advance = 0, ascent = 0, descent = 0, spacing = c->letter_spacing;
+    double x0 = *pen_x, x1 = *pen_x;
+    size_t clusters = 0;
+    if (!(fabs(spacing) < 1e9))
+        return SVG_LIMIT;
     if (scale > 0) {
-        double spacing = c->letter_spacing / scale * 64;
-        if (!(fabs(spacing) < 1e9))
-            return SVG_LIMIT;
         os64_text_layout_t o = {.encoding = OS64_TEXT_UTF8_WESTERN_V1, .fonts = fonts,
-                                .font_count = nfonts, .tab_interval = 64,
-                                .letter_spacing = (os64_font_pos_t)round(spacing)};
+                                .font_count = nfonts, .tab_interval = 64};
         os64_text_run_t *run = NULL;
         os64_font_status_t made =
             os64_text_layout(a->text->text, (const uint8_t *)w->bytes + b0, b1 - b0, &o, &run);
@@ -2375,14 +2393,21 @@ static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, 
                 status = a->stopped;
                 break;
             }
+            // A glyph starting a new cluster has every earlier cluster's
+            // spacing behind it.
+            if (i && v.glyphs[i].byte_begin != v.glyphs[i - 1].byte_begin)
+                ++clusters;
             const svg_glyph_outline_t *outline;
+            double gx = *pen_x + v.glyphs[i].x / 64.0 * scale + spacing * clusters;
             status = glyph_outline(a, run, i, &v.glyphs[i], &outline);
             if (status == SVG_OK)
                 l->glyphs[l->nglyphs++] =
-                    (svg_glyph_t){outline, *pen_x + v.glyphs[i].x / 64.0 * scale,
-                                  pen_y + (shift + v.glyphs[i].y / 64.0) * scale};
+                    (svg_glyph_t){outline, gx, pen_y + (shift + v.glyphs[i].y / 64.0) * scale};
+            x0 = fmin(x0, gx);
+            x1 = fmax(x1, gx + v.glyphs[i].advance_x / 64.0 * scale);
         }
-        advance = v.advance_x / 64.0 * scale;
+        clusters += v.glyph_count > 0;
+        advance = v.advance_x / 64.0 * scale + spacing * clusters;
         ascent = v.ascent / 64.0 * scale;
         descent = v.descent / 64.0 * scale;
         os64_text_run_release(run);
@@ -2393,8 +2418,13 @@ static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, 
                                     w->npieces + 1, sizeof(*w->pieces));
     if (status != SVG_OK)
         return status;
+    // The box spans the glyphs' cells and the pen's travel; the reach is
+    // text_chunk_end's.
     double y = pen_y + shift * scale;
-    w->pieces[w->npieces++] = (TextPiece){k, *pen_x, *pen_x + advance, y - ascent, y + descent};
+    x0 = fmin(x0, *pen_x + advance);
+    x1 = fmax(x1, *pen_x + advance);
+    double reach = clusters > 1 && advance < 0 ? *pen_x : *pen_x + advance;
+    w->pieces[w->npieces++] = (TextPiece){k, x0, x1, y - ascent, y + descent, *pen_x, reach};
     *pen_x += advance;
     return SVG_OK;
 }
@@ -2443,7 +2473,7 @@ static svg_status_t text_place(TextWork *w, TextLayout *l)
             if (opens) {
                 if (!chunk || !isnan(p[0]) || !isnan(p[1])) {
                     if (chunk)
-                        text_chunk_end(w, l, anchor, chunk_x0, pen_x, glyph0, piece0);
+                        text_chunk_end(w, l, anchor, chunk_x0, glyph0, piece0);
                     pen_x = isnan(p[0]) ? pen_x : p[0];
                     pen_y = isnan(p[1]) ? pen_y : p[1];
                     chunk = true;
@@ -2462,7 +2492,7 @@ static svg_status_t text_place(TextWork *w, TextLayout *l)
         l->segments[k].count = l->nglyphs - l->segments[k].first;
     }
     if (chunk)
-        text_chunk_end(w, l, anchor, chunk_x0, pen_x, glyph0, piece0);
+        text_chunk_end(w, l, anchor, chunk_x0, glyph0, piece0);
     for (size_t i = 0; i < w->npieces; ++i) {
         const TextPiece *p = &w->pieces[i];
         svg_bounds_t *boxes[] = {&l->segments[p->segment].box, &l->box};

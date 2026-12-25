@@ -138,9 +138,10 @@ typedef struct {
     bool empty; /* No geometry; distinct from a point or a zero-width/height path. */
     double min_x, min_y, max_x, max_y;
 } svg_bounds_t;
-/* One glyph's contours in the provider's outline units, filled by the leaf's
- * style as a path's are. Equal identities promise equal commands for the
- * life of the process: a raster key carries the identity, never the
+/* One glyph's contours in the provider's outline units, painted by the
+ * leaf's style as a path's are, but filled nonzero whatever the style's
+ * fill rule, as glyphs are filled. Equal identities promise equal commands
+ * for the life of the process: a raster key carries the identity, never the
  * commands. Each outline begins a subpath of its own, at its origin when its
  * first command draws; a command after CLOSE continues from the closed
  * subpath's start. */
