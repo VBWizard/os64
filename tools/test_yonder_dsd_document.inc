@@ -5,8 +5,9 @@
  * anywhere and the page's verbs act on a host the parser still holds open.
  * Each case asserts the tree Chrome 159 makes of the same markup, captured
  * (MEMBERS.md § Declarative shadow roots in the document, as built), but
- * for a host moved into another frame's document, where DEBTS.md books the
- * difference and the case gives Chrome's tree in a comment. libhtml's own
+ * for a host moved into another frame's document before its template's
+ * start tag, where DEBTS.md books the difference and the case gives
+ * Chrome's tree in a comment. libhtml's own
  * cases of the parse are tools/test_html_dsd_document.inc. */
 
 /* The script every case's page starts with: `log` for the root's scripts,
@@ -118,13 +119,11 @@ static void dsd_document_action_cases(void) {
                  "d.body.append(h);window.KD=d;log.push('in-d:'+d.body.contains(keep))</script><i>in-h</i> | parent:BODY"),
           "declarative document: a host a made document adopts before its template still gets its root");
     /* Into a frame's document, another arena of the lifetime group, the
-     * parser does not build (DEBTS.md, "A parser does not build into another
-     * frame's arena"): its later links under the adopted host are refused
-     * one by one and the rest of the page is parsed. Chrome 159 parses on
-     * into the host where it now is: root <p>a</p><script/><p>b</p>, light
-     * child <i>in-h</i>, in the frame's document. The adopted host keeps
-     * its slot, so the template still on the open stack reads a live root
-     * when it leaves. */
+     * parser builds on where the host now is (libhtml tree.c, attach), as
+     * Chrome 159 does: root <p>a</p><script/><p>b</p>, light child
+     * <i>in-h</i>, in the frame's document. The adopted host keeps its
+     * slot, so the template still on the open stack reads a live root when
+     * it leaves. */
     if (s_frames_switch) {
         check(dsd_is(dsd_page("<div id=h><template shadowrootmode=open><p>a</p><script>log.push('ran');keep=h;"
                               "var f=document.createElement('iframe');document.body.append(f);"
@@ -132,8 +131,8 @@ static void dsd_document_action_cases(void) {
                               "</script><p>b</p></template><i>in-h</i></div><p>after</p>"),
                      "ran,in-f:true | root:<p>a</p><script>log.push('ran');keep=h;var f=document.createElement('iframe');"
                      "document.body.append(f);f.contentDocument.body.append(h);"
-                     "log.push('in-f:'+f.contentDocument.body.contains(keep))</script> | light: | parent:BODY"),
-              "declarative document: a host adopted into a frame's document is not built into; the page goes on");
+                     "log.push('in-f:'+f.contentDocument.body.contains(keep))</script><p>b</p> | light:<i>in-h</i> | parent:BODY"),
+              "declarative document: a host adopted into a frame's document is built into; the page goes on");
         /* The frame goes too, its document with it, before the template's
          * end tag: the host is the page arena's slot, held by the open
          * stack. */
@@ -144,11 +143,11 @@ static void dsd_document_action_cases(void) {
                      "ran | root:- | light:- | parent:-"),
               "declarative document: a host adopted into a frame's document that then goes leaves the parse sound");
         /* Adopted into the frame's document before its template's start
-         * tag, the host is no declarative host: its template is an
-         * ordinary one, and like every later link of the parse under the
-         * host it is left out, so the frame's host has no root (a root
-         * here would be made in the page's arena and its slot booked on
-         * the page's document). The frame then goes and the page reports a
+         * tag, the host is no declarative host (tree.c
+         * declarative_template asks whether the page's arena owns it): its
+         * template is an ordinary one, linked under the host in the
+         * frame's document with the rest of its markup, so the frame's
+         * host has no root. The frame then goes and the page reports a
          * slot change, under the host build's slot poison. Chrome 159 makes
          * the root there: root <p>a</p>, light <script/><i>in-h</i>, in
          * the frame's document. */

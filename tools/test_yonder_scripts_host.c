@@ -23932,6 +23932,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_svg_measure.inc"
+#include "test_yonder_frames_into.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23950,8 +23951,9 @@ int main(void)
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules, its navigations, its srcdoc documents, the
-         * about:blank a script asks for, its sandbox and the abort of its
-         * document at a navigation's start alone; =abort that abort alone;
+         * about:blank a script asks for, its sandbox, the abort of its
+         * document at a navigation's start and the page's parser building
+         * into it alone; =abort that abort alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23968,12 +23970,16 @@ int main(void)
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
-         * the pages read by eye that show them, =reveal
+         * the pages read by eye that show them, =into the page's parser
+         * building into a frame's document a script moved its element
+         * into, =reveal
          * scrollIntoView through frames and the page read by eye, =all
          * a frame's document.all read from its parent, and =fragments an
          * address's fragment at every door, a frame's among them. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
-        if (os64_streq(only,"fragments")) {
+        if (os64_streq(only,"into")) {
+            frames_into_cases();
+        } else if (os64_streq(only,"fragments")) {
             fragment_door_cases();
         } else if (os64_streq(only,"input")) {
             frames_input_cases();
@@ -24056,6 +24062,7 @@ int main(void)
             frames_blob_cases();
             frames_svg_measure_cases();
             frames_abort_cases();
+            frames_into_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
         } else if (os64_streq(only,"load")) {
@@ -24538,6 +24545,7 @@ int main(void)
     frames_blob_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
+    frames_into_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

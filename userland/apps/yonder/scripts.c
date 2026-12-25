@@ -3641,7 +3641,18 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     // An import map does, until it is registered, as HTML executes one at
     // once, so the modules after it resolve through it.
     Item *map;
-    if (s == NULL || s->dead || sandbox_refuses_script(s, script))
+    if (s == NULL || s->dead)
+        return YONDER_STOP_RESUME;
+    // One a script moved into another document's tree before the parser
+    // finished it is over (HTML's prepare: the parser's document is not the
+    // element's): marked started, so it never runs wherever it goes next,
+    // and nothing is fetched or waited for.
+    if (os64_html_node_document(script) != s->doc->document) {
+        if (s->dom != NULL)
+            (void)os64_dom_script_start(s->dom, script);
+        return YONDER_STOP_RESUME;
+    }
+    if (sandbox_refuses_script(s, script))
         return YONDER_STOP_RESUME;
     if (not_classic(s, script, true, &map) || nomodule(s, script)) {
         if (map == NULL || s->dead)

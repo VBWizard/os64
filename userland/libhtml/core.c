@@ -181,15 +181,20 @@ void d_transfer_blocks(HDoc *to, HDoc *from)
     from->iframes = 0;
     from->pub.arena_bytes = sizeof(*from);
 }
-void *h_alloc(os64_html_parser_t *p, size_t size)
+/* h_alloc, in arena `d`. */
+static void *d_alloc_for(os64_html_parser_t *p, HDoc *d, size_t size)
 {
     if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
-    void *out = d_alloc(p->d, size, &why);
+    void *out = d_alloc(d, size, &why);
     if (!out)
         h_refuse(p, why);
     return out;
+}
+void *h_alloc(os64_html_parser_t *p, size_t size)
+{
+    return d_alloc_for(p, p->d, size);
 }
 static void block_unlink(HBlock **list, HBlock *b)
 {
@@ -671,7 +676,8 @@ char *h_copy(os64_html_parser_t *p, const char *s, size_t n)
             out[i] = s[i];
     return out;
 }
-bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
+/* h_buf_bytes, growing the buffer in arena `d`. */
+static bool buf_bytes(os64_html_parser_t *p, HDoc *d, HBuf *b, const char *s, size_t n)
 {
     if (p->status->refusal)
         return false;
@@ -689,7 +695,7 @@ bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
             }
             cap *= 2;
         }
-        char *out = h_alloc(p, cap);
+        char *out = d_alloc_for(p, d, cap);
         if (!out)
             return false;
         for (size_t i = 0; i < b->len; i++)
@@ -707,9 +713,13 @@ bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
     b->s[b->len] = 0;
     return true;
 }
-bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
+bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
 {
-    char s[4];
+    return buf_bytes(p, p->d, b, s, n);
+}
+/* `c` as UTF-8 in `s`; its length. */
+static size_t h_utf8(uint32_t c, char s[4])
+{
     size_t n;
     if (c < 0x80) {
         s[0] = (char)c;
@@ -730,7 +740,12 @@ bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
         s[3] = (char)(0x80 | (c & 63));
         n = 4;
     }
-    return h_buf_bytes(p, b, s, n);
+    return n;
+}
+bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
+{
+    char s[4];
+    return h_buf_bytes(p, b, s, h_utf8(c, s));
 }
 /* DOM.md's "grow in place". A text node's bytes are a block of the node's
  * own once its private word holds a capacity, and the tree can be read
@@ -740,12 +755,11 @@ bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
  * the old one is retired. A pin older than the block never saw it, and the
  * block the move makes is newer than every pin, so a text node is moved
  * once for each snapshot taken, not once for each character. */
-bool h_text_put(os64_html_parser_t *p, HNode *n, uint32_t c)
+bool h_text_put(os64_html_parser_t *p, HDoc *d, HNode *n, uint32_t c)
 {
-    HDoc *d = p->d;
     size_t *cap = h_word(n);
     if (*cap && pinned_since(d, ((HBlock *)n->text - 1)->stamp)) {
-        char *own = h_alloc(p, *cap);
+        char *own = d_alloc_for(p, d, *cap);
         if (!own)
             return false;
         for (size_t i = 0; i < n->text_len; i++)
@@ -754,7 +768,8 @@ bool h_text_put(os64_html_parser_t *p, HNode *n, uint32_t c)
         n->text = own;
     }
     HBuf b = {*cap ? (char *)n->text : NULL, n->text_len, *cap};
-    if (!h_buf_put(p, &b, c))
+    char s[4];
+    if (!buf_bytes(p, d, &b, s, h_utf8(c, s)))
         return false;
     n->text = b.s;
     n->text_len = b.len;
@@ -841,6 +856,12 @@ void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *n)
 HNode *h_current(os64_html_parser_t *p)
 {
     return p->stack.n ? p->stack.v[p->stack.n - 1] : p->root;
+}
+const HNode *h_birth_document(const os64_html_parser_t *p)
+{
+    if (p->second)
+        return p->root;
+    return p->d->node_document ? p->d->node_document : p->d->pub.document;
 }
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
 {
@@ -1050,6 +1071,7 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
                         : (HNode *)os64_html_node_document(parent);
     bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) d_document_walk(n, document);
+    h_meta(n)->flags |= H_NODE_LINKED;
     d_linking(d, parent, n);
     n->parent = parent;
     n->next = before;
@@ -1616,9 +1638,10 @@ static void end_at_cut(os64_html_parser_t *p)
 }
 /* Whether an element a document of its own's parser may link under next is
  * owned by another arena of the group: a verb adopted it into another
- * binding's document. The parser's links would be made in that arena's
- * tree and told to its listener, with counts the parser keeps in its own;
- * that is not built (DEBTS.md), so the parse refuses instead. What the tree
+ * binding's document. The tree builder's links into another member
+ * (tree.c, attach) are not proved for these parsers, whose birth document
+ * and ledger differ from a page parser's (DEBTS.md), so the parse refuses
+ * instead. What the tree
  * builder may link under, clone or tie a control to next is an open
  * element or an open template's contents (which a verb can adopt without
  * its template), the head or form element, an element in the formatting

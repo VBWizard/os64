@@ -208,17 +208,55 @@ static bool push_open(os64_html_parser_t *p, HNode *n)
  * stack of open elements is what makes a link sound: nothing is put under
  * its own descendant, and nothing lies deeper than h_depth_limit. A verb that
  * moves a node between two calls voids that (HDoc.disturbed), and from then
- * on a link is held to the verbs' rules and its walks are charged as work.
+ * on a link is held to the verbs' rules and its walks are charged as work:
+ * all of them inside the parser's member, and for a link into another the
+ * verbs' insertion test, once (it walks the node's subtree and the parent's
+ * ancestors; the insert and any adoption that follow walk them again
+ * uncharged).
  *
  * False when the link was not made. A node that would lie too deep refuses
  * the parse; any other rule leaves the node where it was and the parse goes
  * on, as the standard's parser goes on whatever a script did to its tree.
  *
  * Either way a link made is told to the document's listener, and so is a
- * node taken out, as a verb's would be (html.h, THE LISTENER). */
+ * node taken out, as a verb's would be (html.h, THE LISTENER).
+ *
+ * A verb can also have moved one of the parser's nodes into another member
+ * of the lifetime group, or one of another member's under the parser's: a
+ * link that crosses members is then the verb's insert in the parent's
+ * document, because HTML's insertion is DOM's insert, which adopts a node of
+ * another document (DOM § 4.2.3). The node's document hears it leave and the
+ * parent's hears it arrive adopted, and each one's version, ranges, counts
+ * and slots follow it. A node of another document of the parser's own
+ * member, which a link moves without a removal record, is told as adopted
+ * too.
+ *
+ * Neither holds for a node the parser has just made (born: never linked,
+ * and still in the document it was made in, h_birth_document). The standard
+ * creates that one in its parent's document, so it arrives there as one of
+ * that document's own: across members it is given to the parent's member
+ * first, with nothing to tell because it has no parent. */
 static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n)
 {
     HDoc *d = p->d;
+    bool born = !(h_meta(n)->flags & H_NODE_LINKED) && os64_html_node_document(n) == h_birth_document(p);
+    if (d->disturbed && (d_node_document_owner(parent) != d || d_node_document_owner(n) != d)) {
+        HDoc *to = d_node_document_owner(parent);
+        /* Tested before the born node is given away, so a refused link
+         * leaves it where it was, with its form record still the parser's. */
+        uint64_t steps = 0;
+        int64_t verdict = d_may_insert(to, parent, n, before, &steps);
+        h_work(p, steps);
+        if (verdict == OS64_HTML_OK && p->status->refusal)
+            return false;
+        if (verdict == OS64_HTML_OK && born)
+            verdict = os64_html_adopt(&to->pub, (HNode *)os64_html_node_document(parent), n);
+        if (verdict == OS64_HTML_OK)
+            verdict = os64_html_insert(&to->pub, parent, n, before);
+        if (verdict == OS64_HTML_TOO_DEEP)
+            h_refuse(p, verdict);
+        return verdict == OS64_HTML_OK;
+    }
     HSeen seen;
     d_seen(d, parent, n, before, &seen);
     if (!d->disturbed) {
@@ -226,6 +264,8 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
         d_tell_placed(d, parent, n, before, NULL, &seen, true);
         return true;
     }
+    if (!born)
+        seen.adopted_from = d_adopted_from(os64_html_node_document(n), parent);
     uint64_t steps = 0;
     int64_t verdict = d_place(d, parent, n, before, &steps);
     h_work(p, steps);
@@ -235,12 +275,19 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
         d_tell_placed(d, parent, n, before, NULL, &seen, true);
     return verdict == OS64_HTML_OK;
 }
+/* A node the parser takes out. One a verb moved into another member's tree
+ * is taken out by that member's removal, as attach's crossing link is put
+ * in by its insert; that removal's own walks are not charged to the parse. */
 static void detach(os64_html_parser_t *p, HNode *n)
 {
     HDoc *d = p->d;
     HNode *parent = n->parent, *prev = n->prev, *next = n->next;
     if (!parent)
         return;
+    if (d->disturbed && d_node_document_owner(n) != d) {
+        (void)os64_html_remove(&d_node_document_owner(n)->pub, n);
+        return;
+    }
     if (!d->disturbed)
         h_detach(d, n);
     else {
@@ -521,13 +568,21 @@ static void insert_character(os64_html_parser_t *p, uint32_t c)
         if (!n)
             return;
         n->text = "";
-        if (h_text_put(p, n, c))
+        if (h_text_put(p, p->d, n, c))
             attach(p, parent, before, n);
         return;
     }
+    /* A text a verb moved into another member's tree grows there, in place
+     * as the parser's own does: its bytes in that member's arena, its
+     * version moved for that member's readers and its change told to that
+     * member's listener. An append moves no range (DOM's replace data
+     * moves only boundaries past the offset, here the end). */
+    HDoc *owner = p->d->disturbed ? d_node_document_owner(n) : p->d;
+    if (owner != p->d)
+        d_version_advance(owner);
     size_t had = n->text_len;
-    if (h_text_put(p, n, c))
-        d_tell_text(p->d, n, n->text, had, true);
+    if (h_text_put(p, owner, n, c))
+        d_tell_text(owner, n, n->text, had, true);
 }
 static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
 {
@@ -662,6 +717,23 @@ static void ordinary_end(os64_html_parser_t *p, const char *name)
         }
     }
 }
+/* A node the parser makes for `intended`, the parent the standard names
+ * for it, is made in that parent's document (HTML § 13.2.6.1, create an
+ * element for a token). One a verb has carried into another document is
+ * given the node before anything is put under it, so what is put there
+ * never visits the parser's document. NULL, and the parse refused, when
+ * the node cannot be given. */
+static HNode *for_parent(os64_html_parser_t *p, HNode *n, HNode *intended)
+{
+    const HNode *document = n && p->d->disturbed ? os64_html_node_document(intended) : NULL;
+    if (!document || document == h_birth_document(p))
+        return n;
+    int64_t verdict = os64_html_adopt(&d_node_document_owner(intended)->pub, (HNode *)document, n);
+    if (verdict == OS64_HTML_OK)
+        return n;
+    h_refuse(p, verdict);
+    return NULL;
+}
 /* The adoption agency's links. The furthest block, with a clone of each
  * formatting element between it and `format` above it, goes to `ancestor`'s
  * place; the block's children go under a clone of `format`, and that under
@@ -692,7 +764,7 @@ static HNode *adopt(os64_html_parser_t *p, HNode *format, size_t furthest, HNode
             remove_index(p, &p->stack, index);
             continue;
         }
-        HNode *copy = clone(p, node, false);
+        HNode *copy = for_parent(p, clone(p, node, false), ancestor);
         if (!copy)
             return NULL;
 
@@ -995,8 +1067,9 @@ static const HAttr *token_attr(const HToken *t, const char *name)
  * arena does not own (a script moved it into another frame's document) is
  * no declarative host, as os64_html_attach_shadow refuses one: the root
  * would be made here and booked against this document while it hangs from
- * a node of another, and the ordinary template that results is left out of
- * that document as every later link of this parse under the host is. */
+ * a node of another. The ordinary template that results is linked under
+ * the host in that document, as the rest of the parse there is (attach);
+ * other browsers make the root there (DEBTS.md). */
 static bool declarative_template(os64_html_parser_t *p, HToken *t)
 {
     const HAttr *mode = token_attr(t, "shadowrootmode");
