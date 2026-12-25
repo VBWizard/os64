@@ -4833,6 +4833,17 @@ static void input_validation(void) {
     input_key('\r');
     check(probe_text_is("log","invalid m|submit|invalid c|submit|invalid m"),"validation: Enter is validated too");
     probe_drop();
+    /* With no submit button Enter's form submits itself, validated the
+     * same; the default button's case above is that button's activation. */
+    probe_page("<form action=/send><input id=need name=n required></form><p id=log>-</p>"
+        "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+        "document.forms[0].addEventListener('invalid',function(e){note('invalid '+e.target.name)},true);"
+        "document.forms[0].addEventListener('submit',function(e){note('submit');e.preventDefault()});</script>",true);
+    script_turn();
+    os64_ui_set_focus(&g.ui,probe_field("need")->w); inputs_run();
+    input_key('\r');
+    check(probe_text_is("log","invalid n"),"validation: Enter in a form with no submit button is validated too");
+    probe_drop();
     /* Validated once, before submit: a submit listener that empties a
      * required field (the hash-then-clear login) is still sent. */
     probe_page("<form action=/send><input id=pw name=p required><button id=go>Go</button></form>"

@@ -695,9 +695,9 @@ mutants = [
      (DOM,)),
     # P4a. yonder: a person's submission validated, the report, the refusal's sentence
     ('person-submit-unvalidated', YONDER_C,
-     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
-     '                    (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated)))\n'
-     '                    break;', (SCRIPTS,)),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
      '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
      '        if (control < 0 || (false && !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)) ||',
@@ -1035,9 +1035,9 @@ mutants = [
     ('key-repeat-never', YONDER_C, '    key.repeat = id == s_key_down;', '    key.repeat = false;', (SCRIPTS,)),
     ('key-repeat-sticky', YONDER_C, '    if (!down && key_id(ev) == s_key_down)\n        s_key_down = 0;\n', '', (SCRIPTS,)),
     ('beforeinput-cancel-ignored', YONDER_C,
-     '        if (page_event_in(p, &input, node, control_types()) || !input_holds(&hold))\n            return true;',
-     '        if ((page_event_in(p, &input, node, control_types()) && false) || !input_holds(&hold))\n            return true;',
-     (SCRIPTS,)),
+     '        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))\n            return true;',
+     '        if ((page_event_in(p, &input, focused, control_types()) && false) || !input_holds(&hold))\n'
+     '            return true;', (SCRIPTS,)),
     ('beforeinput-every-field', YONDER_C, ' && !c->readonly && control_edits_text(c)) {', ' && !c->readonly) {', (SCRIPTS,)),
     ('enter-textarea-submits', YONDER_C,
      '    if (c->element == OS64_PAGE_EL_TEXTAREA || (c->element == OS64_PAGE_EL_INPUT && c->input == OS64_PAGE_INPUT_COLOR))',
@@ -1046,11 +1046,43 @@ mutants = [
      '    if (fw->kind == FW_FILE) {', (SCRIPTS,)),
     ('enter-disabled-acts', YONDER_C, '    if (c->disabled)\n        return true;\n    if (fw->kind == FW_BUTTON',
      '    if (fw->kind == FW_BUTTON', (SCRIPTS,)),
-    ('implicit-no-default-click', YONDER_C, '        if (button != NULL) {\n            Input click = *in;',
-     '        if (false) {\n            Input click = *in;', (SCRIPTS,)),
+    ('implicit-no-default-click', YONDER_C, '        if (button != NULL) {\n            // From the click on,',
+     '        if (false) {\n            // From the click on,', (SCRIPTS,)),
     ('implicit-click-cancel-ignored', YONDER_C,
-     '            if (page_event_in(p, &ev, button->node, control_types()) || !input_holds(&hold))',
-     '            if ((page_event_in(p, &ev, button->node, control_types()) && false) || !input_holds(&hold))', (SCRIPTS,)),
+     '            if (!page_event_in(p, &ev, node, control_types()) && input_holds(&hold) && s_activating == node)',
+     '            if (((void)page_event_in(p, &ev, node, control_types()), true) && input_holds(&hold) &&\n'
+     '                s_activating == node)', (SCRIPTS,)),
+    # Round 1's rules (input_enter_mutations names the cells). Enter's
+    # submission after its click is the clicked button's activation: found
+    # again from the field instead, the form's default as the listeners left
+    # it submits (insert at click, rmbutton at click).
+    ('implicit-default-found-again', YONDER_C,
+     '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else\n'
+     '                control = -1;\n            activating_let_go(NULL);\n        }', (SCRIPTS,)),
+    # The clicked node held from the click to the end of its activation:
+    # never taken, the let-go releases a node not held; never let go, the
+    # page is freed with it held. libhtml's own guard ends the run at the
+    # first cell through a default button (insert at keydown).
+    ('implicit-hold-never-taken', YONDER_C, '            os64_html_hold(in->doc, node);\n            s_activating = node;',
+     '            s_activating = node;', (SCRIPTS,)),
+    ('implicit-hold-never-let-go', YONDER_C,
+     '        os64_html_release(s_activating_doc, s_activating);\n        s_activating = NULL;',
+     '        s_activating = NULL;', (SCRIPTS,)),
+    # After keydown the keypress goes where the focus is (rmfield, movefield
+    # and rmform at keydown: keypress at BODY).
+    ('keypress-focus-not-read', YONDER_C,
+     '    if (known && yonder_scripts_focused(page_host(p), &now) && now != focused)\n        target = now',
+     '    if (false && known && yonder_scripts_focused(page_host(p), &now) && now != focused)\n        target = now',
+     (SCRIPTS,)),
+    # After keypress the field is kept (movefield at keypress: the moved
+    # field still submits its new form) and beforeinput goes where the focus
+    # is (the same cell: beforeinput at BODY).
+    ('field-read-again-after-keypress', YONDER_C,
+     '    return enter_default(p, form_widget_of(target), &key, edited);',
+     '    return enter_default(p, form_widget_of(edited), &key, edited);', (SCRIPTS,)),
+    ('beforeinput-at-field', YONDER_C, '        if (page_event_in(p, &input, focused, control_types())',
+     '        if (page_event_in(p, &input, node, control_types())', (SCRIPTS,)),
     ('keyed-click-placed', YONDER_C, '    if (keyed) {\n        // A click a key made has no place',
      '    if (false) {\n        // A click a key made has no place', (SCRIPTS,)),
     ('input-plain', YONDER_C, '            kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);',

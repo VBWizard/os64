@@ -324,8 +324,9 @@ mutants = [
      '            (void)0;\n        }\n        if (sample->event.button != 0) return;', CASES),
     # A submit control's keyboard activation and Enter validate first.
     ('frame-button-unvalidated', YONDER,
-     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||',
-     '            if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', CASES),
     ('frame-implicit-unvalidated', YONDER,
      '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
      '        if (control < 0 || !(validated = true) ||', CASES),
@@ -358,19 +359,27 @@ mutants = [
      '    if (!quiet)\n        yonder_diag_failed(frames_diag(p), "sandbox",',
      '    if ((void)quiet, true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
     ('frame-button-sandbox-late', YONDER,
-     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
-     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))', CASES),
     ('frame-implicit-sandbox-late', YONDER,
      '        if (form_sandbox_refuses(p, false))\n            return;\n        const os64_page_control_t *button',
      '        if (false)\n            return;\n        const os64_page_control_t *button', CASES),
     # Enter in a frame: the default button's keyed click, which a cancel
-    # ends, and the beforeinput, which a cancel ends.
-    ('frame-implicit-no-default-click', YONDER, '        if (button != NULL) {\n            Input click = *in;',
-     '        if (false) {\n            Input click = *in;', CASES),
+    # ends, then the clicked button's own activation (fi_enter's row t3: a
+    # click listener puts a submit button before it, and it still submits),
+    # and the beforeinput, which a cancel ends.
+    ('frame-implicit-no-default-click', YONDER, '        if (button != NULL) {\n            // From the click on,',
+     '        if (false) {\n            // From the click on,', CASES),
+    ('frame-default-found-again', YONDER,
+     '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else\n'
+     '                control = -1;\n            activating_let_go(NULL);\n        }', CASES),
     ('frame-beforeinput-cancel-ignored', YONDER,
-     '        if (page_event_in(p, &input, node, control_types()) || !input_holds(&hold))\n            return true;',
-     '        if ((page_event_in(p, &input, node, control_types()) && false) || !input_holds(&hold))\n            return true;',
-     CASES),
+     '        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))\n            return true;',
+     '        if ((page_event_in(p, &input, focused, control_types()) && false) || !input_holds(&hold))\n'
+     '            return true;', CASES),
     ('frame-door-scripting-only', FRAMES,
      '        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL',
      '        if (names == 0 || !c->scripting || c->load != NULL', CASES),
