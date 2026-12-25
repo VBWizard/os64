@@ -9101,8 +9101,9 @@ static struct {
     os64_page_t *model;
     garb_cascade_t *cascade;
     flow_tree_t *tree;
-    // The tree's count among the trees given (s_trees_given), which a
-    // frame's view compares (frame_view_box).
+    // The tree's count among the trees given (s_trees_given), by which a
+    // reader knows a later tree from the one it last read, even at the
+    // same address.
     uint64_t tree_given;
     Sheet **sheets;
     int32_t nsheets, ready;
@@ -13572,6 +13573,7 @@ static void stream_drop(void)
     window_host_going(g.stream.scripts);
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
+    yonder_svg_measures_free(g.stream.page.svg_measures);
     // A load that never became a page writes its record here, with what it
     // got as far as; one that did took its record with it (stream_finish).
     // The host borrows the record (its storage's last commit writes
@@ -30262,8 +30264,12 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
         if (p->svg_measures == NULL)
             return OS64_GEOMETRY_NO_MEMORY;
     }
+    // The scenes are keyed on the given count of the tree read: a page not
+    // on screen is read from the one measured beside it, whose count is the
+    // measure's; a tree with neither keeps no scene.
+    uint64_t given = tree == s_measured.tree ? s_measured.tree_given : tree == p->tree ? p->tree_given : 0;
     double answer[4];
-    svg_status_t status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, p->tree_given, env.zoom, node,
+    svg_status_t status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node,
                                           memory, cancelled, cancel_context, answer);
     switch (status) {
     case SVG_OK:
@@ -32869,6 +32875,16 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.sheets_changed = found->sheets_changed;
     found->sheets = NULL;
     found->nsheets = found->sheets_waiting = found->sheets_ready = 0;
+    // The measure scenes a parse-time getBBox made, with what they are
+    // charged (the stream's page has no raster variants, and a query's
+    // scratch is freed in the query).
+    fresh.svg_measures = found->svg_measures;
+    fresh.svg_bytes = found->svg_bytes;
+    fresh.svg_peak = found->svg_peak;
+    found->svg_measures = NULL;
+    found->svg_bytes = 0;
+    if (fresh.svg_measures != NULL)
+        yonder_svg_measures_ledger(fresh.svg_measures, &(os64_geometry_memory_t){&fresh, svg_allocate, svg_free});
     g.stream.scripts = NULL;
     g.stream.state = NULL;
     // WHAT THE PAGE MEANS, from the tree and the address it came from —
@@ -33763,8 +33779,8 @@ static os64_geometry_status_t __attribute__((noinline)) svg_allocate(void *ctx, 
     const void *caller = __builtin_return_address(0);
     Page *p = ctx;
     *out = NULL;
-    // The raster variants go first, then the measure tables (which keep
-    // one answering, svg.h).
+    // The raster variants go first, then the measure tables (none while a
+    // read answers from one, svg.h).
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_cache_trim(p->svg_cache);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)

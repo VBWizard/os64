@@ -166,8 +166,8 @@ void os64_dom_set_svg_measure(os64_dom_t *dom, os64_dom_svg_measure_provider_t p
 /* SVGRECT (SVG 2 § 4.6.8, Geometry Interfaces' DOMRect by another name):
  * four WebIDL floats, kept as floats, so a number written is read back as
  * the nearest a float holds, as a browser's reads it. An object is made by
- * getBBox and createSVGRect in the realm of the function called, which is
- * the element's own (a frame's element answers its frame's SVGRect). Its
+ * getBBox and createSVGRect in the realm of the function called (a frame's
+ * element, called through its own prototype, answers its frame's SVGRect). Its
  * constructor stays the row's Illegal one. */
 static JSClassID svg_rect_slot;
 typedef struct { float v[4]; } SvgRect;
@@ -202,7 +202,9 @@ static JSValue svg_rect_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     if (!(magic & D_SET)) return JS_NewFloat64(ctx, (double)r->v[which]);
     double v;
     if (JS_ToFloat64(ctx, &v, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
-    if (!isfinite(v))
+    // WebIDL's float: a number whose nearest float would be infinite (from
+    // halfway past the largest float) is as non-finite as an infinity.
+    if (!isfinite(v) || fabs(v) >= 0x1.ffffffp+127)
         return JS_ThrowTypeError(ctx, "Failed to set the '%s' property on 'SVGRect': The provided float value is non-finite.",
                                  kRectNames[which]);
     r->v[which] = (float)v;
@@ -211,10 +213,10 @@ static JSValue svg_rect_member(JSContext *ctx, JSValueConst self, int argc, JSVa
 
 /* getBBox (SVG 2 § 5.4.1): an SVGGraphicsElement's box from the measure
  * provider of the document that owns it. An element whose document's
- * window has gone (its frame removed: the departure struck the provider)
- * draws nothing and is answered zeros, as the provider answers an element
- * that draws nothing; a live window with no provider is the host's
- * omission and throws. */
+ * window has gone (its frame removed, from the task that removed it on) or
+ * that can take no work draws nothing and is answered zeros without
+ * asking, as the provider answers an element that draws nothing; a live
+ * window with no provider is the host's omission and throws. */
 static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)argc; (void)argv; (void)magic;
@@ -226,8 +228,6 @@ static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
         return JS_ThrowTypeError(ctx, "Illegal invocation");
     double box[4] = {0, 0, 0, 0};
     os64_dom_t *owner = d_owner(dom, n);
-    // A document whose window has gone (its frame removed in this very
-    // task, too) draws nothing, so it measures nothing.
     if (owner == NULL || !d_delivery_active(owner) || d_window_gone(owner)) return svg_rect_new(ctx, box);
     if (!owner->svg_measure) return d_error(ctx, "InvalidStateError", "No SVG geometry provider");
     if (cancelled(owner)) return d_error(ctx, "InvalidStateError", "SVG query requires a live script budget");

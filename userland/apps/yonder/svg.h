@@ -64,11 +64,12 @@ bool yonder_svg_size(const os64_html_node_t *, int32_t *, int32_t *);
 // THE MEASURE SCENES (getBBox): a table of boxes per laid-out svg root,
 // made from the scene its drawing is made from at the first measuring
 // read and kept while its key holds: the document's version, the layout
-// tree and the style generation the caller names (its Page's trees
-// given), the zoom and the root's content box. At most YONDER_SVG_MEASURE_SCENES tables and
-// YONDER_SVG_MEASURE_BYTES of them, charged to `memory` (the Page's SVG
-// ledger): a table past either goes least recently read first, a stale
-// one at once. Window-serialized, as the raster cache.
+// tree and the generation the caller names for it (its count among the
+// trees given; 0 keeps no table), the zoom and the root's content box. At
+// most YONDER_SVG_MEASURE_SCENES tables and YONDER_SVG_MEASURE_BYTES of
+// them, charged to `memory` (the Page's SVG ledger): a table past either
+// goes least recently read first, a stale one at the next read.
+// Window-serialized, as the raster cache.
 #define YONDER_SVG_MEASURE_SCENES 8
 #define YONDER_SVG_MEASURE_BYTES ((size_t)16 << 20)
 typedef struct yonder_svg_measures yonder_svg_measures_t;
@@ -82,7 +83,8 @@ void yonder_svg_measures_ledger(yonder_svg_measures_t *, const os64_geometry_mem
 void yonder_svg_measures_trim(yonder_svg_measures_t *);
 // `node`'s box in its own user space, stroke excluded, into box[4]: the
 // drawn scene's answer for an element it holds; a path's or shape's own
-// geometry for one it leaves out (defs, symbol, clipPath) whose chain has
+// geometry for one it leaves out (under an element the drawing takes as no
+// group, defs and a among them) whose chain has
 // no display: none; zeros for anything else (not rendered, text, detached).
 // `scratch` is the preparation's memory; a table is `measures`' own.
 svg_status_t yonder_svg_bbox(yonder_svg_measures_t *, const os64_html_document_t *,

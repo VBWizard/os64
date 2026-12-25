@@ -65,7 +65,7 @@ static void svg_measure_cases(void)
         /* Detached: not rendered, zeros. */
         "var d=document.createElementNS(NS,'rect');d.setAttribute('width','9');"
         "if(box(d.getBBox())!=='0,0,0,0')bad.push('detached '+box(d.getBBox()));"
-        /* A box read a thousand times answers from one scene. */
+        /* A box read a thousand times keeps its answer. */
         "for(var i=0;i<1000;i++)if(r.getBBox().width!==80){bad.push('repeat');break}"
         "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
         "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>",true);
@@ -73,6 +73,37 @@ static void svg_measure_cases(void)
     if(!probe_text_is("result","passed 37"))fprintf(stderr,"SVG measure: %s console %s\n",probe_text_of("result"),yonder_host_console);
     check(probe_text_is("result","passed 37"),"SVG getBBox: the capture's shapes, groups, use, viewports and the not rendered");
     probe_drop();
+}
+
+/* getBBox from a script the parser runs: the scenes are made on the page
+ * still arriving, go with it when it is shown, and are freed with it when
+ * the navigation is dropped first (the sanitized build's leak check is the
+ * proof of the last). */
+#define SVG_MEASURE_PARSE "<svg width=100 height=50><rect id=r x=3 y=4 width=10 height=12 /></svg><p id=out>-</p>" \
+    "<script>var b=document.getElementById('r').getBBox();" \
+    "document.getElementById('out').textContent=[b.x,b.y,b.width,b.height].join()</script>"
+static void svg_measure_stream_cases(void)
+{
+    loop_page(SVG_MEASURE_PARSE "<p>tail</p>");
+    check(loop_settle() && probe_text_is("out", "3,4,10,12") && g.page.svg_measures != NULL &&
+              g.page.svg_bytes > 0 && g.stream.page.svg_measures == NULL && g.stream.page.svg_bytes == 0,
+          "SVG measure: a parse-time getBBox's scenes go with the page shown, charged to it");
+    check(frames_js("var b=document.getElementById('r').getBBox();"
+                    "document.getElementById('out').textContent=[b.x,b.y,b.width,b.height].join(' ')") &&
+              probe_text_is("out", "3 4 10 12"),
+          "SVG measure: the page shown measures through the scenes it took");
+    /* What they were charged comes back to the page they went with. */
+    yonder_svg_cache_free(g.page.svg_cache);
+    g.page.svg_cache = NULL;
+    yonder_svg_measures_free(g.page.svg_measures);
+    g.page.svg_measures = NULL;
+    check(g.page.svg_bytes == 0, "SVG measure: the scenes' charge is the shown page's to give back");
+    loop_drop();
+    loop_page(SVG_MEASURE_PARSE "<script src=hold.js></script><p>tail</p>");
+    (void)loop_settle();
+    check(g.stream.active && g.stream.page.svg_measures != NULL && g.stream.page.svg_bytes > 0,
+          "SVG measure: a parse-time getBBox makes its scenes on the page still arriving");
+    loop_drop();
 }
 
 /* A frame's svg measures from the frame's layout, into the frame's

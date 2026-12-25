@@ -7,11 +7,10 @@
  * (the Modern Web's row) makes its interface object, a constructor that
  * throws Illegal constructor, its constants on both (enumerable, neither
  * writable nor configurable, as WebIDL puts a constant) and its window
- * property. The table gives no row a member. A member arrives with the slice that
- * makes it work and goes on the prototype a row made (d_name_only_prototype
- * finds it), as SVGGeometryElement's isPointInFill does, and SVGRect's
- * four numbers with getBBox and createSVGRect, which make its objects
- * (svg_geometry.c).
+ * property. The table gives no row a member. A member arrives with the
+ * slice that makes it work and goes on the prototype a row made
+ * (d_name_only_prototype finds it), as SVG's geometry members do
+ * (svg_geometry.c, SVGGeometryElement's isPointInFill for one).
  *
  * A name with nothing behind it is honest where a page can reach its
  * objects only through members that are not there. No object of SVG's

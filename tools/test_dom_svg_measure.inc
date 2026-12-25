@@ -41,6 +41,8 @@ static void dom_svg_measure_cases(void)
         "b.width=-3;assert(b.width===-3,'a negative width is kept');"
         "b.y=0.1;assert(b.y===Math.fround(0.1),'a float, as WebIDL\\'s');"
         "throws('TypeError',()=>{b.x=NaN});throws('TypeError',()=>{b.height=Infinity});"
+        "throws('TypeError',()=>{b.width=1e300});throws('TypeError',()=>{b.width=-3.4028236e38});"
+        "b.width=3.4028235e38;assert(b.width===Math.fround(3.4028235e38),'the largest float is taken');"
         "try{b.x=NaN}catch(e){assert(e.message===\"Failed to set the 'x' property on 'SVGRect': The provided float value is non-finite.\",e.message)}"
         "b.x='7';assert(b.x===7,'ToNumber');"
         "['x','y','width','height'].forEach(function(n){var d=Object.getOwnPropertyDescriptor(SVGRect.prototype,n);"

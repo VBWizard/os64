@@ -2197,9 +2197,8 @@ JSValueConst d_name_only_prototype(const os64_dom_t *, const char *name);
  * table's parents (false for -1). */
 bool d_name_only_inherits(int row, const char *ancestor);
 /* Each SVG tag's row (svg_geometry.c), after d_name_only_prototypes; and
- * the Modern Web's row that gives SVGGeometryElement.prototype its
- * isPointInFill, SVGGraphicsElement.prototype its getBBox,
- * SVGSVGElement.prototype its createSVGRect and SVGRect its members. */
+ * the Modern Web's row that puts SVG's geometry members on their rows'
+ * prototypes. */
 int d_svg_prototypes(os64_dom_t *, JSContext *);
 int d_svg_geometry_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_geometry_install(os64_dom_t *dom, JSContext *ctx);

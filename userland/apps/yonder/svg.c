@@ -41,8 +41,9 @@ typedef struct {
     Instance *instances;
     size_t capacity;
     bool base_checked, clip_geometry, clip_style, query_without_viewport;
-    // A measure scene's (yonder_svg_bbox): geometry alone, so paint, dash,
-    // markers, masks and filters are neither read nor refused.
+    // A measure scene's (yonder_svg_bbox): paint, dash, markers, masks and
+    // filters are neither read nor refused; anything else the drawing
+    // refuses still refuses.
     bool measuring;
     svg_mode_t mode;
     svg_viewport_t image_viewport;
@@ -2551,9 +2552,10 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
     MeasureScene *s = NULL, *free_slot = NULL, *oldest = NULL;
     for (size_t i = 0; i < YONDER_SVG_MEASURE_SCENES; ++i) {
         MeasureScene *t = &m->scenes[i];
-        if (t->root && (t->version != version || t->generation != generation || t->zoom != zoom || t->tree != tree ||
+        if (t->root && (!generation || t->version != version || t->generation != generation || t->zoom != zoom ||
+                        t->tree != tree ||
                         (t->root == root && (t->width != rb->content.w || t->height != rb->content.h))))
-            measure_drop(m, t); // Stale: freed at once.
+            measure_drop(m, t); // Stale.
         if (t->root == root)
             s = t;
         else if (!t->root && !free_slot)
@@ -2581,6 +2583,8 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
             os64_memcpy(box, e->box, sizeof(e->box));
         else
             status = left_out(doc, cascade, tree, node, root, zoom, scratch, cancelled, cctx, box);
+        if (!generation)
+            measure_drop(m, s); // A tree with no generation keys nothing.
     }
     m->active = false;
     return status;
