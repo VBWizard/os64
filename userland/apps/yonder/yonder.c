@@ -1700,6 +1700,9 @@ typedef struct Page {
     // this subdivision. Document/cascade memory is accounted separately.
     size_t svg_bytes, svg_peak;
     yonder_svg_cache_t *svg_cache; // Created by window painting after page installation.
+    // getBBox's measure scenes (svg.h), made at the page's first measuring
+    // read, in this same subdivision.
+    yonder_svg_measures_t *svg_measures;
     // A frame's paint cache (paint.h), made at its first paint and freed
     // with its Page (page_child_free); the page on screen's is the window's
     // (g.paint_cache), so a root's is NULL. `frame_paint_cache_refused`:
@@ -1863,6 +1866,8 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node);
 static void pictures_schedule(void);
 static uint64_t frame_delay(const Picture *pic);
 static Page *page_of_doc(const os64_html_document_t *);
+static os64_geometry_status_t svg_allocate(void *ctx, size_t bytes, void **out);
+static void svg_free(void *ctx, void *bytes, size_t size);
 static void image_sources_free(Page *p);
 static size_t image_sources_cost(const Page *p);
 static void image_sources_flush(Page *p);
@@ -2232,6 +2237,8 @@ static void page_clear(Page *p)
     diag_leave(p);
     yonder_svg_cache_free(p->svg_cache);
     p->svg_cache = NULL;
+    yonder_svg_measures_free(p->svg_measures);
+    p->svg_measures = NULL;
     pictures_free(p);
     for (int32_t i = 0; i < p->nbox_scrolls; i++)
         os64_html_release(page_doc(p), p->box_scrolls[i].node);
@@ -4608,6 +4615,10 @@ static void page_move(Page *to, Page *from)
 {
     *to = *from;
     page_children_move(to, from);
+    // A script reads boxes on a page not yet shown, so its measure scenes
+    // may be made before it moves; their ledger is the Page's slot.
+    if (to->svg_measures != NULL)
+        yonder_svg_measures_ledger(to->svg_measures, &(os64_geometry_memory_t){to, svg_allocate, svg_free});
     os64_memset(from, 0, sizeof(*from));
 }
 
@@ -9091,8 +9102,9 @@ static struct {
     os64_page_t *model;
     garb_cascade_t *cascade;
     flow_tree_t *tree;
-    // The tree's count among the trees given (s_trees_given), which a
-    // frame's view compares (frame_view_box).
+    // The tree's count among the trees given (s_trees_given), by which a
+    // reader knows a later tree from the one it last read, even at the
+    // same address.
     uint64_t tree_given;
     Sheet **sheets;
     int32_t nsheets, ready;
@@ -13581,6 +13593,7 @@ static void stream_drop(void)
     window_host_going(g.stream.scripts);
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
+    yonder_svg_measures_free(g.stream.page.svg_measures);
     // A load that never became a page writes its record here, with what it
     // got as far as; one that did took its record with it (stream_finish).
     // The host borrows the record (its storage's last commit writes
@@ -25698,6 +25711,8 @@ static size_t script_text_rects(void *, const os64_html_node_t *, size_t, size_t
                                 os64_dom_geometry_stats_t *);
 static os64_geometry_status_t script_svg_hit(void *, const os64_html_node_t *, double, double,
     const os64_geometry_memory_t *, bool (*)(void *), void *, bool *, os64_dom_geometry_stats_t *);
+static os64_geometry_status_t script_svg_measure(void *, const os64_html_node_t *, const os64_geometry_memory_t *,
+    bool (*)(void *), void *, os64_dom_svg_box_t *, os64_dom_geometry_stats_t *);
 static bool script_computed(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out);
 static bool script_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out);
 static uint64_t script_style_generation(void *opaque);
@@ -26184,7 +26199,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .alert = script_alert,
         .fetch = script_fetch, .cancel = script_cancel, .keep_bytecode = script_keep_bytecode,
         .kept_module = script_kept_module,
-        .activate = script_activate, .write = script_write, .reopen = &kFrameReopen, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
+        .activate = script_activate, .write = script_write, .reopen = &kFrameReopen, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .svg_measure = script_svg_measure, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
         .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed}, .computed = script_computed, .text_style = script_text_style,
         .style_generation = script_style_generation,
@@ -30243,6 +30258,54 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     }
 }
 
+// getBBox's provider: the box from the page's current layout, through the
+// Page's measure scenes (svg.h), made at its first measuring read and
+// charged to its SVG ledger. A frame with nothing laid out draws nothing
+// and answers zeros, as its fill query answers false.
+static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_node_t *node,
+                                                 const os64_geometry_memory_t *memory, bool (*cancelled)(void *),
+                                                 void *cancel_context, os64_dom_svg_box_t *box,
+                                                 os64_dom_geometry_stats_t *cost)
+{
+    const os64_html_document_t *doc = opaque;
+    *box = (os64_dom_svg_box_t){0, 0, 0, 0};
+    if (!os64_html_owns_node(doc, node))
+        return OS64_GEOMETRY_BAD_ARGUMENT;
+    flow_env_t env;
+    const flow_tree_t *tree = layout_current(doc, &env, &cost->layouts, &cost->elapsed_us);
+    if (!tree)
+        return read_unlaid_answers(doc) ? OS64_GEOMETRY_OK : OS64_GEOMETRY_ENGINE_ERROR;
+    Page *p = page_of_doc(doc);
+    if (p == NULL)
+        return OS64_GEOMETRY_ENGINE_ERROR;
+    if (p->svg_measures == NULL) {
+        os64_geometry_memory_t ledger = {p, svg_allocate, svg_free};
+        p->svg_measures = yonder_svg_measures_create(&ledger);
+        if (p->svg_measures == NULL)
+            return OS64_GEOMETRY_NO_MEMORY;
+    }
+    // The scenes are keyed on the given count of the tree read: a page not
+    // on screen is read from the one measured beside it, whose count is the
+    // measure's; a tree with neither keeps no scene.
+    uint64_t given = tree == s_measured.tree ? s_measured.tree_given : tree == p->tree ? p->tree_given : 0;
+    double answer[4];
+    svg_status_t status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node,
+                                          memory, cancelled, cancel_context, answer);
+    switch (status) {
+    case SVG_OK:
+        *box = (os64_dom_svg_box_t){answer[0], answer[1], answer[2], answer[3]};
+        return OS64_GEOMETRY_OK;
+    case SVG_LIMIT:
+        return OS64_GEOMETRY_LIMIT;
+    case SVG_NO_MEMORY:
+        return OS64_GEOMETRY_NO_MEMORY;
+    case SVG_CANCELLED:
+        return OS64_GEOMETRY_CANCELLED;
+    default:
+        return OS64_GEOMETRY_ENGINE_ERROR;
+    }
+}
+
 // getComputedStyle's provider: the element's resolved style read from the
 // page's current layout (libflow's flow_computed), every property of
 // libgarb's table put. An element with no style puts nothing. A frame's
@@ -32838,6 +32901,16 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.sheets_changed = found->sheets_changed;
     found->sheets = NULL;
     found->nsheets = found->sheets_waiting = found->sheets_ready = 0;
+    // The measure scenes a parse-time getBBox made, with what they are
+    // charged (the stream's page has no raster variants, and a query's
+    // scratch is freed in the query).
+    fresh.svg_measures = found->svg_measures;
+    fresh.svg_bytes = found->svg_bytes;
+    fresh.svg_peak = found->svg_peak;
+    found->svg_measures = NULL;
+    found->svg_bytes = 0;
+    if (fresh.svg_measures != NULL)
+        yonder_svg_measures_ledger(fresh.svg_measures, &(os64_geometry_memory_t){&fresh, svg_allocate, svg_free});
     g.stream.scripts = NULL;
     g.stream.state = NULL;
     // WHAT THE PAGE MEANS, from the tree and the address it came from —
@@ -33732,13 +33805,18 @@ static os64_geometry_status_t __attribute__((noinline)) svg_allocate(void *ctx, 
     const void *caller = __builtin_return_address(0);
     Page *p = ctx;
     *out = NULL;
+    // The raster variants go first, then the measure tables (none while a
+    // read answers from one, svg.h).
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_cache_trim(p->svg_cache);
+    if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
+        yonder_svg_measures_trim(p->svg_measures);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         return OS64_GEOMETRY_LIMIT;
     *out = os64_malloc_from(bytes, caller);
     if (!*out) {
         yonder_svg_cache_trim(p->svg_cache);
+        yonder_svg_measures_trim(p->svg_measures);
         *out = os64_malloc_from(bytes, caller);
     }
     if (!*out)

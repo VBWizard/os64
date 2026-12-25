@@ -1,0 +1,279 @@
+/* getBBox FROM THE LAYOUT (svg.h § THE MEASURE SCENES): the shapes of the
+ * measuring capture (Chrome 159's answers, the kit's chrome_svgm.txt),
+ * row by row, each answered from the scene the page's drawing is made
+ * from. Text is measured by a later slice and answers zeros here, so the
+ * root's box is its shapes' alone (the capture's root row counts its text,
+ * five pixels lower). */
+#define SVG_MEASURE_SHAPES \
+    "<svg id=root width=600 height=400>" \
+    "<rect id=rect x=10 y=20 width=50 height=30 fill=red />" \
+    "<rect id=rectStroke x=70 y=20 width=50 height=30 fill=none stroke=black stroke-width=10 />" \
+    "<rect id=rectZero x=5 y=5 width=0 height=0 />" \
+    "<rect id=rectRound x=130 y=20 width=50 height=30 rx=8 />" \
+    "<circle id=circle cx=220 cy=40 r=20 />" \
+    "<ellipse id=ellipse cx=280 cy=40 rx=25 ry=12 />" \
+    "<line id=line x1=320 y1=20 x2=380 y2=60 stroke=black stroke-width=4 />" \
+    "<polyline id=polyline points='400,20 440,60 470,25' fill=none stroke=black />" \
+    "<polygon id=polygon points='490,20 540,60 500,60' />" \
+    "<path id=pathLines d='M10 100 L60 100 L60 140 Z' />" \
+    "<path id=pathCubic d='M80 140 C90 90 140 90 150 140' fill=none stroke=black />" \
+    "<path id=pathQuad d='M170 140 Q195 80 220 140' fill=none stroke=black />" \
+    "<path id=pathArc d='M240 120 A30 20 0 0 1 300 120' fill=none stroke=black />" \
+    "<path id=pathArcLarge d='M320 120 A20 20 0 1 0 360 120' fill=none stroke=black />" \
+    "<path id=pathRel d='m380 100 h40 v30 h-40 z' />" \
+    "<path id=pathMulti d='M440 100 L470 100 M440 130 L480 140' />" \
+    "<path id=pathEmpty />" \
+    "<path id=pathMoveOnly d='M500 100' />" \
+    "<path id=pathLen d='M10 160 L110 160' pathLength=10 stroke=black stroke-dasharray=1 />" \
+    "<g id=group><rect x=10 y=180 width=20 height=20 /><circle cx=60 cy=200 r=10 /></g>" \
+    "<g id=groupT transform='translate(100 170)'><rect id=inT x=10 y=10 width=20 height=20 transform='scale(2)' /></g>" \
+    "<g id=groupNest transform='translate(200 170) rotate(30)'><g transform='scale(1.5)'>" \
+    "<rect id=inNest x=0 y=0 width=20 height=10 /></g></g>" \
+    "<g id=groupEmpty />" \
+    "<defs><rect id=defRect x=0 y=0 width=15 height=25 /></defs>" \
+    "<use id=use href='#defRect' x=300 y=180 />" \
+    "<rect id=hidden x=350 y=180 width=20 height=20 style='display:none' />" \
+    "<rect id=invis x=380 y=180 width=20 height=20 visibility=hidden />" \
+    "<svg id=inner x=420 y=170 width=100 height=50 viewBox='0 0 50 25'><rect id=inInner x=5 y=5 width=10 height=10 /></svg>" \
+    "<text id=text1 x=10 y=260>Hello world</text>" \
+    "<path id=tpPath d='M200 380 L500 380' fill=none />" \
+    "</svg>" \
+    "<svg id=vb width=200 height=100 viewBox='0 0 100 50'><rect id=inVb x=10 y=10 width=20 height=10 /></svg>" \
+    "<svg width=10 height=10 style='display:none'><rect id=inHiddenSvg width=5 height=5 /></svg>"
+#define SVG_MEASURE_ROWS \
+    "rect:10,20,50,30 rectStroke:70,20,50,30 rectZero:5,5,0,0 rectRound:130,20,50,30 circle:200,20,40,40 " \
+    "ellipse:255,28,50,24 line:320,20,60,40 polyline:400,20,70,40 polygon:490,20,50,40 pathLines:10,100,50,40 " \
+    "pathCubic:80,102.5,70,37.5 pathQuad:170,110,50,30 pathArc:240,100,60,20 pathArcLarge:320,120,40,20 " \
+    "pathRel:380,100,40,30 pathMulti:440,100,40,40 pathEmpty:0,0,0,0 pathMoveOnly:500,100,0,0 " \
+    "pathLen:10,160,100,0 group:10,180,60,30 groupT:20,20,40,40 inT:10,10,20,20 groupNest:0,0,30,15 " \
+    "inNest:0,0,20,10 groupEmpty:0,0,0,0 defRect:0,0,15,25 use:300,180,15,25 hidden:0,0,0,0 " \
+    "invis:380,180,20,20 inner:5,5,10,10 inInner:5,5,10,10 vb:10,10,20,10 inVb:10,10,20,10 " \
+    "tpPath:200,380,300,0 text1:0,0,0,0 root:10,20,530,360 inHiddenSvg:0,0,0,0"
+static void svg_measure_cases(void)
+{
+    probe_page("<!doctype html><style>body{margin:0}svg{display:block}</style><p id=result>pending</p>"
+        SVG_MEASURE_SHAPES
+        "<script>try{var NS='http://www.w3.org/2000/svg',bad=[],n=0;"
+        "function r2(v){return String(Math.round(v*100)/100)}"
+        "function box(b){return [b.x,b.y,b.width,b.height].map(r2).join()}"
+        "'" SVG_MEASURE_ROWS "'.split(' ').forEach(function(row){var p=row.split(':'),got=box(document.getElementById(p[0]).getBBox());"
+        "n++;if(got!==p[1])bad.push(p[0]+' '+got);});"
+        /* A fresh answer after a change, laid out again first. */
+        "var r=document.getElementById('rect');r.setAttribute('width','80');"
+        "if(box(r.getBBox())!=='10,20,80,30')bad.push('afterSet '+box(r.getBBox()));"
+        "if(box(document.getElementById('root').getBBox())!=='10,20,530,360')bad.push('root after set');"
+        /* Detached: not rendered, zeros. */
+        "var d=document.createElementNS(NS,'rect');d.setAttribute('width','9');"
+        "if(box(d.getBBox())!=='0,0,0,0')bad.push('detached '+box(d.getBBox()));"
+        /* A box read a thousand times keeps its answer. */
+        "for(var i=0;i<1000;i++)if(r.getBBox().width!==80){bad.push('repeat');break}"
+        "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
+        "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>",true);
+    for(unsigned i=0;i<20;i++)if(!script_turn())break;
+    if(!probe_text_is("result","passed 37"))fprintf(stderr,"SVG measure: %s console %s\n",probe_text_of("result"),yonder_host_console);
+    check(probe_text_is("result","passed 37"),"SVG getBBox: the capture's shapes, groups, use, viewports and the not rendered");
+    probe_drop();
+}
+
+/* getBBox where the painter refuses (svg.c § measure_refuses; the kit's
+ * chrome_svgm_refuse.txt is Chrome 159's, Firefox's the same). Each case is
+ * a group holding the subject sN beside a plain rectangle bN. Paint and
+ * overflow are never computed for a box, so those rows are Chrome's (a
+ * var() inside a use's instance is the exception). A kind yonder does not draw
+ * answers zeros and its group leaves it out; geometry yonder cannot resolve
+ * refuses its element (with the groups under it, and the use whose instance
+ * holds it) and its group leaves it out; a line's x1 in em reads as 0, as it
+ * is drawn. The rows that differ from Chrome's are the booked gaps (DEBTS),
+ * and the rectangle beside answers in every case. */
+#define SVG_MEASURE_REFUSE \
+    "<svg id=root width=800 height=600><defs>" \
+    "<mask id=m><rect width=10 height=10 fill=white /></mask>" \
+    "<filter id=f><feGaussianBlur stdDeviation=2 /></filter>" \
+    "<marker id=mk markerWidth=4 markerHeight=4><rect width=4 height=4 /></marker>" \
+    "<linearGradient id=lg><stop offset=0 stop-color=red /><stop offset=1 stop-color=blue /></linearGradient></defs>" \
+    "<g id=g1><rect id=s1 x=10 y=10 width=20 height=20 style='fill-opacity:calc(0.5)' /><rect id=b1 x=40 y=10 width=10 height=10 /></g>" \
+    "<g id=g2><rect id=s2 x=10 y=40 width=20 height=20 style='stroke-opacity:calc(0.5)' stroke=black /><rect id=b2 x=40 y=40 width=10 height=10 /></g>" \
+    "<g id=g3><rect id=s3 x=10 y=70 width=20 height=20 style='opacity:calc(0.5)' /><rect id=b3 x=40 y=70 width=10 height=10 /></g>" \
+    "<g id=g4><rect id=s4 x=10 y=100 width=20 height=20 stroke=black style='stroke-width:1em' /><rect id=b4 x=40 y=100 width=10 height=10 /></g>" \
+    "<g id=g5><rect id=s5 x=10 y=130 width=20 height=20 stroke=black style='stroke-miterlimit:calc(4)' /><rect id=b5 x=40 y=130 width=10 height=10 /></g>" \
+    "<g id=g6><path id=s6 d='M10 170 L60 170' stroke=black stroke-dasharray='4 2' pathLength=10 /><rect id=b6 x=70 y=160 width=10 height=10 /></g>" \
+    "<g id=g7><rect id=s7 x=10 y=190 width=20 height=20 stroke=black style='stroke-dasharray:1em' /><rect id=b7 x=40 y=190 width=10 height=10 /></g>" \
+    "<g id=g8><rect id=s8 x=10 y=220 width=20 height=20 stroke=black vector-effect=non-scaling-stroke /><rect id=b8 x=40 y=220 width=10 height=10 /></g>" \
+    "<g id=g9><rect id=s9 x=10 y=250 width=20 height=20 fill='url(#lg)' color-interpolation=linearRGB /><rect id=b9 x=40 y=250 width=10 height=10 /></g>" \
+    "<g id=g10><rect id=s10 x=10 y=280 width=20 height=20 mask='url(#m)' /><rect id=b10 x=40 y=280 width=10 height=10 /></g>" \
+    "<g id=g11><rect id=s11 x=10 y=310 width=20 height=20 filter='url(#f)' /><rect id=b11 x=40 y=310 width=10 height=10 /></g>" \
+    "<g id=g12><path id=s12 d='M10 350 L60 350' stroke=black marker-end='url(#mk)' /><rect id=b12 x=70 y=340 width=10 height=10 /></g>" \
+    "<g id=g13><rect id=s13 x=10 y=370 width=20 height=20 stroke=black paint-order=stroke /><rect id=b13 x=40 y=370 width=10 height=10 /></g>" \
+    "<g id=g14><rect id=s14 x=10 y=400 width=20 height=20 fill='url(#nope)' /><rect id=b14 x=40 y=400 width=10 height=10 /></g>" \
+    "<g id=g15><svg id=s15 x=10 y=430 width=40 height=20 style='overflow:scroll'><rect id=i15 width=60 height=30 /></svg><rect id=b15 x=60 y=430 width=10 height=10 /></g>" \
+    "<g id=g16><svg id=s16 x=10 y=460 width=40 height=20 style='overflow-x:hidden;overflow-y:visible'><rect id=i16 width=60 height=30 /></svg><rect id=b16 x=60 y=460 width=10 height=10 /></g>" \
+    "<g id=g17><rect id=s17 x=10 y=490 width=20 height=20 style='fill-opacity:var(--nope, calc(0.25))' /><rect id=b17 x=40 y=490 width=10 height=10 /></g>" \
+    "<g id=g20><text id=s20 x=200 y=30>Hi</text><rect id=b20 x=260 y=10 width=10 height=10 /></g>" \
+    "<g id=g21><image id=s21 x=200 y=50 width=30 height=20 /><rect id=b21 x=260 y=50 width=10 height=10 /></g>" \
+    "<g id=g22><foreignObject id=s22 x=200 y=80 width=40 height=20><div>x</div></foreignObject><rect id=b22 x=260 y=80 width=10 height=10 /></g>" \
+    "<g id=g23><a id=s23 href='#x'><rect id=i23 x=200 y=110 width=20 height=20 /></a><rect id=b23 x=260 y=110 width=10 height=10 /></g>" \
+    "<g id=g24><switch id=s24><rect id=i24 x=200 y=140 width=20 height=20 /></switch><rect id=b24 x=260 y=140 width=10 height=10 /></g>" \
+    "<g id=g30><rect id=s30 x=1em y=10 width=20 height=20 /><rect id=b30 x=400 y=10 width=10 height=10 /></g>" \
+    "<g id=g31><rect id=s31 x=350 y=40 height=20 style='width:calc(10px + 5px)' /><rect id=b31 x=400 y=40 width=10 height=10 /></g>" \
+    "<g id=g32><line id=s32 x1=1em y1=70 x2=380 y2=80 stroke=black /><rect id=b32 x=400 y=70 width=10 height=10 /></g>" \
+    "<g id=g33><rect id=s33 x=350 y=100 width=20 height=20 style='rotate:30deg' /><rect id=b33 x=400 y=100 width=10 height=10 /></g>" \
+    "<g id=g34><rect id=s34 x=350 y=130 width=20 height=20 transform='rotate(' /><rect id=b34 x=400 y=130 width=10 height=10 /></g>" \
+    "<g id=g35><rect id=s35 x=350 y=160 width=20 height=20 style='transform:translate(1em)' /><rect id=b35 x=400 y=160 width=10 height=10 /></g>" \
+    "<g id=g36><use id=s36 href='other.svg#x' x=5 y=5 /><rect id=b36 x=400 y=190 width=10 height=10 /></g>" \
+    "<g id=g37><svg id=s37 x=350 y=220 width=40 height=20 viewBox='0 0 zz'><rect id=i37 width=10 height=10 /></svg><rect id=b37 x=400 y=220 width=10 height=10 /></g>" \
+    "<g id=g38><rect id=s38 x=350 y=250 width=20 height=20 style='transform-origin:0 0' /><rect id=b38 x=400 y=250 width=10 height=10 /></g>" \
+    "<symbol id=sym40><path class=ic d='M0 0h10v10z' /></symbol>" \
+    "<g id=g40><use id=s40 href='#sym40' x=200 y=200 /><rect id=b40 x=260 y=200 width=10 height=10 /></g>" \
+    "<g id=g41><g id=s41 style='transform-origin:0 0'><g id=i41><rect x=200 y=230 width=10 height=10 /></g></g>" \
+    "<rect id=b41 x=260 y=230 width=10 height=10 /></g>" \
+    "<g id=g42><rect id=s42 style='display:none' transform='rotate(' x=200 y=260 width=10 height=10 />" \
+    "<rect id=b42 x=260 y=260 width=10 height=10 /></g>" \
+    "</svg>"
+/* Per case: the subject, its group and what is inside it; R is a refusal.
+ * The rectangle beside answers its own box in every case. */
+static const struct {
+    unsigned n;
+    const char *rows, *what;
+} svg_refuse_rows[] = {
+    {1, "s:10,10,20,20 g:10,10,40,20", "fill-opacity: calc()"},
+    {2, "s:10,40,20,20 g:10,40,40,20", "stroke-opacity: calc()"},
+    {3, "s:10,70,20,20 g:10,70,40,20", "opacity: calc()"},
+    {4, "s:10,100,20,20 g:10,100,40,20", "stroke-width in em"},
+    {5, "s:10,130,20,20 g:10,130,40,20", "stroke-miterlimit: calc()"},
+    {6, "s:10,170,50,0 g:10,160,70,10", "a dash with pathLength"},
+    {7, "s:10,190,20,20 g:10,190,40,20", "a dash in em"},
+    {8, "s:10,220,20,20 g:10,220,40,20", "vector-effect"},
+    {9, "s:10,250,20,20 g:10,250,40,20", "a gradient fill in linearRGB"},
+    {10, "s:10,280,20,20 g:10,280,40,20", "mask"},
+    {11, "s:10,310,20,20 g:10,310,40,20", "filter"},
+    {12, "s:10,350,50,0 g:10,340,70,10", "a marker"},
+    {13, "s:10,370,20,20 g:10,370,40,20", "paint-order"},
+    {14, "s:10,400,20,20 g:10,400,40,20", "a fill naming no paint server"},
+    {17, "s:10,490,20,20 g:10,490,40,20", "a var() falling back to calc() in a paint"},
+    {15, "s:0,0,60,30 i:0,0,60,30 g:10,430,60,30", "overflow: scroll, which clips no box"},
+    {16, "s:0,0,60,30 g:10,460,60,30", "a one-axis overflow"},
+    {20, "s:0,0,0,0 g:260,10,10,10", "text answers zeros and its group leaves it out"},
+    {21, "s:0,0,0,0 g:260,50,10,10", "image answers zeros and its group leaves it out"},
+    {22, "s:0,0,0,0 g:260,80,10,10", "foreignObject answers zeros and its group leaves it out"},
+    {23, "s:0,0,0,0 i:200,110,20,20 g:260,110,10,10", "a answers zeros, its rect its own box"},
+    {24, "s:0,0,0,0 i:200,140,20,20 g:260,140,10,10", "switch answers zeros, its rect its own box"},
+    {30, "s:R g:400,10,10,10", "x in em refuses the rect alone"},
+    {31, "s:R g:400,40,10,10", "width: calc() refuses the rect alone"},
+    {32, "s:0,70,380,10 g:0,70,410,10", "x1 in em reads as 0, as it is drawn"},
+    {33, "s:R g:400,100,10,10", "rotate refuses the rect alone"},
+    {34, "s:350,130,20,20 g:350,130,60,20", "an unreadable transform is measured as none"},
+    {35, "s:R g:400,160,10,10", "a transform in em refuses the rect alone"},
+    {36, "s:R g:400,190,10,10", "a use of another document refuses the use alone"},
+    {37, "s:R i:R g:400,220,10,10", "an unreadable viewBox refuses the svg and its own content alone"},
+    {38, "s:R g:400,250,10,10", "transform-origin refuses the rect alone"},
+    {40, "s:R g:260,200,10,10", "a var() inside a use's instance refuses the use"},
+    {41, "s:R i:R g:260,230,10,10", "a group under a refused group refuses with it"},
+    {42, "s:0,0,0,0 g:260,260,10,10", "display: none with an unreadable transform answers zeros"},
+};
+static void svg_measure_refusal_cases(void)
+{
+    char rows[2048] = "";
+    for (size_t k = 0; k < sizeof(svg_refuse_rows) / sizeof(svg_refuse_rows[0]); k++) {
+        char one[128];
+        snprintf(one, sizeof(one), "%s%u|%s", k ? ";" : "", svg_refuse_rows[k].n, svg_refuse_rows[k].rows);
+        strncat(rows, one, sizeof(rows) - strlen(rows) - 1);
+    }
+    char page[16384];
+    snprintf(page, sizeof(page),
+        "<!doctype html><style>body{margin:0}svg{display:block}.ic{fill:var(--c)}</style><p id=result>pending</p>"
+        SVG_MEASURE_REFUSE
+        "<script>try{var out=[];"
+        "function r2(v){return String(Math.round(v*100)/100)}"
+        "function box(id){try{var b=document.getElementById(id).getBBox();return [b.x,b.y,b.width,b.height].map(r2).join()}"
+        "catch(e){return e.name==='InvalidStateError'&&e.message==='SVG measure refused'?'R':e.name}}"
+        "'%s'.split(';').forEach(function(c){var p=c.split('|'),n=p[0],bad=[];"
+        "p[1].split(' ').forEach(function(w){var q=w.split(':'),got=box(q[0]+n);if(got!==q[1])bad.push(q[0]+' '+got)});"
+        "var b=document.getElementById('b'+n),want=[b.getAttribute('x'),b.getAttribute('y'),'10,10'].join();"
+        "if(box('b'+n)!==want)bad.push('b '+box('b'+n));"
+        "out.push(n+(bad.length?'='+bad.join(','):'=ok'))});"
+        "out.push('root='+box('root'));"
+        "document.getElementById('result').textContent=' '+out.join(' ')+' ';"
+        "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>",
+        rows);
+    probe_page(page, true);
+    for (unsigned i = 0; i < 20; i++)
+        if (!script_turn())
+            break;
+    const char *got = probe_text_of("result");
+    for (size_t k = 0; k < sizeof(svg_refuse_rows) / sizeof(svg_refuse_rows[0]); k++) {
+        char want[32], name[160];
+        snprintf(want, sizeof(want), " %u=ok ", svg_refuse_rows[k].n);
+        snprintf(name, sizeof(name), "SVG getBBox where the painter refuses: %s, the rect beside answering",
+                 svg_refuse_rows[k].what);
+        if (!strstr(got, want))
+            fprintf(stderr, "SVG measure refusal %u: %s\n", svg_refuse_rows[k].n, got);
+        check(strstr(got, want) != NULL, name);
+    }
+    /* The root's box is what it draws: the refused and the undrawn left out,
+     * the line from the x1 it reads (0). */
+    check(strstr(got, " root=0,10,410,500 ") != NULL, "SVG getBBox where the painter refuses: the root measures");
+    probe_drop();
+}
+
+/* getBBox from a script the parser runs: the scenes are made on the page
+ * still arriving, go with it when it is shown, and are freed with it when
+ * the navigation is dropped first (the sanitized build's leak check is the
+ * proof of the last). */
+#define SVG_MEASURE_PARSE "<svg width=100 height=50><rect id=r x=3 y=4 width=10 height=12 /></svg><p id=out>-</p>" \
+    "<script>var b=document.getElementById('r').getBBox();" \
+    "document.getElementById('out').textContent=[b.x,b.y,b.width,b.height].join()</script>"
+static void svg_measure_stream_cases(void)
+{
+    loop_page(SVG_MEASURE_PARSE "<p>tail</p>");
+    check(loop_settle() && probe_text_is("out", "3,4,10,12") && g.page.svg_measures != NULL &&
+              g.page.svg_bytes > 0 && g.stream.page.svg_measures == NULL && g.stream.page.svg_bytes == 0,
+          "SVG measure: a parse-time getBBox's scenes go with the page shown, charged to it");
+    check(frames_js("var b=document.getElementById('r').getBBox();"
+                    "document.getElementById('out').textContent=[b.x,b.y,b.width,b.height].join(' ')") &&
+              probe_text_is("out", "3 4 10 12"),
+          "SVG measure: the page shown measures through the scenes it took");
+    /* What they were charged comes back to the page they went with. */
+    yonder_svg_cache_free(g.page.svg_cache);
+    g.page.svg_cache = NULL;
+    yonder_svg_measures_free(g.page.svg_measures);
+    g.page.svg_measures = NULL;
+    check(g.page.svg_bytes == 0, "SVG measure: the scenes' charge is the shown page's to give back");
+    loop_drop();
+    loop_page(SVG_MEASURE_PARSE "<script src=hold.js></script><p>tail</p>");
+    (void)loop_settle();
+    check(g.stream.active && g.stream.page.svg_measures != NULL && g.stream.page.svg_bytes > 0,
+          "SVG measure: a parse-time getBBox makes its scenes on the page still arriving");
+    loop_drop();
+}
+
+/* A frame's svg measures from the frame's layout, into the frame's
+ * SVGRect; an element of a removed frame draws nothing and answers zeros. */
+static void frames_svg_measure_cases(void)
+{
+    if (!s_frames_switch)
+        return;
+    frames_load_page("<p id=r>-</p><iframe id=a style='width:200px;height:120px;border:0' srcdoc=\""
+                     "<svg width=150 height=100><rect id=fr x=10 y=15 width=40 height=20 /></svg>\"></iframe>",
+                     "https://fixture.test/page", true);
+    frames_scripts_settle();
+    (void)frames_lay_all();
+    check(frames_js("var D=document.getElementById('a').contentDocument,f=D.getElementById('fr'),b=f.getBBox();"
+                    "window.held=f;document.getElementById('r').textContent=[b.x,b.y,b.width,b.height].join()+"
+                    "(b instanceof D.defaultView.SVGRect&&!(b instanceof SVGRect)?' theirs':' ours')") &&
+          os64_streq(probe_text_of("r"), "10,15,40,20 theirs"),
+          "frames SVG measure: a frame's rect measures from its layout, into the frame's SVGRect");
+    if (!os64_streq(probe_text_of("r"), "10,15,40,20 theirs"))
+        fprintf(stderr, "frames SVG measure: '%s'\n", probe_text_of("r"));
+    // In the task that removes the frame, and in a later one.
+    check(frames_js("document.getElementById('a').remove();document.getElementById('r').textContent="
+                    "(function(){try{var b=held.getBBox();return [b.x,b.y,b.width,b.height].join()}"
+                    "catch(e){return e.name}})()") &&
+              os64_streq(probe_text_of("r"), "0,0,0,0"),
+          "frames SVG measure: the frame's element answers zeros in the task that removes the frame");
+    frames_scripts_settle();
+    (void)frames_js("document.getElementById('r').textContent=(function(){try{var b=held.getBBox();"
+                    "return [b.x,b.y,b.width,b.height].join()}catch(e){return e.name}})()");
+    check(os64_streq(probe_text_of("r"), "0,0,0,0"),
+          "frames SVG measure: an element of a removed frame answers zeros, not an exception");
+    frames_load_drop();
+}

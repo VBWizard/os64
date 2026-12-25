@@ -80,9 +80,9 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
  * and so does its writer's parser (with shadow trees on); every other
  * document's writes keep their templates. The
  * record (DMadeWriter) is the arena's binding's; a call from another binding
- * of the cluster finds it there, and once that binding has gone is answered
- * with nothing touched (the owner's door: open answers the document, write
- * and close undefined).
+ * of the cluster finds it there. A binding that has gone (a removed frame's)
+ * still serves its documents' writers until its cluster drains or the
+ * binding is freed, as Chrome does; a closed or recovering one throws.
  *
  * A written script never runs: the parser marks each one started as it
  * makes it (D_BINDING_STARTED), so it runs neither now nor when it is
@@ -145,11 +145,13 @@ static void writer_free(os64_dom_t *owner, DMadeWriter *writer)
     d_free(owner, writer);
 }
 
-/* The parsers are freed and the trees stay as they stand. A script that
- * writes to one of these documents afterwards, the binding's own (a
- * removed frame's promise jobs run until its cluster drains) or another
- * binding's, is stopped by the owner's door in writer_admit, so none
- * writes again. A second call finds no writer. */
+/* The parsers are freed and the trees stay as they stand, so a stream left
+ * open at departure ends where it was. A script that writes to one of these
+ * documents afterwards, the binding's own (a removed frame's promise jobs
+ * run until its cluster drains) or another binding's, starts a new writer
+ * (writer_admit lets a retired binding serve), and the drain or the
+ * binding's free calls this again for it. A second call with none open
+ * finds no writer. */
 void d_writers_abandon(os64_dom_t *dom)
 {
     while (dom->writers != NULL) writer_free(dom, dom->writers);
@@ -170,28 +172,27 @@ os64_html_quirks_t d_made_quirks(os64_dom_t *dom, const os64_html_node_t *docume
                                                     : (os64_html_quirks_t)document->quirks;
 }
 
-/* What open, write and close ask first: the arena's binding still serves
- * the document (the owner's door; on INERT the caller changes nothing and
- * gives its own answer), the document is HTML, and no write or close of it
- * is under way. *out is its record, or NULL, on LIVE; on THROWN the
- * exception is pending. */
-static d_owner_t writer_admit(os64_dom_t *owner, JSContext *ctx, const os64_html_node_t *document,
-                              DMadeWriter **out)
+/* What open, write and close ask first, in the standard's order: the
+ * document is HTML, no write or close of it is under way, and then the
+ * arena's binding can still serve it. A retired binding can (the owner's
+ * door, asked as a member that goes on as a live window's): a removed
+ * frame's document of its own is opened, written and closed as before, as
+ * Chrome 159 does (the kit's chrome_f36b_m.txt, MR rows). 0 with *out its
+ * record, or NULL; -1 with the exception pending. */
+static int writer_admit(os64_dom_t *owner, JSContext *ctx, const os64_html_node_t *document, DMadeWriter **out)
 {
-    static const d_owner_t thrown = {D_OWNER_THROWN};
-    d_owner_t door = d_owner_live(owner, ctx);
-    if (door.is != D_OWNER_LIVE) return door;
     if (d_document_type(owner, document) != D_DOCUMENT_HTML) {
         d_error(ctx, "InvalidStateError", "An XML document is not opened, written or closed");
-        return thrown;
+        return -1;
     }
     DMadeWriter *writer = writer_find(owner, document);
     if (writer != NULL && writer->writing) {
         d_error(ctx, "InvalidStateError", "The document is being written");
-        return thrown;
+        return -1;
     }
+    if (d_owner_look(owner, ctx).is == D_OWNER_THROWN) return -1;
     *out = writer;
-    return door;
+    return 0;
 }
 
 /* The document open steps from "erase all event listeners and handlers"
@@ -256,9 +257,7 @@ JSValue d_made_open(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *doc
 {
     os64_dom_t *owner = d_owner(dom, document);
     DMadeWriter *writer = NULL;
-    d_owner_t door = writer_admit(owner, ctx, document, &writer);
-    if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
-    if (door.is == D_OWNER_INERT) return d_wrap(owner, ctx, document);
+    if (writer_admit(owner, ctx, document, &writer) < 0) return JS_EXCEPTION;
     if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
     bool opened = writer_open(owner, ctx, document, writer) != NULL;
     if (d_reactions_pop(dom, ctx) < 0 || !opened) return JS_EXCEPTION;
@@ -297,8 +296,7 @@ static JSValue write_pieces(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
 {
     os64_dom_t *owner = d_owner(dom, document);
     DMadeWriter *writer = NULL;
-    d_owner_t door = writer_admit(owner, ctx, document, &writer);
-    if (door.is != D_OWNER_LIVE) return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
+    if (writer_admit(owner, ctx, document, &writer) < 0) return JS_EXCEPTION;
     if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
     /* No insertion point: the open steps run first. */
     if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);
@@ -367,8 +365,7 @@ JSValue d_made_close(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *do
     };
     os64_dom_t *owner = d_owner(dom, document);
     DMadeWriter *writer = NULL;
-    d_owner_t door = writer_admit(owner, ctx, document, &writer);
-    if (door.is != D_OWNER_LIVE) return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
+    if (writer_admit(owner, ctx, document, &writer) < 0) return JS_EXCEPTION;
     /* No parser that open() made: close() does nothing. */
     if (writer == NULL || writer->parser == NULL) return JS_UNDEFINED;
     if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
