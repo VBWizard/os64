@@ -75,6 +75,15 @@ JSValue d_computed_color(os64_dom_t *, JSContext *, const os64_html_node_t *);
 int d_canvas_install(os64_dom_t *, JSContext *, JSValueConst);
 
 typedef struct DValue DValue;
+/* performance.memory's last sample of its runtime's heap (performance.c
+ * memory_sample): the three taken together, `taken` when a clock timed
+ * them at `at_us`, and repeated by a read within 50 ms of it. Kept by the
+ * runtime's cluster, or by a binding with none. */
+typedef struct DMemorySample {
+    uint64_t at_us;
+    size_t used, total, limit;
+    bool taken;
+} DMemorySample;
 void d_canvas_free(DValue *);
 void d_canvas_sync(DValue *);
 canvas_status_t d_canvas_prepare(DValue *);
@@ -695,6 +704,8 @@ struct os64_dom_cluster {
     os64_html_group_t *html;
     os64_page_state_group_t *page;
     os64_dom_cluster_limits_t limits;
+    /* performance.memory's sample of the runtime every member shares. */
+    DMemorySample memory_sample;
     /* Every member's canvases' touches (d_canvas_touch,
      * os64_dom_canvas_touches). */
     uint64_t canvas_touches;
@@ -1196,14 +1207,17 @@ struct os64_dom {
     /* performance (performance.c): its object (a plain event target), the
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
-     * its timing and navigation objects, the navigation entry, and the
-     * entries' prototypes. The time origin is read as the binding is made,
-     * and again when a kept window takes an arrival begun after it
-     * (d_performance_reorigin). */
+     * its timing and navigation objects, the navigation entry, the
+     * entries' prototypes, and MemoryInfo's (a window's alone), with the
+     * heap sample of a binding that has no cluster. The time origin is
+     * read as the binding is made, and again when a kept window takes an
+     * arrival begun after it (d_performance_reorigin). */
     DValue *performance, *performance_entries, *performance_timing, *performance_navigation,
         *navigation_entry;
     uint32_t performance_count;
     DValue *entry_prototypes[5];
+    DValue *memory_prototype;
+    DMemorySample memory_sample;
     uint64_t time_origin_us;
     int64_t time_origin_epoch_us;
     /* Last host samples remain binding-owned after service detachment. */

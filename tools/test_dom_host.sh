@@ -81,6 +81,9 @@ flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
 # document has changed, is checked against a walk of the document, and a
 # disagreement stops the suite (window_index.inc).
 flags+=(-DOS64_DOM_NAME_INDEX_CHECK)
+# A runtime torn down with engine blocks still counted given out stops the
+# suite (libjs patch 0068's report, runtime.c teardown_checked).
+flags+=(-DOS64_JS_TEARDOWN_CHECK)
 # DOM_GC_STRESS=1: a whole engine collection at each of libdom's safe points
 # (report.c d_safe_point), so every mark is checked by the engine's
 # assertions many times over.

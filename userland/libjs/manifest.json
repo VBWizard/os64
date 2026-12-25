@@ -413,6 +413,11 @@
       "path": "patches/0067-join-cycle-set.patch",
       "sha256": "a6f487fe3609a7144fdc3a3d572e716931fa349a2763b1a94352858376e21784",
       "reason": "The arrays being joined, as V8 keeps them (CHROME_LIKE.md CL.41): Array.prototype.join and toLocaleString and the typed arrays' two keep one set per realm of the receivers they are joining, asked after the length and the separator's conversion and before any element; a receiver met again gives the empty string and reads no element, so a cyclic array's text ends instead of overflowing the stack. Each join in progress is a frame on its own C stack linked from its realm (JSContext.join_frames), so nothing is allocated and every way out takes the frame out; JS_FreeContext asserts none is left. The two toLocaleStrings hand each element (locales, options), two arguments whatever the caller gave, as ECMA-402 and V8 do, so a realm with Intl installed keeps these functions and the one set; under the v8 dialect an element's toLocaleString that is no function is named as V8 names a builtin's callee (`number 5 is not a function`). Array.prototype.toString is unchanged: it calls this.join."
+    },
+    {
+      "path": "patches/0068-malloc-used.patch",
+      "sha256": "d08e18cbe748138c3482210c407653d99919cbe35bf1ad4f868f6c76e674dc5f",
+      "reason": "The bytes the engine's blocks hold, counted as they go (performance.memory's usedJSHeapSize): JSMallocContext keeps a small blocks' count, each block's size class added as its arena gives it out and taken in __js_free, and a large blocks' count, the host's usable size of each added when made, taken at free and moved by a resize; JS_GetMallocUsed is their sum, two loads. JS_WalkMallocSmallUsed walks every arena beside the count, for tests. JS_SetMallocUsedAtTeardown names where JS_FreeRuntime writes what is still counted given out once everything is freed, just before the runtime goes: a report, never an assertion, so a leaked block never makes a shipped program's teardown crash; libjs's runtime and the DOM host's suites stop on a nonzero remainder (runtime.c, OS64_JS_TEARDOWN_CHECK)."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

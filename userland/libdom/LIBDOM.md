@@ -1826,7 +1826,12 @@ Timing's `mark`, `measure` (the L3 dictionary too), the entry lists and
 `clearMarks`/`clearMeasures`, `detail` a structured clone (§ P2b's rows;
 DataCloneError for what one refuses); the legacy `timing` and `navigation` objects
 and a `navigation` entry, which read the host's milestones whenever asked.
-The entry buffer is an engine object with no prototype that no page is
+A window's `memory` is a new MemoryInfo at each read (its prototype the
+realm's, with no interface object) holding the runtime's
+`os64_js_heap_used`, `os64_js_heap_bytes` and `os64_js_heap_limit`,
+a sample kept by the cluster and repeated for 50 ms on the host's clock,
+so every member reads one sample; a retired member's read is timed by a
+live member's clock, and with none live each read takes its own. The entry buffer is an engine object with no prototype that no page is
 handed, counted in C. Nothing else is recorded. `performance` and
 `screen.orientation` are plain event targets (§ Events).
 
