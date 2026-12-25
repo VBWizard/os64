@@ -1152,47 +1152,15 @@ static void global_asked(void *opaque, const char *name)
     yonder_diag_missing(s->options.diag, "asked-global", name, 1);
 }
 
-// Whether `name` is one the platform could have: a camelCase name (a
-// member, `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`),
-// of letters and digits, 64 characters at most, well past the platform's
-// longest. What a page makes up for itself is the rest (`_cache`, `$data`,
-// `my_flag`, `__zone_symbol__x`), and the census leaves it out.
-static bool member_named_as_platform(const char *name)
-{
-    bool upper = name[0] >= 'A' && name[0] <= 'Z', lower = name[0] >= 'a' && name[0] <= 'z';
-    if (!upper && !lower)
-        return false;
-    size_t n = 0;
-    bool lower_seen = false;
-    for (; name[n] != '\0'; n++) {
-        char c = name[n];
-        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if (c >= 'a' && c <= 'z')
-            lower_seen = true;
-        if (!letter && !(c >= '0' && c <= '9') && !(c == '_' && upper))
-            return false;
-    }
-    return n <= 64 && !(upper && lower_seen && os64_strchr(name, '_') != NULL);
-}
-
-// Whether a member line is left out for `name` whatever its object:
-// `then`, which the language asks of every value a promise is resolved
-// with, so a platform object handed to a promise would make a line no
-// page asked for.
-static bool member_left_out(const char *name)
-{
-    return os64_strcmp(name, "then") == 0;
-}
-
 // A member the platform's own object did not have: `member:` lines of
 // the census, written `Interface.name` for an instance or a prototype and
-// `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md).
-// The name is put together on the stack: a name heard before costs its
-// count and nothing allocated.
+// `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md),
+// for a name yonder_diag_member_counted counts. The name is put together
+// on the stack: a name heard before costs its count and nothing allocated.
 static void member_missed(void *opaque, const char *interface, const char *name, bool statics)
 {
     yonder_scripts_t *s = opaque;
-    if (!member_named_as_platform(name) || member_left_out(name))
+    if (!yonder_diag_member_counted(name))
         return;
     char line[160];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
@@ -1206,7 +1174,7 @@ static void member_missed(void *opaque, const char *interface, const char *name,
 static void member_asked(void *opaque, const char *interface, const char *name, bool statics)
 {
     yonder_scripts_t *s = opaque;
-    if (!member_named_as_platform(name) || member_left_out(name))
+    if (!yonder_diag_member_counted(name))
         return;
     char line[160];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);

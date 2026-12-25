@@ -5047,6 +5047,7 @@ idlharness.any.html	TextDecoder interface: new TextDecoder() must inherit proper
 idlharness.any.html	TextDecoder interface: new TextDecoder() must inherit property "encoding" with the proper type
 idlharness.any.html	TextDecoder interface: new TextDecoder() must inherit property "fatal" with the proper type
 idlharness.any.html	TextDecoder interface: new TextDecoder() must inherit property "ignoreBOM" with the proper type
+idlharness.any.html	TextDecoder interface: operation decode(optional AllowSharedBufferSource, optional TextDecodeOptions)
 idlharness.any.html	TextDecoder must be primary interface of new TextDecoder()
 idlharness.any.html	TextDecoderStream includes GenericTransformStream: member names are unique
 idlharness.any.html	TextDecoderStream includes TextDecoderCommon: member names are unique
@@ -5072,6 +5073,8 @@ idlharness.any.html	TextEncoder interface: existence and properties of interface
 idlharness.any.html	TextEncoder interface: new TextEncoder() must inherit property "encode(optional USVString)" with the proper type
 idlharness.any.html	TextEncoder interface: new TextEncoder() must inherit property "encodeInto(USVString, Uint8Array)" with the proper type
 idlharness.any.html	TextEncoder interface: new TextEncoder() must inherit property "encoding" with the proper type
+idlharness.any.html	TextEncoder interface: operation encode(optional USVString)
+idlharness.any.html	TextEncoder interface: operation encodeInto(USVString, Uint8Array)
 idlharness.any.html	TextEncoder must be primary interface of new TextEncoder()
 idlharness.any.html	TextEncoderStream includes GenericTransformStream: member names are unique
 idlharness.any.html	TextEncoderStream includes TextEncoderCommon: member names are unique
@@ -5101,6 +5104,7 @@ idlharness.any.worker.html	TextDecoder interface: new TextDecoder() must inherit
 idlharness.any.worker.html	TextDecoder interface: new TextDecoder() must inherit property "encoding" with the proper type
 idlharness.any.worker.html	TextDecoder interface: new TextDecoder() must inherit property "fatal" with the proper type
 idlharness.any.worker.html	TextDecoder interface: new TextDecoder() must inherit property "ignoreBOM" with the proper type
+idlharness.any.worker.html	TextDecoder interface: operation decode(optional AllowSharedBufferSource, optional TextDecodeOptions)
 idlharness.any.worker.html	TextDecoder must be primary interface of new TextDecoder()
 idlharness.any.worker.html	TextDecoderStream includes GenericTransformStream: member names are unique
 idlharness.any.worker.html	TextDecoderStream includes TextDecoderCommon: member names are unique
@@ -5126,6 +5130,8 @@ idlharness.any.worker.html	TextEncoder interface: existence and properties of in
 idlharness.any.worker.html	TextEncoder interface: new TextEncoder() must inherit property "encode(optional USVString)" with the proper type
 idlharness.any.worker.html	TextEncoder interface: new TextEncoder() must inherit property "encodeInto(USVString, Uint8Array)" with the proper type
 idlharness.any.worker.html	TextEncoder interface: new TextEncoder() must inherit property "encoding" with the proper type
+idlharness.any.worker.html	TextEncoder interface: operation encode(optional USVString)
+idlharness.any.worker.html	TextEncoder interface: operation encodeInto(USVString, Uint8Array)
 idlharness.any.worker.html	TextEncoder must be primary interface of new TextEncoder()
 idlharness.any.worker.html	TextEncoderStream includes GenericTransformStream: member names are unique
 idlharness.any.worker.html	TextEncoderStream includes TextEncoderCommon: member names are unique

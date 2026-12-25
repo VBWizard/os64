@@ -307,7 +307,7 @@ static JSValue all_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 
 /* The class, HTMLAllCollection.prototype and Document.prototype's `all`.
  * Its operations are enumerable, as WebIDL makes them and Chrome has them
- * (d_idl_members), so a for-in over the collection lists length, item and
+ * (d_method), so a for-in over the collection lists length, item and
  * namedItem after the indices. The prototype's toString tag is set here, in
  * both profiles: a callable object without one reads "[object Function]".
  * Its interface object is
