@@ -797,7 +797,8 @@ static int to_string_show(os64_dom_t *dom, JSContext *ctx)
         return defined(ctx, JS_DefinePropertyValueStr(ctx, prototype, "toString",
                                                       JS_DupValue(ctx, dom->to_string_chrome->value),
                                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
-    if (defined(ctx, d_method_held(dom, ctx, prototype, "toString", to_string, 0, 0, dom->to_string_engine->value)) < 0)
+    if (defined(ctx, d_language_method_held(dom, ctx, prototype, "toString", to_string, 0, 0,
+                                            dom->to_string_engine->value)) < 0)
         return -1;
     return (dom->to_string_chrome = d_retain(dom, ctx, JS_GetPropertyStr(ctx, prototype, "toString"))) == NULL ? -1 : 0;
 }

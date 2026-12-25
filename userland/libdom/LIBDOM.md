@@ -37,7 +37,13 @@ The DOM host's `names` part sweeps every function a page can reach from
 the global for its name, and checks the lengths of those it lists:
 Chrome's for the Navigator's members and the functions the reference
 prints, and Chrome 159's for the ones libdom had wrong
-(`tools/test_dom_names.inc`).
+(`tools/test_dom_names.inc`). An operation `d_method` defines is
+writable, enumerable and configurable, as WebIDL defines a regular, static
+and namespace operation and as Chrome 159 has each kind, the window's and
+a worker scope's own included, so a for-in over the window or an element
+lists them; one standing in for a language built-in
+(`Function.prototype.toString` under the Chrome agent) is
+`d_language_method_held`'s, not enumerable, as ECMAScript's are.
 
 The cluster wrapper cache maps a native node to one strongly retained JS
 object. Native creation metadata selects its prototype realm even when its

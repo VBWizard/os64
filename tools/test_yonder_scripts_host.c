@@ -10878,7 +10878,7 @@ static void diag_page_cases(void) {
      * page's location is an object that forwards its lookups; either way
      * it is heard for itself and not for an object made over it, a symbol
      * or an index. `then`, which a promise resolved with navigator asks of
-     * it, is no line (scripts.c's member_left_out). */
+     * it, is no line (diag.h's yonder_diag_member_counted). */
     loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
         "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent,"
         "location.noSuchPlace,location['noSuchPlace'],Object.create(location).noSuchOther,location[Symbol.iterator],"
@@ -10926,7 +10926,7 @@ static void diag_page_cases(void) {
      * patch 0064, libdom's classic.c § THE INSTANCES), a read and a
      * question alike; a style declaration and a plain object are not, and
      * `then`, which a promise resolved with the navigator or a context asks
-     * of it, is no line (scripts.c's member_left_out). */
+     * of it, is no line (diag.h's yonder_diag_member_counted). */
     loop_page("<p id=out>x</p><script>var c=document.createElement('canvas').getContext('2d');"
         "var a=[c.zzInstCanvas,'zzInstAsked' in c,new URL('http://a.test/').zzInstUrl,new EventTarget().zzInstTarget,"
         "document.body.style.zzInstStyle,{}.zzInstPlain];Promise.resolve(navigator);Promise.resolve(c);"

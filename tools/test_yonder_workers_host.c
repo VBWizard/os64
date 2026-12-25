@@ -388,11 +388,15 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *, const char 
     heard(opaque, "missingThing");
     heard(opaque, "missingThing");
 }
+// A member a platform object lacked, a constructor's, and two the window's
+// census leaves out: a name a page made up and `then`.
 void os64_dom_set_member_miss(os64_dom_t *dom, void (*heard)(void *, const char *, const char *, bool), void *opaque)
 {
     (void)dom;
-    (void)heard;
-    (void)opaque;
+    heard(opaque, "WorkerNavigator", "connection", false);
+    heard(opaque, "URL", "zzStatic", true);
+    heard(opaque, "WorkerNavigator", "_mine", false);
+    heard(opaque, "WorkerLocation", "then", false);
 }
 
 bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap)
@@ -993,7 +997,12 @@ static void case_echo(yonder_workers_t *w)
     free(late);   // a refused pack stays the poster's
     expect_end(w, t, false, "a terminated worker ends, not failed");
     check(said("fact worker http://test/echo.js: ran "), "its record line is said at its end");
-    check(said("missing global: missingThing x2"), "the names its script missed are said, with their times");
+    check(said("missing worker-global: missingThing x2"),
+          "the names its script missed are said, with their times, the worker's realm in their kind");
+    check(said("missing worker-member: WorkerNavigator.connection x1") &&
+              said("missing worker-member: URL::zzStatic x1"),
+          "a member its script missed is said as the window's are named, the worker's realm in its kind");
+    check(!said("_mine") && !said(".then"), "a member the window's census leaves out, a worker's leaves out too");
 }
 
 // An uncaught error is the owner's to hear, with where it was made and the

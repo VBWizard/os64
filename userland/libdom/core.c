@@ -903,8 +903,9 @@ int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
     return d_method_held(dom, ctx, target, name, fn, argc, magic, JS_UNDEFINED);
 }
 
-int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
-                  int argc, int magic, JSValueConst held)
+/* One member function made, named and defined on `target` with `flags`. */
+static int method_define(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name,
+                         JSCFunctionData *fn, int argc, int magic, JSValueConst held, int flags)
 {
     magic = d_window_member_magic(dom, ctx, target, name, magic, 0);
     JSValueConst data[2] = {dom->anchor->value, held};
@@ -915,7 +916,19 @@ int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const ch
         JS_FreeValue(ctx, function);
         return -1;
     }
-    return JS_DefinePropertyValueStr(ctx, target, name, function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    return JS_DefinePropertyValueStr(ctx, target, name, function, flags);
+}
+
+int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
+                  int argc, int magic, JSValueConst held)
+{
+    return method_define(dom, ctx, target, name, fn, argc, magic, held, JS_PROP_C_W_E);
+}
+
+int d_language_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name,
+                           JSCFunctionData *fn, int argc, int magic, JSValueConst held)
+{
+    return method_define(dom, ctx, target, name, fn, argc, magic, held, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
 }
 
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
