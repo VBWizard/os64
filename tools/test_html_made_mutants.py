@@ -31,10 +31,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-# Each file a child writes, the compiler's included: cc1's assembly for the
-# DOM suite under the sanitizers is past 10 MB, and a ceiling below it fails
-# the base build.
-LIMIT = 64 * 1024 * 1024
+LIMIT = 8 * 1024 * 1024
 CASE_SECONDS = 600
 FLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
          "-DHTML_RECLAIM_TEST", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]

@@ -29,10 +29,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-# Each file a child writes, the compiler's included: cc1's assembly for the
-# DOM suite under the sanitizers is past 10 MB, and a ceiling below it fails
-# the base build.
-LIMIT = 64 * 1024 * 1024
+LIMIT = 8 * 1024 * 1024
 CASE_SECONDS = 600
 FLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
          "-DHTML_RECLAIM_TEST", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
@@ -157,13 +154,22 @@ def child_limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(command, log):
+def tool_limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+# A driver runs under LIMIT, which bounds what a mutant can write. The
+# compiler and the linker do not: their files are the source's size, not
+# the mutant's, and the DOM suite's assembly under -g and the sanitizers
+# alone is past 8 MiB.
+def run(command, log, limited=True):
     env = dict(os.environ)
     env["ASAN_OPTIONS"] = "detect_leaks=1"
     with log.open("wb") as stream:
         try:
             result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                    env=env, timeout=CASE_SECONDS, preexec_fn=child_limits)
+                                    env=env, timeout=CASE_SECONDS,
+                                    preexec_fn=child_limits if limited else tool_limits)
             status = result.returncode
         except subprocess.TimeoutExpired:
             status = None
@@ -176,7 +182,7 @@ def run(command, log):
 def compile_source(source, output, original, log):
     command = ["cc"] + FLAGS + ["-I" + str(ROOT / path) for path in INCLUDES]
     command += ["-I" + str((ROOT / original).parent), "-c", str(source), "-o", str(output)]
-    status, excerpt = run(command, log)
+    status, excerpt = run(command, log, limited=False)
     return status == 0, excerpt
 
 
@@ -209,7 +215,8 @@ def main():
 
         def link(suite, executable, changed=None):
             paths = [changed[1] if changed and path == changed[0] else objects[path] for path in suites[suite]]
-            status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log")
+            status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log",
+                                  limited=False)
             return status == 0, excerpt
 
         baselines = dict.fromkeys((m[1], m[5] if len(m) > 5 else DEFAULT_ARGUMENT) for m in selected)
