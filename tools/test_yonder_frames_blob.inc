@@ -107,9 +107,10 @@ static void frames_blob_cases(void) {
     /* An opaque origin with no identity (a file: page, and the srcdoc frame
      * that inherits it) names and takes as the host token its binding
      * holds, not as its address's origin, which matches nothing: the door
-     * asks as the binding while it lives and as the origin it kept from it
-     * once it is gone (the page's departure ends every binding of the
-     * tree, and leaves their URLs). */
+     * asks as the binding while it lives and, once it is gone, the page's
+     * as the origin it kept from it and the frame's as its member's, the
+     * one its binding was bound with (the page's departure ends every
+     * binding of the tree, and leaves their URLs). */
     frames_load_page("<p id=out>-</p><script>document.getElementById('out').textContent="
                      "URL.createObjectURL(new Blob(['p']))</script>"
                      "<iframe id=a srcdoc=\"" FBLOB_MAKE "\"></iframe>", "file:///fixture/page.html", true);
