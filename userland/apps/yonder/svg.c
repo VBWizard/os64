@@ -66,8 +66,8 @@ enum { MEASURE_REFUSED_ITEM = 1, MEASURE_REFUSED_OMITTED = 2 };
 // their length, the glyph list they share, and the text's box and length,
 // the union and the sum of the shown nodes'. `shown` is false for a node
 // under a display:none tspan. A length is getComputedTextLength's: each
-// piece's advance, letter-spacing in and positions out, a piece that goes
-// back counting 0 (text_piece). A measure places no glyphs.
+// piece's advance (text_piece), letter-spacing in and positions out, a
+// piece that goes back counting 0 (text_place). A measure places no glyphs.
 typedef struct {
     const os64_html_node_t *node;
     bool shown;
@@ -109,8 +109,8 @@ typedef struct {
     // A measure scene's (yonder_svg_bbox): paint, opacity, overflow, dash,
     // markers, masks and filters are never computed, so none of their
     // values can refuse; geometry the drawing refuses refuses its element
-    // (measure_refuses). Text is laid out with the drawing's pen and makes
-    // no outline.
+    // (measure_refuses). Text is laid out with the drawing's pen and places
+    // no glyph, so the glyph cache is never asked.
     bool measuring;
     svg_mode_t mode;
     svg_viewport_t image_viewport;
@@ -2381,7 +2381,7 @@ static svg_status_t text_baseline(Adapter *a, const Computed *c, os64_text_font_
 // lays the run out without letter-spacing, whose caret never goes back;
 // the spacing is added here, after each cluster, so a negative spacing
 // moves the pen back as SVG's does. A measure reads the box and the
-// advance alone, so it appends no glyph and makes no outline.
+// advance alone, so it appends no glyph and outlines none of the run's.
 static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, size_t b1,
                                os64_text_font_t *const *fonts, size_t nfonts, double scale,
                                double shift, double *pen_x, double pen_y)
@@ -2643,9 +2643,9 @@ static svg_status_t glyphs(void *ctx, void *snapshot, const svg_style_request_t 
     // objectBoundingBox paint resolves against the text element's box, as
     // Chrome resolves it for a paint set on the text or on a tspan, and the
     // text's own box, the union of its leaves', is the same box.
-    *out = (svg_glyphs_t){l->glyphs + seg->first, seg->count, seg->scale, l->box};
-    if (!seg->count)
-        out->glyphs = NULL;
+    // An empty segment (every segment of a measure, which places no glyph)
+    // takes no offset into a list that may be NULL.
+    *out = (svg_glyphs_t){seg->count ? l->glyphs + seg->first : NULL, seg->count, seg->scale, l->box};
     return SVG_OK;
 }
 // The text's preparation begins: a serial the glyph cache pins by.
@@ -3930,7 +3930,7 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
                                   const os64_geometry_memory_t *scratch, const yonder_svg_text_t *text,
                                   bool (*cancelled)(void *), void *cctx)
 {
-    // A measure makes no outline, so it is given no glyph cache: it pins,
+    // A measure places no glyph, so it is given no glyph cache: it pins,
     // evicts and charges nothing there.
     yonder_svg_text_t fonts = text ? *text : (yonder_svg_text_t){0};
     fonts.glyphs = NULL;

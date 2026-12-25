@@ -276,17 +276,22 @@ drawing is made from, and later reads find their row. Text joins it so:
 
 - The table's adapter lays text out with the drawing's fonts and pen
   (spacing, anchors, white space, positions, baselines) and appends no
-  glyph: a measure reads a piece's box and advance alone, so it makes no
-  outline and never asks the glyph cache, which nothing measured pins,
-  evicts or charges. A paint effect the painter omits a text for (a
+  glyph: a measure reads a piece's box and advance alone, so it outlines
+  no glyph (the `middle` baseline's "x", outlined to find its height, is
+  the drawing's reading too) and never asks the glyph cache, which nothing
+  measured pins, evicts or charges. A paint effect the painter omits a text for (a
   filter, mask or clip on a tspan, `paint-order`) is not consulted, as a
   shape's paint is not: the text is measured where it would be drawn.
 - A text's row is its box and its length; a tspan's or link's row (one
   per element inside a text) is the union of its segments' boxes and the
   sum of their lengths. A glyph leaf has no row.
-- A text the drawn scene leaves out (in `<defs>`, a `<symbol>`, an
-  instanced subtree) is laid out on its own for each read, with the same
-  pen, its root found through the instance chain as a shape's is.
+- A text with no row is laid out on its own at each read, with the same
+  pen, its viewports found by walking its parents as a left-out shape's
+  are (`local_chain`). That is a text the drawn scene leaves out (in
+  `<defs>`, a `<symbol>`, an instanced subtree, under an element the
+  drawing takes as no group, such as a link outside a text), and a drawn
+  text the layout omits, which answers zeros: such a read is not a table
+  hit (DEBTS.md § SVG text).
 - What the layout omits (§ 1's omitted row) answers zeros, and so does
   every text in a drawing with no fonts.
 - The length is getComputedTextLength's as Chrome 159 answers it: the sum

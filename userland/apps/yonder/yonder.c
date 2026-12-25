@@ -30297,7 +30297,7 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
 // scenes (svg.h), made at its first measuring read and charged to its SVG
 // ledger; a text is laid out with the page's fonts, as its inline drawing
 // is, and the glyph cache is neither asked nor made, since a measure
-// outlines no glyph. A frame with nothing laid out draws nothing
+// places no glyph. A frame with nothing laid out draws nothing
 // and answers zeros, as its fill query answers false.
 static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_node_t *node,
                                                  const os64_geometry_memory_t *memory, bool (*cancelled)(void *),

@@ -133,7 +133,8 @@ bool yonder_svg_size(const os64_html_node_t *, int32_t *, int32_t *);
 // a stale one at the next read, and a table that does not fit with every
 // other gone refuses the read (SVG_LIMIT). A table holds a row for each
 // element the scene visits, which the visit limit bounds, and one for
-// each tspan and link of its texts, which only the bytes do.
+// each tspan and link of its texts, which the visit limit does not: the
+// work budget their layout spends and the byte cap bound those.
 // Window-serialized, as the raster cache.
 #define YONDER_SVG_MEASURE_SCENES 8
 #define YONDER_SVG_MEASURE_BYTES ((size_t)16 << 20)
@@ -158,7 +159,7 @@ void yonder_svg_measures_trim(yonder_svg_measures_t *);
 // takes as no group, defs and a among them) whose chain has no display:
 // none; zeros for anything else (not rendered, detached). A text, tspan or
 // link inside a text is laid out with `text`'s fonts as the drawing lays
-// it out, makes no outline and touches no glyph cache; its box spans its
+// it out, places no glyph and touches no glyph cache; its box spans its
 // glyphs' cells and its pen's travel, from its faces' ascent to their
 // descent, and `*length` (NULL: not asked) is getComputedTextLength's,
 // each run's advance with letter-spacing and without positions, a run

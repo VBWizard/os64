@@ -11,13 +11,13 @@ typedef struct {
     svg_status_t status;
     double box[4], length;
 } TextMeasure;
-static TextMeasure text_measure_at(const char *body, const char *id, int zoom)
+static TextMeasure text_measure_in(const char *svg_style, const char *body, const char *id, int zoom)
 {
     char html[8192];
     snprintf(html, sizeof(html),
              "<!doctype html><body style='margin:0'><svg id=art width=200 height=100 "
-             "viewBox='0 0 200 100' style='display:block'>%s</svg>",
-             body);
+             "viewBox='0 0 200 100' style='display:block;%s'>%s</svg>",
+             svg_style, body);
     Fixture f = fixture_make(html);
     if (zoom != 1000)
         layout_fixture(&f, 256, zoom, true);
@@ -37,6 +37,10 @@ static TextMeasure text_measure_at(const char *body, const char *id, int zoom)
     assert(!tables.live);
     fixture_free(&f);
     return out;
+}
+static TextMeasure text_measure_at(const char *body, const char *id, int zoom)
+{
+    return text_measure_in("", body, id, zoom);
 }
 static TextMeasure text_measure(const char *body, const char *id)
 {
@@ -75,7 +79,9 @@ static void text_measure_length_cases(double a)
         {"", "H<tspan id=s letter-spacing=3>HH</tspan>H", "t", 4, 6},
         {"", "H<tspan id=s letter-spacing=3>HH</tspan>H", "s", 2, 6},
         // A link inside a text is a tspan; nested, each its own.
-        {"", "H<a id=s><tspan>H</tspan>H</a>", "s", 2, 0},
+        {"", "H<a id=s><tspan id=n>H</tspan>H</a>", "s", 2, 0},
+        {"", "H<a id=s><tspan id=n>H</tspan>H</a>", "n", 1, 0},
+        {"", "<a id=s><tspan id=n letter-spacing=2>HH</tspan></a>", "t", 2, 4},
         // A display:none tspan places nothing and has no length.
         {"", "H<tspan id=s style='display:none'>HH</tspan>H", "t", 2, 0},
         {"", "H<tspan id=s style='display:none'>HH</tspan>H", "s", 0, 0},
@@ -198,10 +204,25 @@ static void text_measure_box_cases(double a)
                                  "g");
     assert(g.status == SVG_OK && near(g.box[0], 0, 0.01) && near(g.box[2], 100 + t.box[2], 0.01) &&
            near(g.box[3], t.box[1] + h, 0.01));
-    // The root's font is flow's, the size it computed for the svg.
-    TextMeasure root = text_measure("<text id=t x=10 y=50 style='font-size:inherit'>HH</text>", "t");
-    TextMeasure ten = text_measure("<text id=t x=10 y=50 font-size=16>HH</text>", "t");
-    assert(root.status == SVG_OK && near(root.length, ten.length, 1e-9));
+    // The root's font size and spacing are flow's, computed for the svg in
+    // the page's units and taken back to the drawing's at any zoom: a text
+    // inheriting them measures as one naming them, drawn and in defs.
+    TextMeasure named24 = text_measure("<text id=t x=10 y=50 font-size=24 letter-spacing=3>HH</text>", "t");
+    assert(named24.status == SVG_OK && named24.length > 0);
+    static const char *const inheriting[] = {
+        "<text id=t x=10 y=50>HH</text>",
+        "<defs><text id=t x=10 y=50>HH</text></defs>",
+    };
+    for (size_t i = 0; i < 2; ++i)
+        for (int zoom = 1000; zoom <= 1500; zoom += 500) {
+            TextMeasure inherited = text_measure_in("font-size:24px;letter-spacing:3px", inheriting[i], "t", zoom);
+            if (inherited.status != SVG_OK || !near(inherited.length, named24.length, 1e-6) ||
+                !near(inherited.box[3], named24.box[3], 1e-6)) {
+                fprintf(stderr, "root font row %zu at %d: length %.3f, want %.3f\n", i, zoom, inherited.length,
+                        named24.length);
+                assert(false);
+            }
+        }
     // White space: collapsed and kept, as the drawing places them.
     TextMeasure tight = text_measure("<text id=t x=10 y=50 font-size=20>H  H</text>", "t");
     TextMeasure kept = text_measure("<text id=t x=10 y=50 font-size=20 xml:space=preserve>H  H</text>", "t");
