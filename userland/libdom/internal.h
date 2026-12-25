@@ -3646,9 +3646,8 @@ bool d_same_nocase(const char *a, size_t alen, const char *b, size_t blen);
  * joined. Not synchronized: a count for the DOM host to hold the work a
  * page or a server can size to its bound, as d_storage_steps is. */
 extern uint64_t d_request_steps;
-/* An iterator prototype's `next` (fetch.c): WebIDL's iterator prototype
- * object defines it writable, ENUMERABLE and configurable, which
- * d_method's operations are not. */
+/* An iterator prototype's `next` (fetch.c), writable, enumerable and
+ * configurable, as WebIDL's iterator prototype object defines it. */
 int d_iterator_next(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSCFunctionData *fn, int magic);
 /* A header block (way/origin.h's shape) as a Headers object with `guard`. */
 JSValue d_headers_from_block(os64_dom_t *dom, JSContext *ctx, const char *block, size_t length, int guard);

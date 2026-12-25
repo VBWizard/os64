@@ -466,8 +466,9 @@ prints a native function on three lines, as Firefox and Safari do.
 
 QuickJS is pinned and not patched for this. Under the Chrome agent the
 facet puts a `toString` of its own over the realm's
-`Function.prototype.toString`. It is made by `d_method_held`, so it is
-native: named `toString`, of length 0, writable and configurable. It throws
+`Function.prototype.toString`. It is made by `d_language_method_held`, so
+it is native: named `toString`, of length 0, writable and configurable, and
+not enumerable, as the language's own methods are. It throws
 V8's TypeError for a receiver that is no function. It prints a bound
 function or a proxy as V8 does. It tells those two by their engine classes,
 learned at its first call from one of each made of a function no page can

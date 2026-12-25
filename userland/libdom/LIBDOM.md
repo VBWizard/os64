@@ -2110,8 +2110,8 @@ and why an argument's buffer is read where it lies rather than copied. The BearS
 calls are linked into libdom.so privately (`library.mk`'s `LIBDOM_BEARSSL`,
 the same files `tools/subtle_bearssl.sh` lists for the host harnesses), so
 libtls.so exports nothing new. Its interfaces' members, and Crypto's, have
-WebIDL's shape (`d_idl_members`: operations enumerable, accessors named
-"get x"). `tools/test_subtle_core_host.sh` holds the core to FIPS 180-2's,
+WebIDL's shape (operations enumerable, as `d_method` makes them;
+accessors named "get x" by `d_idl_members`). `tools/test_subtle_core_host.sh` holds the core to FIPS 180-2's,
 NIST SP 800-38A's, the GCM paper's, RFC 4231's, RFC 3394's, RFC 5869's,
 RFC 6070's, RFC 6979's and RFC 5903's vectors and WPT's EC key fixtures; WPT's WebCryptoAPI holds the binding (`tools/wpt/expected/WebCryptoAPI.txt`).
 
