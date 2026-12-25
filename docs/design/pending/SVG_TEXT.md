@@ -4,8 +4,8 @@ yonder draws an SVG's `<text>` and `<tspan>` in inline SVG, in SVG
 images, and in a canvas's `drawImage` of an SVG image: slice (a). It
 measures them for a script, `getBBox` on a text, tspan or link and
 `getComputedTextLength`, from the layout the painter draws with: slice
-(b), § 9. The per-character members, `textLength` and `rotate` come
-next.
+(b), § 9; and SVGTextContentElement's per-character members from the
+same layout: slice (c), § 10.
 DEBTS.md § SVG text lists what is still absent.
 
 The numbers here come from our own probe pages, drawn by Chrome 159 and
@@ -318,3 +318,49 @@ drawing is made from, and later reads find their row. Text joins it so:
 A is yonder's advance of "H" at 20 user units in DejaVu Sans; the
 Chrome column is Chrome's own faces, so the two agree in form, not in
 digits.
+
+## 10. The characters
+
+SVGTextContentElement's per-character members (SVG 2 § 11.10.2) are
+answered from the same tables (`svg.h` § `yonder_svg_chars`):
+
+- The table that holds a text's rows holds its characters beside them,
+  one record each (48 bytes: where the pen was, the advance, the cell's
+  top and height, and whether it begins a cluster), counted in the pass
+  that counts the rows and made in the same allocation, so a table is
+  refused or made whole. A row names its first record and how many it
+  has: a tspan's or link's are the characters under it.
+- A character is a UTF-16 unit of what the text's white space leaves.
+  Each cluster of the run the drawing lays out (a letter, a surrogate
+  pair, a letter and its combining mark) takes its place from the run's
+  carets, and each of its units answers the cluster's start, end and
+  extent; a substring counts the cluster once.
+- `getNumberOfChars` is the count; `getStartPositionOfChar` and
+  `getEndPositionOfChar` the pen before and after the character's
+  advance (letter-spacing in); `getExtentOfChar` the advance across the
+  cell, from the faces' ascent to their descent at the baseline;
+  `getSubStringLength` the advances of its clusters, a cluster going back
+  counting 0 as in `getComputedTextLength`; `getCharNumAtPosition` the
+  first character whose extent holds the point, its left and top edges in;
+  `getRotationOfChar` 0, since nothing yonder places is rotated.
+- An index at or past the count throws IndexSizeError (libdom, from the
+  provider's answer: one provider call a read). A text the layout omits
+  has no characters, so every index into it throws (DEBTS.md § SVG text).
+- A character hidden by `visibility` is laid out, so it is counted and
+  placed though nothing is painted, as Chrome 159 answers it.
+- `selectSubString` checks its arguments as Chrome does and selects
+  nothing; `SVGSVGElement.createSVGPoint` makes an SVGPoint of zeros,
+  whose `matrixTransform` refuses every argument, since yonder has no
+  SVGMatrix (DEBTS.md § SVG text).
+
+| Chrome 159, the kit's `svgt_chars.html` (DejaVu Sans, 20 px) | Chrome | yonder |
+|---|---|---|
+| "Hello" at x 100: the first two starts | 100, 115.03 | 100, 100 + A |
+| its extents' top and height at y 40 | 21, 24 | the text box's, from the faces' ascent and descent |
+| a surrogate pair in "a😀b": its two units | one start, one extent | one start, one extent |
+| "e" and U+0301 in "e&#x301;x" | one start, one extent | one start, one extent |
+| "fifl": at-position over each character | 0 0 2 2 (a ligature) | 0 1 2 3 (no ligatures; DEBTS.md) |
+| `rotate="10 20"` over "Hey" | 3 characters, rotations 10 20 20 | 0 characters (omitted; DEBTS.md) |
+| `letter-spacing=-20` over "HHH": `getSubStringLength(0, 3)`, at-position | 0; -1 for each | 0; each character found (DEBTS.md) |
+
+A is yonder's advance of "H" at 20 user units.

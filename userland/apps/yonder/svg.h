@@ -120,8 +120,9 @@ svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *, const ga
 void yonder_svg_pixels_free(const os64_geometry_memory_t *, yonder_svg_pixels_t *);
 bool yonder_svg_natural_size(const os64_html_node_t *, const garb_cascade_t *, int32_t *, int32_t *);
 bool yonder_svg_size(const os64_html_node_t *, int32_t *, int32_t *);
-// THE MEASURE SCENES (getBBox, getComputedTextLength): a table of boxes,
-// and of texts' lengths, per laid-out svg root, made from the scene its
+// THE MEASURE SCENES (getBBox, getComputedTextLength, the per-character
+// members): a table of boxes, of texts' lengths and of their characters,
+// per laid-out svg root, made from the scene its
 // drawing is made from at the first measuring read and kept while its key
 // holds: the document's version, the layout tree and the generation the
 // caller names for it (its count among the trees given; 0 keeps no
@@ -133,8 +134,10 @@ bool yonder_svg_size(const os64_html_node_t *, int32_t *, int32_t *);
 // a stale one at the next read, and a table that does not fit with every
 // other gone refuses the read (SVG_LIMIT). A table holds a row for each
 // element the scene visits, which the visit limit bounds, and one for
-// each tspan and link of its texts, which the visit limit does not: the
-// work budget their layout spends and the byte cap bound those.
+// each tspan and link of its texts and a record for each of their
+// characters, which the visit limit does not: the work budget their
+// layout spends and the byte cap bound those. Rows and records are one
+// allocation, refused or made whole.
 // Window-serialized, as the raster cache.
 #define YONDER_SVG_MEASURE_SCENES 8
 #define YONDER_SVG_MEASURE_BYTES ((size_t)16 << 20)
@@ -177,6 +180,52 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *, const os64_html_document_t
     const os64_html_node_t *, const os64_geometry_memory_t *scratch,
     const yonder_svg_text_t *text, bool (*cancelled)(void *), void *, double box[4],
     double *length);
+// The per-character members' (SVG 2 § 11.10.2): `node`'s characters, the
+// UTF-16 units of what its text's white space leaves, from the layout
+// yonder_svg_bbox measures with and the same tables, which carry each
+// laid-out text's characters beside its rows. A tspan or link counts the
+// characters under it, in its text's user space. A character hidden by
+// visibility is laid out, so it is counted and placed, painted or not (as
+// Chrome answers it). Every unit of a cluster (a surrogate pair, a letter
+// and its combining mark) answers the cluster's start, end and extent.
+// Count 0 for anything yonder_svg_bbox answers zeros: not a text, tspan or
+// link, not rendered, a text the layout omits, no fonts. Refusals as
+// yonder_svg_bbox's.
+typedef enum {
+    YONDER_SVG_COUNT,     // the count alone
+    YONDER_SVG_CHAR,      // character `index`
+    YONDER_SVG_SUBSTRING, // `count` characters from `index`
+    YONDER_SVG_AT,        // the character whose extent holds (x, y)
+} yonder_svg_ask_t;
+typedef struct {
+    yonder_svg_ask_t ask;
+    size_t index, count;
+    double x, y;
+} yonder_svg_chars_query_t;
+typedef struct {
+    size_t count;
+    // CHAR and SUBSTRING: `index` is at or past `count`, and nothing else
+    // is answered.
+    bool none;
+    // CHAR: where the pen was before it and after its advance (letter-
+    // spacing in), and its extent (x, y, width, height): from its start
+    // across its advance, from its faces' ascent to their descent at its
+    // baseline. An advance that goes back puts the extent's x at the end.
+    double start[2], end[2], extent[4];
+    // SUBSTRING: the advances of the clusters among `count` characters
+    // from `index` (clamped at the end), a cluster counted once whichever
+    // of its units are named and one that goes back counting 0, as
+    // `length` is getComputedTextLength's.
+    double length;
+    // AT: the first character, in order, whose extent holds the point (its
+    // left and top edges in, its right and bottom out); -1 for none.
+    ptrdiff_t at;
+} yonder_svg_chars_t;
+svg_status_t yonder_svg_chars(yonder_svg_measures_t *, const os64_html_document_t *,
+    const garb_cascade_t *, const flow_tree_t *, uint64_t generation, uint32_t zoom,
+    const os64_html_node_t *, const os64_geometry_memory_t *scratch,
+    const yonder_svg_text_t *text, bool (*cancelled)(void *), void *,
+    const yonder_svg_chars_query_t *, yonder_svg_chars_t *);
 // Local geometry only; resolves the live cascade without rendering a scene.
 svg_status_t yonder_svg_contains(const os64_html_document_t *, const garb_cascade_t *,
     const flow_tree_t *, const os64_html_node_t *, uint32_t zoom,

@@ -1,5 +1,6 @@
-// SVG text MEASURED (svg.h § THE MEASURE SCENES, yonder_svg_bbox): a text's
-// box and getComputedTextLength's length, read through the measure tables
+// SVG text MEASURED (svg.h § THE MEASURE SCENES, yonder_svg_bbox and
+// yonder_svg_chars): a text's box, getComputedTextLength's length and its
+// characters, read through the measure tables
 // with the same DejaVu faces the paint cases draw with. Every expected
 // number is a formula in yonder's own advance of "H" at 20 user units,
 // measured from ink as the pen-back cases measure it, never a capture's
@@ -348,33 +349,329 @@ static void text_measure_allocation_cases(void)
                              "<defs><text id=d x=5 y=5>in defs<tspan id=ds>!</tspan></text></defs></svg>");
     static const char *const ids[] = {"t", "s", "d", "ds"};
     for (size_t k = 0; k < sizeof(ids) / sizeof(ids[0]); ++k)
-        for (int which = 0; which < 2; ++which)
+        for (int which = 0; which < 4; ++which)
             for (size_t fail = 1;; ++fail) {
-                SvgLedger tables = {.cap = 64 << 20, .fail = which ? fail : 0, .admission = fail % 2};
-                SvgLedger scratch = {.cap = 64 << 20, .fail = which ? 0 : fail, .admission = fail % 2};
+                // Odd: the tables' ledger refuses; from 2: a character read.
+                bool tabled = which % 2, chars = which >= 2;
+                SvgLedger tables = {.cap = 64 << 20, .fail = tabled ? fail : 0, .admission = fail % 2};
+                SvgLedger scratch = {.cap = 64 << 20, .fail = tabled ? 0 : fail, .admission = fail % 2};
                 os64_geometry_memory_t tm = {&tables, svg_alloc_test, svg_free_test};
                 os64_geometry_memory_t sm = {&scratch, svg_alloc_test, svg_free_test};
                 yonder_svg_measures_t *m = yonder_svg_measures_create(&tm);
                 if (!m) {
-                    assert(which && fail == 1);
+                    assert(tabled && fail == 1);
                     continue;
                 }
                 yonder_svg_text_t text = {text_fonts_test, NULL, s_svg_text, NULL};
                 double box[4], length;
-                svg_status_t status = yonder_svg_bbox(m, f.doc, f.cascade, f.tree, 1, 1000,
-                                                      named(f.doc->document, ids[k]), &sm, &text, NULL, NULL,
-                                                      box, &length);
-                bool reached = (which ? tables.calls : scratch.calls) >= fail;
+                yonder_svg_chars_query_t q = {YONDER_SVG_CHAR, 0, 0, 0, 0};
+                yonder_svg_chars_t answer;
+                const os64_html_node_t *node = named(f.doc->document, ids[k]);
+                svg_status_t status =
+                    chars ? yonder_svg_chars(m, f.doc, f.cascade, f.tree, 1, 1000, node, &sm, &text, NULL, NULL, &q,
+                                             &answer)
+                          : yonder_svg_bbox(m, f.doc, f.cascade, f.tree, 1, 1000, node, &sm, &text, NULL, NULL, box,
+                                            &length);
+                bool reached = (tabled ? tables.calls : scratch.calls) >= fail;
                 assert(status == SVG_OK || status == SVG_NO_MEMORY || status == SVG_LIMIT);
                 assert(!scratch.live);
                 yonder_svg_measures_free(m);
                 assert(!tables.live);
                 if (!reached) {
-                    assert(status == SVG_OK && length > 0);
+                    assert(status == SVG_OK && (chars ? !answer.none && answer.extent[2] > 0 : length > 0));
                     break;
                 }
             }
     fixture_free(&f);
+}
+// THE CHARACTERS (yonder_svg_chars): a picture's texts' characters read
+// through one table, as a script's loop over them reads.
+typedef struct {
+    Fixture f;
+    SvgLedger tables, scratch;
+    os64_geometry_memory_t tm, sm;
+    yonder_svg_measures_t *m;
+    yonder_svg_text_t text;
+} CharsRead;
+static void chars_open_at(CharsRead *r, const char *body, int zoom)
+{
+    static char html[32768];
+    int wrote = snprintf(html, sizeof(html),
+             "<!doctype html><body style='margin:0'><svg id=art width=200 height=100 "
+             "viewBox='0 0 200 100' style='display:block'>%s</svg>",
+             body);
+    assert(wrote > 0 && (size_t)wrote < sizeof(html)); // the whole page, or the case is not the one written
+    r->f = fixture_make(html);
+    if (zoom != 1000)
+        layout_fixture(&r->f, 256, zoom, true);
+    r->tables = (SvgLedger){.cap = 64 << 20};
+    r->scratch = (SvgLedger){.cap = 64 << 20};
+    r->tm = (os64_geometry_memory_t){&r->tables, svg_alloc_test, svg_free_test};
+    r->sm = (os64_geometry_memory_t){&r->scratch, svg_alloc_test, svg_free_test};
+    r->m = yonder_svg_measures_create(&r->tm);
+    assert(r->m);
+    r->text = (yonder_svg_text_t){text_fonts_test, NULL, s_svg_text, NULL};
+}
+static void chars_open(CharsRead *r, const char *body)
+{
+    chars_open_at(r, body, 1000);
+}
+static yonder_svg_chars_t chars_ask(CharsRead *r, const char *id, yonder_svg_ask_t ask, size_t index, size_t count,
+                                    double x, double y)
+{
+    os64_html_node_t *node = named(r->f.doc->document, id);
+    assert(node);
+    yonder_svg_chars_query_t q = {ask, index, count, x, y};
+    yonder_svg_chars_t out;
+    svg_status_t status = yonder_svg_chars(r->m, r->f.doc, r->f.cascade, r->f.tree, 1, (uint32_t)r->f.env.zoom,
+                                           node, &r->sm, &r->text, NULL, NULL, &q, &out);
+    assert(status == SVG_OK && !r->scratch.live);
+    return out;
+}
+static size_t chars_count(CharsRead *r, const char *id)
+{
+    return chars_ask(r, id, YONDER_SVG_COUNT, 0, 0, 0, 0).count;
+}
+static yonder_svg_chars_t chars_at(CharsRead *r, const char *id, size_t index)
+{
+    return chars_ask(r, id, YONDER_SVG_CHAR, index, 0, 0, 0);
+}
+static double chars_sub(CharsRead *r, const char *id, size_t index, size_t count)
+{
+    yonder_svg_chars_t c = chars_ask(r, id, YONDER_SVG_SUBSTRING, index, count, 0, 0);
+    assert(!c.none);
+    return c.length;
+}
+static ptrdiff_t chars_hit(CharsRead *r, const char *id, double x, double y)
+{
+    return chars_ask(r, id, YONDER_SVG_AT, 0, 0, x, y).at;
+}
+static TextMeasure chars_box(CharsRead *r, const char *id)
+{
+    TextMeasure out;
+    out.status = yonder_svg_bbox(r->m, r->f.doc, r->f.cascade, r->f.tree, 1, (uint32_t)r->f.env.zoom,
+                                 named(r->f.doc->document, id), &r->sm, &r->text, NULL, NULL, out.box, &out.length);
+    return out;
+}
+static void chars_close(CharsRead *r)
+{
+    yonder_svg_measures_free(r->m);
+    assert(!r->tables.live && !r->scratch.live);
+    fixture_free(&r->f);
+}
+static void text_chars_cases(double a)
+{
+    // Each character where the pen was, its advance to the next, and the
+    // text's cell: the box's top and height (Chrome 159's plain row: start
+    // 100 115.03 127.34..., extent y 21 height 24 at y 40).
+    CharsRead r;
+    chars_open(&r, "<text id=t x=100 y=50 font-size=20>HHH</text>");
+    TextMeasure box = chars_box(&r, "t");
+    assert(chars_count(&r, "t") == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        yonder_svg_chars_t c = chars_at(&r, "t", i);
+        assert(!c.none && c.count == 3 && near(c.start[0], 100 + i * a, 0.4) && c.start[1] == 50 &&
+               c.end[1] == 50 && near(c.end[0] - c.start[0], a, 0.4));
+        assert(c.extent[0] == c.start[0] && c.extent[2] == c.end[0] - c.start[0] && near(c.extent[1], box.box[1], 1e-9) &&
+               near(c.extent[3], box.box[3], 1e-9));
+        if (i)
+            assert(near(c.start[0], chars_at(&r, "t", i - 1).end[0], 1e-9));
+    }
+    yonder_svg_chars_t past = chars_at(&r, "t", 3);
+    assert(past.none && past.count == 3);
+    assert(chars_ask(&r, "t", YONDER_SVG_SUBSTRING, 3, 0, 0, 0).none);
+    assert(near(chars_sub(&r, "t", 0, 3), box.length, 1e-9) && near(chars_sub(&r, "t", 0, SIZE_MAX), box.length, 1e-9));
+    assert(near(chars_sub(&r, "t", 1, 2), chars_at(&r, "t", 2).end[0] - chars_at(&r, "t", 1).start[0], 1e-9) &&
+           chars_sub(&r, "t", 2, 0) == 0);
+    // A hit: each character's middle; the left and top edges in, the right
+    // and bottom out (Chrome: x 100 is 0, 99 is -1).
+    for (size_t i = 0; i < 3; ++i) {
+        yonder_svg_chars_t c = chars_at(&r, "t", i);
+        assert(chars_hit(&r, "t", c.extent[0] + c.extent[2] / 2, c.extent[1] + c.extent[3] / 2) == (ptrdiff_t)i);
+    }
+    yonder_svg_chars_t c0 = chars_at(&r, "t", 0);
+    assert(chars_hit(&r, "t", 100, 50) == 0 && chars_hit(&r, "t", 99.9, 50) == -1 &&
+           chars_hit(&r, "t", 100, c0.extent[1]) == 0 && chars_hit(&r, "t", 100, c0.extent[1] - 0.01) == -1 &&
+           chars_hit(&r, "t", 100, c0.extent[1] + c0.extent[3]) == -1 && chars_hit(&r, "t", NAN, 50) == -1 &&
+           chars_hit(&r, "t", chars_at(&r, "t", 2).end[0], 50) == -1);
+    chars_close(&r);
+    // Spacing, positions and anchors (Chrome's ls, dx, xl, mid and end rows).
+    chars_open(&r, "<text id=ls x=100 y=20 font-size=20 letter-spacing=5>HHH</text>"
+                   "<text id=dx x=10 y=40 font-size=20 dx='0 10 -30'>HHH</text>"
+                   "<text id=xl x='100 150 120' y=60 font-size=20>HHH</text>"
+                   "<text id=mid x=100 y=80 font-size=20 text-anchor=middle>HHH</text>"
+                   "<text id=end x=100 y=95 font-size=20 text-anchor=end>HHH</text>");
+    assert(near(chars_at(&r, "ls", 0).extent[2], a + 5, 0.4) && near(chars_sub(&r, "ls", 0, 3), 3 * a + 15, 0.4) &&
+           near(chars_at(&r, "ls", 1).start[0], 100 + a + 5, 0.4));
+    assert(near(chars_at(&r, "dx", 1).start[0], chars_at(&r, "dx", 0).end[0] + 10, 1e-9) &&
+           near(chars_at(&r, "dx", 2).start[0], chars_at(&r, "dx", 1).end[0] - 30, 1e-9) &&
+           near(chars_sub(&r, "dx", 0, 3), chars_box(&r, "dx").length, 1e-9));
+    assert(chars_at(&r, "xl", 0).start[0] == 100 && chars_at(&r, "xl", 1).start[0] == 150 &&
+           chars_at(&r, "xl", 2).start[0] == 120);
+    double length = chars_box(&r, "mid").length;
+    assert(near(chars_at(&r, "mid", 0).start[0], 100 - length / 2, 1e-9) &&
+           near(chars_at(&r, "end", 2).end[0], 100, 1e-9) && near(chars_at(&r, "end", 0).start[0], 100 - length, 1e-9));
+    chars_close(&r);
+    // tspans count their own characters, placed in the text's space; a
+    // display:none one has none, a hidden one has its own, answered though
+    // nothing is drawn (Chrome's tsp1, none, hid1).
+    chars_open(&r, "<text id=t x=10 y=50 font-size=20>H<tspan id=s dy=-10>HH</tspan></text>"
+                   "<text id=n x=10 y=70 font-size=20>H<tspan id=ns style='display:none'>HH</tspan>H</text>"
+                   "<text id=h x=10 y=90 font-size=20>H<tspan id=hs visibility=hidden>HH</tspan>H</text>"
+                   "<text id=l x=100 y=20 font-size=20>H<a id=a>HH</a></text>");
+    assert(chars_count(&r, "t") == 3 && chars_count(&r, "s") == 2);
+    assert(chars_at(&r, "s", 0).start[0] == chars_at(&r, "t", 1).start[0] && chars_at(&r, "s", 0).start[1] == 40 &&
+           near(chars_at(&r, "s", 1).end[0], chars_at(&r, "t", 2).end[0], 1e-9) && chars_at(&r, "s", 2).none);
+    assert(near(chars_sub(&r, "s", 0, 9), 2 * a, 0.4));
+    assert(chars_count(&r, "n") == 2 && chars_count(&r, "ns") == 0 && chars_at(&r, "ns", 0).none);
+    assert(chars_count(&r, "h") == 4 && chars_count(&r, "hs") == 2 && near(chars_at(&r, "hs", 1).extent[2], a, 0.4) &&
+           near(chars_at(&r, "hs", 0).start[0], chars_at(&r, "h", 1).start[0], 1e-9));
+    assert(chars_count(&r, "a") == 2 && chars_at(&r, "a", 0).start[0] == chars_at(&r, "l", 1).start[0]);
+    chars_close(&r);
+    // A tspan's characters begin at its first, wherever its children's are;
+    // a text at size 0 keeps its characters, each at the pen with nothing
+    // to its cell.
+    chars_open(&r, "<text id=t x=10 y=50 font-size=20>H<tspan id=o>H<tspan id=i>HH</tspan>H</tspan></text>"
+                   "<text id=z x=30 y=80 font-size=0>HH</text>");
+    assert(chars_count(&r, "o") == 4 && chars_count(&r, "i") == 2 &&
+           chars_at(&r, "o", 0).start[0] == chars_at(&r, "t", 1).start[0] &&
+           chars_at(&r, "i", 0).start[0] == chars_at(&r, "t", 2).start[0] &&
+           chars_at(&r, "o", 3).start[0] == chars_at(&r, "t", 4).start[0]);
+    yonder_svg_chars_t zero = chars_at(&r, "z", 1);
+    assert(chars_count(&r, "z") == 2 && zero.start[0] == 30 && zero.extent[2] == 0 && zero.extent[3] == 0 &&
+           chars_hit(&r, "z", 30, 80) == -1);
+    chars_close(&r);
+    // A cluster's units answer the cluster: a surrogate pair is two units
+    // with one place, a hit on it finds the first, and a substring counts
+    // it once whichever unit it names (Chrome's sur row).
+    chars_open(&r, "<text id=t x=10 y=50 font-size=20>H\xF0\x9F\x98\x80H</text>");
+    assert(chars_count(&r, "t") == 4);
+    yonder_svg_chars_t u1 = chars_at(&r, "t", 1), u2 = chars_at(&r, "t", 2);
+    assert(u1.start[0] == u2.start[0] && u1.end[0] == u2.end[0] && u1.extent[2] == u2.extent[2] &&
+           near(chars_at(&r, "t", 3).start[0], u1.end[0], 1e-9));
+    double pair = u1.end[0] - u1.start[0];
+    assert(chars_hit(&r, "t", u1.extent[0] + u1.extent[2] / 2, 50) == 1);
+    assert(near(chars_sub(&r, "t", 1, 2), pair, 1e-9) && near(chars_sub(&r, "t", 2, 1), pair, 1e-9) &&
+           near(chars_sub(&r, "t", 1, 1), pair, 1e-9) && near(chars_sub(&r, "t", 0, 4), chars_box(&r, "t").length, 1e-9));
+    chars_close(&r);
+    // A combining mark is its base's cluster (Chrome's comb row: "e" and
+    // U+0301 share one start and one extent).
+    chars_open(&r, "<text id=t x=10 y=50 font-size=20>e\xCC\x81H</text>");
+    yonder_svg_chars_t e = chars_at(&r, "t", 0), mark = chars_at(&r, "t", 1);
+    assert(chars_count(&r, "t") == 3 && e.start[0] == mark.start[0] && e.extent[2] == mark.extent[2] &&
+           near(chars_at(&r, "t", 2).start[0], e.end[0], 1e-9) && near(chars_sub(&r, "t", 0, 2), e.extent[2], 1e-9));
+    chars_close(&r);
+    // No ligature: each of "fifl" is its own cluster, found at its middle
+    // (Chrome's lig row answers 0 0 2 2; DEBTS.md § SVG text).
+    chars_open(&r, "<text id=t x=10 y=50 font-size=20>fifl</text>");
+    assert(chars_count(&r, "t") == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        yonder_svg_chars_t c = chars_at(&r, "t", i);
+        assert(c.extent[2] > 0 && chars_hit(&r, "t", c.extent[0] + c.extent[2] / 2, 45) == (ptrdiff_t)i);
+    }
+    chars_close(&r);
+    // White space is what the drawing lays out: collapsed, kept, or none
+    // at all (Chrome's ws, pre, empty and spaces rows).
+    chars_open(&r, "<text id=c x=10 y=20 font-size=20>  H \t  H\n </text>"
+                   "<text id=k x=10 y=40 font-size=20 xml:space=preserve>H  H</text>"
+                   "<text id=e x=10 y=60 font-size=20></text><text id=s x=10 y=80 font-size=20>   </text>");
+    assert(chars_count(&r, "c") == 3 && chars_count(&r, "k") == 4 && chars_count(&r, "e") == 0 &&
+           chars_count(&r, "s") == 0 && chars_at(&r, "e", 0).none && chars_hit(&r, "e", 10, 20) == -1);
+    chars_close(&r);
+    // What the layout omits has no characters (DEBTS.md § SVG text: Chrome
+    // lays a rotated text out); neither has a text not rendered.
+    chars_open(&r, "<text id=r x=10 y=20 font-size=20 rotate=30>HHH</text>"
+                   "<text id=p x=10 y=40 font-size=20>H<textPath id=tp>HH</textPath></text>"
+                   "<g style='display:none'><text id=n x=10 y=60>HHH</text></g>");
+    assert(chars_count(&r, "r") == 0 && chars_at(&r, "r", 0).none && chars_count(&r, "p") == 0 &&
+           chars_count(&r, "tp") == 0 && chars_count(&r, "n") == 0);
+    chars_close(&r);
+    // A text in defs is laid out where it stands, alone, at each read
+    // (Chrome's def row); a transformed one answers in its own space, and a
+    // moved baseline moves the cell, not the start (Chrome's tr, bl rows).
+    chars_open(&r, "<defs><text id=d x=10 y=10 font-size=20>HH<tspan id=ds>H</tspan></text></defs>"
+                   "<text id=tr transform='translate(30 5)' x=100 y=50 font-size=20>HH</text>"
+                   "<text id=p x=10 y=50 font-size=20>HH</text>"
+                   "<text id=b x=10 y=80 font-size=20 dominant-baseline=middle>HH</text>");
+    assert(chars_count(&r, "d") == 3 && chars_at(&r, "d", 0).start[0] == 10 && chars_at(&r, "d", 0).start[1] == 10 &&
+           chars_count(&r, "ds") == 1 && near(chars_at(&r, "ds", 0).start[0], 10 + 2 * a, 0.4));
+    assert(chars_at(&r, "tr", 0).start[0] == 100 && chars_at(&r, "tr", 0).start[1] == 50);
+    yonder_svg_chars_t plain = chars_at(&r, "p", 0), moved = chars_at(&r, "b", 0);
+    assert(moved.start[1] == 80 && near(moved.extent[3], plain.extent[3], 1e-9) &&
+           moved.extent[1] - 80 > plain.extent[1] - 50 + 1);
+    chars_close(&r);
+    // A pen that goes back: each character's extent spans its travel, from
+    // where the pen ended, and counts 0 in a substring (DEBTS.md § SVG text;
+    // Chrome 159 answers its own numbers).
+    chars_open(&r, "<text id=t x=100 y=50 font-size=20 letter-spacing=-20>HHH</text>");
+    yonder_svg_chars_t back = chars_at(&r, "t", 1);
+    // (`a` is a measured advance; the characters' come from the run's carets.)
+    assert(near(back.end[0] - back.start[0], a - 20, 0.01) && back.extent[0] == back.end[0] &&
+           near(back.extent[2], back.start[0] - back.end[0], 1e-9) && chars_sub(&r, "t", 0, 3) == 0);
+    chars_close(&r);
+    // Zoom changes no user-unit answer.
+    chars_open(&r, "<text id=t x=100 y=50 font-size=20>HHH</text>");
+    yonder_svg_chars_t at1000 = chars_at(&r, "t", 2);
+    chars_close(&r);
+    chars_open_at(&r, "<text id=t x=100 y=50 font-size=20>HHH</text>", 1500);
+    yonder_svg_chars_t at1500 = chars_at(&r, "t", 2);
+    assert(near(at1500.start[0], at1000.start[0], 1e-6) && near(at1500.extent[3], at1000.extent[3], 1e-6));
+    chars_close(&r);
+}
+// A character read the table answers is a hit, as a length is: a loop over
+// 200 labels' characters makes one table and nothing more.
+static void text_chars_cost_cases(void)
+{
+    static char body[16384];
+    body[0] = 0;
+    for (int i = 0; i < 200; ++i) {
+        char one[96];
+        snprintf(one, sizeof(one), "<text id=l%d x=10 y=%d font-size=11>label %d</text>", i, 10 + i % 80, i);
+        strncat(body, one, sizeof(body) - strlen(body) - 1);
+    }
+    CharsRead r;
+    chars_open(&r, body);
+    assert(chars_count(&r, "l0") == 7);
+    yonder_svg_measures_stats_t s = yonder_svg_measures_stats(r.m);
+    // Each label's characters are on the table: 48 bytes each.
+    size_t want = 0;
+    for (int i = 0; i < 200; ++i)
+        want += 7 + (i > 9) + (i > 99); // "label 0", "label 10", "label 100"
+    assert(s.made == 1 && s.bytes >= want * 48);
+    size_t calls = r.tables.calls + r.scratch.calls, asks = s_text_asks.calls;
+    for (int i = 0; i < 200; ++i) {
+        char id[8];
+        snprintf(id, sizeof(id), "l%d", i);
+        size_t n = chars_count(&r, id);
+        assert(n == 7 + (size_t)(i > 9) + (i > 99));
+        for (size_t k = 0; k < n; ++k)
+            assert(!chars_at(&r, id, k).none);
+        assert(chars_hit(&r, id, 10.5, 10 + i % 80) == 0);
+    }
+    assert(r.tables.calls + r.scratch.calls == calls && s_text_asks.calls == asks &&
+           yonder_svg_measures_stats(r.m).made == 1);
+    chars_close(&r);
+}
+// The table's one allocation refused: the read is refused, nothing is held
+// and nothing published, and the next read builds the table whole.
+static void text_chars_refusal_cases(void)
+{
+    for (int admission = 0; admission < 2; ++admission) {
+        CharsRead r;
+        chars_open(&r, "<text id=t x=10 y=50 font-size=20>H<tspan id=s>HH</tspan></text>");
+        // The measures' own record was the ledger's first; the table is next.
+        r.tables.fail = r.tables.calls + 1;
+        r.tables.admission = admission;
+        yonder_svg_chars_query_t q = {YONDER_SVG_COUNT, 0, 0, 0, 0};
+        yonder_svg_chars_t out;
+        svg_status_t status = yonder_svg_chars(r.m, r.f.doc, r.f.cascade, r.f.tree, 1, 1000,
+                                               named(r.f.doc->document, "s"), &r.sm, &r.text, NULL, NULL, &q, &out);
+        assert((status == SVG_NO_MEMORY || status == SVG_LIMIT) && out.count == 0 && !r.scratch.live);
+        assert(yonder_svg_measures_stats(r.m).made == 0 && yonder_svg_measures_stats(r.m).bytes == 0);
+        r.tables.fail = 0;
+        assert(chars_count(&r, "s") == 2 && chars_count(&r, "t") == 3 && yonder_svg_measures_stats(r.m).made == 1);
+        chars_close(&r);
+    }
 }
 static void text_measure_cases(void)
 {
@@ -385,4 +682,7 @@ static void text_measure_cases(void)
     text_measure_cost_cases();
     text_measure_face_arrival_cases();
     text_measure_allocation_cases();
+    text_chars_cases(a);
+    text_chars_cost_cases();
+    text_chars_refusal_cases();
 }

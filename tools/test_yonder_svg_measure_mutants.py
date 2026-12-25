@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to getBBox's measure (svg.c's measure
+"""One deliberate break at a time to SVG's measure (svg.c's measure
 scenes and measure_refuses, svg.h says the rules; yonder.c's provider and
 the Page's scenes; libdom's door for a frame's element), against the
 scripted-page host's SVG cases with the frames switch on
 (YONDER_SVG_ONLY=1: the shapes, the refusal table, the scenes made while a
 page streams, and a frame's element, the sanitized build's leak check
-among them): a mutant is CAUGHT when they fail, MISSED when they pass,
-which means a test is missing and gets written. A build failure is
-neither. SVGRect's members and getBBox's brand are the DOM host's
-(test_dom_mutants.py's `measure` set).
+among them); a row marked 'text' (a text's box, length and characters)
+runs the SVG host instead, whose cases lay text out with real faces,
+which the scripted host has none of. A mutant is CAUGHT when its cases
+fail, MISSED when they pass, which means a test is missing and gets
+written. A build failure is neither. The DOM members, SVGRect and
+SVGPoint are the DOM host's (test_dom_mutants.py's `measure` set).
 
 The shape is test_yonder_canvas_keep_mutants.py's, with a mutant allowed
 several edits: each is applied to the worktree's copy of its file, the
@@ -21,14 +23,17 @@ since breaking it alone changes nothing a case can see: the colour guard
 behind a measure's property skip (a measure computes only display,
 visibility, transform and text's own properties, so the colour it reads
 is never used), the scene key's tree (a tree's generation is drawn from
-one counter, so a new tree has a new generation), and in libdom the
+one counter, so a new tree has a new generation), a left-out shape's
+refusal of a character read (a shape's geometry answers no characters
+either), and in libdom the
 retired owner's answer and the departed binding's provider (a gone window
 is answered zeros before either is reached, and no script runs inside a
 measure to retire its owner).
 
 The scenes' byte cap has no mutant for another reason: the rows of texts'
-tspans and links can reach it, but only past some 300,000 rows (a row is
-56 bytes, the cap 16 MiB), a page far larger than these cases make.
+tspans and links and their characters' records can reach it, but only
+past some 230,000 rows or 350,000 characters (a row is 72 bytes, a record
+48, the cap 16 MiB), a page far larger than these cases make.
 """
 import argparse
 import pathlib
@@ -100,8 +105,8 @@ mutants = [
     ('box-ellipse-from-centre', SVG, [('box[0] = s->x - s->rx, box[1] = s->y - s->ry,', 'box[0] = s->x, box[1] = s->y,')]),
     ('left-out-display-none-measured', SVG, [('        if (keyword(winner(cascade, n, GARB_DISPLAY), "none"))\n            return SVG_OK;\n    if (texty)',
                                               '        if (false && keyword(winner(cascade, n, GARB_DISPLAY), "none"))\n            return SVG_OK;\n    if (texty)')]),
-    ('left-out-zeros', SVG, [('    if (node_kind(node) != SVG_NODE_PATH && !basic_shape(node) && !texty)\n        return SVG_OK;\n    for (const os64_html_node_t *n = node;',
-                              '    if (node)\n        return SVG_OK;\n    for (const os64_html_node_t *n = node;')]),
+    ('left-out-zeros', SVG, [('    if ((node_kind(node) != SVG_NODE_PATH && !basic_shape(node) && !texty) || (q && !texty))\n        return SVG_OK;',
+                              '    if (node)\n        return SVG_OK;')]),
     # The scenes: when one is stale, what it holds, what it costs.
     ('scene-version-kept', SVG, [('t->version != version || ', '')]),
     ('scene-generation-kept', SVG, [('t->generation != generation || ', '')]),
@@ -122,12 +127,61 @@ mutants = [
     ('door-gone-window-measured', GEOMETRY, [('if (owner == NULL || d_window_gone(owner)) return JS_UNDEFINED;',
                                               'if (owner == NULL) return JS_UNDEFINED;')]),
     ('door-provider-not-left', GEOMETRY, [('    d_provider_leave(owner);\n    owner->geometry_stats.layouts', '    owner->geometry_stats.layouts')]),
+    # A text's measure, against the SVG host's faces ('text').
+    ('text-measure-skips-letter-spacing', SVG, [('prop == GARB_LETTER_SPACING || prop == GARB_WHITE_SPACE',
+                                                 'false || prop == GARB_WHITE_SPACE')], 'text'),
+    ('text-measure-omits-effects', SVG, [('(!w->a->measuring && text_effect_refused(w->a, n))',
+                                          '(text_effect_refused(w->a, n))')], 'text'),
+    ('text-box-advance-ignored', SVG, [('x1 = fmax(x1, gx + v.glyphs[i].advance_x / 64.0 * scale);',
+                                        'x1 = fmax(x1, gx);')], 'text'),
+    ('text-length-back-counts', SVG, [('        l->length += fmax(0, p->advance);', '        l->length += p->advance;')], 'text'),
+    ('text-span-length-dropped', SVG, [('        *length += inner_length;', '        *length += 0 * inner_length;')], 'text'),
+    ('text-span-box-max-for-min', SVG, [('fmin(box->min_x, inner.min_x)', 'fmax(box->min_x, inner.min_x)')], 'text'),
+    ('text-row-length-unset', SVG, [('            entries[made].length = l->length;', '            entries[made].length = 0;')], 'text'),
+    ('text-root-font-unzoomed', SVG, [('                 .root_font_px = box->style->font_size / (double)FLOW_UNITS_PER_PX * 1000 / zoom,\n'
+                                       '                 .root_spacing_px = box->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom};\n'
+                                       '    Map map;',
+                                       '                 .root_font_px = box->style->font_size / (double)FLOW_UNITS_PER_PX,\n'
+                                       '                 .root_spacing_px = box->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom};\n'
+                                       '    Map map;')], 'text'),
+    # Its characters (text_chars, chars_answer, the table's records).
+    ('chars-pair-one-unit', SVG, [('for (int unit = 0; unit < 1 + ((c & 0xF8) == 0xF0); ++unit)',
+                                   'for (int unit = 0; unit < 1; ++unit)')], 'text'),
+    ('chars-spacing-unplaced', SVG, [('x = pen_x + at[0].x / 64.0 * scale + spacing * cluster;',
+                                      'x = pen_x + at[0].x / 64.0 * scale;')], 'text'),
+    ('chars-advance-unspaced', SVG, [('advance = (at[1].x - at[0].x) / 64.0 * scale + spacing;',
+                                      'advance = (at[1].x - at[0].x) / 64.0 * scale;')], 'text'),
+    ('chars-cluster-split', SVG, [('end = b0 + at[1].byte_offset;', 'end = b + 1;')], 'text'),
+    ('chars-every-unit-leads', SVG, [('(TextChar){x, pen_y, advance, top, height, lead && !unit}',
+                                      '(TextChar){x, pen_y, advance, top, height, true}')], 'text'),
+    ('chars-cell-without-descent', SVG, [('pen_y + shift * scale - ascent, ascent + descent);',
+                                          'pen_y + shift * scale - ascent, ascent);')], 'text'),
+    ('chars-unsized-uncounted', SVG, [('    } else if (a->measuring) {\n        svg_status_t status = text_chars(',
+                                       '    } else if (false) {\n        svg_status_t status = text_chars(')], 'text'),
+    ('chars-anchor-unshifted', SVG, [('        l->chars[i].x += shift;', '        l->chars[i].x += 0 * shift;')], 'text'),
+    ('answer-substring-every-unit', SVG, [('if (chars[i].lead || i == q->index)', 'if (true)')], 'text'),
+    ('answer-substring-back-counts', SVG, [('out->length += fmax(0, chars[i].advance);',
+                                            'out->length += chars[i].advance;')], 'text'),
+    ('answer-extent-from-start', SVG, [('out->extent[0] = fmin(c->x, c->x + c->advance)', 'out->extent[0] = c->x')], 'text'),
+    ('answer-hit-right-edge-in', SVG, [('q->x < x0 + fabs(c->advance)', 'q->x <= x0 + fabs(c->advance)')], 'text'),
+    ('answer-hit-bottom-in', SVG, [('q->y < c->top + c->height', 'q->y <= c->top + c->height')], 'text'),
+    ('answer-past-end-answered', SVG, [('q->index >= count) {', 'q->index > count) {')], 'text'),
+    ('table-chars-at-zero', SVG, [('        l->base = nchars;', '        l->base = 0;')], 'text'),
+    ('table-chars-uncopied', SVG, [('            os64_memcpy(chars + l->base, l->chars, l->nchars * sizeof(*chars));\n', '')], 'text'),
+    ('table-chars-uncharged', SVG, [('size_t bytes = kept * sizeof(MeasureEntry) + nchars * sizeof(TextChar);',
+                                     'size_t bytes = kept * sizeof(MeasureEntry) + 0 * nchars * sizeof(TextChar);')], 'text'),
+    ('table-text-first-zero', SVG, [('            entries[made].first = l->base;', '            entries[made].first = 0;')], 'text'),
+    ('table-span-first-unbased', SVG, [('.first = base + inner_first,', '.first = inner_first,')], 'text'),
+    ('table-span-first-last', SVG, [('if (inner_chars && !*nchars)', 'if (inner_chars)')], 'text'),
 ]
 
 caught, missed, unbuilt = [], [], []
-for name, rel, edits in mutants:
+for name, rel, edits, *suite in mutants:
     if args.only and args.only not in name:
         continue
+    # A text row runs the SVG host, whose cases lay text out with real faces.
+    cases = (f'python3 tools/test_svg_core.py --yonder --output {args.logs / (name + ".svg")}'
+             if suite == ['text'] else CASES)
     path = root / rel
     original = path.read_bytes()
     text = original.decode()
@@ -143,7 +197,7 @@ for name, rel, edits in mutants:
         path.write_text(text)
         with log.open('w') as out:
             try:
-                result = subprocess.run(['bash', '-c', CASES], cwd=root, stdout=out, stderr=out, timeout=2400)
+                result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out, timeout=2400)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'

@@ -117,4 +117,47 @@ p { max-width:720px; line-height:1.5; }
   document.getElementById('measure-note').textContent = 'Lengths: ' + said.join(', ') + '.';
 })();
 </script>
+
+<div class="card wide" id="letters"><h2>11. Each letter measured</h2>
+<svg viewBox="0 0 300 150">
+<g font-family="DejaVu Sans" fill="#26304a">
+<text class="c" x="10" y="30" font-size="20">Hello, world</text>
+<text class="c" x="10" y="62" font-size="16" letter-spacing="4">Spaced <tspan fill="#c8402b">red</tspan></text>
+<text class="c" x="290" y="92" font-size="16" text-anchor="end">To the end</text>
+<text class="c" x="10" y="124" font-size="18" dx="0 6 6 6 6">Steps</text>
+<text class="c" x="180" y="124" font-size="18">cafe&#x301; menu</text>
+</g>
+<g id="letter-boxes" fill="none"></g>
+</svg>
+<p id="letters-note">The script has not run: turn scripts on to see this card.</p>
+<p>A script asked every letter for its own box. Each letter sits in a thin box of its own, the boxes taking turns blue and orange, all as tall as the line's letters can reach, and touching end to end along the line. In "Spaced red" each box includes the space after its letter. In "Steps" the boxes step apart with the letters. The accent on "cafe&#x301;" shares the box of its e. A small green dot marks where each letter starts on the line. If a letter's box were found to belong to another letter, it is drawn red: there should be no red box. At 150% zoom the boxes stay on their letters.</p></div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', drawn = document.getElementById('letter-boxes');
+  var lines = document.querySelectorAll('#letters .c'), counts = [], wrong = 0;
+  var svg = drawn.ownerSVGElement, p = svg.createSVGPoint();
+  function add(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    drawn.appendChild(e);
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i], n = t.getNumberOfChars();
+    for (var k = 0; k < n; k++) {
+      var b = t.getExtentOfChar(k), s = t.getStartPositionOfChar(k);
+      p.x = b.x + b.width / 2; p.y = b.y + b.height / 2;
+      var found = b.width > 0 ? t.getCharNumAtPosition(p) : k;
+      // A cluster's units share one box, and the hit finds its first.
+      var same = found === k || (found >= 0 && t.getStartPositionOfChar(found).x === s.x);
+      if (!same) wrong++;
+      add('rect', {x: b.x, y: b.y, width: b.width, height: b.height, 'stroke-width': 0.5,
+                   stroke: same ? (k % 2 ? '#d9822b' : '#2f5bb7') : '#d0242b'});
+      add('circle', {cx: s.x, cy: s.y, r: 0.9, fill: '#2a7a4b'});
+    }
+    counts.push(n);
+  }
+  document.getElementById('letters-note').textContent = 'Letters counted: ' + counts.join(', ') +
+      (wrong ? '; ' + wrong + ' box(es) found another letter.' : '; every box found its own letter.');
+})();
+</script>
 </body></html>
