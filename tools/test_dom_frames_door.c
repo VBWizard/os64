@@ -1463,7 +1463,7 @@ static void door_kept_context_cases(door_settled_fn settled)
               "SecurityError,SecurityError,false,false,null,null,SecurityError,SecurityError,SecurityError,SecurityError,"
               "SecurityError,undefined,undefined,false,SecurityError',keptRows);"
             : "assert(keptRows==='r1,r2,r2,undefined,0,0,page,page,page,page,IFRAME,IFRAME,false,false,null,null,"
-              "https://a.test/again,https://a.test/again,https://a.test/again,set,,undefined,undefined,false,InvalidStateError',keptRows);",
+              "https://a.test/again,https://a.test/again,https://a.test/again,set,,undefined,undefined,false,number',keptRows);",
             name);
         snprintf(name, sizeof(name), "frames door kept context %s: the window shown now keeps its name, or takes the set", how);
         door_run(next.realm, cross ? "assert(name==='r1',name);" : "assert(name==='r3',name);", name);
@@ -4328,9 +4328,6 @@ static const char door_inert_take[] =
     "img:t(()=>{const i=d.createElement('img');d.body.appendChild(i);return i}),uad:t(()=>w.navigator.userAgentData)};"
     "const C={};for(const n of ctors.split(' '))C[n]=t(()=>w[n]);"
     "for(const n of objects.split(' '))assert(n in o,'the case takes the object '+n);"
-    /* The probe calls an operation after the ones before it by name; send
-     * after open is the one the rows depend on. */
-    "o.xhr.open('GET','f37_echo.txt');"
     "globalThis.inert={x,o,C};globalThis.dead=w.Function('return ()=>{}')();";
 
 static const char door_inert_call[] =
@@ -4499,6 +4496,36 @@ static void door_inert_cases(door_settled_fn settled)
         "frames door inert: a retired range's rects");
     door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 1,
         "frames door inert: one quiet act for a range's rects");
+    /* A retired window's request made after the removal and never opened:
+     * send answers the row before the request's state is asked. */
+    door_run(page.realm,
+        "const u=new inert.C.XMLHttpRequest();let n='none';try{u.send()}catch(e){n=e.name}"
+        "assert(n==='NetworkError','an unopened retired send: '+n);",
+        "frames door inert: a retired window's request never opened");
+    /* The retired realm's own code calling its window's members bare: the
+     * call is taken, as Chrome 159 takes it (frames-f3 kit
+     * chrome_f36_k4.txt, gtimer and gmicro). */
+    door_run(page.realm,
+        "const gt=inert.o.win.Function('cb','setTimeout(cb,0);return \"set\"'),"
+        "gm=inert.o.win.Function('cb','queueMicrotask(cb);return \"queued\"');"
+        "let a,b;try{a=gt(()=>{})}catch(e){a=e.name+': '+e.message}"
+        "try{b=gm(()=>{})}catch(e){b=e.name+': '+e.message}"
+        "assert(a==='set'&&b==='queued','bare: '+a+' / '+b);",
+        "frames door inert: the retired realm's code calls its window's members bare");
+    /* Once the retired document's departure finishes its providers are
+     * gone, and its geometry and computed style still answer their rows. */
+    door_check(os64_dom_depart(first.binding, &out) == OS64_JS_OK &&
+        os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
+        "frames door inert: the retired document's departure finishes");
+    before = os64_dom_cluster_quiet_acts(page.cluster);
+    door_run(page.realm,
+        "const b=inert.o.doc.body;"
+        "assert(b.offsetWidth===0&&b.offsetParent===null&&b.scrollLeft===0,'geometry: '+b.offsetWidth);"
+        "assert(b.getClientRects().length===0&&b.getBoundingClientRect().width===0,'rects');"
+        "assert(inert.o.win.getComputedStyle(b).getPropertyValue('color')==='','computed style');",
+        "frames door inert: a departed document's geometry and computed style");
+    door_check(os64_dom_cluster_quiet_acts(page.cluster) > before,
+        "frames door inert: a departed document's geometry is counted");
     /* The page's callback queued through the retired window's
      * queueMicrotask runs as the callback's window's, in its place among
      * the page's own, and what it throws is the page's to hear (frames-f3

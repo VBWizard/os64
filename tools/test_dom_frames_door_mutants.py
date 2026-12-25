@@ -117,6 +117,7 @@ SUBTLE = 'userland/libdom/subtle.c'
 CRYPTO = 'userland/libdom/crypto.c'
 PERFORMANCE = 'userland/libdom/performance.c'
 RANGE = 'userland/libdom/range.c'
+GEOMETRY = 'userland/libdom/geometry.c'
 CHROME = 'userland/libdom/chrome.c'
 # A registration of a callback that can never run (report.c
 # d_capture_retired) refused again, at each door that answers it quietly.
@@ -719,6 +720,20 @@ mutants = [
     ('retired-range-uncounted', RANGE,
      '    if (owner.is == D_OWNER_INERT) {\n        d_quiet_act(dom);\n        r->count = 0;',
      '    if (owner.is == D_OWNER_INERT) {\n        r->count = 0;'),
+    # A departed window, whose providers are gone, refusing for want of one.
+    ('departed-geometry-refused', GEOMETRY,
+     '        d_owner_t owner = d_owner_live(dom, ctx);\n        if (owner.is != D_OWNER_LIVE) return owner;\n'
+     '        d_error(ctx, "InvalidStateError", "No layout provider is installed");',
+     '        d_error(ctx, "InvalidStateError", "No layout provider is installed");'),
+    ('departed-style-refused', VIEW,
+     '    if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, row);\n'
+     '    return d_error(ctx, "InvalidStateError", "No style provider is installed");',
+     '    (void)owner; (void)row;\n'
+     '    return d_error(ctx, "InvalidStateError", "No style provider is installed");'),
+    # A retired request never opened answering its state before the door.
+    ('retired-send-state-first', XHR,
+     '    if (door.is != D_OWNER_LIVE) {\n        if (door.is == D_OWNER_INERT) d_quiet_act(dom);',
+     '    if (door.is == D_OWNER_THROWN) {\n        if (door.is == D_OWNER_INERT) d_quiet_act(dom);'),
     ('inert-refusal-undefined', INTERNAL,
      '    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;',
      '    return owner.is == D_OWNER_INERT ? ((void)ctx, (void)row, JS_UNDEFINED) : JS_EXCEPTION;'),

@@ -933,6 +933,14 @@ static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
 static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     DXhr *x = xhr_state(self);
+    /* The door is asked before the request's own state, so a retired
+     * window's send answers its row even for a request never opened, as
+     * Chrome's does (frames-f3 kit chrome_f36w.txt: R xhr send()). */
+    d_owner_t door = d_owner_look(dom, ctx);
+    if (door.is != D_OWNER_LIVE) {
+        if (door.is == D_OWNER_INERT) d_quiet_act(dom);
+        return send_refused(ctx, door);
+    }
     if (x->state != OPENED || x->send_flag)
         return d_dom_exception(dom, ctx, "InvalidStateError", "The request is not open, or has been sent");
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;

@@ -50,6 +50,9 @@ d_owner_t d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
     // outside the HTML provider contract: the empty snapshot.
     if (element->ns != OS64_HTML_NS_HTML) return budget_after(dom, ctx, 0) ? (d_owner_t){D_OWNER_LIVE} : thrown;
     if (dom->geometry == NULL) {
+        // A departed window has no providers and still answers as retired.
+        d_owner_t owner = d_owner_live(dom, ctx);
+        if (owner.is != D_OWNER_LIVE) return owner;
         d_error(ctx, "InvalidStateError", "No layout provider is installed");
         return thrown;
     }

@@ -144,7 +144,16 @@ static const JSJobPayloadClass scheduled_job_class = {scheduled_run, scheduled_f
 static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst function)
 {
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
-    if (!d_scheduled_capture(dom, ctx, function, &callback)) return JS_EXCEPTION;
+    if (!d_scheduled_capture(dom, ctx, function, &callback)) {
+        /* A retired window's queueMicrotask called by its own code, whose
+         * incumbent no capture holds: taken, and nothing queued, as Chrome
+         * 159 takes it (frames-f3 kit chrome_f36_k4.txt, gmicro). What the
+         * capture threw is that refusal and goes unseen. */
+        if (d_owner_look(dom, ctx).is != D_OWNER_INERT || !d_exception_catchable(ctx)) return JS_EXCEPTION;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        d_quiet_act(dom);
+        return JS_UNDEFINED;
+    }
     /* A retired window's queueMicrotask goes on (below), so its door
      * answer is no quiet act. */
     d_owner_t door = d_owner_look(dom, ctx);

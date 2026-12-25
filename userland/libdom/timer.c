@@ -180,6 +180,11 @@ static d_owner_t timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCon
         entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
         if (!entry || os64_js_query_callback_capture(&dom->query, handler, &captured) != OS64_JS_OK)
         {
+            /* A retired window's timer set by its own code, whose incumbent
+             * no capture holds: taken, and nothing queued, as Chrome 159
+             * takes it (frames-f3 kit chrome_f36_k4.txt, gtimer). */
+            d_owner_t door = d_owner_live(dom, ctx);
+            if (door.is != D_OWNER_LIVE) return door;
             d_error(ctx, "InvalidStateError", "Timer callback settings are unavailable");
             return owner;
         }

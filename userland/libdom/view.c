@@ -589,13 +589,21 @@ static bool computed_empty(os64_dom_t *dom, JSContext *ctx, const DComputed *c)
     return node == NULL || !d_in_window_tree(d_owner(dom, node), node);
 }
 
+/* No style provider: a departed window has none and answers `row` as
+ * retired; a live one refuses. */
+static JSValue no_style(os64_dom_t *dom, JSContext *ctx, unsigned row)
+{
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, row);
+    return d_error(ctx, "InvalidStateError", "No style provider is installed");
+}
+
 /* A longhand's value for the member whose inert answer is `row`. */
 static JSValue computed_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, int32_t prop, unsigned row)
 {
     if (computed_empty(dom, ctx, c)) return JS_NewString(ctx, "");
     dom = d_owner(dom, d_node(dom, ctx, c->element));
-    if (dom->computed == NULL)
-        return d_error(ctx, "InvalidStateError", "No style provider is installed");
+    if (dom->computed == NULL) return no_style(dom, ctx, row);
     const os64_html_node_t *node = d_node(dom, ctx, c->element);
     if (node == NULL) return JS_EXCEPTION;
     bool made = false;
@@ -738,8 +746,7 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
 {
     if (s->n == 0 || computed_empty(dom, ctx, c)) return JS_NewString(ctx, "");
     dom = d_owner(dom, d_node(dom, ctx, c->element));
-    if (dom->computed == NULL)
-        return d_error(ctx, "InvalidStateError", "No style provider is installed");
+    if (dom->computed == NULL) return no_style(dom, ctx, row);
     const os64_html_node_t *node = d_node(dom, ctx, c->element);
     if (node == NULL) return JS_EXCEPTION;
     bool made = false;
