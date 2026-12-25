@@ -1,4 +1,5 @@
-// sandbox.c — an iframe's sandbox attribute as a word (way/sandbox.h).
+// sandbox.c — an iframe's sandbox attribute, and a response's
+// Content-Security-Policy sandbox, as a word (way/sandbox.h).
 //
 // HTML § 7.1.5 "parse a sandboxing directive": every flag is set, then each
 // token found lifts the flags it names. The table is the tokens Chrome 159
@@ -47,19 +48,56 @@ static char lower(char c)
     return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
 }
 
+// `span` of `length` bytes is `name` (lowercase), compared ASCII
+// case-insensitively and whole.
+static bool span_is(const char *span, size_t length, const char *name)
+{
+    size_t n = 0;
+    while (n < length && name[n] != '\0' && lower(span[n]) == name[n])
+        n++;
+    return n == length && name[n] == '\0';
+}
+
 uint32_t way_sandbox_token(const char *token, size_t length)
 {
     if (token == 0)
         return 0;
-    for (size_t i = 0; i < sizeof(kTokens) / sizeof(kTokens[0]); i++) {
-        const char *name = kTokens[i].name;
-        size_t n = 0;
-        while (n < length && name[n] != '\0' && lower(token[n]) == name[n])
-            n++;
-        if (n == length && name[n] == '\0')
+    for (size_t i = 0; i < sizeof(kTokens) / sizeof(kTokens[0]); i++)
+        if (span_is(token, length, kTokens[i].name))
             return kTokens[i].lifts;
-    }
     return 0;
+}
+
+uint32_t way_csp_sandbox_hear(uint32_t word, const char *name, size_t name_len, const char *value,
+                              size_t value_len)
+{
+    if (name == 0 || !span_is(name, name_len, "content-security-policy"))
+        return word;
+    if (value == 0)
+        return WAY_SANDBOX_ALL;
+    // One directive a pass, from `at` to the next ';' or ',' (or the end).
+    // A comma also ends the policy, and with it what "first" means.
+    bool read = false;
+    size_t at = 0;
+    while (at <= value_len) {
+        size_t end = at;
+        while (end < value_len && value[end] != ';' && value[end] != ',')
+            end++;
+        size_t start = at;
+        while (start < end && space(value[start]))
+            start++;
+        size_t stop = start;
+        while (stop < end && !space(value[stop]))
+            stop++;
+        if (!read && span_is(value + start, stop - start, "sandbox")) {
+            read = true;
+            word |= way_sandbox_parse(value + stop, end - stop);
+        }
+        if (end < value_len && value[end] == ',')
+            read = false;
+        at = end + 1;
+    }
+    return word;
 }
 
 uint32_t way_sandbox_parse(const char *value, size_t length)

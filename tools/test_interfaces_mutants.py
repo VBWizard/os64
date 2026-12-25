@@ -687,12 +687,12 @@ mutants = [
      (DOM,)),
     # P4a. yonder: a person's submission validated, the report, the refusal's sentence
     ('person-submit-unvalidated', YONDER_C,
-     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
-     '                if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n'
+     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
+     '                    (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated)))\n'
      '                    break;', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '            if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     '            if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n'
+     '                !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
+     '                (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)))\n'
      '                break;', (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'

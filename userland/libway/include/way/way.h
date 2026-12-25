@@ -198,6 +198,10 @@ typedef struct {
     // (way/frame_policy.h's chain), `n` of them.
     way_origin_t chain[WAY_FRAME_DEPTH_MAX];
     size_t n;
+    // A document of the chain prohibits mixed content though its origin
+    // there cannot say so: an opaque one made for an https document
+    // (way_frame_mixed's `prohibited`).
+    bool prohibits_mixed;
     // way_open's answer: WAY_FRAME_ALLOWED, or MIXED at a hop (the first
     // request's or a redirect's), or a refusal of the final head
     // (way_frame_framing's). `at` is the address that drew it: the hop's
@@ -276,6 +280,11 @@ typedef struct {
     // asked about, which is the final head when the load stops at a hop and
     // shows the redirect's own body.
     way_coop_heard_t coop, coop_hop;
+    // way_open's own, for way_head_t.sandbox: what the Content-Security-
+    // Policy lines of the head being heard refuse (way_csp_sandbox_hear),
+    // and of the last head a hop was asked about, kept aside as the coop
+    // pair is.
+    uint32_t sandbox, sandbox_hop;
     // The cookies this load's hops left out for want of room (jar.h), for
     // the face's record of the page.
     way_cookies_short_t cookies_short;
@@ -389,6 +398,15 @@ typedef struct {
     // the way, and yonder does not (DEBTS.md). way_open's alone; a head
     // made any other way holds unsafe-none (0).
     way_coop_t opener_policy;
+    // What the same response's Content-Security-Policy `sandbox` refuses
+    // (way/sandbox.h's word; 0 for none), taken from the head the page is
+    // made from as opener_policy is. A face makes the document's word from
+    // it with way_sandbox_document. way_open's alone: a head made any
+    // other way holds 0. A document is never made from a cached head
+    // (way_open does not consult the response cache), so every word comes
+    // from a head that was just heard; caching documents would have to
+    // keep these lines with the stored head.
+    uint32_t sandbox;
 } way_head_t;
 
 // A fetch open with its head read and judged a page. The fetch is the

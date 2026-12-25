@@ -55,6 +55,10 @@ typedef struct {
     struct os64_dom_blob *blob;
     unsigned canvas_request;        // 0 display; 1 no-cors; 2 anonymous; 3 use-credentials
     unsigned display_cors;          // 0 ordinary display; 2 anonymous; 3 use-credentials
+    // A request of the fetch's (a recoverable, canvas or CORS one) is
+    // prohibited mixed content where the document's origin cannot say so
+    // (way_request_t's prohibits_mixed).
+    bool prohibits_mixed;
     // The browser's cookies and the page's address for the Referer: a
     // picture is fetched as the page is (YONDER.md § Y3b); the agent's
     // preset lines and the picture's Fetch Metadata, whose origin, the

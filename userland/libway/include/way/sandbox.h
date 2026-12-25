@@ -7,9 +7,11 @@
 // included, so a door built later has a word to read; two more are the
 // tokens Chrome 159 knows beyond HTML's list.
 //
-// A document's word is its navigation's snapshot: the iframe's attribute
-// parsed here, OR the word of the document that holds the iframe
-// (way_sandbox_union), so a sandbox never loses a bit going down a tree.
+// A document's word is its navigation's snapshot, the iframe's attribute
+// parsed here OR the word of the document that holds the iframe, then OR
+// what its response's Content-Security-Policy refuses
+// (way_sandbox_document), so a sandbox never loses a bit going down a
+// tree, and a top-level document can be sandboxed by its response alone.
 //
 // PURE, as way/origin.h is: no allocation, no state, no globals.
 // tools/test_way_sandbox_host.sh drives every token and rule.
@@ -52,6 +54,22 @@ uint32_t way_sandbox_parse(const char *value, size_t length);
 // DOMTokenList.supports() answers for the attribute, which is Chrome 159's.
 uint32_t way_sandbox_token(const char *token, size_t length);
 
+// A RESPONSE'S SANDBOX (CSP3's `sandbox` directive): `word` with what one
+// header line of a response refuses ORed in, for a caller that hears a
+// head's lines one at a time starting from 0. A line counts only when its
+// name is exactly Content-Security-Policy (ASCII case-insensitive); any
+// other name, Report-Only's included, returns `word` unchanged. The value
+// is split on commas into policies and each policy on semicolons into
+// directives. A directive's name is its first run of non-whitespace,
+// compared whole and case-insensitively, and only a policy's FIRST
+// `sandbox` directive is read (CSP3 skips a repeated name). Its value
+// goes to way_sandbox_parse, so the attribute and the header cannot read
+// a token differently. A line the reader could not keep (`value` NULL:
+// longer than the HTTP layer's line) gives WAY_SANDBOX_ALL. That is
+// closed, since what the line would have allowed is unknown.
+uint32_t way_csp_sandbox_hear(uint32_t word, const char *name, size_t name_len, const char *value,
+                              size_t value_len);
+
 #pragma GCC visibility pop
 
 // A document's word: what its frame's attribute refuses OR what the
@@ -59,6 +77,17 @@ uint32_t way_sandbox_token(const char *token, size_t length);
 static inline uint32_t way_sandbox_union(uint32_t a, uint32_t b)
 {
     return a | b;
+}
+
+// THE ONE PLACE A DOCUMENT'S WORD IS MADE: what the document holding its
+// frame is refused (`holder`, 0 for a window's top), what the frame's
+// attribute refuses (`attr` as way_sandbox_parse takes it; NULL for none
+// and for a top), and what its response's head refuses (`response`,
+// way_csp_sandbox_hear's; 0 for a document no response made). A union, so
+// no part can grant what another refuses.
+static inline uint32_t way_sandbox_document(uint32_t holder, const char *attr, size_t attr_len, uint32_t response)
+{
+    return way_sandbox_union(way_sandbox_union(holder, way_sandbox_parse(attr, attr_len)), response);
 }
 
 #endif
