@@ -91,38 +91,77 @@ MPL-2.0; the bundle's changed packaging is described above.
 `python3 tools/check_tls_public_roots.py` judges the snapshot, which is the
 one dated directory under `trust/mozilla/` (the build takes its
 `install/roots.pem` and the policy suite asks this tool for it, so no file
-names its date). It checks the source
-against the recorded and published checksums and against its own "as of"
-date and directory name; that every source root has exactly one verdict, in
-source order; that the bundle is exactly the provenance header and the
-accepted roots' unchanged source bytes; it reproduces each accept/refuse
-decision with the production policy, loads the whole bundle with the real
-PEM loader, and refuses a bundle that still trusts a root recorded as
-removed upstream, by its certificate or by another certificate carrying its
-key (the loader makes an anchor of exactly a certificate's subject and key,
-and every certificate in the bundle is shown to load). A bundle's
-certificates are the ones the loader itself decoded: the probe reports each
-certificate `trust_pem.c` hands to `os64_tls_trust_add_der`, so CRLF and an
-unterminated last line read as os64 reads them, and a bundle the loader takes
-nothing from fails. `tools/host_suites.py` runs it beside the TLS host
-suites, with `test_tls_public_roots_host.py`, which proves those rules on
-copies of the snapshot. The policy/PEM probe uses ASan/UBSan.
+names its date). `tools/host_suites.py` runs it beside the TLS host suites,
+with `test_tls_public_roots_host.py`, which holds one case for each row of the
+two tables below, on copies of the snapshot. The policy/PEM probe uses
+ASan/UBSan.
 
-`--generate DIR --previous OLD_DIR` writes `manifest.json` and
-`install/roots.pem` from `DIR/cacert.pem` with the same probe, and records
-what changed upstream since `OLD_DIR`. The manifest's verdicts are derived
-and written afresh; its history is not: `history_since`, `removed_upstream`
-(with each root's verdict then) and `added_upstream` record snapshots whose
-directories are gone. Regenerating a directory carries its manifest's
-history forward, `--previous` adds to it and never replaces it, and the
-judge refuses a manifest without all three (an empty list is written out).
-Regenerating the current snapshot after a policy change is therefore
-`--generate` on its own directory. Run over the 2026-08-13 source it
-reproduces that snapshot's files byte for byte once the four roots above are
-given back the verdict the loader gave in August, which is the evidence that
-it is the procedure the first snapshot was made by. `--removed-against
-BUNDLE` asks the removal question of any bundle; against the 2026-08-13
-bundle it names all eight removed roots.
+A bundle's certificates are the ones the loader itself decoded: the probe
+reports each certificate `trust_pem.c` hands to `os64_tls_trust_add_der`, so
+CRLF and an unterminated last line read as os64 reads them, and a bundle the
+loader takes nothing from fails. The source is split only to hand the loader
+one root at a time, since one refused root fails a whole load, and each piece
+must give the loader exactly the certificate cut from it.
+
+### How the snapshot is judged
+
+The judge derives every claim again from the source and the production
+loader and compares it with what the manifest and the bundle say, so a hand
+edit fails it by name. The history is the exception: it is a RECORD, the one
+group of claims taken on the manifest's word.
+
+| Claim | How the judge establishes it | Tampering case refused |
+|---|---|---|
+| The source | `cacert.pem` against `cacert.pem.sha256`; the manifest's `source_sha256` and `source` against the file and curl's address | an altered `source_sha256` |
+| The date | the source's own "as of" line against the directory's name and `source_date` | an altered `source_date` |
+| Each root's group | the loader, one root at a time: accepted exactly when it takes the root (status OK, one certificate), excluded exactly when it refuses it | a root moved between groups either way, the bundle and its hash made to match |
+| Each verdict | the loader's refusal reason | a verdict changed |
+| Exactly one entry a root | each group listed against the loader's | a root dropped from both; a root listed twice |
+| Order | the source's | two roots swapped, the bundle made to match |
+| Each DER sha256 and subject | the source block's DER, and openssl's name for it | an altered sha; an altered subject |
+| The counts and the header | written from the loader's groups, so a header is right only when it says what the loader decided | the header's count altered, the hash made to match |
+| The bundle | the header and the source bytes of the roots the loader takes, in source order; then the whole bundle loaded, and what the loader took compared with those roots | one accepted root missing, the hash made to match |
+| `bundle_sha256` | the bundle's own | an altered `bundle_sha256` |
+| No other field | the manifest holds the fields above and no other, and each verdict entry its subject, DER sha256 and verdict | a field nothing judges |
+| The history | a record: see below | a key missing; a removed root that is in the source; `history_since` after the source; a removal's `last_snapshot` outside the history; an added root in neither the source nor the removals; a removed root recorded twice; a removed entry's hash that is no sha256; a removed root's key carried by an installed root |
+
+The history records snapshots whose directories are gone, so no source in
+the tree can give it back. The judge holds it to what this snapshot can
+check: all three keys present; `history_since` no later than the source;
+each removal's `last_snapshot` from `history_since` up to, not including,
+the source; each removed entry's `der_sha256` and `spki_sha256` well formed
+and unique; no removed root in the source; each added root in the source or
+recorded as removed since; and, run against the snapshot's own bundle as
+`--removed-against` runs against any, no installed certificate that is a
+removed root or carries a removed root's key. What it cannot check is an
+altered `der_sha256` or `spki_sha256` in a removed entry, a dropped entry,
+or `history_since` moved forward. The guards for those are the generator,
+which only grows the history (the table below), and review of the
+manifest's diff (the update policy).
+
+`--generate DIR` writes `manifest.json` and `install/roots.pem` from
+`DIR/cacert.pem` with the same probe. The verdicts and hashes are derived
+and written afresh; the history only grows:
+
+| How `--generate` runs | The history written | Why |
+|---|---|---|
+| In place, on a directory whose manifest has history | that history, unchanged | a policy change regenerates the snapshot it changes, and its record of earlier snapshots must survive |
+| A new directory, `--previous OLD_DIR` whose manifest has history | `OLD_DIR`'s history, counting from its `history_since`, plus each root `OLD_DIR`'s source held that this one does not (with its verdict then) and each root this one adds | the previous directory is deleted with the update, so its record moves into the new one |
+| A new directory, `--previous OLD_DIR` whose manifest predates the history fields | counting from `OLD_DIR`'s date, the roots removed and added since | that snapshot is where the record starts |
+| A directory with no history of its own, no `--previous` | refused, unless `--first` says it is the first snapshot; then empty, counting from itself | a forgotten `--previous` would otherwise start the history again and lose it |
+
+A manifest keeping only part of its history is refused at generation and at
+judging, whichever directory it is in. The suite chains three snapshots,
+A to B to C with a root removed at each step and one added at B: C records
+both removals and the addition, counts from A, passes the judge, and
+`--removed-against` A's bundle names both removed roots.
+
+Run over the 2026-08-13 source, `--generate` reproduces that snapshot's
+files byte for byte once the four roots above are given back the verdict
+the loader gave in August, which is the evidence that it is the procedure
+the first snapshot was made by. `--removed-against BUNDLE` asks the removal
+question of any bundle; against the 2026-08-13 bundle it names all eight
+removed roots.
 
 The policy suite's `root-removed-from-store` case is the rule an update
 depends on: the chain `valid` authenticates is refused, for want of an
@@ -195,7 +234,9 @@ acceptance. Update the pinned snapshot, manifest, validation tool and this
 record together in a separate reviewable change. The previous snapshot's
 directory is deleted in the change that installs the next; git history is the
 archive, and the new manifest's `removed_upstream` list is the record of what
-the update withdrew.
+the update withdrew: generate it with `--previous` naming the directory being
+replaced. In an update's diff, `removed_upstream` may gain entries and never
+lose or change one, and `history_since` never moves.
 Deploy the complete replacement through the existing staged administrative
 install; do not union old and new roots. A new os64get invocation reloads the
 file, while an existing invocation retains its immutable snapshot. Review any

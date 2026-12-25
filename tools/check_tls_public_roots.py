@@ -3,7 +3,7 @@
 
     tools/check_tls_public_roots.py
         judge the snapshot: trust/mozilla/<date>/, the one dated directory
-    tools/check_tls_public_roots.py --generate DIR [--previous OLD_DIR]
+    tools/check_tls_public_roots.py --generate DIR [--previous OLD_DIR | --first]
         write DIR/manifest.json and DIR/install/roots.pem from DIR/cacert.pem
     tools/check_tls_public_roots.py --removed-against BUNDLE.pem
         ask whether BUNDLE.pem trusts any root the snapshot records as
@@ -20,11 +20,13 @@ THE MANIFEST HOLDS HISTORY AS WELL AS VERDICTS. accepted, excluded and the
 hashes are derived from the source and the loader and are written afresh
 each time; history_since, removed_upstream (each entry with the verdict it
 had then) and added_upstream record what earlier snapshots held, which no
-source can give back once their directory is deleted. So regenerating a
-directory that already has a manifest carries its history forward,
---previous adds to it and never replaces it, and the judge refuses a
-manifest without it: an empty list is written out, beside the snapshot it
-counts from.
+source can give back once their directory is deleted. So history only
+grows: regenerating a directory keeps its manifest's history, a new
+directory takes --previous's history and adds what changed since, a
+directory with neither is refused unless --first says it is the first
+snapshot, and the judge refuses a manifest without it (an empty list is
+written out, beside the snapshot it counts from). Everything else the
+judge derives again from the source and the loader.
 
 BUNDLES ARE READ BY THE LOADER, NOT BY THIS TOOL. The probe reports every
 certificate os64_tls_trust_load_pem decoded, so the installed bundle and a
@@ -129,9 +131,12 @@ def recorded_sha256(directory):
 
 
 def subject_of(block):
+    if block in _subjects:
+        return _subjects[block]
     out = subprocess.run(['openssl', 'x509', '-noout', '-subject', '-nameopt', 'oneline'],
                          input=block, capture_output=True, check=True).stdout.decode('ascii').strip()
-    return out.removeprefix('subject=').strip()
+    _subjects[block] = out.removeprefix('subject=').strip()
+    return _subjects[block]
 
 
 def header(manifest):
@@ -225,60 +230,116 @@ def load_bundle(path):
     return result.ders
 
 
-def generate(directory, previous):
+# One process asks again about a source it has already put to the loader
+# (the host suite judges many copies of one), and the answers cannot change
+# within a process, so each source is probed once.
+_derived = {}
+_subjects = {}
+
+
+def derive(blocks):
+    """What the loader decides about each source root, taken alone: the
+    manifest's verdicts as they must be. Each is (der_sha256, block, policy),
+    policy 'OK' for a root the loader takes and its refusal reason otherwise."""
+    key = digest(b''.join(blocks))
+    if key in _derived:
+        return _derived[key]
+    verdicts = []
+    for block, result in zip(blocks, probe_blocks(blocks), strict=True):
+        h = digest(der_of(block))
+        if result.status == STORE_OK and result.reason == 0 and result.count == 1:
+            verdicts.append((h, block, 'OK'))
+        elif result.status == STORE_CERTIFICATE and result.reason != 0:
+            verdicts.append((h, block, POLICY[result.reason]))
+        else:
+            raise Refused(f'the loader answered status {result.status} reason {result.reason} '
+                          f'line {result.line} for the source root {h}')
+    _derived[key] = verdicts
+    return verdicts
+
+
+def derived_manifest(source, verdicts):
+    """The derived half of a manifest: everything but the history."""
+    manifest = {'source': SOURCE_URL, 'source_date': source_date(source), 'source_sha256': digest(source),
+                'accepted': [], 'excluded': []}
+    for h, block, policy in verdicts:
+        manifest['accepted' if policy == 'OK' else 'excluded'].append(
+            {'subject': subject_of(block), 'der_sha256': h, 'policy': policy})
+    return manifest
+
+
+def bundle_of(manifest, verdicts):
+    return header(manifest) + b''.join(block for _, block, policy in verdicts if policy == 'OK')
+
+
+def generate(directory, previous, first=False):
     source = (directory / 'cacert.pem').read_bytes()
-    sha = digest(source)
-    check(recorded_sha256(directory) == sha, f'{directory}/cacert.pem does not match its cacert.pem.sha256')
+    check(recorded_sha256(directory) == digest(source), f'{directory}/cacert.pem does not match its cacert.pem.sha256')
     date = source_date(source)
     check(directory.name == date, f'the source is dated {date}; its directory must be named that, not {directory.name}')
     blocks = source_blocks(source)
-    verdicts = probe_blocks(blocks)
-    manifest = {'source': SOURCE_URL, 'source_date': date, 'source_sha256': sha, 'accepted': [], 'excluded': []}
-    accepted = []
-    for block, result in zip(blocks, verdicts, strict=True):
-        entry = {'subject': subject_of(block), 'der_sha256': digest(der_of(block)), 'policy': POLICY[result.reason]}
-        if result.status == STORE_OK and result.reason == 0 and result.count == 1:
-            manifest['accepted'].append(entry)
-            accepted.append(block)
-        elif result.status == STORE_CERTIFICATE and result.reason != 0:
-            manifest['excluded'].append(entry)
-        else:
-            raise Refused(f'the loader answered status {result.status} reason {result.reason} for {entry["subject"]}')
-    history = carried_history(directory, previous, blocks)
-    if history:
-        manifest.update(history)
-    bundle = header(manifest) + b''.join(accepted)
+    verdicts = derive(blocks)
+    manifest = derived_manifest(source, verdicts)
+    manifest.update(history_for(directory, previous, first, blocks))
+    bundle = bundle_of(manifest, verdicts)
     manifest['bundle_sha256'] = digest(bundle)
     (directory / 'install').mkdir(exist_ok=True)
     (directory / 'install/roots.pem').write_bytes(bundle)
     (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    print(f'wrote {directory}/manifest.json and install/roots.pem: {len(accepted)} accepted, '
-          f'{len(blocks) - len(accepted)} excluded'
-          + (f", {len(manifest['removed_upstream'])} removed and {len(manifest['added_upstream'])} added "
-             f"upstream since {manifest['history_since']}" if history else ', no history'))
+    print(f"wrote {directory}/manifest.json and install/roots.pem: {len(manifest['accepted'])} accepted, "
+          f"{len(manifest['excluded'])} excluded, {len(manifest['removed_upstream'])} removed and "
+          f"{len(manifest['added_upstream'])} added upstream since {manifest['history_since']}")
 
 
-def carried_history(directory, previous, blocks):
-    """The manifest's history: what DIR's manifest already records, plus
-    what changed upstream since --previous. Empty only when there is
-    neither, which the judge refuses."""
-    history = {}
+def history_of(path):
+    """A manifest's history, or None when it predates the history fields;
+    refused when it keeps only part of it."""
+    manifest = json.loads(path.read_text())
+    kept = [key for key in HISTORY if key in manifest]
+    check(len(kept) in (0, len(HISTORY)),
+          f'{path} keeps only part of its history ({", ".join(kept)}): mend it by hand from git history, '
+          'since regenerating would lose the rest')
+    return {key: manifest[key] for key in HISTORY} if kept else None
+
+
+def history_for(directory, previous, first, blocks):
+    """The history the manifest written into DIR holds (TLS_PUBLIC_ROOTS.md
+    § How the snapshot is judged has the table of paths). It only grows:
+    DIR's own manifest's history and --previous's are both kept, and
+    --previous adds what changed upstream since that snapshot. A directory
+    with neither starts a history only when the caller says it is the
+    first snapshot."""
+    records = []
     existing = directory / 'manifest.json'
     if existing.exists():
-        old = json.loads(existing.read_text())
-        kept = [key for key in HISTORY if key in old]
-        check(len(kept) in (0, len(HISTORY)),
-              f'{existing} keeps only part of its history ({", ".join(kept)}): mend it by hand from git history, '
-              'since regenerating would lose the rest')
-        history = {key: old[key] for key in kept}
+        own = history_of(existing)
+        if own:
+            records.append(own)
+    check(not (first and previous), 'a snapshot with a --previous is not the --first')
+    check(not (first and records), f'{existing} already has a history; --first would discard it')
+    before = None
     if previous:
         before = json.loads((previous / 'manifest.json').read_text())
+        check(digest((previous / 'cacert.pem').read_bytes()) == before['source_sha256'],
+              f'{previous}/cacert.pem does not match its manifest')
+        theirs = history_of(previous / 'manifest.json')
+        if theirs:
+            records.append(theirs)
+    if not records and not before:
+        check(first, f'{directory} has no history to carry and no --previous: name the snapshot this one '
+                     'follows with --previous, or say --first for the first snapshot')
+        return {'history_since': directory.name, 'removed_upstream': [], 'added_upstream': []}
+    since = [r['history_since'] for r in records] + ([before['source_date']] if before else [])
+    history = {'history_since': min(since), 'removed_upstream': [], 'added_upstream': []}
+    for key in ('removed_upstream', 'added_upstream'):
+        seen = set()
+        for record in records:
+            for entry in record[key]:
+                if entry['der_sha256'] not in seen:
+                    seen.add(entry['der_sha256'])
+                    history[key].append(entry)
+    if before:
         old_source = (previous / 'cacert.pem').read_bytes()
-        check(digest(old_source) == before['source_sha256'], f'{previous}/cacert.pem does not match its manifest')
-        history.setdefault('removed_upstream', [])
-        history.setdefault('added_upstream', [])
-        if not history.get('history_since'):
-            history['history_since'] = before['source_date']
         now = {digest(der_of(b)) for b in blocks}
         then = {digest(der_of(b)): b for b in source_blocks(old_source)}
         verdict = {e['der_sha256']: e['policy'] for g in ('accepted', 'excluded') for e in before[g]}
@@ -294,11 +355,12 @@ def carried_history(directory, previous, blocks):
             if h not in then and h not in noted:
                 history['added_upstream'].append({'subject': subject_of(b), 'der_sha256': h,
                                                   'first_snapshot': directory.name})
-    for entry in history.get('removed_upstream', []):
-        check(entry['der_sha256'] not in {digest(der_of(b)) for b in blocks},
+    now = {digest(der_of(b)) for b in blocks}
+    for entry in history['removed_upstream']:
+        check(entry['der_sha256'] not in now,
               f"{entry['subject']} is recorded as removed upstream but the source carries it again: "
               'decide its history by hand')
-    return {key: history[key] for key in HISTORY} if history else {}
+    return history
 
 
 def removed_held(manifest, ders):
@@ -333,46 +395,88 @@ def check_history(manifest):
     check(manifest['history_since'], 'manifest.json names no snapshot its history counts from (history_since)')
 
 
+def judge_group(name, listed, expected, source_ids):
+    """Compare one verdict list of the manifest with what the loader decided,
+    saying which claim is false."""
+    want = {e['der_sha256']: e for e in expected}
+    for entry in listed:
+        h = entry.get('der_sha256')
+        check(h in want, f"the manifest lists {entry.get('subject')} as {name}, but "
+                         + ('the loader decides otherwise' if h in source_ids else
+                            f'its der_sha256 {h} is no source root\'s'))
+    ids = [e['der_sha256'] for e in listed]
+    for h in ids:
+        check(ids.count(h) == 1, f"the manifest lists {want[h]['subject']} as {name} twice")
+    for h, e in want.items():
+        check(h in ids, f"the manifest does not list {e['subject']} as {name}, and the loader decides it is")
+    check(ids == [e['der_sha256'] for e in expected], f'the manifest lists its {name} roots out of source order')
+    for entry in listed:
+        e = want[entry['der_sha256']]
+        check(entry.get('policy') == e['policy'],
+              f"{e['subject']}: the loader says {e['policy']}, the manifest {entry.get('policy')}")
+        check(entry.get('subject') == e['subject'],
+              f"the manifest names {e['der_sha256']} {entry.get('subject')!r}; its subject is {e['subject']!r}")
+        check(set(entry) == {'subject', 'der_sha256', 'policy'}, f"{e['subject']}: unexpected fields {sorted(entry)}")
+
+
 def judge(directory):
+    """Establish every claim the manifest and the bundle make from the source
+    and the loader, never from the manifest's own word, except the history,
+    which is a record (TLS_PUBLIC_ROOTS.md § How the snapshot is judged)."""
     manifest = json.loads((directory / 'manifest.json').read_text())
     check_history(manifest)
+    for key in ('source', 'source_date', 'source_sha256', 'accepted', 'excluded', 'bundle_sha256'):
+        check(key in manifest, f'manifest.json has no {key}')
     source = (directory / 'cacert.pem').read_bytes()
-    check(digest(source) == manifest['source_sha256'] == recorded_sha256(directory), 'source sha256')
-    check(manifest['source'] == SOURCE_URL, 'source address')
-    check(source_date(source) == manifest['source_date'] == directory.name, 'source date')
+    check(digest(source) == recorded_sha256(directory), 'cacert.pem does not match its cacert.pem.sha256')
+    check(manifest['source_sha256'] == digest(source), "the manifest's source_sha256 is not the source's")
+    check(manifest['source'] == SOURCE_URL, "the manifest's source address is not curl's extract")
+    date = source_date(source)
+    check(date == directory.name, f'the source is dated {date}, its directory {directory.name}')
+    check(manifest['source_date'] == date, f"the manifest's source_date is not the source's {date}")
     blocks = source_blocks(source)
     order = [digest(der_of(b)) for b in blocks]
     check(len(set(order)) == len(order), 'a root appears twice in the source')
-    accepted_ids = [e['der_sha256'] for e in manifest['accepted']]
-    excluded_ids = [e['der_sha256'] for e in manifest['excluded']]
-    # Every source root has exactly one verdict, and the lists keep source order.
-    check(sorted(accepted_ids + excluded_ids) == sorted(order), 'a source root without exactly one verdict')
-    check(accepted_ids == [h for h in order if h in set(accepted_ids)], 'accepted roots out of source order')
-    check(excluded_ids == [h for h in order if h in set(excluded_ids)], 'excluded roots out of source order')
+    verdicts = derive(blocks)
+    derived = derived_manifest(source, verdicts)
+    judge_group('accepted', manifest['accepted'], derived['accepted'], set(order))
+    judge_group('excluded', manifest['excluded'], derived['excluded'], set(order))
     roots_path = directory / 'install/roots.pem'
     roots = roots_path.read_bytes()
-    check(digest(roots) == manifest['bundle_sha256'], 'bundle sha256')
-    by_id = dict(zip(order, blocks))
-    # The bundle is the header and the accepted roots' source bytes, nothing else.
-    check(roots == header(manifest) + b''.join(by_id[h] for h in accepted_ids), 'bundle bytes')
-    for entry in manifest['removed_upstream']:
-        check(entry['der_sha256'] not in by_id, f"{entry['subject']} is recorded removed but is in the source")
-    expected = {e['der_sha256']: e for g in ('accepted', 'excluded') for e in manifest[g]}
-    for h, result in zip(order, probe_blocks(blocks), strict=True):
-        entry = expected[h]
-        check(POLICY[result.reason] == entry['policy'],
-              f"{entry['subject']}: the loader says {POLICY[result.reason]}, the manifest {entry['policy']}")
-        check(result.status == (STORE_OK if entry['policy'] == 'OK' else STORE_CERTIFICATE), f'status for {entry}')
-        check(entry['policy'] != 'OK' or result.count == 1, f'count for {entry}')
+    # The bundle is the header for the loader's counts and the source bytes of
+    # the roots the loader takes, in source order, nothing else.
+    check(roots == bundle_of(derived, verdicts),
+          'install/roots.pem is not the header and the source bytes of the roots the loader takes')
+    check(manifest['bundle_sha256'] == digest(roots), "the manifest's bundle_sha256 is not the bundle's")
     installed = load_bundle(roots_path)
-    check([digest(d) for d in installed] == accepted_ids,
-          'the loader took other certificates from the bundle than the accepted roots')
+    check([digest(d) for d in installed] == [e['der_sha256'] for e in derived['accepted']],
+          'the loader took other certificates from the bundle than the roots it takes alone')
+    extra = set(manifest) - set(derived) - set(HISTORY) - {'bundle_sha256'}
+    check(not extra, f'the manifest carries fields nothing judges: {sorted(extra)}')
+    # The history is a RECORD of snapshots that are gone, taken on the
+    # manifest's word; what can be checked against this one is checked, and
+    # generation only ever grows it.
+    check(manifest['history_since'] <= date, f"history_since {manifest['history_since']} is after the source's {date}")
+    for field in ('der_sha256', 'spki_sha256'):
+        values = [e.get(field) for e in manifest['removed_upstream']]
+        for value in values:
+            check(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value),
+                  f'removed_upstream holds a {field} that is no sha256: {value!r}')
+            check(values.count(value) == 1, f'removed_upstream names the {field} {value} twice')
+    for entry in manifest['removed_upstream']:
+        check(entry['der_sha256'] not in set(order), f"{entry['subject']} is recorded removed but is in the source")
+        check(manifest['history_since'] <= entry['last_snapshot'] < date,
+              f"{entry['subject']}: last_snapshot {entry['last_snapshot']} is outside the history")
+    for entry in manifest['added_upstream']:
+        check(entry['der_sha256'] in set(order) or
+              entry['der_sha256'] in {e['der_sha256'] for e in manifest['removed_upstream']},
+              f"{entry['subject']} is recorded added but is neither in the source nor recorded removed")
     held = removed_held(manifest, installed)
     check(not held, f'the bundle trusts roots removed upstream: {held}')
     removed = manifest['removed_upstream']
-    print(f'PASS pinned source and output hashes; {len(accepted_ids)} accepted, '
-          f'{len(excluded_ids)} documented exclusions')
-    print('PASS unchanged certificate bytes, per-root policy decisions and complete production bundle load')
+    print(f"PASS pinned source and output hashes; {len(derived['accepted'])} accepted, "
+          f"{len(derived['excluded'])} documented exclusions")
+    print('PASS every verdict, the bundle and its header derived again from the source and the production loader')
     print(f"PASS none of the {len(removed)} roots removed upstream since {manifest['history_since']} "
           'is trusted by the bundle, by certificate or by key')
 
@@ -381,13 +485,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--generate', type=Path, metavar='DIR')
     parser.add_argument('--previous', type=Path, metavar='OLD_DIR')
+    parser.add_argument('--first', action='store_true',
+                        help='with --generate: DIR is the first snapshot, so its history starts empty')
     parser.add_argument('--removed-against', type=Path, metavar='BUNDLE')
     args = parser.parse_args()
-    if args.previous and not args.generate:
-        parser.error('--previous goes with --generate')
+    if (args.previous or args.first) and not args.generate:
+        parser.error('--previous and --first go with --generate')
+    if args.previous and args.first:
+        parser.error('a snapshot with a --previous is not the --first')
     try:
         if args.generate:
-            generate(args.generate.resolve(), args.previous and args.previous.resolve())
+            generate(args.generate.resolve(), args.previous and args.previous.resolve(), args.first)
         elif args.removed_against:
             manifest, held = removed_against(snapshot(), args.removed_against)
             for subject, why in held:
