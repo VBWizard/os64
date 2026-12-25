@@ -619,7 +619,8 @@ uint32_t os64_html_decode_windows_1252(uint8_t byte);
  * are also held by the pins of any member a node has left for another
  * member since that pin was taken, unless that node was alone and could
  * not have been read: never linked, hanging off no host, no landmark,
- * carrying nothing (a node made in one member and put in another).
+ * carrying nothing, a template's empty contents counting as nothing (a
+ * node made in one member and put in another).
  * `os64_html_retired_bytes` counts individually owned blocks kept by pins,
  * including unheld retired subtrees. Permanent chunks remain charged.
  *

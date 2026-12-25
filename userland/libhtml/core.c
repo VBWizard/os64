@@ -1114,9 +1114,11 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
     bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) {
         /* A node of another member reaches this tree through the verbs,
-         * which adopt it first and record the departure there (d_left). A
-         * link that changes a node's member here would leave that member's
-         * pins holding none of it, so it ends the program. */
+         * which adopt it first and record the departure there (d_left),
+         * unless it is a lone node no pin could have read (dom.c,
+         * may_be_borrowed). A link that changes a node's member here would
+         * leave that member's pins holding none of it, so it ends the
+         * program. */
         HDoc *left = d_node_document_owner(n);
         d_document_walk(n, document);
         if (left != d_node_document_owner(n))

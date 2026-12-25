@@ -182,7 +182,10 @@ static void pm_precision(uint32_t seed, unsigned step)
  * while they were in the tree may have read; so "has had a parent" is read
  * off the node, and every live node of every member's arena is asked, each
  * held across the parse. A node the parser makes and gives to another
- * member alone is none, a template whose contents are still empty too. */
+ * member alone is none, a template whose contents are still empty too.
+ * Owners are compared before and after the step, so a node born and moved
+ * on within one piece, or moved out and back, is not seen: each piece of
+ * `feeding` makes at most one cross-member move of a node. */
 static int pm_member_of(const os64_html_document_t *doc)
 {
     for (int i = 0; i < PM_DOCS; i++)
