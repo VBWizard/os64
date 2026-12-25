@@ -234,7 +234,7 @@ static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     // (d_owner), whichever realm the receiver was made in.
     os64_dom_t *owner = d_owner(dom, n);
     // A window gone before the owner's door says retired (its frame removed
-    // in this task) already draws nothing, as Chrome 159's answers zeros.
+    // in this task) already draws nothing, and Chrome 159 answers it zeros.
     if (owner == NULL || d_window_gone(owner)) return svg_rect_new(ctx, box);
     d_owner_t door;
     if (!owner->svg_measure) {
