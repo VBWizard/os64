@@ -53,6 +53,11 @@ YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 GEOMETRY = 'userland/libdom/svg_geometry.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
+# The SVG host's run for a 'text' row, its builds under the tree's own tmp/
+# (ignored by git; a mutants_parallel worker's TMPDIR). Spelled whole and
+# quoted from `tools/` because that is the form mutants_parallel reads a
+# suite's arguments in, for its baseline.
+TEXT_CASES = 'tools/test_svg_core.py --yonder --output tmp/yonder-svg-measure-text'
 
 mutants = [
     # What a measure computes: geometry alone.
@@ -180,8 +185,7 @@ for name, rel, edits, *suite in mutants:
     if args.only and args.only not in name:
         continue
     # A text row runs the SVG host, whose cases lay text out with real faces.
-    cases = (f'python3 tools/test_svg_core.py --yonder --output {args.logs / (name + ".svg")}'
-             if suite == ['text'] else CASES)
+    cases = 'python3 ' + TEXT_CASES if suite == ['text'] else CASES
     path = root / rel
     original = path.read_bytes()
     text = original.decode()
