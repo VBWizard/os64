@@ -67,7 +67,31 @@ mutants = [
     ('left-at-at-the-epoch', "html", "userland/libhtml/core.c",
      "        from->left_at = now + 1;", "        from->left_at = now;"),
     ('adopt-departure-not-recorded', "html", "userland/libhtml/dom.c",
-     "        if (from != to) d_left(from);\n        moved(from);", "        moved(from);"),
+     "may_be_borrowed(from, node)) d_left(from);", "may_be_borrowed(from, node)) (void)0;"),
+    # What may_be_borrowed asks of a node leaving its member.
+    ('departure-for-every-node', "html", "userland/libhtml/dom.c",
+     "    return node->parent || host(node) ||", "    return true || node->parent || host(node) ||"),
+    ('departure-for-every-node-by-the-model', "html", "userland/libhtml/dom.c",
+     "    return node->parent || host(node) ||", "    return true || node->parent || host(node) ||",
+     "--pins-model 1 8 2000"),
+    ('departure-not-for-a-fragment-host', "html", "userland/libhtml/dom.c",
+     "    return node->parent || host(node) ||", "    return node->parent ||"),
+    ('departure-not-for-a-landmark', "html", "userland/libhtml/dom.c",
+     "node == from->pub.html || node == from->pub.head ||\n           node == from->pub.body || ",
+     "(from && false) || "),
+    ('departure-not-for-children', "html", "userland/libhtml/dom.c",
+     "node->first_child || node->shadow_root", "node->shadow_root"),
+    ('departure-not-for-a-shadow-host', "html", "userland/libhtml/dom.c",
+     "node->first_child || node->shadow_root ||\n", "node->first_child ||\n"),
+    ('departure-not-for-template-contents', "html", "userland/libhtml/dom.c",
+     "(node->template_contents && node->template_contents->first_child) ||", ""),
+    ('departure-for-an-empty-template', "html", "userland/libhtml/dom.c",
+     "(node->template_contents && node->template_contents->first_child)", "node->template_contents"),
+    ('departure-for-an-empty-template-by-the-model', "html", "userland/libhtml/dom.c",
+     "(node->template_contents && node->template_contents->first_child)", "node->template_contents",
+     "--pins-model 1 40 3000"),
+    ('departure-not-for-a-linked-node', "html", "userland/libhtml/dom.c",
+     "first_child) ||\n           (h_meta(node)->flags & H_NODE_LINKED);", "first_child);"),
     ('parser-growth-by-the-parser', "html", "userland/libhtml/tree.c",
      "    if (h_text_put(p, owner, n, c))", "    if (h_text_put(p, p->d, n, c))"),
     ('retired-by-the-ledger', "html", "userland/libhtml/core.c",
@@ -131,13 +155,22 @@ def child_limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(command, log):
+def tool_limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+# A driver runs under LIMIT, which bounds what a mutant can write. The
+# compiler and the linker do not: their files are the source's size, not
+# the mutant's, and the DOM suite's assembly under -g and the sanitizers
+# alone is past 8 MiB.
+def run(command, log, limited=True):
     env = dict(os.environ)
     env["ASAN_OPTIONS"] = "detect_leaks=1"
     with log.open("wb") as stream:
         try:
             result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                    env=env, timeout=CASE_SECONDS, preexec_fn=child_limits)
+                                    env=env, timeout=CASE_SECONDS,
+                                    preexec_fn=child_limits if limited else tool_limits)
             status = result.returncode
         except subprocess.TimeoutExpired:
             status = None
@@ -150,7 +183,7 @@ def run(command, log):
 def compile_source(source, output, original, log):
     command = ["cc"] + FLAGS + ["-I" + str(ROOT / path) for path in INCLUDES]
     command += ["-I" + str((ROOT / original).parent), "-c", str(source), "-o", str(output)]
-    status, excerpt = run(command, log)
+    status, excerpt = run(command, log, limited=False)
     return status == 0, excerpt
 
 
@@ -174,13 +207,18 @@ def main():
             obj = work / (str(index) + ".o")
             built, excerpt = compile_source(ROOT / source, obj, source, work / "compile.log")
             if not built:
-                print("compile failed: " + source + "\n" + excerpt, file=sys.stderr)
+                # Every mutant needs this object, so none can have a verdict:
+                # the last lines of the compiler's log excerpt say why, and the status
+                # is not 1.
+                tail = "\n".join(excerpt.splitlines()[-20:])
+                print("BASE BUILD FAILED, no mutant run: " + source + "\n" + tail, file=sys.stderr, flush=True)
                 return 2
             objects[source] = obj
 
         def link(suite, executable, changed=None):
             paths = [changed[1] if changed and path == changed[0] else objects[path] for path in suites[suite]]
-            status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log")
+            status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log",
+                                  limited=False)
             return status == 0, excerpt
 
         baselines = dict.fromkeys((m[1], m[5] if len(m) > 5 else DEFAULT_ARGUMENT) for m in selected)
