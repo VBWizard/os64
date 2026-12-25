@@ -12,7 +12,14 @@
  * its stamp, or by another member's pin below its stamp taken before
  * something last left that member. A block judged by the wrong document is
  * the safety check's to catch.
- * Accounting: with every pin gone, nothing is retired or waiting. */
+ * Accounting: with every pin gone, nothing is retired or waiting.
+ *
+ * The trees carry every node whose free reads its document node: an iframe
+ * (the document's iframe count), a form's controls (its form-owner
+ * records), an input with a `form` attribute (its explicit inputs) and a
+ * shadow root (its slot tables). An arrival in a member's arena is opened,
+ * mostly with such nodes, its html element perhaps removed by a verb, and
+ * abandoned, which makes a document unit beside the html's. */
 typedef struct {
     const HNode *node;
     os64_html_node_kind_t kind;
@@ -40,8 +47,9 @@ static os64_html_document_t *pm_docs[PM_DOCS];
 static bool pm_member[PM_DOCS];
 static uint64_t pm_left[PM_DOCS];       /* the epoch after the latest departure the model saw */
 static PinSnap pm_snaps[PM_SNAPS];
+static os64_html_parser_t *pm_arrival[PM_DOCS];
 static os64_html_group_t *pm_group;
-static size_t pm_held_tested, pm_departures;
+static size_t pm_held_tested, pm_departures, pm_arrivals;
 
 static uint64_t pm_epoch(int doc)
 {
@@ -147,8 +155,14 @@ static void pm_precision(uint32_t seed, unsigned step)
     for (int i = 0; i < PM_DOCS; i++) {
         const HDoc *d = (const HDoc *)pm_docs[i];
         if (d->group && d->group->first != d) continue;
-        for (const HNode *n = d->waiting_nodes; n; n = h_meta(n)->pending_next)
-            pm_visit(d_node_document_owner(n), h_meta(n)->stamp, NULL);
+        for (const HNode *n = d->waiting_nodes; n; n = h_meta(n)->pending_next) {
+            /* A document unit also waits while a waiting unit names it. */
+            bool named = false;
+            for (const HNode *w = d->waiting_nodes; w && n->kind == OS64_HTML_DOCUMENT; w = h_meta(w)->pending_next)
+                if (w != n && h_meta(w)->document == n) named = true;
+            if (named) pm_held_tested++;
+            else pm_visit(d_node_document_owner(n), h_meta(n)->stamp, NULL);
+        }
     }
     check(!pm_unheld, "pins model seed %u step %u: %zu blocks and %zu units kept that no pin holds",
           seed, step, blocks, pm_unheld - blocks);
@@ -168,14 +182,20 @@ static size_t pm_nodes(int doc, HNode **out, bool movable)
 static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
 {
     static const char *const words[] = {"a", "be", "sea", "long text that is long", "caf\xc3\xa9"};
-    static const char *const markup[] = {"<p>x</p>", "<div id=a><span>y</span>z</div>", "w", "<b title=t>v</b><i>u</i>"};
+    static const char *const markup[] = {"<p>x</p>", "<div id=a><span>y</span>z</div>", "w", "<b title=t>v</b><i>u</i>",
+                                         "<iframe></iframe>", "<form><input name=a><button>b</button></form>",
+                                         "<input form=f name=c>"};
+    static const char *const arriving[] = {"<p>hello", "<p>hello<iframe></iframe>",
+                                           "<form><input name=q></form><input form=f>"};
     static HNode *nodes[PM_NODES];
     HNode *held[PM_HELD] = {0};
     int held_doc[PM_HELD] = {0};
     pm_rng = seed ? seed : 1;
     pm_group = os64_html_group_create(256u << 20);
     for (int i = 0; i < PM_DOCS; i++) {
-        pm_docs[i] = parse("<body><div><p>one</p>two</div><section title=s><b>three</b></section>");
+        pm_docs[i] = parse("<body><div><p>one</p>two</div><section title=s><b>three</b></section>"
+                           "<form id=f><input name=q><button>go</button></form><input form=f name=r><iframe></iframe>");
+        pm_arrival[i] = NULL;
         pm_member[i] = false;
         pm_left[i] = 0;
     }
@@ -197,7 +217,7 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
         size_t movable = pm_nodes(x, nodes, true);
         HNode *n = movable ? nodes[pm_pick((uint32_t)movable)] : NULL;
         int64_t status = 0;
-        switch (pm_pick(11)) {
+        switch (pm_pick(13)) {
         case 0: case 1: pm_take(x); break;
         case 2: {
             size_t i = pm_pick(PM_SNAPS);
@@ -269,11 +289,49 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
             for (size_t i = 0; i < PM_SNAPS; i++)
                 if (pm_snaps[i].pin && pm_snaps[i].doc == x) pm_drop(&pm_snaps[i]);
             break;
+        case 11:
+            // A shadow root on an element, whose free reads its document node.
+            if (n && n->kind == OS64_HTML_ELEMENT && !n->shadow_root) {
+                int64_t why = 0;
+                os64_html_attach_shadow(pm_docs[x], n, OS64_HTML_SHADOW_OPEN, &why);
+            }
+            break;
+        case 12: {
+            // An arrival in a member's arena: opened with counted nodes, its
+            // html perhaps removed by a verb, then abandoned.
+            os64_html_parser_t *p = pm_arrival[x];
+            if (!pm_member[x]) break;
+            if (!p) {
+                os64_html_options_t opt = os64_html_options_default();
+                opt.charset = "utf-8";
+                p = os64_html_parser_for_arrival(pm_docs[x], &opt, &status);
+                if (!p) break;
+                char pad[1300];     // past the encoding sniff's window, then character data
+                memset(pad, ' ', sizeof pad);
+                memcpy(pad, "<!--", 4);
+                memcpy(pad + sizeof pad - 5, "-->", 3);
+                pad[sizeof pad - 2] = 'y';
+                pad[sizeof pad - 1] = 0;
+                os64_html_parser_feed(p, pad, strlen(pad));
+                const char *a = arriving[pm_pick(H_ARRAY(arriving))];
+                os64_html_parser_feed(p, a, strlen(a));
+                pm_arrival[x] = p;
+                pm_arrivals++;
+            } else if (p->html->parent && pm_pick(2))
+                os64_html_remove(pm_docs[x], p->html);
+            else {
+                os64_html_parser_abandon(p);
+                pm_arrival[x] = NULL;
+            }
+            break;
+        }
         }
         pm_read_back(seed, step);
         pm_precision(seed, step);
         ++*done;
     }
+    for (int i = 0; i < PM_DOCS; i++)
+        if (pm_arrival[i]) os64_html_parser_abandon(pm_arrival[i]);
     for (size_t i = 0; i < PM_HELD; i++)
         if (held[i]) os64_html_release((os64_html_document_t *)os64_html_node_owner(held[i]), held[i]);
     for (size_t i = 0; i < PM_SNAPS; i++)
@@ -292,11 +350,11 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
 static void t_pins_model(uint32_t first, unsigned seeds, unsigned steps)
 {
     size_t done = 0, failed = checks_failed;
-    pm_held_tested = pm_departures = 0;
+    pm_held_tested = pm_departures = pm_arrivals = 0;
     for (unsigned i = 0; i < seeds && checks_failed == failed; i++)
         pm_walk(first + i, steps, &done);
-    printf("pins model: seeds %u..%u, %zu steps, %zu departures, %zu retirements judged\n",
-           first, first + seeds - 1, done, pm_departures, pm_held_tested);
+    printf("pins model: seeds %u..%u, %zu steps, %zu departures, %zu arrivals, %zu retirements judged\n",
+           first, first + seeds - 1, done, pm_departures, pm_arrivals, pm_held_tested);
 }
 
 /* The rule's cases, one fresh group each (libhtml core.c, Pins and

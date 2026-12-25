@@ -6,7 +6,8 @@ Each mutant breaks one rule in a copy of one source file, outside the tree,
 and runs its suite's driver built against it: `--ownership` cases unless the
 mutant names the driver's argument itself. `--ownership` runs the pin rule's
 cases and its model (test_html_pins_model.inc); a mutant naming `--random`
-is held by the walk's oracle, and one naming `--arrival` by the arrivals. A mutant is caught when the driver fails
+is held by the walk's oracle, one naming `--arrival` by the arrivals, and
+one naming `--pins-model` by the pins model alone, no hand case beside it. A mutant is caught when the driver fails
 with a check's FAIL, a sanitizer's report or libhtml's fatal; MISSED when it
 passes or dies of anything else; "did not build" when its copy does not
 compile. The drivers are those of these suites, built here with
@@ -14,6 +15,7 @@ compile. The drivers are those of these suites, built here with
 tools/mutants_parallel.py runs the suites unmutated first:
     bash tools/test_html_dom_host.sh --ownership
     bash tools/test_html_dom_host.sh --random
+    bash tools/test_html_dom_host.sh --pins-model 1 8 2000
     bash tools/test_libpage_host.sh
 --only runs the mutants whose name contains it; --logs keeps each mutant's
 log."""
@@ -80,10 +82,11 @@ mutants = [
      "                subtree_free(d, n);", "--arrival"),
     ('document-unit-freed-while-named', "html", "userland/libhtml/dom.c",
      "            if (names_waiting(d, n)) {",
-     "            if (false && names_waiting(d, n)) {"),
+     "            if (false && names_waiting(d, n)) {", "--pins-model 1 8 2000"),
     ('document-unit-freed-before-its-namer', "html", "userland/libhtml/dom.c",
      "            if (n->kind == DOCUMENT) {\n                m->pending_next = documents;",
-     "            if (false) {\n                m->pending_next = documents;"),
+     "            if (n->kind == DOCUMENT && names_waiting(d, n)) {\n                m->pending_next = documents;",
+     "--pins-model 1 8 2000"),
     ('state-stays-in-source', "page", "userland/libpage/state.c",
      "os64_page_state_t *owner = os64_html_owns_node(to->doc, r->node) ? to : from;",
      "os64_page_state_t *owner = from;"),
@@ -184,7 +187,7 @@ def main():
         for suite, argument in baselines:
             driver = work / (suite + "-baseline")
             linked, excerpt = link(suite, driver)
-            status, excerpt = run([str(driver), argument], work / (suite + argument + ".log")) if linked else (1, excerpt)
+            status, excerpt = run([str(driver), *argument.split()], work / (suite + argument.replace(" ", "_") + ".log")) if linked else (1, excerpt)
             if status != 0:
                 print(suite + " " + argument + " baseline failed\n" + excerpt[:4096], file=sys.stderr)
                 return 2
@@ -207,7 +210,7 @@ def main():
                 verdict = "did not build"
                 unbuilt.append(name)
             else:
-                status, excerpt = run([str(driver), argument], log)
+                status, excerpt = run([str(driver), *argument.split()], log)
                 if status not in (0, None) and any(mark in excerpt for mark in MARKS):
                     verdict = "caught"
                     caught.append(name)
