@@ -2327,8 +2327,10 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * start marks it and answers 0 and does nothing else (no fetch, no run,
  * no event, no sandbox question), as HTML's prepare steps end there. The
  * mark is the node's, so that script never runs wherever it is moved
- * next. A script parsed by innerHTML, or copied from a started
- * one, is born started; a started script never runs again wherever it moves.
+ * next. One HTML's prepare leaves unmarked (no `src` and no text, not
+ * connected, or of no script type) is left unmarked and answers -1. A
+ * script parsed by innerHTML, or copied from a started one, is born
+ * started; a started script never runs again wherever it moves.
  * In a document whose sandbox refuses it scripts (options.sandbox has
  * WAY_SANDBOX_SCRIPTS) start marks the script, answers 0 and tells the
  * host's sandbox_refused once. A host MUST NOT run a script it was answered

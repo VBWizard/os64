@@ -40,6 +40,7 @@ typedef struct {
      * are told apart (shadow.c's reported assignments). */
     uint32_t ordinal, serial;
 } HMeta;
+/* HMeta.flags' bits. The field is full: the next flag widens it. */
 #define H_NODE_PACKED 1u
 #define H_NODE_EMBEDDED 2u
 #define H_NODE_PENDING 4u
@@ -47,6 +48,7 @@ typedef struct {
 #define H_NODE_RETIRED 16u /* unheld candidate with its retirement stamp fixed */
 #define H_NODE_WAIT 64u    /* queued for an older snapshot to leave */
 #define H_NODE_FRESH 32u   /* detachment completed at the storage epoch */
+#define H_NODE_LINKED 128u /* has had a parent: no longer the node its maker made */
 static inline HMeta *h_meta(const HNode *n) { return (HMeta *)(n + 1); }
 /* A node slot on its arena's free list (HDoc.free_nodes) is POISONED in a
  * build with AddressSanitizer, all of it but the `next` that links the list.
@@ -576,8 +578,9 @@ void h_fragment_start(os64_html_parser_t *p);
  * until the last such pin lets go. Call it after d_version_advance. */
 void d_retire(HDoc *d, void *ptr);
 /* One more character on a TEXT node, which a snapshot taken between two
- * calls of the parser may be reading (core.c). */
-bool h_text_put(os64_html_parser_t *p, HNode *n, uint32_t cp);
+ * calls of the parser may be reading (core.c). Its bytes grow in arena `d`,
+ * the member whose node it is. */
+bool h_text_put(os64_html_parser_t *p, HDoc *d, HNode *n, uint32_t cp);
 /* Parse what is waiting, as far as the next stop (core.c). */
 void h_pump(os64_html_parser_t *p);
 /* UTF-8 as the Encoding Standard decodes it, and no NUL: the rule for text a
@@ -599,6 +602,9 @@ void h_moving(os64_html_parser_t *p);
  * with `d_parted`, naming the root of the tree the node began in
  * (`d_root`, asked before the move). */
 int64_t d_place(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps);
+/* The verbs' insertion test (os64_html_validate_insert), its walks counted
+ * in *steps. */
+int64_t d_may_insert(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps);
 void d_unlink(HDoc *d, HNode *node, uint64_t *steps);
 HNode *d_root(HNode *n, uint64_t *steps);
 void d_parted(HDoc *d, HNode *moved, HNode *old_root, uint64_t *steps);
@@ -685,8 +691,6 @@ static inline HNode *h_adjusted_current(os64_html_parser_t *p)
     return p->fragment_context && p->stack.n == 1 ? (HNode *)p->fragment_context
                                                 : h_current(p);
 }
-/* `c` as UTF-8 in `s`; its length. */
-size_t h_utf8(uint32_t c, char s[4]);
 /* The document the parser's new nodes are born into (h_node). */
 const HNode *h_birth_document(const os64_html_parser_t *p);
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind);

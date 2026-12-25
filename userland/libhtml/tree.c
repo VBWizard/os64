@@ -208,7 +208,11 @@ static bool push_open(os64_html_parser_t *p, HNode *n)
  * stack of open elements is what makes a link sound: nothing is put under
  * its own descendant, and nothing lies deeper than h_depth_limit. A verb that
  * moves a node between two calls voids that (HDoc.disturbed), and from then
- * on a link is held to the verbs' rules and its walks are charged as work.
+ * on a link is held to the verbs' rules and its walks are charged as work:
+ * all of them inside the parser's member, and for a link into another the
+ * verbs' insertion test, once (it walks the node's subtree and the parent's
+ * ancestors; the insert and any adoption that follow walk them again
+ * uncharged).
  *
  * False when the link was not made. A node that would lie too deep refuses
  * the parse; any other rule leaves the node where it was and the parse goes
@@ -227,19 +231,26 @@ static bool push_open(os64_html_parser_t *p, HNode *n)
  * member, which a link moves without a removal record, is told as adopted
  * too.
  *
- * Neither holds for a node the parser has just made (born: unlinked, and
- * still in the document it was made in, h_birth_document). The standard
+ * Neither holds for a node the parser has just made (born: never linked,
+ * and still in the document it was made in, h_birth_document). The standard
  * creates that one in its parent's document, so it arrives there as one of
  * that document's own: across members it is given to the parent's member
  * first, with nothing to tell because it has no parent. */
 static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n)
 {
     HDoc *d = p->d;
-    bool born = !n->parent && os64_html_node_document(n) == h_birth_document(p);
+    bool born = !(h_meta(n)->flags & H_NODE_LINKED) && os64_html_node_document(n) == h_birth_document(p);
     if (d->disturbed && (d_node_document_owner(parent) != d || d_node_document_owner(n) != d)) {
         HDoc *to = d_node_document_owner(parent);
-        int64_t verdict = born ? os64_html_adopt(&to->pub, (HNode *)os64_html_node_document(parent), n)
-                               : OS64_HTML_OK;
+        /* Tested before the born node is given away, so a refused link
+         * leaves it where it was, with its form record still the parser's. */
+        uint64_t steps = 0;
+        int64_t verdict = d_may_insert(to, parent, n, before, &steps);
+        h_work(p, steps);
+        if (verdict == OS64_HTML_OK && p->status->refusal)
+            return false;
+        if (verdict == OS64_HTML_OK && born)
+            verdict = os64_html_adopt(&to->pub, (HNode *)os64_html_node_document(parent), n);
         if (verdict == OS64_HTML_OK)
             verdict = os64_html_insert(&to->pub, parent, n, before);
         if (verdict == OS64_HTML_TOO_DEEP)
@@ -265,7 +276,8 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
     return verdict == OS64_HTML_OK;
 }
 /* A node the parser takes out. One a verb moved into another member's tree
- * is taken out by that member's removal, as attach's crossing link is. */
+ * is taken out by that member's removal, as attach's crossing link is put
+ * in by its insert; that removal's own walks are not charged to the parse. */
 static void detach(os64_html_parser_t *p, HNode *n)
 {
     HDoc *d = p->d;
@@ -556,24 +568,21 @@ static void insert_character(os64_html_parser_t *p, uint32_t c)
         if (!n)
             return;
         n->text = "";
-        if (h_text_put(p, n, c))
+        if (h_text_put(p, p->d, n, c))
             attach(p, parent, before, n);
         return;
     }
-    /* A text a verb moved into another member's tree grows by that
-     * member's verb, as attach's crossing link does: its bytes are the
-     * member's, and so are the version, the listener and the ranges. */
+    /* A text a verb moved into another member's tree grows there, in place
+     * as the parser's own does: its bytes in that member's arena, its
+     * version moved for that member's readers and its change told to that
+     * member's listener. An append moves no range (DOM's replace data
+     * moves only boundaries past the offset, here the end). */
     HDoc *owner = p->d->disturbed ? d_node_document_owner(n) : p->d;
-    if (owner != p->d) {
-        char s[4];
-        int64_t verdict = os64_html_replace_data(&owner->pub, n, os64_html_node_length(n), 0, s, h_utf8(c, s));
-        if (verdict != OS64_HTML_OK)
-            h_refuse(p, verdict);
-        return;
-    }
+    if (owner != p->d)
+        d_version_advance(owner);
     size_t had = n->text_len;
-    if (h_text_put(p, n, c))
-        d_tell_text(p->d, n, n->text, had, true);
+    if (h_text_put(p, owner, n, c))
+        d_tell_text(owner, n, n->text, had, true);
 }
 static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
 {

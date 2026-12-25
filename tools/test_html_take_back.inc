@@ -12,11 +12,13 @@ typedef struct {
     os64_html_parser_t *parser;
     os64_html_document_t *a, *b;    /* the parsing document, and the other member */
 } TakeBack;
-static size_t tb_adds, tb_adopted, tb_foreign;
+static size_t tb_adds, tb_adopted, tb_foreign, tb_texts;
 static const HNode *tb_adopted_from, *tb_added, *tb_doc;
 static void tb_listen(void *opaque, const os64_html_change_t *c)
 {
     (void)opaque;
+    if (c->kind == OS64_HTML_CHANGE_TEXT && os64_html_node_document(c->target) == tb_doc)
+        tb_texts++;
     if (c->kind != OS64_HTML_CHANGE_CHILDREN) return;
     if (c->nadded) {
         tb_adds++;
@@ -33,7 +35,7 @@ static void tb_listen(void *opaque, const os64_html_change_t *c)
 static void tb_heard_nothing(const os64_html_document_t *doc)
 {
     tb_doc = doc->document;
-    tb_adds = tb_adopted = tb_foreign = 0;
+    tb_adds = tb_adopted = tb_foreign = tb_texts = 0;
     tb_adopted_from = tb_added = NULL;
 }
 static bool tb_open(TakeBack *t, const char *b_markup, const char *a_markup)
@@ -148,8 +150,15 @@ static void t_take_back(void)
     tb_heard_nothing(t.b);
     bv = os64_html_version(t.b);
     tb_feed(&t, "ow");
-    check(text->text_len == 4 && !memcmp(text->text, "grow", 4) && os64_html_version(t.b) > bv,
-          "take back born: the parser grows B's text as B's change");
+    check(text->text_len == 4 && !memcmp(text->text, "grow", 4) && os64_html_version(t.b) > bv && tb_texts == 2,
+          "take back born: the parser grows B's text as B's change, told to B's listener");
+    char many[257];
+    memset(many, 'n', 256);
+    many[256] = 0;
+    size_t b_bytes = t.b->arena_bytes;
+    tb_feed(&t, many);
+    check(text->text_len == 260 && tb_texts == 258 && t.b->arena_bytes > b_bytes,
+          "take back born: the text grows in B's arena, a character at a time");
     bv = os64_html_version(t.b);
     tb_feed(&t, "<iframe></iframe>");
     HNode *frame = blk3->last_child;
@@ -179,5 +188,54 @@ static void t_take_back(void)
     check(fb->parent && fb->parent->parent == outer && fb->first_child && fb->first_child->first_child &&
           fb->first_child->first_child->kind == OS64_HTML_TEXT, "take back agency: the block under a clone, its text under another");
     check(all_b && !tb_adopted && !tb_foreign, "take back agency: everything B's, nothing adopted, and A hears nothing");
+    tb_close(&t);
+
+    /* A node the parser linked once and a verb then took out has no parent
+     * and is still in the parsing document, but it is no longer born: the
+     * agency's link of it under B's common ancestor adopts it, and B hears
+     * where it came from. (A node never linked is born there, adopted from
+     * nowhere: the born cases above.) */
+    check(tb_open(&t, "<body>", "<body><div id=outer2><b><p id=fb2><iframe></iframe>"), "take back linked: a group");
+    HNode *outer2 = id_in(t.a, "outer2"), *fb2 = id_in(t.a, "fb2");
+    check(outer2 && fb2 && !os64_html_remove(t.a, fb2) && !os64_html_insert(t.b, t.b->body, outer2, NULL) &&
+          !fb2->parent && os64_html_node_document(fb2) == t.a->document && os64_html_iframe_count(t.a) == 1,
+          "take back linked: A's removal leaves the block A's with no parent, and B takes the common ancestor");
+    os64_html_observe(t.b, tb_listen, NULL);
+    tb_heard_nothing(t.b);
+    tb_feed(&t, "</b>");
+    check(fb2->parent == outer2 && os64_html_node_owner(fb2) == t.b && tb_adopted == 1 &&
+          tb_adopted_from == t.a->document && os64_html_iframe_count(t.b) == 1 && os64_html_iframe_count(t.a) == 0,
+          "take back linked: the agency links it under B's ancestor adopted from A, its iframe counted by B");
+    tb_close(&t);
+
+    /* A link into B that B's verbs refuse is tested before the parser's new
+     * control is given to B: the parse is refused, and the control's form
+     * record, counted by A when the parser tied it, is A's to take back. */
+    check(tb_open(&t, "<body>", "<body><form id=f2><div id=deep>"), "take back refused: a group");
+    HNode *f2 = id_in(t.a, "f2"), *deep = id_in(t.a, "deep");
+    check(f2 && deep && !os64_html_insert(t.b, t.b->body, f2, NULL), "take back refused: B takes the open form");
+    size_t b_depth = ((HDoc *)t.b)->max_depth;
+    ((HDoc *)t.b)->max_depth = 1;   /* B's verbs then link nothing at depth 5 */
+    tb_feed(&t, "<input id=late>");
+    check(t.a->refusal == OS64_HTML_TOO_DEEP && !deep->first_child && ((HDoc *)t.a)->records == 0 &&
+          ((HDoc *)t.b)->records == 0, "take back refused: the parse is refused and no record is left counted");
+    ((HDoc *)t.b)->max_depth = b_depth;
+    tb_close(&t);
+
+    /* HTML's in-body `frameset` takes the body out of its parent, which a
+     * script had made B's html element: B's removal takes it out, B's
+     * version moves, and the body stays B's (Chrome 159, the kit's
+     * takeback/tb7). */
+    check(tb_open(&t, "<body>", "<div id=x>"), "take back frameset: a group, and an implied body still open");
+    HNode *a_body = t.a->body, *b_html = t.b->body ? t.b->body->parent : NULL;
+    check(a_body && b_html && !os64_html_insert(t.b, b_html, a_body, NULL), "take back frameset: B's html takes A's body");
+    bv = os64_html_version(t.b);
+    tb_feed(&t, "<frameset><frame></frameset>");
+    HNode *a_html = t.a->document->first_child;
+    while (a_html && a_html->kind != OS64_HTML_ELEMENT) a_html = a_html->next;
+    HNode *fs = a_html ? a_html->last_child : NULL;
+    check(!a_body->parent && os64_html_node_owner(a_body) == t.b && b_html->last_child == t.b->body &&
+          os64_html_version(t.b) > bv && fs && fs->tag == OS64_HTML_TAG_FRAMESET,
+          "take back frameset: the body leaves B's html, stays B's, and A's html takes the frameset");
     tb_close(&t);
 }

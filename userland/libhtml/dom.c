@@ -1616,6 +1616,10 @@ static bool is_landmark(const HDoc *d, const HNode *parent, const HNode *node)
 {
     return node->kind == ELEMENT && is_landmark_parent(d, parent);
 }
+int64_t d_may_insert(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps)
+{
+    return may_insert(d, parent, node, before, false, steps);
+}
 int64_t d_place(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps)
 {
     int64_t verdict = may_insert(d, parent, node, before, false, steps);

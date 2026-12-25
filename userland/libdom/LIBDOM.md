@@ -825,7 +825,10 @@ JavaScript MIME essences, `module`, `importmap`; a type is trimmed only to
 be asked whether it is JavaScript's, so `type=" module "` is none of
 them), and every caller asks it. ALREADY
 STARTED is a held node in the binding's table: `os64_dom_script_start` marks
-a script the host runs, a script innerHTML parses is born started, and a
+a script the host runs, and a script of another document of the lifetime
+group that the host's parser stopped at after a script moved it there
+(HTML's prepare ends at "the parser document is not the element's"), which
+then never runs; a script innerHTML parses is born started, and a
 clone of a started script is started. When a verb connects a classic,
 module or import map script that has not started (an `appendChild` of a
 `createElement('script')`), the binding marks it and tells the host through
