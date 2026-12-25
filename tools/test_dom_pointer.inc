@@ -193,6 +193,46 @@ static void dom_pointer_cases(void)
         "assert(moves===32&&ups===1&&cancels===0&&enters>600,[moves,ups,cancels,enters].join());",
         "pointer: deep boundary expansion cannot overflow a full native batch");
     fixture_free(&f);
+    /* Chrome 159's button and which (kit frames-f3/click DESIGN_STATE.md
+     * § C1.D, from the c1 capture): which is the event's button plus one,
+     * MouseEvent's button never below 0, a move or boundary event's button
+     * the held one or none, pointermove's the one its sample changed. The
+     * held set, buttons, is the sample's on every event of both twins. */
+    f=fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT
+        "document.body.innerHTML='<div id=a></div><div id=b></div>';globalThis.rows=[];"
+        "for(let n of ['pointerover','mouseover','pointermove','mousemove','pointerdown','mousedown',"
+        "'gotpointercapture','pointerup','mouseup','click'])"
+        "document.addEventListener(n,e=>rows.push(n+' '+e.button+' '+e.which+' '+e.buttons));"
+        "assert(new MouseEvent('mouseover').which===1&&new PointerEvent('pointermove').which===1,"
+        "'a constructed event\\'s which is its button plus one');"
+        "var po=new PointerEvent('pointerover',{button:-1});assert(po.button===-1&&po.which===0,'button -1: which 0');",
+        "pointer: button and which setup");
+    pointer_send(&f,"a",OS64_DOM_POINTER_MOVE,-1,0);
+    dom_script(&f, POINTER_ASSERT
+        "assert(rows.join()==='pointerover -1 0 0,mouseover 0 0 0,pointermove -1 0 0,mousemove 0 0 0',"
+        "'no button held: '+rows.join());rows=[];document.getElementById('a').onpointerdown="
+        "e=>e.target.setPointerCapture(e.pointerId);",
+        "pointer: no button held");
+    pointer_send(&f,"a",OS64_DOM_POINTER_DOWN,0,1);
+    pointer_send(&f,"b",OS64_DOM_POINTER_MOVE,-1,1);
+    pointer_send(&f,"b",OS64_DOM_POINTER_UP,0,0);
+    dom_script(&f, POINTER_ASSERT
+        "assert(rows.join()==='pointerdown 0 1 1,mousedown 0 1 1,gotpointercapture -1 0 1,pointermove -1 0 1,"
+        "mousemove 0 1 1,pointerup 0 1 0,mouseup 0 1 0,click 0 1 0,pointerover -1 0 0,mouseover 0 0 0',"
+        "'left held, captured, then over b with none held: '+rows.join());rows=[];"
+        "document.getElementById('a').onpointerdown=null;",
+        "pointer: left held");
+    pointer_send(&f,"b",OS64_DOM_POINTER_DOWN,2,2);
+    pointer_send(&f,"a",OS64_DOM_POINTER_MOVE,-1,2);
+    dom_script(&f, POINTER_ASSERT
+        "var over=rows.filter(r=>r.startsWith('pointerover')||r.startsWith('mouseover')||r.indexOf('move')>=0);"
+        "assert(over.join()==='pointerover 2 3 2,mouseover 2 3 2,pointermove -1 0 2,mousemove 2 3 2',"
+        "'right held: '+over.join());",
+        "pointer: right held");
+    pointer_send(&f,"a",OS64_DOM_POINTER_UP,2,0);
+    fixture_free(&f);
     // Refuse early down and capture-transition allocations. Teardown must
     // release persistent capture, transition snapshots and ancestor paths.
     // Each allocation in turn, to the first cut the dispatch never reaches.
