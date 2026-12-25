@@ -135,7 +135,7 @@ p { max-width:720px; line-height:1.5; }
 (function () {
   var NS = 'http://www.w3.org/2000/svg', drawn = document.getElementById('letter-boxes');
   var lines = document.querySelectorAll('#letters .c'), counts = [], wrong = 0;
-  var svg = drawn.ownerSVGElement, p = svg.createSVGPoint();
+  var svg = document.querySelector('#letters svg'), p = svg.createSVGPoint();
   function add(name, attrs) {
     var e = document.createElementNS(NS, name);
     for (var k in attrs) e.setAttribute(k, attrs[k]);
