@@ -1097,7 +1097,7 @@ mutants = [
     # A submit is composed exactly when it has a submitter, made or the host's.
     ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM_CLICK,)),
     ('host-submit-composed-never', EVENT_C, '    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);',
-     '    if (kind == D_UI_SUBMIT) return false;', (DOM_CLICK, SCRIPTS)),
+     '    if (kind == D_UI_SUBMIT) return (void)event, false;', (DOM_CLICK, SCRIPTS)),
     # The window's own focus and blur are plain Events, whatever the host named.
     ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
      '        window_focus.kind = ev->kind;', (DOM_CLICK,)),
