@@ -1431,7 +1431,9 @@ static void fi_widgets(bool modern) {
  * field, the default button's keyed click, positionless in the frame,
  * then submit; a held Enter a whole Enter each repeat; a textarea nothing;
  * a box a submission; a button clicked before its keyup; a link no
- * keypress; a cancelled beforeinput or click stopping what follows. Under
+ * keypress; a cancelled beforeinput or click stopping what follows; a
+ * submit button the click's listener puts first changing no submitter
+ * (input_enter_mutations has the rest of that table). Under
  * the Modern Web, whose events carry what is read here. The keypress
  * entries are dropped from what is compared: the root's case reads them. */
 static void fi_enter_key(bool down) {
@@ -1459,8 +1461,11 @@ static void fi_enter(bool modern) {
         "<input id=ck type=checkbox name=ck><input id=cbi name=cbi data-cancel=beforeinput>"
         "<input id=pl type=button value=p><button id=go>g</button></form>"
         "<form action=/s><input id=t2 name=t2><button id=go2 data-cancel=click>g</button></form>"
+        "<form action=/s><input id=t3 name=t3><button id=go3>g</button></form>"
         "<a id=ln href=#x>l</a><p id=log></p>"
         "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "document.getElementById('go3').addEventListener('click',e=>{var b=document.createElement('button');"
+        "b.id='in3';e.target.form.insertBefore(b,e.target)});"
         "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
         "for(const t in short)document.addEventListener(t,e=>{"
         "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
@@ -1481,6 +1486,9 @@ static void fi_enter(bool modern) {
         {"pl","kd pl false|ck pl true 0 0,0 true 0 -1|ku pl",1},
         {"go","kd go false|ck go true 0 0,0 true 0 -1|sb go|ku go",1},
         {"t2","kd t2 false|bi t2 insertLineBreak|ck go2 true 0 0,0 true 0 -1 X|ku t2",1},
+        /* The default button's click put another submit button before it:
+         * the submission is still the clicked one's (button_activate). */
+        {"t3","kd t3 false|bi t3 insertLineBreak|ck go3 true 0 0,0 true 0 -1|sb go3|ku t3",1},
         {"ln","kd ln false|ku ln",1},
     };
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
@@ -2536,12 +2544,14 @@ static void fi_door_gesture(bool modern) {
  * and no submit, and no record line; with novalidate each fires submit and
  * is recorded. The classic DOM has no constraint validation (libdom
  * validates only in the Modern Web's): there submit fires, and the model's
- * validation sends nothing and records nothing, as at the root. */
+ * validation sends nothing and records nothing, as at the root. Enter's
+ * submission here is its default button's activation, clicked by the key
+ * (button_activate), so it is recorded as that control's. */
 static void fi_validate(bool modern) {
     char name[240];
     static const char *const by[]={"Enter in its empty required field","a key on its submit control",
                                    "a click on its submit control"};
-    static const char *const line[]={"form sent by Enter in a frame's field","submit control clicked in a frame",
+    static const char *const line[]={"submit control clicked in a frame","submit control clicked in a frame",
                                      "submit control clicked in a frame"};
     for (int nv=0;nv<2;nv++)
         for (int how=0;how<3;how++) {

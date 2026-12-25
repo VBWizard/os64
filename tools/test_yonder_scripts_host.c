@@ -4623,6 +4623,95 @@ static void input_enter_door(void) {
     check(strstr(got,"ck pl true 1 ")!=NULL && strstr(got,keyed)==NULL,"enter door: a person's click after a key's has its place");
     probe_drop();
 }
+/* ENTER WITH THE TREE CHANGED UNDER IT (#988 round 1; kit frames-f3/click
+ * reports/chrome-t5-20261225-100432.json, Chrome 159): a listener at the
+ * first event of `at` changes the tree one way, `row`, and what follows is
+ * Chrome's. After keydown the key goes to whatever holds the focus then;
+ * after keypress, beforeinput or change the field is kept and its form and
+ * default button are read again (beforeinput going where the focus is);
+ * after the default button's click that button is kept, and its activation
+ * judges it as the tree has it then. The submit names its form, its
+ * submitter, the action and the entries FormData with that submitter would
+ * carry. The change cells type an x first, which lands where each
+ * browser's focus put the caret: before the value in Chrome's capture,
+ * after it here. */
+static void input_enter_mutations(void) {
+    static const struct { const char *row, *at, *said; } cells[]={
+        {"insert","keydown","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","keypress","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","beforeinput","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","change","kd t|kp t|bi t|ch t|ck ins|sb f ins /ia t=typedx&b=ins|ku t"},
+        {"insert","click","kd t|kp t|bi t|ck sub|sb f sub /sa t=typed&b=sub|ku t"},
+        {"rmfield","keydown","kd t|kp BODY|ku BODY"},
+        {"rmfield","keypress","kd t|kp t|ku BODY"},
+        {"rmfield","beforeinput","kd t|kp t|bi t|ku BODY"},
+        {"rmfield","change","kd t|kp t|bi t|ch t|ku BODY"},
+        {"rmfield","click","kd t|kp t|bi t|ck sub|sb f sub /sa b=sub|ku BODY"},
+        {"rmbutton","keydown","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","keypress","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","beforeinput","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","change","kd t|kp t|bi t|ch t|sb f null /fa t=typedx|ku t"},
+        {"rmbutton","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"disable","keydown","kd t|kp t|bi t|ku t"},
+        {"disable","keypress","kd t|kp t|bi t|ku t"},
+        {"disable","beforeinput","kd t|kp t|bi t|ku t"},
+        {"disable","change","kd t|kp t|bi t|ch t|ku t"},
+        {"disable","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"typebutton","keydown","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","keypress","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","beforeinput","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","change","kd t|kp t|bi t|ch t|sb f null /fa t=typedx|ku t"},
+        {"typebutton","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"movefield","keydown","kd t|kp BODY|ku BODY"},
+        {"movefield","keypress","kd t|kp t|bi BODY|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typed|ku BODY"},
+        {"movefield","beforeinput","kd t|kp t|bi t|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typed|ku BODY"},
+        {"movefield","change","kd t|kp t|bi t|ch t|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typedx|ku BODY"},
+        {"movefield","click","kd t|kp t|bi t|ck sub|sb f sub /sa b=sub|ku BODY"},
+        {"rmform","keydown","kd t|kp BODY|ku BODY"},
+        {"rmform","keypress","kd t|kp t|ku BODY"},
+        {"rmform","beforeinput","kd t|kp t|bi t|ku BODY"},
+        {"rmform","change","kd t|kp t|bi t|ch t|ku BODY"},
+        {"rmform","click","kd t|kp t|bi t|ck sub|ku BODY"},
+    };
+    for (size_t i=0;i<sizeof(cells)/sizeof(cells[0]);i++) {
+        static char html[3072];
+        snprintf(html,sizeof(html),
+            "<form id=f action=/fa><input id=t name=t value=typed> <button id=sub name=b value=sub formaction=/sa>s"
+            "</button></form><form id=g action=/ga><input name=gx value=g> <button id=gsub name=b value=gsub>g</button>"
+            "</form><p id=log></p>"
+            "<script>var log=[],done=false,armed=false,ROW='%s',AT='%s';"
+            "function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+            "function mut(){var f=document.getElementById('f'),t=document.getElementById('t'),"
+            "sub=document.getElementById('sub');"
+            "if(ROW==='insert'){var b=document.createElement('button');b.id='ins';b.name='b';b.value='ins';"
+            "b.setAttribute('formaction','/ia');b.textContent='i';f.insertBefore(b,sub);}"
+            "else if(ROW==='rmfield')t.remove();else if(ROW==='rmbutton')sub.remove();"
+            "else if(ROW==='disable')sub.disabled=true;else if(ROW==='typebutton')sub.type='button';"
+            "else if(ROW==='movefield')document.getElementById('g').appendChild(t);else if(ROW==='rmform')f.remove();}"
+            "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',change:'ch',click:'ck',submit:'sb',keyup:'ku'};"
+            "for(const ty in short)window.addEventListener(ty,e=>{"
+            "if(ty==='keydown'&&e.key==='Enter')armed=true;"
+            "if(ty===AT&&armed&&!done){done=true;mut();}"
+            "var s=short[ty]+' '+(e.target.id||e.target.nodeName);"
+            "if(ty==='submit'){var by=e.submitter;"
+            "s+=' '+(by?by.id:null)+' '+((by&&by.getAttribute('formaction'))||e.target.getAttribute('action'))+' '+"
+            "Array.from(e.target.elements).filter(x=>x.name&&(x.tagName!=='BUTTON'||x===by))"
+            ".map(x=>x.name+'='+x.value).join('&');e.preventDefault();}"
+            "note(s)},true);</script>",cells[i].row,cells[i].at);
+        probe_page(html,true);
+        script_turn();
+        door_focus("t");
+        if (os64_streq(cells[i].at,"change")) { door_key('x',true); door_key('x',false); }
+        size_t at=strlen(probe_text_of("log"));
+        door_enter();
+        char name[160];
+        snprintf(name,sizeof(name),"enter mutations: %s at %s does what Chrome's does",cells[i].row,cells[i].at);
+        check(os64_streq(door_said(at),cells[i].said),name);
+        if(!os64_streq(door_said(at),cells[i].said))
+            fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),cells[i].said);
+        probe_drop();
+    }
+}
 /* 0f's P8: what the window tells the binding of each input, read back as
  * the UI event's members: a click's detail and the button held, the key's
  * codes, focus's other control, an edit's InputEvent, a submission's
@@ -5019,6 +5108,7 @@ static void input_cases(void) {
     input_hover();
     input_forms();
     input_enter_door();
+    input_enter_mutations();
     input_window_keys();
     input_hid_arrows();
     input_ui_events();
@@ -24133,7 +24223,8 @@ int main(void)
     }
     if(getenv("YONDER_ENTER_ONLY")) {
         /* Enter's door and the forms and keys it reaches. */
-        input_forms(); input_enter_door(); input_ui_events(); input_script_buttons(); input_validation();
+        input_forms(); input_enter_door(); input_enter_mutations(); input_ui_events(); input_script_buttons();
+        input_validation();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"enter: text released");
         check(live==0,"enter: heap empty");
