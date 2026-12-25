@@ -377,6 +377,23 @@ static void workers_import_case(void) {
     check(workers_settle(),"workers import: the worker comes to rest");
     check(probe_text_is("out","from lib NetworkError"),"workers import: the script ran, and the missing one threw");
     workers_page_drop();
+
+    /* A blob: import of a URL the worker named: taken from the page's store
+     * as the worker's origin, so its job carries the entry. */
+    workers_page("<p id=out>before</p><script>var w=new Worker('blobber.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    check(script_land("/blobber.js","var u=URL.createObjectURL(new Blob([\"var libValue='from a blob'\"]));"
+        "try{importScripts(u);postMessage(libValue)}catch(e){postMessage(e.name)}"),
+        "workers import: the script importing its own blob: URL is landed");
+    bool carried=false;
+    for(int i=0;i<200000 && nscript_jobs==0;i++) { windows_turn(); workers_turn(); link_nap(); }
+    for(int i=0;i<nscript_jobs;i++)
+        if(strncmp(script_jobs[i].job->url,"blob:",5)==0) carried=script_jobs[i].job->blob!=NULL;
+    check(carried,"workers import: the blob: import's job carries the worker's entry");
+    check(workers_import_land("","var libValue='from a blob'"),"workers import: the blob: import is landed");
+    check(workers_settle(),"workers import: the blob importer comes to rest");
+    check(probe_text_is("out","from a blob"),"workers import: the blob's script ran in the worker");
+    workers_page_drop();
 }
 
 /* A MessagePort to a worker and one back, through yonder's own loop

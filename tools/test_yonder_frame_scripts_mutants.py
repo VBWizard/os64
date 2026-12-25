@@ -4,11 +4,13 @@ navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
 F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
 a frame's document.all read from its parent, the fallback base an
 about:blank frame inherits, F.12.3's srcdoc frames, F.12.6's
-about:blank a script asks for, F.13's sandbox and the reason a frame's
-discard gives), against the
+about:blank a script asks for, F.13's sandbox, the reason a frame's
+discard gives, and F.12.9's blob URLs of a page tree: the origin each
+door takes as, before, during and after its binding, and the entries
+that end with the windows under a frame that goes), against the
 scripted-page host's frame script, load event, navigation, module,
-document.all, frame load, kept-window, srcdoc, events, asked-blank and
-sandbox cases:
+document.all, frame load, kept-window, srcdoc, events, asked-blank,
+sandbox, blob and worker cases:
 a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
@@ -19,8 +21,10 @@ worktree's copy of its file, the cases are run with the frames switch on
 navigation cases, =modules the module cases, =all the document.all
 cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
 the srcdoc cases, =events the frame event cases, =blank the asked
-about:blank cases, =sandbox the sandbox cases; YONDER_WINDOWS_ONLY the
-windows a script opens, a sandboxed frame's handle on them among them),
+about:blank cases, =sandbox the sandbox cases, =blob the blob URL cases,
+=csp the response sandbox cases; YONDER_WINDOWS_ONLY the windows a
+script opens, a sandboxed frame's handle on them among them;
+YONDER_WORKERS_ONLY a page's workers),
 and the
 file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
@@ -42,6 +46,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+WORKER = 'userland/apps/yonder/worker.c'
 WINDOW = 'userland/libdom/window.c'
 NAVAUTH = 'userland/libdom/navigation_authority.inc'
 MODULES = 'userland/apps/yonder/modules.c'
@@ -56,6 +61,9 @@ SRCDOC = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=srcdoc bash tools/test_yonder_scri
 EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scripts_host.sh'
 BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
 SANDBOX = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=sandbox bash tools/test_yonder_scripts_host.sh'
+BLOB = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blob bash tools/test_yonder_scripts_host.sh'
+CSP = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=csp bash tools/test_yonder_scripts_host.sh'
+WORKERS = 'YONDER_FRAMES=on YONDER_WORKERS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 # Autofocus is flushed by the rendering update the focus cases run.
 FOCUS = 'YONDER_FOCUS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
@@ -856,8 +864,8 @@ mutants = [
     # An opaque frame's requests carry its https ancestor's prohibition of
     # mixed content.
     ('sandbox-mixed-ancestors-ignored', YONDER,
-     '        if (way_origin_prohibits_mixed(&o))\n            return true;',
-     '        if (way_origin_prohibits_mixed(&o) && o.opaque)\n            return true;', SANDBOX),
+     '            if (way_origin_prohibits_mixed(&o))\n                return true;',
+     '            if (way_origin_prohibits_mixed(&o) && o.opaque)\n                return true;', SANDBOX),
     # THE SANDBOX'S NAVIGATION RULE (F3.3b's review): one rule, asked by
     # the frames' gate, a handle's navigate and close, and a frame's close
     # of its top; an origin-sandboxed document names no Referer for its
@@ -902,6 +910,45 @@ mutants = [
      '        os64_js_status_t status = os64_dom_context_discard(f->context, f->generation, removed || true, &out);', LOAD),
     ('frame-refused-navigation-removal', SCRIPTS,
      '    (void)frame_step(f, false, &busy);', '    (void)frame_step(f, true, &busy);', LOAD),
+    # A page tree's blob URLs (BLOB_URLS.md § 6): the windows under a frame
+    # that navigates end with their entries, all the way down.
+    ('frame-windows-kept-blobs', YONDER,
+     '        frames_windows_end(k);\n        frames_going(k, false);',
+     '        (void)frames_windows_end;\n        frames_going(k, false);', BLOB),
+    ('frame-windows-end-shallow', YONDER,
+     '    os64_dom_blob_revoke_own(yonder_frame_binding(c->frame_host));\n'
+     '    for (Page *k = c->first_child; k != NULL; k = k->next_sibling)\n        frames_windows_end(k);\n',
+     '    os64_dom_blob_revoke_own(yonder_frame_binding(c->frame_host));\n', BLOB),
+    # The door's origin: the binding's while it lives, the one it kept once
+    # retired, and before any binding the requester's.
+    ('blob-door-binding-ignored', SCRIPTS,
+     '    if (s->dom != NULL) {\n        if (!os64_dom_blob_origin(s->dom, &as))\n            return NULL;\n    } else if',
+     '    if (false) {\n    } else if', BLOB),
+    ('blob-door-kept-ignored', SCRIPTS,
+     '    } else if (s->blob_as_kept) {\n        as = s->blob_as;\n', '    } else if (false) {\n', BLOB),
+    ('blob-as-unkept-at-retire', SCRIPTS,
+     '    children_end(s);\n    blob_as_keep(s);\n', '    children_end(s);\n', BLOB),
+    ('blob-as-unkept-at-member-end', SCRIPTS,
+     '    blob_as_keep(m);\n    storage_unlist(m);', '    storage_unlist(m);', BLOB),
+    # A sandboxed root's one identity: minted with its word, and the one its
+    # binding is given.
+    ('root-sandbox-identity-unminted', YONDER,
+     '        (void)os64_dom_host_opaque_origin(&g.stream.page.sandbox_origin);\n', '', CSP),
+    ('binding-sandbox-identity-ignored', SCRIPTS,
+     '        if (s->options.sandbox_origin.opaque && s->options.sandbox_origin.id != 0)\n'
+     '            *origin = s->options.sandbox_origin;\n        else if',
+     '        if (false)\n            *origin = s->options.sandbox_origin;\n        else if', CSP),
+    # A worker names its URLs as its own origin and ends them with its
+    # global; its imports take as that origin.
+    ('worker-blob-origin-untaken', WORKER,
+     '    (void)os64_dom_blob_origin(dom, &r->blob_origin);\n', '', WORKERS),
+    ('worker-end-keeps-blobs', WORKER,
+     '        os64_dom_drain(s->dom);\n        os64_dom_blob_revoke_own(s->dom);\n',
+     '        os64_dom_drain(s->dom);\n', WORKERS),
+    ('worker-import-any-origin', YONDER,
+     'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as, NULL)',
+     'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as != NULL ? &(way_origin_t){.opaque = true} : NULL, NULL)',
+     WORKERS),
 ]
 # Nor has windows_ask's creator compared as bound (page_bound_origin, not
 # page_origin): the two differ only for a file: page, which no COOP header
