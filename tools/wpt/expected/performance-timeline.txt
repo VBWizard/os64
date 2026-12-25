@@ -50,6 +50,9 @@ idlharness.any.html	Partial interface Performance: member names are unique
 idlharness.any.html	Partial interface Performance: original interface defined
 idlharness.any.html	Performance interface: calling getEntriesByName(DOMString, optional DOMString) on performance with too few arguments must throw TypeError
 idlharness.any.html	Performance interface: calling getEntriesByType(DOMString) on performance with too few arguments must throw TypeError
+idlharness.any.html	Performance interface: operation getEntries()
+idlharness.any.html	Performance interface: operation getEntriesByName(DOMString, optional DOMString)
+idlharness.any.html	Performance interface: operation getEntriesByType(DOMString)
 idlharness.any.html	Performance interface: performance must inherit property "getEntries()" with the proper type
 idlharness.any.html	Performance interface: performance must inherit property "getEntriesByName(DOMString, optional DOMString)" with the proper type
 idlharness.any.html	Performance interface: performance must inherit property "getEntriesByType(DOMString)" with the proper type
@@ -63,6 +66,7 @@ idlharness.any.html	PerformanceEntry interface: existence and properties of inte
 idlharness.any.html	PerformanceEntry interface: existence and properties of interface prototype object
 idlharness.any.html	PerformanceEntry interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	PerformanceEntry interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	PerformanceEntry interface: operation toJSON()
 idlharness.any.html	PerformanceObserver interface object length
 idlharness.any.html	PerformanceObserver interface object name
 idlharness.any.html	PerformanceObserver interface: attribute supportedEntryTypes
@@ -75,6 +79,9 @@ idlharness.any.html	PerformanceObserver interface: observer must inherit propert
 idlharness.any.html	PerformanceObserver interface: observer must inherit property "observe(optional PerformanceObserverInit)" with the proper type
 idlharness.any.html	PerformanceObserver interface: observer must inherit property "supportedEntryTypes" with the proper type
 idlharness.any.html	PerformanceObserver interface: observer must inherit property "takeRecords()" with the proper type
+idlharness.any.html	PerformanceObserver interface: operation disconnect()
+idlharness.any.html	PerformanceObserver interface: operation observe(optional PerformanceObserverInit)
+idlharness.any.html	PerformanceObserver interface: operation takeRecords()
 idlharness.any.html	PerformanceObserver must be primary interface of observer
 idlharness.any.html	PerformanceObserverEntryList interface object length
 idlharness.any.html	PerformanceObserverEntryList interface object name
@@ -87,11 +94,24 @@ idlharness.any.html	PerformanceObserverEntryList interface: existence and proper
 idlharness.any.html	PerformanceObserverEntryList interface: existence and properties of interface prototype object
 idlharness.any.html	PerformanceObserverEntryList interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	PerformanceObserverEntryList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	PerformanceObserverEntryList interface: operation getEntries()
+idlharness.any.html	PerformanceObserverEntryList interface: operation getEntriesByName(DOMString, optional DOMString)
+idlharness.any.html	PerformanceObserverEntryList interface: operation getEntriesByType(DOMString)
 idlharness.any.html	PerformanceObserverEntryList must be primary interface of entryList
 idlharness.any.html	Stringification of entryList
 idlharness.any.html	Stringification of observer
 idlharness.any.html	idl_test setup
 idlharness.any.html	idl_test validation
+idlharness.any.worker.html	Performance interface: operation getEntries()
+idlharness.any.worker.html	Performance interface: operation getEntriesByName(DOMString, optional DOMString)
+idlharness.any.worker.html	Performance interface: operation getEntriesByType(DOMString)
+idlharness.any.worker.html	PerformanceEntry interface: operation toJSON()
+idlharness.any.worker.html	PerformanceObserver interface: operation disconnect()
+idlharness.any.worker.html	PerformanceObserver interface: operation observe(optional PerformanceObserverInit)
+idlharness.any.worker.html	PerformanceObserver interface: operation takeRecords()
+idlharness.any.worker.html	PerformanceObserverEntryList interface: operation getEntries()
+idlharness.any.worker.html	PerformanceObserverEntryList interface: operation getEntriesByName(DOMString, optional DOMString)
+idlharness.any.worker.html	PerformanceObserverEntryList interface: operation getEntriesByType(DOMString)
 multiple-buffered-flag-observers.any.html	Multiple PerformanceObservers with buffered flag see all entries
 observer-buffered-false.any.html	PerformanceObserver without buffered flag set to false cannot see past entries.
 performanceentry-tojson.any.html	Test toJSON() in PerformanceEntry

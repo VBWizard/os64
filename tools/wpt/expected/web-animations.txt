@@ -2064,6 +2064,14 @@ idlharness.window.html	Animation interface: new Animation() must inherit propert
 idlharness.window.html	Animation interface: new Animation() must inherit property "startTime" with the proper type
 idlharness.window.html	Animation interface: new Animation() must inherit property "timeline" with the proper type
 idlharness.window.html	Animation interface: new Animation() must inherit property "updatePlaybackRate(double)" with the proper type
+idlharness.window.html	Animation interface: operation cancel()
+idlharness.window.html	Animation interface: operation commitStyles()
+idlharness.window.html	Animation interface: operation finish()
+idlharness.window.html	Animation interface: operation pause()
+idlharness.window.html	Animation interface: operation persist()
+idlharness.window.html	Animation interface: operation play()
+idlharness.window.html	Animation interface: operation reverse()
+idlharness.window.html	Animation interface: operation updatePlaybackRate(double)
 idlharness.window.html	Animation must be primary interface of new Animation()
 idlharness.window.html	AnimationEffect interface object length
 idlharness.window.html	AnimationEffect interface object name
@@ -2075,6 +2083,9 @@ idlharness.window.html	AnimationEffect interface: existence and properties of in
 idlharness.window.html	AnimationEffect interface: new KeyframeEffect(null, null) must inherit property "getComputedTiming()" with the proper type
 idlharness.window.html	AnimationEffect interface: new KeyframeEffect(null, null) must inherit property "getTiming()" with the proper type
 idlharness.window.html	AnimationEffect interface: new KeyframeEffect(null, null) must inherit property "updateTiming(optional OptionalEffectTiming)" with the proper type
+idlharness.window.html	AnimationEffect interface: operation getComputedTiming()
+idlharness.window.html	AnimationEffect interface: operation getTiming()
+idlharness.window.html	AnimationEffect interface: operation updateTiming(optional OptionalEffectTiming)
 idlharness.window.html	AnimationPlaybackEvent interface object length
 idlharness.window.html	AnimationPlaybackEvent interface object name
 idlharness.window.html	AnimationPlaybackEvent interface: existence and properties of interface object
@@ -2097,6 +2108,7 @@ idlharness.window.html	Document includes XPathEvaluatorBase: member names are un
 idlharness.window.html	Document interface: attribute timeline
 idlharness.window.html	Document interface: document must inherit property "getAnimations()" with the proper type
 idlharness.window.html	Document interface: document must inherit property "timeline" with the proper type
+idlharness.window.html	Document interface: operation getAnimations()
 idlharness.window.html	DocumentFragment includes NonElementParentNode: member names are unique
 idlharness.window.html	DocumentFragment includes ParentNode: member names are unique
 idlharness.window.html	DocumentTimeline interface object length
@@ -2111,6 +2123,8 @@ idlharness.window.html	Element includes ChildNode: member names are unique
 idlharness.window.html	Element includes NonDocumentTypeChildNode: member names are unique
 idlharness.window.html	Element includes ParentNode: member names are unique
 idlharness.window.html	Element includes Slottable: member names are unique
+idlharness.window.html	Element interface: operation animate(object?, optional (unrestricted double or KeyframeAnimationOptions))
+idlharness.window.html	Element interface: operation getAnimations(optional GetAnimationsOptions)
 idlharness.window.html	KeyframeEffect interface object length
 idlharness.window.html	KeyframeEffect interface object name
 idlharness.window.html	KeyframeEffect interface: attribute composite
@@ -2128,6 +2142,8 @@ idlharness.window.html	KeyframeEffect interface: new KeyframeEffect(null, null) 
 idlharness.window.html	KeyframeEffect interface: new KeyframeEffect(null, null) must inherit property "pseudoElement" with the proper type
 idlharness.window.html	KeyframeEffect interface: new KeyframeEffect(null, null) must inherit property "setKeyframes(object?)" with the proper type
 idlharness.window.html	KeyframeEffect interface: new KeyframeEffect(null, null) must inherit property "target" with the proper type
+idlharness.window.html	KeyframeEffect interface: operation getKeyframes()
+idlharness.window.html	KeyframeEffect interface: operation setKeyframes(object?)
 idlharness.window.html	KeyframeEffect must be primary interface of new KeyframeEffect(null, null)
 idlharness.window.html	Partial dictionary ComputedEffectTiming: member names are unique
 idlharness.window.html	Partial dictionary ComputedEffectTiming: original dictionary defined
@@ -2237,19 +2253,27 @@ interfaces/Animation/startTime.html	startTime of a pause-pending animation is un
 interfaces/Animation/startTime.html	startTime of a play-pending animation created using Element.animate shortcut is unresolved
 interfaces/Animation/startTime.html	startTime of a play-pending animation is unresolved
 interfaces/Animation/style-change-events.html	Animation.Animation constructor produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.cancel produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.commitStyles produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.currentTime produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.effect produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.finish produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.finished produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.id produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.oncancel produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.onfinish produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.onremove produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.pause produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.pending produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.persist produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.play produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.playState produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.playbackRate produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.ready produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.replaceState produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.reverse produces expected style change events
 interfaces/Animation/style-change-events.html	Animation.startTime produces expected style change events
+interfaces/Animation/style-change-events.html	Animation.updatePlaybackRate produces expected style change events
 interfaces/AnimationEffect/getComputedTiming.html	getComputedTiming().activeDuration for a non-zero duration and default iteration count
 interfaces/AnimationEffect/getComputedTiming.html	getComputedTiming().activeDuration for a non-zero duration and fractional iteration count
 interfaces/AnimationEffect/getComputedTiming.html	getComputedTiming().activeDuration for a non-zero duration and integral iteration count
@@ -2702,11 +2726,17 @@ interfaces/KeyframeEffect/setKeyframes.html	Keyframes can be replaced with a two
 interfaces/KeyframeEffect/setKeyframes.html	Keyframes can be replaced with a two property two keyframe sequence
 interfaces/KeyframeEffect/setKeyframes.html	Keyframes can be replaced with a two property two value property-indexed keyframes specification
 interfaces/KeyframeEffect/setKeyframes.html	Keyframes can be replaced with an empty keyframe
+interfaces/KeyframeEffect/style-change-events.html	All property keys are recognized
 interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.KeyframeEffect constructor does NOT trigger a style change event
 interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.KeyframeEffect copy constructor does NOT trigger a style change event
 interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.composite does NOT trigger a style change event
+interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.getComputedTiming does NOT trigger a style change event
+interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.getKeyframes does NOT trigger a style change event
+interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.getTiming does NOT trigger a style change event
 interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.iterationComposite does NOT trigger a style change event
+interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.setKeyframes does NOT trigger a style change event
 interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.target does NOT trigger a style change event
+interfaces/KeyframeEffect/style-change-events.html	KeyframeEffect.updateTiming does NOT trigger a style change event
 interfaces/KeyframeEffect/target.html	Changing pseudoElement to a non-null invalid pseudo-selector '' throws a SyntaxError
 interfaces/KeyframeEffect/target.html	Changing pseudoElement to a non-null invalid pseudo-selector '::abc' throws a SyntaxError
 interfaces/KeyframeEffect/target.html	Changing pseudoElement to a non-null invalid pseudo-selector ':abc' throws a SyntaxError

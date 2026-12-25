@@ -178,6 +178,7 @@ idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "w"
 idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "x" with the proper type
 idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "y" with the proper type
 idlharness.any.html	DOMPoint interface: new DOMPoint() must inherit property "z" with the proper type
+idlharness.any.html	DOMPoint interface: operation fromPoint(optional DOMPointInit)
 idlharness.any.html	DOMPoint must be primary interface of new DOMPoint()
 idlharness.any.html	DOMPointReadOnly interface object length
 idlharness.any.html	DOMPointReadOnly interface object name
@@ -209,6 +210,9 @@ idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inhe
 idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "x" with the proper type
 idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "y" with the proper type
 idlharness.any.html	DOMPointReadOnly interface: new DOMPointReadOnly() must inherit property "z" with the proper type
+idlharness.any.html	DOMPointReadOnly interface: operation fromPoint(optional DOMPointInit)
+idlharness.any.html	DOMPointReadOnly interface: operation matrixTransform(optional DOMMatrixInit)
+idlharness.any.html	DOMPointReadOnly interface: operation toJSON()
 idlharness.any.html	DOMPointReadOnly must be primary interface of new DOMPointReadOnly()
 idlharness.any.html	DOMRect interface object length
 idlharness.any.html	DOMRect interface object name
@@ -226,6 +230,7 @@ idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "heig
 idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "width" with the proper type
 idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "x" with the proper type
 idlharness.any.html	DOMRect interface: new DOMRect() must inherit property "y" with the proper type
+idlharness.any.html	DOMRect interface: operation fromRect(optional DOMRectInit)
 idlharness.any.html	DOMRect must be primary interface of new DOMRect()
 idlharness.any.html	DOMRectList interface object length
 idlharness.any.html	DOMRectList interface object name
@@ -237,6 +242,7 @@ idlharness.any.html	DOMRectList interface: existence and properties of interface
 idlharness.any.html	DOMRectList interface: existence and properties of interface prototype object
 idlharness.any.html	DOMRectList interface: existence and properties of interface prototype object's "constructor" property
 idlharness.any.html	DOMRectList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.any.html	DOMRectList interface: operation item(unsigned long)
 idlharness.any.html	DOMRectList must be primary interface of [object DOMRectList]
 idlharness.any.html	DOMRectReadOnly interface object length
 idlharness.any.html	DOMRectReadOnly interface object name
@@ -276,6 +282,8 @@ idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inheri
 idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "width" with the proper type
 idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "x" with the proper type
 idlharness.any.html	DOMRectReadOnly interface: new DOMRectReadOnly() must inherit property "y" with the proper type
+idlharness.any.html	DOMRectReadOnly interface: operation fromRect(optional DOMRectInit)
+idlharness.any.html	DOMRectReadOnly interface: operation toJSON()
 idlharness.any.html	DOMRectReadOnly must be primary interface of new DOMRectReadOnly()
 idlharness.any.html	Stringification of [object DOMRectList]
 idlharness.any.html	Stringification of new DOMPoint()
