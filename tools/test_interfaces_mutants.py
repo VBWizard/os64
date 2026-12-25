@@ -68,10 +68,15 @@ TABLES_C = 'userland/libdom/tables.c'
 COMPARE_C = 'userland/libdom/compare.c'
 INTERNAL_H = 'userland/libdom/internal.h'
 UI_CONTROLS_C = 'userland/libos64/ui_controls.c'
+POINTER_C = 'userland/libdom/pointer.c'
+POINTER_INC = 'userland/apps/yonder/pointer_input.inc'
 DOM = 'tools/test_dom_host.sh'
 # The modern probe alone, for a mutant whose catching case is one of its
 # own: the whole DOM suite runs past a case's timeout, which is no verdict.
 DOM_MODERN = 'tools/test_dom_host.sh --modern'
+# The parts that hold a click's, a key's and a pointer's event cases, for the
+# same reason.
+DOM_CLICK = 'tools/test_dom_host.sh --part events,focus,members,modern,pointer'
 PAGE = 'tools/test_libpage_host.sh'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 HTML = 'tools/test_html_fragment_host.sh'
@@ -690,13 +695,13 @@ mutants = [
      (DOM,)),
     # P4a. yonder: a person's submission validated, the report, the refusal's sentence
     ('person-submit-unvalidated', YONDER_C,
-     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
-     '                    (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated)))\n'
-     '                    break;', (SCRIPTS,)),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '                !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     '                (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)))\n'
-     '                break;', (SCRIPTS,)),
+     '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (control < 0 || (false && !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)) ||',
+     (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'
      '                if (yonder_scripts_report_message',
@@ -942,8 +947,28 @@ mutants = [
      '    return object;', (DOM,)),
     ('host-no-view', EVENT_C, '    if (kind != D_UI_SUBMIT) ui_set(ctx, event, U_VIEW, JS_DupValue(ctx, dom->window->value));',
      '    if (false) ui_set(ctx, event, U_VIEW, JS_DupValue(ctx, dom->window->value));', (DOM,)),
-    ('host-which-raw', EVENT_C, '        event->which = (uint32_t)(ev->button + 1);', '        event->which = (uint32_t)ev->button;', (DOM,)),
-    ('host-key-which-char', EVENT_C, '        event->which = ev->key_code;', '        event->which = ev->char_code;', (DOM,)),
+    # which: a mouse family event's button plus one, a KeyboardEvent's
+    # keyCode, any other's 0, whatever its dictionary said.
+    ('host-which-raw', EVENT_C, '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1)\n',
+     '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)event->button\n', (DOM_CLICK,)),
+    ('mouse-which-as-key', EVENT_C, '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1)\n',
+     '        return JS_NewUint32(ctx, false ? (uint32_t)(event->button + 1)\n', (DOM_CLICK,)),
+    ('key-which-char', EVENT_C, '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : 0);',
+     '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->char_code : 0);', (DOM_CLICK,)),
+    ('ui-which-detail', EVENT_C, '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : 0);',
+     '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : (uint32_t)event->ui_detail);', (DOM_CLICK,)),
+    # A click no pointer placed: offset 0, page the window's scroll, and
+    # the host's flag, repeat and inputType carried to the event.
+    ('positionless-offset-measured', EVENT_C, '    if (!layer && event->positionless) return JS_NewFloat64(ctx, 0);\n', '', (DOM_CLICK,)),
+    ('click-page-no-scroll', EVENT_C, '            event->page_y = view.scroll_y;\n', '', (DOM_CLICK,)),
+    ('host-positionless-dropped', EVENT_C, '        event->positionless = ev->positionless;\n', '', (DOM_CLICK,)),
+    ('host-repeat-dropped', EVENT_C, '        event->repeat = ev->repeat;\n', '', (DOM_CLICK,)),
+    ('host-input-type-dropped', EVENT_C, '    if (!JS_IsUndefined(input_type)) ui_set(ctx, event, U_TEXT2, input_type);\n', '', (DOM_CLICK,)),
+    # A MouseEvent with no button reads button 0; a PointerEvent keeps -1.
+    ('button-none-negative', EVENT_C, '    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);',
+     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button);', (DOM_CLICK,)),
+    ('pointer-button-none-zero', EVENT_C, '    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);',
+     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button == -1 ? 0 : event->button);', (DOM_CLICK,)),
     ('host-page-is-client', EVENT_C, '        event->page_x = ev->page_coordinates ? ev->page_x : ev->client_x;',
      '        event->page_x = ev->client_x;', (DOM,)),
     ('host-focus-plain', EVENT_C, '    case OS64_DOM_EVENT_FOCUS: return D_UI_FOCUS;',
@@ -979,7 +1004,13 @@ mutants = [
      'fire(dom, ctx, form, "submit", true, true)', (DOM,)),
     ('press-held-on-release', YONDER_C, 'bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;',
      'bool held = pressed;', (SCRIPTS,)),
-    ('press-detail-zero', YONDER_C, '    ev.detail = press ? 1 : 0;', '    ev.detail = press ? 0 : 0;', (SCRIPTS,)),
+    ('press-detail-zero', YONDER_C, '    ev.detail = press && !keyed ? 1 : 0;', '    ev.detail = press && !keyed ? 0 : 0;', (SCRIPTS,)),
+    # A key's click (Space at a button, a box) has detail 0, a press's 1.
+    ('keyed-detail-one', YONDER_C, '    ev.detail = press && !keyed ? 1 : 0;', '    ev.detail = press ? 1 : 0;', (SCRIPTS,)),
+    ('keyed-never', YONDER_C, 'was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,',
+     'was, false,', (SCRIPTS,)),
+    ('keyed-by-pointer', YONDER_C, 'was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,',
+     'was, (kind == IN_BUTTON || kind == IN_CHECK),', (SCRIPTS,)),
     # A person's focus move names the other element as relatedTarget: the
     # document's own steps do (focus.c), which yonder's inputs run.
     ('focus-related-dropped', FOCUS_C,
@@ -990,9 +1021,100 @@ mutants = [
      'fire_focus(dom, ctx, old, "blur", false, NULL, outcome);\n', (SCRIPTS,)),
     ('submit-no-submitter', YONDER_C, '                           .related = by != NULL ? by->node : NULL};',
      '                           .related = (by != NULL && false) ? by->node : NULL};', (SCRIPTS,)),
-    ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),
+    ('keypress-key-code', YONDER_C, '    key.char_code = enter ? 13 : a;\n    key.key_code = enter ? 13 : a;\n',
+     '    key.char_code = enter ? 13 : a;\n', (SCRIPTS,)),
+    # Enter (kit frames-f3/click T5_STATE.md): its keypress, a held key's
+    # repeats, the beforeinput and its cancel, the default button's keyed
+    # click and its cancel, and what each kind of control does with it.
+    ('enter-no-keypress', YONDER_C, '    if ((!printable && !enter) || (enter && key_link(target)))',
+     '    if (!printable || (enter && key_link(target)))', (SCRIPTS,)),
+    ('enter-keypress-at-link', YONDER_C, '    if ((!printable && !enter) || (enter && key_link(target)))',
+     '    if (!printable && !enter)', (SCRIPTS,)),
+    ('enter-keypress-cancel-ignored', YONDER_C, '    if (cancelled || !enter)\n        return cancelled;',
+     '    if (!enter)\n        return cancelled;', (SCRIPTS,)),
+    ('key-repeat-never', YONDER_C, '    key.repeat = id == s_key_down;', '    key.repeat = false;', (SCRIPTS,)),
+    ('key-repeat-sticky', YONDER_C, '    if (!down && key_id(ev) == s_key_down)\n        s_key_down = 0;\n', '', (SCRIPTS,)),
+    ('beforeinput-cancel-ignored', YONDER_C,
+     '        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))\n            return true;',
+     '        if ((page_event_in(p, &input, focused, control_types()) && false) || !input_holds(&hold))\n'
+     '            return true;', (SCRIPTS,)),
+    ('beforeinput-every-field', YONDER_C, ' && !c->readonly && control_edits_text(c)) {', ' && !c->readonly) {', (SCRIPTS,)),
+    ('enter-textarea-submits', YONDER_C,
+     '    if (c->element == OS64_PAGE_EL_TEXTAREA || (c->element == OS64_PAGE_EL_INPUT && c->input == OS64_PAGE_INPUT_COLOR))',
+     '    if (c->element == OS64_PAGE_EL_INPUT && c->input == OS64_PAGE_INPUT_COLOR)', (SCRIPTS,)),
+    ('enter-button-submits', YONDER_C, '    if (fw->kind == FW_BUTTON || fw->kind == FW_FILE) {',
+     '    if (fw->kind == FW_FILE) {', (SCRIPTS,)),
+    ('enter-disabled-acts', YONDER_C, '    if (c->disabled)\n        return true;\n    if (fw->kind == FW_BUTTON',
+     '    if (fw->kind == FW_BUTTON', (SCRIPTS,)),
+    ('implicit-no-default-click', YONDER_C, '        if (button != NULL) {\n            // From the click on,',
+     '        if (false) {\n            // From the click on,', (SCRIPTS,)),
+    ('implicit-click-cancel-ignored', YONDER_C,
+     '            if (!page_event_in(p, &ev, node, control_types()) && input_holds(&hold) && s_activating == node)',
+     '            if (((void)page_event_in(p, &ev, node, control_types()), true) && input_holds(&hold) &&\n'
+     '                s_activating == node)', (SCRIPTS,)),
+    # Round 1's rules (input_enter_mutations names the cells). Enter's
+    # submission after its click is the clicked button's activation: found
+    # again from the field instead, the form's default as the listeners left
+    # it submits (insert at click, rmbutton at click).
+    ('implicit-default-found-again', YONDER_C,
+     '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else\n'
+     '                control = -1;\n            activating_let_go(NULL);\n        }', (SCRIPTS,)),
+    # The clicked node held from the click to the end of its activation:
+    # never taken, the let-go releases a node not held; never let go, the
+    # page is freed with it held. libhtml's own guard ends the run at the
+    # first cell through a default button (insert at keydown).
+    ('implicit-hold-never-taken', YONDER_C, '            os64_html_hold(in->doc, node);\n            s_activating = node;',
+     '            s_activating = node;', (SCRIPTS,)),
+    ('implicit-hold-never-let-go', YONDER_C,
+     '        os64_html_release(s_activating_doc, s_activating);\n        s_activating = NULL;',
+     '        s_activating = NULL;', (SCRIPTS,)),
+    # After keydown the keypress goes where the focus is (rmfield, movefield
+    # and rmform at keydown: keypress at BODY).
+    ('keypress-focus-not-read', YONDER_C,
+     '    if (known && yonder_scripts_focused(page_host(p), &now) && now != focused)\n        target = now',
+     '    if (false && known && yonder_scripts_focused(page_host(p), &now) && now != focused)\n        target = now',
+     (SCRIPTS,)),
+    # After keypress the field is kept (movefield at keypress: the moved
+    # field still submits its new form) and beforeinput goes where the focus
+    # is (the same cell: beforeinput at BODY).
+    ('field-read-again-after-keypress', YONDER_C,
+     '    return enter_default(p, form_widget_of(target), &key, edited);',
+     '    return enter_default(p, form_widget_of(edited), &key, edited);', (SCRIPTS,)),
+    ('beforeinput-at-field', YONDER_C, '        if (page_event_in(p, &input, focused, control_types())',
+     '        if (page_event_in(p, &input, node, control_types())', (SCRIPTS,)),
+    ('keyed-click-placed', YONDER_C, '    if (keyed) {\n        // A click a key made has no place',
+     '    if (false) {\n        // A click a key made has no place', (SCRIPTS,)),
     ('input-plain', YONDER_C, '            kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);',
      '            plain_event("input", true, false, in.node);', (SCRIPTS,)),
+    # What the document fires is trusted; a script's click() is not.
+    ('fired-untrusted', WINDOW_C, '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, true));',
+     '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, false));', (DOM_CLICK,)),
+    ('activation-input-untrusted', WINDOW_C, '            JSValue input = d_event_new(dom, ctx, "input", true, false, true);',
+     '            JSValue input = d_event_new(dom, ctx, "input", true, false, false);', (DOM_CLICK,)),
+    ('script-click-trusted', WINDOW_C, '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, false));',
+     '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, true));', (DOM_CLICK,)),
+    # A submit is composed exactly when it has a submitter, made or the host's.
+    ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM_CLICK,)),
+    ('host-submit-composed-never', EVENT_C, '    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);',
+     '    if (kind == D_UI_SUBMIT) return false;', (DOM_CLICK, SCRIPTS)),
+    # The window's own focus and blur are plain Events, whatever the host named.
+    ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
+     '        window_focus.kind = ev->kind;', (DOM_CLICK,)),
+    # A held pointer's samples say which button is down; gotpointercapture none.
+    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event);', '    e.button = q->event.button;', (DOM_CLICK,)),
+    ('held-left-is-one', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
+     '            return s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM_CLICK,)),
+    ('held-none-zero', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
+     '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM_CLICK,)),
+    ('capture-button-raw', POINTER_C, '    if (os64_streq(type, "gotpointercapture")) return -1;',
+     '    if (os64_streq(type, "gotpointercapture")) return s->button;', (DOM_CLICK,)),
+    # A sample over no element hits the root element; one leaving the view hits none.
+    ('hit-in-no-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    return hit;', (SCRIPTS,)),
+    ('hit-in-left-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    if (hit != NULL) return hit;', (SCRIPTS,)),
+    ('view-always-inside', POINTER_INC,
+     '    return x >= v.x && y >= v.y && (int64_t)x < (int64_t)v.x + v.w && (int64_t)y < (int64_t)v.y + v.h;',
+     '    return true;', (SCRIPTS,)),
 ]
 
 caught, missed, unbuilt = [], [], []

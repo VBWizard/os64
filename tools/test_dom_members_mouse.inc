@@ -2,7 +2,8 @@
  * event carries; slice 4a's design state § 3.4): offsetX and offsetY from
  * the target's padding edge, layerX and layerY from the layer origin the
  * provider finds, each asked at its read; movementX and movementY, a move's
- * screen distance from the last sample. The boxes are Chrome 159's
+ * screen distance from the last sample; a click no pointer placed, and
+ * the inputType and repeat a host event carries. The boxes are Chrome 159's
  * (`s4a-mouse`): #box at 50,40 with border 3, the layer origin itself, and
  * its static child #inner at 71,63 with no border. Screen positions are
  * the client's plus 1000, so a number from the wrong one shows. */
@@ -54,6 +55,74 @@ static void mouse_send(DomFixture *f, const char *id, os64_dom_pointer_action_t 
                        unsigned buttons)
 {
     mouse_send_scrolled(f, id, action, x, y, buttons, 0);
+}
+
+static void mouse_view_scrolled(void *opaque, os64_dom_view_t *out)
+{
+    (void)opaque;
+    *out = (os64_dom_view_t){.width = 800, .height = 600, .outer_width = 800, .outer_height = 600, .scroll_y = 700};
+}
+
+/* A host event at `id`, read back by the page's listeners. */
+static void mouse_host_event(DomFixture *f, const char *id, os64_dom_event_t ev)
+{
+    bool prevented = false;
+    os64_js_outcome_t out;
+    check(os64_dom_dispatch(f->binding, native_id(f->document->document, id), &ev, &prevented, &out) == OS64_JS_OK,
+          "members: a host event is dispatched");
+}
+
+/* A CLICK WITH NO POSITION (kit frames-f3/click T5_STATE.md § 1f, Chrome
+ * 159's rows): element.click()'s and a key's click from the host read
+ * client and screen 0, page the view's scroll, offset 0, and layer from the
+ * client point as any other. A label's click forwarded to its control is
+ * not one: it keeps the label's click's place and is measured. The flag is
+ * the event's: the next host click is placed and measured again. */
+static void members_mouse_positionless(DomFixture *f)
+{
+    os64_dom_view_provider_t view = {.read = mouse_view_scrolled};
+    os64_dom_set_view(f->binding, &view);
+    dom_script(f, MEMBERS_ASSERT
+        "document.body.innerHTML='<label id=lab for=inner>L</label><div id=box><input id=inner></div>';"
+        "globalThis.said=[];globalThis.C=e=>said.push([e.target.id,e.isTrusted,e.clientX,e.clientY,e.screenX,e.screenY,"
+        "e.pageX,e.pageY,e.offsetX,e.offsetY,e.layerX,e.layerY].join(' '));document.addEventListener('click',C);"
+        "document.getElementById('box').click();"
+        "assert(said.join('|')==='box false 0 0 0 0 0 700 0 0 -50 -40',said.join('|'));said=[];"
+        "document.getElementById('lab').click();"
+        /* the label has no box here: its layer is its page position */
+        "assert(said.join('|')==='lab false 0 0 0 0 0 700 0 0 0 700|inner false 0 0 0 0 0 700 -71 -63 -50 -40',"
+        "said.join('|'));said=[];",
+        "members: click() is positionless, a label's forwarded click is measured");
+    os64_dom_event_t keyed = {.type = "click", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_POINTER,
+                              .page_coordinates = true, .page_y = 700, .positionless = true, .button = 0,
+                              .pointer_id = -1, .pointer_type = ""};
+    mouse_host_event(f, "inner", keyed);
+    os64_dom_event_t placed = {.type = "click", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_POINTER,
+                               .client_x = 77, .client_y = 71, .screen_x = 1077, .screen_y = 1071,
+                               .page_coordinates = true, .page_x = 77, .page_y = 771, .detail = 1, .button = 0,
+                               .pointer_id = 1, .pointer_type = "mouse", .is_primary = true};
+    mouse_host_event(f, "inner", placed);
+    dom_script(f, MEMBERS_ASSERT
+        "assert(said.join('|')==='inner true 0 0 0 0 0 700 0 0 -50 -40|inner true 77 71 1077 1071 77 771 6 8 27 31',"
+        "said.join('|'));document.removeEventListener('click',C);",
+        "members: a key's host click is positionless, and the person's click after it is placed");
+    dom_script(f, "globalThis.ins=[];document.addEventListener('beforeinput',e=>ins.push(e.inputType+':'+e.data+':'+"
+               "e.cancelable));document.addEventListener('input',e=>ins.push(e.inputType+':'+e.data));"
+               "globalThis.keys=[];document.addEventListener('keydown',e=>keys.push(e.key+':'+e.repeat+':'+e.which));",
+               "members: input and key listeners");
+    mouse_host_event(f, "inner", (os64_dom_event_t){.type = "beforeinput", .bubbles = true, .cancelable = true,
+                                                     .kind = OS64_DOM_EVENT_INPUT, .input_type = "insertLineBreak"});
+    mouse_host_event(f, "inner", (os64_dom_event_t){.type = "input", .bubbles = true, .kind = OS64_DOM_EVENT_INPUT});
+    mouse_host_event(f, "inner", (os64_dom_event_t){.type = "keydown", .bubbles = true, .cancelable = true,
+                                                     .kind = OS64_DOM_EVENT_KEY, .key = "Enter", .key_code = 13});
+    mouse_host_event(f, "inner", (os64_dom_event_t){.type = "keydown", .bubbles = true, .cancelable = true,
+                                                     .kind = OS64_DOM_EVENT_KEY, .key = "Enter", .key_code = 13,
+                                                     .repeat = true});
+    dom_script(f, MEMBERS_ASSERT
+        "assert(ins.join('|')==='insertLineBreak:null:true|:null',ins.join('|'));"
+        "assert(keys.join('|')==='Enter:false:13|Enter:true:13',keys.join('|'));",
+        "members: the host's inputType, and a key's repeat");
+    os64_dom_set_view(f->binding, NULL);
 }
 
 static void members_mouse_cases(void)
@@ -155,6 +224,7 @@ static void members_mouse_cases(void)
     for (int i = 0; i < moves; i++) mouse_send(&f, "inner", OS64_DOM_POINTER_MOVE, 75, 70 + i % 3, 0);
     check(g.needs[OS64_DOM_NEED_LAYER] - layer == (unsigned)moves,
           "members: one geometry read a layerX read, whatever the depth");
+    members_mouse_positionless(&f);
     os64_dom_set_geometry(f.binding, NULL, NULL);
     fixture_free(&f);
 

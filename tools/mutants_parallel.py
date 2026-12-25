@@ -30,12 +30,11 @@ baseline more patient than the harness would pass suites whose cases the
 harness then times out and counts as caught.
 
 --baseline-deadline SECONDS gives the baseline a deadline of its own instead.
-A baseline runs every suite the harness names, whichever mutants --only
-picked, while a case runs only the suites its mutant names, so a harness
-whose suites together outgrew its case timeout fails every baseline though
-each case fits. The case timeout stays the harness's: raising it to fit the
-baseline would let a case that stalls run longer before a harness counts its
-timeout as caught.
+A full run's baseline runs every suite the harness names, while a case runs
+only the suites its mutant names, so a harness whose suites together outgrew
+its case timeout fails every baseline though each case fits. The case
+timeout stays the harness's: raising it to fit the baseline would let a case
+that stalls run longer before a harness counts its timeout as caught.
 
 A harness's mutants are its `mutants = [` list, split into as many balanced
 shares as there are workers, and each is run with `--only <name>`. The
@@ -44,8 +43,14 @@ a worker reports verdicts for its own share only, so a mutant another
 worker ran by accident never stands in for one its own worker did not.
 
 --only takes exact mutant names, from any of the harnesses named, and runs
-those alone: a review round's few through the same copies, baselines and
-cleanup as a full run. A name no harness has stops the run before it starts.
+those alone: a review round's few through the same copies and cleanup as a
+full run. A worker's baseline is then the suites its own mutants' entries
+name, spelled in the entry or in what a name in it is bound to, followed
+through names to any depth (entry_suites), so a few mutants of a harness
+with a long suite do not wait on it; a worker holding a mutant whose entry
+names no suite that way, or has a part that cannot be followed, runs every
+suite the harness names (tools/test_mutants_parallel_baseline.py holds
+those rules). A name no harness has stops the run before it starts.
 
 A RUN CLEANS UP AFTER ITSELF. A suite keeps its work directory when it fails,
 so a person can look at the failure, and under a harness every caught mutant
@@ -97,6 +102,7 @@ tail. The time is the whole `--only` call, so a name that is inside
 another's counts both.
 """
 import argparse
+import ast
 import concurrent.futures
 import os
 import pathlib
@@ -153,9 +159,10 @@ for d in dirs:
         sys.exit(f'mutants_parallel: {src / d} is not a directory')
 
 NAME = re.compile(r"^\s{4}\('([^']+)',", re.M)
-# A harness is not a suite, so a name ending _mutants.py is never one.
+# A harness is not a suite, so a name ending _mutants.py is never one. A
+# quoted spelling's flag may carry a value (`--part events,focus`).
 SUITE = re.compile(r"\b((?:bash|python3) tools/(?!\w*_mutants\.py)\w+\.(?:sh|py)(?: --[\w-]+)*)")
-BARE = re.compile(r"""['"](tools/(?!\w*_mutants\.py)\w+\.(sh|py)(?: --[\w-]+)*)['"]""")
+BARE = re.compile(r"""['"](tools/(?!\w*_mutants\.py)\w+\.(sh|py)(?: --[\w-]+(?: [^\s'"-][^\s'"]*)?)*)['"]""")
 VERDICT = re.compile(r'^([a-z0-9][a-z0-9-]*): (caught|MISSED|did not build)$', re.M)
 TIMEOUT = re.compile(r'\btimeout=(\w+)')
 
@@ -175,6 +182,92 @@ def case_limit(harness, text):
     return min(limits, default=BASELINE_SECONDS)
 
 
+def suites_in(text):
+    """The suites spelled in `text`, as the shell lines that run them."""
+    found = set(SUITE.findall(text))
+    found |= {('bash ' if kind == 'sh' else 'python3 ') + path for path, kind in BARE.findall(text)}
+    return found
+
+
+def entry_suites(text, harness):
+    """For each mutant the harness's `mutants` list holds as a tuple led by
+    its name, the suites its own entry names, read from the harness's syntax
+    tree (the harness never runs here). A string in the entry names the
+    suites spelled in it; a name, those of what it is bound to, followed
+    through names bound to names to any depth; a tuple, list or set, those
+    of its parts. A part that cannot be followed makes the mutant's answer
+    None, so its worker keeps every suite the harness names: a name bound
+    nowhere, or more than once anywhere in the harness, or by anything but a
+    plain assignment, and a value that is computed (a call, a format, a sum
+    that is not of strings)."""
+    tree = ast.parse(text, harness)
+    bound, rebound = {}, set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension,
+                               ast.NamedExpr)):
+            targets, value = [node.target], None
+        else:
+            continue
+        for target in targets:
+            for name in (n.id for n in ast.walk(target) if isinstance(n, ast.Name)):
+                if name in bound or value is None or not isinstance(target, ast.Name):
+                    rebound.add(name)
+                bound[name] = value
+
+    def string(node, seen):
+        """The string `node` always is, or None."""
+        if isinstance(node, ast.Constant):
+            return node.value if isinstance(node.value, str) else None
+        if isinstance(node, ast.Name):
+            if node.id in seen or node.id in rebound or bound.get(node.id) is None:
+                return None
+            return string(bound[node.id], seen | {node.id})
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = string(node.left, seen), string(node.right, seen)
+            return left + right if left is not None and right is not None else None
+        return None
+
+    def suites(node, seen):
+        """The suites `node` names, or None when a part cannot be followed."""
+        s = string(node, seen)
+        if s is not None:
+            return suites_in(f"'{s}'")
+        if isinstance(node, ast.Constant):
+            return set()
+        if isinstance(node, ast.Name):
+            if node.id in seen or node.id in rebound or bound.get(node.id) is None:
+                return None
+            return suites(bound[node.id], seen | {node.id})
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            found = set()
+            for part in node.elts:
+                more = suites(part, seen)
+                if more is None:
+                    return None
+                found |= more
+            return found
+        return None
+
+    named = {}
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] \
+            if isinstance(node, ast.AugAssign) else []
+        if not any(isinstance(t, ast.Name) and t.id == 'mutants' for t in targets) or \
+                not isinstance(node.value, ast.List):
+            continue
+        for entry in node.value.elts:
+            if isinstance(entry, ast.Tuple) and entry.elts and isinstance(entry.elts[0], ast.Constant) and \
+                    isinstance(entry.elts[0].value, str):
+                name, found = entry.elts[0].value, suites(entry, frozenset())
+                # A name entered twice keeps both entries' suites, or None.
+                if name in named:
+                    found = None if found is None or named[name] is None else found | named[name]
+                named[name] = found
+    return named
+
+
 def plan(spec):
     harness, _, n = spec.partition(':')
     text = (src / 'tools' / harness).read_text()
@@ -186,18 +279,24 @@ def plan(spec):
         names = [n for n in names if n in only]
         if not names:
             return []
-    suites = set(SUITE.findall(text))
-    suites |= {('bash ' if kind == 'sh' else 'python3 ') + path for path, kind in BARE.findall(text)}
-    suites = sorted(suites)
+    suites = sorted(suites_in(text))
     if not names or not suites:
         sys.exit(f'mutants_parallel: {harness} names no mutants or no suites to check first')
+    named = entry_suites(text, harness) if only is not None else {}
     limit = args.baseline_deadline or case_limit(harness, text)
     workers = max(1, min(int(n or 1), len(names)))
     share, extra = divmod(len(names), workers)
     jobs, at = [], 0
     for k in range(workers):
         size = share + (k < extra)
-        jobs.append((harness, k, names[at:at + size], suites, limit))
+        mine = names[at:at + size]
+        # Under --only a worker's baseline is the suites its own mutants
+        # name; a mutant whose entry names none, or has a part
+        # entry_suites cannot follow, keeps the whole set, which is never
+        # less than it runs.
+        own = set().union(*(named.get(name) or set() for name in mine))
+        baseline = sorted(own) if only is not None and all(named.get(name) for name in mine) else suites
+        jobs.append((harness, k, mine, baseline, limit))
         at += size
     return jobs
 

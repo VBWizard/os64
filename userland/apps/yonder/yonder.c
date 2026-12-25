@@ -4079,6 +4079,24 @@ typedef struct {
     uint64_t at_us;                     // the input's instant (input_us) for the mouse's own events, else 0
 } Input;
 
+// The default button Enter's implicit submission clicked (implicit_run),
+// held in its document from that click to the end of its activation, so a
+// node a listener removes and frees cannot lend its address to another.
+// What lets go of a document's input holds lets go of it too
+// (activating_let_go), since a document is never freed with a node held.
+static const os64_html_node_t *s_activating;
+static const os64_html_document_t *s_activating_doc;
+
+// Let go of s_activating when it is in `doc`, or in any document for NULL.
+static void activating_let_go(const os64_html_document_t *doc)
+{
+    if (s_activating != NULL && (doc == NULL || doc == s_activating_doc)) {
+        os64_html_release(s_activating_doc, s_activating);
+        s_activating = NULL;
+        s_activating_doc = NULL;
+    }
+}
+
 // The window event being handled (window_event): its enqueue tick, which
 // the inputs it queues carry, so what they do can be timed from when the
 // person did it rather than from when the loop got to it; 0 between events.
@@ -20929,13 +20947,10 @@ static bool password_key(const os64_gui_event_t *ev)
     unsigned char a = (unsigned char)ev->key.ascii;
     // Traversal and leaving are libui's, and so is a key that is no
     // character (an arrow, Home, End), which moves the bullets' caret and
-    // changes no text.
-    if (a == '\t' || a == 0x1b || a == 0)
+    // changes no text. Enter is the field's submission: the page's door
+    // (key_event) takes it while scripts run, and libui's field otherwise.
+    if (a == '\t' || a == 0x1b || a == 0 || a == '\r' || a == '\n')
         return false;
-    if (a == '\r' || a == '\n') {
-        field_submitted(&fw->u.field, fw);
-        return true;
-    }
     bool erase = a == '\b' || a == 0x7f;
     if (!erase && a < 0x20)
         return true;                            // a chord: cut or paste would edit bullets, not the value
@@ -31371,6 +31386,7 @@ static void inputs_drop(void)
         os64_html_release(g.commit_doc, g.commit_node);
     g.hover_node = g.focus_node = g.commit_node = NULL;
     g.focus_seen = NULL;
+    activating_let_go(NULL);
 }
 
 // The element an event at `node` is dispatched at: a hit on a word is a hit
@@ -31485,7 +31501,8 @@ static const os64_html_node_t *element_cut(const PageHit *h, const Page *p, cons
 // press, a release and a click count one click (UIEvent's detail), and the
 // button is in `buttons` while it is held. A frame's client and page points
 // are its own viewport's and document's (a frame is laid out at its root's
-// zoom); the screen point is the window's. Its time is the input's own
+// zoom); the screen point is the window's. Under the Modern Web a click a
+// key made has no point: it is positionless. Its time is the input's own
 // (Input.at_us; 0, stamped as it is made).
 static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Input *in)
 {
@@ -31508,6 +31525,17 @@ static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Inp
     ev.page_y = clamp32((frame ? (int64_t)in->doc_y : (int64_t)in->y - g.view.bounds.y + g.sy)*1000/zoom);
     ev.screen_x = in->x;
     ev.screen_y = in->y;
+    if (keyed) {
+        // A click a key made has no place: client and screen 0, page its
+        // document's scroll and offset 0 (positionless), as Chrome 159's
+        // (kit frames-f3/click T5_STATE.md § 1f). The next pointer's click
+        // is an Input of its own, with its own place.
+        flow_point_t s = page_scroll(in->page != NULL ? in->page : &g.page);
+        ev.client_x = ev.client_y = ev.screen_x = ev.screen_y = 0;
+        ev.page_x = clamp32((int64_t)s.x*1000/zoom);
+        ev.page_y = clamp32((int64_t)s.y*1000/zoom);
+        ev.positionless = true;
+    }
     if (g.modern && os64_streq(type, "click")) {
         ev.kind = OS64_DOM_EVENT_POINTER; ev.pointer_id = -1; ev.pointer_type = "";
     }
@@ -31646,11 +31674,6 @@ static const os64_html_node_t *control_form_in(const Page *p, int32_t control)
     return f != NULL ? f->node : NULL;
 }
 
-static const os64_html_node_t *control_form(int32_t control)
-{
-    return control_form_in(&g.page, control);
-}
-
 // A person's submission from `control`: submit at its form, a SubmitEvent
 // whose submitter is the one libpage's submission takes (none when the form
 // submits itself). True when a listener cancelled it.
@@ -31664,11 +31687,6 @@ static bool submit_event_in(Page *p, int32_t control, os64_page_activation_t how
     os64_dom_event_t ev = {.type = "submit", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_SUBMIT,
                            .related = by != NULL ? by->node : NULL};
     return page_event_in(p, &ev, control_form_in(p, control), p == &g.page ? 0 : control_types());
-}
-
-static bool submit_event(int32_t control, os64_page_activation_t how)
-{
-    return submit_event_in(&g.page, control, how);
 }
 
 // A person's submission from `control` of document `p` of the tree (a
@@ -32042,6 +32060,122 @@ static void focus_state_sync(void)
         (void)script_rebuild();
 }
 
+// Whether document `p` of the tree still stands for an input queued for
+// `doc` after a dispatch: the root's page not replaced, a frame's as
+// frame_input_still says.
+typedef struct {
+    Page *p;
+    const os64_html_document_t *doc;
+    uint64_t identity, commits, serial;
+} InputHold;
+
+static InputHold input_hold(Page *p, const os64_html_document_t *doc)
+{
+    return (InputHold){p, doc, p->identity, p->frame_commits, g.page_serial};
+}
+
+static bool input_holds(const InputHold *h)
+{
+    if (h->p == &g.page)
+        return g.page_serial == h->serial && page_doc(&g.page) == h->doc;
+    return frame_input_still(h->p, h->identity, h->commits, h->doc);
+}
+
+// A button's activation once its click went uncancelled, in its document
+// (the root's or a frame's): HTML's activation behaviour, which runs after
+// the click's listeners and judges the button as the tree has it then. So
+// `button` is the node the click was at, found again by node after each
+// dispatch: a listener that disabled it, made it no submit or reset button,
+// or took it out of the tree leaves nothing to do, and one that put another
+// submit button before it changes nothing (the submitter is this one).
+// Then its form's reset, or its submission validated before its submit
+// event, none in a sandbox without allow-forms (form_sandbox_refuses).
+// Nothing is done once `hold` says the document no longer stands for the
+// input.
+static void button_activate(Page *p, const os64_html_node_t *button, const InputHold *hold)
+{
+    int32_t control = os64_page_control_for(page_model(p), button);
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
+    if (c == NULL || c->disabled || (!c->resets && !c->submits))
+        return;
+    bool resets = c->resets, validated = false;
+    if (!resets) {
+        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
+            !input_holds(hold))
+            return;
+        // The invalid events' listeners may have rebuilt the model.
+        control = os64_page_control_for(page_model(p), button);
+        if (control < 0 || control_form_in(p, control) == NULL)
+            return;
+    }
+    os64_dom_event_t reset = {.type = "reset", .bubbles = true, .cancelable = true};
+    if ((resets ? page_event_in(p, &reset, control_form_in(p, control), control_types())
+                : submit_event_in(p, control, OS64_PAGE_ACTIVATE_CONTROL)) ||
+        !input_holds(hold))
+        return;
+    control = os64_page_control_for(page_model(p), button);
+    c = os64_page_control(page_model(p), control);
+    if (c != NULL && resets)
+        form_reset(p, c->form);
+    else if (c != NULL)
+        form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
+}
+
+// Enter's implicit submission from the control `in` names, in its document
+// (the root's or a frame's), in Chrome 159's order (kit frames-f3/click
+// T5_STATE.md § 1a): its change, then, only when its form would submit
+// (os64_page_submitter), the default button's click, trusted and, under
+// the Modern Web, positionless (a keyed IN_BUTTON's, mouse_event), which a
+// cancel ends, then that button's activation (button_activate). A form
+// that submits itself, having no submit button, has no click: its
+// validation and its submit, none in a sandbox without allow-forms
+// (form_sandbox_refuses), then what nobody cancelled goes through the door
+// (form_send_as), which also says why a form that would not submit did
+// not. A form that would not submit fires nothing.
+static void implicit_run(Page *p, const Input *in)
+{
+    const InputHold hold = input_hold(p, in->doc);
+    change_if_edited(p, in->node);
+    if (!input_holds(&hold))
+        return;
+    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
+    os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
+    bool validated = false;
+    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {
+        if (form_sandbox_refuses(p, false))
+            return;
+        const os64_page_control_t *button = os64_page_control(page_model(p), submitter);
+        if (button != NULL) {
+            // From the click on, the submission is that button's own
+            // activation (button_activate), whatever its listeners did to
+            // the field or the form's other buttons, as Chrome's is. The
+            // node is held across them (s_activating).
+            const os64_html_node_t *node = button->node;
+            activating_let_go(NULL);
+            os64_html_hold(in->doc, node);
+            s_activating = node;
+            s_activating_doc = in->doc;
+            Input click = *in;
+            click.kind = IN_BUTTON;
+            click.keyed = true;
+            os64_dom_event_t ev = mouse_event("click", true, &click);
+            if (!page_event_in(p, &ev, node, control_types()) && input_holds(&hold) && s_activating == node)
+                button_activate(p, node, &hold);
+            activating_let_go(NULL);
+            return;
+        }
+        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
+            !input_holds(&hold))
+            return;
+        control = os64_page_control_for(page_model(p), in->node);
+        if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) || !input_holds(&hold))
+            return;
+        control = os64_page_control_for(page_model(p), in->node);
+    }
+    if (control >= 0)
+        form_send_as(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, NAV_GO, WAY_BY_PERSON, validated, false);
+}
+
 // A frame's input, dispatched in the frame's document (page_event_in), with
 // the default actions a frame has: a mousedown nobody cancelled takes the
 // focus for the frame's document (view_press_frames); none for a link, a
@@ -32101,67 +32235,17 @@ static void frame_input_run(const Input *in)
     }
     case IN_BUTTON: {
         // The root's IN_BUTTON in the frame's document: the click at its
-        // target, then the button's reset, or its submission validated
-        // before its submit event, neither in a sandbox without
-        // allow-forms (form_sandbox_refuses).
+        // target, then the button's activation (button_activate).
+        const InputHold hold = input_hold(p, doc);
         os64_dom_event_t click = mouse_event("click", true, in);
-        if (page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()) ||
-            !frame_input_still(p, id, commits, doc))
-            break;
-        int32_t control = os64_page_control_for(page_model(p), in->node);
-        const os64_page_control_t *c = os64_page_control(page_model(p), control);
-        if (c == NULL || (!c->resets && (!c->submits || c->disabled)))
-            break;
-        bool resets = c->resets, validated = false;
-        if (!resets) {
-            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
-                !frame_input_still(p, id, commits, doc))
-                break;
-            // The invalid events' listeners may have rebuilt the model.
-            control = os64_page_control_for(page_model(p), in->node);
-            if (control < 0 || control_form_in(p, control) == NULL)
-                break;
-        }
-        os64_dom_event_t reset = {.type = "reset", .bubbles = true, .cancelable = true};
-        if ((resets ? page_event_in(p, &reset, control_form_in(p, control), control_types())
-                    : submit_event_in(p, control, OS64_PAGE_ACTIVATE_CONTROL)) ||
-            !frame_input_still(p, id, commits, doc))
-            break;
-        // The listeners may have rebuilt the frame's model: found again.
-        control = os64_page_control_for(page_model(p), in->node);
-        c = os64_page_control(page_model(p), control);
-        if (c != NULL && resets)
-            form_reset(p, c->form);
-        else if (c != NULL)
-            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
+        if (!page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()) &&
+            input_holds(&hold))
+            button_activate(p, in->node, &hold);
         break;
     }
-    case IN_IMPLICIT: {
-        // Enter in a field: its change, then, when its form would submit
-        // (os64_page_submitter), its validation and its submit, neither in
-        // a sandbox without allow-forms (form_sandbox_refuses); what nobody
-        // cancelled goes through the door (form_send_as), which also says
-        // why a form that would not submit did not.
-        change_if_edited(p, in->node);
-        if (!frame_input_still(p, id, commits, doc))
-            break;
-        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
-        os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
-        bool validated = false;
-        if (os64_page_submitter(page_model(p), what, &submitter)) {
-            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
-                !frame_input_still(p, id, commits, doc))
-                break;
-            control = os64_page_control_for(page_model(p), in->node);
-            if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||
-                !frame_input_still(p, id, commits, doc))
-                break;
-            control = os64_page_control_for(page_model(p), in->node);
-        }
-        if (control >= 0)
-            form_send_as(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, NAV_GO, WAY_BY_PERSON, validated, false);
+    case IN_IMPLICIT:
+        implicit_run(p, in);
         break;
-    }
     case IN_MOUSEDOWN: case IN_MOUSEUP: case IN_MOVE: case IN_OVER: case IN_OUT: {
         os64_dom_event_t ev = mouse_event(names[in->kind], in->kind != IN_MOVE, in);
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
@@ -32258,61 +32342,15 @@ static void inputs_run(void)
         case IN_BUTTON: {
             // The click goes to its target, inside the button or the button
             // itself, and bubbles; what it does is the button's.
+            const InputHold hold = input_hold(&g.page, in.doc);
             os64_dom_event_t ev = mouse_event("click", true, &in);
-            if (page_event(&ev, in.related != NULL ? in.related : in.node))
-                break;
-            control = os64_page_control_for(page_model(&g.page), in.node);
-            const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
-            if (c == NULL)
-                break;
-            bool resets = c->resets, submits = c->submits;
-            if (!resets && !submits)
-                break;
-            bool validated = false;
-            if (submits) {
-                // A page its response sandboxes without allow-forms submits
-                // nothing, validates nothing and fires no submit event, as
-                // a frame's (form_sandbox_refuses).
-                if (form_sandbox_refuses(&g.page, false) ||
-                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))
-                    break;
-                // The invalid events' listeners may have rebuilt the page.
-                control = os64_page_control_for(page_model(&g.page), in.node);
-                if (control < 0)
-                    break;
-            }
-            if (resets ? plain_event("reset", true, true, control_form(control))
-                       : submit_event(control, OS64_PAGE_ACTIVATE_CONTROL))
-                break;
-            // The listeners may have rebuilt the page: the button is found
-            // again, and is gone if they took it away.
-            control = os64_page_control_for(page_model(&g.page), in.node);
-            c = os64_page_control(page_model(&g.page), control);
-            if (c != NULL && resets)
-                form_reset(&g.page, c->form);
-            else if (c != NULL)
-                form_send_as(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
+            if (!page_event(&ev, in.related != NULL ? in.related : in.node) && input_holds(&hold))
+                button_activate(&g.page, in.node, &hold);
             break;
         }
-        case IN_IMPLICIT: {
-            change_if_edited(&g.page, in.node);
-            control = os64_page_control_for(page_model(&g.page), in.node);
-            bool validated = false;
-            // A field that would submit its form, in a page its response
-            // sandboxes without allow-forms: refused before validation, as
-            // a frame's is (form_sandbox_refuses). One that would not is
-            // said by the door as before.
-            os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
-            int32_t submitter = -1;
-            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && form_sandbox_refuses(&g.page, false)) ||
-                !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))
-                break;
-            control = os64_page_control_for(page_model(&g.page), in.node);
-            if (!submit_event(control, OS64_PAGE_ACTIVATE_IMPLICIT))
-                form_send_as(&g.page, os64_page_control_for(page_model(&g.page), in.node), OS64_PAGE_ACTIVATE_IMPLICIT,
-                             NAV_GO, WAY_BY_PERSON, validated, false);
+        case IN_IMPLICIT:
+            implicit_run(&g.page, &in);
             break;
-        }
         case IN_CHECK: {
             os64_dom_event_t ev = mouse_event("click", true, &in);
             if (page_event(&ev, in.node)) {
@@ -32363,8 +32401,14 @@ static void inputs_run(void)
     focus_state_sync();
 }
 
+// The key the window last said is down (key_id), 0 when it said that key
+// is up. os64's keyboards repeat a held key by sending its down again, with
+// no up between and no flag, so a down of this key is its repeat.
+static uint16_t s_key_down;
+
 static void input_lost(void)
 {
+    s_key_down = 0;
     if (g.modern && scripts_live() && yonder_scripts_pointer_active(g.page.scripts))
         yonder_diag_fact(g.page.diag, "pointer input", "native input queue lost events; active gesture canceled");
     yonder_scripts_pointer_cancel(g.page.scripts);
@@ -32376,17 +32420,102 @@ static void input_lost(void)
     g.bar.pressed = BAR_ELSEWHERE;
 }
 
-// A key, before libui sees it: keydown, and keypress for a character, at
-// the control holding focus (the focused document's body when the view has
-// it, or nothing does). A cancelled one is not typed. A key typed into the
-// window's own controls — the address field, the bar — is no page's: a
-// page that takes single keys as shortcuts would take them from there.
+// A key's identity for s_key_down, as libui's buttons name a key: its
+// scancode, marked as a HID usage when it is one, never 0.
+static uint16_t key_id(const os64_gui_event_t *ev)
+{
+    return (uint16_t)(0x100u | ev->key.scancode | ((ev->key.modifiers & OS64_GUI_MOD_HID) ? 0x200u : 0));
+}
+
+// Whether `node` is a link a key follows: an a or area with an href.
+static bool key_link(const os64_html_node_t *node)
+{
+    return node != NULL && node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
+           (node->tag == OS64_HTML_TAG_A || node->tag == OS64_HTML_TAG_AREA) && os64_html_attr(node, "href") != NULL;
+}
+
+// Whether a person edits control `c`'s value as text, which is where Enter
+// raises beforeinput: a textarea, or an input Chrome edits as text. The
+// date and time kinds, range and color are drawn as text fields here but
+// are not edited as text there.
+static bool control_edits_text(const os64_page_control_t *c)
+{
+    if (c->element == OS64_PAGE_EL_TEXTAREA)
+        return true;
+    if (c->element != OS64_PAGE_EL_INPUT)
+        return false;
+    switch (c->input) {
+    case OS64_PAGE_INPUT_TEXT: case OS64_PAGE_INPUT_SEARCH: case OS64_PAGE_INPUT_TEL: case OS64_PAGE_INPUT_URL:
+    case OS64_PAGE_INPUT_EMAIL: case OS64_PAGE_INPUT_PASSWORD: case OS64_PAGE_INPUT_NUMBER:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// What Enter does at page control `fw` of document `p` once nobody
+// cancelled its keydown or keypress (`key`, its time read here): Chrome
+// 159's, by control kind (kit frames-f3/click T5_STATE.md § 3a), so libui
+// never takes Enter at a page control. Text edited as text first raises a
+// beforeinput (insertLineBreak) at `focused`, the element holding the focus
+// once the keypress's listeners ran (the field, or the body when they moved
+// it out of the tree and back), which a cancel ends. Then a field, a box
+// or a list box submits its form implicitly (IN_IMPLICIT), except a
+// textarea, which would break its line (one line here), and a color
+// field, whose picker Chrome opens; a button, a file button among them, is
+// clicked by the key at once. True when the key is spent; false passes it
+// on: to the one-line select, which opens its list, or to nothing, for a
+// target that is no control with a widget.
+static bool enter_default(Page *p, const FormWidget *fw, const os64_dom_event_t *key,
+                          const os64_html_node_t *focused)
+{
+    int32_t control = fw != NULL && fw->page == p ? widget_control(fw) : -1;
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
+    if (c == NULL || fw->kind == FW_DROPDOWN)
+        return false;
+    if (c->disabled)
+        return true;
+    if (fw->kind == FW_BUTTON || fw->kind == FW_FILE) {
+        widget_input(fw, IN_BUTTON, fw->node, g.pointer_x, g.pointer_y, false);
+        return true;
+    }
+    if ((fw->kind == FW_TEXT || fw->kind == FW_PASSWORD) && !c->readonly && control_edits_text(c)) {
+        os64_dom_event_t input = {.type = "beforeinput", .bubbles = true, .cancelable = true,
+                                  .kind = OS64_DOM_EVENT_INPUT, .input_type = "insertLineBreak",
+                                  .at_us = key->at_us};
+        const os64_html_node_t *node = fw->node;
+        const InputHold hold = input_hold(p, page_doc(p));
+        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))
+            return true;
+        // The listeners may have rebuilt the forms: the widget and its
+        // control are found again by node.
+        if ((fw = form_widget_of(node)) == NULL || fw->page != p ||
+            (c = os64_page_control(page_model(p), widget_control(fw))) == NULL)
+            return true;
+    }
+    if (c->element == OS64_PAGE_EL_TEXTAREA || (c->element == OS64_PAGE_EL_INPUT && c->input == OS64_PAGE_INPUT_COLOR))
+        return true;
+    widget_input(fw, IN_IMPLICIT, NULL, 0, 0, false);
+    return true;
+}
+
+// A key, before libui sees it: keydown, and keypress for a character or
+// Enter (not at a link), at the control holding focus (the focused
+// document's body when the view has it, or nothing does), the keypress at
+// the one holding it once keydown's listeners ran, `repeat` set on a
+// held key's repeats. A cancelled one is not typed. Enter nobody cancelled
+// then does what Chrome's does at that control (enter_default). A key typed
+// into the window's own controls — the address field, the bar — is no
+// page's: a page that takes single keys as shortcuts would take them from
+// there.
 static bool key_event(const os64_gui_event_t *ev)
 {
     if (ev->type != OS64_GUI_EVENT_KEY_DOWN && ev->type != OS64_GUI_EVENT_KEY_UP)
         return false;
     unsigned char a = (unsigned char)ev->key.ascii;
     bool down = ev->type == OS64_GUI_EVENT_KEY_DOWN;
+    if (!down && key_id(ev) == s_key_down)
+        s_key_down = 0;
     const char *arrow = NULL;
     uint32_t arrow_code = 0;
     uint8_t burst_bit = 0;
@@ -32461,19 +32590,51 @@ static bool key_event(const os64_gui_event_t *ev)
         page_event_in(p, &key, target, key_types());
         return false;
     }
+    // A down of the key already down is its repeat (s_key_down).
+    uint16_t id = key_id(ev);
+    key.repeat = id == s_key_down;
+    s_key_down = id;
     key.type = "keydown";
+    const InputHold hold = input_hold(p, page_doc(p));
+    const os64_html_node_t *focused = NULL;
+    bool known = yonder_scripts_focused(page_host(p), &focused);
     if (page_event_in(p, &key, target, key_types())) {
         g.cancelled_arrow_bursts |= burst_bit;
         return true;
     }
-    if (!printable)
+    // A keydown listener that took the document away took the key with it.
+    if (!input_holds(&hold))
+        return true;
+    bool enter = !arrow && (a == '\r' || a == '\n');
+    // Chrome activates a link at Enter's keydown and sends it no keypress.
+    if ((!printable && !enter) || (enter && key_link(target)))
         return false;
+    // The keypress, and what Enter does, are the element focused once the
+    // keydown's listeners ran, as Chrome's are: one that removed or moved
+    // the focused control, or its form, moved the focus (to the body, by
+    // the focus fixup), and the key goes there.
+    const os64_html_node_t *now = NULL;
+    if (known && yonder_scripts_focused(page_host(p), &now) && now != focused)
+        target = now != NULL ? now : page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
     // A keypress's codes are its character's, keyCode as well as charCode
-    // (Blink's answer, and so which's: 97 for 'a', where keydown says 65).
+    // (Blink's answer, and so which's: 97 for 'a', where keydown says 65),
+    // and Enter's are 13.
     key.type = "keypress";
-    key.char_code = a;
-    key.key_code = a;
-    return page_event_in(p, &key, target, key_types());
+    key.char_code = enter ? 13 : a;
+    key.key_code = enter ? 13 : a;
+    focused = NULL;
+    known = yonder_scripts_focused(page_host(p), &focused);
+    bool cancelled = page_event_in(p, &key, target, key_types());
+    if (cancelled || !enter)
+        return cancelled;
+    if (!input_holds(&hold))
+        return true;
+    // What Enter does next is the keypress target's, the field kept; its
+    // beforeinput goes where the focus is now.
+    const os64_html_node_t *edited = target;
+    if (known && yonder_scripts_focused(page_host(p), &now) && now != focused)
+        edited = now != NULL ? now : page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
+    return enter_default(p, form_widget_of(target), &key, edited);
 }
 
 // A page waiting for its sheets keeps running its async scripts and its
@@ -41359,6 +41520,10 @@ static void window_event_handle(const os64_gui_event_t *event)
     }
     if (ev.type == OS64_GUI_EVENT_INPUT_LOST)
         input_lost();
+    // A key let go while another window had the keyboard sends this one
+    // no up: the next down of it is a press, not a repeat.
+    if (ev.type == OS64_GUI_EVENT_WINDOW_FOCUS && !ev.focus.gained)
+        s_key_down = 0;
     page_touch_note(&ev);
     focus_modality_note(&ev);
     if (ev.type == OS64_GUI_EVENT_INPUT_LOST || ev.type == OS64_GUI_EVENT_WINDOW_COVERED ||

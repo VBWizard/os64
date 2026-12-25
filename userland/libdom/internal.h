@@ -4299,14 +4299,20 @@ bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value);
 /* MouseEvent's numbers members.c's rows carry (event.c), by magic. */
 enum { D_MOUSE_OFFSET_X, D_MOUSE_OFFSET_Y, D_MOUSE_LAYER_X, D_MOUSE_LAYER_Y, D_MOUSE_MOVEMENT_X, D_MOUSE_MOVEMENT_Y };
 DMemberFamily d_mouse_member;
+/* The window's view as its host's provider tells it now (THE VIEW,
+ * view.c): zeros with no provider, or while a provider call is already
+ * running. */
+os64_dom_view_t d_view_now(os64_dom_t *dom);
 /* The events an element's action fires (window.c), as HTML makes them:
  * a click at `node`, a PointerEvent whose view is the window when `node`
  * is in the window's document, untrusted (element.click()'s) unless it
  * stands for the click `origin` (a label's forwarded to its control): then
  * it carries that click's trust, its native activation and its pointer's
- * attributes, as Chrome's simulated click does; JS_UNDEFINED for none. And
- * a submission's SubmitEvent, its submitter `submitter` (NULL: none). A
- * plain Event of the type with the switch off. */
+ * attributes, as Chrome's simulated click does; JS_UNDEFINED for none.
+ * One with no origin is positionless: client and screen 0, page the
+ * window's scroll, offset 0. And a submission's SubmitEvent, its submitter
+ * `submitter` (NULL: none). A plain Event of the type with the switch
+ * off. */
 JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst origin);
 JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *submitter);
 /* A click's activation (window.c, which says what each half does): whether
