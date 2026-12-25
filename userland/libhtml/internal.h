@@ -122,10 +122,10 @@ struct HDoc {
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
     size_t retired_bytes;
-    /* Past every pin this document held when a node last left it for
-     * another member (d_left), zero if none has: a pin of this document
-     * below it may be borrowing what is now another member's, so it holds
-     * that member's retirements too (d_retirement_held). */
+    /* An epoch past every pin this document held when a node last left
+     * it for another member (d_left), zero while none has. A pin of this
+     * document below it may be borrowing what is now another member's, so
+     * it holds that member's retirements too (d_retirement_held). */
     uint64_t left_at;
     size_t records;     /* live form_owner records: a move with none skips its walk */
     /* Owned HTML inputs with an unnamespaced form attribute, including

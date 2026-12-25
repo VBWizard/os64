@@ -135,11 +135,10 @@ Raw parser references remain counted until their parser releases them.
 **Pins.** A snapshot reads its own document's tree, so a pin holds what is
 retired from its own document. It holds another member's retirements only
 once a node has left its document for another member since the pin was
-taken. Wherever a node's owner document changes from one member to another
-(`os64_html_adopt`, and a link under another member's tree, which the
-parser's adoption agency makes when it takes back an element a verb moved
-away), the source records as its `left_at` an epoch past every pin it then
-holds. A pin below its document's `left_at` holds every member's
+taken. A node's owner document changes from one member to another in
+`os64_html_adopt` (the parser's links across members are the verbs' insert,
+which adopts), and there the source records as its `left_at` an epoch past
+every pin it then holds. A pin below its document's `left_at` holds every member's
 retirements (libhtml core.c, Pins and retirement; `tools/test_html_pins_model.inc`
 is the rule's model). A pin that outlives such a departure delays
 reclamation across the group, bounded by the physical and aggregate caps.

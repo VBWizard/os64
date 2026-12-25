@@ -230,10 +230,10 @@ void h_free(HDoc *d, void *ptr)
  *   left X for another member after that pin was taken, so X's snapshot
  *   may be borrowing what is now elsewhere. A pin taken after the
  *   departure saw none of it.
- * Wherever a node's owner document changes from one member to another, the
- * departure is recorded by d_left: a verb's adoption, and a link under
- * another member's tree, which the parser's adoption agency makes when it
- * takes back an element a verb moved away. Document-local revisions remain
+ * A node's owner document changes from one member to another in
+ * os64_html_adopt, which records the departure (d_left); the parser's links
+ * across members are the verbs' insert, which adopts (tree.c, attach), and
+ * h_link refuses to change a node's member. Document-local revisions remain
  * independent for change readers. */
 bool d_retirement_held(const HDoc *from, uint64_t stamp)
 {
@@ -1110,10 +1110,15 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
                         : (HNode *)os64_html_node_document(parent);
     bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) {
+        /* A node of another member reaches this tree only through
+         * os64_html_insert, which adopts it first and records the
+         * departure (d_left). A link that changes a node's member here
+         * would leave that member's pins holding none of it, so it ends
+         * the program. */
         HDoc *left = d_node_document_owner(n);
         d_document_walk(n, document);
         if (left != d_node_document_owner(n))
-            d_left(left);
+            d_fatal("libhtml: a link changed a node's member without adopting it\n");
     }
     h_meta(n)->flags |= H_NODE_LINKED;
     d_linking(d, parent, n);

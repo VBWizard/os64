@@ -430,8 +430,9 @@ static void t_pins_cases(void)
     }
 
     // The parser takes back an element a verb moved away: its adoption
-    // agency links the open div under A's body again, a departure from B
-    // with no os64_html_adopt, so B's pin holds what A then retires of it.
+    // agency links the open div under A's body again through A's insert,
+    // which adopts it from B, a departure from B, so B's pin holds what A
+    // then retires of it.
     os64_html_group_t *g = os64_html_group_create(64u << 20);
     b = parse("<body><p>beta</p>");
     os64_html_parser_t *parser = lb_parser(false);
