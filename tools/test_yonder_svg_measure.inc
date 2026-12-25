@@ -78,6 +78,14 @@ static void svg_measure_cases(void)
         "for(var i=0;i<1000;i++)if(r.getBBox().width!==80){bad.push('repeat');break}"
         /* getComputedTextLength through the same provider: no face, 0. */
         "if(document.getElementById('text1').getComputedTextLength()!==0)bad.push('length');"
+        /* The per-character members through it too: no face, so the text
+           has no characters, and an index into it is refused. */
+        "var t1=document.getElementById('text1');"
+        "if(t1.getNumberOfChars()!==0)bad.push('count '+t1.getNumberOfChars());"
+        "['getStartPositionOfChar','getEndPositionOfChar','getExtentOfChar','getRotationOfChar'].forEach(function(m){"
+        "try{t1[m](0);bad.push(m)}catch(e){if(e.name!=='IndexSizeError')bad.push(m+' '+e.name)}});"
+        "try{t1.getSubStringLength(0,1);bad.push('sub')}catch(e){if(e.name!=='IndexSizeError')bad.push('sub '+e.name)}"
+        "if(t1.getCharNumAtPosition(document.getElementById('root').createSVGPoint())!==-1)bad.push('at');"
         "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
         "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>",true);
     for(unsigned i=0;i<20;i++)if(!script_turn())break;

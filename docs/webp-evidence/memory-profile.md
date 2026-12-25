@@ -94,24 +94,26 @@ regression.
 ## Repair direction and remaining work
 
 Tracked in [DEBTS.md, Performance / fairness / cleanup](../../DEBTS.md#performance--fairness--cleanup)
-as **Batch TLB shootdowns during populated-region release**. The measured
-latency has met the scheduling gate; implementation is backlog work.
+as **Batch TLB shootdowns during populated-region release**.
 
-The first repair candidate is to coalesce redundant remote invalidations
-across bounded batches of pages during region release. Preserve immediate
-local HHDM maintenance, allocator liveness, the signal-frame lifetime
-barrier, and the required remote user-mapping invalidation behavior.
-Moving an entire large unmap inside one interrupts-disabled lock would
-extend a different latency problem. Dropping the heap lock around unmap
-also needs a separate review of shared VMA metadata; it is not a safe
-one-line change.
+The repair is the release batch ([TLB_BATCH.md](../design/pending/TLB_BATCH.md)):
+a region given back by unmap or by burial coalesces its remote
+invalidations into one broadcast before each batch of up to 128 frames and
+one after the last. Local HHDM maintenance stays immediate, every frame is
+cleared before its batch's broadcast and freed after it, the signal-frame
+barrier is unchanged, and each page's clear keeps its own short hold.
+Dropping the heap lock around unmap is not part of it; that still needs a
+separate review of shared VMA metadata.
 
-No invalidations or checks were disabled to obtain these results. The
-repair needs its own kernel validation, followed by the same benchmark
-and the twelve-round browser navigation/close stress. P5 measurements
-remain necessary: software-emulated APIC operations exaggerate costs
-relative to hardware, and the ratios above do not transfer automatically.
-Browser stress acceptance remains open.
+The same benchmark on eight-core QEMU (2026-12-25, base 7aa9f22a3 against
+the batch): `memphase map touch 1` released 64 MiB in 5.39 s a round
+before and 0.16 s after; `memphase heap touch 6` ran 80.9 s before and
+14.5 s after. No invalidations or checks were disabled.
+
+Still open: the P5 measurements (software-emulated APIC operations
+exaggerate costs relative to hardware, and the ratios above do not
+transfer automatically) and the twelve-round browser navigation/close
+stress.
 
 ## Reproduce and evidence
 
