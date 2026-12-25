@@ -4518,14 +4518,15 @@ static void door_inert_cases(door_settled_fn settled)
         "frames door inert: a retired window's request never opened");
     /* The retired realm's own code calling its window's members bare: the
      * call is taken, as Chrome 159 takes it (frames-f3 kit
-     * chrome_f36_k4.txt, gtimer and gmicro), the timer's delay converted
-     * first, as WebIDL converts every argument before the steps. */
+     * chrome_f36_k4.txt, gtimer and gmicro), and the timer's delay, which
+     * no capture would hold the settings for, never converted (timer.c
+     * timer_set). */
     door_run(page.realm,
         "const gt=inert.o.win.Function('cb','delay','setTimeout(cb,delay);return \"set\"'),"
         "gm=inert.o.win.Function('cb','queueMicrotask(cb);return \"queued\"');"
         "let a,b,seen=0;try{a=gt(()=>{},{valueOf(){seen++;return 0}})}catch(e){a=e.name+': '+e.message}"
         "try{b=gm(()=>{})}catch(e){b=e.name+': '+e.message}"
-        "assert(a==='set'&&b==='queued'&&seen===1,'bare: '+a+' / '+b+' / '+seen);",
+        "assert(a==='set'&&b==='queued'&&seen===0,'bare: '+a+' / '+b+' / '+seen);",
         "frames door inert: the retired realm's code calls its window's members bare");
     /* Once the retired document's departure finishes its providers are
      * gone, and its geometry and computed style still answer their rows. */
