@@ -1860,7 +1860,8 @@ static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KI
  * struct, so an answer cannot be read as a truth value: every caller says
  * what its member answers when INERT. A helper that
  * meets the door hands back the same type, what it made going through an
- * out-parameter written only on LIVE. */
+ * out-parameter that its caller reads only on LIVE unless the helper says
+ * what it writes there otherwise. */
 typedef enum { D_OWNER_LIVE = 1, D_OWNER_INERT, D_OWNER_THROWN } d_owner_is;
 typedef struct {
     d_owner_is is;
@@ -3203,10 +3204,11 @@ int d_view_kind(os64_dom_t *dom, JSContext *ctx, JSValueConst value);
  * exception pending. Read through the engine's own getters. */
 int d_resizable_buffer_source(os64_dom_t *dom, JSContext *ctx, JSValueConst value);
 /* `length` bytes of the host's entropy into `out` (crypto.c; the hook is
- * options.entropy), through a scratch zeroed before it is freed: false
- * with an OperationError pending when the host refuses or has no hook, or
- * the window has retired (a
- * QuotaExceededError when the scratch cannot be had), and `out` untouched.
+ * options.entropy), through a scratch zeroed before it is freed; a retired
+ * window's from a live member of its cluster. False with an OperationError
+ * pending when the host refuses or has no hook, or the window has retired
+ * and no member is live (a QuotaExceededError when the scratch cannot be
+ * had), and `out` untouched.
  * The one source getRandomValues, randomUUID and crypto.subtle's keys
  * draw from. */
 bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t length);

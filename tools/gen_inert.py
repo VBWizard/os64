@@ -61,7 +61,8 @@ OUT_CASE = os.path.join(ROOT, 'tools/test_dom_frames_door_inert.inc')
 OBJECTS = ('win', 'doc', 'body', 'nav', 'screen', 'perf', 'local', 'session', 'sel', 'mql', 'hist',
            'crypto', 'range', 'xhr', 'style', 'mo', 'ro', 'io', 'anim', 'walker', 'vv', 'ce', 'ms',
            'impl', 'canvas', 'ctx2d', 'img', 'uad')
-# The constructors it keeps from the frame, by the same rule.
+# The constructors it keeps from the frame. One the frame lacks is kept as
+# null without failing the take; a row naming it fails at its call.
 CTORS = ('MutationObserver', 'ResizeObserver', 'IntersectionObserver', 'PerformanceObserver', 'MessageChannel',
          'Worker', 'XMLHttpRequest', 'Image', 'Audio', 'MediaSource', 'BroadcastChannel', 'AbortController',
          'AbortSignal', 'Request', 'Response', 'Blob', 'KeyframeEffect', 'Animation', 'DOMParser', 'URL', 'Event',
@@ -172,10 +173,15 @@ def render(rows):
             'static const char *const door_inert_rows[] = {\n']
     case += ['    %s,\n' % c_string('%s = %s' % (r['key'], r['answer'])) for r in rows]
     case += ['};\n',
-             '/* The objects and constructors the case must take from its frame (OBJECTS, CTORS). */\n',
+             '/* The objects the case must take from its frame, and the constructors it keeps (OBJECTS, CTORS). */\n',
              'static const char door_inert_objects[] = %s;\n' % c_string(' '.join(OBJECTS)),
              'static const char door_inert_ctors[] = %s;\n' % c_string(' '.join(CTORS))]
     return {OUT_H: ''.join(h), OUT_INC: ''.join(inc), OUT_CASE: ''.join(case)}
+
+
+# A row whose key the capture spells otherwise: f36w_probe.js writes a made
+# object's member that throws as "<key> (member)".
+CAPTURE_KEY = {'ctor MediaSource addSourceBuffer()': 'ctor MediaSource (member)'}
 
 
 def select(capture):
@@ -194,14 +200,15 @@ def select(capture):
                 out.append(line)
                 continue
             iface, key, answer, note = m.groups()
-            if key not in answers:
-                fail('the capture has no row "R %s"' % key)
+            said = CAPTURE_KEY.get(key, key)
+            if said not in answers:
+                fail('the capture has no row "R %s"' % said)
             if note:
                 # The answer is yonder's; the note keeps Chrome's.
-                note = re.sub(r'Chrome 159: .*', 'Chrome 159: ' + answers[key], note)
+                note = re.sub(r'Chrome 159: .*', 'Chrome 159: ' + answers[said], note)
                 out.append('%s %s = %s [%s]' % (iface, key, answer, note))
             else:
-                out.append('%s %s = %s' % (iface, key, answers[key]))
+                out.append('%s %s = %s' % (iface, key, answers[said]))
     with open(ROWS, 'w', encoding='utf-8') as f:
         f.write('\n'.join(out) + '\n')
 

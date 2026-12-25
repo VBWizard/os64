@@ -2001,8 +2001,10 @@ static JSValue settle_later(os64_dom_t *dom, JSContext *ctx, JSValue result)
     }
     JSValue settle = resolving[rejected ? 1 : 0];
     JS_FreeValue(ctx, resolving[rejected ? 0 : 1]);
-    bool retired = false;
-    if (!dom->subtle_drain_queued) {
+    /* A retired window has no task to give, and refuses nothing: the
+     * operation settles now and goes on, so no quiet act (d_owner_look). */
+    bool retired = !dom->subtle_drain_queued && d_owner_look(dom, ctx).is == D_OWNER_INERT;
+    if (!dom->subtle_drain_queued && !retired) {
         JSValue fn_data[1] = {dom->anchor->value};
         JSContext *queue = d_receiver_realm(dom, ctx);
         JSValue drain = JS_NewCFunctionData(queue, settle_drain, 0, 0, 1, fn_data);
@@ -2010,7 +2012,6 @@ static JSValue settle_later(os64_dom_t *dom, JSContext *ctx, JSValue result)
         d_owner_t owner = {D_OWNER_THROWN};
         if (!JS_IsException(drain)) owner = d_timer_add(dom, queue, drain, 0, &timer);
         dom->subtle_drain_queued = owner.is == D_OWNER_LIVE;
-        // A retired window has no task to give, and refuses nothing.
         retired = owner.is == D_OWNER_INERT;
     }
     if (!dom->subtle_drain_queued) {

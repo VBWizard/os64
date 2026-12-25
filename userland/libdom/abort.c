@@ -571,12 +571,14 @@ static JSValue abort_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         JSValue signal = d_signal_new(dom, ctx, prototype);
         JS_FreeValue(ctx, prototype);
         if (JS_IsException(signal)) return signal;
+        /* A retired window's signal is made, and never times out: the
+         * member goes on, so no quiet act (d_owner_look). */
+        if (d_owner_look(dom, ctx).is == D_OWNER_INERT) return signal;
         JSValue fn_data[2] = {dom->anchor->value, signal};
         JSValue fired = JS_NewCFunctionData(ctx, timeout_fired, 0, 0, 2, fn_data);
         uint32_t timer = 0;
         d_owner_t owner = {D_OWNER_THROWN};
         if (!JS_IsException(fired)) owner = d_timer_add(dom, ctx, fired, (uint64_t)ms, &timer);
-        // A retired window's signal is made, and never times out.
         if (owner.is == D_OWNER_INERT) return signal;
         if (owner.is != D_OWNER_LIVE) {
             JS_FreeValue(ctx, signal);

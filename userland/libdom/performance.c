@@ -171,13 +171,14 @@ static double retired_time(os64_dom_t *dom)
 }
 
 /* The window's time now, through the owner's door: a retired window's is
- * retired_time's. On THROWN the exception is pending. */
+ * retired_time's, and its members go on with it, so no quiet act is
+ * counted (d_owner_look). On THROWN the exception is pending. */
 static d_owner_t current_time(os64_dom_t *dom, JSContext *ctx, double *time)
 {
-    d_owner_t owner = d_owner_live(dom, ctx);
+    d_owner_t owner = d_owner_look(dom, ctx);
     if (owner.is == D_OWNER_LIVE) {
         *time = d_performance_now(dom);
-        owner = d_owner_live(dom, ctx);
+        owner = d_owner_look(dom, ctx);
     }
     if (owner.is == D_OWNER_INERT) *time = retired_time(dom);
     return owner;

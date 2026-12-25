@@ -1032,6 +1032,12 @@ static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
         goto done;
     }
     if (timer_set(dom, ctx, self) < 0) result = JS_EXCEPTION;
+    /* A window that retired while its clock was read answers as one
+     * retired before the send (timer_set counted it). */
+    else if ((owner = d_owner_look(dom, ctx)).is == D_OWNER_INERT) {
+        terminate(dom, x);
+        result = send_refused(ctx, owner);
+    }
     if (!d_delivery_active(dom)) terminate(dom, x);
 done:
     js_free(ctx, headers);

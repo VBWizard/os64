@@ -3769,9 +3769,18 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, ended[k]);
     }
     js_free(ctx, ended);
-    if (broke || d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
+    d_owner_t after = d_owner_look(dom, ctx);
+    if (broke || after.is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, list);
         return JS_EXCEPTION;
+    }
+    /* A window that retired while its host was asked lists what a retired
+     * window lists, its script's alone: no part of the host's answer. */
+    if (borrowed && after.is == D_OWNER_INERT) {
+        JS_FreeValue(ctx, list);
+        list = JS_NewArray(ctx);
+        if (JS_IsException(list)) return list;
+        n = 0;
     }
     DWaAnimation *heads[D_REALMS];
     size_t members = animation_heads(dom, heads);

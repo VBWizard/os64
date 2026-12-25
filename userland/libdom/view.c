@@ -329,11 +329,15 @@ static const char *snapshot_value(const os64_dom_t *dom, int32_t prop, size_t *l
 
 /* Resolve Canvas style inputs without a replaceable script getComputedStyle.
  * Detached canvases, hosts without a provider and a retired owner use the
- * specified fallback. */
+ * specified fallback; the caller goes on with it, so a window retired
+ * before the call is no quiet act (d_owner_look). */
 JSValue d_computed_property(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t *node,int32_t prop,const char *fallback)
 {
     dom=d_owner(dom,node);
     if(!d_in_window_tree(dom,node)||!dom->computed)return JS_NewString(ctx,fallback);
+    d_owner_t look=d_owner_look(dom,ctx);
+    if(look.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);
+    if(look.is!=D_OWNER_LIVE)return JS_EXCEPTION;
     bool made=false;d_owner_t owner=snapshot_of(dom,ctx,node,&made);
     if(owner.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);
     if(owner.is!=D_OWNER_LIVE)return JS_EXCEPTION;

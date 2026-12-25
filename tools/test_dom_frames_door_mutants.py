@@ -115,6 +115,8 @@ CUSTOM = 'userland/libdom/custom.c'
 ADOPTED = 'userland/libdom/adopted.c'
 SUBTLE = 'userland/libdom/subtle.c'
 CRYPTO = 'userland/libdom/crypto.c'
+PERFORMANCE = 'userland/libdom/performance.c'
+RANGE = 'userland/libdom/range.c'
 CHROME = 'userland/libdom/chrome.c'
 # A registration of a callback that can never run (report.c
 # d_capture_retired) refused again, at each door that answers it quietly.
@@ -676,13 +678,15 @@ mutants = [
     # where a live member fills it.
     ('retiring-randomness-refused', CRYPTO,
      '    if (!active) return d_crypto_entropy(dom, ctx, out, length);',
-     '    if (!active) { d_error(ctx, "OperationError", refused); return false; }'),
+     '    if (!active) { d_error(ctx, "OperationError", refused); return false; }',
+     RETIREMENT),
     # A window its host retired while asked believes the host's answer.
     ('retiring-cookie-enabled-believed', CLASSIC,
      '            if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE)\n'
      '                return d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_COOKIEENABLED);\n'
      '            return JS_NewBool(ctx, enabled);',
-     '            return JS_NewBool(ctx, enabled);'),
+     '            return JS_NewBool(ctx, enabled);',
+     RETIREMENT),
     # A retired window's own document refused by its host, where Chrome
     # answers.
     ('retired-document-refused', WINDOW,
@@ -697,7 +701,23 @@ mutants = [
      '        d_free(dom, text);',
      '    d_owner_t door = {D_OWNER_LIVE};\n'
      '    if (door.is != D_OWNER_LIVE) {\n'
-     '        d_free(dom, text);'),
+     '        d_free(dom, text);',
+     RETIREMENT),
+    # A member that goes on counted as a quiet act: the clock's, the
+    # agent's derived members, a range's rects once per node.
+    ('retired-clock-counted', PERFORMANCE,
+     '    d_owner_t owner = d_owner_look(dom, ctx);\n    if (owner.is == D_OWNER_LIVE) {\n'
+     '        *time = d_performance_now(dom);',
+     '    d_owner_t owner = d_owner_live(dom, ctx);\n    if (owner.is == D_OWNER_LIVE) {\n'
+     '        *time = d_performance_now(dom);'),
+    ('retired-agent-derived-counted', CLASSIC,
+     '    d_owner_t owner = d_owner_look(dom, ctx);\n    if (owner.is == D_OWNER_THROWN) return JS_EXCEPTION;\n'
+     '    if (owner.is == D_OWNER_INERT && (magic == C_USER_AGENT',
+     '    d_owner_t owner = d_owner_live(dom, ctx);\n    if (owner.is == D_OWNER_THROWN) return JS_EXCEPTION;\n'
+     '    if (owner.is == D_OWNER_INERT && (magic == C_USER_AGENT'),
+    ('retired-range-uncounted', RANGE,
+     '    if (owner.is == D_OWNER_INERT) {\n        d_quiet_act(dom);\n        r->count = 0;',
+     '    if (owner.is == D_OWNER_INERT) {\n        r->count = 0;'),
     ('inert-refusal-undefined', INTERNAL,
      '    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;',
      '    return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;'),
@@ -708,8 +728,8 @@ mutants = [
      '            d_quiet_act(dom);\n            goto done;',
      '            goto done;'),
     ('inert-computed-fallback-lost', VIEW,
-     '    if(owner.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);',
-     '    if(owner.is==D_OWNER_INERT)return JS_NewString(ctx,"inert");'),
+     '    if(look.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);',
+     '    if(look.is==D_OWNER_INERT)return JS_NewString(ctx,"inert");'),
 ]
 
 caught, missed, unbuilt = [], [], []

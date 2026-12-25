@@ -314,14 +314,17 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
 /* The members that say the agent read the binding's copy of it
  * (d_agent_changed), through the owner's door: a retired window's
  * userAgent and appVersion answer their rows (""), and the members derived
- * from the agent answer from it, as Chrome 159's do there. Constant
- * Navigator members read nothing. */
+ * from the agent answer from it, as Chrome 159's do there (going on, so
+ * only the two rows are quiet acts). Constant Navigator members read
+ * nothing. */
 static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
 {
-    d_owner_t owner = d_owner_live(dom, ctx);
+    d_owner_t owner = d_owner_look(dom, ctx);
     if (owner.is == D_OWNER_THROWN) return JS_EXCEPTION;
-    if (owner.is == D_OWNER_INERT && (magic == C_USER_AGENT || magic == C_APP_VERSION))
+    if (owner.is == D_OWNER_INERT && (magic == C_USER_AGENT || magic == C_APP_VERSION)) {
+        d_quiet_act(dom);
         return d_inert(ctx, magic == C_USER_AGENT ? D_INERT_NAVIGATOR_USERAGENT : D_INERT_NAVIGATOR_APPVERSION);
+    }
     const char *agent = dom->agent != NULL ? dom->agent : "yonder/1.0 (os64)";
     const char *text = agent;
     switch (magic) {

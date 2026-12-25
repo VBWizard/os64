@@ -4478,10 +4478,22 @@ static void door_inert_cases(door_settled_fn settled)
     door_run(page.realm,
         "removeEventListener('x',dead);inert.o.win.document;inert.o.win.onmessage=null;"
         "new inert.C.MutationObserver(()=>{});inert.o.walker.firstChild();"
-        "inert.o.crypto.getRandomValues(new Uint8Array(1));",
+        "inert.o.doc.createTreeWalker(inert.o.doc.body,1,{acceptNode:()=>1}).firstChild();"
+        "inert.o.crypto.getRandomValues(new Uint8Array(1));"
+        "assert(typeof inert.o.perf.now()==='number');"
+        "assert(typeof inert.o.nav.platform==='string'&&typeof inert.o.nav.vendor==='string');",
         "frames door inert: removals, a read that asks no door, and members that go on");
     door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
         "frames door inert: none is counted");
+    /* A retired range's rects: none, and one act for the member however
+     * many nodes it selects. */
+    before = os64_dom_cluster_quiet_acts(page.cluster);
+    door_run(page.realm,
+        "inert.o.range.selectNodeContents(inert.o.doc.body);"
+        "assert(inert.o.range.getClientRects().length===0,'a retired range has rects');",
+        "frames door inert: a retired range's rects");
+    door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 1,
+        "frames door inert: one quiet act for a range's rects");
     /* The page's callback queued through the retired window's
      * queueMicrotask runs as the callback's window's, in its place among
      * the page's own, and what it throws is the page's to hear (frames-f3

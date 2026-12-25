@@ -877,6 +877,16 @@ static int text_rects(JSContext *ctx, Rects *r, const os64_html_node_t *n, size_
  * node, and add nothing. -1 with the exception thrown. */
 static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rects *r)
 {
+    /* A retired window has no layout, and its range none: one quiet act
+     * for the member, and none per node. A window that retires during the
+     * walk answers the same, its first refused door the act. */
+    d_owner_t owner = d_owner_look(dom, ctx);
+    if (owner.is == D_OWNER_THROWN) return -1;
+    if (owner.is == D_OWNER_INERT) {
+        d_quiet_act(dom);
+        r->count = 0;
+        return 0;
+    }
     Bounds b = bounds_of(range);
     const os64_html_node_t *n = b.start;
     bool end_done = false;
@@ -902,6 +912,10 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
                 v[2] = box.width;
                 v[3] = box.height;
             }
+        }
+        if ((owner = d_owner_look(dom, ctx)).is != D_OWNER_LIVE) {
+            r->count = 0;
+            return owner.is == D_OWNER_INERT ? 0 : -1;
         }
         if (n->first_child != NULL) {
             n = n->first_child;

@@ -607,9 +607,8 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
      * (kit chrome_f36_nav.txt). A function called bare (`setTimeout(f)`,
      * receiver undefined) is first held to the window the owner's context
      * shows now, as Chrome holds it to the proxy: across origins it is a
-     * SecurityError; then it acts on the owner, whose own checks refuse it
-     * (Chrome takes it and runs nothing: DEBTS.md, "A retired realm's code
-     * is refused what Chrome takes and never runs").
+     * SecurityError; then it acts on the owner, whose door answers the
+     * retired window's row (Chrome takes it and runs nothing).
      * An attribute read bare (`document`) is handed the proxy as its
      * receiver by the engine (patch 0043) where Chrome hands the old Window,
      * so the proxy of the owner's own context is taken as the owner. A read
@@ -1591,8 +1590,10 @@ static JSValue import_base(JSContext *ctx, void *opaque)
 {
     os64_dom_t *dom = opaque;
     /* A retired window imports nothing: its import() is refused, as a
-     * live one's whose service has gone is. */
-    d_owner_t owner = d_owner_borrow(dom, ctx);
+     * live one's whose service has gone is. A refusal, so no quiet act
+     * (d_owner_look); a live window's base is read under the borrow. */
+    d_owner_t owner = d_owner_look(dom, ctx);
+    if (owner.is == D_OWNER_LIVE) owner = d_owner_borrow(dom, ctx);
     if (owner.is == D_OWNER_INERT) return d_error(ctx, "InvalidStateError", "The document is no longer active");
     if (owner.is != D_OWNER_LIVE) return JS_EXCEPTION;
     /* A worker's base URL is its own: it has no document to give a <base>. */

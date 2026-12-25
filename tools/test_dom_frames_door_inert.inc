@@ -96,6 +96,6 @@ static const char *const door_inert_rows[] = {
     "screen availLeft = 0",
     "screen availTop = 0",
 };
-/* The objects and constructors the case must take from its frame (OBJECTS, CTORS). */
+/* The objects the case must take from its frame, and the constructors it keeps (OBJECTS, CTORS). */
 static const char door_inert_objects[] = "win doc body nav screen perf local session sel mql hist crypto range xhr style mo ro io anim walker vv ce ms impl canvas ctx2d img uad";
 static const char door_inert_ctors[] = "MutationObserver ResizeObserver IntersectionObserver PerformanceObserver MessageChannel Worker XMLHttpRequest Image Audio MediaSource BroadcastChannel AbortController AbortSignal Request Response Blob KeyframeEffect Animation DOMParser URL Event CSSStyleSheet FontFace TextEncoder OffscreenCanvas Path2D DOMMatrix Range Text DocumentFragment";
