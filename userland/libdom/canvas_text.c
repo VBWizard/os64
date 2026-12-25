@@ -289,8 +289,14 @@ static JSValue text_method_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int ar
     os64_font_family_list_t families={names,count,generic};os64_text_run_t *run=NULL;
     uint32_t pixels=style.size>0?(uint32_t)ceil(style.size):1;
     os64_dom_t *owner = d_owner(dom, e->node);
-    if(!d_provider_begin(owner,ctx)) {
-        garb_free(&f.parsed);d_canvas_release(dom,text,length+1);return JS_EXCEPTION;
+    d_owner_t door=d_owner_borrow(owner,ctx);
+    if(door.is!=D_OWNER_LIVE) {
+        garb_free(&f.parsed);d_canvas_release(dom,text,length+1);
+        if(door.is==D_OWNER_THROWN)return JS_EXCEPTION;
+        /* A retired window's canvas has no fonts to ask: the text draws
+         * nothing and measures as no text. */
+        static const double none[12];
+        return magic?JS_UNDEFINED:metrics_new(dom,ctx,none);
     }
     os64_font_status_t status=owner->canvas_text.layout?owner->canvas_text.layout(owner->canvas_text.opaque,&families,bold,italic,pixels,text,length,&run):OS64_FONT_UNSUPPORTED;
     garb_free(&f.parsed);d_canvas_release(dom,text,length+1);

@@ -145,9 +145,15 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
 {
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if (!d_scheduled_capture(dom, ctx, function, &callback)) return JS_EXCEPTION;
-    if (!d_require_active(dom, ctx)) goto fail;
-    /* A callback that can never run (d_capture_retired) is not queued. */
+    d_owner_t door = d_owner_live(dom, ctx);
+    if (door.is != D_OWNER_LIVE) {
+        d_scheduled_clear(dom, &callback);
+        return d_owner_refusal(ctx, door, D_INERT_WINDOW_QUEUEMICROTASK);
+    }
+    /* A callback that can never run (d_capture_retired) is not queued, a
+     * quiet act. */
     if (d_capture_retired(callback.entry, &callback.captured)) {
+        d_quiet_act(dom);
         d_scheduled_clear(dom, &callback);
         return JS_UNDEFINED;
     }
@@ -362,7 +368,8 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
             return JS_ThrowTypeError(ctx, "queueMicrotask needs a function");
         if (d_settings(dom, scheduled)) return queue_callback(dom, ctx, argv[0]);
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        d_owner_t door = d_owner_live(dom, ctx);
+        if (door.is != D_OWNER_LIVE) return d_owner_refusal(ctx, door, D_INERT_WINDOW_QUEUEMICROTASK);
         os64_dom_t *report_owner;
         uint32_t script = d_callback_record(dom, ctx, argv[0], &report_owner);
         if (script == D_SCRIPT_FAILED) return JS_EXCEPTION;

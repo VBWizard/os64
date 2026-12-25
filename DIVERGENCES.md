@@ -449,6 +449,15 @@ page's script can see them.
   frame, where Chrome reads the old document's address and navigates
   nothing (`kept Location href`, `kept Location hash set`).
 
+- **A removed frame's window keeps every interface object**, as Firefox's
+  does: `frames[0].XMLHttpRequest`, read after the frame was removed, is
+  the constructor it was. Chrome 159 answers `undefined` for an interface
+  object the page never read while the frame lived and the constructor for
+  one it did (Blink installs them on first read, frames-f3 kit
+  `chrome_f36b.txt`'s U rows), which is when the read happened, not
+  anything a page can rely on. What the kept constructor makes then
+  answers as Chrome's own kept constructors do, with the retired window's
+  inert rows (libdom `inert_rows.txt`, internal.h § the owner's door).
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The
   standard sets no number and other browsers allow more (Firefox 16 MiB).

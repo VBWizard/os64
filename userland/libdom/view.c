@@ -95,6 +95,12 @@ static const char *const kViewNames[V_ACCESSORS] = {
     "scrollX", "pageXOffset", "scrollY", "pageYOffset", "innerWidth", "innerHeight",
     "screenX", "screenLeft", "screenY", "screenTop", "outerWidth", "outerHeight"
 };
+// Each accessor's inert answer (inert_rows.txt).
+static const unsigned short kViewInert[V_ACCESSORS] = {
+    D_INERT_WINDOW_SCROLLX, D_INERT_WINDOW_PAGEXOFFSET, D_INERT_WINDOW_SCROLLY, D_INERT_WINDOW_PAGEYOFFSET,
+    D_INERT_WINDOW_INNERWIDTH, D_INERT_WINDOW_INNERHEIGHT, D_INERT_WINDOW_SCREENX, D_INERT_WINDOW_SCREENLEFT,
+    D_INERT_WINDOW_SCREENY, D_INERT_WINDOW_SCREENTOP, D_INERT_WINDOW_OUTERWIDTH, D_INERT_WINDOW_OUTERHEIGHT
+};
 
 // An unrestricted double as CSSOM View normalises one: NaN and the
 // infinities are 0.
@@ -147,27 +153,35 @@ static int scroll_options(JSContext *ctx, JSValueConst options, bool *has_left, 
     return 0;
 }
 
+static const d_owner_t kThrown = {D_OWNER_THROWN};
+
 // The view scrolled to (x, y) through the provider, which clamps it; the
-// layout it made is charged to the script. With no provider, nothing.
-static JSValue view_scroll_to(os64_dom_t *dom, JSContext *ctx, double x, double y)
+// layout it made is charged to the script. With no provider, nothing. The
+// owner's door's answer: LIVE once scrolled.
+static d_owner_t view_scroll_to(os64_dom_t *dom, JSContext *ctx, double x, double y)
 {
-    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
-    if (dom->view.scroll == NULL) return JS_UNDEFINED;
-    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE || dom->view.scroll == NULL) return owner;
+    if (!budget(dom, ctx)) return kThrown;
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) return owner;
     os64_dom_geometry_stats_t cost = {0};
     bool ready = dom->view.scroll(dom->view.opaque, x, y, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
-    if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
-    return JS_UNDEFINED;
+    if (!budget_after(dom, ctx, cost.layouts)) return kThrown;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner;
+    if (!ready) {
+        d_error(ctx, "InvalidStateError", "A current layout could not be produced");
+        return kThrown;
+    }
+    return owner;
 }
 
 // scroll()/scrollTo() and scrollBy(), with two numbers or one dictionary
 // (CSSOM View § The Window's scroll methods). One argument that is not a
 // dictionary is a TypeError, as WebIDL's overloads make it. A smooth
-// scroll is made at once.
-static JSValue scroll_method(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, bool by)
+// scroll is made at once. `row` is the member's inert answer.
+static JSValue scroll_method(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, bool by, unsigned row)
 {
     os64_dom_view_t now = view_now(dom);
     double x = by ? 0 : now.scroll_x, y = by ? 0 : now.scroll_y;
@@ -186,7 +200,8 @@ static JSValue scroll_method(os64_dom_t *dom, JSContext *ctx, int argc, JSValueC
         x += now.scroll_x;
         y += now.scroll_y;
     }
-    return view_scroll_to(dom, ctx, x, y);
+    d_owner_t owner = view_scroll_to(dom, ctx, x, y);
+    return owner.is == D_OWNER_LIVE ? JS_UNDEFINED : d_owner_refusal(ctx, owner, row);
 }
 
 // ── The computed style ──────────────────────────────────────────────────
@@ -266,16 +281,17 @@ void os64_dom_set_style_generation(os64_dom_t *dom, os64_dom_style_generation_t 
     dom->style_generation_opaque = opaque;
 }
 
-// The provider's answer for `element` in the snapshot: 1 when it made
-// one, 0 when it could not make the style current, -1 with an exception
-// pending (the budget, or no room for the snapshot).
-static int snapshot_of(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element)
+// The provider's answer for `element` in the snapshot, the owner's door's
+// answer: on LIVE, `*made` is true when it made one and false when it could
+// not make the style current; THROWN for the budget, or no room for the
+// snapshot.
+static d_owner_t snapshot_of(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, bool *made)
 {
     if (dom->snapshot == NULL) {
         dom->snapshot = d_alloc(dom, sizeof(*dom->snapshot));
         if (dom->snapshot == NULL) {
             d_error(ctx, "QuotaExceededError", "No room for a computed style");
-            return -1;
+            return kThrown;
         }
         dom->snapshot->dom = dom;
     }
@@ -284,16 +300,20 @@ static int snapshot_of(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     s->refused = false;
     s->layouts = s->elapsed_us = 0;
     os64_memset(s->put, 0, sizeof(s->put));
-    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return -1;
+    if (!budget(dom, ctx)) return kThrown;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner;
     bool ready = dom->computed(dom->computed_opaque, element, s);
     d_provider_leave(dom);
     charge(dom, s->layouts, s->elapsed_us);
-    if (!budget_after(dom, ctx, s->layouts) || !d_require_active(dom, ctx)) return -1;
+    if (!budget_after(dom, ctx, s->layouts)) return kThrown;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner;
     if (s->refused) {
         d_error(ctx, "QuotaExceededError", "No room for a computed style");
-        return -1;
+        return kThrown;
     }
-    return ready ? 1 : 0;
+    *made = ready;
+    return owner;
 }
 
 static const char *snapshot_value(const os64_dom_t *dom, int32_t prop, size_t *length)
@@ -308,12 +328,15 @@ static const char *snapshot_value(const os64_dom_t *dom, int32_t prop, size_t *l
 }
 
 /* Resolve Canvas style inputs without a replaceable script getComputedStyle.
- * Detached canvases and hosts without a provider use the specified fallback. */
+ * Detached canvases, hosts without a provider and a retired owner use the
+ * specified fallback. */
 JSValue d_computed_property(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t *node,int32_t prop,const char *fallback)
 {
     dom=d_owner(dom,node);
     if(!d_in_window_tree(dom,node)||!dom->computed)return JS_NewString(ctx,fallback);
-    int made=snapshot_of(dom,ctx,node);if(made<0)return JS_EXCEPTION;
+    bool made=false;d_owner_t owner=snapshot_of(dom,ctx,node,&made);
+    if(owner.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);
+    if(owner.is!=D_OWNER_LIVE)return JS_EXCEPTION;
     size_t length=0;const char *text=made?snapshot_value(dom,prop,&length):"";
     return length?JS_NewStringLen(ctx,text,length):JS_NewString(ctx,fallback);
 }
@@ -562,7 +585,8 @@ static bool computed_empty(os64_dom_t *dom, JSContext *ctx, const DComputed *c)
     return node == NULL || !d_in_window_tree(d_owner(dom, node), node);
 }
 
-static JSValue computed_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, int32_t prop)
+/* A longhand's value for the member whose inert answer is `row`. */
+static JSValue computed_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, int32_t prop, unsigned row)
 {
     if (computed_empty(dom, ctx, c)) return JS_NewString(ctx, "");
     dom = d_owner(dom, d_node(dom, ctx, c->element));
@@ -570,9 +594,10 @@ static JSValue computed_value(os64_dom_t *dom, JSContext *ctx, const DComputed *
         return d_error(ctx, "InvalidStateError", "No style provider is installed");
     const os64_html_node_t *node = d_node(dom, ctx, c->element);
     if (node == NULL) return JS_EXCEPTION;
-    int made = snapshot_of(dom, ctx, node);
-    if (made < 0) return JS_EXCEPTION;
-    if (made == 0) return d_error(ctx, "InvalidStateError", "A current style could not be produced");
+    bool made = false;
+    d_owner_t owner = snapshot_of(dom, ctx, node, &made);
+    if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, row);
+    if (!made) return d_error(ctx, "InvalidStateError", "A current style could not be produced");
     size_t length;
     const char *text = snapshot_value(dom, prop, &length);
     return JS_NewStringLen(ctx, text, length);
@@ -705,7 +730,7 @@ static JSValue transition_value(os64_dom_t *dom, JSContext *ctx, const char *con
  * "", which CSSOM allows of a shorthand and which no page can mistake for
  * a value, where a browser writes most of them out (DEBTS.md: `font`,
  * `flex`, `border`, `background`, grid lines, the elliptical corners). */
-static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, const DShort *s)
+static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, const DShort *s, unsigned row)
 {
     if (s->n == 0 || computed_empty(dom, ctx, c)) return JS_NewString(ctx, "");
     dom = d_owner(dom, d_node(dom, ctx, c->element));
@@ -713,9 +738,10 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
         return d_error(ctx, "InvalidStateError", "No style provider is installed");
     const os64_html_node_t *node = d_node(dom, ctx, c->element);
     if (node == NULL) return JS_EXCEPTION;
-    int made = snapshot_of(dom, ctx, node);
-    if (made < 0) return JS_EXCEPTION;
-    if (made == 0) return d_error(ctx, "InvalidStateError", "A current style could not be produced");
+    bool made = false;
+    d_owner_t owner = snapshot_of(dom, ctx, node, &made);
+    if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, row);
+    if (!made) return d_error(ctx, "InvalidStateError", "A current style could not be produced");
     const char *text[SHORT_PROPS];
     size_t length[SHORT_PROPS];
     bool same = true, spaced = false;
@@ -771,12 +797,13 @@ static const DShort *short_at(int32_t at)
     return NULL;
 }
 
-/* The value a name libgarb reads has here, by its garb_prop_name_at index. */
+/* The value a name libgarb reads has here, by its garb_prop_name_at index.
+ * Every name answers as `color` does for a retired owner. */
 static JSValue computed_name(os64_dom_t *dom, JSContext *ctx, const DComputed *c, int32_t at)
 {
-    if (at < GARB_NPROPS) return computed_value(dom, ctx, c, at);
+    if (at < GARB_NPROPS) return computed_value(dom, ctx, c, at, D_INERT_CSSSTYLEDECLARATION_COLOR);
     const DShort *s = short_at(at);
-    return s != NULL ? short_value(dom, ctx, c, s) : JS_NewString(ctx, "");
+    return s != NULL ? short_value(dom, ctx, c, s, D_INERT_CSSSTYLEDECLARATION_COLOR) : JS_NewString(ctx, "");
 }
 
 /* A computed declaration's answer to CSSStyleDeclaration's members, which
@@ -810,8 +837,9 @@ JSValue d_computed_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, in
         const DShort *s = prop < 0 && garb_prop_known(name.data, name.length, !dom->options.modern)
                         ? short_named(name.data) : NULL;
         d_string_free(dom, &name);
-        return prop >= 0 ? computed_value(dom, ctx, c, prop)
-             : s != NULL ? short_value(dom, ctx, c, s) : JS_NewString(ctx, "");
+        unsigned row = D_INERT_CSSSTYLEDECLARATION_GETPROPERTYVALUE;
+        return prop >= 0 ? computed_value(dom, ctx, c, prop, row)
+             : s != NULL ? short_value(dom, ctx, c, s, row) : JS_NewString(ctx, "");
     }
     default: return JS_ThrowTypeError(ctx, "Unknown CSSStyleDeclaration member");
     }
@@ -1090,20 +1118,22 @@ static bool boxless(const os64_dom_t *dom)
 // the parent's `clip` counting as `hidden`, as the WPT holds it. The body
 // has no box when it is display none or contents, or when its parent (the
 // root, whose own computed display is not the body's) generates none, as
-// `html { display: none }` does. 1, 0, or -1 with an exception pending.
-// With no style provider nothing is known to scroll.
-static int body_scrolls(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *body)
+// `html { display: none }` does. The owner's door's answer, the verdict in
+// `*scrolls` on LIVE. With no style provider nothing is known to scroll.
+static d_owner_t body_scrolls(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *body, bool *scrolls)
 {
-    if (dom->computed == NULL || body->parent == NULL) return 0;
-    int made = snapshot_of(dom, ctx, body);
-    if (made <= 0) return made;
-    if (boxless(dom) || !overflows(dom, false)) return 0;
-    made = snapshot_of(dom, ctx, body->parent);
-    if (made <= 0) return made;
+    *scrolls = false;
+    if (dom->computed == NULL || body->parent == NULL) return (d_owner_t){D_OWNER_LIVE};
+    bool made = false;
+    d_owner_t owner = snapshot_of(dom, ctx, body, &made);
+    if (owner.is != D_OWNER_LIVE || !made) return owner;
+    if (boxless(dom) || !overflows(dom, false)) return owner;
+    if ((owner = snapshot_of(dom, ctx, body->parent, &made)).is != D_OWNER_LIVE || !made) return owner;
     size_t length;
     const char *display = snapshot_value(dom, GARB_DISPLAY, &length);
-    if (length == 0 || os64_strcmp(display, "none") == 0) return 0;
-    return overflows(dom, true) ? 1 : 0;
+    if (length == 0 || os64_strcmp(display, "none") == 0) return owner;
+    *scrolls = overflows(dom, true);
+    return owner;
 }
 
 static JSValue scrolling_element(os64_dom_t *dom, JSContext *ctx)
@@ -1114,8 +1144,10 @@ static JSValue scrolling_element(os64_dom_t *dom, JSContext *ctx)
     }
     const os64_html_node_t *body = body_element(dom);
     if (body == NULL) return JS_NULL;
-    int scrolls = body_scrolls(dom, ctx, body);
-    if (scrolls < 0) return JS_EXCEPTION;
+    bool scrolls = false;
+    // A retired window's body has no layout, so it is not potentially
+    // scrollable: the body (scrolls stays false).
+    if (body_scrolls(dom, ctx, body, &scrolls).is == D_OWNER_THROWN) return JS_EXCEPTION;
     return scrolls ? JS_NULL : d_wrap(dom, ctx, body);
 }
 
@@ -1130,38 +1162,54 @@ enum { SCROLLS_NOTHING, SCROLLS_VIEW, SCROLLS_OWN };
 // namespace, and for the body in quirks mode when it is not potentially
 // scrollable; nothing for another foreign element (outside the geometry
 // contract); else its own scroll container. yonder's geometry snapshot
-// reads by the same rule. -1 with an exception pending.
-static int scroll_owner(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element)
+// reads by the same rule. The owner's door's answer, the choice in
+// `*scrolled` on LIVE.
+static d_owner_t scroll_owner(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, int *scrolled)
 {
-    if (!d_window_document(dom, element)) return SCROLLS_NOTHING;
+    d_owner_t owner = {D_OWNER_LIVE};
+    *scrolled = SCROLLS_NOTHING;
+    if (!d_window_document(dom, element)) return owner;
     bool quirks = dom->document->quirks == OS64_HTML_QUIRKS;
-    if (element == root_element(dom)) return quirks ? SCROLLS_NOTHING : SCROLLS_VIEW;
-    if (element->ns != OS64_HTML_NS_HTML) return SCROLLS_NOTHING;
-    if (quirks && element == body_element(dom)) {
-        int scrolls = body_scrolls(dom, ctx, element);
-        if (scrolls < 0) return -1;
-        if (!scrolls) return SCROLLS_VIEW;
+    if (element == root_element(dom)) {
+        *scrolled = quirks ? SCROLLS_NOTHING : SCROLLS_VIEW;
+        return owner;
     }
-    return SCROLLS_OWN;
+    if (element->ns != OS64_HTML_NS_HTML) return owner;
+    if (quirks && element == body_element(dom)) {
+        bool scrolls = false;
+        if ((owner = body_scrolls(dom, ctx, element, &scrolls)).is != D_OWNER_LIVE) return owner;
+        if (!scrolls) {
+            *scrolled = SCROLLS_VIEW;
+            return owner;
+        }
+    }
+    *scrolled = SCROLLS_OWN;
+    return owner;
 }
 
 // `element` scrolled to (x, y), or by it when `by`: the view, or its own
 // container through the provider, which clamps it. The view's scroll is
-// always given as a place. Answers JS_UNDEFINED or JS_EXCEPTION.
-static JSValue element_scroll_to(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, int owner,
-                                 double x, double y, bool by)
+// always given as a place. The owner's door's answer: LIVE once scrolled.
+static d_owner_t element_scroll_to(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, int scrolled,
+                                   double x, double y, bool by)
 {
-    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
-    if (owner == SCROLLS_VIEW) return view_scroll_to(dom, ctx, x, y);
-    if (owner != SCROLLS_OWN || dom->view.scroll_element == NULL) return JS_UNDEFINED;
-    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner;
+    if (scrolled == SCROLLS_VIEW) return view_scroll_to(dom, ctx, x, y);
+    if (scrolled != SCROLLS_OWN || dom->view.scroll_element == NULL) return owner;
+    if (!budget(dom, ctx)) return kThrown;
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) return owner;
     os64_dom_geometry_stats_t cost = {0};
     bool ready = dom->view.scroll_element(dom->view.opaque, element, x, y, by, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
-    if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
-    return JS_UNDEFINED;
+    if (!budget_after(dom, ctx, cost.layouts)) return kThrown;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner;
+    if (!ready) {
+        d_error(ctx, "InvalidStateError", "A current layout could not be produced");
+        return kThrown;
+    }
+    return owner;
 }
 
 enum { E_LEFT, E_TOP, E_WIDTH, E_HEIGHT, E_SCROLL, E_SCROLL_BY };
@@ -1178,7 +1226,7 @@ static JSValue element_scroll_member(JSContext *ctx, JSValueConst self, int argc
     magic &= ~D_SET;
     if (magic == E_WIDTH || magic == E_HEIGHT) {
         os64_dom_geometry_t g;
-        if (!d_geometry_read(dom, ctx, element, OS64_DOM_NEED_REACH, &g)) return JS_EXCEPTION;
+        if (d_geometry_read(dom, ctx, element, OS64_DOM_NEED_REACH, &g).is == D_OWNER_THROWN) return JS_EXCEPTION;
         return JS_NewInt32(ctx, magic == E_WIDTH ? g.scroll_width : g.scroll_height);
     }
     // The setters and the methods read their arguments before anything
@@ -1197,8 +1245,12 @@ static JSValue element_scroll_member(JSContext *ctx, JSValueConst self, int argc
         return JS_EXCEPTION;
     }
     dom = d_owner(dom, element);
-    int owner = scroll_owner(dom, ctx, element);
-    if (owner < 0) return JS_EXCEPTION;
+    // A retired owner's: the setters do nothing, the methods their rows.
+    unsigned row = set ? (magic == E_LEFT ? D_INERT_ELEMENT_SET_SCROLLLEFT : D_INERT_ELEMENT_SET_SCROLLTOP)
+                 : magic == E_SCROLL_BY ? D_INERT_ELEMENT_SCROLLBY : D_INERT_ELEMENT_SCROLL;
+    int owner = SCROLLS_NOTHING;
+    d_owner_t door = scroll_owner(dom, ctx, element, &owner);
+    if (door.is != D_OWNER_LIVE) return d_owner_refusal(ctx, door, row);
     if (owner == SCROLLS_NOTHING) return JS_UNDEFINED;
     // An element's door is never handed a place read back through the
     // integer getter, which could move it by a rounding: an axis the call
@@ -1209,12 +1261,14 @@ static JSValue element_scroll_member(JSContext *ctx, JSValueConst self, int argc
     if (owner == SCROLLS_OWN) {
         if (!has_x) x = NAN;
         if (!has_y) y = NAN;
-        return element_scroll_to(dom, ctx, element, owner, x, y, by);
+        door = element_scroll_to(dom, ctx, element, owner, x, y, by);
+    } else {
+        os64_dom_view_t now = view_now(dom);
+        x = !has_x ? now.scroll_x : by ? x + now.scroll_x : x;
+        y = !has_y ? now.scroll_y : by ? y + now.scroll_y : y;
+        door = element_scroll_to(dom, ctx, element, owner, x, y, false);
     }
-    os64_dom_view_t now = view_now(dom);
-    x = !has_x ? now.scroll_x : by ? x + now.scroll_x : x;
-    y = !has_y ? now.scroll_y : by ? y + now.scroll_y : y;
-    return element_scroll_to(dom, ctx, element, owner, x, y, false);
+    return door.is == D_OWNER_LIVE ? JS_UNDEFINED : d_owner_refusal(ctx, door, row);
 }
 
 /* The element scroll row (modern.c): scrollLeft and scrollTop given their
@@ -1322,13 +1376,16 @@ static double align_axis(double at, double view, double b0, double b1, int how)
 }
 
 // The scroll itself: the provider's `reveal`, or with none the view moved
-// to show the element's rectangle. JS_UNDEFINED or JS_EXCEPTION.
-static JSValue reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, const os64_dom_reveal_t *how)
+// to show the element's rectangle. The owner's door's answer: LIVE once
+// made.
+static d_owner_t reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
+                        const os64_dom_reveal_t *how)
 {
+    d_owner_t owner;
     if (dom->view.reveal == NULL) {
         os64_dom_geometry_t g;
-        if (!d_geometry_read(dom, ctx, element, OS64_DOM_NEED_ALL, &g)) return JS_EXCEPTION;
-        if (!g.boxed) return JS_UNDEFINED;
+        if ((owner = d_geometry_read(dom, ctx, element, OS64_DOM_NEED_ALL, &g)).is != D_OWNER_LIVE) return owner;
+        if (!g.boxed) return owner;
         os64_dom_view_t now = view_now(dom);
         double x = align_axis(now.scroll_x, now.width, now.scroll_x + g.x, now.scroll_x + g.x + g.width,
                               how->inline_axis);
@@ -1336,15 +1393,20 @@ static JSValue reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *e
                               how->block);
         return view_scroll_to(dom, ctx, x, y);
     }
-    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
-    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner;
+    if (!budget(dom, ctx)) return kThrown;
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) return owner;
     os64_dom_geometry_stats_t cost = {0};
     bool ready = dom->view.reveal(dom->view.opaque, element, how, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
-    if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
-    return JS_UNDEFINED;
+    if (!budget_after(dom, ctx, cost.layouts)) return kThrown;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner;
+    if (!ready) {
+        d_error(ctx, "InvalidStateError", "A current layout could not be produced");
+        return kThrown;
+    }
+    return owner;
 }
 
 // The promise's resolving functions kept for the next view step, which the
@@ -1399,7 +1461,8 @@ static JSValue scroll_result(JSContext *ctx)
  * view settles at once. A target outside the window's tree (detached, or
  * in a document of its own) makes no scroll and settles at the step;
  * a connected element with no box is asked about, since knowing it has
- * none takes the layout. A failure, in converting the argument, in
+ * none takes the layout. A retired window's call makes no scroll and its
+ * promise is never settled, as Chrome's is not. A failure, in converting the argument, in
  * making the scroll (the host's service inactive, no layout to be had)
  * or in making the result or keeping the promise, rejects the promise
  * (WebIDL: an operation returning a promise turns its exceptions into
@@ -1432,10 +1495,11 @@ JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
         } else settled = JS_EXCEPTION;
         JS_FreeValue(ctx, result);
     } else if (!failed) {
-        if (d_in_window_tree(dom, node)) settled = reveal(dom, ctx, node, &how);
-        if (!JS_IsException(settled)) {
-            if (reveal_keep(dom, ctx, resolving) < 0) settled = JS_EXCEPTION;
-        }
+        d_owner_t owner = {D_OWNER_LIVE};
+        if (d_in_window_tree(dom, node)) owner = reveal(dom, ctx, node, &how);
+        if (owner.is == D_OWNER_THROWN) settled = JS_EXCEPTION;
+        // A retired window's view takes no step: its promise is never settled.
+        else if (owner.is == D_OWNER_LIVE && reveal_keep(dom, ctx, resolving) < 0) settled = JS_EXCEPTION;
         if (JS_IsException(settled) && d_exception_catchable(ctx)) {
             failed = true;
             refusal = JS_GetException(ctx);
@@ -1527,8 +1591,10 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         JS_FreeValue(ctx, global);
         return done < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
+    // scroll() and scrollTo() are one operation, and one answer.
     if (magic == V_SCROLL_TO || magic == V_SCROLL_BY)
-        return scroll_method(dom, ctx, argc, argv, magic == V_SCROLL_BY);
+        return scroll_method(dom, ctx, argc, argv, magic == V_SCROLL_BY,
+                             magic == V_SCROLL_BY ? D_INERT_WINDOW_SCROLLBY : D_INERT_WINDOW_SCROLLTO);
     /* window.focus() and blur(): the window a page is shown in is the
      * person's to raise or leave, so both do nothing here (HTML: blur()'s
      * steps are to do nothing; focus() on a top-level window only
@@ -1550,7 +1616,8 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
             if (n->kind == OS64_HTML_ELEMENT) return d_wrap(dom, ctx, n);
         return JS_NULL;
     }
-    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
     if (magic >= V_SCREEN_X && magic <= V_SCREEN_TOP) {
         // The window's place, asked of the host at each read: it is not
         // part of the view (view_now), which a page may read many times a
@@ -1560,11 +1627,11 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
             dom->view.position(dom->view.opaque, &x, &y);
             d_provider_leave(dom);
         }
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
         return JS_NewInt32(ctx, magic <= V_SCREEN_LEFT ? x : y);
     }
     os64_dom_view_t v = view_now(dom);
-    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
     switch (magic) {
     case V_SCROLL_X: case V_PAGE_X_OFFSET: return JS_NewFloat64(ctx, v.scroll_x);
     case V_SCROLL_Y: case V_PAGE_Y_OFFSET: return JS_NewFloat64(ctx, v.scroll_y);
@@ -1767,7 +1834,11 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         if (argc < 1) return JS_ThrowTypeError(ctx, "matchMedia needs a query");
         DString query = {0};
         if (!d_string(dom, ctx, argv[0], &query)) return JS_EXCEPTION;
-        if (!d_require_active(dom, ctx)) { d_string_free(dom, &query); return JS_EXCEPTION; }
+        d_owner_t owner = d_owner_live(dom, ctx);
+        if (owner.is != D_OWNER_LIVE) {
+            d_string_free(dom, &query);
+            return d_owner_refusal(ctx, owner, D_INERT_WINDOW_MATCHMEDIA);
+        }
         media_sweep(dom);
         // Serialised once, into the binding's own storage (media_grow);
         // NULL is a list libgarb could not read whole.
@@ -1796,7 +1867,11 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         m->media = media;
         os64_dom_view_t v = view_now(dom);
         m->matches = media_matches(dom, m, &v);
-        if (!d_require_active(dom, ctx)) { JS_FreeValue(ctx, object); media_free(dom, m); return JS_EXCEPTION; }
+        if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+            JS_FreeValue(ctx, object);
+            media_free(dom, m);
+            return d_owner_refusal(ctx, owner, D_INERT_WINDOW_MATCHMEDIA);
+        }
         if (dom->media_last != NULL) dom->media_last->next = m;
         else dom->media = m;
         dom->media_last = m;
@@ -1809,11 +1884,15 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     switch (magic) {
     case M_MEDIA: return JS_NewString(ctx, m->media);
     case M_MATCHES: {
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
-        os64_dom_view_t v = view_now(dom);
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
-        bool matches = media_matches(dom, m, &v);
-        return d_require_active(dom, ctx) ? JS_NewBool(ctx, matches) : JS_EXCEPTION;
+        d_owner_t owner = d_owner_live(dom, ctx);
+        if (owner.is == D_OWNER_LIVE) {
+            os64_dom_view_t v = view_now(dom);
+            if ((owner = d_owner_live(dom, ctx)).is == D_OWNER_LIVE) {
+                bool matches = media_matches(dom, m, &v);
+                if ((owner = d_owner_live(dom, ctx)).is == D_OWNER_LIVE) return JS_NewBool(ctx, matches);
+            }
+        }
+        return d_owner_refusal(ctx, owner, D_INERT_MEDIAQUERYLIST_MATCHES);
     }
     case M_ADD_LISTENER: case M_REMOVE_LISTENER:
         return d_listener_change(dom, ctx, self, argc > 0 ? argv[0] : JS_UNDEFINED, magic == M_ADD_LISTENER);

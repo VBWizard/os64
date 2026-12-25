@@ -2166,7 +2166,7 @@ and `d_origin_binding` for a question of origin, which a retired realm
 still answers until its page goes. `member_access` asks the second, so a
 retired caller is judged by its origin alone; each act it then reaches asks
 its own gate (`location_member`, `d_window_post_message`, the opened
-window's handle, the members' `d_require_active`).
+window's handle, the owner's door each member asks, `d_owner_live`).
 
 ### The media row
 

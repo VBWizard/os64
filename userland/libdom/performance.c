@@ -155,28 +155,32 @@ void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DO
     *type = t.type;
 }
 
-/* now() of a window whose host has let it go (a removed frame's, read by
- * its parent), on its own origin as Chrome's keeps ticking: the clock is
- * read through a member of its cluster that still delivers, since every
+/* The time of a window whose host has let it go (a removed frame's, read
+ * by its parent), on its own origin as Chrome's keeps ticking: the clock
+ * is read through a member of its cluster that still delivers, since every
  * member reads the one host clock their origins are compared on, and the
- * window's own host may be gone. With no such member it throws as the
- * window's other members do. */
-static bool retired_time(os64_dom_t *dom, JSContext *ctx, double *time)
+ * window's own host may be gone. With no such member there is no clock to
+ * read, and the time is 0. */
+static double retired_time(os64_dom_t *dom)
 {
     os64_dom_cluster_t *cluster = dom->cluster;
     for (size_t i = 0; cluster != NULL && i < cluster->count; ++i)
-        if (cluster->members[i] != dom && d_delivery_active(cluster->members[i])) {
-            *time = d_performance_at(dom, d_host_now_us(cluster->members[i]));
-            return true;
-        }
-    return d_require_active(dom, ctx);
+        if (cluster->members[i] != dom && d_delivery_active(cluster->members[i]))
+            return d_performance_at(dom, d_host_now_us(cluster->members[i]));
+    return 0;
 }
 
-static bool current_time(os64_dom_t *dom, JSContext *ctx, double *time)
+/* The window's time now, through the owner's door: a retired window's is
+ * retired_time's. On THROWN the exception is pending. */
+static d_owner_t current_time(os64_dom_t *dom, JSContext *ctx, double *time)
 {
-    if (!d_require_active(dom, ctx)) return false;
-    *time = d_performance_now(dom);
-    return d_require_active(dom, ctx);
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is == D_OWNER_LIVE) {
+        *time = d_performance_now(dom);
+        owner = d_owner_live(dom, ctx);
+    }
+    if (owner.is == D_OWNER_INERT) *time = retired_time(dom);
+    return owner;
 }
 
 /* An attribute of `timing`'s, as milliseconds since the Unix epoch
@@ -647,10 +651,14 @@ static int queue_task(os64_dom_t *dom, JSContext *ctx)
     if (!d_delivery_active(dom) || dom->performance_task_queued) return 0;
     JSValue data[1] = {dom->anchor->value};
     JSValue fired = JS_NewCFunctionData(ctx, observer_task, 0, 0, 1, data);
-    if (!JS_IsException(fired) && d_timer_add(dom, ctx, fired, 0) != 0) {
+    uint32_t timer;
+    d_owner_t owner = {D_OWNER_THROWN};
+    if (!JS_IsException(fired)) owner = d_timer_add(dom, ctx, fired, 0, &timer);
+    if (owner.is == D_OWNER_LIVE) {
         dom->performance_task_queued = true;
         return 0;
     }
+    if (owner.is == D_OWNER_INERT) return 0;
     if (!d_exception_catchable(ctx)) return -1;
     JS_FreeValue(ctx, JS_GetException(ctx));
     return 0;
@@ -776,7 +784,7 @@ static JSValue mark_make(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype
         goto done;
     }
     if (JS_IsUndefined(start)) {
-        if (!current_time(dom, ctx, &time)) goto done;
+        if (current_time(dom, ctx, &time).is == D_OWNER_THROWN) goto done;
     }
     else if (time < 0) {
         JS_ThrowTypeError(ctx, "A mark's startTime may not be negative");
@@ -862,7 +870,7 @@ static JSValue measure(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *
         ok = mark_time(dom, ctx, member[3], &begin);
         if (ok == 0) ok = duration_time(ctx, duration);
         end = begin + duration;
-    } else if (!current_time(dom, ctx, &end)) ok = -1;
+    } else if (current_time(dom, ctx, &end).is == D_OWNER_THROWN) ok = -1;
     JS_FreeValue(ctx, end_mark);
     if (ok == 0) {
         if (has_start) ok = mark_time(dom, ctx, member[3], &begin);
@@ -1038,8 +1046,8 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     switch (magic) {
     case M_NOW: {
         double time;
-        bool read = d_delivery_active(dom) ? current_time(dom, ctx, &time) : retired_time(dom, ctx, &time);
-        return read ? JS_NewFloat64(ctx, time) : JS_EXCEPTION;
+        if (current_time(dom, ctx, &time).is == D_OWNER_THROWN) return JS_EXCEPTION;
+        return JS_NewFloat64(ctx, time);
     }
     case M_TIME_ORIGIN: return JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us));
     case M_TIMING: return JS_DupValue(ctx, dom->performance_timing->value);
@@ -1371,8 +1379,9 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) goto failed;
     /* A callback that can never run (d_capture_retired) is kept, and its
-     * delivery refused. */
-    if (!d_require_active(dom, ctx)) {
+     * delivery refused; a retired window's observer is made as a live
+     * one's is, and never delivers. */
+    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }

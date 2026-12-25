@@ -149,9 +149,10 @@ static JSValue prepared_filter(JSContext *ctx, JSValueConst filter, void *opaque
     else { self = filter; method = JS_GetPropertyStr(ctx, filter, "acceptNode"); }
     if (JS_IsException(method)) return method;
     JSValue result = JS_EXCEPTION;
-    /* Getter reentry can retire captured settings or adopt the candidate. */
+    /* Getter reentry can retire captured settings or adopt the candidate.
+     * A retired node's document still has its tree, and the walk goes on. */
     if (!d_synchronous_live(ctx, &call->walk->callback) ||
-        !d_require_active(d_owner(call->dom, call->node), ctx)) goto done;
+        d_owner_live(d_owner(call->dom, call->node), ctx).is == D_OWNER_THROWN) goto done;
     if (!JS_IsFunction(ctx, method)) {
         result = JS_ThrowTypeError(ctx, "The NodeFilter's acceptNode is not a function");
         goto done;
@@ -177,7 +178,9 @@ done:
  * the object, and a filter that runs this walker again is an
  * InvalidStateError. A retained traversal without a filter remains a pure
  * tree operation. A filter whose node's document is inactive is refused
- * with InvalidStateError; a captured filter of a retired realm throws
+ * with InvalidStateError, and one whose node's window has retired is
+ * asked as a live one's is (the tree is still there, as Chrome walks it);
+ * a captured filter of a retired realm throws
  * Chrome's plain Error (d_synchronous_invoke), and an uncaptured one
  * whose realm can no longer run is refused with InvalidStateError. */
 static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_html_node_t *node)
@@ -189,7 +192,7 @@ static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_htm
     /* whatToShow's bit for a node is its nodeType's, less one. */
     if ((w->what & (1u << (d_node_type(node) - 1))) == 0) return FILTER_SKIP;
     if (JS_IsNull(w->callback.captured.value)) return FILTER_ACCEPT;
-    if (!d_require_active(d_owner(dom, node), ctx)) return -1;
+    if (d_owner_live(d_owner(dom, node), ctx).is == D_OWNER_THROWN) return -1;
     if (w->callback.captured.runtime) {
         FilterCall call = {dom, w, node};
         w->active = true;

@@ -417,13 +417,19 @@ static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clo
 /* port.postMessage with the partner far: written in the port's binding,
  * then posted down the lane by far_post. A port the page's getters close
  * or ship during the write posts nothing, and its list is left as it
- * was. */
+ * was; so does one whose window the write retired, answering its row. */
 static JSValue port_post_far(os64_dom_t *dom, JSContext *ctx, DPort *p, JSValueConst value, JSValue *transfer,
                              size_t count)
 {
     DClone *clone = d_clone_write(dom, ctx, value, transfer, count);
     int result = clone != NULL ? 1 : -1;
-    if (result > 0 && !d_require_active(dom, ctx)) result = -1;
+    d_owner_t owner = result > 0 ? d_owner_live(dom, ctx) : (d_owner_t){D_OWNER_THROWN};
+    if (owner.is == D_OWNER_INERT) {
+        d_clone_free(dom->engine, clone);
+        d_sequence_free(ctx, transfer, count);
+        return d_inert(ctx, D_INERT_MESSAGECHANNEL_POSTMESSAGE);
+    }
+    if (owner.is != D_OWNER_LIVE) result = -1;
     DPort *partner = result > 0 && !p->closed && !p->shipped ? port_of(p->partner) : NULL;
     if (partner != NULL && partner->far != NULL) {
         DFarPost post = {.provider = dom, .link = partner->far->link, .worker = partner->far->worker,

@@ -307,11 +307,29 @@ bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, cons
     return layouts != 0 ? d_work_check(dom, ctx, message) : d_work(dom, ctx, D_WORK_ANSWERED, message);
 }
 
-bool d_require_active(os64_dom_t *dom, JSContext *ctx)
+void d_quiet_act(os64_dom_t *dom)
 {
-    if (d_delivery_active(dom)) return true;
+    if (dom && dom->cluster) dom->cluster->quiet_acts++;
+}
+
+/* The door's refusal, reached only when d_delivery_active said no: INERT
+ * for a retired realm whose binding is otherwise sound, THROWN for every
+ * other state (the lifecycle table: F36B's design state, PR (2)). */
+static d_owner_t owner_refused(os64_dom_t *dom, JSContext *ctx)
+{
+    if (dom && !dom->closed && !dom->installing && os64_js_realm_is_retired(dom->realm) &&
+        !(dom->cluster && (dom->cluster->poisoned || dom->cluster->drained || dom->cluster->recovering))) {
+        d_quiet_act(dom);
+        return (d_owner_t){D_OWNER_INERT};
+    }
     d_error(ctx, "InvalidStateError", "The document's host service is inactive");
-    return false;
+    return (d_owner_t){D_OWNER_THROWN};
+}
+
+d_owner_t d_owner_live(os64_dom_t *dom, JSContext *ctx)
+{
+    if (d_delivery_active(dom)) return (d_owner_t){D_OWNER_LIVE};
+    return owner_refused(dom, ctx);
 }
 
 void d_provider_hold(os64_dom_t *dom)
@@ -327,11 +345,32 @@ bool d_provider_enter(os64_dom_t *dom)
     return true;
 }
 
-bool d_provider_begin(os64_dom_t *dom, JSContext *ctx)
+d_owner_t d_owner_borrow(os64_dom_t *dom, JSContext *ctx)
 {
-    if (d_provider_enter(dom)) return true;
-    d_error(ctx, "InvalidStateError", "The document's host service is inactive");
-    return false;
+    if (d_provider_enter(dom)) return (d_owner_t){D_OWNER_LIVE};
+    return owner_refused(dom, ctx);
+}
+
+#include "inert.inc"
+
+JSValue d_inert(JSContext *ctx, unsigned row)
+{
+    switch (row < D_INERT_ROWS ? kInertAnswer[row] : D_INERT_IS_OBJECT) {
+    case D_INERT_IS_UNDEFINED: return JS_UNDEFINED;
+    case D_INERT_IS_NULL: return JS_NULL;
+    case D_INERT_IS_ZERO: return JS_NewInt32(ctx, 0);
+    case D_INERT_IS_FALSE: return JS_FALSE;
+    case D_INERT_IS_TRUE: return JS_TRUE;
+    case D_INERT_IS_EMPTY_STRING: return JS_NewStringLen(ctx, "", 0);
+    case D_INERT_IS_EMPTY_ARRAY: return JS_NewArray(ctx);
+    case D_INERT_IS_THROW_SECURITY: return d_error(ctx, "SecurityError", "The document is no longer active");
+    case D_INERT_IS_THROW_INVALID_STATE: return d_error(ctx, "InvalidStateError", "The document is no longer active");
+    case D_INERT_IS_THROW_NETWORK: return d_error(ctx, "NetworkError", "The document is no longer active");
+    }
+    /* A row whose answer is an object is the member's to make: asking for
+     * it here is the member's mistake, which the frames door's inert case
+     * names by its row. */
+    return JS_ThrowInternalError(ctx, "no primitive inert answer for row %u", row);
 }
 
 void d_provider_leave(os64_dom_t *dom)
@@ -469,7 +508,7 @@ static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin,
      * retired caller is the member's own gate: an act that names the
      * caller (a navigation's source, a message's source, a callback the
      * caller made) asks the caller's liveness there, and an act on a
-     * retired target asks the target's (d_require_active and its kin). */
+     * retired target asks the target's (the owner's door, d_owner_live). */
     os64_js_realm_t *realm = os64_js_query_origin_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     os64_dom_t *source = NULL;
     for (size_t i = 0; realm && i < target->cluster->count; ++i)
@@ -972,13 +1011,20 @@ static JSValue dialog(JSContext *ctx, JSValueConst self, int argc,
         d_string_free(dom, &initial);
     }
     /* HTML's simple dialogs return at once, showing nothing, in a document
-     * whose sandbox refuses it modals: confirm answers false, prompt null. */
+     * whose sandbox refuses it modals, and in one that is not fully active
+     * (a retired window's): confirm answers false, prompt null. */
     if (d_sandboxed(dom, WAY_SANDBOX_MODALS))
         d_sandbox_refused(dom, WAY_SANDBOX_MODALS, "a modal dialog (the sandbox has no allow-modals)");
     else if (magic == 0 && dom->options.alert != NULL) {
-        if (!d_provider_begin(dom, ctx)) { d_string_free(dom, &message); return JS_EXCEPTION; }
-        dom->options.alert(dom->options.alert_opaque, message.data != NULL ? message.data : "", message.length);
-        d_provider_leave(dom);
+        d_owner_t owner = d_owner_borrow(dom, ctx);
+        if (owner.is == D_OWNER_THROWN) {
+            d_string_free(dom, &message);
+            return JS_EXCEPTION;
+        }
+        if (owner.is == D_OWNER_LIVE) {
+            dom->options.alert(dom->options.alert_opaque, message.data != NULL ? message.data : "", message.length);
+            d_provider_leave(dom);
+        }
     }
     d_string_free(dom, &message);
     return magic == 1 ? JS_FALSE : magic == 2 ? JS_NULL : JS_UNDEFINED;
@@ -1537,7 +1583,11 @@ os64_dom_cluster_t *os64_dom_cluster_create_with_browser_jobs(os64_js_runtime_t 
 static JSValue import_base(JSContext *ctx, void *opaque)
 {
     os64_dom_t *dom = opaque;
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    /* A retired window imports nothing: its import() is refused, as a
+     * live one's whose service has gone is. */
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is == D_OWNER_INERT) return d_error(ctx, "InvalidStateError", "The document is no longer active");
+    if (owner.is != D_OWNER_LIVE) return JS_EXCEPTION;
     /* A worker's base URL is its own: it has no document to give a <base>. */
     JSValue result = d_is_worker(dom) ? JS_NewString(ctx, dom->url != NULL ? dom->url : "about:blank")
                                       : d_base_uri(dom, ctx, dom->document->document);
@@ -1907,9 +1957,10 @@ static void departure_detach(os64_dom_t *dom)
 {
     /* The arena may go before the binding does. A removed frame's realm
      * still runs its promise jobs until its cluster drains, but a writer
-     * opened again asks d_require_active, which a departed binding fails,
-     * and an observation is counted no more once frame_observing_released
-     * is set, so nothing reopens what this closes. */
+     * opened again asks the owner's door, which a departed binding never
+     * passes (implementation.c writer_admit), and an observation is
+     * counted no more once frame_observing_released is set, so nothing
+     * reopens what this closes. */
     d_writers_abandon(dom);
     d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host

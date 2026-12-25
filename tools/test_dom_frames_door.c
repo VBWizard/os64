@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test_dom_frames_door_inert.inc"
+
 typedef void (*door_check_fn)(int passed, const char *name);
 typedef bool (*door_settled_fn)(void);
 /* The binding's `after`th allocation from now fails, and must: an arm no
@@ -4194,6 +4196,179 @@ static bool door_geometry(void *opaque, const os64_html_node_t *node, os64_dom_g
     return true;
 }
 
+/* THE INERT TABLE'S ROWS, CALLED (F36B PR (2)): the frame's objects and
+ * constructors are taken as the frames-f3 W probe takes them, the frame is
+ * removed, and every row of inert_rows.txt (door_inert_rows, generated) is
+ * called as the probe called it: a member read or called with the probe's
+ * arguments, a setter assigned, a constructor kept and made, and a member
+ * of what it made. Each answer is put in the probe's words (a primitive's
+ * kind, "[object X]", "ok", "throws <Name> <realm>") and compared with the
+ * row's. A row the case cannot call fails it, as does an object or a
+ * constructor of the generator's lists it did not take. Then the quiet-act
+ * count: one more for each door answer and each retired registration. */
+static const char door_inert_take[] =
+    "const w=frames[0],d=w.document,t=g=>{try{return g()}catch(e){return null}};"
+    "const x={Error:w.Error,DOMException:w.DOMException};"
+    "x.mark=t(()=>{const i=d.createElement('i');d.body.appendChild(i);return i});"
+    "x.canvas=t(()=>{const c=d.createElement('canvas');c.width=c.height=4;d.body.appendChild(c);return c});"
+    "x.ceClass=t(()=>w.Function('return class extends HTMLElement {}')());"
+    "const o={win:w,doc:d,body:d.body,nav:t(()=>w.navigator),screen:t(()=>w.screen),perf:t(()=>w.performance),"
+    "local:t(()=>w.localStorage),session:t(()=>w.sessionStorage),sel:t(()=>w.getSelection()),"
+    "mql:t(()=>w.matchMedia('(min-width: 1px)')),hist:t(()=>w.history),crypto:t(()=>w.crypto),"
+    "range:t(()=>d.createRange()),xhr:t(()=>new w.XMLHttpRequest()),style:t(()=>w.getComputedStyle(d.body)),"
+    "mo:t(()=>new w.MutationObserver(()=>{})),ro:t(()=>new w.ResizeObserver(()=>{})),"
+    "io:t(()=>new w.IntersectionObserver(()=>{})),anim:t(()=>x.mark.animate([{opacity:0},{opacity:1}],100000)),"
+    "walker:t(()=>d.createTreeWalker(d.body)),vv:t(()=>w.visualViewport),ce:t(()=>w.customElements),"
+    "ms:t(()=>w.navigator.mediaSession),impl:t(()=>d.implementation),canvas:x.canvas,"
+    "ctx2d:t(()=>x.canvas.getContext('2d')),"
+    "img:t(()=>{const i=d.createElement('img');d.body.appendChild(i);return i}),uad:t(()=>w.navigator.userAgentData)};"
+    "const C={};for(const n of ctors.split(' '))C[n]=t(()=>w[n]);"
+    "for(const n of objects.split(' '))assert(n in o,'the case takes the object '+n);"
+    "for(const n of ctors.split(' '))assert(n in C,'the case keeps the constructor '+n);"
+    /* The probe calls an operation after the ones before it by name; send
+     * after open is the one the rows depend on. */
+    "o.xhr.open('GET','f37_echo.txt');"
+    "globalThis.inert={x,o,C};globalThis.dead=w.Function('return ()=>{}')();";
+
+static const char door_inert_call[] =
+    "const {x,o,C}=inert;"
+    "const fmt=v=>v===undefined?'undefined':v===null?'null':typeof v==='boolean'?String(v):"
+    "typeof v==='number'?(v===0?(1/v<0?'-0':'0'):v!==v?'NaN':'number'):"
+    "typeof v==='string'?(v===''?'\"\"':'string'):typeof v==='function'?'function':"
+    "Array.isArray(v)?'array:'+v.length:Object.prototype.toString.call(v);"
+    "const thrown=e=>'throws '+(e&&e.name?e.name:typeof e)+' '+"
+    "(e instanceof Error||e instanceof DOMException?'page':e instanceof x.Error||e instanceof x.DOMException?'frame':'other');"
+    /* The probe's arguments for the members the rows name (f36w_probe.js
+     * argsFor); a member it gave none is called with none. */
+    "const args=(holder,m)=>({setTimeout:[()=>{},50],setInterval:[()=>{},50],requestAnimationFrame:[()=>{}],"
+    "requestIdleCallback:[()=>{}],queueMicrotask:[()=>{}],matchMedia:['(min-width: 1px)'],"
+    "fetch:['f37_echo.txt'],scrollTo:[0,0],scrollBy:[0,0],scroll:[0,0],getPropertyValue:['color'],"
+    "elementFromPoint:[1,1],elementsFromPoint:[1,1],getItem:['k'],removeItem:['k'],setItem:['k','v'],key:[0],"
+    "define:['x-inert-'+(++inert.defined),x.ceClass],updatePlaybackRate:[1],animate:[[{opacity:0},{opacity:1}],1000],"
+    "mark:['m'],measure:['m'],measureText:['x'],fillText:['x',0,0],drawImage:[x.canvas,0,0],"
+    "postMessage:holder==='win'?['w','*']:['m']})[m]||[];"
+    "const SETS={'body scrollLeft':1,'body scrollTop':1,'doc cookie':'f36w=1','win onmessage':null,"
+    "'anim startTime':0};"
+    "const CTOR_ARGS={MutationObserver:[()=>{}],ResizeObserver:[()=>{}],IntersectionObserver:[()=>{}],"
+    "PerformanceObserver:[()=>{}]};"
+    "const CTOR_MEMBER={'MessageChannel port1.postMessage()':m=>m.port1.postMessage('m'),"
+    "'MediaSource addSourceBuffer()':m=>m.addSourceBuffer('video/mp4; codecs=\"avc1.42E01E\"')};"
+    "inert.defined=0;"
+    "const call=key=>{let p;"
+    "if(p=key.match(/^set (\\w+) ([\\w$]+)$/)){const k=p[1]+' '+p[2];"
+    "assert(k in SETS,'a setter the case knows: '+k);"
+    "try{o[p[1]][p[2]]=SETS[k];return 'ok'}catch(e){return thrown(e)}}"
+    "if(p=key.match(/^ctor (\\w+)(?: (.+))?$/)){let made;"
+    "try{made=new C[p[1]](...(CTOR_ARGS[p[1]]||[]))}catch(e){return thrown(e)}"
+    "if(!p[2])return fmt(made);const k=p[1]+' '+p[2];assert(k in CTOR_MEMBER,'a member the case knows: '+k);"
+    "try{return fmt(CTOR_MEMBER[k](made))}catch(e){return thrown(e)}}"
+    "p=key.match(/^(\\w+) ([\\w$]+)(\\(\\))?$/);assert(p,'a key the case can call: '+key);"
+    "const h=o[p[1]];assert(h!==null&&h!==undefined,'the object '+p[1]+' was taken');"
+    /* As the probe found a member: an object whose own names refuse (a
+     * retired Storage) still has its prototypes' members called. */
+    "let q=h,dsc;while(q){try{dsc=Object.getOwnPropertyDescriptor(q,p[2])}catch(e){dsc=undefined}"
+    "if(dsc)break;q=Object.getPrototypeOf(q)}"
+    "assert(dsc,p[1]+' has '+p[2]);"
+    "try{if(p[3])return fmt(dsc.value.apply(h,args(p[1],p[2])));"
+    "return fmt(dsc.get?dsc.get.call(h):dsc.value)}catch(e){return thrown(e)}};"
+    "const wrong=[];let n=0;"
+    "for(const r of rows){const at=r.lastIndexOf(' = '),key=r.slice(0,at),want=r.slice(at+3);"
+    "const got=call(key);n++;if(got!==want)wrong.push(key+': '+got+', the row says '+want)}"
+    "assert(n===rows.length&&n>0,'every row called');"
+    "assert(wrong.length===0,wrong.join('; '));";
+
+/* A style that puts nothing: every property reads "" while the window lives. */
+static bool door_no_style(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out)
+{
+    (void)opaque; (void)element; (void)out;
+    return true;
+}
+
+static void door_inert_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorStore store = {0};
+    DoorJar jar = {0};
+    door_ranges = true;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door inert: parent");
+    os64_dom_set_user_agent(page.binding, door_chrome_agent, NULL);
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    /* The frame has MediaSource, as Chrome's does, so its rows are called. */
+    door_media_source = true;
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    door_media_source = false;
+    os64_dom_set_user_agent(first.binding, door_chrome_agent, NULL);
+    door_providers(first.binding, &store, &jar);
+    DoorMeasure inner = {.view_w = 200, .view_h = 100};
+    os64_dom_view_provider_t view = {.read = door_view, .opaque = &inner};
+    os64_dom_set_view(first.binding, &view);
+    os64_dom_set_geometry(first.binding, door_geometry, NULL);
+    os64_dom_set_computed(first.binding, door_no_style, NULL);
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door inert: a same-origin child");
+    /* The lists and the rows reach the script as JSON strings. */
+    size_t cap = sizeof(door_inert_objects) + sizeof(door_inert_ctors) + 64;
+    for (size_t i = 0; i < sizeof(door_inert_rows) / sizeof(door_inert_rows[0]); i++)
+        cap += 2 * strlen(door_inert_rows[i]) + 4;
+    char *rows = malloc(cap), *at = rows;
+    if (!rows) abort();
+    at += sprintf(at, "const objects='%s',ctors='%s',rows=[", door_inert_objects, door_inert_ctors);
+    for (size_t i = 0; i < sizeof(door_inert_rows) / sizeof(door_inert_rows[0]); i++) {
+        *at++ = '"';
+        for (const char *c = door_inert_rows[i]; *c; c++) {
+            if (*c == '"' || *c == '\\') *at++ = '\\';
+            *at++ = *c;
+        }
+        *at++ = '"';
+        *at++ = ',';
+    }
+    at += sprintf(at, "];");
+    size_t length = strlen(rows) + sizeof(door_inert_take) + sizeof(door_inert_call);
+    char *take = malloc(length), *call = malloc(length);
+    if (!take || !call) abort();
+    snprintf(take, length, "%s%s", rows, door_inert_take);
+    snprintf(call, length, "%s%s", rows, door_inert_call);
+    door_run(page.realm, take, "frames door inert: the frame's objects and constructors taken");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door inert: the frame is removed");
+    door_run(page.realm, call, "frames door inert: every row answers as Chrome 159 did");
+    /* What the rows started (a fetch's rejection, a decode) settles. */
+    for (unsigned turn = 0; turn < 3; turn++) {
+        os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out);
+        os64_dom_animation_fire(page.binding, UINT64_MAX / 2, 16667, &out);
+        os64_dom_idle_run(page.binding, &out);
+        while (os64_dom_media_fire(page.binding, &out) || os64_dom_view_step(page.binding, &out)) {
+        }
+    }
+    /* The quiet acts: a door answer each, and a retired registration each,
+     * counted once and in the cluster. */
+    uint64_t before = os64_dom_cluster_quiet_acts(page.cluster);
+    door_run(page.realm,
+        "const s=inert.o.screen;s.width;s.height;s.availTop;"
+        "assert(inert.o.win.setTimeout(()=>{},0)===0,'a retired window\\'s timer is no timer');",
+        "frames door inert: four members of a retired window");
+    door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 4,
+        "frames door inert: four quiet acts for four door answers");
+    before = os64_dom_cluster_quiet_acts(page.cluster);
+    door_run(page.realm, "setTimeout(dead,0);addEventListener('x',dead);addEventListener('x',dead);",
+        "frames door inert: the page registers a retired function three times");
+    door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
+        "frames door inert: three quiet acts for three registrations refused");
+    door_run(page.realm, "removeEventListener('x',dead);inert.o.win.document;",
+        "frames door inert: a removal and a read that asks no door");
+    door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
+        "frames door inert: neither is counted");
+    free(take);
+    free(call);
+    free(rows);
+    door_run(page.realm,
+        "delete globalThis.inert;delete globalThis.dead;",
+        "frames door inert: the page lets go");
+    door_close(&page);
+    door_ranges = false;
+    door_check(settled(), "frames door inert: teardown returns every allocation");
+}
+
 /* F3.7's second half: a member taken from another same-origin window acts
  * on, and makes what it makes in, its receiver's window; and a Storage
  * whose window has gone refuses with a SecurityError. */
@@ -6360,6 +6535,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_own_realm_cases(settled);
     door_receiver_cases(settled);
     door_receiver_window_cases(settled);
+    door_inert_cases(settled);
     door_storage_share_cases(settled, cut, cut_end);
     door_storage_event_cases(settled);
     door_storage_late_window_cases(settled);

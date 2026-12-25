@@ -159,10 +159,14 @@ static void clear_capture(os64_dom_t *dom, os64_js_callback_t *record)
 }
 
 /* setTimeout's steps (T_TIMEOUT) or setInterval's over `argv`, the handler
- * first: the timer's id, or an exception. `binding` makes it one the
+ * first: the owner's door's answer, the timer's id in `*id` on LIVE (a
+ * callback that can never run, or a window whose sandbox runs no script,
+ * is given an id and nothing is queued). `binding` makes it one the
  * binding set for a page's function (d_timer_page). */
-static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int magic, bool binding)
+static d_owner_t timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int magic, bool binding,
+                           uint32_t *id)
 {
+    d_owner_t owner = {D_OWNER_THROWN};
     /* Capture the callable at its WebIDL conversion, before delay.valueOf
      * can reenter or retire a realm. String conversion has the same argument
      * order; quota admission follows both conversions and counts nested work. */
@@ -175,28 +179,38 @@ static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst
         JSContext *associated = JS_GetCallbackRealm(ctx, handler);
         entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
         if (!entry || os64_js_query_callback_capture(&dom->query, handler, &captured) != OS64_JS_OK)
-            return d_error(ctx, "InvalidStateError", "Timer callback settings are unavailable");
+        {
+            d_error(ctx, "InvalidStateError", "Timer callback settings are unavailable");
+            return owner;
+        }
     }
     // The old web's setTimeout("tick()", 1000): a string is a script.
-    if (!function && !d_string(dom, ctx, handler, &source)) return JS_EXCEPTION;
+    if (!function && !d_string(dom, ctx, handler, &source)) return owner;
     /* WebIDL's long wraps as a 32-bit integer; negative delays become zero. */
     int32_t delay = 0;
     if (argc > 1 && JS_ToInt32(ctx, &delay, argv[1]) < 0) goto fail;
     if (delay < 0) delay = 0;
-    if (!d_require_active(dom, ctx)) goto fail;
+    d_owner_t door = d_owner_live(dom, ctx);
+    if (door.is != D_OWNER_LIVE) {
+        owner = door;
+        goto fail;
+    }
     /* A window whose sandbox refuses scripts answers a page's timer with an
      * id and queues nothing: HTML's timer steps compile and call nothing
      * there, so the timer would never run, and waiting for it costs
      * nothing. A callback that can never run is answered the same way
-     * (d_capture_retired). */
-    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {
+     * (d_capture_retired), and counted as a quiet act. */
+    bool retired = d_capture_retired(entry, &captured);
+    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || retired) {
         if (dom->timer_id == INT32_MAX) {
             d_error(ctx, "QuotaExceededError", "Too many timers");
             goto fail;
         }
+        if (retired) d_quiet_act(dom);
         clear_capture(dom, &captured);
         d_free(dom, source.data);
-        return JS_NewUint32(ctx, ++dom->timer_id);
+        *id = ++dom->timer_id;
+        return (d_owner_t){D_OWNER_LIVE};
     }
     os64_dom_t *report_owner = dom;
     uint32_t script = function ? d_callback_record(dom, ctx, handler, &report_owner) : D_SCRIPT_PAGE;
@@ -244,24 +258,26 @@ static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst
     timer->nesting = dom->timer_nesting + 1;
     timer->delay = clamp((uint64_t)delay, timer->nesting);
     timer->due = now_ms(dom) + timer->delay;
-    if (!d_require_active(dom, ctx)) {
+    door = d_owner_live(dom, ctx);
+    if (door.is != D_OWNER_LIVE) {
         timer_free(dom, timer);
-        return JS_EXCEPTION;
+        return door;
     }
     /* What ran since the first check can have retired the callback's
      * realm or its incumbent: its id stands and nothing is queued. */
+    *id = timer->id;
     if (d_capture_retired(entry, &timer->captured)) {
-        uint32_t id = timer->id;
+        d_quiet_act(dom);
         timer_free(dom, timer);
-        return JS_NewUint32(ctx, id);
+        return door;
     }
     insert(dom, timer);
     dom->timer_count++;
-    return JS_NewUint32(ctx, timer->id);
+    return door;
 fail:
     clear_capture(dom, &captured);
     d_free(dom, source.data);
-    return JS_EXCEPTION;
+    return owner;
 }
 
 static JSValue timer_method(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
@@ -277,28 +293,36 @@ static JSValue timer_method(JSContext *ctx, JSValueConst self, int argc, JSValue
         if (timer != NULL) timer_free(dom, timer);
         return JS_UNDEFINED;
     }
-    return timer_set(dom, ctx, argc, argv, magic, false);
+    uint32_t id = 0;
+    d_owner_t owner = timer_set(dom, ctx, argc, argv, magic, false, &id);
+    if (owner.is == D_OWNER_LIVE) return JS_NewUint32(ctx, id);
+    return d_owner_refusal(ctx, owner, magic == T_INTERVAL ? D_INERT_WINDOW_SETINTERVAL : D_INERT_WINDOW_SETTIMEOUT);
 }
 
-int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument)
+d_owner_t d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument)
 {
     JSValueConst argv[3] = {function, JS_UNDEFINED, argument};
-    return JS_IsException(timer_set(dom, ctx, 3, argv, T_TIMEOUT, true)) ? -1 : 0;
+    uint32_t id;
+    return timer_set(dom, ctx, 3, argv, T_TIMEOUT, true, &id);
 }
 
-uint32_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay)
+d_owner_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay, uint32_t *id)
 {
-    if (!d_require_active(dom, ctx)) { JS_FreeValue(ctx, callback); return 0; }
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        JS_FreeValue(ctx, callback);
+        return owner;
+    }
     if (dom->timer_count >= OS64_DOM_TIMERS_MAX || dom->timer_id == INT32_MAX) {
         JS_FreeValue(ctx, callback);
         d_error(ctx, "QuotaExceededError", "Too many timers");
-        return 0;
+        return (d_owner_t){D_OWNER_THROWN};
     }
     DTimer *timer = d_alloc_kind(dom, sizeof(*timer), OS64_DOM_MEM_TIMER);
     if (timer == NULL) {
         JS_FreeValue(ctx, callback);
         d_error(ctx, "QuotaExceededError", "DOM timer quota exceeded");
-        return 0;
+        return (d_owner_t){D_OWNER_THROWN};
     }
     timer->captured = (os64_js_callback_t)OS64_JS_CALLBACK_INIT;
     timer->callback = callback;
@@ -309,10 +333,15 @@ uint32_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t
     timer->nesting = dom->timer_nesting + 1;
     timer->delay = delay;
     timer->due = now_ms(dom) + delay;
-    if (!d_require_active(dom, ctx)) { timer_free(dom, timer); return 0; }
+    owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        timer_free(dom, timer);
+        return owner;
+    }
     insert(dom, timer);
     dom->timer_count++;
-    return timer->id;
+    *id = timer->id;
+    return owner;
 }
 
 void d_timer_cancel(os64_dom_t *dom, uint32_t id)

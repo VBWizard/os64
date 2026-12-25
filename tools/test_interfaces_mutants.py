@@ -279,7 +279,7 @@ mutants = [
     ('range-text-mode-unchecked', SELECTION_C, '        if (mode < 0) {\n            JS_FreeCString(ctx, added);',
      '        if (mode < -1) {\n            JS_FreeCString(ctx, added);', (DOM,)),
     # P2: the select event
-    ('select-never-queued', SELECTION_C, '    return d_timer_add(dom, ctx, fired, 0) == 0 ? -1 : 0;\n}',
+    ('select-never-queued', SELECTION_C, '    uint32_t timer;\n    return d_timer_add(dom, ctx, fired, 0, &timer).is == D_OWNER_THROWN ? -1 : 0;\n}',
      '    JS_FreeValue(ctx, fired);\n    return 0;\n}', (DOM,)),
     ('select-on-every-set', SELECTION_C,
      '        (now_start == start && now_end == end && now_direction == direction))\n        return 0;',

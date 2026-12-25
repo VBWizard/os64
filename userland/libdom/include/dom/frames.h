@@ -400,6 +400,12 @@ bool os64_dom_context_removed(const os64_dom_context_t *);
  * context to look for, and one that sees it rise asks
  * os64_dom_context_removed of the contexts it holds. */
 uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *);
+/* How many acts the cluster has answered quietly because a window had
+ * retired, ever: a removed or navigated window's member answering its
+ * inert answer (0, null, "", a refusal that throws nothing), or a callback
+ * made in a retired realm refused without a word. A host's reading shows
+ * it when it is not 0. */
+uint64_t os64_dom_cluster_quiet_acts(const os64_dom_cluster_t *);
 /* The parent (NULL at a root). A discarded context keeps the parent it had. */
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *);
 os64_dom_context_t *os64_dom_context_top(const os64_dom_context_t *);

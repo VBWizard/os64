@@ -25,14 +25,23 @@ enum { C_GET_RANDOM_VALUES, C_RANDOM_UUID, W_CRYPTO };
 
 bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t length)
 {
+    static const char refused[] = "This browser could not read the system's randomness";
     if (length == 0) return true;
-    if (!d_require_active(dom, ctx)) return false;
+    /* A retired window cannot ask its host for randomness, and is refused
+     * as a host with none is (Chrome's still fills: F36B's design state). */
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is == D_OWNER_INERT) d_error(ctx, "OperationError", refused);
+    if (owner.is != D_OWNER_LIVE) return false;
     uint8_t *scratch = d_alloc(dom, length);
     if (scratch == NULL) {
         d_error(ctx, "QuotaExceededError", "crypto quota exceeded");
         return false;
     }
-    if (!d_provider_begin(dom, ctx)) { d_free(dom, scratch); return false; }
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+        d_free(dom, scratch);
+        if (owner.is == D_OWNER_INERT) d_error(ctx, "OperationError", refused);
+        return false;
+    }
     bool got = dom->options.entropy != NULL && dom->options.entropy(dom->options.host_opaque, scratch, length);
     bool active = d_delivery_active(dom);
     got = got && active;
@@ -42,8 +51,11 @@ bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t leng
     for (size_t i = 0; i < length; i++) v[i] = 0;
     d_free(dom, scratch);
     d_provider_leave(dom);
-    if (!active) return d_require_active(dom, ctx);
-    if (!got) d_error(ctx, "OperationError", "This browser could not read the system's randomness");
+    if (!active) {
+        if ((owner = d_owner_live(dom, ctx)).is == D_OWNER_INERT) d_error(ctx, "OperationError", refused);
+        return owner.is == D_OWNER_LIVE;
+    }
+    if (!got) d_error(ctx, "OperationError", refused);
     return got;
 }
 

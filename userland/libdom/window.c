@@ -644,7 +644,13 @@ static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind
             kind == OS64_DOM_NAVIGATE_REPLACE ? D_NAV_REPLACE : assign ? D_NAV_ASSIGN : D_NAV_HREF);
     DString text = {0};
     if (!d_string(dom, ctx, value, &text)) return JS_EXCEPTION;
-    if (!d_require_active(dom, ctx)) { d_string_free(dom, &text); return JS_EXCEPTION; }
+    /* A retired window navigates nowhere, as HTML's navigate does nothing
+     * for a document that is not fully active. */
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        d_string_free(dom, &text);
+        return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
+    }
     char url[OS64_DOM_URL_MAX];
     bool resolved;
     if (fragment) {
@@ -791,12 +797,15 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
     case L_HASH: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, true, false);
     case L_ASSIGN: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, false, true);
     case L_REPLACE: return ask_url(document, ctx, OS64_DOM_NAVIGATE_REPLACE, value, false, false);
-    case L_RELOAD:
+    case L_RELOAD: {
         if (!asks_for_itself(document, OS64_DOM_NAVIGATE_RELOAD))
             return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
-        if (!d_require_active(document, ctx)) return JS_EXCEPTION;
-        d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
-        return JS_UNDEFINED;
+        /* As ask_url: a retired window reloads nothing. */
+        d_owner_t owner = d_owner_live(document, ctx);
+        if (owner.is == D_OWNER_LIVE)
+            d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
+        return owner.is == D_OWNER_THROWN ? JS_EXCEPTION : JS_UNDEFINED;
+    }
     default: return JS_UNDEFINED;
     }
 }
@@ -1753,9 +1762,10 @@ static JSValue history_event(os64_dom_t *dom, JSContext *ctx, void *arg);
  * dispatched or, when the binding had no room for it, reported, since the
  * navigation the script asked for stands; 0, with nothing changed and
  * nothing fired, when the host could not take it; -1 when it was made and
- * the runtime failed under a listener, or the provider retired the document,
- * with an exception pending. Retirement prevents a local commit and fallback
- * navigation even if the host already accepted its entry. */
+ * the runtime failed under a listener, or the owner's door threw, with an
+ * exception pending. A window the provider retired meanwhile answers 1 with
+ * nothing changed and nothing fired: retirement prevents a local commit and
+ * fallback navigation even if the host already accepted its entry. */
 static int fragment_navigation(os64_dom_t *dom, JSContext *ctx, const char *url, bool replace)
 {
     if (!dom->options.modern || dom->history_host.fragment == NULL) return 0;
@@ -1766,9 +1776,10 @@ static int fragment_navigation(os64_dom_t *dom, JSContext *ctx, const char *url,
         accepted = dom->history_host.fragment(dom->history_host.opaque, url, replace);
         d_provider_leave(dom);
     }
-    if (!d_require_active(dom, ctx)) {
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
         d_free(dom, address);
-        return -1;
+        return owner.is == D_OWNER_INERT ? 1 : -1;
     }
     if (!accepted) {
         d_free(dom, address);

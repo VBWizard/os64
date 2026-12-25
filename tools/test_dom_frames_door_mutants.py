@@ -38,8 +38,9 @@ closed when its page goes, the origin question it answers, access by
 origin alone, each act's own gate, and the members a navigated-away window
 answers from its browsing context, and a live window's registration of a
 callback whose realm has retired, answered without running it at each
-door (report.c d_capture_retired); a mutant naming a probe of its own runs
-that probe instead of --frames-door.
+door (report.c d_capture_retired); and the owner's door (internal.h), a
+retired window's member answering its inert row, counted. A mutant naming
+a probe of its own runs that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -73,6 +74,8 @@ CONTEXTS = 'userland/libdom/browsing_context.inc'
 FRAMES = 'userland/libdom/frames.c'
 BROWSING = 'userland/libdom/browsing.c'
 CORE = 'userland/libdom/core.c'
+INTERNAL = 'userland/libdom/internal.h'
+VIEW = 'userland/libdom/view.c'
 KEEP = 'userland/libdom/window_keep.inc'
 FETCH = 'userland/libdom/fetch.c'
 XHR = 'userland/libdom/xhr.c'
@@ -114,9 +117,9 @@ CHROME = 'userland/libdom/chrome.c'
 # A registration of a callback that can never run (report.c
 # d_capture_retired) refused again, at each door that answers it quietly.
 QUIET_REFUSAL = 'd_error(ctx, "InvalidStateError", "refused"); goto fail;'
-OBSERVER_QUIET = '     * delivery refused. */\n    if (!d_require_active(dom, ctx)) {\n'
-OBSERVER_REFUSED = ('     * delivery refused. */\n'
-                    '    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {\n')
+OBSERVER_QUIET = '     * one\'s is, and never delivers. */\n    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) {\n'
+OBSERVER_REFUSED = ('     * one\'s is, and never delivers. */\n'
+                    '    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN || !d_scheduled_live(ctx, &callback)) {\n')
 IMPORTMAP = 'userland/libdom/importmap.c'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
            '        !os64_dom_context_keeps(context, expected, arrival->origin) ||\n')
@@ -414,8 +417,8 @@ mutants = [
     ('sandbox-handler-compiled', EVENT,
      '    if (slot->handler == D_SLOT_UNCOMPILED && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return JS_NULL;\n', ''),
     ('sandbox-timer-queued', TIMER,
-     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {\n',
-     '    if (d_capture_retired(entry, &captured)) {\n'),
+     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || retired) {\n',
+     '    if (retired) {\n'),
     ('sandbox-old-timer-runs', TIMER,
      '    if (dom != NULL && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))\n        for (',
      '    if (false)\n        for ('),
@@ -469,22 +472,23 @@ mutants = [
      '        if (shown && shown != owner && !shown_access(shown, ctx, cross)) return NULL;\n',
      '        (void)shown;\n'),
     ('quiet-timer-refuses', TIMER,
-     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || d_capture_retired(entry, &captured)) {\n',
-     '    if (d_capture_retired(entry, &captured)) { ' + QUIET_REFUSAL + ' }\n'
+     '    if ((!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) || retired) {\n',
+     '    if (retired) { ' + QUIET_REFUSAL + ' }\n'
      '    if (!binding && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) {\n'),
     ('quiet-frame-refuses', ANIMATION,
      '    if(d_capture_retired(callback.entry,&callback.captured)) {\n',
      '    if(d_capture_retired(callback.entry,&callback.captured)) {d_error(ctx,"InvalidStateError","refused");goto fail;}\n'
      '    if(0) {\n'),
     ('quiet-idle-refuses', IDLE,
-     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_scheduled_clear(dom, &callback);\n',
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_quiet_act(dom);\n',
      '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        ' + QUIET_REFUSAL + '\n'),
     ('quiet-microtask-refuses', BROWSING,
-     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_scheduled_clear(dom, &callback);\n',
+     '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        d_quiet_act(dom);\n',
      '    if (d_capture_retired(callback.entry, &callback.captured)) {\n        ' + QUIET_REFUSAL + '\n'),
     ('quiet-listener-refuses', EVENT,
-     'if (d_capture_retired(callback_entry, &captured)) goto done;',
-     'if (d_capture_retired(callback_entry, &captured)) { result = d_error(ctx, "InvalidStateError", "refused"); goto done; }'),
+     '        if (d_capture_retired(callback_entry, &captured)) {\n            d_quiet_act(dom);\n',
+     '        if (d_capture_retired(callback_entry, &captured)) {\n'
+     '            result = d_error(ctx, "InvalidStateError", "refused");\n'),
     ('quiet-handler-refuses', EVENT,
      '        d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");\n        return false;\n    }\n    return true;',
      '        d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");\n        return false;\n    }\n'
@@ -495,8 +499,8 @@ mutants = [
     ('quiet-resize-observer-refuses', RESIZE, OBSERVER_QUIET, OBSERVER_REFUSED),
     ('quiet-intersection-observer-refuses', INTERSECTION, OBSERVER_QUIET, OBSERVER_REFUSED),
     ('quiet-media-session-refuses', MEDIA_SESSION,
-     '            if (!d_require_active(dom, ctx) ||\n                (script',
-     '            if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback) ||\n                (script'),
+     '            if (d_owner_live(dom, ctx).is == D_OWNER_THROWN ||\n                (script',
+     '            if (d_owner_live(dom, ctx).is == D_OWNER_THROWN || !d_scheduled_live(ctx, &callback) ||\n                (script'),
     ('quiet-filter-invalid-state', REPORT,
      '    JSValue error = JS_NewError(ctx);\n',
      '    return d_error(ctx, "InvalidStateError", "refused");\n    JSValue error = JS_NewError(ctx);\n'),
@@ -509,8 +513,8 @@ mutants = [
      '    JSValue promise = JS_NewPromiseCapability(made, resolving);\n',
      '    JSValue promise = JS_NewPromiseCapability(ctx, resolving);\n'),
     ('kept-fetch-start-receiver', FETCH,
-     '    DRequest *out = d_request_start(dom, ctx, &host, fetch_answered);',
-     '    DRequest *out = d_request_start(dom, made, &host, fetch_answered);'),
+     '    d_owner_t owner = d_request_start(dom, ctx, &host, fetch_answered, &out);',
+     '    d_owner_t owner = d_request_start(dom, made, &host, fetch_answered, &out);'),
     ('kept-fetch-error-receiver', FETCH,
      '        JS_ThrowTypeError(d_object_realm(ctx, object), "Failed to fetch");',
      '        JS_ThrowTypeError(ctx, "Failed to fetch");'),
@@ -645,6 +649,24 @@ mutants = [
     ('retire-clone-refuses-engine-reactions', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
      '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
+    # The owner's door (internal.h § THE OWNER'S DOOR): a retired window's
+    # member answers its row and is counted, and a binding with anything
+    # else wrong throws.
+    ('inert-answers-thrown', CORE,
+     '        d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
+     '        d_error(ctx, "InvalidStateError", "refused");\n        return (d_owner_t){D_OWNER_THROWN};'),
+    ('inert-uncounted', CORE,
+     '        d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
+     '        return (d_owner_t){D_OWNER_INERT};'),
+    ('inert-refusal-undefined', INTERNAL,
+     '    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;',
+     '    return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;'),
+    ('inert-listener-uncounted', EVENT,
+     '            d_quiet_act(dom);\n            goto done;',
+     '            goto done;'),
+    ('inert-computed-fallback-lost', VIEW,
+     '    if(owner.is==D_OWNER_INERT)return JS_NewString(ctx,fallback);',
+     '    if(owner.is==D_OWNER_INERT)return JS_NewString(ctx,"inert");'),
 ]
 
 caught, missed, unbuilt = [], [], []

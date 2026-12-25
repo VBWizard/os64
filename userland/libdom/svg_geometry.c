@@ -138,7 +138,9 @@ static JSValue contains(JSContext *ctx,JSValueConst self,int argc,JSValueConst *
     dom=d_owner(dom,n);
     if(!dom->svg_hit)return d_error(ctx,"InvalidStateError","No SVG geometry provider");
     if(cancelled(dom))return d_error(ctx,"InvalidStateError","SVG query requires a live script budget");
-    if(!d_provider_begin(dom,ctx))return JS_EXCEPTION;
+    /* A retired window has no layout, so no point is inside. */
+    d_owner_t owner=d_owner_borrow(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE)return owner.is==D_OWNER_INERT?JS_FALSE:JS_EXCEPTION;
     os64_geometry_memory_t memory={dom,d_canvas_allocate,d_canvas_release};
     os64_dom_geometry_stats_t cost={0};bool inside=false;
     os64_geometry_status_t result=dom->svg_hit(dom->svg_hit_opaque,n,p[0],p[1],
@@ -147,7 +149,7 @@ static JSValue contains(JSContext *ctx,JSValueConst self,int argc,JSValueConst *
     dom->geometry_stats.layouts=add_sat(dom->geometry_stats.layouts,cost.layouts);
     dom->geometry_stats.elapsed_us=add_sat(dom->geometry_stats.elapsed_us,cost.elapsed_us);
     if(cancelled(dom))return d_error(ctx,"InvalidStateError","SVG query requires a live script budget");
-    if(!d_require_active(dom,ctx))return JS_EXCEPTION;
+    if((owner=d_owner_live(dom,ctx)).is!=D_OWNER_LIVE)return owner.is==D_OWNER_INERT?JS_FALSE:JS_EXCEPTION;
     if(result!=OS64_GEOMETRY_OK)return d_error(ctx,
         result==OS64_GEOMETRY_LIMIT||result==OS64_GEOMETRY_NO_MEMORY?"QuotaExceededError":"InvalidStateError",
         "SVG fill query refused");

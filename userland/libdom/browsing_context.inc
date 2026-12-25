@@ -988,6 +988,11 @@ uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *cluster)
     return cluster ? cluster->frames_removed : 0;
 }
 
+uint64_t os64_dom_cluster_quiet_acts(const os64_dom_cluster_t *cluster)
+{
+    return cluster ? cluster->quiet_acts : 0;
+}
+
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *context)
 {
     return d_browsing_context_parent(context);

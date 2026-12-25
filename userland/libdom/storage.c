@@ -645,27 +645,43 @@ static bool hand_over(DStorageArea *area)
     return true;
 }
 
+/* The owner's door for a Storage member, every one of which a retired
+ * window throws from, as Chrome's do (SecurityError, the THROW row `row`):
+ * true for LIVE, else false with the exception pending. */
+static bool storage_live(os64_dom_t *dom, JSContext *ctx, unsigned row)
+{
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is == D_OWNER_LIVE) return true;
+    (void)d_owner_refusal(ctx, owner, row);
+    return false;
+}
+
 /* The area a script is about to read or change through `view`, brought up
  * to the store at the first touch in a task, through the view's binding's
  * provider. A binding with no provider asks nothing, and neither does one
  * whose cluster has a provider loan out (a host callback under way): the
  * area serves its map, and the next touch asks, as after a failed load.
- * NULL on inactive service, with the exception thrown. */
-static DStorageArea *area_touch(DStorageView *view, JSContext *ctx)
+ * NULL on inactive service, with the exception thrown (storage_live: a
+ * retired window's is `row`'s). */
+static DStorageArea *area_touch(DStorageView *view, JSContext *ctx, unsigned row)
 {
     os64_dom_t *dom = view->dom;
     DStorageArea *area = view->area;
-    if (!d_require_active(dom, ctx)) return NULL;
+    if (!storage_live(dom, ctx, row)) return NULL;
     if (!kept(area) || area->asked || !reaches(dom, area) || d_provider_busy(dom)) return area;
     if (area->unkept && !hand_over(area)) return area;
     area->asked = true;
     const os64_dom_storage_t *provider = &dom->storage_providers[area->which];
     uint64_t identity = 0;
     if (provider->identity != NULL) {
-        if (!d_provider_begin(dom, ctx)) return NULL;
+        d_owner_t owner = d_owner_borrow(dom, ctx);
+        if (owner.is != D_OWNER_LIVE) {
+            (void)d_owner_refusal(ctx, owner, row);
+            return NULL;
+        }
         identity = provider->identity(provider->opaque, area->origin);
         d_provider_leave(dom);
-        if (!d_require_active(dom, ctx)) return NULL;
+        if (!storage_live(dom, ctx, row)) return NULL;
     }
     if (area->loaded && identity == area->identity) return area;
     bool broken;
@@ -676,7 +692,7 @@ static DStorageArea *area_touch(DStorageView *view, JSContext *ctx)
         area->memory = true;
         map_free(&area->changes);
     }
-    return d_require_active(dom, ctx) ? area : NULL;
+    return storage_live(dom, ctx, row) ? area : NULL;
 }
 
 /* The change list handed to `dom`'s provider, and forgotten: the page sees
@@ -1007,7 +1023,7 @@ static ptrdiff_t named(DStorageView *view, JSContext *ctx, JSAtom atom, bool *sy
     int is = key_text(view->dom, ctx, atom, &key);
     *symbol = is == 0;
     if (is <= 0) return is < 0 ? -2 : -1;
-    DStorageArea *area = area_touch(view, ctx);
+    DStorageArea *area = area_touch(view, ctx, D_INERT_STORAGE_GETITEM);
     ptrdiff_t at = area == NULL ? -2 : map_find(&area->map, key.data, key.length, hash_of(key.data, key.length));
     d_string_free(view->dom, &key);
     return at;
@@ -1043,7 +1059,7 @@ static int storage_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSVa
 static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
 {
     DStorageView *view = receiver(ctx, object, NULL);
-    DStorageArea *area = view != NULL ? area_touch(view, ctx) : NULL;
+    DStorageArea *area = view != NULL ? area_touch(view, ctx, D_INERT_STORAGE_GETITEM) : NULL;
     if (area == NULL) return -1;
     size_t count = area->map.count;
     JSPropertyEnum *names = count != 0 ? js_malloc(ctx, count * sizeof(*names)) : NULL;
@@ -1064,7 +1080,7 @@ static int storage_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *l
     uint32_t used = 0;
     for (size_t i = 0; i < count; i++) {
         int shown = visible(ctx, object, names[i].atom);
-        if (shown >= 0 && !d_require_active(view->dom, ctx)) shown = -1;
+        if (shown >= 0 && !storage_live(view->dom, ctx, D_INERT_STORAGE_GETITEM)) shown = -1;
         if (shown < 0) {
             for (size_t k = i; k < count; k++) JS_FreeAtom(ctx, names[k].atom);
             while (used != 0) JS_FreeAtom(ctx, names[--used].atom);
@@ -1287,7 +1303,7 @@ bool d_storage_is(JSValueConst value)
  * is no change, and a value that would pass the quota changes nothing. */
 static JSValue set_item(DStorageView *view, JSContext *ctx, const DString *key, const DString *value)
 {
-    DStorageArea *area = area_touch(view, ctx);
+    DStorageArea *area = area_touch(view, ctx, D_INERT_STORAGE_SETITEM);
     if (area == NULL) return JS_EXCEPTION;
     ptrdiff_t at = map_find(&area->map, key->data, key->length, hash_of(key->data, key->length));
     size_t old = 0;
@@ -1311,7 +1327,9 @@ static JSValue set_item(DStorageView *view, JSContext *ctx, const DString *key, 
         return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
     if (!area_change(view, key->data, key->length, value->data, value->length)) {
         record_release(record);
-        return d_require_active(view->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+        return storage_live(view->dom, ctx, D_INERT_STORAGE_SETITEM)
+                   ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded")
+                   : JS_EXCEPTION;
     }
     record_post(view, record, dropped);
     return JS_UNDEFINED;
@@ -1319,7 +1337,7 @@ static JSValue set_item(DStorageView *view, JSContext *ctx, const DString *key, 
 
 static JSValue remove_item(DStorageView *view, JSContext *ctx, const DString *key)
 {
-    DStorageArea *area = area_touch(view, ctx);
+    DStorageArea *area = area_touch(view, ctx, D_INERT_STORAGE_REMOVEITEM);
     if (area == NULL) return JS_EXCEPTION;
     ptrdiff_t at = map_find(&area->map, key->data, key->length, hash_of(key->data, key->length));
     if (at < 0) return JS_UNDEFINED;
@@ -1331,7 +1349,9 @@ static JSValue remove_item(DStorageView *view, JSContext *ctx, const DString *ke
         return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
     if (!area_change(view, key->data, key->length, NULL, 0)) {
         record_release(record);
-        return d_require_active(view->dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+        return storage_live(view->dom, ctx, D_INERT_STORAGE_REMOVEITEM)
+                   ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded")
+                   : JS_EXCEPTION;
     }
     record_post(view, record, dropped);
     return JS_UNDEFINED;
@@ -1457,7 +1477,10 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
     if (dom == NULL) return JS_EXCEPTION;
     magic &= ~D_SET;
     if (magic == S_LOCAL || magic == S_SESSION) {
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        d_owner_t owner = d_owner_live(dom, ctx);
+        if (owner.is != D_OWNER_LIVE)
+            return d_owner_refusal(ctx, owner, magic == S_LOCAL ? D_INERT_WINDOW_LOCALSTORAGE
+                                                                : D_INERT_WINDOW_SESSIONSTORAGE);
         /* HTML § 12.2.2 and 12.2.3: an opaque origin is refused storage
          * (a file document's excepted, as other browsers do). */
         if (d_document_storage_refused(dom))
@@ -1475,14 +1498,15 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         /* key(n): an unsigned long, so n is taken modulo 2^32. */
         uint32_t index;
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
-        DStorageArea *area = area_touch(view, ctx);
+        DStorageArea *area = area_touch(view, ctx, D_INERT_STORAGE_KEY);
         if (area == NULL) return JS_EXCEPTION;
         if (index >= area->map.count) return JS_NULL;
         const DItem *item = &area->map.items[index];
         return JS_NewStringLen(ctx, item->bytes, item->key_length);
     }
     if (magic == S_LENGTH || magic == S_CLEAR) {
-        DStorageArea *area = area_touch(view, ctx);
+        unsigned row = magic == S_LENGTH ? D_INERT_STORAGE_LENGTH : D_INERT_STORAGE_CLEAR;
+        DStorageArea *area = area_touch(view, ctx, row);
         if (area == NULL) return JS_EXCEPTION;
         if (magic == S_LENGTH) return JS_NewInt64(ctx, (int64_t)area->map.count);
         /* A clear of an empty area is no change, and tells nobody. */
@@ -1493,7 +1517,8 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
             return d_error(ctx, "QuotaExceededError", "Storage quota exceeded");
         if (!area_clear(view)) {
             record_release(record);
-            return d_require_active(dom, ctx) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded") : JS_EXCEPTION;
+            return storage_live(dom, ctx, row) ? d_error(ctx, "QuotaExceededError", "Storage quota exceeded")
+                                               : JS_EXCEPTION;
         }
         record_post(view, record, dropped);
         return JS_UNDEFINED;
@@ -1508,7 +1533,7 @@ static JSValue storage_member(JSContext *ctx, JSValueConst self, int argc, JSVal
     DStorageArea *area = NULL;
     if (magic == S_SET) result = set_item(view, ctx, &key, &value);
     else if (magic == S_REMOVE) result = remove_item(view, ctx, &key);
-    else if ((area = area_touch(view, ctx)) == NULL) result = JS_EXCEPTION;
+    else if ((area = area_touch(view, ctx, D_INERT_STORAGE_GETITEM)) == NULL) result = JS_EXCEPTION;
     else {
         ptrdiff_t at = map_find(&area->map, key.data, key.length, hash_of(key.data, key.length));
         result = at < 0 ? JS_NULL : item_value(ctx, &area->map.items[at]);

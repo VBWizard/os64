@@ -78,7 +78,9 @@ JSValue d_image_dimension(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t 
     if(image_attribute_size(os64_html_attr(node,height?"height":"width"),&value))
         return JS_NewUint32(ctx,value);
     dom=d_owner(dom,node);
-    if(!d_require_active(dom,ctx))return JS_EXCEPTION;
+    d_owner_t owner=d_owner_live(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE)
+        return d_owner_refusal(ctx,owner,height?D_INERT_HTMLIMAGEELEMENT_HEIGHT:D_INERT_HTMLIMAGEELEMENT_WIDTH);
     os64_dom_image_view_t view;
     DImageLoan loan;
     os64_dom_image_status_t status=image_acquire(dom,node,false,&view,&loan);
@@ -297,7 +299,9 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
     os64_dom_image_view_t view;
     DImageLoan loan;
     if(kind<0) {
-        if(!d_require_active(dom,ctx)){kind=2;}
+        // A retired window's image decodes nothing, as Chrome's does not.
+        d_owner_t owner=d_owner_live(dom,ctx);
+        if(owner.is!=D_OWNER_LIVE){kind=owner.is==D_OWNER_INERT?0:2;}
         else {
             os64_dom_image_status_t status=image_acquire(dom,node,false,&view,&loan);
             kind=view.empty?0:view.pending||status==OS64_DOM_IMAGE_PENDING?1:3;
@@ -438,7 +442,12 @@ static JSValue image_member(JSContext *ctx,JSValueConst self,int argc,JSValueCon
         return !cors?JS_NULL:JS_NewString(ctx,os64_streq_nocase(cors->value,"use-credentials")?"use-credentials":"anonymous");
     }
     dom=d_owner(dom,node);
-    if(!d_require_active(dom,ctx))return JS_EXCEPTION;
+    d_owner_t owner=d_owner_live(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE)
+        return d_owner_refusal(ctx,owner,magic==I_CURRENT?D_INERT_HTMLIMAGEELEMENT_CURRENTSRC
+                                       :magic==I_COMPLETE?D_INERT_HTMLIMAGEELEMENT_COMPLETE
+                                       :magic==I_HEIGHT?D_INERT_HTMLIMAGEELEMENT_NATURALHEIGHT
+                                       :D_INERT_HTMLIMAGEELEMENT_NATURALWIDTH);
     os64_dom_image_view_t view;
     DImageLoan loan;
     os64_dom_image_status_t status=image_acquire(dom,node,false,&view,&loan);
@@ -515,7 +524,9 @@ static JSValue draw_from_source(JSContext *ctx,os64_dom_t *dom,DValue *e,const o
         image.surface=(draw2d_surface_t){(void *)bitmap.pixels,bitmap.width,bitmap.height,bitmap.stride,bitmap.capacity,DRAW2D_ARGB8_PREMULTIPLIED};
         image.origin_clean=canvas_origin_clean(d_more_peek(source)->canvas);
     } else {
-        if(!d_require_active(source_owner,ctx))return JS_EXCEPTION;
+        // A retired window's image draws nothing, as one not yet decoded.
+        d_owner_t owner=d_owner_live(source_owner,ctx);
+        if(owner.is!=D_OWNER_LIVE)return owner.is==D_OWNER_INERT?JS_UNDEFINED:JS_EXCEPTION;
         os64_dom_image_status_t status=image_acquire(source_owner,source_node,true,&image,&loan);
         if(status!=OS64_DOM_IMAGE_READY) {
             image_release(&loan,&image);

@@ -39,30 +39,39 @@ static bool budget_after(os64_dom_t *dom, JSContext *ctx, uint64_t layouts)
     return d_work_after_layout(dom, ctx, layouts, "Geometry requires a live script budget");
 }
 
-bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
-                     os64_dom_geometry_need_t need, os64_dom_geometry_t *out)
+d_owner_t d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
+                          os64_dom_geometry_need_t need, os64_dom_geometry_t *out)
 {
+    static const d_owner_t thrown = {D_OWNER_THROWN};
     dom = d_owner(dom, element);
     os64_memset(out, 0, sizeof(*out));
     out->need = need;
     // Foreign elements share the Element prototype but their geometry is
     // outside the HTML provider contract: the empty snapshot.
-    if (element->ns != OS64_HTML_NS_HTML) return budget_after(dom, ctx, 0);
+    if (element->ns != OS64_HTML_NS_HTML) return budget_after(dom, ctx, 0) ? (d_owner_t){D_OWNER_LIVE} : thrown;
     if (dom->geometry == NULL) {
         d_error(ctx, "InvalidStateError", "No layout provider is installed");
-        return false;
+        return thrown;
     }
-    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return false;
+    if (!budget(dom, ctx)) return thrown;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner;
     bool ready = dom->geometry(dom->geometry_opaque, element, out);
     d_provider_leave(dom);
     dom->geometry_stats.layouts = add_count(dom->geometry_stats.layouts, out->layouts);
     dom->geometry_stats.elapsed_us = add_count(dom->geometry_stats.elapsed_us, out->elapsed_us);
-    if (!budget_after(dom, ctx, out->layouts) || !d_require_active(dom, ctx)) return false;
+    if (!budget_after(dom, ctx, out->layouts)) return thrown;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+        // What the provider wrote is a live window's; a retired one's is empty.
+        os64_memset(out, 0, sizeof(*out));
+        out->need = need;
+        return owner;
+    }
     if (!ready) {
         d_error(ctx, "InvalidStateError", "A current layout could not be produced");
-        return false;
+        return thrown;
     }
-    return true;
+    return owner;
 }
 
 static JSValue geometry(JSContext *ctx, JSValueConst self, int argc,
@@ -80,7 +89,7 @@ static JSValue geometry(JSContext *ctx, JSValueConst self, int argc,
     os64_dom_geometry_need_t need = magic == G_RECT ? OS64_DOM_NEED_ALL
                                   : magic == G_SCROLL_LEFT || magic == G_SCROLL_TOP ? OS64_DOM_NEED_REACH
                                   : OS64_DOM_NEED_BOXES;
-    if (!d_geometry_read(dom, ctx, node, need, &snapshot)) return JS_EXCEPTION;
+    if (d_geometry_read(dom, ctx, node, need, &snapshot).is == D_OWNER_THROWN) return JS_EXCEPTION;
     switch (magic) {
     case G_OFFSET_LEFT: return JS_NewInt32(ctx, snapshot.offset_left);
     case G_OFFSET_TOP: return JS_NewInt32(ctx, snapshot.offset_top);
