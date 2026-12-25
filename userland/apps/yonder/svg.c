@@ -2080,7 +2080,7 @@ static svg_status_t render_adapter(Adapter *a, const Map *map, os64_gui_rect_t c
     svg_status_t status = svg_create(&options, &c);
     if (status != SVG_OK)
         return status;
-    svg_provider_t provider = {a, acquire, release, node, style, shape, reference, clip_source};
+    svg_provider_t provider = {a, acquire, release, node, style, shape, reference, clip_source, NULL};
     status = svg_scene_prepare(c, &provider, a->mode, map, &scene);
     if (status == SVG_OK) {
         out->bytes = (size_t)(width * height * 4);
@@ -2509,7 +2509,7 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     if (status != SVG_OK)
         return status;
     // No clip callback: a box is the geometry's, whatever clips it.
-    svg_provider_t provider = {&a, acquire, release, node, style, shape, reference, NULL};
+    svg_provider_t provider = {&a, acquire, release, node, style, shape, reference, NULL, NULL};
     status = svg_scene_prepare(c, &provider, a.mode, &map, &scene);
     size_t count = 0, kept = 0;
     const svg_scene_item_t *items = status == SVG_OK ? svg_scene_items(scene, &count) : NULL;

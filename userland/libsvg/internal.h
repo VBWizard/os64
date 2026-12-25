@@ -68,6 +68,7 @@ unsigned svg_bezier_extrema(const Point *, unsigned degree, unsigned axis, doubl
 Status svg_geometric_bounds(Context *, const svg_path_t *, const Map *, svg_bounds_t *);
 Status svg_object_bounds(Context *, const svg_scene_t *, size_t, svg_bounds_t *);
 Status svg_lower(Context *, const svg_path_t *, const Map *, double, svg_geometry_t **);
+Status svg_glyph_lower(Context *, const svg_glyphs_t *, svg_geometry_t **);
 void svg_free_geometry(Context *, svg_geometry_t *);
 Status svg_stroke_geometry(Context *, const svg_geometry_t *, const Map *, double,
                            const svg_style_t *, svg_geometry_t **centerline, svg_geometry_t **caps);

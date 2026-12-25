@@ -205,8 +205,9 @@ static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
         if (paints > (UINT64_MAX - 1) / 3 - 3)
             return SVG_LIMIT;
         paints += p->clips[0] + p->clips[1];
-        if ((s->kind != SVG_NODE_PATH && s->kind != SVG_NODE_SHAPE) || !s->style.visible ||
-            !s->path->count)
+        bool glyphs = s->kind == SVG_NODE_GLYPHS;
+        if ((s->kind != SVG_NODE_PATH && s->kind != SVG_NODE_SHAPE && !glyphs) ||
+            !s->style.visible || !(glyphs ? s->glyphs.count : s->path->count))
             continue;
         const svg_paint_t *paints_for_item[] = {&s->style.fill, &s->style.stroke};
         for (unsigned part = 0; part < 2; ++part) {
@@ -315,7 +316,9 @@ static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
         if (!p->paint[0] && !p->paint[1])
             continue;
         svg_geometry_t *g = NULL;
-        status = svg_lower(r->c, s->path, &p->map, r->options->arc_error, &g);
+        status = s->kind == SVG_NODE_GLYPHS
+                     ? svg_glyph_lower(r->c, &s->glyphs, &g)
+                     : svg_lower(r->c, s->path, &p->map, r->options->arc_error, &g);
         if (status != SVG_OK)
             return status;
         for (unsigned part = 0; part < 2; ++part) {
