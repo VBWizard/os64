@@ -217,8 +217,8 @@ static const DReflection kFramesetRows[] = {
     FRAME_ROW("marginWidth", "marginwidth", K_STRING_NULL_EMPTY),
     FRAMESET_ROW("cols", "cols"), FRAMESET_ROW("rows", "rows"),
 };
-/* The rows from F_FRAME_MARGINS on follow the two members on a frame's
- * prototype, as HTML's IDL lists them. */
+/* The two margin rows, from F_FRAME_MARGINS, follow contentDocument and
+ * contentWindow on a frame's prototype, as HTML's IDL lists them. */
 enum { F_FRAME_MARGINS = 6, F_FRAME_CONTENT_DOCUMENT = 64, F_FRAME_CONTENT_WINDOW };
 _Static_assert(sizeof(kFramesetRows) / sizeof(kFramesetRows[0]) < F_FRAME_CONTENT_DOCUMENT,
                "the rows are numbered below the members");

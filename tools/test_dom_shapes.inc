@@ -141,7 +141,7 @@ static void dom_shapes_cases(void)
         "const d=new DataTransfer();assert(d.items===d.items&&d.files===d.files&&d.files instanceof FileList);"
         "d.setData('a','1');const i0=d.items[0];assert(i0===d.items[0]&&d.items.length===1);"
         "const before=d.types;d.setData('a','2');assert(d.types!==before&&Object.isFrozen(d.types),'a change makes new types');"
-        "assert(i0.kind===''&&i0.type===''&&i0.getAsFile()===null,'setData replaced the item');"
+        "assert(i0.kind==='string'&&i0.type==='a'&&i0.getAsFile()===null,'a replaced item keeps answering');"
         "assert(d.items[0]!==i0&&d.items[0].kind==='string'&&d.getData('A')==='2');"
         "d.setData('b','x');d.setData('a','3');assert(d.types.join()==='b,a','a replaced type goes last');"
         "assert(Object.keys(d.items).join()==='0,1'&&d.items[2]===undefined&&!(2 in d.items)&&(1 in d.items));"
@@ -151,12 +151,17 @@ static void dom_shapes_cases(void)
         "d.items.remove(9);d.items.remove(-1>>>0);assert(d.items.length===2,'an index past the end removes nothing');"
         "d.items.remove({valueOf(){return 0}});assert(d.types.join()==='a');"
         "assert(new DataTransfer().getData('none')==='','no item: \"\"');"
-        "d.setData('URL','# a comment\\r\\n\\r\\n  https://b.test/  \\r\\nhttps://c.test/');"
-        "assert(d.getData('url')==='https://b.test/'&&d.getData('text/uri-list').startsWith('# a'),'url reads the first');"
-        "d.setData('url','#only');assert(d.getData('URL')==='');"
-        "d.clearData('TEXT/URI-LIST');assert(d.types.join()==='a','clearData folds case');"
-        "d.items.add('h','Text/HTML');assert(d.types.join()==='a,text/html');"
-        "throws('NotSupportedError',()=>d.items.add('h2','TEXT/html'));"
+        "d.setData('URL','# a comment\\r\\n\\r\\nnot a url\\r\\n  HTTPS://B.test/x y  \\r\\nhttps://c.test/');"
+        "assert(d.getData('url')==='https://b.test/x%20y'&&d.getData('text/uri-list').startsWith('# a'),"
+        "'url reads the first line that is a URL, serialized: '+d.getData('url'));"
+        "d.setData('url','#only\\n/relative');assert(d.getData('URL')==='','no absolute URL');"
+        "d.clearData(' TEXT/URI-LIST ');assert(d.types.join()==='a','clearData trims and folds');"
+        "d.setData(' Text/Plain;charset=utf-8 ','p');assert(d.getData('text')==='p'&&d.types.join()==='a,text/plain');"
+        "d.clearData('text/plain;x');assert(d.types.join()==='a','text/plain; is text/plain');"
+        "d.items.add('h','Text/HTML');assert(d.types.join()==='a,Text/HTML'&&d.getData('text/html')===''&&"
+        "d.getData('Text/HTML')==='','add keeps its type as written, which no format names');"
+        "d.items.add('h2','text/html');assert(d.types.join()==='a,Text/HTML,text/html');"
+        "throws('NotSupportedError',()=>d.items.add('h3','Text/HTML'));"
         /* Files: a live FileList, the same File each read. */
         "const file=new File(['xy'],'b.txt',{type:'Text/Plain'}),fi=d.items.add(file);"
         "assert(fi.kind==='file'&&fi.type==='text/plain'&&fi.getAsFile()===file&&d.files[0]===file&&d.files.item(0)===file);"
@@ -167,7 +172,8 @@ static void dom_shapes_cases(void)
         "d.clearData();assert(d.files.length===2&&d.types.join()==='Files','clearData leaves the files');"
         "const input=document.createElement('input');input.type='file';input.files=d.files;"
         "assert(input.files===d.files&&input.files.length===2,'a file field takes a DataTransfer\\'s files');"
-        "d.items.clear();assert(input.files.length===0&&d.types.length===0&&fi.kind==='','live, and the items left');"
+        "d.items.clear();assert(input.files.length===0&&d.types.length===0,'live');"
+        "assert(fi.kind==='file'&&fi.type==='text/plain'&&fi.getAsFile()===file,'an item taken out keeps answering');"
         "const empty=document.createElement('input');empty.type='file';"
         "assert(empty.files.length===0&&empty.files[0]===undefined&&Object.keys(empty.files).length===0);"
         "assert(d.items[0]===undefined&&d.webkit===undefined);"
@@ -176,9 +182,16 @@ static void dom_shapes_cases(void)
         "throws('TypeError',()=>it.getAsString());throws('TypeError',()=>it.getAsString(5));"
         "assert(it.getAsString(null)===undefined&&it.getAsString(undefined)===undefined);"
         "window.heard=[];it.getAsString(function(s){heard.push(s,this===window,arguments.length)});"
-        "d.setData('t','changed');it.getAsString(s=>heard.push('late'));"
+        "d.setData('t','changed');it.getAsString(s=>heard.push('late '+s));"
         "const fileItem=d.items.add(file);fileItem.getAsString(s=>heard.push('file'));"
         "assert(heard.length===0,'in a task');window.handle=isSecureContext?it.getAsFileSystemHandle():null;"
+        /* Conversions run in the arguments' order, and may change the store. */
+        "const order=[],dd=new DataTransfer();dd.setData('a','1');dd.setData('b','1');"
+        "dd.setData({toString(){order.push('format');dd.clearData();return 'a'}},{toString(){order.push('data');return '2'}});"
+        "assert(order.join()==='format,data'&&dd.types.join()==='a'&&dd.getData('a')==='2',order.join()+' '+dd.types.join());"
+        "dd.items.add({toString(){order.push('item');dd.items.clear();return 'x'}},{toString(){order.push('type');return 'A'}});"
+        "assert(order.slice(2).join()==='item,type'&&dd.types.join()==='A','add converts data, then type');"
+        "dd.items.remove({valueOf(){dd.items.clear();return 0}});assert(dd.items.length===0);"
         /* InputEvent's dataTransfer. */
         "assert(new InputEvent('x').dataTransfer===null&&new InputEvent('x',{dataTransfer:null}).dataTransfer===null);"
         "assert(new InputEvent('x',{dataTransfer:d}).dataTransfer===d);"
@@ -192,11 +205,12 @@ static void dom_shapes_cases(void)
         fine &= os64_dom_timer_fire(f.binding, os64_dom_timer_next(f.binding), &outcome) && outcome.status == OS64_JS_OK;
         fired++;
     }
-    /* The capture's getAsString and the store's first: neither a removed
-     * item's nor a file item's queues one. */
-    check(fine && fired == 2, "shapes: getAsString queues a task for a text item still in the store");
+    /* The capture's getAsString and the store's two, the second for an item
+     * taken out of the store, which still calls back; a file item's queues
+     * none. */
+    check(fine && fired == 3, "shapes: getAsString queues a task for each text item asked");
     dom_script(&f, STORAGE_ASSERT "{"
-        "assert(heard.join()==='v,true,1','the string as it was asked: '+heard.join());"
+        "assert(heard.join()==='v,true,1,late v','each item\\'s own string: '+heard.join());"
         "if(handle){assert(handle instanceof Promise);handle.then(v=>{window.handled=v===null?'null':String(v)})}}",
         "shapes: getAsString hears the string");
     os64_js_drain_jobs(f.runtime, UINT64_MAX, &outcome);

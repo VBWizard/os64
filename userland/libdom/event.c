@@ -1697,8 +1697,8 @@ static bool activates(const Dispatch *d)
         ui_is_mouse(d->event->ui) && os64_strcmp(d->event->type, "click") == 0;
 }
 
-/* The events whose detail[U_RELATED] is a relatedTarget, which retargets
- * (a SubmitEvent's submitter there does not). */
+/* The events whose detail[U_RELATED] is a relatedTarget, which retargets:
+ * a mouse or focus event's. Another kind's value there never does. */
 static bool has_related(const DEvent *event)
 {
     return ui_is_mouse(event->ui) || event->ui == D_UI_FOCUS;

@@ -11,52 +11,58 @@
  * DataTransfer is one a script constructed, and its drag data store is in
  * read/write mode for its whole life. It is a working store: setData,
  * getData, clearData, the item list's add, remove and clear, `types`,
- * `files` (a FileList of the File items, which a file field takes:
+ * `files` (a FileList of the File items, live, which a file field takes:
  * `input.files = dt.files`). The rest is Chrome's answer for a store no
  * drag owns: dropEffect and effectAllowed read "none" and ignore what is
  * set, setDragImage does nothing.
  *
- * THE STORE is the DataTransfer object's own record, and only that object
- * holds and marks its engine values: each item's data (a string, or a
- * File), each item's DataTransferItem once one was asked for, and the
- * [SameObject] answers (`items`, `files`, the frozen `types` until the
- * store changes). The list, the FileList and every DataTransferItem hold
- * the DataTransfer object instead, so each value has one holder that marks
- * it and the engine collects the cycles. A DataTransferItem names its item
- * by a number no other item of the store is given: once the item has left
- * the list, the DataTransferItem's kind and type read "" and its getters
- * give nothing, as HTML's do for an item whose store no longer holds it. */
+ * THE STORE is the DataTransfer object's own record: its items, in order,
+ * each held as its DataTransferItem, and the [SameObject] answers (`items`,
+ * `files`, the frozen `types` until the store changes). An item's kind,
+ * type and data (a string, or a File) are its DataTransferItem's own
+ * record, so an item taken out of the store keeps answering as it did, as
+ * Chrome's does (its getAsString still calls back). Each engine value has
+ * one holder that marks it: the store marks its items and answers, an item
+ * its data and its DataTransfer, the list and the FileList their
+ * DataTransfer; the engine collects the cycles. An item is made by the
+ * method that adds it, so it is of that method's realm, the DataTransfer's
+ * own when a page calls the DataTransfer's own methods.
+ *
+ * TYPES. setData, getData and clearData take a format as Chrome
+ * normalizes it: its ASCII whitespace trimmed, ASCII-lowercased, "text"
+ * and anything starting "text/plain;" read as "text/plain", "url" as
+ * "text/uri-list". The item list's add keeps the type it is given as
+ * written, and a File item's type is the File's, so an item a script added
+ * as "Text/HTML" is no format's (Chrome's answer). */
 
 static JSClassID transfer_slot, item_list_slot, item_slot;
 
+/* A DataTransferItem's record: its item. */
 typedef struct {
-    uint32_t id;
+    JSValue owner;              /* its DataTransfer */
     bool file;
-    /* The type string, ASCII-lowercased, engine memory; its length. */
+    /* The type string, engine memory; its length. */
     char *type;
     size_t type_length;
     /* A text item's string, a file item's File. */
     JSValue data;
-    /* Its DataTransferItem, or undefined until one is asked for. */
-    JSValue wrapper;
 } DTItem;
 
 typedef struct {
-    DTItem *items;
-    uint32_t count, cap, next_id;
+    /* The items, in order: each a DataTransferItem. */
+    JSValue *items;
+    uint32_t count, cap;
     JSValue list, files, types;
 } DTStore;
-
-/* A DataTransferItemList's or DataTransferItem's record: its DataTransfer
- * and, for an item, the number of the item it stands for. */
-typedef struct {
-    JSValue owner;
-    uint32_t id;
-} DTRef;
 
 static DTStore *store_of(JSValueConst value)
 {
     return JS_GetOpaque(value, os64_js_class_id(&transfer_slot));
+}
+
+static DTItem *item_of(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&item_slot));
 }
 
 bool d_data_transfer_is(JSValueConst value)
@@ -64,18 +70,11 @@ bool d_data_transfer_is(JSValueConst value)
     return store_of(value) != NULL;
 }
 
-static void item_clear(JSRuntime *rt, DTItem *item)
-{
-    js_free_rt(rt, item->type);
-    JS_FreeValueRT(rt, item->data);
-    JS_FreeValueRT(rt, item->wrapper);
-}
-
 static void transfer_finalize(JSRuntime *rt, JSValue value)
 {
     DTStore *s = store_of(value);
     if (s == NULL) return;
-    for (uint32_t i = 0; i < s->count; i++) item_clear(rt, &s->items[i]);
+    for (uint32_t i = 0; i < s->count; i++) JS_FreeValueRT(rt, s->items[i]);
     js_free_rt(rt, s->items);
     JS_FreeValueRT(rt, s->list);
     JS_FreeValueRT(rt, s->files);
@@ -87,42 +86,48 @@ static void transfer_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
 {
     DTStore *s = store_of(value);
     if (s == NULL) return;
-    for (uint32_t i = 0; i < s->count; i++) {
-        JS_MarkValue(rt, s->items[i].data, mark);
-        JS_MarkValue(rt, s->items[i].wrapper, mark);
-    }
+    for (uint32_t i = 0; i < s->count; i++) JS_MarkValue(rt, s->items[i], mark);
     JS_MarkValue(rt, s->list, mark);
     JS_MarkValue(rt, s->files, mark);
     JS_MarkValue(rt, s->types, mark);
 }
 
-static void ref_finalize(JSRuntime *rt, JSValue value)
+static void item_finalize(JSRuntime *rt, JSValue value)
 {
-    DTRef *r = JS_GetOpaque(value, JS_GetClassID(value));
-    if (r == NULL) return;
-    JS_FreeValueRT(rt, r->owner);
-    js_free_rt(rt, r);
+    DTItem *item = item_of(value);
+    if (item == NULL) return;
+    JS_FreeValueRT(rt, item->owner);
+    JS_FreeValueRT(rt, item->data);
+    js_free_rt(rt, item->type);
+    js_free_rt(rt, item);
 }
 
-static void ref_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+static void item_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
 {
-    DTRef *r = JS_GetOpaque(value, JS_GetClassID(value));
-    if (r != NULL) JS_MarkValue(rt, r->owner, mark);
+    DTItem *item = item_of(value);
+    if (item == NULL) return;
+    JS_MarkValue(rt, item->owner, mark);
+    JS_MarkValue(rt, item->data, mark);
 }
 
-/* A new object of `slot`'s class in this realm, holding `owner`. */
-static JSValue ref_new(JSContext *ctx, JSClassID *slot, JSValueConst owner, uint32_t id)
+/* The item list's record: its DataTransfer. */
+static JSValue *list_owner(JSValueConst value)
 {
-    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(slot));
-    if (JS_IsException(object)) return object;
-    DTRef *r = js_malloc(ctx, sizeof(*r));
-    if (r == NULL) {
-        JS_FreeValue(ctx, object);
-        return JS_EXCEPTION;
-    }
-    *r = (DTRef){JS_DupValue(ctx, owner), id};
-    JS_SetOpaque(object, r);
-    return object;
+    return JS_GetOpaque(value, os64_js_class_id(&item_list_slot));
+}
+
+static void list_finalize(JSRuntime *rt, JSValue value)
+{
+    JSValue *owner = list_owner(value);
+    if (owner == NULL) return;
+    JS_FreeValueRT(rt, *owner);
+    js_free_rt(rt, owner);
+}
+
+static void list_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+{
+    JSValue *owner = list_owner(value);
+    if (owner != NULL) JS_MarkValue(rt, *owner, mark);
 }
 
 /* The store changed: `types` is a new array at its next read. */
@@ -134,61 +139,82 @@ static void store_changed(JSContext *ctx, DTStore *s)
 
 static void store_remove(JSContext *ctx, DTStore *s, uint32_t at)
 {
-    item_clear(JS_GetRuntime(ctx), &s->items[at]);
+    JS_FreeValue(ctx, s->items[at]);
     os64_memmove(&s->items[at], &s->items[at + 1], sizeof(*s->items) * (s->count - at - 1));
     s->count--;
     store_changed(ctx, s);
 }
 
-/* The text item of type `type`, or -1. */
+/* The text item of type `type`, compared as written, or -1. */
 static int64_t store_find_text(const DTStore *s, const char *type, size_t length)
 {
-    for (uint32_t i = 0; i < s->count; i++)
-        if (!s->items[i].file && s->items[i].type_length == length && os64_memcmp(s->items[i].type, type, length) == 0)
-            return i;
+    for (uint32_t i = 0; i < s->count; i++) {
+        const DTItem *item = item_of(s->items[i]);
+        if (!item->file && item->type_length == length && os64_memcmp(item->type, type, length) == 0) return i;
+    }
     return -1;
 }
 
-/* An item appended, taking `type` and `data`; false with an exception
- * pending (both freed) when the engine has no memory. */
-static bool store_append(JSContext *ctx, DTStore *s, bool file, char *type, size_t length, JSValue data)
+/* An item appended to `owner`'s store `s`, taking `type` and `data`: its
+ * DataTransferItem, made in this realm, or an exception (both freed). */
+static JSValue store_append(JSContext *ctx, JSValueConst owner, DTStore *s, bool file, char *type, size_t length,
+                            JSValue data)
 {
     if (s->count == s->cap) {
         uint32_t cap = s->cap != 0 ? s->cap * 2 : 4;
-        DTItem *grown = cap > s->cap ? js_realloc(ctx, s->items, sizeof(*grown) * cap) : NULL;
+        JSValue *grown = cap > s->cap ? js_realloc(ctx, s->items, sizeof(*grown) * cap) : NULL;
         if (grown == NULL) {
             js_free(ctx, type);
             JS_FreeValue(ctx, data);
-            return false;
+            return JS_EXCEPTION;
         }
         s->items = grown;
         s->cap = cap;
     }
-    s->items[s->count++] = (DTItem){s->next_id++, file, type, length, data, JS_UNDEFINED};
+    JSValue made = JS_NewObjectClass(ctx, (int)os64_js_class_id(&item_slot));
+    DTItem *item = !JS_IsException(made) ? js_malloc(ctx, sizeof(*item)) : NULL;
+    if (item == NULL) {
+        JS_FreeValue(ctx, made);
+        js_free(ctx, type);
+        JS_FreeValue(ctx, data);
+        return JS_EXCEPTION;
+    }
+    *item = (DTItem){JS_DupValue(ctx, owner), file, type, length, data};
+    JS_SetOpaque(made, item);
+    s->items[s->count++] = JS_DupValue(ctx, made);
     store_changed(ctx, s);
-    return true;
+    return made;
 }
 
-/* A format argument as HTML's getData, setData and clearData take it:
- * converted, ASCII-lowercased, "text" read as "text/plain" and "url" as
- * "text/uri-list" (*url set). Engine memory, or NULL with an exception
- * pending. */
+/* A format argument as Chrome's getData, setData and clearData take it
+ * (TYPES): engine memory, *url set when it was "url", or NULL with an
+ * exception pending. */
 static char *format_of(JSContext *ctx, JSValueConst value, size_t *length, bool *url)
 {
     size_t n;
     const char *text = JS_ToCStringLen(ctx, &n, value);
     if (text == NULL) return NULL;
+    size_t first = 0;
+    while (first < n && (text[first] == ' ' || (text[first] >= '\t' && text[first] <= '\r'))) first++;
+    while (n > first && (text[n - 1] == ' ' || (text[n - 1] >= '\t' && text[n - 1] <= '\r'))) n--;
+    n -= first;
     char *folded = js_malloc(ctx, n + 1);
     if (folded != NULL) {
-        for (size_t i = 0; i < n; i++)
-            folded[i] = text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + ('a' - 'A')) : text[i];
+        for (size_t i = 0; i < n; i++) {
+            char c = text[first + i];
+            folded[i] = c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
+        }
         folded[n] = '\0';
     }
     JS_FreeCString(ctx, text);
     if (folded == NULL) return NULL;
     bool is_url = n == 3 && os64_memcmp(folded, "url", 3) == 0;
     if (url != NULL) *url = is_url;
-    const char *alias = n == 4 && os64_memcmp(folded, "text", 4) == 0 ? "text/plain" : is_url ? "text/uri-list" : NULL;
+    const char *alias = (n == 4 && os64_memcmp(folded, "text", 4) == 0) ||
+                                (n >= 11 && os64_memcmp(folded, "text/plain;", 11) == 0)
+                            ? "text/plain"
+                        : is_url ? "text/uri-list"
+                                 : NULL;
     if (alias != NULL) {
         size_t m = os64_strlen(alias);
         char *swapped = js_realloc(ctx, folded, m + 1);
@@ -204,24 +230,41 @@ static char *format_of(JSContext *ctx, JSValueConst value, size_t *length, bool 
     return folded;
 }
 
-/* text/uri-list's first URL (RFC 2483): the first line that is neither
- * empty nor a comment, its surrounding spaces taken off; "" for none. */
-static JSValue first_url(JSContext *ctx, JSValueConst list)
+/* getData("url"): text/uri-list's first URL as Chrome reads it, the first
+ * line, its ASCII whitespace trimmed, that is neither empty nor a comment
+ * and parses as an absolute URL, serialized; "" for none. */
+static JSValue first_url(os64_dom_t *dom, JSContext *ctx, JSValueConst list)
 {
     size_t n;
     const char *text = JS_ToCStringLen(ctx, &n, list);
     if (text == NULL) return JS_EXCEPTION;
-    size_t start = 0;
+    char *parsed = d_alloc(dom, OS64_DOM_URL_MAX);
+    if (parsed == NULL) {
+        JS_FreeCString(ctx, text);
+        return d_error(ctx, "QuotaExceededError", "DataTransfer quota exceeded");
+    }
     JSValue result = JS_UNDEFINED;
-    while (start <= n && JS_IsUndefined(result)) {
+    for (size_t start = 0; start <= n && JS_IsUndefined(result); start++) {
         size_t end = start;
         while (end < n && text[end] != '\n') end++;
         size_t a = start, b = end;
-        while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\r')) a++;
-        while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\r')) b--;
-        if (b > a && text[a] != '#') result = JS_NewStringLen(ctx, text + a, b - a);
-        start = end + 1;
+        while (a < b && (text[a] == ' ' || (text[a] >= '\t' && text[a] <= '\r'))) a++;
+        while (b > a && (text[b - 1] == ' ' || (text[b - 1] >= '\t' && text[b - 1] <= '\r'))) b--;
+        start = end;
+        if (b == a || text[a] == '#') continue;
+        DString line = {d_alloc(dom, b - a + 1), b - a};
+        if (line.data == NULL) {
+            result = d_error(ctx, "QuotaExceededError", "DataTransfer quota exceeded");
+            break;
+        }
+        os64_memcpy(line.data, text + a, b - a);
+        line.data[b - a] = '\0';
+        int found = d_url_parse_absolute(dom, ctx, &line, parsed);
+        d_string_free(dom, &line);
+        if (found < 0) result = JS_EXCEPTION;
+        else if (found > 0) result = JS_NewString(ctx, parsed);
     }
+    d_free(dom, parsed);
     JS_FreeCString(ctx, text);
     return JS_IsUndefined(result) ? JS_NewString(ctx, "") : result;
 }
@@ -243,12 +286,12 @@ static JSValue store_types(JSContext *ctx, DTStore *s)
     uint32_t at = 0;
     bool files = false;
     for (uint32_t i = 0; i < s->count; i++) {
-        if (s->items[i].file) {
+        const DTItem *item = item_of(s->items[i]);
+        if (item->file) {
             files = true;
             continue;
         }
-        if (JS_DefinePropertyValueUint32(ctx, array, at++,
-                                         JS_NewStringLen(ctx, s->items[i].type, s->items[i].type_length),
+        if (JS_DefinePropertyValueUint32(ctx, array, at++, JS_NewStringLen(ctx, item->type, item->type_length),
                                          JS_PROP_ENUMERABLE) < 0) {
             JS_FreeValue(ctx, array);
             return JS_EXCEPTION;
@@ -300,60 +343,54 @@ static JSValue transfer_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     /* getData(format), setData(format, data), clearData(format?). */
     if ((magic == T_GET_DATA && argc < 1) || (magic == T_SET_DATA && argc < 2))
         return JS_ThrowTypeError(ctx, magic == T_GET_DATA ? "getData needs a format" : "setData needs a format and data");
-    JSValue text = JS_UNDEFINED;
-    if (magic == T_SET_DATA) {
-        text = JS_ToString(ctx, argv[1]);
-        if (JS_IsException(text)) return text;
-    }
     if (magic == T_CLEAR_DATA && (argc < 1 || JS_IsUndefined(argv[0]))) {
         for (uint32_t i = s->count; i-- > 0;)
-            if (!s->items[i].file) store_remove(ctx, s, i);
+            if (!item_of(s->items[i])->file) store_remove(ctx, s, i);
         return JS_UNDEFINED;
     }
+    /* The arguments converted in their order, before the store is read:
+     * a conversion may run the page's script, which may change it. */
     size_t length;
     bool url;
     char *format = format_of(ctx, argv[0], &length, &url);
-    if (format == NULL) {
-        JS_FreeValue(ctx, text);
-        return JS_EXCEPTION;
+    if (format == NULL) return JS_EXCEPTION;
+    JSValue text = JS_UNDEFINED;
+    if (magic == T_SET_DATA) {
+        text = JS_ToString(ctx, argv[1]);
+        if (JS_IsException(text)) {
+            js_free(ctx, format);
+            return text;
+        }
     }
     int64_t at = store_find_text(s, format, length);
     if (magic == T_GET_DATA) {
         js_free(ctx, format);
         if (at < 0) return JS_NewString(ctx, "");
-        return url ? first_url(ctx, s->items[at].data) : JS_DupValue(ctx, s->items[at].data);
+        JSValue found = item_of(s->items[at])->data;
+        return url ? first_url(dom, ctx, found) : JS_DupValue(ctx, found);
     }
     if (at >= 0) store_remove(ctx, s, (uint32_t)at);
     if (magic == T_CLEAR_DATA) {
         js_free(ctx, format);
         return JS_UNDEFINED;
     }
-    return store_append(ctx, s, false, format, length, text) ? JS_UNDEFINED : JS_EXCEPTION;
+    JSValue made = store_append(ctx, self, s, false, format, length, text);
+    if (JS_IsException(made)) return made;
+    JS_FreeValue(ctx, made);
+    return JS_UNDEFINED;
 }
 
-/* The DataTransfer an item list or an item holds, and the store; NULL
- * after a TypeError when `self` is no object of `slot`'s class. */
-static DTRef *ref_of(JSContext *ctx, JSValueConst self, JSClassID *slot, DTStore **store, const char *expected)
+/* The item list's DataTransfer and its store; NULL after a TypeError when
+ * `self` is no item list. */
+static DTStore *list_store(JSContext *ctx, JSValueConst self, JSValue *owner)
 {
-    DTRef *r = JS_GetOpaque(self, os64_js_class_id(slot));
-    if (r == NULL) {
-        d_throw_receiver(ctx, expected);
+    JSValue *held = list_owner(self);
+    if (held == NULL) {
+        d_throw_receiver(ctx, "Expected a DataTransferItemList");
         return NULL;
     }
-    *store = store_of(r->owner);
-    return r;
-}
-
-/* The DataTransferItem for item `at`, made the first time it is asked
- * for. */
-static JSValue item_wrapper(JSContext *ctx, JSValueConst owner, DTStore *s, uint32_t at)
-{
-    if (JS_IsUndefined(s->items[at].wrapper)) {
-        JSValue made = ref_new(ctx, &item_slot, owner, s->items[at].id);
-        if (JS_IsException(made)) return made;
-        s->items[at].wrapper = made;
-    }
-    return JS_DupValue(ctx, s->items[at].wrapper);
+    *owner = *held;
+    return store_of(*held);
 }
 
 enum { L_LENGTH, L_ADD, L_REMOVE, L_CLEAR };
@@ -363,9 +400,9 @@ static JSValue list_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    DTStore *s;
-    DTRef *r = ref_of(ctx, self, &item_list_slot, &s, "Expected a DataTransferItemList");
-    if (r == NULL) return JS_EXCEPTION;
+    JSValue owner;
+    DTStore *s = list_store(ctx, self, &owner);
+    if (s == NULL) return JS_EXCEPTION;
     switch (magic) {
     case L_LENGTH: return JS_NewUint32(ctx, s->count);
     case L_CLEAR:
@@ -382,7 +419,7 @@ static JSValue list_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     }
     /* add(File) with one argument, add(DOMString data, DOMString type)
      * with two or more, as WebIDL's overload resolution chooses by the
-     * argument count. */
+     * argument count; either type is kept as written (TYPES). */
     if (argc < 1) return JS_ThrowTypeError(ctx, "add needs an argument");
     if (argc == 1) {
         const char *name;
@@ -393,53 +430,37 @@ static JSValue list_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         if (!d_blob_file(argv[0], &name, &modified) || !d_blob_get(argv[0], &bytes, &size, &type))
             return JS_ThrowTypeError(ctx, "add's one argument is a File");
         size_t n = type != NULL ? os64_strlen(type) : 0;
-        char *folded = js_malloc(ctx, n + 1);
-        if (folded == NULL) return JS_EXCEPTION;
-        for (size_t i = 0; i < n; i++)
-            folded[i] = type[i] >= 'A' && type[i] <= 'Z' ? (char)(type[i] + ('a' - 'A')) : type[i];
-        folded[n] = '\0';
-        if (!store_append(ctx, s, true, folded, n, JS_DupValue(ctx, argv[0]))) return JS_EXCEPTION;
-        return item_wrapper(ctx, r->owner, s, s->count - 1);
+        char *copy = js_malloc(ctx, n + 1);
+        if (copy == NULL) return JS_EXCEPTION;
+        if (n != 0) os64_memcpy(copy, type, n);
+        copy[n] = '\0';
+        return store_append(ctx, owner, s, true, copy, n, JS_DupValue(ctx, argv[0]));
     }
     JSValue text = JS_ToString(ctx, argv[0]);
     if (JS_IsException(text)) return text;
     size_t n;
     const char *type = JS_ToCStringLen(ctx, &n, argv[1]);
-    char *folded = type != NULL ? js_malloc(ctx, n + 1) : NULL;
-    if (folded == NULL) {
+    char *copy = type != NULL ? js_malloc(ctx, n + 1) : NULL;
+    if (copy == NULL) {
         if (type != NULL) JS_FreeCString(ctx, type);
         JS_FreeValue(ctx, text);
         return JS_EXCEPTION;
     }
-    for (size_t i = 0; i < n; i++)
-        folded[i] = type[i] >= 'A' && type[i] <= 'Z' ? (char)(type[i] + ('a' - 'A')) : type[i];
-    folded[n] = '\0';
+    os64_memcpy(copy, type, n);
+    copy[n] = '\0';
     JS_FreeCString(ctx, type);
-    if (store_find_text(s, folded, n) >= 0) {
+    if (store_find_text(s, copy, n) >= 0) {
         char message[160];
-        os64_snprintf(message, sizeof(message), "An item already exists for type '%.100s'.", folded);
-        js_free(ctx, folded);
+        os64_snprintf(message, sizeof(message), "An item already exists for type '%.100s'.", copy);
+        js_free(ctx, copy);
         JS_FreeValue(ctx, text);
         return d_error(ctx, "NotSupportedError", message);
     }
-    if (!store_append(ctx, s, false, folded, n, text)) return JS_EXCEPTION;
-    return item_wrapper(ctx, r->owner, s, s->count - 1);
+    return store_append(ctx, owner, s, false, copy, n, text);
 }
 
 /* The item list's indices, live and read-only (WebIDL's indexed getter
- * with no setter), each index's DataTransferItem the same object while its
- * item stays. */
-static DTStore *list_store(JSContext *ctx, JSValueConst object, JSValue *owner)
-{
-    DTRef *r = JS_GetOpaque(object, os64_js_class_id(&item_list_slot));
-    if (r == NULL) {
-        JS_ThrowTypeError(ctx, "Expected a DataTransferItemList");
-        return NULL;
-    }
-    *owner = r->owner;
-    return store_of(r->owner);
-}
-
+ * with no setter), each index's DataTransferItem the item's own. */
 static int list_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
     uint32_t index;
@@ -450,10 +471,8 @@ static int list_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValue
     if (s == NULL) return -1;
     if (index >= s->count) return 0;
     if (desc == NULL) return 1;
-    JSValue value = item_wrapper(ctx, owner, s, index);
-    if (JS_IsException(value)) return -1;
     desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-    desc->value = value;
+    desc->value = JS_DupValue(ctx, s->items[index]);
     desc->getter = JS_UNDEFINED;
     desc->setter = JS_UNDEFINED;
     return 1;
@@ -506,25 +525,12 @@ static JSValue item_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    DTStore *s;
-    DTRef *r = ref_of(ctx, self, &item_slot, &s, "Expected a DataTransferItem");
-    if (r == NULL) return JS_EXCEPTION;
-    if (magic == I_GET_AS_STRING) {
-        /* FunctionStringCallback?: null or a function, converted before
-         * anything else is asked. */
-        JSValueConst callback = argc > 0 ? argv[0] : JS_UNDEFINED;
-        if (!JS_IsNull(callback) && !JS_IsUndefined(callback) && !JS_IsFunction(ctx, callback))
-            return JS_ThrowTypeError(ctx, "getAsString's callback is a function");
-        if (argc < 1) return JS_ThrowTypeError(ctx, "getAsString needs a callback");
-        if (!JS_IsFunction(ctx, callback)) return JS_UNDEFINED;
-    }
-    const DTItem *item = NULL;
-    for (uint32_t i = 0; i < s->count && item == NULL; i++)
-        if (s->items[i].id == r->id) item = &s->items[i];
+    const DTItem *item = item_of(self);
+    if (item == NULL) return d_throw_receiver(ctx, "Expected a DataTransferItem");
     switch (magic) {
-    case I_KIND: return JS_NewString(ctx, item == NULL ? "" : item->file ? "file" : "string");
-    case I_TYPE: return item == NULL ? JS_NewString(ctx, "") : JS_NewStringLen(ctx, item->type, item->type_length);
-    case I_GET_AS_FILE: return item != NULL && item->file ? JS_DupValue(ctx, item->data) : JS_NULL;
+    case I_KIND: return JS_NewString(ctx, item->file ? "file" : "string");
+    case I_TYPE: return JS_NewStringLen(ctx, item->type, item->type_length);
+    case I_GET_AS_FILE: return item->file ? JS_DupValue(ctx, item->data) : JS_NULL;
     case I_ENTRY: return JS_NULL;
     case I_HANDLE: {
         /* A handle comes only from a drop: none here. */
@@ -542,9 +548,12 @@ static JSValue item_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     }
     default: break;
     }
-    /* getAsString(callback): the text item's string, given to the callback
-     * in a task of its own. */
-    if (item == NULL || item->file) return JS_UNDEFINED;
+    /* getAsString(callback): FunctionStringCallback?, null or a function;
+     * a text item's string given to it in a task of its own. */
+    if (argc < 1) return JS_ThrowTypeError(ctx, "getAsString needs a callback");
+    if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) return JS_UNDEFINED;
+    if (!JS_IsFunction(ctx, argv[0])) return JS_ThrowTypeError(ctx, "getAsString's callback is a function");
+    if (item->file) return JS_UNDEFINED;
     return d_timer_page(dom, ctx, argv[0], item->data).is == D_OWNER_THROWN ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
@@ -566,14 +575,22 @@ static JSValue transfer_constructor(JSContext *ctx, JSValueConst new_target, int
     }
     s->list = s->files = s->types = JS_UNDEFINED;
     JS_SetOpaque(object, s);
-    s->list = ref_new(ctx, &item_list_slot, object, 0);
-    s->files = JS_IsException(s->list) ? JS_EXCEPTION : d_file_list_of(dom, ctx, object);
-    if (JS_IsException(s->list) || JS_IsException(s->files)) {
-        if (JS_IsException(s->list)) s->list = JS_UNDEFINED;
-        if (JS_IsException(s->files)) s->files = JS_UNDEFINED;
+    JSValue list = JS_NewObjectClass(ctx, (int)os64_js_class_id(&item_list_slot));
+    JSValue *owner = !JS_IsException(list) ? js_malloc(ctx, sizeof(*owner)) : NULL;
+    if (owner == NULL) {
+        JS_FreeValue(ctx, list);
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    *owner = JS_DupValue(ctx, object);
+    JS_SetOpaque(list, owner);
+    s->list = list;
+    JSValue files = d_file_list_of(dom, ctx, object);
+    if (JS_IsException(files)) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    s->files = files;
     return object;
 }
 
@@ -581,24 +598,26 @@ uint32_t d_data_transfer_file_count(JSValueConst owner)
 {
     const DTStore *s = store_of(owner);
     uint32_t count = 0;
-    for (uint32_t i = 0; s != NULL && i < s->count; i++) count += s->items[i].file;
+    for (uint32_t i = 0; s != NULL && i < s->count; i++) count += item_of(s->items[i])->file;
     return count;
 }
 
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index)
 {
     const DTStore *s = store_of(owner);
-    for (uint32_t i = 0; s != NULL && i < s->count; i++)
-        if (s->items[i].file && index-- == 0) return JS_DupValue(ctx, s->items[i].data);
+    for (uint32_t i = 0; s != NULL && i < s->count; i++) {
+        const DTItem *item = item_of(s->items[i]);
+        if (item->file && index-- == 0) return JS_DupValue(ctx, item->data);
+    }
     return JS_NULL;
 }
 
 int d_data_transfer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    static const JSClassDef list_class = {.class_name = "DataTransferItemList", .finalizer = ref_finalize,
-                                          .gc_mark = ref_mark, .exotic = &list_exotic};
-    static const JSClassDef item_class = {.class_name = "DataTransferItem", .finalizer = ref_finalize,
-                                          .gc_mark = ref_mark};
+    static const JSClassDef list_class = {.class_name = "DataTransferItemList", .finalizer = list_finalize,
+                                          .gc_mark = list_mark, .exotic = &list_exotic};
+    static const JSClassDef item_class = {.class_name = "DataTransferItem", .finalizer = item_finalize,
+                                          .gc_mark = item_mark};
     JSValue list_proto, item_proto;
     if (d_interface_class(dom, ctx, global, os64_js_class_id(&item_list_slot), &list_class, &list_proto) < 0 ||
         d_accessor(dom, ctx, list_proto, "length", list_member, L_LENGTH, false) < 0 ||

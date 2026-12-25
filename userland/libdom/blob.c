@@ -1670,7 +1670,7 @@ static JSValue file_list_member(JSContext *ctx, JSValueConst self, int argc, JSV
 }
 
 /* The list's indices, live and read-only (WebIDL's indexed getter with no
- * setter), as every live list's are. */
+ * setter). */
 static int file_list_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
     uint32_t index;

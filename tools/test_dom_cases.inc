@@ -302,7 +302,7 @@ static void dom_classic_method_cases(void)
         "const a=document.createElement('a');assert(a.href==='');a.href='page.html';assert(/page\\.html$/.test(a.href)&&a.getAttribute('href')==='page.html','a.href');"
         "const fr=document.createElement('iframe');assert(fr.src==='');fr.src='/frame.html';"
         "assert(fr.getAttribute('src')==='/frame.html'&&/\\/frame\\.html$/.test(fr.src)&&!fr.hasOwnProperty('src'),'iframe.src');"
-        "assert(!('href' in fr)&&!('src' in document.createElement('frame')),'iframe.src alone');"
+        "assert(!('href' in fr)&&!('src' in document.createElement('span')),'iframe.src alone');"
         "assert(!('src' in one)&&!('href' in one)&&!('href' in s),'reflections only where they belong');"
         /* classList */
         "const c=one.classList;assert(c===one.classList&&c.length===2&&c[0]==='a'&&c.item(1)==='b'&&c.item(5)===null,'classList reads');"
