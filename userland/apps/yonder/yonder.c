@@ -474,12 +474,13 @@ typedef struct {
     size_t joined;
 } WebFontAsked;
 
-// One face of a file as a layout draws it: at a size, with the ranges of
-// the rule that names it (hashed: the rule's own list is the cascade's,
-// and a new cascade is a new list of the same ranges).
+// One face of a file as a layout draws it: at a size and a hinting, with
+// the ranges of the rule that names it (hashed: the rule's own list is the
+// cascade's, and a new cascade is a new list of the same ranges).
 typedef struct {
     int32_t file;
     uint32_t px;
+    os64_font_hint_t hint;
     uint64_t ranges;
     os64_text_font_t *font;
     uint64_t used;
@@ -1703,6 +1704,9 @@ typedef struct Page {
     // getBBox's measure scenes (svg.h), made at the page's first measuring
     // read, in this same subdivision.
     yonder_svg_measures_t *svg_measures;
+    // Its SVG text's glyph outlines (svg.h), made at its first SVG paint,
+    // in this same subdivision.
+    yonder_svg_glyphs_t *svg_glyphs;
     // A frame's paint cache (paint.h), made at its first paint and freed
     // with its Page (page_child_free); the page on screen's is the window's
     // (g.paint_cache), so a root's is NULL. `frame_paint_cache_refused`:
@@ -2239,6 +2243,8 @@ static void page_clear(Page *p)
     p->svg_cache = NULL;
     yonder_svg_measures_free(p->svg_measures);
     p->svg_measures = NULL;
+    yonder_svg_glyphs_free(p->svg_glyphs);
+    p->svg_glyphs = NULL;
     pictures_free(p);
     for (int32_t i = 0; i < p->nbox_scrolls; i++)
         os64_html_release(page_doc(p), p->box_scrolls[i].node);
@@ -4615,9 +4621,11 @@ static void page_move(Page *to, Page *from)
     *to = *from;
     page_children_move(to, from);
     // A script reads boxes on a page not yet shown, so its measure scenes
-    // may be made before it moves; their ledger is the Page's slot.
+    // may be made before it moves, and a page painted before it moves has
+    // glyphs; their ledger is the Page's slot.
     if (to->svg_measures != NULL)
         yonder_svg_measures_ledger(to->svg_measures, &(os64_geometry_memory_t){to, svg_allocate, svg_free});
+    yonder_svg_glyphs_ledger(to->svg_glyphs, &(os64_geometry_memory_t){to, svg_allocate, svg_free});
     os64_memset(from, 0, sizeof(*from));
 }
 
@@ -13593,6 +13601,7 @@ static void stream_drop(void)
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
     yonder_svg_measures_free(g.stream.page.svg_measures);
+    yonder_svg_glyphs_free(g.stream.page.svg_glyphs);
     // A load that never became a page writes its record here, with what it
     // got as far as; one that did took its record with it (stream_finish).
     // The host borrows the record (its storage's last commit writes
@@ -16331,20 +16340,20 @@ static uint64_t webfonts_size_key(int32_t file, uint32_t px, uint64_t ranges)
     return (ranges ^ ((uint64_t)(uint32_t)file << 32 | px)) * 1099511628211ull;
 }
 
-// A face of a READY file at `px` with the rule's ranges, kept for the
-// layouts after this one; the least lately used goes, before the open,
+// A face of a READY file at `px` and `hint` with the rule's ranges, kept
+// for the layouts after this one; the least lately used goes, before the open,
 // when the table is full (a run that holds it keeps it). NULL when it
 // will not open — and
 // one refused for room (`*room`) is recorded, to ask for a layout after
 // this one (webfonts_feed).
 static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
-                                         bool *room)
+                                         os64_font_hint_t hint, bool *room)
 {
     *room = false;
     uint64_t key = webfonts_ranges_key(f);
     for (int32_t i = 0; i < t->nhandles; i++) {
         WebFontHandle *h = &t->handles[i];
-        if (h->file == file && h->px == px && h->ranges == key) {
+        if (h->file == file && h->px == px && h->hint == hint && h->ranges == key) {
             h->used = ++t->clock;
             return h->font;
         }
@@ -16359,7 +16368,7 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
         os64_text_font_release(t->handles[lru].font);
         t->handles[lru] = t->handles[--t->nhandles];
     }
-    os64_font_face_options_t o = {px, OS64_FONT_HINT_NORMAL};
+    os64_font_face_options_t o = {px, hint};
     os64_text_font_t *font = NULL;
     os64_font_status_t st = os64_text_font_open_like(t->files[file].base, &o, (const os64_text_range_t *)f->ranges,
                                                       (size_t)f->nranges, &font);
@@ -16374,7 +16383,7 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
             t->refused[t->nrefused++] = size;
         return NULL;
     }
-    t->handles[t->nhandles++] = (WebFontHandle){file, px, key, font, ++t->clock};
+    t->handles[t->nhandles++] = (WebFontHandle){file, px, hint, key, font, ++t->clock};
     return font;
 }
 
@@ -16594,9 +16603,13 @@ static WebFonts *page_web(const Page *p)
 // on no record (F.11). The metrics are the first font's, as
 // an empty run would report them: a line at least as tall as its ascent
 // and descent.
-static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
-                                     bool italic, uint32_t px, os64_text_font_t *const **list,
-                                     size_t *count, os64_font_face_info_t *primary)
+// page_fonts at a hinting of the caller's choosing: the page's faces and the
+// system's opened at `hint` (SVG text lays out unhinted, svg.h's
+// yonder_svg_text_t says why).
+static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t *families, bool bold,
+                                            bool italic, uint32_t px, os64_font_hint_t hint,
+                                            os64_text_font_t *const **list, size_t *count,
+                                            os64_font_face_info_t *primary)
 {
     Page *p = ctx;
     // Canvas also resolves fonts between layouts. Its owning page keeps
@@ -16654,7 +16667,7 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
         .generic = (os64_font_family_t)families->generic,
     };
     os64_font_role_view_t view;
-    os64_font_status_t st = os64_font_family_open(s_faces.families, &asked, bold, italic, px, &view);
+    os64_font_status_t st = os64_font_family_open_hinted(s_faces.families, &asked, bold, italic, px, hint, &view);
     // The name the system's family answers: the first the provider knows,
     // which is the one it chose; the count when it chose the generic.
     uint32_t system_at = families->count;
@@ -16700,7 +16713,7 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
             if (file < 0)
                 continue;
             bool ready = t->files[file].state == WF_READY, room = false;
-            os64_text_font_t *font = ready ? webfonts_handle(t, file, f, px, &room) : NULL;
+            os64_text_font_t *font = ready ? webfonts_handle(t, file, f, px, hint, &room) : NULL;
             if (ready && face_use != NULL)
                 face_use[i] |= font != NULL ? WF_USE_LISTED : room ? WF_USE_ROOM : WF_USE_REFUSED;
             if (ready && font == NULL && !room)
@@ -16771,6 +16784,12 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
     if (served != small_served)
         os64_free(served);
     return OS64_FONT_OK;
+}
+static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+                                     bool italic, uint32_t px, os64_text_font_t *const **list,
+                                     size_t *count, os64_font_face_info_t *primary)
+{
+    return page_fonts_hinted(ctx, families, bold, italic, px, OS64_FONT_HINT_NORMAL, list, count, primary);
 }
 
 // Reuse skips shaping-time resolver calls. Reconstruct the font report from
@@ -32894,16 +32913,19 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.sheets_changed = found->sheets_changed;
     found->sheets = NULL;
     found->nsheets = found->sheets_waiting = found->sheets_ready = 0;
-    // The measure scenes a parse-time getBBox made, with what they are
-    // charged (the stream's page has no raster variants, and a query's
-    // scratch is freed in the query).
+    // The measure scenes a parse-time getBBox made, and any SVG glyphs, with
+    // what they are charged (the stream's page has no raster variants, and
+    // a query's scratch is freed in the query).
     fresh.svg_measures = found->svg_measures;
+    fresh.svg_glyphs = found->svg_glyphs;
     fresh.svg_bytes = found->svg_bytes;
     fresh.svg_peak = found->svg_peak;
     found->svg_measures = NULL;
+    found->svg_glyphs = NULL;
     found->svg_bytes = 0;
     if (fresh.svg_measures != NULL)
         yonder_svg_measures_ledger(fresh.svg_measures, &(os64_geometry_memory_t){&fresh, svg_allocate, svg_free});
+    yonder_svg_glyphs_ledger(fresh.svg_glyphs, &(os64_geometry_memory_t){&fresh, svg_allocate, svg_free});
     g.stream.scripts = NULL;
     g.stream.state = NULL;
     // WHAT THE PAGE MEANS, from the tree and the address it came from —
@@ -33799,17 +33821,20 @@ static os64_geometry_status_t __attribute__((noinline)) svg_allocate(void *ctx, 
     Page *p = ctx;
     *out = NULL;
     // The raster variants go first, then the measure tables (none while a
-    // read answers from one, svg.h).
+    // read answers from one, svg.h), then the glyphs no paint is using.
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_cache_trim(p->svg_cache);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_measures_trim(p->svg_measures);
+    if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
+        yonder_svg_glyphs_trim(p->svg_glyphs);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         return OS64_GEOMETRY_LIMIT;
     *out = os64_malloc_from(bytes, caller);
     if (!*out) {
         yonder_svg_cache_trim(p->svg_cache);
         yonder_svg_measures_trim(p->svg_measures);
+        yonder_svg_glyphs_trim(p->svg_glyphs);
         *out = os64_malloc_from(bytes, caller);
     }
     if (!*out)
@@ -33834,6 +33859,17 @@ static yonder_svg_cache_t *svg_window_cache(Page *p)
         p->svg_cache = yonder_svg_cache_create(&memory, 8u << 20, 32, 256u << 10);
     }
     return p->svg_cache;
+}
+
+// SVG text's fonts for a paint of `p`'s: the page's resolver for its inline
+// SVG, the system's (the resolver with no page) for an SVG image, which
+// names no page face; and the page's glyph cache either way. Without the
+// cache (no memory for it) each paint outlines its own glyphs.
+static yonder_svg_text_t svg_window_text(Page *p, bool page_faces)
+{
+    if (!p->svg_glyphs)
+        p->svg_glyphs = yonder_svg_glyphs_create(&(os64_geometry_memory_t){p, svg_allocate, svg_free});
+    return (yonder_svg_text_t){page_fonts_hinted, page_faces ? p : NULL, s_env.text, p->svg_glyphs};
 }
 
 // SVG CSS work is serialized on the window, separate from the worker pool
@@ -33944,8 +33980,9 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     } else {
         if(!pic->svg){os64_free(loan);return OS64_DOM_IMAGE_REFUSED;}
         loan->page=p;loan->document=page_doc(p);loan->serial=p->serial;
+        yonder_svg_text_t text=svg_window_text(p,false);
         yonder_svg_image_view_t view={.width=w,.height=h,.pixel_width=w,.pixel_height=h,
-            .dark=s_dark,.reduced_motion=s_reduce_motion};
+            .dark=s_dark,.reduced_motion=s_reduce_motion,.text=&text};
         os64_geometry_memory_t memory={p,svg_allocate,svg_free};
         svg_status_t status=yonder_svg_document_render(pic->svg,&view,&memory,os64_freetype_geometry_v1(),&loan->svg);
         if(status!=SVG_OK){os64_free(loan);return OS64_DOM_IMAGE_REFUSED;}
@@ -34004,10 +34041,12 @@ static bool svg_picture_pixels(Page *p, const Picture *pic, os64_gui_rect_t at, 
     if (!p->modern || at.w <= 0 || at.h <= 0)
         return false;
     uint32_t zoom = p->laid_zoom ? p->laid_zoom : 1000;
+    yonder_svg_text_t text = svg_window_text(p, false);
     yonder_svg_image_view_t view = {
         .width = (double)at.w * 1000 / zoom, .height = (double)at.h * 1000 / zoom,
         .pixel_width = (uint32_t)at.w, .pixel_height = (uint32_t)at.h,
-        .dark = s_dark, .reduced_motion = s_reduce_motion, .cache = svg_window_cache(p)};
+        .dark = s_dark, .reduced_motion = s_reduce_motion, .cache = svg_window_cache(p),
+        .text = &text};
     os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
     svg_status_t status = yonder_svg_document_render(pic->svg, &view, &memory,
                                                      os64_freetype_geometry_v1(), out);
@@ -34585,10 +34624,11 @@ static void pane_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
     if (flow_svg_root(b->node)) {
         os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
         yonder_svg_pixels_t pixels;
+        yonder_svg_text_t text = svg_window_text(p, true);
         svg_status_t status =
             yonder_svg_render(page_doc(p), p->cascade, b, c, clip, p->laid_zoom,
                               s_env.ink ^ 0xff000000u, &memory, os64_freetype_geometry_v1(),
-                              svg_window_cache(p), &pixels);
+                              svg_window_cache(p), &text, &pixels);
         if (status == SVG_OK) {
             svg_partial_diagnostic(p, &pixels, false);
             if (pixels.pixels)

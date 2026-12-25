@@ -113,7 +113,8 @@ static svg_status_t draw_fixture(Fixture *f, SvgLedger *l, yonder_svg_pixels_t *
 {
     os64_geometry_memory_t m = {l, svg_alloc_test, svg_free_test};
     return yonder_svg_render(f->doc, f->cascade, f->box, f->box->rect, clip, (uint32_t)f->env.zoom,
-                             f->env.ink ^ 0xff000000u, &m, os64_freetype_geometry_v1(), NULL, pixels);
+                             f->env.ink ^ 0xff000000u, &m, os64_freetype_geometry_v1(), NULL, NULL,
+                             pixels);
 }
 static void pixels_free(SvgLedger *l, yonder_svg_pixels_t *p)
 {
@@ -562,6 +563,7 @@ static void stroke_cases(const char *dir)
 #include "test_yonder_svg_radial.inc"
 #include "test_yonder_svg_cache.inc"
 #include "test_yonder_svg_partial.inc"
+#include "test_yonder_svg_text.inc"
 
 int main(int argc, char **argv)
 {
@@ -572,6 +574,7 @@ int main(int argc, char **argv)
     assert(os64_text_create(&o, &s_text) == OS64_FONT_OK);
     kEnv.text = s_text;
     size_t base = live;
+    text_cases(argv[1]);
     partial_element_cases();
     partial_element_contracts();
     svg_cache_adapter_contracts();

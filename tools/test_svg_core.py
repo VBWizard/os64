@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 
 import test_freetype_host as ft
@@ -71,7 +72,14 @@ def main():
         membership = (ROOT/'tools/test_yonder_host.sh').read_text().split('host_sources=(',1)[1].split(')',1)[0]
         shared = {source for source, _ in entries}
         entries += [(ROOT/p, includes) for p in shlex.split(membership)
-                    if p != 'tools/test_yonder_host.c' and ROOT/p not in shared]
+                    if p != 'tools/test_yonder_host.c' and not p.startswith('$') and ROOT/p not in shared]
+        # The list's ${host_suffix_sources[@]}: libway's public-suffix table,
+        # generated as host_build.sh's host_suffix_table generates it.
+        table = build/'suffix_table.c'
+        subprocess.run([sys.executable, str(ROOT/'userland/tools/psl_table.py'),
+                        str(ROOT/'userland/libway/psl/public_suffix_list.dat'), str(table)], check=True)
+        way = [*includes, '-I'+str(ROOT/'userland/libway')]
+        entries += [(ROOT/'userland/libway/suffix.c', way), (table, way)]
         entries += [(ROOT/p, includes) for p in ('userland/apps/yonder/svg.c',
             'userland/apps/yonder/svg_document.c', 'userland/libhtml/xml.c', 'userland/libxml/xml.c')]
     harness = 'test_canvas_paths.c' if args.canvas else 'test_yonder_svg.c' if args.yonder else 'test_svg_paint.c' if args.paint else 'test_svg_core.c'
@@ -79,7 +87,8 @@ def main():
 
     def compile_one(entry):
         source, extra = entry
-        obj = build/(str(source.relative_to(ROOT)).replace('/', '_')+'.o')
+        name = source.relative_to(ROOT) if source.is_relative_to(ROOT) else source.relative_to(build)
+        obj = build/(str(name).replace('/', '_')+'.o')
         subprocess.run([cc, *common, *extra, '-c', str(source), '-o', str(obj)],
                        check=True, cwd=ROOT/'userland')
         if args.yonder and source == ROOT/'userland/libos64/str.c':
@@ -91,7 +100,10 @@ def main():
         objects = list(workers.map(compile_one, entries))
     binary = build/('canvas-paths' if args.canvas else 'svg-yonder' if args.yonder else 'svg-paint' if args.paint else 'svg-core')
     subprocess.run([cc, *common, *map(str, objects), '-o', str(binary)], check=True)
-    inputs = {p for p, _ in entries}
+    # A generated source is recorded by what it was generated from.
+    inputs = {p for p, _ in entries if p.is_relative_to(ROOT)}
+    if args.yonder:
+        inputs.update([ROOT/'userland/tools/psl_table.py', ROOT/'userland/libway/psl/public_suffix_list.dat'])
     if args.canvas:
         inputs.update([ROOT/'tools/test_canvas_core.c', ROOT/'tools/test_canvas_images.inc', ROOT/'userland/libcanvas/include/canvas/canvas.h', ROOT/'userland/libcanvas/internal.h'])
     inputs.add(ROOT/'tools/test_svg_hit.inc')
@@ -101,6 +113,8 @@ def main():
     if args.yonder:
         inputs.add(ROOT/'tools/test_yonder_svg_cache.inc')
         inputs.add(ROOT/'tools/test_yonder_svg_partial.inc')
+        inputs.add(ROOT/'tools/test_yonder_svg_text.inc')
+        inputs.update((ROOT/'userland/libfreetype/fixtures').glob('DejaVu*.ttf'))
         inputs.update([ROOT/'tools/test_yonder_host.c', ROOT/'tools/test_yonder_host.sh', ROOT/'tools/test_yonder_svg_use.inc', ROOT/'tools/test_yonder_svg_viewports.inc', ROOT/'tools/test_yonder_svg_clips.inc', ROOT/'tools/test_yonder_svg_bounds.inc', ROOT/'tools/test_yonder_svg_document.inc', ROOT/'tools/test_yonder_svg_gradients.inc', ROOT/'tools/test_yonder_svg_radial.inc', ROOT/'tools/test_svg_gradient_sampler.inc'])
         for directory in ('abi/include', 'tools', 'userland/apps/yonder',
                           'userland/libflow', 'userland/libhtml', 'userland/libxml', 'userland/libpage',
