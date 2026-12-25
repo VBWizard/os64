@@ -1308,8 +1308,8 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * provider asked another `ask`: an element's characters are the UTF-16
  * units of what its text's white space leaves, counted under it and
  * placed in its text's user space, every unit of a cluster answering the
- * cluster's place; `chars` is their count, 0 wherever the box is zeros
- * (and for a text the provider does not lay out). For CHAR and SUBSTRING
+ * cluster's place; `chars` is their count, 0 for anything else and for a
+ * text the provider does not lay out. For CHAR and SUBSTRING
  * an `index` at or past `chars` is answered `none`, and nothing else; the
  * binding throws IndexSizeError for it. */
 typedef enum {

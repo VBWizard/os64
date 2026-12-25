@@ -340,7 +340,9 @@ answered from the same tables (`svg.h` § `yonder_svg_chars`):
   advance (letter-spacing in); `getExtentOfChar` the advance across the
   cell, from the faces' ascent to their descent at the baseline;
   `getSubStringLength` the advances of its clusters, a cluster going back
-  counting 0 as in `getComputedTextLength`; `getCharNumAtPosition` the
+  counting 0 (`getComputedTextLength` counts 0 for a whole piece going
+  back, so the two differ for a piece whose clusters go both ways);
+  `getCharNumAtPosition` the
   first character whose extent holds the point, its left and top edges in;
   `getRotationOfChar` 0, since nothing yonder places is rotated.
 - An index at or past the count throws IndexSizeError (libdom, from the

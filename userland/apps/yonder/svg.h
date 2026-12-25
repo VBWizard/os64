@@ -188,9 +188,9 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *, const os64_html_document_t
 // visibility is laid out, so it is counted and placed, painted or not (as
 // Chrome answers it). Every unit of a cluster (a surrogate pair, a letter
 // and its combining mark) answers the cluster's start, end and extent.
-// Count 0 for anything yonder_svg_bbox answers zeros: not a text, tspan or
-// link, not rendered, a text the layout omits, no fonts. Refusals as
-// yonder_svg_bbox's.
+// Count 0 for what is not a text, tspan or link, not rendered, a text the
+// layout omits, and no fonts (a text at font-size 0 keeps its characters,
+// each at the pen with no extent). Refusals as yonder_svg_bbox's.
 typedef enum {
     YONDER_SVG_COUNT,     // the count alone
     YONDER_SVG_CHAR,      // character `index`
@@ -214,8 +214,9 @@ typedef struct {
     double start[2], end[2], extent[4];
     // SUBSTRING: the advances of the clusters among `count` characters
     // from `index` (clamped at the end), a cluster counted once whichever
-    // of its units are named and one that goes back counting 0, as
-    // `length` is getComputedTextLength's.
+    // of its units are named and one that goes back counting 0. (`length`,
+    // getComputedTextLength's, counts 0 for a whole piece that goes back,
+    // so the two differ for a piece whose clusters go both ways.)
     double length;
     // AT: the first character, in order, whose extent holds the point (its
     // left and top edges in, its right and bottom out); -1 for none.

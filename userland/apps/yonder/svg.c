@@ -79,8 +79,8 @@ typedef struct {
     svg_bounds_t box;
 } TextSegment;
 // One character a measure placed (the per-character members, SVG 2
-// § 11.10.2): where the pen was before it (x, y: y is the chunk's, before a
-// baseline moves the glyphs), how far its cluster moves the pen,
+// § 11.10.2): where the pen was before it (x, y: y with any dy in, before
+// a baseline moves the glyphs), how far its cluster moves the pen,
 // letter-spacing in, and its cluster's cell, from its faces' ascent at the
 // moved baseline down `height`. Every unit of a cluster (a surrogate pair,
 // a letter and its combining mark) carries the cluster's values, and
@@ -2401,8 +2401,11 @@ static svg_status_t text_baseline(Adapter *a, const Computed *c, os64_text_font_
 // as run `v` from the pen (TextChar): each cluster's start and advance from
 // the run's carets, letter-spacing added after each as text_piece adds it,
 // and the run's cell, `top` down `height`, given to every UTF-16 unit of
-// the cluster's bytes. With no run (a piece at no size) each character
-// sits at the pen with nothing to its cell or its advance.
+// the cluster's bytes. A cluster begins at a scalar's lead byte, since a
+// document's text is valid UTF-8 (libhtml refuses any other, and the
+// binding gives it a lone surrogate as U+FFFD). With no run (a piece at no
+// size) each character sits at the pen with nothing to its cell or its
+// advance.
 static svg_status_t text_chars(TextWork *w, TextLayout *l, size_t b0, size_t b1, const os64_text_run_view_t *v,
                                double scale, double spacing, double pen_x, double pen_y, double top,
                                double height)
