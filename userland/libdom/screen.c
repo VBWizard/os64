@@ -12,8 +12,9 @@
  * availTop, is a place and not a length, so it may be negative. Under
  * Chrome's agent Screen also has isExtended (chrome.c). window's screen
  * and devicePixelRatio are [Replaceable]: a page may assign over them.
- * Zoom-dependent reads refuse inactive document services; stored color
- * depth and orientation remain ordinary data. */
+ * Zoom-dependent reads ask the owner's door when the zoom cannot be read: a
+ * retired window's answer their inert rows (0), as Chrome 159's do; stored
+ * color depth and orientation remain ordinary data. */
 
 static JSClassID screen_slot, orientation_slot;
 
@@ -109,9 +110,11 @@ static JSValue screen_member(JSContext *ctx, JSValueConst self, int argc, JSValu
             return done < 0 ? JS_EXCEPTION : JS_UNDEFINED;
         }
         if (magic == W_RATIO) {
+            /* zoom_read fails only for a window whose delivery has ended,
+             * which the owner's door answers. */
             uint32_t zoom;
-            return zoom_read(dom, &zoom) ? JS_NewFloat64(ctx, zoom / 1000.0) :
-                d_error(ctx, "InvalidStateError", "The document's zoom service is inactive");
+            if (zoom_read(dom, &zoom)) return JS_NewFloat64(ctx, zoom / 1000.0);
+            return d_owner_refusal(ctx, d_owner_live(dom, ctx), D_INERT_WINDOW_DEVICEPIXELRATIO);
         }
         return JS_DupValue(ctx, dom->screen->value);
     }
@@ -121,9 +124,11 @@ static JSValue screen_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_SCREEN);
         if (dom == NULL) return JS_EXCEPTION;
         s = &dom->options.screen;
+        static const unsigned kInert[] = {D_INERT_SCREEN_WIDTH, D_INERT_SCREEN_HEIGHT, D_INERT_SCREEN_AVAILWIDTH,
+                                          D_INERT_SCREEN_AVAILHEIGHT, D_INERT_SCREEN_AVAILLEFT, D_INERT_SCREEN_AVAILTOP};
         uint32_t zoom = 1000;
         if (magic >= S_WIDTH && magic <= S_AVAIL_TOP && !zoom_read(dom, &zoom))
-            return d_error(ctx, "InvalidStateError", "The document's zoom service is inactive");
+            return d_owner_refusal(ctx, d_owner_live(dom, ctx), kInert[magic - S_WIDTH]);
         switch (magic) {
         case S_WIDTH: return JS_NewInt32(ctx, css(zoom, s->width));
         case S_HEIGHT: return JS_NewInt32(ctx, css(zoom, s->height));

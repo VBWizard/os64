@@ -1302,7 +1302,14 @@ static JSValue define(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     for (int i = 0; i < CB_COUNT; i++) reading.callbacks[i] = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
     int read = read_definition(dom, ctx, argv[1], &reading);
     s->defining = false;
-    if (read == 0 && (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &constructor))) read = -1;
+    /* A retired window's definition is read, and recorded nowhere. */
+    d_owner_t owner = read == 0 ? d_owner_live(dom, ctx) : (d_owner_t){D_OWNER_THROWN};
+    if (owner.is == D_OWNER_INERT) {
+        reading_free(dom, ctx, &reading);
+        result = d_owner_refusal(ctx, owner, D_INERT_CUSTOMELEMENTREGISTRY_DEFINE);
+        goto done;
+    }
+    if (read == 0 && (owner.is != D_OWNER_LIVE || !d_scheduled_live(ctx, &constructor))) read = -1;
     for (int i = 0; read == 0 && i < CB_COUNT; i++)
         if (!d_scheduled_live(ctx, &reading.callbacks[i])) read = -1;
     DDefinition *d = read < 0 ? NULL : record_definition(dom, ctx, name.data, &constructor, &reading);

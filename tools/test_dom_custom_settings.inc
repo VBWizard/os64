@@ -255,6 +255,9 @@ static void dom_custom_settings_cases(void)
             if(mode==18)realm_script(ce_realms[1],"Object.defineProperty(C.ctor,'observedAttributes',{get(){throw 42}});","custom settings: later getter throws");
             const char *source=mode==3?"try{D.customElements.define('x-probe',B.ctor,{get extends(){retireB();return undefined}});assert(false)}catch(e){assert(e.name==='InvalidStateError')}"
                 :mode==18?"try{D.customElements.define('x-probe',B.ctor);assert(false)}catch(e){assert(e===42)}"
+                /* The registry's window retired by the getter: define
+                 * answers its inert row and publishes nothing. */
+                :mode==22?"assert(D.customElements.define('x-probe',B.ctor)===undefined)"
                 :"try{D.customElements.define('x-probe',B.ctor);assert(false)}catch(e){assert(e.name==='InvalidStateError')}";
             realm_script(ce_realms[0],source,"custom settings: reentrant definition refuses publication");
             check(os64_dom_registry_count(f.bindings[3])==held,"custom settings: refused reading publishes no registry roots");

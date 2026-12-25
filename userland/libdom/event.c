@@ -935,7 +935,13 @@ static JSValue handler_assign(os64_dom_t *dom, JSContext *ctx, DValue *entry,
     if (tracked && JS_IsObject(value) && !handler_capture(dom, ctx, value, &captured, &associated))
         return JS_EXCEPTION;
     JSValue result = JS_EXCEPTION;
-    if (tracked && !d_require_active(dom, ctx)) goto done;
+    if (tracked) {
+        /* A retired window's handler could never run: the setter sets
+         * nothing, a quiet act for a function given, none for a removal. */
+        d_owner_t door = JS_IsObject(value) ? d_owner_live(dom, ctx) : d_owner_look(dom, ctx);
+        if (door.is == D_OWNER_INERT) result = JS_UNDEFINED;
+        if (door.is != D_OWNER_LIVE) goto done;
+    }
     os64_dom_t *owner = JS_IsObject(value) ? d_callback_owner(dom, ctx, value) : dom;
     uint32_t script = !owner ? D_SCRIPT_FAILED : JS_IsObject(value) ? d_callback_script(owner, ctx, value) : D_NO_SCRIPT;
     if (script == D_SCRIPT_FAILED) goto done;
@@ -2481,8 +2487,11 @@ static JSValue target_method_on(os64_dom_t *dom, JSContext *ctx, JSValueConst se
         if (listener_options(ctx, argc, argv, &capture, &once) < 0) { result = JS_EXCEPTION; goto done; }
         if (!present) goto done;
         /* A listener that can never run is not added (d_capture_retired), so
-         * a later remove finds nothing either. */
-        if (d_capture_retired(callback_entry, &captured)) goto done;
+         * a later remove finds nothing either; it is counted as a quiet act. */
+        if (d_capture_retired(callback_entry, &captured)) {
+            d_quiet_act(dom);
+            goto done;
+        }
     } else {
         if (JS_IsNull(argv[1]) || JS_IsUndefined(argv[1])) return JS_UNDEFINED;
         if (!JS_IsObject(argv[1])) return JS_ThrowTypeError(ctx, "A listener must be an object");
@@ -4648,7 +4657,7 @@ JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const
     if (!ours || target->kind != OS64_HTML_ELEMENT || d_owner(dom, target)->geometry == NULL)
         return JS_NewFloat64(ctx, page);
     os64_dom_geometry_t box;
-    if (!d_geometry_read(dom, ctx, target, layer ? OS64_DOM_NEED_LAYER : OS64_DOM_NEED_ALL, &box))
+    if (d_geometry_read(dom, ctx, target, layer ? OS64_DOM_NEED_LAYER : OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN)
         return JS_EXCEPTION;
     if (!box.boxed) return JS_NewFloat64(ctx, page);
     double client = x ? event->client_x : event->client_y;

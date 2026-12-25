@@ -2518,8 +2518,15 @@ static JSValue animation_member(JSContext *ctx, JSValueConst self, int argc, JSV
     if (a == NULL) return JS_ThrowTypeError(ctx, "Expected an Animation");
     if (a->dom == NULL) return JS_UNDEFINED;
     dom = a->dom;
-    if ((magic == A_PLAY || magic == A_PAUSE || magic == A_REVERSE || magic == A_FINISH) &&
-        !a->no_timeline && !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    /* A retired window's animation changes nothing, and answers its row. */
+    if ((magic == A_PLAY || magic == A_PAUSE || magic == A_REVERSE || magic == A_FINISH) && !a->no_timeline) {
+        d_owner_t owner = d_owner_live(dom, ctx);
+        if (owner.is != D_OWNER_LIVE)
+            return d_owner_refusal(ctx, owner, magic == A_PLAY      ? D_INERT_ANIMATION_PLAY
+                                               : magic == A_PAUSE   ? D_INERT_ANIMATION_PAUSE
+                                               : magic == A_REVERSE ? D_INERT_ANIMATION_REVERSE
+                                                                    : D_INERT_ANIMATION_FINISH);
+    }
     bool was_paused = play_state(a) == WA_PAUSED;
     int r = 0;
     switch (magic) {
@@ -2550,7 +2557,10 @@ static JSValue animation_member(JSContext *ctx, JSValueConst self, int argc, JSV
         if (set) {
             double t;
             if (time_arg(ctx, arg, &t) < 0) return JS_EXCEPTION;
-            if (!a->no_timeline && !d_require_active(dom, ctx)) return JS_EXCEPTION;
+            if (!a->no_timeline) {
+                d_owner_t owner = d_owner_live(dom, ctx);
+                if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, D_INERT_ANIMATION_SET_STARTTIME);
+            }
             set_start(ctx, a, t);
             break;
         }
@@ -2601,7 +2611,10 @@ static JSValue animation_member(JSContext *ctx, JSValueConst self, int argc, JSV
         double rate;
         if (JS_ToFloat64(ctx, &rate, arg) < 0) return JS_EXCEPTION;
         if (!isfinite(rate)) return JS_ThrowTypeError(ctx, "A playback rate is a finite number");
-        if (!a->no_timeline && !d_require_active(dom, ctx)) return JS_EXCEPTION;
+        if (!a->no_timeline) {
+            d_owner_t owner = d_owner_live(dom, ctx);
+            if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, D_INERT_ANIMATION_UPDATEPLAYBACKRATE);
+        }
         r = update_rate(ctx, a, rate);
         break;
     }
@@ -2653,10 +2666,13 @@ static JSValue animate_method(JSContext *ctx, JSValueConst self, int argc, JSVal
     }
     if (default_timeline) activity = d_owner(dom, element);
     if (none) activity = dom;
-    if (!none && !d_require_active(activity, ctx)) {
+    /* A retired window's animate() makes nothing, and answers its row, as
+     * Chrome answers a removed frame's. */
+    d_owner_t owner = none ? (d_owner_t){D_OWNER_LIVE} : d_owner_live(activity, ctx);
+    if (owner.is != D_OWNER_LIVE) {
         data_free(dom, d);
         js_free(ctx, spec.id);
-        return JS_EXCEPTION;
+        return d_owner_refusal(ctx, owner, D_INERT_ELEMENT_ANIMATE);
     }
     d->fx.timing = timing;
     JSValue effect = effect_new(dom, ctx, element, d, &spec, JS_UNDEFINED);
@@ -2669,10 +2685,12 @@ static JSValue animate_method(JSContext *ctx, JSValueConst self, int argc, JSVal
     if (JS_IsException(animation)) return animation;
     DWaAnimation *a = wa_state(animation);
     a->no_timeline = none;
-    if ((!none && !d_require_active(activity, ctx)) || play(ctx, a, true) < 0 ||
-        (!none && !d_require_active(activity, ctx))) {
+    if (!none) owner = d_owner_live(activity, ctx);
+    if (owner.is == D_OWNER_LIVE && play(ctx, a, true) < 0) owner.is = D_OWNER_THROWN;
+    if (owner.is == D_OWNER_LIVE && !none) owner = d_owner_live(activity, ctx);
+    if (owner.is != D_OWNER_LIVE) {
         JS_FreeValue(ctx, animation);
-        return JS_EXCEPTION;
+        return d_owner_refusal(ctx, owner, D_INERT_ELEMENT_ANIMATE);
     }
     wa_keep(ctx, a);
     return animation;
@@ -2898,8 +2916,9 @@ static DWaAnimation *css_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_cs
     set_effect(ctx, a, effect);
     JS_FreeValue(ctx, effect);
     /* A clock push may retire the provider before the registry takes its
-     * strong hold. Do not return a pointer after releasing that last value. */
-    if (!d_require_active(dom, ctx)) { JS_FreeValue(ctx, animation); return NULL; }
+     * strong hold. Do not return a pointer after releasing that last value.
+     * A retired window's wrapper is held as a live one's is. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) { JS_FreeValue(ctx, animation); return NULL; }
     wa_keep(ctx, a);
     JS_FreeValue(ctx, animation);
     return a;
@@ -3025,7 +3044,7 @@ static DWaAnimation *tr_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_css
     set_effect(ctx, a, effect);
     JS_FreeValue(ctx, effect);
     /* As css_wrap: the registry's hold before the last value goes. */
-    if (!d_require_active(dom, ctx)) { JS_FreeValue(ctx, animation); return NULL; }
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) { JS_FreeValue(ctx, animation); return NULL; }
     wa_keep(ctx, a);
     JS_FreeValue(ctx, animation);
     return a;
@@ -3686,7 +3705,10 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
     }
     /* Reading subtree may have adopted the receiver into another document. */
     dom = d_owner(dom, root);
-    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    /* A retired window's are listed as a live one's are, from what its
+     * script made: the host is not asked (d_provider_enter refuses), as
+     * Chrome lists a removed frame's. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) return JS_EXCEPTION;
     if (d_provider_busy(dom)) return d_error(ctx, "InvalidStateError", "An animation snapshot is borrowed");
     JSValue list = JS_NewArray(ctx);
     if (JS_IsException(list)) return list;
@@ -3747,7 +3769,19 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, ended[k]);
     }
     js_free(ctx, ended);
-    if (broke || !d_require_active(dom, ctx)) { JS_FreeValue(ctx, list); return JS_EXCEPTION; }
+    d_owner_t after = d_owner_look(dom, ctx);
+    if (broke || after.is == D_OWNER_THROWN) {
+        JS_FreeValue(ctx, list);
+        return JS_EXCEPTION;
+    }
+    /* A window that retired while its host was asked lists what a retired
+     * window lists, its script's alone: no part of the host's answer. */
+    if (borrowed && after.is == D_OWNER_INERT) {
+        JS_FreeValue(ctx, list);
+        list = JS_NewArray(ctx);
+        if (JS_IsException(list)) return list;
+        n = 0;
+    }
     DWaAnimation *heads[D_REALMS];
     size_t members = animation_heads(dom, heads);
     /* Array growth can collect unreferenced records. Pin each queued head;

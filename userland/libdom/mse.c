@@ -600,11 +600,23 @@ enum {
     S_IS_TYPE_SUPPORTED, S_WORKER,
 };
 
+/* What a member that would ask the host answers for an owner's door that
+ * did not say LIVE: a retired window's MediaSource and its SourceBuffers
+ * throw an InvalidStateError, and change nothing. JS_EXCEPTION. Chrome's
+ * row it borrows (addSourceBuffer's) was captured on a MediaSource never
+ * opened, so it measures the closed state and not retirement: DEBTS.md,
+ * "A removed frame's open MediaSource answers an InvalidStateError". */
+static JSValue retired_refusal(JSContext *ctx, d_owner_t owner)
+{
+    return d_owner_refusal(ctx, owner, D_INERT_MEDIASOURCE_ADDSOURCEBUFFER);
+}
+
 static JSValue source_add(os64_dom_t *dom, JSContext *ctx, DMediaSource *s, int argc, JSValueConst *argv)
 {
     const char *type = argc > 0 ? JS_ToCString(ctx, argv[0]) : JS_ToCString(ctx, JS_UNDEFINED);
     if (type == NULL) return JS_EXCEPTION;
     JSValue result;
+    d_owner_t owner;
     os64_dom_mse_counts_t *c = &dom->mse->counts;
     if (type[0] != '\0') count_type(dom, type, type_answer(dom, type));
     if (type[0] == '\0') result = JS_ThrowTypeError(ctx, "The type is empty");
@@ -616,7 +628,7 @@ static JSValue source_add(os64_dom_t *dom, JSContext *ctx, DMediaSource *s, int 
         result = d_error(ctx, "QuotaExceededError", "This MediaSource holds no more SourceBuffers");
     }
     else if (s->ready != MS_OPEN) result = d_error(ctx, "InvalidStateError", "The MediaSource is not open");
-    else if (!d_provider_begin(dom, ctx)) result = JS_EXCEPTION;
+    else if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) result = retired_refusal(ctx, owner);
     else {
         void *handle = host(dom)->add != NULL ? host(dom)->add(host(dom)->opaque, s->session, type) : NULL;
         d_provider_leave(dom);
@@ -727,7 +739,8 @@ static JSValue source_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (isnan(value) || value < 0) return JS_ThrowTypeError(ctx, "The duration is negative or NaN");
         if (s->ready != MS_OPEN) return d_error(ctx, "InvalidStateError", "The MediaSource is not open");
         if (any_updating(dom, s)) return d_error(ctx, "InvalidStateError", "A SourceBuffer is updating");
-        if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+        d_owner_t owner = d_owner_borrow(dom, ctx);
+        if (owner.is != D_OWNER_LIVE) return retired_refusal(ctx, owner);
         bool ok = duration_change(dom, ctx, s, value);
         d_provider_leave(dom);
         return ok ? JS_UNDEFINED : JS_EXCEPTION;
@@ -745,7 +758,8 @@ static JSValue source_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         }
         if (s->ready != MS_OPEN) return d_error(ctx, "InvalidStateError", "The MediaSource is not open");
         if (any_updating(dom, s)) return d_error(ctx, "InvalidStateError", "A SourceBuffer is updating");
-        if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+        d_owner_t owner = d_owner_borrow(dom, ctx);
+        if (owner.is != D_OWNER_LIVE) return retired_refusal(ctx, owner);
         end_of_stream(dom, s, error);
         d_provider_leave(dom);
         dom->mse->counts.ends[error == END_NETWORK ? OS64_DOM_MSE_END_NETWORK
@@ -873,7 +887,8 @@ static JSValue buffer_append(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, 
     if (s == NULL) return removed_error(ctx);
     if (b->updating) return d_error(ctx, "InvalidStateError", "The SourceBuffer is updating");
     if (d_media_fed_has_error(s->media)) return d_error(ctx, "InvalidStateError", "The media element has an error");
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return retired_refusal(ctx, owner);
     reopen(dom, s);
     bool room = b->handle != NULL && host(dom)->evict != NULL &&
                 host(dom)->evict(host(dom)->opaque, s->session, b->handle, length);
@@ -916,7 +931,8 @@ static JSValue buffer_abort(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b)
         buffer_event(dom, b, "abort");
         buffer_event(dom, b, "updateend");
     }
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return retired_refusal(ctx, owner);
     if (b->handle != NULL && host(dom)->reset != NULL) {
         os64_dom_fed_result_t r = {.timestamp_offset = NAN, .highest_pts = NAN, .group_end = NAN};
         host(dom)->reset(host(dom)->opaque, s->session, b->handle, &r);
@@ -944,6 +960,7 @@ static JSValue buffer_change_type(os64_dom_t *dom, JSContext *ctx, DSourceBuffer
     if (type == NULL) return JS_EXCEPTION;
     DMediaSource *s = parent_of(dom, b);
     JSValue result = JS_UNDEFINED;
+    d_owner_t owner;
     bool asked = type[0] != '\0' && s != NULL && !b->updating;
     if (type[0] != '\0') count_type(dom, type, type_answer(dom, type));
     if (type[0] == '\0') result = JS_ThrowTypeError(ctx, "The type is empty");
@@ -952,7 +969,7 @@ static JSValue buffer_change_type(os64_dom_t *dom, JSContext *ctx, DSourceBuffer
     else if (host(dom)->can_retype == NULL || host(dom)->retype == NULL || b->handle == NULL ||
              !type_playable(dom, type))
         result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");
-    else if (!d_provider_begin(dom, ctx)) result = JS_EXCEPTION;
+    else if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) result = retired_refusal(ctx, owner);
     else {
         if (!host(dom)->can_retype(host(dom)->opaque, s->session, b->handle, type)) {
             d_provider_leave(dom);
@@ -1352,16 +1369,15 @@ JSValue d_mse_lookup(os64_dom_t *dom, const char *url)
     return JS_UNDEFINED;
 }
 
-JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source)
+JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source, const char *uuid)
 {
     struct DMseState *m = dom->mse;
     if (m == NULL || source_of(dom, source) == NULL) return JS_ThrowTypeError(ctx, "The argument is not a MediaSource");
     if (m->url_count >= MSE_URLS_MAX)
         return d_error(ctx, "QuotaExceededError", "The page names more MediaSources than its bound");
-    char origin[WAY_ORIGIN_TEXT_MAX], uuid[37];
+    char origin[WAY_ORIGIN_TEXT_MAX];
     if (!d_document_origin_text(dom, origin, sizeof(origin)))
         os64_strcopy(origin, sizeof(origin), "null");
-    if (!d_uuid_text(dom, ctx, uuid)) return JS_EXCEPTION;
     size_t cap = 5 + os64_strlen(origin) + 1 + 36 + 1;
     char *url = d_alloc(dom, cap);
     if (url == NULL) return JS_ThrowOutOfMemory(ctx);

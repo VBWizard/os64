@@ -6,6 +6,7 @@
 #include "browsing_context.h"
 #include "lifetime.h"
 #include "navigation_authority.h"
+#include "inert.h"
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
 #include "way/origin.h"
@@ -744,6 +745,13 @@ struct os64_dom_cluster {
      * rises by one for each, so a host that saw the same number last time
      * knows no context of the cluster has been removed since. */
     uint64_t frames_removed;
+    /* Acts answered quietly because a window had retired (d_quiet_act):
+     * every INERT answer of the owner's door but d_owner_look's, and every
+     * registration that refused a retired realm's callback without a word,
+     * a listener's add included; not a removal, not a read that asks no
+     * door
+     * (os64_dom_cluster_quiet_acts). */
+    uint64_t quiet_acts;
     /* Web storage's areas, one per origin and kind for every member
      * (storage.c); the task's writes' records for their `storage` events,
      * in the order written, every area's; and the storage events lost:
@@ -1850,13 +1858,50 @@ bool d_work_check(os64_dom_t *dom, JSContext *ctx, const char *message);
 bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, const char *message);
 
 static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KIND_WORKER; }
-/* Service-creating methods refuse inactive owners after argument conversion. */
-bool d_require_active(os64_dom_t *dom, JSContext *ctx);
+/* THE OWNER'S DOOR (core.c): what a member that needs its owner's
+ * document services may do, asked after argument conversion unless the
+ * member says why it asks sooner, and asked again after any call that can
+ * retire the owner (a provider read, the page's code) and before what the
+ * member leaves behind it: an entry, a registration, a request. LIVE: go on.
+ * INERT: the owner's realm has retired and nothing else is wrong with the
+ * binding; nothing is thrown, one quiet act is counted, and the member
+ * answers its inert answer (inert.inc), as Chrome 159 answers a removed
+ * window's member (a member that goes on instead asks d_owner_look).
+ * THROWN: an exception is pending (InvalidStateError for an owner closed,
+ * installing, poisoned, drained or recovering, or what a helper threw). A
+ * struct, so an answer cannot be read as a truth value: every caller says
+ * what its member answers when INERT. A helper that
+ * meets the door hands back the same type, what it made going through an
+ * out-parameter that its caller reads only on LIVE unless the helper says
+ * what it writes there otherwise. */
+typedef enum { D_OWNER_LIVE = 1, D_OWNER_INERT, D_OWNER_THROWN } d_owner_is;
+typedef struct {
+    d_owner_is is;
+} d_owner_t;
+d_owner_t d_owner_live(os64_dom_t *dom, JSContext *ctx);
+/* The door for a member that goes on as a live window's when INERT (an
+ * object made as a live one's is, a walk over the retired document's
+ * tree, randomness from a live member's host): the same three answers,
+ * but its INERT is no quiet answer and is not counted. */
+d_owner_t d_owner_look(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.
  * The cluster count makes a sibling's outstanding loan visible to cleanup.
- * Coverage is inventoried in IFRAME_F3_PROVIDERS.md. */
+ * Coverage is inventoried in IFRAME_F3_PROVIDERS.md. d_owner_borrow is
+ * the door with the loan taken on LIVE alone. */
 bool d_provider_enter(os64_dom_t *dom);
-bool d_provider_begin(os64_dom_t *dom, JSContext *ctx);
+d_owner_t d_owner_borrow(os64_dom_t *dom, JSContext *ctx);
+/* One act answered quietly for a retired window, counted on its cluster
+ * (none without one). */
+void d_quiet_act(os64_dom_t *dom);
+/* A member's inert answer of a primitive kind (inert.inc's rows): the
+ * value, or the row's throw made in `ctx` with JS_EXCEPTION. */
+JSValue d_inert(JSContext *ctx, unsigned row);
+/* What a member answers for a door that did not say LIVE: its row's
+ * inert answer for INERT, JS_EXCEPTION (pending already) for THROWN. */
+static inline JSValue d_owner_refusal(JSContext *ctx, d_owner_t owner, unsigned row)
+{
+    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;
+}
 /* Native cleanup may borrow an inactive provider after checking its own
  * safe-point barriers. This does not admit new page activity. */
 void d_provider_hold(os64_dom_t *dom);
@@ -1973,10 +2018,10 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * Storage refuses with one (storage.c receiver), and what reads only
  * the object itself answers (a Selection's count, a Range's clone, a
  * Performance's clock), as in Chrome 159; what asks the document's host
- * service (d_require_active: Navigator, Screen, a mark, a Range's rects,
- * a MediaQueryList's match) is refused with an InvalidStateError once
- * its document has departed, where Chrome answers (DEBTS.md, booked
- * with F3.7).
+ * service passes the owner's door (d_owner_live), which answers a retired
+ * window's member with its inert row (inert_rows.txt: Navigator's agent,
+ * Screen's lengths, a Range's rects, a MediaQueryList's match), as
+ * Chrome 159 answers there.
  * d_receiver_realm is where a member makes what it hands back: the
  * receiver's binding's realm, retired or not, as Chrome 159 makes a
  * removed frame's objects in that frame's realm; `ctx` only when the
@@ -2199,9 +2244,12 @@ int d_geometry_install(os64_dom_t *dom, JSContext *ctx);
 /* An HTML element's geometry snapshot through the provider, the work
  * charged and the budget checked either side; a foreign element's is all
  * zeros without asking. `need` says which members the caller will read
- * (os64_dom_geometry_need_t). False with an exception pending. */
-bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
-                     os64_dom_geometry_need_t need, os64_dom_geometry_t *out);
+ * (os64_dom_geometry_need_t). The owner's door's answer: on INERT `*out`
+ * is the empty snapshot, a foreign element's, which is what Chrome's
+ * members answer for a retired window (every number 0, no box), so a
+ * caller answers from it as it would on LIVE and refuses only THROWN. */
+d_owner_t d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
+                          os64_dom_geometry_need_t need, os64_dom_geometry_t *out);
 /* The element scroll row (view.c). */
 int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_node_install(os64_dom_t *dom, JSContext *ctx);
@@ -2220,18 +2268,18 @@ void d_timer_free(os64_dom_t *dom);
  * XMLHttpRequest's timeout, an idle callback's timeout): `callback` (taken)
  * is called with no arguments once, `delay` ms from now on the host's
  * clock, as one of the page's timers, though clearTimeout and
- * clearInterval cannot cancel it; only d_timer_cancel can. Its id, or 0
- * with an exception pending. Cancelling an id that has fired, or 0, does
- * nothing. */
-uint32_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay);
+ * clearInterval cannot cancel it; only d_timer_cancel can. The owner's
+ * door's answer (`callback` freed unless LIVE), its id in `*id` on LIVE.
+ * Cancelling an id that has fired, or 0, does nothing. */
+d_owner_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay, uint32_t *id);
 void d_timer_cancel(os64_dom_t *dom, uint32_t id);
 /* A page's function called once with `argument`, in a task of its own: a
  * timeout of no delay made by setTimeout's own steps, so what those do
  * for a handler the page set they do for this one (its settings captured,
  * its script recorded, the window its `this`, no call once the settings
- * it was captured under have retired). The page cannot clear it. 0, or -1
- * with an exception pending. */
-int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
+ * it was captured under have retired). The page cannot clear it. The
+ * owner's door's answer. */
+d_owner_t d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 /* What the window's document resolves a relative reference against before
  * its own `<base href>`: HTML's fallback base URL, `base_url` when the host
@@ -2947,8 +2995,8 @@ bool d_media_fed_has_error(const void *media);
 /* mse.c's side: the row (from the media row's install); the drain and
  * the free with the media row's; whether `value` is a MediaSource; the
  * MediaSource a `blob:` URL names (borrowed, JS_UNDEFINED for none), and
- * the URL made and revoked (blob_url.c's createObjectURL and
- * revokeObjectURL); the attach (true with the fed session in *session) and
+ * the URL made with the UUID its caller drew and revoked (blob_url.c's
+ * createObjectURL and revokeObjectURL); the attach (true with the fed session in *session) and
  * the detach; whether every SourceBuffer has had its first initialization
  * segment (HAVE_METADATA); the element's buffered and seekable over its
  * MediaSource (ranges in `out`, their count); a decode error the element's
@@ -2958,7 +3006,7 @@ void d_mse_drain(os64_dom_t *dom);
 void d_mse_free(os64_dom_t *dom);
 bool d_mse_is(os64_dom_t *dom, JSValueConst value);
 JSValue d_mse_lookup(os64_dom_t *dom, const char *url);
-JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source);
+JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source, const char *uuid);
 void d_mse_url_revoke(os64_dom_t *dom, const char *url);
 bool d_mse_attach(os64_dom_t *dom, JSValueConst source, void *media, const os64_html_node_t *node, void **session);
 void d_mse_detach(os64_dom_t *dom, JSValueConst source);
@@ -3168,9 +3216,11 @@ int d_view_kind(os64_dom_t *dom, JSContext *ctx, JSValueConst value);
  * exception pending. Read through the engine's own getters. */
 int d_resizable_buffer_source(os64_dom_t *dom, JSContext *ctx, JSValueConst value);
 /* `length` bytes of the host's entropy into `out` (crypto.c; the hook is
- * options.entropy), through a scratch zeroed before it is freed: false
- * with an OperationError pending when the host refuses or has no hook (a
- * QuotaExceededError when the scratch cannot be had), and `out` untouched.
+ * options.entropy), through a scratch zeroed before it is freed; a retired
+ * window's from a live member of its cluster. False with an OperationError
+ * pending when the host refuses or has no hook, or the window has retired
+ * and no member is live (a QuotaExceededError when the scratch cannot be
+ * had), and `out` untouched.
  * The one source getRandomValues, randomUUID and crypto.subtle's keys
  * draw from. */
 bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t length);
@@ -3539,7 +3589,11 @@ struct DRequest {
     bool cut;                   /* cancelled with its producer by a keep, its failure queued (d_requests_cut) */
     JSValue held[3];            /* C-held: the registry's fourth list, drain releases them */
 };
-DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer);
+/* A request given to the host, which answers through `answer`: the owner's
+ * door's answer, the request in `*started` on LIVE (on THROWN the host's
+ * refusal or the quota is the exception pending). */
+d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer,
+                          DRequest **started);
 DRequest *d_request_find(os64_dom_t *dom, uint32_t token);
 /* Forgets a request: cancels it with the host when it is still out
  * (`cancel`), releases what it held and frees it. */

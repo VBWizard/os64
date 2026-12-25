@@ -593,3 +593,15 @@ bits and keeps three; `_Static_assert`s hold the flags' word and
 `sizeof(JSObject)`. No public structure changes, so the ABI identifier
 stays. Covered by the DOM host suite's member-miss and frames-door cases
 and yonder's diagnostics case, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0065 returns `js_call_c_function`'s and `js_c_function_data_call`'s
+answer through `JS_NATIVE_ANSWER`, which `port/strict_native.h` defines.
+Under `OS64_JS_STRICT_NATIVE` it aborts, naming the native by its
+symbolized address and magic, when the answer is `JS_EXCEPTION` and
+`JS_HasException` is false; without the macro it is the value. The
+include replaces the blank line after the `allocator.h` block, so no line
+of the engine moves and `assert`'s line numbers stay. Only the DOM host's
+sanitized profile defines the macro. `tools/test_js_prepare.py` pins both
+returns and compiles the prepared engine with and without the patch to
+the same object bytes, debug information included. No public structure
+changes, so the ABI identifier stays.

@@ -371,6 +371,29 @@ static void provider_native_retirement_cases(void)
         "B.store.getItem('seed')", NULL, NULL, NULL,
         "B.store.setItem(B.bigKey+'c','1')"
     };
+    /* What an operation answers when the provider it asks retires its
+     * window: the owner's door's INERT answer, the window's inert row
+     * (libdom inert_rows.txt), and never the provider's late result. A
+     * test of operationValue. A retired window's randomness is a live
+     * member's (crypto.c d_crypto_entropy), here A's. */
+    static const char *const answers[RP_COUNT] = {
+        [RP_GEOMETRY] = "operationValue.width===0&&operationValue.height===0",
+        [RP_HIT] = "operationValue.length===0", [RP_RECTS] = "operationValue.length===0",
+        [RP_SVG] = "operationValue===false", [RP_VIEW] = "operationValue===0",
+        [RP_SCROLL] = "operationValue===undefined", [RP_COMPUTED] = "operationValue===''",
+        [RP_ALERT] = "operationValue===undefined", [RP_WRITE] = "operationValue===undefined",
+        [RP_OPEN] = "operationValue===B.document",
+        [RP_ENTROPY] = "operationValue===B.random&&B.random.join()===crypto.getRandomValues(new Uint8Array(4)).join()",
+        [RP_COOKIE_READ] = "operationValue===''", [RP_COOKIE_ENABLED] = "operationValue===false",
+        [RP_CLOCK_TIMER] = "operationValue===0", [RP_CLOCK_INTERVAL] = "operationValue===0",
+        [RP_CLOCK_RAF] = "operationValue===0", [RP_CLOCK_IDLE_TIMEOUT] = "operationValue===0",
+        [RP_CLOCK_PORT] = "operationValue===undefined",
+        [RP_CLOCK_NOW] = "typeof operationValue==='number'", [RP_CLOCK_NOW_MS] = "typeof operationValue==='number'",
+        [RP_CLOCK_MARK] = "operationValue.entryType==='mark'", [RP_CLOCK_MEASURE] = "operationValue.entryType==='measure'",
+        [RP_ZOOM_RATIO] = "operationValue===0", [RP_ZOOM_SCREEN] = "operationValue===0",
+        [RP_ZOOM_MEDIA_NEW] = "operationValue===null", [RP_ZOOM_MEDIA_READ] = "operationValue===false",
+        [RP_HISTORY_FRAGMENT] = "operationValue==='fragment'", [RP_HISTORY_FRAGMENT_REFUSE] = "operationValue===undefined",
+    };
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; ++policy)
     for (unsigned kind = 0; kind < sizeof(operations) / sizeof(operations[0]); kind++) {
         os64_js_config_t config = fixture_config(); config.limits.memory_bytes = 64u << 20;
@@ -521,21 +544,24 @@ static void provider_native_retirement_cases(void)
                       "data-native") == OS64_HTML_OK, "provider retirement: native attribute removal precedes diagnostic");
             if (operations[kind]) {
                 char source[512];
-                snprintf(source, sizeof(source), "globalThis.operationThrew=false;globalThis.operationError='';try{%s}catch(e){operationThrew=true;operationError=e.name}", operations[kind]);
+                snprintf(source, sizeof(source), "globalThis.operationThrew=false;globalThis.operationError='';"
+                         "globalThis.operationValue=undefined;"
+                         "try{operationValue=(%s)}catch(e){operationThrew=true;operationError=e.name}"
+                         "globalThis.operationSaid=operationThrew?'threw '+operationError:'answered '+String(operationValue);",
+                         operations[kind]);
                 realm_script(realms[0], source, "provider retirement: operation unwinds after native mark");
-                if (kind <= RP_COMPUTED)
-                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
-                                 "provider retirement: synchronous query refuses post-mark result");
-                if (kind == RP_ENTROPY || kind == RP_COOKIE_READ)
-                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
-                                 "provider retirement: entropy and retrying cookies refuse after mark");
+                if (answers[kind]) {
+                    char answer[400];
+                    snprintf(answer, sizeof(answer), "assert(!operationThrew&&(%s),'kind %u '+operationSaid);",
+                             answers[kind], kind);
+                    realm_script(realms[0], answer, "provider retirement: a window retired by its provider answers its inert row");
+                }
+                if (kind == RP_CLOCK_POST)
+                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError',operationSaid);",
+                                 "provider retirement: a transfer posted as the window retires refuses");
                 if (kind == RP_FOCUS || kind == RP_HAS_FOCUS || kind == RP_BROKEN)
                     realm_script(realms[0], "assert(!operationThrew);",
                                  "provider retirement: focus becomes inactive");
-                if ((kind >= RP_CLOCK_TIMER && kind <= RP_CLOCK_MEASURE) ||
-                    (kind >= RP_ZOOM_RATIO && kind <= RP_ZOOM_MEDIA_READ) || kind == RP_CLOCK_NOW_MS)
-                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
-                                 "provider retirement: clock or zoom retirement refuses service completion");
                 if (kind == RP_CLOCK_EVENT || kind == RP_TIMING || kind == RP_CLOCK_WA)
                     realm_script(realms[0], "assert(!operationThrew);",
                                  "provider retirement: passive snapshot survives native mark");
@@ -543,15 +569,11 @@ static void provider_native_retirement_cases(void)
                     kind == RP_HISTORY_UPDATE_REFUSE)
                     realm_script(realms[0], "assert(operationThrew&&operationError==='SecurityError');",
                                  "provider retirement: history refuses post-mark completion");
-                if (kind == RP_HISTORY_FRAGMENT || kind == RP_HISTORY_FRAGMENT_REFUSE)
-                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
-                                 "provider retirement: fragment retirement prevents commit and fallback");
-                if (kind >= RP_STORAGE_IDENTITY && kind <= RP_STORAGE_FAILED)
-                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
-                                 "provider retirement: storage read stops after native mark");
-                if (kind == RP_STORAGE_PRESSURE)
-                    realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
-                                 "provider retirement: pressure commit retirement refuses new write");
+                /* A Storage of a window gone refuses with a SecurityError,
+                 * its inert row's answer. */
+                if ((kind >= RP_STORAGE_IDENTITY && kind <= RP_STORAGE_FAILED) || kind == RP_STORAGE_PRESSURE)
+                    realm_script(realms[0], "assert(operationThrew&&operationError==='SecurityError',operationSaid);",
+                                 "provider retirement: storage stops after native mark");
             } else if (kind == RP_AGENT) {
                 /* The agent is read when the host sets it, never by a
                  * member, so setting it again is this kind's one call. */
@@ -626,7 +648,7 @@ static void provider_native_retirement_cases(void)
                 "globalThis.owedSeen='before';" : "globalThis.owedSeen=null;",
                 "provider retirement: what A should read of B's write");
             realm_script(realms[0],
-                "assert(refused(()=>B.localStorage));assert(refused(()=>B.sessionStorage));"
+                "assert(B.localStorage===null&&B.sessionStorage===null);"
                 /* A Storage whose window has gone refuses with a
                  * SecurityError, whichever window's member reaches it. */
                 "let gone=f=>{try{f();return false}catch(e){return e.name==='SecurityError'}};"
@@ -654,9 +676,11 @@ static void provider_native_retirement_cases(void)
                 "assert(security(()=>B.history.back()));assert(security(()=>B.history.forward()));"
                 "assert(security(()=>B.history.go(0)));assert(security(()=>B.history.go(-1)));"
                 "assert(security(()=>B.history.pushState(null,'')));assert(security(()=>B.history.replaceState(null,'')));"
-                "assert(refused(()=>B.location.reload()));assert(refused(()=>B.location.assign('/late')));"
-                "assert(refused(()=>B.location.replace('/late')));assert(refused(()=>{B.location.hash='late'}));"
-                "assert(refused(()=>{B.location.href='/late'}));assert(refused(()=>{B.location.hash=''}));"
+                /* A retired window's location navigates nothing and
+                 * throws nothing (its inert answer); the address stays. */
+                "assert(B.location.reload()===undefined&&B.location.assign('/late')===undefined);"
+                "assert(B.location.replace('/late')===undefined);B.location.hash='late';"
+                "B.location.href='/late';B.location.hash='';"
                 "assert(B.location.href==='https://providers.example/'&&B.savedState.kept===1);"
                 "assert(historyCallbacks===0);"
                 "B.savedState.kept=3;assert(B.savedState.kept===3);B.link.click();B.form.submit();"
@@ -668,41 +692,46 @@ static void provider_native_retirement_cases(void)
                 check(os64_html_remove_attr(p[1].base.document, native_id(p[1].base.document->document, "service-box"),
                       "data-native") == OS64_HTML_OK, "provider retirement: native attribute removal after mark");
             realm_script(realms[0],
-                "assert(refused(()=>B.box.getBoundingClientRect()));"
-                "assert(refused(()=>B.document.elementsFromPoint(1,1)));assert(refused(()=>B.range.getClientRects()));"
-                "assert(refused(()=>B.shape.isPointInFill({x:1,y:1})));assert(refused(()=>B.innerWidth));"
-                "assert(refused(()=>B.scrollTo(1,2)));assert(refused(()=>B.getComputedStyle(B.box).width));"
-                "assert(refused(()=>B.picture.naturalWidth));assert(refused(()=>B.context.measureText('x')));"
-                "assert(refused(()=>context.drawImage(B.picture,0,0)));"
-                "assert(refused(()=>B.alert('late')));assert(refused(()=>B.document.write('late')));"
-                "assert(refused(()=>B.document.open()));assert(refused(()=>B.crypto.getRandomValues(B.random)));"
-                "assert(refused(()=>B.crypto.randomUUID()));assert(B.random.every(x=>x===0));"
+                /* Each service of a retired window answers its inert row
+                 * and asks no provider (the calls are compared below). */
+                "assert(B.box.getBoundingClientRect().width===0);"
+                "assert(B.document.elementsFromPoint(1,1).length===0&&B.range.getClientRects().length===0);"
+                "assert(B.shape.isPointInFill({x:1,y:1})===false&&B.innerWidth===0);"
+                "assert(B.scrollTo(1,2)===undefined&&B.getComputedStyle(B.box).width==='');"
+                "assert(B.picture.naturalWidth===0&&B.context.measureText('x').width===0);"
+                "assert(context.drawImage(B.picture,0,0)===undefined);"
+                "assert(B.alert('late')===undefined&&B.document.write('late')===undefined);"
+                "assert(B.document.open()===B.document&&B.document.body.firstChild!==null,'the document is not opened');"
+                /* Its randomness is a live member's, A's here. */
+                "assert(B.crypto.getRandomValues(B.random)===B.random&&"
+                "B.random.join()===crypto.getRandomValues(new Uint8Array(4)).join());"
+                "assert(B.crypto.randomUUID().length===36);"
                 "assert(B.document.activeElement===null&&!B.document.hasFocus());"
                 "B.input.focus();B.input.blur();B.input.reportValidity();B.missingProbe();"
                 "B.document.body.appendChild(B.scripts);"
-                "assert(refused(()=>B.document.cookie));assert(refused(()=>{B.document.cookie='late'}));"
-                "assert(refused(()=>B.navigator.cookieEnabled));assert(refused(()=>B.navigator.userAgent));"
+                "assert(B.document.cookie==='');B.document.cookie='late';assert(B.document.cookie==='');"
+                "assert(B.navigator.cookieEnabled===false&&B.navigator.userAgent==='');"
                 "assert(B.navigator.appName==='Netscape'&&B.navigator.language.length>0);"
                 "assert(B.attr.value===''&&B.attr.ownerElement===null);"
                 "assert(B.buffer.byteLength===16);"
                 "assert(Math.abs(B.performance.timeOrigin+B.performance.now()-performance.timeOrigin-performance.now())<1,"
                 "'a retired window reads the cluster clock on its own origin: '+B.performance.now());"
-                "assert(refused(()=>B.performance.mark('late')));"
-                "assert(refused(()=>B.performance.measure('late')));"
+                "assert(B.performance.mark('late').name==='late');"
+                "assert(B.performance.measure('late').name==='late');"
                 "assert(B.performance.mark('explicit',{startTime:3}).startTime===3);"
                 "assert(B.performance.measure('explicit',{start:3,end:5}).duration===2);"
                 "assert(B.savedEvent.timeStamp===B.savedStamp&&new B.Event('late').timeStamp===B.savedStamp);"
                 "assert(B.performance.timing.loadEventEnd===B.savedTiming&&B.performance.timeOrigin===2000);"
                 "assert(B.performance.navigation.type===1&&B.performance.navigation.redirectCount===3);"
-                "assert(refused(()=>B.devicePixelRatio));assert(refused(()=>B.screen.width));"
-                "assert(refused(()=>B.media.matches));assert(refused(()=>B.matchMedia('screen')));"
+                "assert(B.devicePixelRatio===0&&B.screen.width===0);"
+                "assert(B.media.matches===false&&B.matchMedia('screen')===null);"
                 "assert(B.screen.colorDepth===24&&typeof B.media.media==='string');"
                 "assert(B.crypto.getRandomValues(new Uint8Array(0)).length===0);"
                 "globalThis.digestLength=0;B.crypto.subtle.digest('SHA-256',new Uint8Array()).then(b=>digestLength=b.byteLength);"
                 "B.context.fillStyle='red';B.context.fillRect(0,0,1,1);"
                 "assert(B.context.getImageData(0,0,1,1).data[0]===255);"
                 "assert(box.getBoundingClientRect().width===100);",
-                "provider retirement: inactive services refuse but pure pixels and sibling services survive");
+                "provider retirement: inactive services answer their rows while pure pixels and sibling services survive");
             realm_script(realms[0], "assert(digestLength===32);",
                          "provider retirement: retained pure cryptography needs no host entropy");
             os64_dom_canvas_visit_damage(p[1].binding, retirement_damage, &p[1]);
@@ -712,7 +741,7 @@ static void provider_native_retirement_cases(void)
             os64_dom_set_history(p[1].binding, NULL);
             realm_script(realms[0],
                 "assert(security(()=>B.history.length));assert(security(()=>B.history.pushState(null,'','#none')));"
-                "assert(refused(()=>B.location.assign('#none')));"
+                "assert(B.location.assign('#none')===undefined);"
                 "assert(B.location.href==='https://providers.example/'&&B.savedState.kept===3);",
                 "provider retirement: removing history host does not revive local navigation");
             realm_script(realms[0], "document.body.appendChild(B.box);assert(B.box.getBoundingClientRect().width===100);",
@@ -750,34 +779,39 @@ static void provider_native_retirement_cases(void)
 
 static void provider_conversion_retirement_cases(void)
 {
+    /* A window retired by its own argument's conversion answers as one
+     * retired before the call: its inert row (libdom inert_rows.txt), no
+     * throw where the row has none, and no host asked. */
     static const struct { const char *source, *error; bool memory_storage; } operations[] = {
-        {"alert({toString(){retire();return 'late'}})", "InvalidStateError", false},
-        {"document.write('first',{toString(){retire();return 'late'}})", "InvalidStateError", false},
-        {"document.writeln({toString(){retire();return 'late'}},'last')", "InvalidStateError", false},
-        {"document.cookie={toString(){retire();return 'late'}}", "InvalidStateError", false},
+        {"alert({toString(){retire();return 'late'}})", "", false},
+        {"document.write('first',{toString(){retire();return 'late'}})", "", false},
+        {"document.writeln({toString(){retire();return 'late'}},'last')", "", false},
+        {"document.cookie={toString(){retire();return 'late'}}", "", false},
         {"input.reportValidity()", "", false},
         {"history.pushState({}, {toString(){retire();return ''}}, '#title')", "SecurityError", false},
         {"history.replaceState({}, '', {toString(){retire();return '#url'}})", "SecurityError", false},
         {"history.pushState({get x(){retire();return 1}}, '', '#state')", "SecurityError", false},
         {"history.go({valueOf(){retire();return -1}})", "SecurityError", false},
         {"history.scrollRestoration={toString(){retire();return 'manual'}}", "SecurityError", false},
-        {"location.assign({toString(){retire();return '/late'}})", "InvalidStateError", false},
-        {"location.replace({toString(){retire();return '#late'}})", "InvalidStateError", false},
-        {"location.hash={toString(){retire();return ''}}", "InvalidStateError", false},
+        {"location.assign({toString(){retire();return '/late'}})", "", false},
+        {"location.replace({toString(){retire();return '#late'}})", "", false},
+        {"location.hash={toString(){retire();return ''}}", "", false},
         {"form.requestSubmit()", "", false},
         {"link.click()", "", false},
-        {"Storage.prototype.getItem.call(store,{toString(){retire();return 'seed'}})", "InvalidStateError", false},
-        {"Storage.prototype.setItem.call(store,'key',{toString(){retire();return 'late'}})", "InvalidStateError", false},
-        {"Storage.prototype.removeItem.call(store,{toString(){retire();return 'seed'}})", "InvalidStateError", false},
-        {"Storage.prototype.key.call(store,{valueOf(){retire();return 0}})", "InvalidStateError", false},
-        {"store.key={toString(){retire();return 'late'}}", "InvalidStateError", false},
-        {"Object.defineProperty(store,'key',{value:{toString(){retire();return 'late'}}})", "InvalidStateError", false},
+        {"Storage.prototype.getItem.call(store,{toString(){retire();return 'seed'}})", "SecurityError", false},
+        {"Storage.prototype.setItem.call(store,'key',{toString(){retire();return 'late'}})", "SecurityError", false},
+        {"Storage.prototype.removeItem.call(store,{toString(){retire();return 'seed'}})", "SecurityError", false},
+        {"Storage.prototype.key.call(store,{valueOf(){retire();return 0}})", "SecurityError", false},
+        {"store.key={toString(){retire();return 'late'}}", "SecurityError", false},
+        {"Object.defineProperty(store,'key',{value:{toString(){retire();return 'late'}}})", "SecurityError", false},
         {"Object.setPrototypeOf(store,new Proxy({}, {has(){visibilityCalls++;retire();return false}}));Object.keys(store)",
-         "InvalidStateError", true},
-        {"x.open('POST',{toString(){retire();return '/late'}})", "InvalidStateError", false},
-        {"x.send({toString(){retire();return 'late'}})", "InvalidStateError", false},
-        {"x.onloadstart=retire;x.send('late')", "InvalidStateError", false},
-        {"x.upload.onloadstart=retire;x.send('late')", "InvalidStateError", false}
+         "SecurityError", true},
+        /* open goes on as a live window's would (xhr.c); send's row is a
+         * NetworkError. */
+        {"x.open('POST',{toString(){retire();return '/late'}})", "", false},
+        {"x.send({toString(){retire();return 'late'}})", "NetworkError", false},
+        {"x.onloadstart=retire;x.send('late')", "NetworkError", false},
+        {"x.upload.onloadstart=retire;x.send('late')", "NetworkError", false}
     };
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; ++policy)
     for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
@@ -824,10 +858,10 @@ static void provider_conversion_retirement_cases(void)
                 "form.addEventListener('submit',retire);link.addEventListener('click',retire);"
                 "globalThis.store=localStorage;globalThis.visibilityCalls=0;%s"
                 "globalThis.x=new XMLHttpRequest();x.open('POST','/send');"
-                "let error='';try{%s}catch(e){error=e.name}assert(error==='%s');"
+                "let error='';try{%s}catch(e){error=e.name}assert(error==='%s','op %zu threw '+(error||'nothing'));"
                 "assert(visibilityCalls<=1);",
                 operations[i].memory_storage ? "store.setItem('a','1');store.setItem('b','2');" : "",
-                operations[i].source, operations[i].error);
+                operations[i].source, operations[i].error, i);
             realm_script(p.realm, source, "provider conversion: retirement before host service");
             check(os64_js_realm_is_retired(p.realm), "provider conversion: conversion or event marked realm");
             unsigned total = 0;
