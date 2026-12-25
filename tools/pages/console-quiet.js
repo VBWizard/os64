@@ -549,7 +549,6 @@
   ['count', 'countReset', 'profile', 'profileEnd', 'time', 'timeLog(label)', 'timeEnd(label)', 'timeStamp']
     .forEach(function (m) {
       KNOWN['c ' + m + '|proxyFn'] = 'Function.prototype.toString on a callable Proxy reads one more trap';
-      KNOWN['c ' + m + '|arrayCycle'] = 'Array.prototype.join has no cycle check';
     });
 
   async function compare(mine, made) {

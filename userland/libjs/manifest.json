@@ -408,6 +408,11 @@
       "path": "patches/0066-console-value-kinds.patch",
       "sha256": "2eab31208b23091bc35015e809d9940cf2c44bd7a5b755657b86162e619efd0e",
       "reason": "What a console asks of a value without running page code (CHROME_LIKE.md CL.37): JS_GetValueKind, the value's kind from its class (a Proxy before anything a Proxy could look like, then Array, Error, RegExp, Date, a String, Number, Boolean, Symbol or BigInt object, a callable, or another object); JS_GetWrappedPrimitive, such an object's primitive from its own slot; JS_IsUncatchableException, whether the pending exception is one no script can catch (the interrupt, or one a native marked with JS_SetUncatchableException). And the language's own String, parseInt with radix 10, parseFloat and Object.prototype.toString as functions a host calls whatever a page put in their place (JS_StringFunction, JS_ParseIntDecimal, JS_ParseFloat, JS_ObjectProtoToString): each runs the page code the original runs and no other. No answer changes."
+    },
+    {
+      "path": "patches/0067-join-cycle-set.patch",
+      "sha256": "a6f487fe3609a7144fdc3a3d572e716931fa349a2763b1a94352858376e21784",
+      "reason": "The arrays being joined, as V8 keeps them (CHROME_LIKE.md CL.41): Array.prototype.join and toLocaleString and the typed arrays' two keep one set per realm of the receivers they are joining, asked after the length and the separator's conversion and before any element; a receiver met again gives the empty string and reads no element, so a cyclic array's text ends instead of overflowing the stack. Each join in progress is a frame on its own C stack linked from its realm (JSContext.join_frames), so nothing is allocated and every way out takes the frame out; JS_FreeContext asserts none is left. The two toLocaleStrings hand each element (locales, options), two arguments whatever the caller gave, as ECMA-402 and V8 do, so a realm with Intl installed keeps these functions and the one set; under the v8 dialect an element's toLocaleString that is no function is named as V8 names a builtin's callee (`number 5 is not a function`). Array.prototype.toString is unchanged: it calls this.join."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"
