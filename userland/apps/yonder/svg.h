@@ -68,7 +68,10 @@ bool yonder_svg_size(const os64_html_node_t *, int32_t *, int32_t *);
 // trees given; 0 keeps no table), the zoom and the root's content box. At
 // most YONDER_SVG_MEASURE_SCENES tables and YONDER_SVG_MEASURE_BYTES of
 // them, charged to `memory` (the Page's SVG ledger): a table past either
-// goes least recently read first, a stale one at the next read.
+// goes least recently read first, a stale one at the next read. The byte
+// cap is a backstop: a table holds at most one entry an element the
+// scene visits, so the visit limit binds first (eight full tables come to
+// about 1.6 MB), and the cap is there for the day that limit is raised.
 // Window-serialized, as the raster cache.
 #define YONDER_SVG_MEASURE_SCENES 8
 #define YONDER_SVG_MEASURE_BYTES ((size_t)16 << 20)

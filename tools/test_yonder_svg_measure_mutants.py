@@ -15,6 +15,19 @@ several edits: each is applied to the worktree's copy of its file, the
 cases are run, and the file is put back from the bytes read before the
 change, checked byte for byte, whatever happens. Run it from a clean tree,
 through tools/mutants_parallel.py; the per-mutant logs are in --logs.
+
+A guard that another guard always stands in front of has no mutant here,
+since breaking it alone changes nothing a case can see: the paint guards
+behind a measure's property skip (a measure computes only display,
+visibility and transform, so its fill, stroke, gradients and colour space
+are the initial ones, and the colour it reads is never used), the scene
+key's tree (a tree's generation is drawn from one counter, so a new tree
+has a new generation), the scenes' byte cap (a backstop, svg.h says why:
+eight tables of the most elements a picture visits come to some 1.6 MB,
+under its 16 MiB), and
+in libdom the retired owner's answer and the departed binding's provider
+(a gone window is answered zeros before either is reached, and no script
+runs inside a measure to retire its owner).
 """
 import argparse
 import pathlib
@@ -33,13 +46,10 @@ SVG = 'userland/apps/yonder/svg.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 GEOMETRY = 'userland/libdom/svg_geometry.c'
-CORE = 'userland/libdom/core.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
 
 mutants = [
     # What a measure computes: geometry alone.
-    ('measure-reads-color', SVG, [('const garb_val_t *cv = a->measuring ? NULL : winner(a->cascade, p, GARB_COLOR);',
-                                   'const garb_val_t *cv = winner(a->cascade, p, GARB_COLOR);')]),
     ('measure-computes-paint', SVG, [('if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM)',
                                       'if (a->measuring && false)')]),
     ('measure-reads-overflow', SVG, [('if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM)',
@@ -48,14 +58,8 @@ mutants = [
     ('measure-bad-transform-refuses', SVG, [('                if (!a->measuring)\n                    return SVG_MALFORMED;',
                                              '                return SVG_MALFORMED;')]),
     ('measure-bad-transform-kept', SVG, [('                c->s.transform = identity;\n', '')]),
-    ('measure-stroke-validated', SVG, [('if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE && !a->measuring) {',
-                                        'if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE) {')]),
-    ('measure-gradients-resolved', SVG, [('    if (geometry && out->visible && !a->measuring) {\n        status = gradient_paint(',
-                                          '    if (geometry && out->visible) {\n        status = gradient_paint(')]),
-    ('measure-linear-refuses', SVG, [('if (c.linear && !a->measuring)', 'if (c.linear)')]),
     ('measure-effects-refuse', SVG, [('sizeof(unsupported) / sizeof(unsupported[0]) && !a->measuring; ++i)',
                                       'sizeof(unsupported) / sizeof(unsupported[0]); ++i)')]),
-    ('measure-paints-kept', SVG, [('if (!geometry || !out->visible || a->measuring) {', 'if (!geometry || !out->visible) {')]),
     # measure_refuses and its three callers.
     ('measure-refuses-nothing', SVG, [('    if (!a->measuring || (status != SVG_UNSUPPORTED && status != SVG_MALFORMED))\n        return false;',
                                        '    if (a || (status != SVG_UNSUPPORTED && status != SVG_MALFORMED))\n        return false;')]),
@@ -97,11 +101,9 @@ mutants = [
     ('scene-version-kept', SVG, [('t->version != version || ', '')]),
     ('scene-generation-kept', SVG, [('t->generation != generation || ', '')]),
     ('scene-zoom-kept', SVG, [('t->zoom != zoom ||', 'false ||')]),
-    ('scene-tree-kept', SVG, [('                        t->tree != tree ||\n', '')]),
     ('scene-size-kept', SVG, [('(t->root == root && (t->width != rb->content.w || t->height != rb->content.h))',
                                '(false && t->root == root && (t->width != rb->content.w || t->height != rb->content.h))')]),
     ('scene-ungenerated-kept', SVG, [('        if (!generation)\n            measure_drop(m, s);', '        if (false)\n            measure_drop(m, s);')]),
-    ('scene-bytes-uncapped', SVG, [('m->bytes + bytes > YONDER_SVG_MEASURE_BYTES', 'false')]),
     ('scene-bytes-uncounted', SVG, [('        m->bytes += bytes;\n    } else if (storage) {', '        m->bytes += 0;\n    } else if (storage) {')]),
     # The provider and the Page's scenes.
     ('provider-limit-as-engine', YONDER, [('    case SVG_LIMIT:\n        return OS64_GEOMETRY_LIMIT;\n    case SVG_NO_MEMORY:\n        return OS64_GEOMETRY_NO_MEMORY;\n    case SVG_CANCELLED:\n        return OS64_GEOMETRY_CANCELLED;\n    default:\n        return OS64_GEOMETRY_ENGINE_ERROR;\n    }\n}\n\n// getComputedStyle',
@@ -115,10 +117,6 @@ mutants = [
     ('door-gone-window-measured', GEOMETRY, [('if (owner == NULL || d_window_gone(owner)) return svg_rect_new(ctx, box);',
                                               'if (owner == NULL) return svg_rect_new(ctx, box);')]),
     ('door-provider-not-left', GEOMETRY, [('    d_provider_leave(owner);\n    owner->geometry_stats.layouts', '    owner->geometry_stats.layouts')]),
-    ('door-retired-answer-kept', GEOMETRY, [('    // What the provider answered is a live window\'s; a retired one\'s is zeros.\n'
-                                             '    if ((door = d_owner_live(owner, ctx)).is != D_OWNER_LIVE)\n'
-                                             '        return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;\n', '')]),
-    ('departure-measure-kept', CORE, [('    dom->svg_measure = NULL; dom->svg_measure_opaque = NULL;\n', '')]),
 ]
 
 caught, missed, unbuilt = [], [], []
