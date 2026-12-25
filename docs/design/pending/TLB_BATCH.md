@@ -198,7 +198,7 @@ What S1 does NOT fix, said in the code and in DEBTS: the hole in § 1 (2).
   the check and the host test's guard words catch it).
 - A caller that returns without `end` leaks frames and owes a broadcast:
   both callers have one exit below the loop; the host test's model fails a
-  walk that ends with frames held.
+  walk that ends with frames held or a broadcast owed.
 
 ## 7. Seeing it, and proving it
 

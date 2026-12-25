@@ -57,7 +57,7 @@ mutants = [
     ('most-not-raised', '\t\traise_to(&books->most, n);', '\t\t(void)0;'),
     ('window-most-not-raised', '\t\traise_to(&books->window_most, n);', '\t\t(void)0;'),
     ('raise-lowers', '\twhile (value > now)\n', '\twhile (value != now)\n'),
-    ('count-window-only', '\t__atomic_add_fetch(total, by, __ATOMIC_RELAXED);\n', ''),
+    ('count-window-only', '\t__atomic_add_fetch(total, by, __ATOMIC_RELAXED);\n', '\t(void)total;\n'),
     ('read-window-kept', 'out->window_frames = __atomic_exchange_n(&books->window_frames, 0, __ATOMIC_RELAXED);',
      'out->window_frames = __atomic_load_n(&books->window_frames, __ATOMIC_RELAXED);'),
     ('read-most-from-window', 'out->most = __atomic_load_n(&books->most,', 'out->most = __atomic_load_n(&books->window_most,'),

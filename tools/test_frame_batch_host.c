@@ -23,6 +23,7 @@
 //     release;
 //   - every frame added is released exactly once, after it was added, and
 //     the batch never writes past itself;
+//   - a region ends closed: nothing held and no broadcast owed;
 //   - the books: broadcasts are batches + 1 for a region with frames and
 //     zero for one without, frames are the frames added, and the most is
 //     the largest batch.
@@ -183,7 +184,8 @@ static void region(unsigned pages)
 
 	CHECK(g.before == GUARD && g.after[0] == GUARD && g.after[1] == GUARD && g.after[2] == GUARD &&
 	      g.after[3] == GUARD, "the batch wrote past itself (%u pages)", pages);
-	CHECK(g.b.n == 0, "the region ended with %u frames held", g.b.n);
+	CHECK(g.b.n == 0 && !g.b.broadcast_owed, "the region ended with %u frames held, a broadcast %s", g.b.n,
+	      g.b.broadcast_owed ? "still owed" : "not owed");
 	for (unsigned f = 0; f < pages; f++)
 	{
 		CHECK(s_freed[f] == 1, "frame %u of %u released %d times", f, pages, s_freed[f]);
