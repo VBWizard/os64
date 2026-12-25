@@ -213,42 +213,43 @@ static JSValue svg_rect_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     return JS_UNDEFINED;
 }
 
-/* getBBox (SVG 2 § 5.4.1): an SVGGraphicsElement's box from the measure
- * provider of the document that owns it, through the owner's door: a
- * retired window (INERT) draws nothing and is answered zeros, as the
- * provider answers an element that draws nothing, and so is one whose
- * window has gone (its frame removed, from the task that removed it on);
- * an owner the door refuses throws, and a live window with no provider is
- * the host's omission and throws. */
-static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+/* `self`'s measure (an element whose interface inherits `brand`) from the
+ * measure provider of the document that owns it, through the owner's door,
+ * into *out: JS_UNDEFINED, or the exception that refused it. A retired
+ * window (INERT) draws nothing and is answered zeros, as the provider
+ * answers an element that draws nothing, and so is one whose window has
+ * gone (its frame removed, from the task that removed it on); an owner the
+ * door refuses throws, and a live window with no provider is the host's
+ * omission and throws. */
+static JSValue measured(JSContext *ctx, JSValueConst self, JSValue *data, const char *brand,
+                        os64_dom_svg_box_t *out)
 {
-    (void)argc; (void)argv; (void)magic;
+    *out = (os64_dom_svg_box_t){0, 0, 0, 0, 0};
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (!dom) return JS_EXCEPTION;
     const os64_html_node_t *n = d_node(dom, ctx, self);
     if (!n) return JS_EXCEPTION;
-    if (!d_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement"))
+    if (!d_name_only_inherits(tag_row(dom, n), brand))
         return JS_ThrowTypeError(ctx, "Illegal invocation");
-    double box[4] = {0, 0, 0, 0};
     // The window deciding is the one whose document holds the element
     // (d_owner), whichever realm the receiver was made in.
     os64_dom_t *owner = d_owner(dom, n);
     // A window gone before the owner's door says retired (its frame removed
     // in this task) already draws nothing, and Chrome 159 answers it zeros.
-    if (owner == NULL || d_window_gone(owner)) return svg_rect_new(ctx, box);
+    if (owner == NULL || d_window_gone(owner)) return JS_UNDEFINED;
     d_owner_t door;
     if (!owner->svg_measure) {
         // A departed window has no providers and still answers as retired.
         if ((door = d_owner_live(owner, ctx)).is != D_OWNER_LIVE)
-            return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;
+            return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
         return d_error(ctx, "InvalidStateError", "No SVG geometry provider");
     }
     if (cancelled(owner)) return d_error(ctx, "InvalidStateError", "SVG query requires a live script budget");
     if ((door = d_owner_borrow(owner, ctx)).is != D_OWNER_LIVE)
-        return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;
+        return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
     os64_geometry_memory_t memory = {owner, d_canvas_allocate, d_canvas_release};
     os64_dom_geometry_stats_t cost = {0};
-    os64_dom_svg_box_t answer = {0, 0, 0, 0};
+    os64_dom_svg_box_t answer = {0, 0, 0, 0, 0};
     os64_geometry_status_t result =
         owner->svg_measure(owner->svg_measure_opaque, n, &memory, cancelled, owner, &answer, &cost);
     d_provider_leave(owner);
@@ -257,14 +258,35 @@ static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     if (cancelled(owner)) return d_error(ctx, "InvalidStateError", "SVG query requires a live script budget");
     // What the provider answered is a live window's; a retired one's is zeros.
     if ((door = d_owner_live(owner, ctx)).is != D_OWNER_LIVE)
-        return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;
+        return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
     if (result != OS64_GEOMETRY_OK)
         return d_error(ctx,
                        result == OS64_GEOMETRY_LIMIT || result == OS64_GEOMETRY_NO_MEMORY ? "QuotaExceededError"
                                                                                           : "InvalidStateError",
                        "SVG measure refused");
-    box[0] = answer.x; box[1] = answer.y; box[2] = answer.width; box[3] = answer.height;
+    *out = answer;
+    return JS_UNDEFINED;
+}
+
+/* getBBox (SVG 2 § 5.4.1): an SVGGraphicsElement's box (measured). */
+static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_svg_box_t answer;
+    if (JS_IsException(measured(ctx, self, data, "SVGGraphicsElement", &answer))) return JS_EXCEPTION;
+    const double box[4] = {answer.x, answer.y, answer.width, answer.height};
     return svg_rect_new(ctx, box);
+}
+
+/* getComputedTextLength (SVG 2 § 11.10.2): an SVGTextContentElement's
+ * length (measured), a WebIDL float. */
+static JSValue text_length(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                           JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_svg_box_t answer;
+    if (JS_IsException(measured(ctx, self, data, "SVGTextContentElement", &answer))) return JS_EXCEPTION;
+    return JS_NewFloat64(ctx, (double)(float)answer.length);
 }
 
 /* createSVGRect (SVG 2 § 5.10.2): a new SVGRect of zeros. */
@@ -288,7 +310,9 @@ int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
     JSValueConst graphics=d_name_only_prototype(dom,"SVGGraphicsElement");
     JSValueConst svg=d_name_only_prototype(dom,"SVGSVGElement");
     JSValueConst rect=d_name_only_prototype(dom,"SVGRect");
-    if(!JS_IsObject(geometry)||!JS_IsObject(graphics)||!JS_IsObject(svg)||!JS_IsObject(rect)) {
+    JSValueConst text=d_name_only_prototype(dom,"SVGTextContentElement");
+    if(!JS_IsObject(geometry)||!JS_IsObject(graphics)||!JS_IsObject(svg)||!JS_IsObject(rect)||
+       !JS_IsObject(text)) {
         JS_ThrowInternalError(ctx,"no SVG geometry prototypes");
         return -1;
     }
@@ -300,5 +324,6 @@ int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
         if(d_accessor(dom,ctx,rect,kRectNames[i],svg_rect_member,i,true)<0)return -1;
     if(d_method(dom,ctx,geometry,"isPointInFill",contains,0,0)<0)return -1;
     if(d_method(dom,ctx,graphics,"getBBox",bbox,0,0)<0)return -1;
+    if(d_method(dom,ctx,text,"getComputedTextLength",text_length,0,0)<0)return -1;
     return d_method(dom,ctx,svg,"createSVGRect",create_rect,0,0);
 }

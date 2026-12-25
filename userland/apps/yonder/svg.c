@@ -62,14 +62,17 @@ typedef struct {
 // holds no geometry, or it is left out of the scene with its subtree.
 enum { MEASURE_REFUSED_ITEM = 1, MEASURE_REFUSED_OMITTED = 2 };
 // One text element's layout for one instance (§ Text): its character-data
-// nodes in tree order, each the glyphs it places and the box they cover,
-// the glyph list they share, and the text's box, the union of the shown
-// nodes' boxes. `shown` is false for a node under a display:none tspan.
+// nodes in tree order, each the glyphs it places, the box they cover and
+// their length, the glyph list they share, and the text's box and length,
+// the union and the sum of the shown nodes'. `shown` is false for a node
+// under a display:none tspan. A length is getComputedTextLength's: each
+// piece's advance, letter-spacing in and positions out, a piece that goes
+// back counting 0 (text_piece). A measure places no glyphs.
 typedef struct {
     const os64_html_node_t *node;
     bool shown;
     size_t first, count;
-    double scale;
+    double scale, length;
     svg_bounds_t box;
 } TextSegment;
 typedef struct {
@@ -80,6 +83,7 @@ typedef struct {
     svg_glyph_t *glyphs;
     size_t nglyphs, glyphs_capacity;
     svg_bounds_t box;
+    double length;
 } TextLayout;
 // An outline made for one paint, freed with its adapter (§ The glyph cache).
 typedef struct Unkept {
@@ -105,7 +109,8 @@ typedef struct {
     // A measure scene's (yonder_svg_bbox): paint, opacity, overflow, dash,
     // markers, masks and filters are never computed, so none of their
     // values can refuse; geometry the drawing refuses refuses its element
-    // (measure_refuses).
+    // (measure_refuses). Text is laid out with the drawing's pen and makes
+    // no outline.
     bool measuring;
     svg_mode_t mode;
     svg_viewport_t image_viewport;
@@ -822,6 +827,13 @@ static svg_status_t resource_transform(Adapter *a, const os64_html_node_t *node,
     }
     return SVG_OK;
 }
+// The properties the text layout reads, beside font-size (compute's own).
+static bool text_property(garb_prop_t prop)
+{
+    return prop == GARB_FONT_FAMILY || prop == GARB_FONT_WEIGHT || prop == GARB_FONT_STYLE ||
+           prop == GARB_LETTER_SPACING || prop == GARB_WHITE_SPACE || prop == GARB_TEXT_ANCHOR ||
+           prop == GARB_DOMINANT_BASELINE || prop == GARB_ALIGNMENT_BASELINE;
+}
 static svg_status_t apply(Adapter *a, Computed *c, const Computed *parent, garb_prop_t prop,
                           const garb_val_t *v)
 {
@@ -1137,7 +1149,7 @@ static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uin
                 return s;
         }
         // The font size next: letter-spacing's em is the element's own size.
-        const garb_val_t *fs = a->measuring || a->clip_style ? NULL : winner(a->cascade, p, GARB_FONT_SIZE);
+        const garb_val_t *fs = a->clip_style ? NULL : winner(a->cascade, p, GARB_FONT_SIZE);
         if (fs)
             (void)apply(a, c, &parent, GARB_FONT_SIZE, fs);
         for (int32_t j = 0; j < style.n; ++j) {
@@ -1155,7 +1167,11 @@ static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uin
             // no value the painter refuses can refuse a measure, and the
             // paint checks occurrence makes find nothing to refuse. Overflow
             // clips the drawing and never a box, so it is not read either.
-            if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM)
+            // Text's own properties place its characters, so a box reads
+            // them; a value of one the layout cannot take omits the text in
+            // the drawing and the measure alike.
+            if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&
+                !text_property(prop))
                 continue;
             // HTML ancestors contribute inherited paint/color, not their box
             // transforms. The outer SVG's CSS transform is painted by flow.
@@ -1529,11 +1545,10 @@ static const os64_html_node_t *text_of(const os64_html_node_t *n)
             return NULL;
     return n;
 }
-// Text is drawn when the adapter has fonts. A measure omits it: the
-// measure reads text in its own slice (SVG_TEXT.md).
+// Text is drawn, and measured, when the adapter has fonts.
 static bool text_drawn(const Adapter *a)
 {
-    return !a->measuring && a->text && a->text->fonts && a->text->text;
+    return a->text && a->text->fonts && a->text->text;
 }
 static svg_node_kind_t node_kind(const os64_html_node_t *n)
 {
@@ -2026,11 +2041,12 @@ typedef struct {
     size_t byte0, nbytes, char0, nchars;
 } TextWorkSegment;
 // A run of one segment's characters laid out from one pen position, and
-// the box it covers. `start` is that pen position and `reach` where the
-// run ends for its chunk's anchor (text_chunk_end).
+// the box it covers. `start` is that pen position, `reach` where the run
+// ends for its chunk's anchor (text_chunk_end) and `advance` how far it
+// moves the pen.
 typedef struct {
     size_t segment;
-    double x0, x1, y0, y1, start, reach;
+    double x0, x1, y0, y1, start, reach, advance;
 } TextPiece;
 typedef struct {
     Adapter *a;
@@ -2108,9 +2124,11 @@ static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, bool hi
                  c->alignment == TEXT_BASELINE_OTHER))
                 w->omitted = true;
         } else if (svg_named(n, "textPath") || text_container(n)) {
+            // An effect places no character, so a measure, which reads no
+            // effect, lays the text out whatever its tspans' effects are.
             bool none = hidden || text_display_none(w->a, n);
             if (!none && (svg_named(n, "textPath") || text_refuses(n) ||
-                          text_effect_refused(w->a, n)))
+                          (!w->a->measuring && text_effect_refused(w->a, n))))
                 w->omitted = true;
             else if (text_container(n)) {
                 svg_status_t status = text_collect(w, n, none, depth + 1);
@@ -2362,7 +2380,8 @@ static svg_status_t text_baseline(Adapter *a, const Computed *c, os64_text_font_
 // glyphs appended, its box recorded and the pen advanced. The text engine
 // lays the run out without letter-spacing, whose caret never goes back;
 // the spacing is added here, after each cluster, so a negative spacing
-// moves the pen back as SVG's does.
+// moves the pen back as SVG's does. A measure reads the box and the
+// advance alone, so it appends no glyph and makes no outline.
 static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, size_t b1,
                                os64_text_font_t *const *fonts, size_t nfonts, double scale,
                                double shift, double *pen_x, double pen_y)
@@ -2387,8 +2406,9 @@ static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, 
             os64_text_run_release(run);
             return text_font_status(made);
         }
-        svg_status_t status = text_grow(&a->memory, (void **)&l->glyphs, &l->glyphs_capacity,
-                                        l->nglyphs + v.glyph_count, sizeof(*l->glyphs));
+        svg_status_t status = a->measuring ? SVG_OK
+                                           : text_grow(&a->memory, (void **)&l->glyphs, &l->glyphs_capacity,
+                                                       l->nglyphs + v.glyph_count, sizeof(*l->glyphs));
         for (size_t i = 0; i < v.glyph_count && status == SVG_OK; ++i) {
             if (!adapter_spend(a, 1)) {
                 status = a->stopped;
@@ -2400,8 +2420,9 @@ static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, 
                 ++clusters;
             const svg_glyph_outline_t *outline;
             double gx = *pen_x + v.glyphs[i].x / 64.0 * scale + spacing * clusters;
-            status = glyph_outline(a, run, i, &v.glyphs[i], &outline);
-            if (status == SVG_OK)
+            if (!a->measuring)
+                status = glyph_outline(a, run, i, &v.glyphs[i], &outline);
+            if (status == SVG_OK && !a->measuring)
                 l->glyphs[l->nglyphs++] =
                     (svg_glyph_t){outline, gx, pen_y + (shift + v.glyphs[i].y / 64.0) * scale};
             x0 = fmin(x0, gx);
@@ -2425,7 +2446,7 @@ static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, 
     x0 = fmin(x0, *pen_x + advance);
     x1 = fmax(x1, *pen_x + advance);
     double reach = clusters > 1 && advance < 0 ? *pen_x : *pen_x + advance;
-    w->pieces[w->npieces++] = (TextPiece){k, x0, x1, y - ascent, y + descent, *pen_x, reach};
+    w->pieces[w->npieces++] = (TextPiece){k, x0, x1, y - ascent, y + descent, *pen_x, reach, advance};
     *pen_x += advance;
     return SVG_OK;
 }
@@ -2496,6 +2517,10 @@ static svg_status_t text_place(TextWork *w, TextLayout *l)
         text_chunk_end(w, l, anchor, chunk_x0, glyph0, piece0);
     for (size_t i = 0; i < w->npieces; ++i) {
         const TextPiece *p = &w->pieces[i];
+        // A piece that goes back counts nothing, as Chrome counts a
+        // fragment whose width is negative.
+        l->segments[p->segment].length += fmax(0, p->advance);
+        l->length += fmax(0, p->advance);
         svg_bounds_t *boxes[] = {&l->segments[p->segment].box, &l->box};
         for (size_t b = 0; b < 2; ++b) {
             svg_bounds_t *box = boxes[b];
@@ -3580,11 +3605,12 @@ svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *doc,
 
 /* ONE ELEMENT'S OWN GEOMETRY, in its user space, resolved through its
  * chain's cascade and viewports without preparing a scene: the fill
- * query's, and the measure's for a path or shape the drawn scene leaves
- * out (inside defs, a symbol, a clipPath). The path and the context are
- * the caller's to release with local_free, which also takes the
- * adapter's instances; a basic shape's resolved values ride along, since
- * an empty shape's box is still where it was resolved. */
+ * query's, and the measure's for a path, shape or text the drawn scene
+ * leaves out (inside defs, a symbol, a clipPath). The path and the context
+ * are the caller's to release with local_free, which also takes the
+ * adapter's instances and a text's layouts; a basic shape's resolved
+ * values ride along, since an empty shape's box is still where it was
+ * resolved. */
 typedef struct {
     Adapter a;
     svg_context_t *ctx;
@@ -3596,14 +3622,19 @@ static void local_free(Local *l, const os64_geometry_memory_t *memory)
 {
     if(l->path)svg_path_release(l->ctx,l->path);
     if(l->ctx)svg_destroy(l->ctx);
+    text_end(&l->a);
     if(l->a.instances)memory->free(memory->context,l->a.instances,l->a.capacity*sizeof(Instance));
     l->path=NULL;l->ctx=NULL;l->a.instances=NULL;
 }
-static svg_status_t local_geometry(const os64_html_document_t *doc,const garb_cascade_t *cascade,
+// The chain's half: the adapter's instances for `node` and its ancestors,
+// their viewports resolved, `node` the last (`*last`).
+static svg_status_t local_chain(const os64_html_document_t *doc,const garb_cascade_t *cascade,
     const flow_tree_t *tree,const os64_html_node_t *node,uint32_t zoom,
-    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,Local *l)
+    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,Local *l,
+    uint64_t *last)
 {
     *l=(Local){0};
+    *last=0;
     if(garb_cascade_incomplete(cascade))return SVG_LIMIT;
     l->a=(Adapter){.doc=doc,.cascade=cascade,.memory=*memory,.width=300,.height=150,
         .cancelled=cancelled,.cancel_context=cancel_context};
@@ -3651,6 +3682,16 @@ static svg_status_t local_geometry(const os64_html_document_t *doc,const garb_ca
         }
     }
     l->even_odd=computed.s.even_odd;
+    *last=instance;
+    return status;
+}
+static svg_status_t local_geometry(const os64_html_document_t *doc,const garb_cascade_t *cascade,
+    const flow_tree_t *tree,const os64_html_node_t *node,uint32_t zoom,
+    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,Local *l)
+{
+    uint64_t instance;
+    svg_status_t status=local_chain(doc,cascade,tree,node,zoom,memory,cancelled,cancel_context,l,&instance);
+    Adapter *a=&l->a;
     svg_options_t options={.memory=*memory,.cancelled=cancelled,.cancel_context=cancel_context,
                            .limits=svg_default_limits()};
     svg_parse_result_t parsed;
@@ -3694,10 +3735,13 @@ svg_status_t yonder_svg_contains(const os64_html_document_t *doc,const garb_casc
  * (geometry alone), reading each item's box, and letting the scene go: the
  * table is what is kept, and the scene's own memory is the preparation's
  * scratch. An element whose geometry the measure refused (measure_refuses)
- * is in the table too, marked, so a read of it is refused. */
+ * is in the table too, marked, so a read of it is refused. A text's row
+ * carries its length (getComputedTextLength) beside its box, and the tspans
+ * and links inside it, no items of the scene, have rows made from its
+ * layout (text_spans). */
 typedef struct {
     const os64_html_node_t *node;
-    double box[4];
+    double box[4], length;
     bool refused;
 } MeasureEntry;
 typedef struct {
@@ -3713,7 +3757,7 @@ struct yonder_svg_measures {
     os64_geometry_memory_t memory;
     MeasureScene scenes[YONDER_SVG_MEASURE_SCENES];
     size_t bytes;
-    uint64_t clock;
+    uint64_t clock, made, reads;
     bool active;
 };
 yonder_svg_measures_t *yonder_svg_measures_create(const os64_geometry_memory_t *memory)
@@ -3753,6 +3797,10 @@ void yonder_svg_measures_free(yonder_svg_measures_t *m)
     m->active = false;
     yonder_svg_measures_trim(m);
     m->memory.free(m->memory.context, m, sizeof(*m));
+}
+yonder_svg_measures_stats_t yonder_svg_measures_stats(const yonder_svg_measures_t *m)
+{
+    return m ? (yonder_svg_measures_stats_t){m->made, m->reads, m->bytes} : (yonder_svg_measures_stats_t){0};
 }
 static void sift(MeasureEntry *e, size_t at, size_t n)
 {
@@ -3831,10 +3879,61 @@ static svg_status_t item_box(Adapter *a, svg_context_t *c, const svg_scene_t *sc
     }
     return status;
 }
+// The layout of `instance`'s text, if the scene laid it out.
+static const TextLayout *text_laid(const Adapter *a, uint64_t instance)
+{
+    for (size_t i = 0; i < a->nlayouts; ++i)
+        if (a->layouts[i].instance == instance)
+            return &a->layouts[i];
+    return NULL;
+}
+// The elements inside text element `e` that hold its characters, tspans
+// and links, which are no items of the scene: each an entry made from its
+// character data's segments, the union of their boxes and the sum of their
+// lengths, into `out` (NULL counts them). `*k` walks the layout's segments
+// in the order text_collect made them; `box` and `length` gather `e`'s.
+static size_t text_spans(const TextLayout *l, const os64_html_node_t *e, size_t *k, MeasureEntry *out,
+                         svg_bounds_t *box, double *length)
+{
+    size_t made = 0;
+    for (const os64_html_node_t *n = e->first_child; n; n = n->next) {
+        svg_bounds_t inner = {.empty = true};
+        double inner_length = 0;
+        if (n->kind == OS64_HTML_TEXT) {
+            if (*k < l->nsegments && l->segments[*k].node == n) {
+                inner = l->segments[*k].box;
+                inner_length = l->segments[*k].length;
+            }
+            ++*k;
+        } else if (text_container(n)) {
+            size_t below = text_spans(l, n, k, out ? out + made : NULL, &inner, &inner_length);
+            made += below;
+            if (out) {
+                out[made] = (MeasureEntry){.node = n, .length = inner_length};
+                if (!inner.empty)
+                    bounds_box(&inner, out[made].box);
+            }
+            ++made;
+        } else {
+            continue;
+        }
+        *length += inner_length;
+        if (!inner.empty)
+            *box = box->empty ? inner
+                              : (svg_bounds_t){false, fmin(box->min_x, inner.min_x), fmin(box->min_y, inner.min_y),
+                                               fmax(box->max_x, inner.max_x), fmax(box->max_y, inner.max_y)};
+    }
+    return made;
+}
 static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, const os64_html_document_t *doc,
                                   const garb_cascade_t *cascade, const flow_box_t *box, uint32_t zoom,
-                                  const os64_geometry_memory_t *scratch, bool (*cancelled)(void *), void *cctx)
+                                  const os64_geometry_memory_t *scratch, const yonder_svg_text_t *text,
+                                  bool (*cancelled)(void *), void *cctx)
 {
+    // A measure makes no outline, so it is given no glyph cache: it pins,
+    // evicts and charges nothing there.
+    yonder_svg_text_t fonts = text ? *text : (yonder_svg_text_t){0};
+    fonts.glyphs = NULL;
     Adapter a = {.doc = doc,
                  .cascade = cascade,
                  .root = box->node,
@@ -3843,7 +3942,12 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
                  .memory = *scratch,
                  .measuring = true,
                  .cancel_context = cctx,
-                 .cancelled = cancelled};
+                 .cancelled = cancelled,
+                 .text = text ? &fonts : NULL,
+                 .root_style = box->style,
+                 // The drawing's own: flow's sizes are the zoomed page's.
+                 .root_font_px = box->style->font_size / (double)FLOW_UNITS_PER_PX * 1000 / zoom,
+                 .root_spacing_px = box->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom};
     Map map;
     svg_status_t status = viewport(&a, box->content.w, box->content.h, zoom, &map);
     if (status == SVG_PENDING)
@@ -3859,15 +3963,26 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     if (status != SVG_OK)
         return status;
     // No clip callback: a box is the geometry's, whatever clips it.
-    svg_provider_t provider = {&a, acquire, release, node, style, shape, reference, NULL, NULL};
+    svg_provider_t provider = {&a, acquire, release, node, style, shape, reference, NULL, glyphs};
+    text_begin(&a);
     status = svg_scene_prepare(c, &provider, a.mode, &map, &scene);
     size_t count = 0, kept = 0;
     const svg_scene_item_t *items = status == SVG_OK ? svg_scene_items(scene, &count) : NULL;
+    // Character data has no box of its own to read: its leaves are no rows.
     for (size_t i = 0; i < count; ++i)
-        kept += !a.instances[items[i].instance].instanced;
+        kept += !a.instances[items[i].instance].instanced && items[i].kind != SVG_NODE_GLYPHS;
     // The elements refused and left out of the scene have no item.
     for (size_t i = 1; status == SVG_OK && i < a.capacity; ++i)
         kept += a.instances[i].refused == MEASURE_REFUSED_OMITTED && !a.instances[i].instanced;
+    // Nor have a text's tspans and links: their rows come from its layout.
+    for (size_t i = 0; status == SVG_OK && i < a.nlayouts; ++i) {
+        const TextLayout *l = &a.layouts[i];
+        svg_bounds_t ignored = {.empty = true};
+        double length = 0;
+        size_t k = 0;
+        if (!a.instances[l->instance].instanced)
+            kept += text_spans(l, a.instances[l->instance].source, &k, NULL, &ignored, &length);
+    }
     size_t bytes = kept * sizeof(MeasureEntry);
     // Room for it, the least recently read tables going first.
     while (status == SVG_OK && bytes && m->bytes + bytes > YONDER_SVG_MEASURE_BYTES) {
@@ -3889,17 +4004,30 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     MeasureEntry *entries = storage;
     size_t made = 0;
     for (size_t i = 0; i < count && status == SVG_OK; ++i) {
-        if (a.instances[items[i].instance].instanced)
+        if (a.instances[items[i].instance].instanced || items[i].kind == SVG_NODE_GLYPHS)
             continue;
         bool refused = a.instances[items[i].instance].refused != 0;
         entries[made] = (MeasureEntry){.node = (const void *)(uintptr_t)items[i].source, .refused = refused};
         if (!refused)
             status = item_box(&a, c, scene, i, &items[i], entries[made].box);
+        // A text's length is its layout's; one left unlaid (omitted, not
+        // displayed) has none.
+        const TextLayout *l = text_laid(&a, items[i].instance);
+        if (l && !refused)
+            entries[made].length = l->length;
         ++made;
     }
     for (size_t i = 1; status == SVG_OK && i < a.capacity; ++i)
         if (a.instances[i].refused == MEASURE_REFUSED_OMITTED && !a.instances[i].instanced)
             entries[made++] = (MeasureEntry){.node = a.instances[i].source, .refused = true};
+    for (size_t i = 0; status == SVG_OK && i < a.nlayouts; ++i) {
+        const TextLayout *l = &a.layouts[i];
+        svg_bounds_t ignored = {.empty = true};
+        double length = 0;
+        size_t k = 0;
+        if (!a.instances[l->instance].instanced)
+            made += text_spans(l, a.instances[l->instance].source, &k, entries + made, &ignored, &length);
+    }
     if (status == SVG_OK) {
         sort_entries(entries, made);
         s->entries = entries;
@@ -3911,6 +4039,7 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     if (scene)
         svg_scene_release(c, scene);
     svg_destroy(c);
+    text_end(&a);
     return status;
 }
 static const MeasureEntry *measure_find(const MeasureScene *s, const os64_html_node_t *n)
@@ -3927,19 +4056,86 @@ static const MeasureEntry *measure_find(const MeasureScene *s, const os64_html_n
     }
     return NULL;
 }
-// A path or shape the drawn scene leaves out is measured by its own
+// A text the drawn scene leaves out, laid out on its own with the drawing's
+// pen (measure_build's), or a tspan or link inside one: `node`'s box and
+// length. One the layout omits answers zeros.
+static svg_status_t local_text(const os64_html_document_t *doc, const garb_cascade_t *cascade,
+                               const flow_tree_t *tree, const os64_html_node_t *node, uint32_t zoom,
+                               const os64_geometry_memory_t *scratch, const yonder_svg_text_t *text,
+                               bool (*cancelled)(void *), void *cctx, double box[4], double *length)
+{
+    const os64_html_node_t *t = node;
+    while (t && !svg_named(t, "text"))
+        t = text_container(t) ? t->parent : NULL;
+    if (!t || !text || !text->fonts || !text->text)
+        return SVG_OK;
+    Local l;
+    uint64_t instance;
+    svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, &l, &instance);
+    yonder_svg_text_t fonts = *text;
+    fonts.glyphs = NULL;
+    Adapter *a = &l.a;
+    const flow_box_t *rb = a->root && tree ? flow_box_for(tree, a->root) : NULL;
+    a->measuring = true;
+    a->text = &fonts;
+    if (rb) {
+        a->root_style = rb->style;
+        a->root_font_px = rb->style->font_size / (double)FLOW_UNITS_PER_PX * 1000 / zoom;
+        a->root_spacing_px = rb->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom;
+    }
+    bool omitted = false;
+    if (status == SVG_OK) {
+        text_begin(a);
+        status = text_layout(a, instance, &omitted);
+    }
+    const TextLayout *laid = status == SVG_OK && !omitted ? text_laid(a, instance) : NULL;
+    if (laid && node == t) {
+        if (!laid->box.empty)
+            bounds_box(&laid->box, box);
+        if (length)
+            *length = laid->length;
+    } else if (laid) {
+        // The tspans' rows, as measure_build makes them, and `node`'s.
+        svg_bounds_t ignored = {.empty = true};
+        double all = 0;
+        size_t k = 0;
+        size_t count = text_spans(laid, t, &k, NULL, &ignored, &all);
+        MeasureEntry *rows = NULL;
+        if (count)
+            status = text_alloc(scratch, count * sizeof(*rows), (void **)&rows);
+        if (rows) {
+            k = 0;
+            all = 0;
+            text_spans(laid, t, &k, rows, &ignored, &all);
+            for (size_t i = 0; i < count; ++i)
+                if (rows[i].node == node) {
+                    os64_memcpy(box, rows[i].box, sizeof(rows[i].box));
+                    if (length)
+                        *length = rows[i].length;
+                }
+            text_release(scratch, rows, count * sizeof(*rows));
+        }
+    }
+    l.a.text = NULL;
+    local_free(&l, scratch);
+    return status;
+}
+// A path, shape or text the drawn scene leaves out is measured by its own
 // geometry, unless it or an element above it inside the root is
 // display: none, which renders nothing.
 static svg_status_t left_out(const os64_html_document_t *doc, const garb_cascade_t *cascade,
                              const flow_tree_t *tree, const os64_html_node_t *node, const os64_html_node_t *root,
-                             uint32_t zoom, const os64_geometry_memory_t *scratch, bool (*cancelled)(void *),
-                             void *cctx, double box[4])
+                             uint32_t zoom, const os64_geometry_memory_t *scratch, const yonder_svg_text_t *text,
+                             bool (*cancelled)(void *), void *cctx, double box[4], double *length)
 {
-    if (node_kind(node) != SVG_NODE_PATH && !basic_shape(node))
+    bool texty = svg_named(node, "text") || text_container(node);
+    if (node_kind(node) != SVG_NODE_PATH && !basic_shape(node) && !texty)
         return SVG_OK;
     for (const os64_html_node_t *n = node; n; n = n == root ? NULL : n->parent)
         if (keyword(winner(cascade, n, GARB_DISPLAY), "none"))
             return SVG_OK;
+    if (texty)
+        return local_text(doc, cascade, tree, node, zoom, scratch, text, cancelled, cctx, box, length);
     Local l;
     svg_status_t status = local_geometry(doc, cascade, tree, node, zoom, scratch, cancelled, cctx, &l);
     svg_bounds_t b = {.empty = true};
@@ -3955,9 +4151,12 @@ static svg_status_t left_out(const os64_html_document_t *doc, const garb_cascade
 svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_t *doc,
                              const garb_cascade_t *cascade, const flow_tree_t *tree, uint64_t generation,
                              uint32_t zoom, const os64_html_node_t *node, const os64_geometry_memory_t *scratch,
-                             bool (*cancelled)(void *), void *cctx, double box[4])
+                             const yonder_svg_text_t *text, bool (*cancelled)(void *), void *cctx, double box[4],
+                             double *length)
 {
     box[0] = box[1] = box[2] = box[3] = 0;
+    if (length)
+        *length = 0;
     if (!m || !doc || !cascade || !node || !scratch || !scratch->alloc || !scratch->free || !zoom ||
         !os64_html_owns_node(doc, node))
         return SVG_BAD_ARGUMENT;
@@ -3999,7 +4198,8 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
             measure_drop(m, oldest);
             s = oldest;
         }
-        status = measure_build(m, s, doc, cascade, rb, zoom, scratch, cancelled, cctx);
+        status = measure_build(m, s, doc, cascade, rb, zoom, scratch, text, cancelled, cctx);
+        m->made += status == SVG_OK;
         if (status == SVG_OK)
             *s = (MeasureScene){root, tree, version, generation, 0, zoom, rb->content.w, rb->content.h,
                                 s->entries, s->count};
@@ -4017,12 +4217,16 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
                 break;
             }
         }
+        m->reads += e != NULL;
         if (e && e->refused)
             status = SVG_UNSUPPORTED;
-        else if (e)
+        else if (e) {
             os64_memcpy(box, e->box, sizeof(e->box));
-        else
-            status = left_out(doc, cascade, tree, node, root, zoom, scratch, cancelled, cctx, box);
+            if (length)
+                *length = e->length;
+        } else {
+            status = left_out(doc, cascade, tree, node, root, zoom, scratch, text, cancelled, cctx, box, length);
+        }
         if (!generation)
             measure_drop(m, s); // A tree with no generation keys nothing.
     }

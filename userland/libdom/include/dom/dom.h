@@ -1301,8 +1301,11 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * frame removed, even in the task that removed it). Memory, cancellation,
  * cost, borrowing and refusals as the fill query's; the binding throws
  * QuotaExceededError for LIMIT and NO_MEMORY, InvalidStateError for the
- * rest. */
-typedef struct { double x, y, width, height; } os64_dom_svg_box_t;
+ * rest. getComputedTextLength (SVG 2 § 11.10.2) is the same answer's
+ * `length`: a text's, tspan's or link-in-text's advance with letter-spacing
+ * and without positions, 0 for anything else and wherever the box is
+ * zeros. */
+typedef struct { double x, y, width, height, length; } os64_dom_svg_box_t;
 typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
     const os64_geometry_memory_t *, bool (*cancelled)(void *), void *, os64_dom_svg_box_t *box,
     os64_dom_geometry_stats_t *cost);
