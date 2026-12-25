@@ -30292,9 +30292,12 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     }
 }
 
-// getBBox's provider: the box from the page's current layout, through the
-// Page's measure scenes (svg.h), made at its first measuring read and
-// charged to its SVG ledger. A frame with nothing laid out draws nothing
+// getBBox's and getComputedTextLength's provider: the box, and a text's
+// length, from the page's current layout, through the Page's measure
+// scenes (svg.h), made at its first measuring read and charged to its SVG
+// ledger; a text is laid out with the page's fonts, as its inline drawing
+// is, and the glyph cache is neither asked nor made, since a measure
+// places no glyph. A frame with nothing laid out draws nothing
 // and answers zeros, as its fill query answers false.
 static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_node_t *node,
                                                  const os64_geometry_memory_t *memory, bool (*cancelled)(void *),
@@ -30302,7 +30305,7 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
                                                  os64_dom_geometry_stats_t *cost)
 {
     const os64_html_document_t *doc = opaque;
-    *box = (os64_dom_svg_box_t){0, 0, 0, 0};
+    *box = (os64_dom_svg_box_t){0, 0, 0, 0, 0};
     if (!os64_html_owns_node(doc, node))
         return OS64_GEOMETRY_BAD_ARGUMENT;
     flow_env_t env;
@@ -30322,12 +30325,13 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
     // on screen is read from the one measured beside it, whose count is the
     // measure's; a tree with neither keeps no scene.
     uint64_t given = tree == s_measured.tree ? s_measured.tree_given : tree == p->tree ? p->tree_given : 0;
-    double answer[4];
+    double answer[4], length = 0;
+    yonder_svg_text_t text = {page_fonts_hinted, p, s_env.text, NULL};
     svg_status_t status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node,
-                                          memory, cancelled, cancel_context, answer);
+                                          memory, &text, cancelled, cancel_context, answer, &length);
     switch (status) {
     case SVG_OK:
-        *box = (os64_dom_svg_box_t){answer[0], answer[1], answer[2], answer[3]};
+        *box = (os64_dom_svg_box_t){answer[0], answer[1], answer[2], answer[3], length};
         return OS64_GEOMETRY_OK;
     case SVG_LIMIT:
         return OS64_GEOMETRY_LIMIT;

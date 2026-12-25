@@ -120,20 +120,33 @@ svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *, const ga
 void yonder_svg_pixels_free(const os64_geometry_memory_t *, yonder_svg_pixels_t *);
 bool yonder_svg_natural_size(const os64_html_node_t *, const garb_cascade_t *, int32_t *, int32_t *);
 bool yonder_svg_size(const os64_html_node_t *, int32_t *, int32_t *);
-// THE MEASURE SCENES (getBBox): a table of boxes per laid-out svg root,
-// made from the scene its drawing is made from at the first measuring
-// read and kept while its key holds: the document's version, the layout
-// tree and the generation the caller names for it (its count among the
-// trees given; 0 keeps no table), the zoom and the root's content box. At
-// most YONDER_SVG_MEASURE_SCENES tables and YONDER_SVG_MEASURE_BYTES of
-// them, charged to `memory` (the Page's SVG ledger): a table past either
-// goes least recently read first, a stale one at the next read.
+// THE MEASURE SCENES (getBBox, getComputedTextLength): a table of boxes,
+// and of texts' lengths, per laid-out svg root, made from the scene its
+// drawing is made from at the first measuring read and kept while its key
+// holds: the document's version, the layout tree and the generation the
+// caller names for it (its count among the trees given; 0 keeps no
+// table), the zoom and the root's content box. A face that arrives lays
+// the page out again, which is a new tree. A read the table answers lays
+// nothing out and allocates nothing. At most YONDER_SVG_MEASURE_SCENES
+// tables and YONDER_SVG_MEASURE_BYTES of them, charged to `memory` (the
+// Page's SVG ledger): a table past either goes least recently read first,
+// a stale one at the next read, and a table that does not fit with every
+// other gone refuses the read (SVG_LIMIT). A table holds a row for each
+// element the scene visits, which the visit limit bounds, and one for
+// each tspan and link of its texts, which the visit limit does not: the
+// work budget their layout spends and the byte cap bound those.
 // Window-serialized, as the raster cache.
 #define YONDER_SVG_MEASURE_SCENES 8
 #define YONDER_SVG_MEASURE_BYTES ((size_t)16 << 20)
 typedef struct yonder_svg_measures yonder_svg_measures_t;
+typedef struct {
+    // Tables made, and reads the tables answered (made or kept).
+    uint64_t made, reads;
+    size_t bytes; // What the tables hold on the ledger.
+} yonder_svg_measures_stats_t;
 yonder_svg_measures_t *yonder_svg_measures_create(const os64_geometry_memory_t *);
 void yonder_svg_measures_free(yonder_svg_measures_t *);
+yonder_svg_measures_stats_t yonder_svg_measures_stats(const yonder_svg_measures_t *);
 // The ledger the tables are charged to from now on, the same ledger at a
 // new address (its owner moved); what is charged stays charged.
 void yonder_svg_measures_ledger(yonder_svg_measures_t *, const os64_geometry_memory_t *);
@@ -141,10 +154,18 @@ void yonder_svg_measures_ledger(yonder_svg_measures_t *, const os64_geometry_mem
 // answering from one.
 void yonder_svg_measures_trim(yonder_svg_measures_t *);
 // `node`'s box in its own user space, stroke excluded, into box[4]: the
-// drawn scene's answer for an element it holds; a path's or shape's own
-// geometry for one it leaves out (under an element the drawing takes as no
-// group, defs and a among them) whose chain has
-// no display: none; zeros for anything else (not rendered, text, detached).
+// drawn scene's answer for an element it holds; a path's, shape's or
+// text's own geometry for one it leaves out (under an element the drawing
+// takes as no group, defs and a among them) whose chain has no display:
+// none; zeros for anything else (not rendered, detached). A text, tspan or
+// link inside a text is laid out with `text`'s fonts as the drawing lays
+// it out, places no glyph and touches no glyph cache; its box spans its
+// glyphs' cells and its pen's travel, from its faces' ascent to their
+// descent, and `*length` (NULL: not asked) is getComputedTextLength's,
+// each run's advance with letter-spacing and without positions, a run
+// that goes back counting 0. Zeros for a text the layout omits and for
+// every text when `text` is NULL or has no fonts, and a length of 0 for
+// everything that is not a text, tspan or link.
 // Paint is never computed for a box. Geometry the measure cannot resolve
 // refuses its element (SVG_UNSUPPORTED), with the containers under it and
 // the use whose instance holds it, and the boxes around it leave it out; a
@@ -154,7 +175,8 @@ void yonder_svg_measures_trim(yonder_svg_measures_t *);
 svg_status_t yonder_svg_bbox(yonder_svg_measures_t *, const os64_html_document_t *,
     const garb_cascade_t *, const flow_tree_t *, uint64_t generation, uint32_t zoom,
     const os64_html_node_t *, const os64_geometry_memory_t *scratch,
-    bool (*cancelled)(void *), void *, double box[4]);
+    const yonder_svg_text_t *text, bool (*cancelled)(void *), void *, double box[4],
+    double *length);
 // Local geometry only; resolves the live cascade without rendering a scene.
 svg_status_t yonder_svg_contains(const os64_html_document_t *, const garb_cascade_t *,
     const flow_tree_t *, const os64_html_node_t *, uint32_t zoom,
