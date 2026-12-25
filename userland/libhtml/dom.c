@@ -472,31 +472,46 @@ static void subtree_free(HDoc *d, HNode *root)
         n = up;
     }
 }
+/* A ready unit is judged by the document that owns it (d_retirement_held),
+ * which is found through its document node. That node may be a ready unit
+ * of the same drain (an abandoned arrival's html element and its document,
+ * core.c, release), so every unit of a round is judged before any is
+ * freed. */
 void d_collect(HDoc *d)
 {
     d = d_lifetime(d);
     while (d->pending_nodes) {
-        RECLAIM_VISIT();
-        HNode *n = d->pending_nodes;
-        HMeta *m = h_meta(n);
-        unqueue(d, n);
-        if (above(n) || m->unit_holds)
-            d_fatal("libhtml: invalid ready unit\n");
-        if (!(m->flags & H_NODE_RETIRED)) {
-            /* Pins acquired while held may borrow this unit's current bytes.
-             * Protect them without changing the visible content version. */
-            if (!(m->flags & H_NODE_FRESH)) {
-                if (d_epoch(d) == UINT64_MAX)
-                    d_fatal("libhtml: subtree retirement version overflow\n");
-                m->stamp = d_epoch(d) + 1;
+        HNode *doomed = NULL;
+        while (d->pending_nodes) {
+            RECLAIM_VISIT();
+            HNode *n = d->pending_nodes;
+            HMeta *m = h_meta(n);
+            unqueue(d, n);
+            if (above(n) || m->unit_holds)
+                d_fatal("libhtml: invalid ready unit\n");
+            if (!(m->flags & H_NODE_RETIRED)) {
+                /* Pins acquired while held may borrow this unit's current bytes.
+                 * Protect them without changing the visible content version. */
+                if (!(m->flags & H_NODE_FRESH)) {
+                    if (d_epoch(d) == UINT64_MAX)
+                        d_fatal("libhtml: subtree retirement version overflow\n");
+                    m->stamp = d_epoch(d) + 1;
+                }
+                m->flags = (m->flags & ~H_NODE_FRESH) | H_NODE_RETIRED;
             }
-            m->flags = (m->flags & ~H_NODE_FRESH) | H_NODE_RETIRED;
+            if (d_retirement_held(d_node_document_owner(n), m->stamp))
+                queue(d, n, true);
+            else {
+                m->flags &= ~(H_NODE_PENDING | H_NODE_FRESH | H_NODE_RETIRED);
+                d->pending_units--;
+                m->pending_next = doomed;
+                doomed = n;
+            }
         }
-        if (d_pinned_below(d, m->stamp))
-            queue(d, n, true);
-        else {
-            m->flags &= ~(H_NODE_PENDING | H_NODE_FRESH | H_NODE_RETIRED);
-            d->pending_units--;
+        while (doomed) {
+            HNode *n = doomed;
+            doomed = h_meta(n)->pending_next;
+            h_meta(n)->pending_next = NULL;
             subtree_free(d, n);
         }
     }
@@ -506,7 +521,7 @@ void d_unpin_collect(HDoc *d)
     d = d_lifetime(d);
     for (HNode *n = d->waiting_nodes, *next; n; n = next) {
         next = h_meta(n)->pending_next;
-        if (!d_pinned_below(d, h_meta(n)->stamp))
+        if (!d_retirement_held(d_node_document_owner(n), h_meta(n)->stamp))
             queue(d, n, false);
     }
     d_collect(d);
@@ -1583,8 +1598,23 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
         /* Existing node serials belong to their allocation arenas. Slot
          * caches also key by node identity, so no serial is reassigned. */
         d_shadows_arrived(to, node);
+        uint64_t pinned_at_most = d_epoch(from);
         moved(from);
-        if (from != to) moved(to);
+        /* A snapshot of `from` reads `from`'s tree, and a node leaves that
+         * tree for another member's here and nowhere else. Every pin of
+         * `from` that exists now was taken at or before `pinned_at_most`,
+         * so each one may be borrowing what is now `to`'s, and each is
+         * below `left_at`, which is past it: those pins hold what `to`
+         * retires from here on (d_retirement_held). A pin taken from now
+         * on saw none of it. The removal above may not have moved the
+         * epoch (a detached node's does not), and `moved` always does;
+         * the check is one compare. */
+        if (from != to) {
+            from->left_at = d_epoch(from);
+            if (from->left_at <= pinned_at_most)
+                d_fatal("libhtml: a departure did not move the epoch past its pins\n");
+            moved(to);
+        }
     }
     /* Drop the transaction hold without collecting: insertion still needs
      * this identity, and explicit adoption hands the detached result back.

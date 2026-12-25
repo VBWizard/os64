@@ -10,13 +10,15 @@
  * `stamp` is a storage epoch. On a live block, which sits on its allocation
  * owner's `blocks` list, it is the epoch the block was made at; on a retired
  * one, which sits on `retired`, the epoch of the change that replaced it.
- * The node tag identifies individually reclaimable fragment bodies; the
- * header keeps payloads 16-byte aligned. */
+ * A retired block stays on its ledger's (`owner`'s) list; `retired_by` is
+ * the document whose tree held it when it was replaced, the one whose pins
+ * it is judged against (d_retirement_held). The header keeps payloads
+ * 16-byte aligned. */
 struct HBlock {
     HBlock *prev, *next;
     size_t size;
     uint64_t stamp;
-    uint64_t node;
+    HDoc *retired_by;
     HDoc *owner;
 };
 static const char *const tag_names[] = {
@@ -116,7 +118,7 @@ void *__attribute__((noinline)) d_alloc(HDoc *d, size_t size, int64_t *why)
     }
     b->size = sizeof(*b) + size;
     b->stamp = d_epoch(d);
-    b->node = 0;
+    b->retired_by = NULL;
     b->owner = d;
     b->prev = NULL;
     b->next = d->blocks;
@@ -138,8 +140,6 @@ void *__attribute__((noinline)) d_alloc(HDoc *d, size_t size, int64_t *why)
 void *d_node_alloc(HDoc *d, size_t size, int64_t *why)
 {
     void *out = d_alloc(d, size, why);
-    if (out)
-        ((HBlock *)out - 1)->node = 1;
     if (out)
         d_node_register(d, out, H_NODE_PACKED);
     return out;
@@ -216,15 +216,24 @@ void h_free(HDoc *d, void *ptr)
 
 /* ── Pins and retirement (DOM.md § The mutation core) ────────────────────
  *
- * A pin records the storage epoch when it borrowed the tree. A block
- * retired at epoch R may still be borrowed by an older pin in any member
- * arena. Document-local revisions remain independent for change readers. */
-bool d_pinned_below(const HDoc *d, uint64_t epoch)
+ * A pin records the storage epoch when its snapshot borrowed its document's
+ * tree, and a snapshot reads only that tree: what it borrowed were nodes
+ * whose owner document was the pinned one. So a thing retired at epoch S
+ * from document Y (its tree held it then) is held by
+ * - a pin of Y below S: Y's snapshot may have borrowed it; and
+ * - a pin of another member X below S and below X's `left_at`: something
+ *   left X for another member after that pin was taken, and a node leaves a
+ *   document only by os64_html_adopt, so X's snapshot may be borrowing what
+ *   is now elsewhere. A pin taken after the departure saw none of it.
+ * Document-local revisions remain independent for change readers. */
+bool d_retirement_held(const HDoc *from, uint64_t stamp)
 {
-    for (const HDoc *m = d->group ? d->group->first : d; m;
-         m = d->group ? m->group_next : NULL)
+    for (const HDoc *m = from->group ? from->group->first : from; m;
+         m = from->group ? m->group_next : NULL) {
+        uint64_t below = m == from || m->left_at > stamp ? stamp : m->left_at;
         for (size_t i = 0; i < H_PINS; i++)
-            if (m->pins[i] && m->pins[i] < epoch) return true;
+            if (m->pins[i] && m->pins[i] < below) return true;
+    }
     return false;
 }
 static void retired_free(HDoc *d, HBlock *b)
@@ -235,11 +244,15 @@ static void retired_free(HDoc *d, HBlock *b)
     d->pub.arena_bytes -= b->size;
     os64_free(b);
 }
+/* `d` is the document whose tree holds what `ptr` belonged to: a verb that
+ * replaces bytes has checked that it owns the node (`ours`), and the parser
+ * names the node's own document. The block's ledger may be another
+ * member's (an adopted node's older bytes). */
 void d_retire(HDoc *d, void *ptr)
 {
     if (!ptr)
         return;
-    if (!d_pinned_below(d, d_epoch(d))) {
+    if (!d_retirement_held(d, d_epoch(d))) {
         h_free(d, ptr);
         return;
     }
@@ -247,6 +260,7 @@ void d_retire(HDoc *d, void *ptr)
      * make replaced bytes free. Its links are the block's own, so retiring
      * allocates nothing and cannot fail. */
     HBlock *b = (HBlock *)ptr - 1;
+    b->retired_by = d;
     d = b->owner;
     block_unlink(&d->blocks, b);
     b->stamp = d_epoch(d);
@@ -261,7 +275,7 @@ static void reclaim(HDoc *d)
 {
     for (HBlock *b = d->retired, *next; b; b = next) {
         next = b->next;
-        if (!d_pinned_below(d, b->stamp))
+        if (!d_retirement_held(b->retired_by, b->stamp))
             retired_free(d, b);
     }
 }
@@ -276,6 +290,11 @@ uint64_t h_stamp_max(const HDoc *d)
     for (const HBlock *b = d->retired; b; b = b->next)
         if (b->stamp > most) most = b->stamp;
     return most;
+}
+void h_retired_each(const HDoc *d, void (*visit)(const HDoc *from, uint64_t stamp, void *context), void *context)
+{
+    for (const HBlock *b = d->retired; b; b = b->next)
+        visit(b->retired_by, b->stamp, context);
 }
 #endif
 /* Whether a snapshot may be pointing at a live block made at epoch `born`:
@@ -381,13 +400,17 @@ int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *do
  *   means something only on a detached unit, and a later detach rewrites
  *   it);
  * - the epoch to G+2, so whatever is retired from now on is above them too.
+ * Every member's `left_at` is zero at its join: a document alone has no
+ * other member to lose a node to (os64_html_may_adopt), so no pin of the
+ * joiner holds another member's retirement, and no older member's pin holds
+ * the joiner's until something leaves that member (d_retirement_held).
  * The retention is conservative. Each joiner pin holds every block the
  * joiner retired before the join, even one retired before that pin was
- * taken, and every other member's pin holds them too, until the pins go.
- * Toward the rest of the group, the joiner's pins behave like pins taken at
- * the join: each counts as seeing every other member's live block, so while
- * it stands an older member's parser moves each text node it grows once and
- * retires the old block, which that pin then holds. Exact retention would
+ * taken, until the pins go. Toward the rest of the group, the joiner's pins
+ * behave like pins taken at the join for pinned_since: each counts as
+ * seeing every other member's live block, so while it stands an older
+ * member's parser moves each text node it grows once and retires the old
+ * block, which the pins of that member then judge. Exact retention would
  * rank the pin numbers, and no case needs it. */
 int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
                             uint8_t creation_realm)
@@ -750,7 +773,9 @@ bool h_text_put(os64_html_parser_t *p, HNode *n, uint32_t c)
             return false;
         for (size_t i = 0; i < n->text_len; i++)
             own[i] = n->text[i];
-        d_retire(d, (char *)n->text);
+        /* Judged by the document whose tree holds the node now: a verb may
+         * have moved it to another member since the parser made it. */
+        d_retire(d_node_document_owner(n), (char *)n->text);
         n->text = own;
     }
     HBuf b = {*cap ? (char *)n->text : NULL, n->text_len, *cap};

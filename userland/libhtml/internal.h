@@ -109,7 +109,9 @@ struct HDoc {
      * what a reader can see, and once in each call of a parser that parses
      * anything. Pins store the separate group epoch (the local revision for
      * an ungrouped arena); zero marks a free slot. `retired` holds this
-     * arena's replaced blocks that a group snapshot may still point at. */
+     * arena's replaced blocks that a snapshot may still point at, each
+     * judged against the pins of the document it was retired from
+     * (d_retirement_held). */
     uint64_t version;
     /* The moves of `version` that a STATE change of the focus bits alone
      * made (os64_html_version_beyond_focus). */
@@ -118,6 +120,11 @@ struct HDoc {
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
     size_t retired_bytes;
+    /* The group epoch just after a node last left this document for another
+     * member (os64_html_adopt), zero if none has: a pin of this document
+     * below it may be borrowing what is now another member's, so it holds
+     * that member's retirements too (d_retirement_held). */
+    uint64_t left_at;
     size_t records;     /* live form_owner records: a move with none skips its walk */
     /* Owned HTML inputs with an unnamespaced form attribute, including
      * detached nodes and template contents. Zero rules out explicit owners;
@@ -231,7 +238,10 @@ static inline HDoc *d_node_document_owner(const HNode *n)
 void d_ranges_adopted(HDoc *from, HDoc *to);
 void d_document_walk(HNode *root, HNode *document);
 void d_version_advance(HDoc *d);
-bool d_pinned_below(const HDoc *d, uint64_t epoch);
+/* Whether a pin may still be borrowing what was retired at epoch `stamp`
+ * from `from`, the document whose tree held it (core.c, Pins and
+ * retirement). */
+bool d_retirement_held(const HDoc *from, uint64_t stamp);
 _Static_assert(offsetof(HDoc, root_meta) == offsetof(HDoc, root) + sizeof(HNode) &&
                offsetof(HDoc, html_meta) == offsetof(HDoc, html) + sizeof(HNode),
                "an embedded node's private word must sit where h_word looks for it");
@@ -535,6 +545,9 @@ extern size_t h_reclaim_visits; /* host-only cost probe, absent from target buil
 /* The highest pin or block stamp of an arena (host-only, for the cases that
  * hold a group's stamps to its epoch). */
 uint64_t h_stamp_max(const HDoc *d);
+/* Each block on an arena's `retired` list, with the document it was retired
+ * from and its stamp (host-only, for the pin model's precision check). */
+void h_retired_each(const HDoc *d, void (*visit)(const HDoc *from, uint64_t stamp, void *context), void *context);
 #endif
 void d_unpin_collect(HDoc *d);
 void d_ref(HDoc *d, const HNode *node, bool parser, bool add);

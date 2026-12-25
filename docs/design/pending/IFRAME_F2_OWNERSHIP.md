@@ -132,10 +132,17 @@ replaced storage and detached units are protected until pins that could have
 borrowed them leave. Change-log entries retain explicit node/payload holds.
 Raw parser references remain counted until their parser releases them.
 
-A group-wide oldest-pin check is the conservative initial reclamation rule:
-an old snapshot in A may delay reclamation in B. This is a bounded-retention
-tradeoff, not a claim of independent reclamation. Test stalled pins, releasing
-pins in either order, cross-arena text replacement, re-adoption, and churn.
+**Pins.** A snapshot reads its own document's tree, so a pin holds what is
+retired from its own document. It holds another member's retirements only
+once a node has left its document for another member since the pin was
+taken: `os64_html_adopt` is the one way a node's owner document changes,
+and it records the epoch just after such a departure as the source's
+`left_at`. A pin below its document's `left_at` holds every member's
+retirements (libhtml core.c, Pins and retirement; `tools/test_html_pins_model.inc`
+is the rule's model). A pin that outlives such a departure delays
+reclamation across the group, bounded by the physical and aggregate caps.
+Test stalled pins, releasing pins in either order, cross-arena text
+replacement, re-adoption, and churn.
 Do not use a permanent pin to keep exported nodes alive; that would disable
 ordinary reclamation for the source arena. Keep group epoch and document
 revision overflow fail-closed, as identity/pin serial exhaustion is today.
