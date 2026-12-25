@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - data: and blob: documents</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}h2{font-size:22px;margin:22px 0 6px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+iframe{width:260px;height:70px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / DATA: AND BLOB: DOCUMENTS</p>
+<h1>Frames given data: and blob: addresses</h1>
+<p>A frame's document can come from its own address instead of a server:
+a <code>data:</code> address carries the document in itself, and a
+<code>blob:</code> address names bytes this page made with
+<code>URL.createObjectURL</code>. Neither is fetched. The six frames
+below are:</p>
+<ol>
+<li>a <code>data:</code> document: it runs, but it has no origin
+(<code>null</code>), so it may not reach this page, and its referrer is
+this page's origin alone.</li>
+<li>a <code>blob:</code> document whose address this page revoked in the
+same script that set the frame's <code>src</code>: it still loads, since
+the frame took the bytes when the address was set, and it has this
+page's origin, which lets each reach the other.</li>
+<li>a <code>blob:</code> document reading its cookie, then writing one:
+it reads nothing both times, and this page's own cookie never changes.</li>
+<li>a <code>blob:</code> address revoked BEFORE the frame was given it:
+nothing is there, so the frame shows no document of it.</li>
+<li>a blob of plain text: it is shown as text.</li>
+<li>a blob of <code>application/octet-stream</code>: that is no page, and
+a frame saves nothing, so it stays on the empty document it was
+born with.</li>
+</ol>
+<p>With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line below should read <code>pass</code>,
+as it does in other browsers, about three seconds after the page loads;
+the title says how many passed. With <code>frames = off</code> no frame
+has a document of its own, and every line says it was not checked.
+Opened as a local file the page has no origin a <code>blob:</code>
+document can share, and its referrer is not sent, so those lines say they
+were not checked and the title counts the rest; served by
+<code>tools/pages_serve.py</code> every line is checked. Each line goes
+to the console too.</p>
+<iframe id="d" src="data:text/html,<p>data: document</p><script>var r;try{parent.document;r='reached'}catch(e){r=e.name}parent.postMessage({who:'d',origin:origin,referrer:document.referrer,parent:r},'*')</script>"></iframe>
+<iframe id="b"></iframe>
+<iframe id="c"></iframe>
+<iframe id="r"></iframe>
+<iframe id="t"></iframe>
+<iframe id="o"></iframe>
+<ol id="out"></ol>
+</main>
+<script>
+var results = [], heard = {}, done = false, local = location.protocol === 'file:';
+var framesOn = document.getElementById('d').contentWindow !== null;
+function line(what, ok) { results.push([what, ok]); }
+function blob(text, type) { return URL.createObjectURL(new Blob([text], { type: type })); }
+function el(id) { return document.getElementById(id); }
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] === null ? 'note' : r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] === null ? '----  ' : r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    el('out').appendChild(item);
+    console.log(item.textContent);
+}
+function readText(id, sel) {
+    try {
+        var doc = el(id).contentDocument, node = doc && doc.querySelector(sel);
+        return node ? node.textContent : '(none)';
+    } catch (e) { return e.name; }
+}
+function finish() {
+    if (done) return;
+    done = true;
+    if (!framesOn) {
+        line('not checked: these frames have no document of their own here (frames = off?)', null);
+    } else {
+        var d = heard.d;
+        line('a data: document runs, its origin null' + (d ? ' (it said ' + d.origin + ')' : ' (it said nothing)'),
+             !!d && d.origin === 'null');
+        line('and it may not reach this page' + (d ? ' (it read ' + d.parent + ')' : ''), !!d && d.parent === 'SecurityError');
+        if (local)
+            line('its referrer: not checked from a local file, which sends none', null);
+        else
+            line('its referrer is this page\'s origin alone' + (d ? ' (it said ' + d.referrer + ')' : ''),
+                 !!d && d.referrer === location.origin + '/');
+        if (local) {
+            line('the blob: lines are not checked from a local file: it has no origin to share with them', null);
+        } else {
+            var b = heard.b;
+            line('a blob: document revoked in the setting script loads, with this page\'s origin' +
+                 (b ? ' (it said ' + b.origin + ')' : ' (it said nothing)'), !!b && b.origin === location.origin);
+            var got = readText('b', '#mark');
+            line('and this page reads it, as it reads this page (it read: ' + got + (b ? ', it read ' + b.parent : '') + ')',
+                 got === 'blob document' && !!b && b.parent === 'reached');
+            var c = heard.c;
+            line('a blob: document\'s cookie reads nothing, before and after its write' +
+                 (c ? ' (it read [' + c.before + '] and [' + c.after + '])' : ' (it said nothing)'),
+                 !!c && c.before === '' && c.after === '');
+            line('and this page\'s own cookie never sees the write (it reads [' + document.cookie + '])',
+                 document.cookie.indexOf('fromblob') < 0);
+            var revoked = readText('r', '#mark');
+            line('a blob: address revoked before the src was set shows no document of it (it read: ' + revoked + ')',
+                 !heard.r && revoked !== 'revoked document');
+            line('a blob of plain text is shown as text (it read: ' + readText('t', 'pre') + ')',
+                 readText('t', 'pre') === 'plain words');
+            var where;
+            try { where = el('o').contentWindow.location.href; } catch (e) { where = e.name; }
+            line('a blob of octet-stream navigates nothing: the frame stays at about:blank (it is at ' + where + ')',
+                 where === 'about:blank');
+        }
+    }
+    var passed = 0, checked = 0;
+    for (var i = 0; i < results.length; i++) {
+        show(results[i]);
+        if (results[i][1] !== null) { checked++; if (results[i][1]) passed++; }
+    }
+    document.title = 'frames data blob ' + passed + '/' + checked;
+    console.log('RESULT ' + document.title);
+}
+addEventListener('message', function (e) {
+    if (!e.data || !e.data.who) return;
+    var id = e.data.who;
+    if (el(id) && el(id).contentWindow === e.source) heard[id] = e.data;
+});
+if (framesOn && !local) {
+    var u = blob('<p id="mark">blob document</p><script>var r;try{parent.document;r="reached"}catch(e){r=e.name}' +
+                 'parent.postMessage({who:"b",origin:origin,parent:r},"*")<\/script>', 'text/html');
+    el('b').src = u;
+    URL.revokeObjectURL(u);
+    el('c').src = blob('<p>cookie</p><script>var b=document.cookie;document.cookie="fromblob=1";' +
+                       'parent.postMessage({who:"c",before:b,after:document.cookie},"*")<\/script>', 'text/html');
+    var gone = blob('<p id="mark">revoked document</p><script>parent.postMessage({who:"r"},"*")<\/script>', 'text/html');
+    URL.revokeObjectURL(gone);
+    el('r').src = gone;
+    el('t').src = blob('plain words', 'text/plain');
+    el('o').src = blob('zz', 'application/octet-stream');
+}
+setTimeout(finish, 3000);
+</script>

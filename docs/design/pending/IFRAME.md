@@ -2358,8 +2358,7 @@ and `key(i)` agreeing and an iteration seeing a frame's write midway. The
 key is the document's origin value (`d_document_origin`), so:
 - a frame sandboxed with `allow-same-origin`, a born blank, a srcdoc
   frame and a `blob:` frame of the page's origin are views of the page's
-  area (yonder loads no `blob:` or `data:` address in a frame, a DEBTS.md
-  row, so there such a frame is a document of another origin);
+  area;
 - a cross-origin frame has areas of its own and never sees the page's
   keys, values or `length`;
 - an opaque document is refused both areas, as F3.1 has it.
@@ -2999,6 +2998,74 @@ tripwire made to fire), the frame script cases
 `document` part (`os64_dom_abort`). Mutants:
 `tools/test_frame_abort_mutants.py`. Page read by eye, served:
 `tools/pages/frames-abort.html`.
+
+## data: and blob: frames
+
+**As built, F3.16b (F.12.7, F.12.8).** A frame given a `data:` or a
+`blob:` address loads it from memory, with no request, as Chrome 159
+does; the frames-f3 kit's `F316_DESIGN_STATE.md` is the design (its
+rules L1 to L12) and `chrome_f316.txt` (rows D and B) and
+`chrome_f316b.txt` (rows C and W) the record. The top level is
+unchanged: a root's `data:` and `blob:` stay refused (DEBTS.md, "A blob:
+URL cannot be opened as a page").
+
+- **The verdicts.** libway's `way_frame_address` answers
+  `WAY_FRAME_DATA` and `WAY_FRAME_BLOB` after the recursion test, under
+  any document. Mixed content does not apply: nothing is fetched.
+- **The bytes, at the ask** (`frame_memory_take`, yonder.c, called by
+  `frame_navigate_to` BEFORE the document shown is aborted). A `data:`
+  address is decoded by Fetch's processor (`yonder_fetch_data_url`); one
+  it does not take fails the frame with a line. A `blob:` address's entry
+  is, in order: the one the navigation request carries (a `location` set
+  in a script: libdom took it at the ask,
+  `os64_dom_frame_nav_request_t.blob`); the one libdom kept for the
+  iframe (below); else a take at the host's turn as the asker's origin.
+  An entry of another origin navigates NOTHING, aborts nothing and fires
+  no `load`, with a line saying whose it is; no entry at all (never made,
+  revoked) fails the frame. The type (an empty one is `text/plain`) is
+  judged by libway's `way_body_of_type`, the rule a fetched head's body
+  is judged by: HTML a document, text a text document, a picture an image
+  document; a type that is no page navigates nothing (a frame saves
+  nothing: DEBTS.md, a frame's download). A blob is read in place, with
+  no copy; the load holds it (`FrameLoad.blob`) until `frame_load_end`.
+- **Where a blob: entry is taken.** HTML parses an iframe's `src`, and
+  takes its entry, inside the script's call, while the host meets the
+  frame a pass later, when the page may have revoked it. So libdom's
+  `d_frame_act`, which every change record reaches, takes the entry at a
+  `src` set on a connected iframe and at an iframe connected with one, as
+  the element's document's blob origin, and the binding keeps it in a
+  short table (`os64_dom_t.frame_blobs`, one row an iframe, at most
+  `D_FRAME_BLOBS_MAX` (`WAY_FRAME_TREE_MAX`) rows) until the host takes it
+  (`os64_dom_frame_blob_take`, dom/frames.h § A FRAME'S BLOB ADDRESS). A
+  row is made only for a `blob:` address the take finds; a row's element
+  is borrowed and the row dropped by the record that removes it. Past the
+  cap, or with no memory for a row, nothing is kept and the host takes at
+  its turn, so an address revoked in the same script fails that frame.
+- **The document.** A data: document's origin is a new opaque one; a
+  blob: document's is its entry's, a new opaque one when the entry's is
+  opaque, opaque too under a sandbox refusing an origin. Its address is
+  its base, and its referrer is judged against its own address
+  (`frame_referrer`), so a data: one has the asker's origin alone and a
+  same-origin blob: one the asker's whole address (`Page.frame_memory`).
+  A blob: document of the page's origin in a frame showing its born blank
+  keeps that window (WINDOW_KEPT.md). Its `document.cookie` reads `""`
+  and drops a write (Chrome's row C1; the cookie door answers so for any
+  address not http or https). `isSecureContext` is judged by its origin
+  (`d_secure_context`), so a data: one is false and a blob: one the
+  page's answer. A reload reads the address again: a revoked blob fails.
+- **An address too long.** A `src` longer than an address may be here
+  (`OS64_URL_REF_MAX`) fails the frame, whatever its scheme, with a line
+  naming the bound (DEBTS.md, the address cap).
+
+Kept differences (the design's § 10): no download from a frame;
+`text/xml` and `application/json` shown as text; the inline styles
+Chrome puts on its text and image documents; a frame's Back. Cases:
+`YONDER_FRAMES_ONLY=local tools/test_yonder_scripts_host.sh`
+(`tools/test_yonder_frames_local.inc`), the DOM host's frames door part
+(`door_frame_blob_cases`: each door, the replace, the removal, the cap,
+the navigation request), libway's verdict and body tables
+(`tools/test_frame_policy_host.c`, `tools/test_way_host.c`). Page read by
+eye, served: `tools/pages/frames-data-blob.html`.
 
 ## A retired realm
 

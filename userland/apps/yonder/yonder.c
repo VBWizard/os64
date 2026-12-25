@@ -1304,8 +1304,11 @@ typedef struct Page {
     // srcdoc navigation (FrameLoad.srcdoc), which inherits as about:blank
     // does, its address about:srcdoc; a reload of it reads the iframe's
     // `srcdoc` again while it has one (frames_navigation_perform).
-    // Written at each commit (frame_commit_facts); a reopened document is
-    // no srcdoc document, its address the opener's (frame_reopen_commit).
+    // `frame_memory`: the document shown came from a data: or blob: address
+    // (FrameLoad.memory), whose referrer is judged against that address
+    // (frame_document_of). Both written at each commit (frame_commit_facts);
+    // a reopened document is neither, its address the opener's
+    // (frame_reopen_commit).
     // THE SANDBOX (IFRAME.md § Sandbox): `sandbox`, the document's word
     // (way/sandbox.h): a frame's is the snapshot its navigation took
     // (frame_sandbox_snapshot) with its response's Content-Security-Policy
@@ -1327,6 +1330,7 @@ typedef struct Page {
     uint32_t sandbox;
     way_origin_t frame_origin, sandbox_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
+    bool frame_memory;
     int32_t frames_count;
     uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
@@ -4958,6 +4962,9 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // `at_us`, when the ask was made on yonder's clock (libdom's
 // os64_dom_frame_nav_request_t.asked_us), a frame's navigation's origin;
 // 0 for an ask that carries none, whose navigation begins when it starts.
+// `blob`, the blob: entry taken at the ask for a blob: address
+// (yonder_navigation_t.blob), borrowed: a frame's load holds its own
+// (FrameLoad.blob); NULL for none, or for an ask that took none.
 typedef struct {
     const char *from;
     const way_origin_t *origin;
@@ -4965,6 +4972,7 @@ typedef struct {
     const char *base;
     bool encrypted;
     uint64_t at_us;
+    os64_dom_blob_t *blob;
 } PageAsk;
 
 static void frame_navigate(Page *c, uint64_t at_us);
@@ -5443,14 +5451,16 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // javascript:, and for a refusal an empty document of an opaque origin (of
 // the parent's for the bounds, which loaded nothing) and a FAILED line on
 // the root's record. One that asks for a fetch, a local file under a local
-// page, or a srcdoc document (the attribute's bytes copied when it is
-// asked, none for an about:srcdoc address; read from memory, no request)
-// is a FrameLoad, QUEUED; the QUEUED start in the order the frames were
-// born (frames_admit).
+// page, a srcdoc document (the attribute's bytes copied when it is
+// asked, none for an about:srcdoc address; read from memory, no request),
+// or a data: or blob: document (read from memory at the ask, no request:
+// frame_memory_take) is a FrameLoad, QUEUED; the QUEUED start in the
+// order the frames were born (frames_admit).
 // FRAMES_AT_ONCE of them run: a trip each (a worker and a mailbox, rung on
 // BELL_FRAMES), whose libway judges every hop and the final head on the
 // worker, so a refused frame reads no byte of its body, and asks nobody
-// anything (a srcdoc load has no trip: its head is written at its start).
+// anything (a srcdoc, data: or blob: load has no trip: its head is written
+// at its start).
 // At the head the frame COMMITS (frame_commit): a new parser's
 // document is the frame's from then on, of the final address's origin, or
 // for a srcdoc load inheriting its parent's, a
@@ -5492,6 +5502,14 @@ typedef struct FrameLoad {
     // address); it inherits its parent's origin and base, and parses as an
     // iframe srcdoc document (os64_html_options_t.srcdoc).
     bool srcdoc;
+    // A data: or blob: document (way_frame_address's DATA or BLOB): no
+    // trip, its head's kind and charset written at the ask from its type
+    // (frame_memory_take) and its address at its start, its bytes
+    // a data: address's own, decoded into `bytes` then, or a blob: entry's,
+    // `blob` held and read in place. Of its address's origin, its base the
+    // address.
+    bool memory;
+    os64_dom_blob_t *blob;
     int32_t slot;                       // its place in s_frame_running from FETCHING on
     char url[OS64_FETCH_URL_MAX];       // asked
     // Who asked (page_navigate): the asking document's address, the
@@ -5514,7 +5532,9 @@ typedef struct FrameLoad {
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
     os64_html_parser_t *parser;         // from the commit to the parse's end
-    uint8_t *bytes;                     // a local file's or a srcdoc's, with how far it has been parsed
+    // A local file's, a srcdoc's or a data: address's; with how far it has
+    // been parsed, and for a blob: load the entry's length (frame_take).
+    uint8_t *bytes;
     size_t bytes_len, bytes_at;
     way_head_t head;
     bool has_head, has_verdict, text_utf8;
@@ -5700,9 +5720,12 @@ static bool page_encrypted(Page *p)
 // srcdoc document's (which inherits too), and an about:blank a script
 // asked for, are judged against their own address (`about`:
 // "about:srcdoc" or "about:blank"), an opaque origin that is potentially
-// trustworthy (way_referrer_for): `from`'s origin alone. So none when
-// `from` is no http or https page. The kept commit's arrival and the
-// member's document both ask here, so the two cannot disagree.
+// trustworthy (way_referrer_for): `from`'s origin alone. A data: or blob:
+// document's is judged against its own address too (`about` that address:
+// a data: one's origin is opaque, so `from`'s origin alone; a blob: one of
+// `from`'s origin, `from` whole). So none when `from` is no http or https
+// page. The kept commit's arrival and the member's document both ask here,
+// so the two cannot disagree.
 static void frame_referrer(const char *from, const char *to, bool inherits, const char *about, char *out,
                            size_t cap)
 {
@@ -5733,7 +5756,8 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 // timing as far as it has gone (Page.frame_timing, borrowed); and in
 // `text` its referrer (frame_referrer: from its parent, or from the
 // document whose script navigated it, Page.frame_asker, when it does not
-// inherit; none from a document refused an origin, page_referrer_address),
+// inherit; none from a document refused an origin, page_referrer_address;
+// a srcdoc, data: or blob: document's judged against its own address),
 // and
 // the fallback base of a document that takes one, an inheriting one's
 // creator's document base as page_base_address reads it now, an asked
@@ -5747,7 +5771,8 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     char *referrer = text->referrer;
     const char *parent = page_referrer_address(c->parent);
     const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
-    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;
+    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"
+                      : c->frame_memory ? c->way.url : NULL;
     frame_referrer(from, c->way.url, c->frame_inherits, about, referrer, sizeof(text->referrer));
     document->serial = c->serial;
     document->initial = !c->frame_navigated && c->frame_keepable;
@@ -5990,6 +6015,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     c->sandbox = word;
     c->frame_inherits = origin == NULL;
     c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;
+    c->frame_memory = head != NULL && c->load != NULL && c->load->memory;
     if (word & WAY_SANDBOX_ORIGIN)
         c->frame_origin = (way_origin_t){.opaque = true};
     else if (origin != NULL)
@@ -6194,6 +6220,7 @@ static void frame_load_end(Page *c, bool keep)
         os64_work_cancel(g.pool, l->job);
     yonder_mail_drop(l->mail);
     os64_free(l->bytes);
+    os64_dom_blob_release(l->blob);
     if (l->parser != NULL && keep) {
         page_doc_set(c, os64_html_parser_finish(l->parser));
     } else if (l->parser != NULL && c->frame_doc_cluster) {
@@ -6317,16 +6344,90 @@ static bool frame_src_empty(const char *value)
     return true;
 }
 
+// A DATA: OR BLOB: DOCUMENT (IFRAME.md § data: and blob: frames): what a
+// frame's navigation to `url` reads from memory, made ready at the ask,
+// before anything is aborted, in `m`: a data: address decoded (its type
+// what it says), or a blob: address's entry (its type the entry's, text/plain
+// for none), taken from the ask (`ask`'s, which libdom took at the ask),
+// else from libdom's row for the iframe's `src` (os64_dom_frame_blob_take:
+// taken where the src was set or the iframe connected), else now, as the
+// document that asked (the asker's origin, or for a `src` its parent
+// document's blob origin); then the body's kind judged from the type as a
+// fetched head's is (way_body_of_type). MEMORY_READY, `m` holding the bytes
+// (`bytes` the caller's to free, or `blob` its hold); MEMORY_FAILS, the
+// frame fails, `line` saying why (no entry of that address, a data:
+// address this browser does not read); MEMORY_STAYS, nothing is navigated
+// and nothing aborted, `line` saying why (an entry of another origin, a
+// body that is no page, which a frame never offers to save: DEBTS.md).
+typedef enum { MEMORY_READY, MEMORY_FAILS, MEMORY_STAYS } frame_memory_answer_t;
+typedef struct {
+    uint8_t *bytes;
+    os64_dom_blob_t *blob;
+    size_t length;
+    char essence[WAY_MIME_ESSENCE_MAX], charset[WAY_MIME_CHARSET_MAX];
+    way_body_t body;
+} FrameMemory;
+
+static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool data, bool from_src,
+                                               const PageAsk *ask, FrameMemory *m, char *line, size_t cap)
+{
+    os64_memset(m, 0, sizeof(*m));
+    char type[WAY_MIME_SERIALIZED_MAX];
+    type[0] = '\0';
+    if (data) {
+        if (!yonder_fetch_data_url(url, YONDER_FETCH_BODY_MAX, &m->bytes, &m->length, type, sizeof(type))) {
+            os64_snprintf(line, cap, "failed (not a data: address this browser reads, or no memory to read it): %s",
+                          url);
+            return MEMORY_FAILS;
+        }
+    } else {
+        os64_dom_blob_answer_t answer = OS64_DOM_BLOB_FOUND;
+        m->blob = ask != NULL ? os64_dom_blob_hold(ask->blob) : NULL;
+        if (m->blob == NULL && from_src)
+            m->blob = os64_dom_frame_blob_take(yonder_scripts_binding(page_realm(c->parent)), c->frame, url);
+        if (m->blob == NULL && ask != NULL && ask->from != NULL)
+            m->blob = os64_dom_blob_url_take(yonder_scripts_blobs(page_host(c->parent)), url, ask->origin, &answer);
+        else if (m->blob == NULL)
+            m->blob = yonder_scripts_blob_take(page_host(c->parent), url, &answer);
+        if (m->blob == NULL && answer == OS64_DOM_BLOB_OTHER) {
+            os64_snprintf(line, cap, "not navigated: %s names a blob of another origin than the document that "
+                          "asked", url);
+            return MEMORY_STAYS;
+        }
+        if (m->blob == NULL) {
+            os64_snprintf(line, cap, "failed (no blob of that address: never made, or revoked): %s", url);
+            return MEMORY_FAILS;
+        }
+        m->length = os64_dom_blob_length(m->blob);
+        os64_strcopy(type, sizeof(type), os64_dom_blob_type(m->blob));
+    }
+    if (!way_mime_parse(type, os64_strlen(type), m->essence, sizeof(m->essence), m->charset, sizeof(m->charset))) {
+        os64_strcopy(m->essence, sizeof(m->essence), "text/plain");
+        m->charset[0] = '\0';
+    }
+    if (!way_body_of_type(m->essence, OS64_IMAGE_ACCEPT, yonder_media_sounds(), false, &m->body)) {
+        os64_snprintf(line, cap, "not navigated: %s is %s, not a page, and a frame saves nothing", url, m->essence);
+        os64_free(m->bytes);
+        os64_dom_blob_release(m->blob);
+        return MEMORY_STAYS;
+    }
+    return MEMORY_READY;
+}
+
 // `c` NAVIGATES to `address`, or with NULL by its element's attributes as
 // they stand (HTML's "process the iframe attributes"): its `srcdoc` in no
 // namespace when it has one, a srcdoc document of the attribute's bytes,
 // copied now; else its `src` resolved in its parent's document (that
 // document's `<base href>`, else its fallback base, page_base_address),
-// about:blank when it is empty or spaces (frame_src_empty). An
+// about:blank when it is empty or spaces (frame_src_empty), and a FAILED
+// frame when it is longer than an address may be here. An
 // about:srcdoc address is a srcdoc document of no bytes. Asked as `ask`
 // says (NULL: by its parent's document, its page's own ask): judged, then
 // committed now or QUEUED (this section's head), a QUEUED load keeping the
-// asking document's address and origin for its request. After the
+// asking document's address and origin for its request; a data: or blob:
+// document is made ready from memory before anything is aborted
+// (frame_memory_take), and one that navigates nothing aborts nothing,
+// as a `javascript:` address does. After the
 // judgement, a navigation that takes the load's place ABORTS the document
 // shown (frame_abort: its parse cut, its parser-waiting scripts released,
 // its readiness "complete") and ends the load in hand, so a `javascript:`
@@ -6355,16 +6456,29 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     const os64_html_attr_t *srcdoc = address == NULL ? os64_html_attr_ns(c->frame, NULL, "srcdoc") : NULL;
     const os64_html_attr_t *src = address == NULL && srcdoc == NULL ? os64_html_attr(c->frame, "src") : NULL;
     char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
+    bool based = src != NULL && !frame_src_empty(src->value) && page_base_address(c->parent, base, sizeof(base));
     bool resolved = srcdoc != NULL ? os64_strcopy(url, sizeof(url), "about:srcdoc") < sizeof(url)
         : address != NULL
         ? address[0] != '\0' && os64_strcopy(url, sizeof(url), address) < sizeof(url)
-        : src != NULL && !frame_src_empty(src->value) && page_base_address(c->parent, base, sizeof(base)) &&
-          os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
+        : based && os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
+    // An address longer than this browser holds (OS64_URL_REF_MAX: a data:
+    // address resolves whole whatever its length, anything else is refused
+    // there) is no address it can navigate to, so the frame FAILS, where
+    // other browsers load it (DEBTS.md); one that does not parse is
+    // about:blank, as HTML's "process the iframe attributes" makes it.
+    bool too_long = false;
+    if (!resolved && address != NULL) {
+        too_long = address[0] != '\0';
+    } else if (!resolved && based) {
+        char *whole = os64_page_resolve_in_alloc(c->frame_doc, base, src->value);
+        too_long = whole != NULL || os64_strlen(src->value) >= OS64_URL_REF_MAX;
+        os64_free(whole);
+    }
     const char *urls[WAY_FRAME_DEPTH_MAX];
     way_origin_t origins[WAY_FRAME_DEPTH_MAX];
     size_t depth = frame_chain(c, urls, origins);
     way_frame_verdict_t verdict = way_frame_bounds(depth, (size_t)(page_root(c)->frames_count - 1));
-    if (verdict == WAY_FRAME_ALLOWED)
+    if (verdict == WAY_FRAME_ALLOWED && !too_long)
         verdict = srcdoc != NULL ? WAY_FRAME_SRCDOC : way_frame_address(resolved ? url : NULL, urls, origins, depth);
     const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
     char line[64 + OS64_FETCH_URL_MAX];
@@ -6394,9 +6508,28 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
             return;
         verdict = WAY_FRAME_BLANK;
     }
+    // A data: or blob: document is made ready here, before the abort: an
+    // entry of another origin, or a body that is no page, navigates
+    // nothing, so the document shown and the load in hand go on.
+    FrameMemory memory = {0};
+    frame_memory_answer_t memory_answer = MEMORY_READY;
+    if (verdict == WAY_FRAME_DATA || verdict == WAY_FRAME_BLOB) {
+        memory_answer = frame_memory_take(c, url, verdict == WAY_FRAME_DATA, address == NULL, ask, &memory, line,
+                                          sizeof(line));
+        if (memory_answer == MEMORY_STAYS) {
+            yonder_diag_failed(frames_diag(c), "frame", line);
+            return;
+        }
+    }
     frame_abort(c);
     frame_count_join(c);
     timing_start_at(&c->frame_next, NAV_GO, at_us);
+    if (too_long && verdict == WAY_FRAME_ALLOWED) {
+        os64_snprintf(line, sizeof(line), "too-long-address: longer than the %lu bytes an address may have here: "
+                      "%.64s...", (unsigned long)OS64_URL_REF_MAX - 1, address != NULL ? address : src->value);
+        frame_fails(c, line, false, word, born);
+        return;
+    }
     switch (verdict) {
     case WAY_FRAME_BLANK:
         // A blank document committed loads at once (its window's load,
@@ -6429,6 +6562,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
         }
         return;
+    case WAY_FRAME_DATA:
+    case WAY_FRAME_BLOB:
+        if (memory_answer == MEMORY_FAILS) {
+            frame_fails(c, line, false, word, born);
+            return;
+        }
+        break;
     case WAY_FRAME_ALLOWED:
     case WAY_FRAME_LOCAL:
     case WAY_FRAME_SRCDOC:
@@ -6445,11 +6585,16 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // A srcdoc document's bytes are the attribute's as it stands now, a
     // copy, so a change to it after the ask (a later navigation's) cannot
     // reach this one.
+    bool in_memory = verdict == WAY_FRAME_DATA || verdict == WAY_FRAME_BLOB;
     size_t srcdoc_len = srcdoc != NULL ? os64_strlen(srcdoc->value) : 0;
     FrameLoad *l = os64_calloc(1, sizeof(*l));
     uint8_t *bytes = l != NULL && srcdoc_len != 0 ? os64_malloc(srcdoc_len) : NULL;
     if (l == NULL || (srcdoc_len != 0 && bytes == NULL)) {
         os64_free(l);
+        if (in_memory) {
+            os64_free(memory.bytes);
+            os64_dom_blob_release(memory.blob);
+        }
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
         frame_fails(c, line, false, word, false);
         return;
@@ -6458,6 +6603,17 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         os64_memcpy(bytes, srcdoc->value, srcdoc_len);
     l->bytes = bytes;
     l->bytes_len = srcdoc_len;
+    if (in_memory) {
+        // Its head is written now, as its type was judged now; the bytes
+        // and the entry are the load's from here.
+        l->memory = true;
+        l->bytes = memory.bytes;
+        l->blob = memory.blob;
+        l->bytes_len = memory.length;
+        l->head.body = memory.body;
+        os64_strcopy(l->head.content_type, sizeof(l->head.content_type), memory.essence);
+        os64_strcopy(l->head.charset, sizeof(l->head.charset), memory.charset);
+    }
     l->state = FRAME_LOAD_QUEUED;
     l->local = verdict == WAY_FRAME_LOCAL;
     l->srcdoc = verdict == WAY_FRAME_SRCDOC;
@@ -6521,7 +6677,10 @@ static void frame_load_stops(Page *c, const char *why)
 // whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
 // of them in a pass); a srcdoc document reads nothing, its bytes copied
 // at the ask, its head written here as a local file's is (HTML, UTF-8, at
-// the address asked); any other address is a trip for the pool,
+// the address asked); a data: or blob: document reads nothing either, its
+// bytes and its head's kind and charset made at the ask (FrameLoad.memory),
+// its address written here, its response a file's; any other address is
+// a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, and
 // the document that asked as its initiator and its referrer (one showing
 // about:blank gives none, where other browsers give its creator's
@@ -6548,6 +6707,10 @@ static void frame_load_start(Page *c)
     if (l->srcdoc) {
         os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
         os64_strcopy(l->head.url, sizeof(l->head.url), l->url);
+    } else if (l->memory) {
+        // Read at the ask, so its response is all at its start.
+        timing_mark_at(&c->frame_next, OS64_DOM_TIMING_RESPONSE_START, fetched);
+        os64_strcopy(l->head.url, sizeof(l->head.url), l->url);
     } else if (l->local) {
         timing_mark_at(&c->frame_next, OS64_DOM_TIMING_RESPONSE_START, fetched);
         // The file is named by the path alone; its address keeps the query
@@ -6568,8 +6731,9 @@ static void frame_load_start(Page *c)
             os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
         os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s%s", path, rest);
     }
-    if (l->srcdoc || l->local) {
-        l->head.body = WAY_BODY_HTML;
+    if (l->srcdoc || l->local || l->memory) {
+        if (!l->memory)
+            l->head.body = WAY_BODY_HTML;
         l->verdict.page = true;
         l->verdict.fetch = OS64_FETCH_OK;
         l->has_verdict = true;
@@ -6827,7 +6991,8 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
         return NULL;
     const char *from = l->asker && !l->srcdoc ? l->referrer : page_referrer_address(c->parent);
     char referrer[OS64_FETCH_URL_MAX];
-    frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc ? "about:srcdoc" : NULL, referrer, sizeof(referrer));
+    frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc ? "about:srcdoc" : l->memory ? l->head.url : NULL,
+                   referrer, sizeof(referrer));
     int64_t modified;
     if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
         modified = OS64_DOM_NO_DATE;
@@ -6911,22 +7076,24 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     return NULL;
 }
 
-// The next bytes of the frame's body: a chunk of its mail, or of its file.
+// The next bytes of the frame's body: a chunk of its mail, or of the bytes
+// it holds (a file's, a srcdoc's, a data: address's), or of its blob entry's.
 static size_t frame_take(FrameLoad *l, uint8_t *chunk, size_t cap)
 {
     if (l->mail != NULL)
         return yonder_mail_take(l->mail, chunk, cap);
+    const uint8_t *bytes = l->blob != NULL ? os64_dom_blob_bytes(l->blob) : l->bytes;
     size_t n = l->bytes_len - l->bytes_at;
     if (n > cap)
         n = cap;
     if (n != 0)
-        os64_memcpy(chunk, l->bytes + l->bytes_at, n);
+        os64_memcpy(chunk, bytes + l->bytes_at, n);
     l->bytes_at += n;
     return n;
 }
 
 // Whether the frame's load has anything left to take: its mail's head, a
-// chunk or its verdict; a file's bytes.
+// chunk or its verdict; the bytes it holds or its blob entry's.
 static bool frame_left(const FrameLoad *l)
 {
     return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
@@ -7200,7 +7367,8 @@ static int64_t frame_reopen_prepare(void *opaque)
 // no asked about:blank (Page.frame_asked), so its cookies are its new
 // address's (the member's requester goes), it is no srcdoc document
 // (Page.frame_srcdoc), so a reload loads that address and not the
-// iframe's `srcdoc`, its encryption what it had until now (page_encrypted:
+// iframe's `srcdoc`, nor a data: or blob: one (Page.frame_memory), its
+// encryption what it had until now (page_encrypted:
 // an inheriting document's from what it inherited from, an asked
 // about:blank's the asker's, kept at its commit), so a frame inheriting
 // from it reads the same, its `document.referrer` the document's own as
@@ -7234,7 +7402,7 @@ static void frame_reopen_commit(void *opaque, const char *url, bool muted)
     c->frame_asked = false;
     c->frame_load_muted |= muted || c->frame_load_hearing;
     c->frame_load_unheard = false;
-    c->frame_inherits = c->frame_srcdoc = false;
+    c->frame_inherits = c->frame_srcdoc = c->frame_memory = false;
     c->frame_keepable = false;
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);
     for (int32_t i = 0; i < c->nevents; i++)
@@ -7526,10 +7694,10 @@ static void frame_load_step(Page *c)
 // THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
 // QUEUED start while a slot is free, then one running frame, the next in
 // turn with something to take (a file's load always has, until it is
-// done), takes its step, and every running srcdoc load passed on the way
-// takes one too: its bytes are in memory, and a small document's one step
-// parses it whole and ends its load, so a page of many srcdoc frames is
-// not held a pass for each before its `load`. With no frame loading it costs one compare; a
+// done), takes its step, and every running srcdoc, data: or blob: load
+// passed on the way takes one too: its bytes are in memory, and a small
+// document's one step parses it whole and ends its load, so a page of many
+// such frames is not held a pass for each before its `load`. With no frame loading it costs one compare; a
 // QUEUED frame costs a pass nothing, a stopped one (its parse waits at a
 // script: frame_resume goes on with it) a compare and its member's alive
 // check, and an idle running one a look at its mailbox (a lock and three
@@ -7570,7 +7738,7 @@ static bool frames_load_turn(void)
         }
         if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))
             continue;
-        bool in_memory = c->load->srcdoc;
+        bool in_memory = c->load->srcdoc || c->load->memory;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
         s_frames_owed = true;
@@ -27634,14 +27802,17 @@ static void frames_navigations(Page *root)
     bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);
     while (frames_navigation_in(root, host, root, &nav)) {
     }
-    if (top_owed)
+    if (top_owed) {
         frames_navigation_perform(root, &top);
+        os64_dom_blob_release(top.blob);
+    }
 }
 
 // The first frame in `p`'s tree, frames before their Page, holding an
 // accepted request, taken into `nav` (one record for the whole walk, so the
-// recursion's frames hold none) and performed: true when one was (the walk
-// goes again), false for none.
+// recursion's frames hold none) and performed, its blob entry let go after
+// (a load that wants it held its own): true when one was (the walk goes
+// again), false for none.
 static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yonder_navigation_t *nav)
 {
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
@@ -27651,6 +27822,7 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
     if (context == NULL || !yonder_scripts_navigation_take(host, context, nav))
         return false;
     frames_navigation_perform(p, nav);
+    os64_dom_blob_release(nav->blob);
     return true;
 }
 
@@ -27660,7 +27832,7 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
 static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
     PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
-                   nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us};
+                   nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -38896,7 +39068,7 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     // and reads as in the clear (DEBTS.md).
     PageAsk ask = {from, &origin, false,
                    replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
-                   NULL, false, 0};
+                   NULL, false, 0, NULL};
     page_navigate(p, address, &ask);
 }
 

@@ -8,6 +8,7 @@
 #include "navigation_authority.h"
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
+#include "way/frame_policy.h"
 #include "way/origin.h"
 #include "way/sandbox.h"
 #include "os64/mem.h"
@@ -67,6 +68,16 @@ typedef struct DMutationConsumer {
 void d_mutation_register(os64_dom_t *, DMutationConsumer *,
                          void (*)(os64_dom_t *, const os64_html_change_t *));
 void d_mutation_start(os64_dom_t *);
+
+/* A row of a binding's held frame blob entries (os64_dom_t.frame_blobs):
+ * the iframe, borrowed (browsing_context.inc says why that is sound), and
+ * the entry its src named, held. A frame past the tree's bound is never
+ * loaded, so the tree's bound is the table's. */
+typedef struct {
+    const os64_html_node_t *element;
+    os64_dom_blob_t *blob;
+} DFrameBlob;
+#define D_FRAME_BLOBS_MAX WAY_FRAME_TREE_MAX
 void d_mutation_stop(os64_dom_t *);
 int64_t d_non_negative(const char *);
 JSValue d_computed_property(os64_dom_t *,JSContext *,const os64_html_node_t *,int32_t,const char *);
@@ -1562,6 +1573,21 @@ struct os64_dom {
     size_t frame_refusals;
     /* THE ACT (d_frame_act): the placement stamp it last saw. */
     uint64_t frame_act_placed;
+    /* THE FRAMES' HELD BLOB ENTRIES (browsing_context.inc § A frame's blob
+     * address; dom/frames.h § A FRAME'S BLOB ADDRESS): a row an iframe of
+     * this binding's document connected with, or given while connected, a
+     * src naming a blob: entry the take found, the element borrowed and the
+     * entry held, until the host takes it (os64_dom_frame_blob_take), its
+     * src or srcdoc changes, the element leaves the document, the hook
+     * refuses it, or the rows are let go (d_frame_blobs_release: the
+     * listener's stop, the departure's finish, the binding's free). `few` in
+     * place, then one block grown by doubling up to D_FRAME_BLOBS_MAX rows;
+     * `at` is NULL before the first row, then `few` or that block. */
+    struct {
+        DFrameBlob few[4];
+        DFrameBlob *at;
+        size_t count, capacity;
+    } frame_blobs;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1744,6 +1770,9 @@ void d_frame_list_free(os64_dom_t *dom);
  * document, heard by its listener (mutation.c), stamps the iframes a
  * script's verb connected or whose src it set or removed. */
 void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
+/* Lets go of every row of the binding's held frame blob entries
+ * (os64_dom_t.frame_blobs) and the block that held them. */
+void d_frame_blobs_release(os64_dom_t *dom);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 /* Whether the binding is closed, or its cluster poisoned or drained: what
  * d_context refuses first, for a member that answers without it. */
@@ -3188,6 +3217,8 @@ enum { D_BLOB_URL_CREATE, D_BLOB_URL_REVOKE };
 JSValue d_blob_url_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                           JSValue *data);
 os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url);
+/* Whether `blob` is the entry `url` names, fragment apart. */
+bool d_blob_names(const os64_dom_blob_t *blob, const char *url);
 /* WebIDL's shape for an interface's members, in place on its prototype
  * (window.c): each own operation enumerable, as d_method makes none, and
  * each attribute's functions named "get x" and "set x", which a member

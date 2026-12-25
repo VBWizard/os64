@@ -147,7 +147,8 @@ so that it can move (Chris, 2026-11-17).
    libdom's) at the "taken at" moment, carry it, answer from it in the
    run. The entry's bytes never change, so a door that reads its input
    whole reads them **in place**: a picture's decode input, a classic
-   script's source and a download's write are views of the held bytes,
+   script's source, a frame's document and a download's write are views
+   of the held bytes,
    and a font's face is made from them as a fetched face is from its
    body. A door whose consumer takes a fetched BODY (fetch,
    XMLHttpRequest, modules, sheets, media's loader) is answered by the
@@ -168,8 +169,9 @@ so that it can move (Chris, 2026-11-17).
    | Style sheets: `<link rel=stylesheet>`, `@import` | the sheet's fetch (later: **booked**) | `sheet_fetch` → `sheet.c` | the sheet; a `rel=preload` of one is not sent, its sheet takes its own entry |
    | Web fonts: `@font-face src: url(blob:)` | first use of the face (later: **booked**) | `webfonts_feed` → `webfont.c` | the face's bytes |
    | Media: `<audio src>`, its `<source>`s, a `<video>`'s sound | the resource selection's turn, after a stable state (the standard's moment too) | `media.c` (`yonder_fetch_media_run`) | the sound, its byte window the whole body |
-   | A link followed without `download`, `window.open(url)`, `location = url` | — | — | **refused by name** (`opening a blob: URL as a page is not supported`), booked |
-   | `<iframe src>` | — | frames do not load (IFRAME.md) | not applicable |
+   | A link followed without `download`, `window.open(url)`, a page's own `location = url` | — | — | **refused by name** (`opening a blob: URL as a page is not supported`), booked |
+   | `<iframe src>`: set on a connected iframe, or an iframe connected with it, by any verb or written markup | inside the call (libdom's `d_frame_act`, the binding's frame rows) | `frame_navigate_to` → `frame_memory_take` (`os64_dom_frame_blob_take`) | the frame's document, read in place (IFRAME.md § data: and blob: frames) |
+   | A frame's `location = url`, by its parent, itself or a same-origin frame | inside the call (libdom's frame navigation request) | `frames_navigation_perform` → `frame_navigate_to` | the frame's document, as above |
    | `<track src>`, `<link rel=icon>`, `cursor: url()`, `<embed>`, `<object>`, SVG `<image href>`, an external SVG `<use href>` | — | yonder fetches none of these today | not applicable; each gains the take the day it fetches |
 
 9. **Nothing central lets a blob URL reach the network.** Below every door
@@ -314,6 +316,9 @@ revoke lists it on to release it past the lock: 304 bytes.
 | `Request` constructor, `fetch()` | `request_init` (libdom fetch.c) | the binding's blob origin (`d_blob_url_take`) | DOM host "blob: another origin's fetch of a's URL takes nothing", "blob: the opaque binding's fetch finds its own URL"; scripted host "workers blob: a worker and its page find each other's URL" |
 | `XMLHttpRequest.open()` | `xhr_open` (xhr.c) | the binding's blob origin (`d_blob_url_take`) | DOM host "blob: xhr.open() took it before send()"; its origin is `d_blob_url_take`'s, fetch's row |
 | a link followed, `location` assigned | `d_navigate` (window.c) | the binding's blob origin (`d_blob_url_take`) | DOM host "blob: an assigned URL's ask holds its entry", "blob: the followed link's ask holds the entry taken in the click" |
+| a frame's `location` assigned | `context_navigate` (navigation_authority.inc) | the asking binding's blob origin (`d_blob_url_take`) | frames door "frame blob: the navigation request carries the entry taken at its ask"; frames local "the location's request carries the entry it took" |
+| an iframe's `src`, at its setting or connection | `frame_blob_note` (browsing_context.inc) | the element's document's binding's blob origin (`d_blob_url_take`) | frames door "frame blob: src, setAttribute, an insertion, innerHTML, insertAdjacentHTML and a detached tree appended each keep the entry"; frames local "a blob: frame revoked in the same script loads" |
+| an iframe's `src` with no row (past the cap, no memory for one, a written parse no record reached) | `frame_memory_take` (yonder.c) | the asker's origin for a script's navigation, else the parent's host's door (`yonder_scripts_blob_take`) | frames local "a blob: address revoked before the src was set fails the frame"; frames door "frame blob: past the cap, no row" |
 | a picture, every picture door | `picture_submit` | the picture's document (`yonder_scripts_blob_take(page_host(p))`) | scripted host "blob picture: the page named an entry", "blob doors: a background's url(blob:...) is a picture sent for with its entry"; a frame's: frames fonts "blob: the frame is told to insert a picture" and the picture's job after it |
 | a style sheet, `@import` | `sheet_fetch` | the sheet's document | scripted host "blob doors: a blob: sheet is sent for with its entry, and its preload is not sent at all" |
 | a web font | `webfonts_request` | the root, or the frame its table is | scripted host "frames fonts: blob: the face, asked for after the frame's restage, takes its entry from the frame's store" |

@@ -2303,6 +2303,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->origin = r->snapshot.source_origin;
     out->asked_us = r->asked_us;
     out->encrypted = r->snapshot.source_encrypted;
+    out->blob = os64_dom_blob_hold(r->blob);    // the request's is lent for this call only
     take->taken = true;
 }
 

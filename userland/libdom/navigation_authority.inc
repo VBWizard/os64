@@ -146,13 +146,19 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     if (!context->navigation) {
         if (sizeof(request) > cluster->limits.dom_bytes - cluster->bytes)
             return d_error(ctx, "QuotaExceededError", "Navigation request quota exceeded");
-        context->navigation = os64_malloc(sizeof(request));
+        context->navigation = os64_calloc(1, sizeof(request));
         if (!context->navigation) return d_error(ctx, "QuotaExceededError", "Navigation request allocation refused");
         cluster->bytes += sizeof(request);
     }
     /* The navigation begins at its ask (CLOCKS.md § 5), read on the host's
      * clock through the asking document. */
     request.asked_us = d_host_now_us(source);
+    /* A blob: address's entry is taken at the ask too, as the source's
+     * blob origin (BLOB_URLS.md § 1.3), so a script that asks and then
+     * revokes still navigates; the request holds it (dom/frames.h). A
+     * fragment's navigation loads nothing and takes nothing. */
+    request.blob = action != D_NAV_HASH ? d_blob_url_take(source, request.url) : NULL;
+    os64_dom_blob_release(context->navigation->blob);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
      * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
@@ -167,9 +173,48 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     return JS_UNDEFINED;
 }
 
+/* A request's entry is held exactly while it waits (kind not NONE): each way
+ * it stops waiting lets it go. */
+static void navigation_forget(DNavigationRequest *request)
+{
+    request->kind = OS64_DOM_NAVIGATE_NONE;
+    os64_dom_blob_release(request->blob);
+    request->blob = NULL;
+}
+
 void d_navigation_cancel(DBrowsingContext *context)
 {
-    if (context && context->navigation) context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
+    if (context && context->navigation) navigation_forget(context->navigation);
+}
+
+/* The dispatch's judging and handing over, of the request taken off its
+ * context (d_navigation_dispatch, which lets go of its entry after). */
+static bool navigation_consume(os64_dom_cluster_t *cluster, DNavigationRequest *request,
+    void (*consume)(void *, const DNavigationRequest *), void *opaque, os64_js_outcome_t *outcome)
+{
+    /* A REQUEST OUTLIVES ITS SOURCE (dom/frames.h § NAVIGATION): the source
+     * and the entry were judged at the ask and may since have been removed,
+     * replaced or navigated, which voids nothing. The host is handed the
+     * target alone, so nothing past this point can look up whatever document
+     * holds the source's context now and lend it the ask's authority. */
+    request->source = request->entry = NULL;
+    request->source_context = request->entry_context = NULL;
+    request->source_generation = request->entry_generation = 0;
+    if (!navigation_target_current(request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
+    struct DNavigationAuthority *authority = cluster->navigation_authority;
+    authority->busy = true;
+    navigation_hold(request);
+    bool permitted = authority->policy.allow(authority->policy.opaque, request, D_NAV_DISPATCH);
+    navigation_leave(request);
+    authority->busy = false;
+    if (d_browsing_quiescent(cluster, outcome) != OS64_JS_OK) return false;
+    if (!permitted || !navigation_target_current(request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
+    authority->busy = true;
+    navigation_hold(request);
+    consume(opaque, request);
+    navigation_leave(request);
+    authority->busy = false;
+    return true;
 }
 
 bool d_navigation_dispatch(DBrowsingContext *context,
@@ -180,30 +225,12 @@ bool d_navigation_dispatch(DBrowsingContext *context,
     if (!consume) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
     if (!context->navigation || context->navigation->kind==OS64_DOM_NAVIGATE_NONE) return false;
     DNavigationRequest request = *context->navigation;
+    /* The entry's hold passes to this copy, let go on every way out. */
     context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
-    /* A REQUEST OUTLIVES ITS SOURCE (dom/frames.h § NAVIGATION): the source
-     * and the entry were judged at the ask and may since have been removed,
-     * replaced or navigated, which voids nothing. The host is handed the
-     * target alone, so nothing past this point can look up whatever document
-     * holds the source's context now and lend it the ask's authority. */
-    request.source = request.entry = NULL;
-    request.source_context = request.entry_context = NULL;
-    request.source_generation = request.entry_generation = 0;
-    if (!navigation_target_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
-    struct DNavigationAuthority *authority = cluster->navigation_authority;
-    authority->busy = true;
-    navigation_hold(&request);
-    bool permitted = authority->policy.allow(authority->policy.opaque, &request, D_NAV_DISPATCH);
-    navigation_leave(&request);
-    authority->busy = false;
-    if (d_browsing_quiescent(cluster, outcome) != OS64_JS_OK) return false;
-    if (!permitted || !navigation_target_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
-    authority->busy = true;
-    navigation_hold(&request);
-    consume(opaque, &request);
-    navigation_leave(&request);
-    authority->busy = false;
-    return true;
+    context->navigation->blob = NULL;
+    bool consumed = navigation_consume(cluster, &request, consume, opaque, outcome);
+    os64_dom_blob_release(request.blob);
+    return consumed;
 }
 
 /* The door's names for the two calls above (dom/frames.h § NAVIGATION). */
