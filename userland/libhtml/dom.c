@@ -1574,6 +1574,7 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
     int64_t verdict = os64_html_may_adopt(destination, document, node);
     if (verdict) return verdict;
     HDoc *to = (HDoc *)destination, *from = d_node_document_owner(node);
+    uint64_t pinned_at_most = d_epoch(from);
     /* The transaction's hold protects an unwrapped subtree through removal
      * and observer log cleanup; it is not a new wrapper reference. */
     os64_html_hold(&from->pub, node);
@@ -1598,7 +1599,6 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
         /* Existing node serials belong to their allocation arenas. Slot
          * caches also key by node identity, so no serial is reassigned. */
         d_shadows_arrived(to, node);
-        uint64_t pinned_at_most = d_epoch(from);
         moved(from);
         /* A snapshot of `from` reads `from`'s tree, and a node leaves that
          * tree for another member's here and nowhere else. Every pin of
@@ -1608,7 +1608,9 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
          * retires from here on (d_retirement_held). A pin taken from now
          * on saw none of it. The removal above may not have moved the
          * epoch (a detached node's does not), and `moved` always does;
-         * the check is one compare. */
+         * the check is one compare. Taken at this verb's entry, `left_at`
+         * would equal a pin taken just before it and leave that pin
+         * holding nothing that left. */
         if (from != to) {
             from->left_at = d_epoch(from);
             if (from->left_at <= pinned_at_most)
