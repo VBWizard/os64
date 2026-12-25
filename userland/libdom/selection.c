@@ -91,7 +91,8 @@ static int select_queue(os64_dom_t *dom, JSContext *ctx, JSValueConst element, c
     JSValue fn_data[2] = {dom->anchor->value, (JSValue)element};
     JSValue fired = JS_NewCFunctionData(ctx, select_fired, 0, 0, 2, fn_data);
     if (JS_IsException(fired)) return -1;
-    return d_timer_add(dom, ctx, fired, 0) == 0 ? -1 : 0;
+    uint32_t timer;
+    return d_timer_add(dom, ctx, fired, 0, &timer).is == D_OWNER_THROWN ? -1 : 0;
 }
 
 static JSValue control_member(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv,

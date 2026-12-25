@@ -1082,7 +1082,13 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
             converted = -1;
         } else if (same_object(transfer[i], p->partner)) doomed = true;
     }
-    if (converted == 0 && !d_require_active(dom, ctx)) converted = -1;
+    /* A retired window's port posts nothing and detaches nothing. */
+    d_owner_t owner = converted == 0 ? d_owner_live(dom, ctx) : (d_owner_t){D_OWNER_THROWN};
+    if (owner.is == D_OWNER_INERT) {
+        d_sequence_free(ctx, transfer, count);
+        return d_inert(ctx, D_INERT_MESSAGECHANNEL_POSTMESSAGE);
+    }
+    if (owner.is != D_OWNER_LIVE) converted = -1;
     /* A partner in another window: the message crosses its lane, by the
      * steps a handle's post takes (lanes.inc, A PORT CROSSES A LINK). */
     DPort *partner = converted == 0 && !doomed ? port_of(p->partner) : NULL;
@@ -1102,9 +1108,11 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     DClone *clone = converted == 0 ? d_clone_write(dom, ctx, argv[0], transfer, count) : NULL;
     uint64_t posted = clone != NULL ? now_ms(dom) : 0;
     uint64_t posted_us = clone != NULL ? d_host_now_us(dom) : 0;
-    if (clone != NULL && !d_require_active(dom, ctx)) {
+    if (clone != NULL && (owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
         d_clone_free(dom->engine, clone);
-        clone = NULL;
+        d_free(dom, message);
+        d_sequence_free(ctx, transfer, count);
+        return d_owner_refusal(ctx, owner, D_INERT_MESSAGECHANNEL_POSTMESSAGE);
     }
     if (clone != NULL) d_clone_detach(ctx, clone, transfer, count);
     d_sequence_free(ctx, transfer, count);
@@ -1193,7 +1201,8 @@ static JSValue channel_construct(JSContext *ctx, JSValueConst new_target, int ar
     if (dom == NULL) return JS_EXCEPTION;
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
-    if (!d_require_active(dom, ctx)) {
+    /* A retired window's channel is made as a live one's is. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         return JS_EXCEPTION;
     }
