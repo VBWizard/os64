@@ -201,7 +201,7 @@ static void dom_worker_cases(void)
         "postMessage({unheard:1});"
         "assert('onmessage' in globalThis&&'onerror' in globalThis&&'onunhandledrejection' in globalThis);"
         "assert(!('ononline' in globalThis)&&!('onoffline' in globalThis),'Chrome\\'s worker has neither');"
-        "assert(!('timing' in performance)&&!('navigation' in performance)&&typeof performance.now()==='number');"
+        "assert(!('timing' in performance)&&!('navigation' in performance)&&!('memory' in performance)&&typeof performance.now()==='number');"
         "assert(typeof PerformanceNavigationTiming==='undefined'&&typeof PerformanceTiming==='undefined');"
         "assert(JSON.stringify(Object.keys(performance.toJSON()))==='[\"timeOrigin\"]');"
         "assert(PerformanceObserver.supportedEntryTypes.join()==='mark,measure');"

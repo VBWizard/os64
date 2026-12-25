@@ -113,6 +113,13 @@ which it fetches; after some seconds, its two hook lines should read 0
 and its calls lost 0, with the calls the JavaScript engine answers
 otherwise listed apart. When the fetch fails, as it does from a local
 file in other browsers, it compares nothing and says so.</li>
+<li><a href="performance-memory.html">performance-memory.html</a>:
+<code>performance.memory</code>'s three numbers, live, climbing and
+falling as the page builds a pile of objects and lets it go, with eight
+lines checking its shape, that its numbers move, and that a same-origin
+and a sandboxed frame read it. Served: other browsers round its numbers
+for a local file, and its line saying the used number grows fails
+there.</li>
 </ul>
 
 <h2>The frames these build on</h2>

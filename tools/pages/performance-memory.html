@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - performance.memory</title>
+<!-- performance.memory: the page's JavaScript heap in three numbers, each
+     a real reading of this browser's heap, a reading repeated for 50 ms.
+     A frame of this page reads them too. -->
+<style>
+body{margin:0;background:#e6ebee;color:#22292e;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#56636c;font-size:13px;letter-spacing:3px}
+#out li,#note{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+#now{font:22px monospace;margin:14px 0;padding:10px 14px;background:#f6f8f9;border:2px solid #7d8f9a}
+#now b{display:inline-block;width:230px;font-weight:normal;color:#56636c}
+#bar{height:14px;background:#cfd8de;margin:8px 0 0}#fill{height:14px;width:0;background:#4f7f9a}
+iframe{display:inline-block;width:260px;height:70px;border:2px solid #7d8f9a;margin:12px 12px 12px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / PERFORMANCE MEMORY</p>
+<h1>performance.memory</h1>
+<p>This page stands alone. The box below shows the three numbers
+<code>performance.memory</code> gives, read ten times a second while the
+page builds up a pile of objects, lets it go, and builds again: the used
+number climbs and falls (it falls once the collector has run), the total
+climbs with it and stays at least as large, and the limit stays put. The
+bar is the used number against the total. Below it, numbered lines check
+the shape other browsers give and that the numbers move. Every line should
+read <code>pass</code> and the title should say
+<code>performance memory 8/8</code>; the three frame lines want
+<code>frames = on</code>. The note under the lines is not checked: it shows
+what the sandboxed frame read beside this page's numbers. Here they are the
+same heap, so they agree; a browser that puts that frame in a process of
+its own shows that process's numbers. Serve it: opened as a local file,
+other browsers round every number to a step of ten million, and the line
+saying the used number grows then fails.</p>
+<div id="now"><div><b>usedJSHeapSize</b><span id="used">-</span></div>
+<div><b>totalJSHeapSize</b><span id="total">-</span></div>
+<div><b>jsHeapSizeLimit</b><span id="limit">-</span></div>
+<div id="bar"><div id="fill"></div></div></div>
+<iframe id="same" srcdoc="<p>same-origin frame</p><script>parent.postMessage({who:'same-origin',m:performance.memory&&[performance.memory.usedJSHeapSize,performance.memory.totalJSHeapSize,performance.memory.jsHeapSizeLimit]},'*')</script>"></iframe>
+<iframe id="sandboxed" sandbox="allow-scripts" srcdoc="<p>sandboxed frame</p><script>parent.postMessage({who:'sandboxed',m:performance.memory&&[performance.memory.usedJSHeapSize,performance.memory.totalJSHeapSize,performance.memory.jsHeapSizeLimit]},'*')</script>"></iframe>
+<ol id="out"></ol>
+<p id="note"></p>
+<script>
+var out = document.getElementById('out'), passed = 0, total = 8;
+function line(ok, text, saw) {
+    var li = document.createElement('li');
+    li.className = ok ? 'pass' : 'fail';
+    li.textContent = (ok ? 'pass ' : 'FAIL ') + text + (ok || saw === undefined ? '' : ' [' + saw + ']');
+    out.appendChild(li);
+    console.log('performance memory: ' + li.textContent);
+    if (ok) passed++;
+    document.title = 'performance memory ' + passed + '/' + total;
+}
+function note(text) {
+    document.getElementById('note').textContent = 'Not checked: ' + text + '.';
+    console.log('performance memory: not checked: ' + text);
+}
+function three(m) { return [m.usedJSHeapSize, m.totalJSHeapSize, m.jsHeapSizeLimit]; }
+function grouped(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+// The shape.
+var d = Object.getOwnPropertyDescriptor(Performance.prototype, 'memory');
+line(!!d && typeof d.get === 'function' && d.set === undefined && d.enumerable && d.configurable,
+     'memory is a getter on Performance.prototype', d && JSON.stringify(Object.keys(d)));
+var a = performance.memory, b = performance.memory;
+line(a !== b && Object.prototype.toString.call(a) === '[object MemoryInfo]' && JSON.stringify(a) === '{}' &&
+     Object.keys(a).length === 0 && typeof window.MemoryInfo === 'undefined',
+     'each read is a new MemoryInfo, its numbers on its prototype', Object.prototype.toString.call(a));
+var n = three(a);
+line(n.every(Number.isInteger) && n[0] > 0 && n[0] <= n[1] && n[1] <= n[2],
+     'three whole numbers, used at most total, total at most the limit', n.join(' '));
+// Two reads at once give one reading.
+line(three(b).join() === n.join(), 'two reads within 50 ms give the same numbers', three(b).join() + ' / ' + n.join());
+
+// The numbers move once 50 ms have passed and the page holds more.
+var pile = [];
+for (var i = 0; i < 60000; i++) pile.push({i: i, s: 'pile ' + i});
+setTimeout(function () {
+    var m = performance.memory;
+    line(m.usedJSHeapSize > n[0], 'used grows once the page holds more, 50 ms on', n[0] + ' -> ' + m.usedJSHeapSize);
+    pile = null;
+    run();
+}, 120);
+
+// The frames, whose lines come as their documents load.
+var heard = {};
+addEventListener('message', function (e) {
+    if (!e.data || !e.data.who || heard[e.data.who]) return;
+    heard[e.data.who] = true;
+    var m = e.data.m, ok = Array.isArray(m) && m.every(Number.isInteger) && m[0] <= m[1] && m[1] <= m[2];
+    line(ok, 'the ' + e.data.who + ' frame reads performance.memory', JSON.stringify(m));
+    if (e.data.who === 'same-origin') {
+        var mine = three(performance.memory);
+        line(ok && m[2] === mine[2], 'the same-origin frame reads this page\'s limit', m && m[2] + ' / ' + mine[2]);
+    } else if (ok) {
+        note('the sandboxed frame read used ' + grouped(m[0]) + ', this page ' + grouped(three(performance.memory)[0]));
+    }
+});
+setTimeout(function () {
+    ['same-origin', 'sandboxed'].forEach(function (who) {
+        if (!heard[who]) { heard[who] = true; line(false, 'the ' + who + ' frame reads performance.memory', 'no answer'); }
+    });
+}, 6000);
+
+// The live box: build a pile for three seconds, let it go, again.
+function run() {
+    var held = [], started = Date.now();
+    setInterval(function () {
+        if (Date.now() - started < 3000) {
+            for (var i = 0; i < 4000; i++) held.push({i: i, s: 'held ' + i, a: [i, i + 1]});
+        } else if (Date.now() - started > 4000) {
+            held = [];
+            started = Date.now();
+        }
+        var m = performance.memory;
+        document.getElementById('used').textContent = grouped(m.usedJSHeapSize);
+        document.getElementById('total').textContent = grouped(m.totalJSHeapSize);
+        document.getElementById('limit').textContent = grouped(m.jsHeapSizeLimit);
+        document.getElementById('fill').style.width = (100 * m.usedJSHeapSize / m.totalJSHeapSize).toFixed(2) + '%';
+    }, 100);
+}
+</script>
+</main>

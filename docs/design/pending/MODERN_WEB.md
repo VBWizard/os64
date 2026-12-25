@@ -1062,6 +1062,13 @@ rows in `modern.c`, a file each in libdom, and yonder's store.
   writer; the legacy `timing` and `navigation` objects and the `navigation`
   entry. The connection phases yonder does not measure read as
   `fetchStart`, `secureConnectionStart` too for an https page.
+  A window's `memory` is Chrome's MemoryInfo, a new one at each read
+  holding the runtime's heap in exact bytes, a sample repeated for 50 ms
+  on the page's clock: `usedJSHeapSize` the engine's live blocks (libjs patch 0068's
+  count), `totalJSHeapSize` what the engine holds from the host, its
+  arenas whole, `jsHeapSizeLimit` the engine's memory limit. A page is one
+  runtime, so every frame of it, a sandboxed one too, reads the page's
+  numbers (`tools/pages/performance-memory.html`).
 - **`URL`, `URLSearchParams`** (`url.c`), over `os64_page_resolve_in` with
   no document, so a script's address and a link's agree: every component
   and setter, `canParse`, `parse`, `toJSON`, and URLSearchParams whole,
