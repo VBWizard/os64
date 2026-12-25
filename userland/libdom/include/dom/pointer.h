@@ -36,7 +36,8 @@ void os64_dom_pointer_cancel(os64_dom_t *);
 bool os64_dom_pointer_active(const os64_dom_t *);
 /* Whether a press at `node` is a disabled form control's, or inside one,
  * as the document stands now: the press dispatch sends no mousedown,
- * mouseup, click or auxclick for. */
+ * mouseup, click or auxclick for. False for a node of another document
+ * and for a closed binding. */
 bool os64_dom_pointer_press_disabled(const os64_dom_t *, const os64_html_node_t *node);
 #pragma GCC visibility pop
 #endif

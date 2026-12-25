@@ -17,11 +17,15 @@ static void changed(os64_dom_t *dom, const os64_html_change_t *record)
     // A removed previous target falls back along its old event ancestry.
     // CHILDREN supplies the old parent while the detached subtree is alive.
     // A shadow root it was removed from is no pointer's node (up, below):
-    // the fallback is its host.
+    // the fallback is its host. The hit falls back the same way, so a move
+    // whose hit a listener took out before its boundary walk (its
+    // pointerrawupdate's) goes on at the parent, as Chrome 159's does
+    // (kit frames-f3/click reports/chrome-c2r-20261225-130415, phase raw).
     if (record->kind == OS64_HTML_CHANGE_CHILDREN && record->nremoved) {
         const os64_html_node_t *parent = record->target;
         while (parent && !connected(dom, parent)) parent = os64_html_shadow_including_parent(parent);
         if (os64_html_shadow_host(parent) != NULL) parent = os64_html_shadow_host(parent);
+        if (p->physical && !connected(dom, p->physical)) hold(dom, &p->physical, parent);
         if (p->effective && !connected(dom, p->effective)) {
             hold(dom, &p->effective, parent); p->over_owed = true;
         }
@@ -110,8 +114,9 @@ static bool boundary_type(const char *type)
  * in both families; one any other sample made (a move, a cancel, a re-hit
  * under a still pointer) reports none in the pointer family
  * and the held button in the mouse family, the lowest of primary,
- * auxiliary and secondary, or none, as mousemove does; pointermove reports
- * the button its sample changed (a chord), else none; gotpointercapture
+ * auxiliary and secondary, or none, as mousemove does; pointermove and
+ * pointerrawupdate report the button their sample changed (a chord), else
+ * none; gotpointercapture
  * none; a press, a release and what they make, the sample's own. */
 static int32_t emit_button(const char *type, const os64_dom_event_t *s, os64_dom_pointer_action_t cause)
 {
@@ -141,7 +146,7 @@ static bool disabled_press(const os64_dom_t *dom, const os64_html_node_t *node)
 }
 bool os64_dom_pointer_press_disabled(const os64_dom_t *dom, const os64_html_node_t *node)
 {
-    return dom && node && disabled_press(dom, node);
+    return dom && node && !dom->closed && os64_html_owns_node(dom->document, node) && disabled_press(dom, node);
 }
 static bool emit(Packet *q, const char *type, const os64_html_node_t *node,
                   const os64_html_node_t *related, bool pointer, bool bubbles, bool cancelable,
@@ -156,8 +161,13 @@ static bool emit(Packet *q, const char *type, const os64_html_node_t *node,
      * over nodes still alive. */
     if (node && boundary_type(type) && !connected(dom, node))
         return d_delivery_active(dom) && (!dom->pointer.cancel_owed || dom->pointer.canceling);
+    /* A move whose target a listener took out during the walk before it
+     * is not sent either, though the host's default still runs (Chrome
+     * 159: reports/chrome-c2r-20261225-130415, phase ovr). */
     static const char *const kPress[] = {"mousedown", "mouseup", "click", "auxclick"};
-    bool dispatched = !(is_type(type, kPress, sizeof(kPress) / sizeof(kPress[0])) && disabled_press(dom, node));
+    static const char *const kMove[] = {"pointermove", "mousemove"};
+    bool dispatched = !(is_type(type, kPress, sizeof(kPress) / sizeof(kPress[0])) && disabled_press(dom, node)) &&
+                      !(node && is_type(type, kMove, sizeof(kMove) / sizeof(kMove[0])) && !connected(dom, node));
     os64_dom_event_t e = q->event;
     e.type = type; e.kind = pointer ? OS64_DOM_EVENT_POINTER : OS64_DOM_EVENT_MOUSE;
     e.bubbles = bubbles; e.cancelable = cancelable; e.related = related;
@@ -233,9 +243,10 @@ static void path_drop(os64_dom_t *dom, Path *p)
 }
 /* Whether a boundary chain sends enter and leave at `node`: an element, or
  * the document, which a chain reaches only on entering the page from
- * nowhere or leaving it for nowhere (the common-ancestor trim keeps it out
- * of every move within the page), as Chrome 159 sends them
- * (CLICK2_STATE.md §§ B1, B2). */
+ * nowhere or leaving it for nowhere, a walk to a node a listener removed
+ * included (the common-ancestor trim keeps it out of every move within the
+ * page), as Chrome 159 sends them (CLICK2_STATE.md §§ B1, B2; the removed
+ * node's case: reports/chrome-c2r-20261225-130415, phase ovr). */
 static bool enters(const os64_html_node_t *node)
 {
     return node->kind == OS64_HTML_ELEMENT || node->kind == OS64_HTML_DOCUMENT;
@@ -280,8 +291,6 @@ static bool boundary(Packet *q, const os64_html_node_t **slot, const os64_html_n
     }
     *owed = kept != target;
     hold(q->dom, slot, kept);
-    /* b is the path entered, which :hover matches (HOVER_BRIEF.md: H1 keeps
-     * it as the pointer's hover chain). */
     path_drop(q->dom, &a); path_drop(q->dom, &b);
     return ok;
 }
@@ -370,6 +379,9 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
             const os64_html_node_t *hit = connected(dom, s->hit) ? s->hit : NULL;
             p->available = true;
             hold(dom, &p->physical, hit); hold(dom, &p->effective, hit); hold(dom, &p->legacy, hit);
+            /* An over owed since a removal is the sample's that follows
+             * it: unheard here, it is not sent to a listener added later. */
+            p->over_owed = p->mouse_over_owed = false;
             p->last = s->event;
             p->last.type = NULL; p->last.key = NULL; p->last.pointer_type = NULL; p->last.related = NULL;
             if (action && s->action == OS64_DOM_POINTER_MOVE && d_provider_enter(dom)) {

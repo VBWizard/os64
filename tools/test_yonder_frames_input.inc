@@ -178,6 +178,7 @@ static void fi_scriptless(bool modern);
 static void fi_late_change(bool modern);
 static void fi_commit_going(bool modern);
 static void fi_press_in_focused(bool modern);
+static void fi_fieldset_press(bool modern);
 static void fi_script_takes(bool modern);
 static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
@@ -218,6 +219,7 @@ static void fi_round(bool modern) {
     fi_late_change(modern);
     fi_commit_going(modern);
     fi_press_in_focused(modern);
+    fi_fieldset_press(modern);
     fi_script_takes(modern);
     fi_tab_admits(modern);
     fi_door_gesture(modern);
@@ -2431,6 +2433,43 @@ static void fi_press_in_focused(bool modern) {
           fi_name(name,sizeof(name),"a press on a focusable element of the focused frame focuses it, the field blurred once"));
     if (!fi_log_is(a,"focus f|blur f|focus e")) fi_report("press on a focusable element in a focused frame",a);
     frames_load_drop();
+}
+
+/* A press on a frame's button its fieldset disables, the frame's field
+ * focused: the button's widget takes no press and the field lets go of the
+ * focus, as the root's does (kit frames-f3/click CLICK2_STATE.md § B13),
+ * in a frame with a binding, which answers, and in one without, whose page
+ * model answers. */
+static void fi_fieldset_press(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char head[]="<style>html,body{margin:0}input,button{display:block;width:100px;height:25px;margin:0;"
+        "border:0;padding:0}fieldset{margin:0;padding:0;border:0}</style><input id=f>"
+        "<fieldset disabled><button id=b onclick=\"L('click')\">b</button></fieldset><p id=log></p>";
+    static const char script[]="<script>"
+        "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "const f=document.getElementById('f');f.addEventListener('focus',()=>L('focus f'));"
+        "f.addEventListener('blur',()=>L('blur f'))</script>";
+    for (int scripted=1;scripted>=0;scripted--) {
+        char child[1024];
+        snprintf(child,sizeof(child),"%s%s",head,scripted ? script : "");
+        Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+        fi_ui_click(110,60);
+        check(a!=NULL && fi_focused(a,"f"),fi_name(name,sizeof(name),"a press focuses the frame's field"));
+        FormWidget *b=fi_widget(a,"b");
+        fi_ui_button(true,110,90);
+        check(b!=NULL && g.ui.grab!=b->w && g.ui.focus!=b->w && !fi_focused(a,"f"),
+              fi_name(name,sizeof(name),scripted ? "a press on a frame's fieldset-disabled button lets its field go"
+                                                 : "a press on a scriptless frame's fieldset-disabled button lets its field go"));
+        fi_ui_button(false,110,90);
+        fi_settle();
+        if (scripted) {
+            check(a!=NULL && fi_log_is(a,"focus f|blur f"),
+                  fi_name(name,sizeof(name),"the field hears its blur, and the button no click"));
+            if (!fi_log_is(a,"focus f|blur f")) fi_report("fieldset-disabled press in a frame",a);
+        }
+        frames_load_drop();
+    }
 }
 
 /* A script's focus() in the parent while a frame's field holds the focus:

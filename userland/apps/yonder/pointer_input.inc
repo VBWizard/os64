@@ -76,12 +76,20 @@ static const FormWidget *frame_widget_held(const Page *c)
 // or inside one (HTML § 4.10.18.5), as the document stands at the press: the
 // binding's answer, the one its dispatch withholds the mouse events by, which
 // counts a control its fieldset turns off and never the fieldset itself. A
-// page with no live binding has its own attribute to go by.
+// page with no live binding goes by its page model's controls, whose
+// `disabled` is the same rule as of the model's last rebuild.
 static bool pointer_disabled_at(Page *p, const os64_html_node_t *node)
 {
     bool disabled = false;
     if (yonder_scripts_press_disabled(page_host(p), node, &disabled)) return disabled;
-    return os64_html_attr(node, "disabled") != NULL;
+    const os64_page_t *model = page_model(p);
+    const os64_html_document_t *doc = page_doc(p);
+    if (model == NULL || doc == NULL) return false;
+    for (const os64_html_node_t *n = node; n != NULL; n = os64_html_flat_parent(doc, n)) {
+        int32_t i = os64_page_control_for(model, n);
+        if (i >= 0 && os64_page_control(model, i)->disabled) return true;
+    }
+    return false;
 }
 
 // The widget of frame `c`'s a primary press on `node` at window point (x,
