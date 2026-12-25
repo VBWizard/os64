@@ -7,14 +7,19 @@
      when its own load came, in seconds from its start, with what went
      against the case: an open() that threw, the 204 never asked, the
      kept document gone, or a load heard on `a` after the ask. -->
-<style>body{margin:4px;font:13px sans-serif;color:#2f2b25}iframe{width:180px;height:44px;border:1px solid #b9ae98}</style>
+<style>body{margin:8px;font:16px sans-serif;color:#2f2b25}p{margin:0 0 8px}
+iframe{width:340px;height:150px;border:1px solid #b9ae98}</style>
 <p id="k">-</p>
 <iframe id="a"></iframe>
 <script>
 var t0 = Date.now(), k = (location.search.match(/[?&]k=([a-z]+)/) || [])[1] || '?';
 var a = document.getElementById('a'), NC = 'frames-nocontent.html?status=204&k=' + k;
 var asked = false, loadsAfter = 0, threw = null;
-document.getElementById('k').textContent = k;
+// The case's name, as a person reads it above the frame, with the number
+// of the page's line that judges it.
+var names = {parsed: '1. parsed, its sheet late', written: '2. written and closed, its sheet late',
+             open: '3. written and left open, its sheet late', inner: '4. written, a frame inside it late'};
+document.getElementById('k').textContent = names[k] || k;
 // The kept document's own text, which a 204 leaves standing.
 var expect = k === 'parsed' ? 'parsed' : 'written';
 // Called just before the 204 is asked for: by written() below, or by the
@@ -54,6 +59,7 @@ if (k === 'parsed') {
 } else if (k === 'open') {
     written('<link rel="stylesheet" href="frames-release-held.css?delay=4000&k=open"><p>written', false);
 } else if (k === 'inner') {
-    written('<iframe src="frames-nocontent-kid.html?delay=4000&k=inner"></iframe><p>written</p>', true);
+    written('<iframe src="frames-nocontent-kid.html?delay=4000&k=inner" style="width:300px;height:70px"></iframe>' +
+            '<p>written</p>', true);
 }
 </script>
