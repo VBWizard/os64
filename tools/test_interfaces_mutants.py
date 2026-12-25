@@ -1102,13 +1102,76 @@ mutants = [
     ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
      '        window_focus.kind = ev->kind;', (DOM_CLICK,)),
     # A held pointer's samples say which button is down; gotpointercapture none.
-    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event);', '    e.button = q->event.button;', (DOM_CLICK,)),
-    ('held-left-is-one', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
-     '            return s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM_CLICK,)),
-    ('held-none-zero', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
-     '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM_CLICK,)),
+    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event, q->cause);', '    e.button = q->event.button;',
+     (DOM_CLICK,)),
+    ('held-left-is-one', POINTER_C, '    int32_t held = s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
+     '    int32_t held = s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM_CLICK,)),
+    ('held-none-zero', POINTER_C, '    int32_t held = s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
+     '    int32_t held = s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM_CLICK,)),
     ('capture-button-raw', POINTER_C, '    if (os64_streq(type, "gotpointercapture")) return -1;',
      '    if (os64_streq(type, "gotpointercapture")) return s->button;', (DOM_CLICK,)),
+    # A boundary event a press or release makes reports that button; one a
+    # move makes reports none when it is a pointer event and the held button
+    # when it is a mouse event; a cancel's are no press's (B11, B12).
+    ('press-boundary-button-held', POINTER_C,
+     '        if (cause == OS64_DOM_POINTER_DOWN || cause == OS64_DOM_POINTER_UP) return s->button;\n', '', (DOM_CLICK,)),
+    ('pointer-boundary-button-held', POINTER_C, "        return type[0] == 'p' ? -1 : held;",
+     '        return held;', (DOM_CLICK,)),
+    ('mouse-boundary-button-none', POINTER_C, "        return type[0] == 'p' ? -1 : held;",
+     '        return -1;', (DOM_CLICK,)),
+    ('cancel-keeps-cause', POINTER_C, '    q->cause = OS64_DOM_POINTER_CANCEL;\n', '', (DOM_CLICK,)),
+    # A press at a disabled control, or inside one, sends no mousedown,
+    # mouseup, click or auxclick, and its click activates nothing; a
+    # disabled fieldset is no such control (B13).
+    ('disabled-press-dispatched', POINTER_C,
+     '    bool dispatched = !(is_type(type, kPress, sizeof(kPress) / sizeof(kPress[0])) && disabled_press(dom, node)) &&',
+     '    bool dispatched = !(is_type(type, kPress, sizeof(kPress) / sizeof(kPress[0])) && false) &&', (DOM_CLICK,)),
+    ('disabled-click-activates', POINTER_C,
+     '    if (!dispatched && (os64_streq(type, "click") || os64_streq(type, "auxclick"))) native_default = false;\n',
+     '', (DOM_CLICK,)),
+    ('fieldset-press-disabled', POINTER_C,
+     '        if (node->kind == OS64_HTML_ELEMENT && node->tag != OS64_HTML_TAG_FIELDSET && d_control_disabled(node))',
+     '        if (node->kind == OS64_HTML_ELEMENT && d_control_disabled(node))', (DOM_CLICK,)),
+    ('disabled-press-own-only', POINTER_C, '    for (; node != NULL; node = up(dom, node))\n        if (node->kind',
+     '    for (; node != NULL; node = NULL)\n        if (node->kind', (DOM_CLICK,)),
+    # yonder asks the binding, else the page model, whose `disabled` counts
+    # the fieldset's; a disabled press still moves the focus off.
+    ('fallback-attribute-only', POINTER_INC, '        if (i >= 0 && os64_page_control(model, i)->disabled) return true;',
+     '        if (i >= 0 && os64_html_attr(n, "disabled")) return true;', (SCRIPTS,)),
+    ('disabled-press-keeps-focus', POINTER_INC,
+     '                os64_ui_set_focus(&g.ui, &g.view);\n                focus_press(&g.page, node);\n', '', (SCRIPTS,)),
+    # A boundary event or a move whose target a listener took out is not
+    # sent; a removed hit falls back to its parent; an over owed since a
+    # removal names the fallback as related, and one nobody heard is
+    # dropped; the document is entered from nowhere and left for nowhere
+    # (B1, B2, B6, B7; the c2r capture's phases ovr and raw).
+    ('removed-boundary-sent', POINTER_C, '    if (node && boundary_type(type) && !connected(dom, node))',
+     '    if (false)', (DOM_CLICK,)),
+    ('removed-move-dispatched', POINTER_C,
+     '                      !(node && is_type(type, kMove, sizeof(kMove) / sizeof(kMove[0])) && !connected(dom, node));',
+     '                      true;', (DOM_CLICK,)),
+    ('removed-hit-no-fallback', POINTER_C,
+     '        if (p->physical && !connected(dom, p->physical)) hold(dom, &p->physical, parent);\n', '', (DOM_CLICK,)),
+    ('owed-over-no-related', POINTER_C,
+     '        emit(q, pointer ? "pointerover" : "mouseover", target, target, pointer, true, true, false, NULL);',
+     '        emit(q, pointer ? "pointerover" : "mouseover", target, NULL, pointer, true, true, false, NULL);', (DOM_CLICK,)),
+    ('unheard-owed-kept', POINTER_C,
+     '            p->over_owed = p->mouse_over_owed = false;\n            p->last = s->event;',
+     '            p->last = s->event;', (DOM_CLICK,)),
+    ('document-never-entered', POINTER_C,
+     '    return node->kind == OS64_HTML_ELEMENT || node->kind == OS64_HTML_DOCUMENT;',
+     '    return node->kind == OS64_HTML_ELEMENT;', (DOM_CLICK,)),
+    # pointerrawupdate: a secure context's alone, heard by a listener alone,
+    # first in a move, at the pending capture target, else the hit (B14).
+    ('rawupdate-insecure', POINTER_C, '    return d_secure_context(dom) && os64_dom_listens(dom, "pointerrawupdate");',
+     '    return os64_dom_listens(dom, "pointerrawupdate");', (DOM_CLICK,)),
+    ('onpointerrawupdate-insecure', EVENT_C, '        (kind != D_EVENT_POINTERRAWUPDATE || d_secure_context(dom));',
+     '        true;', (DOM_CLICK,)),
+    ('rawupdate-unheard-fast', POINTER_C, '        heard = heard || rawupdate_heard(dom);\n', '', (DOM_CLICK,)),
+    ('rawupdate-at-hit', POINTER_C, '        const os64_html_node_t *raw = p->pending ? p->pending : p->physical;',
+     '        const os64_html_node_t *raw = p->physical;', (DOM_CLICK,)),
+    ('rawupdate-at-capture', POINTER_C, '        const os64_html_node_t *raw = p->pending ? p->pending : p->physical;',
+     '        const os64_html_node_t *raw = p->capture ? p->capture : p->physical;', (DOM_CLICK,)),
     # A sample over no element hits the root element; one leaving the view hits none.
     ('hit-in-no-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    return hit;', (SCRIPTS,)),
     ('hit-in-left-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    if (hit != NULL) return hit;', (SCRIPTS,)),
