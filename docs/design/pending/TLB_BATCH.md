@@ -68,12 +68,16 @@ One door, `kernel/src/memory/frame_batch.c` (+ `frame_batch.h`):
 
 ```c
 #define FRAME_BATCH_MOST 128            // 1 KiB of addresses, on the caller's stack
-typedef struct { uint32_t n; bool flushed_owed; uint64_t phys[FRAME_BATCH_MOST]; } frame_batch_t;
+typedef struct { const frame_batch_ops_t *ops; uint32_t n; bool broadcast_owed;
+                 uint64_t phys[FRAME_BATCH_MOST]; } frame_batch_t;
 
-void frame_batch_begin(frame_batch_t *b);
+void frame_batch_begin(frame_batch_t *b, const frame_batch_ops_t *ops);
 // A frame whose entry in the task's tables has ALREADY been cleared.
 // Releases the batch first when it is full.
 void frame_batch_add(frame_batch_t *b, uint64_t phys);
+// Releases the batch when it is full, so that the next add only stores: for
+// a caller that adds under a lock it must not free under.
+void frame_batch_make_room(frame_batch_t *b);
 // Releases what is held, then the closing broadcast if any frame was
 // released since the last one. Every begin is closed by an end.
 void frame_batch_end(frame_batch_t *b);
@@ -81,8 +85,13 @@ void frame_batch_end(frame_batch_t *b);
 
 `release` (private) is: one broadcast; then each frame through
 `free_memory_quiet` (poison, HHDM clear with this CPU's `invlpg`, release,
-all under the frame lock as today, NO broadcast); `n = 0`; `flushed_owed`.
-`end` is `release` when `n != 0`, then one broadcast when `flushed_owed`.
+all under the frame lock as today, NO broadcast); `n = 0`; `broadcast_owed`.
+`end` is `release` when `n != 0`, then one broadcast when `broadcast_owed`.
+`make_room` is `release` when `n == FRAME_BATCH_MOST`: unmap calls it before
+it takes `signalLock` for a page, so the add inside that hold is a store and
+nothing is freed under the lock. The host model checks that an add after
+`make_room` releases nothing; the mutants `make-room-never` and
+`make-room-early` break it.
 A region of k batches costs k + 1 broadcasts: the broadcast that opens
 batch i+1 is also the one that closes batch i's HHDM entries.
 
@@ -93,13 +102,18 @@ pure cores do, so `tools/test_frame_batch_host.sh` steps it beside a model
 of CPUs' translations and `tools/test_frame_batch_mutants.py` breaks each
 rule.
 
+The kernel's two verbs and the books are `kFrameBatchOps` and
+`kFrameBatchBooks` in `frame_batch_kernel.c`, so `frame_batch.c` stays pure.
+
 `free_memory_quiet(phys)` is `frames_free_bytes` with the broadcast lifted
 out: `paging_hhdm_unmap_range` splits into the clearing half
 (`paging_hhdm_unmap_range_local`) and the existing function, which is the
 local half plus `mpSendInvTLB()`. `free_memory` keeps its behaviour for
 every other caller. `free_memory_quiet` is named in allocator.h with its
-rule: a caller owes a broadcast before it is done (`frame_batch` is the
-caller; the audit in § 7 holds that).
+rule: a caller owes a broadcast before it is done (`frame_batch_kernel.c` is
+the caller; the audit in § 7 holds that). A ledger extent shares its pages
+with live neighbours, so `free_memory_quiet` frees one as `free_memory` does,
+broadcast and all.
 
 ### The call sites (the class: a loop that frees a frame a page)
 
@@ -121,7 +135,7 @@ its answer.
 | state | entered by | the task's entry | HHDM | frame table | who can still reach it |
 |---|---|---|---|---|---|
 | mapped | fault | present | mapped | live | the task, the kernel |
-| cleared, held | `paging_unmap_page` under `signalLock`+`pageLock`, then `frame_batch_add` | gone; gone from this CPU's TLB | mapped | live (still the task's) | a sibling's CPU through a stale translation (a late unmap, harmless: the frame is still the task's); the kernel through the HHDM |
+| cleared, held | `frame_batch_make_room` outside the locks (a full batch is released there), then `paging_unmap_page` under `signalLock`+`pageLock`, then `frame_batch_add`, a store | gone; gone from this CPU's TLB | mapped | live (still the task's) | a sibling's CPU through a stale translation (a late unmap, harmless: the frame is still the task's); the kernel through the HHDM |
 | broadcast sent | `release` | other CPUs told to reload | mapped | live | a CPU that has not yet taken the IPI (today's hole, unchanged) |
 | released | `free_memory_quiet` | - | cleared here; stale elsewhere until the next broadcast | free | nobody rightly; another CPU's stale HHDM entry misses the tripwire until the closing broadcast |
 | closed | the next batch's broadcast, or `end`'s | - | - | free | nobody |
@@ -188,13 +202,14 @@ What S1 does NOT fix, said in the code and in DEBTS: the hole in § 1 (2).
   fifth rows on random walks, and that every walk ends closed), mutants:
   no opening broadcast, release before the broadcast, no closing broadcast,
   closing broadcast when nothing was released, overflow, the last partial
-  batch lost, `n` not reset.
+  batch lost, `n` not reset, `make_room` that never releases or releases a
+  batch short, and each count of the books.
 - Kernel, late phase: a fixture that maps, touches and unmaps a region and
   reads the counts: broadcasts are batches + 1, not pages.
 - `/tests/maprace` must pass as it does today (it is written around the
   hole; S1 must not move what it sees).
-- An audit line in an existing kernel audit (or a grep test): `free_memory_quiet`
-  has no caller outside `frame_batch.c`.
+- `tools/test_frame_batch_host.sh` also fails when `free_memory_quiet` has a
+  caller outside `frame_batch_kernel.c`.
 - Bench, before and after, same build otherwise:
   1. QEMU, 8 CPUs, frames on: the memory page for 30 s, then the sandbox
      page; the pools the heap gives back on leaving and their release time
