@@ -1909,7 +1909,15 @@ static bool author_family(Author *a, const garb_val_t *v, flow_family_list_t *ou
         list_alloc(a->c, (size_t)v->nitems * (sizeof(*names) + sizeof(flow_family_written_t)), &spent);
     if (names == NULL)
         return spent;
-    flow_family_written_t *written = (flow_family_written_t *)(names + v->nitems);
+    flow_family_from_value(v, names, (flow_family_written_t *)(names + v->nitems), out);
+    return true;
+}
+
+bool flow_family_from_value(const garb_val_t *v, flow_family_name_t *names,
+                            flow_family_written_t *written, flow_family_list_t *out)
+{
+    if (v->items == NULL || v->nitems <= 0)
+        return false;
     uint32_t n = 0, nwritten = 0;
     bool have_generic = false;
     flow_generic_t generic = FLOW_GENERIC_SANS;
