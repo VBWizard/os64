@@ -3678,6 +3678,7 @@ static void t_reclaim_rules(void)
 #include "test_html_changes.inc"
 #include "test_html_ranges.inc"
 #include "test_html_ownership.inc"
+#include "test_html_take_back.inc"
 #include "test_html_made.inc"
 #include "test_html_arrival.inc"
 #include "test_html_reopen.inc"
@@ -3708,6 +3709,7 @@ int main(int argc, char **argv)
         t_ownership_later_borrowers();
         t_ownership_adoption();
         t_ownership_templates();
+        t_take_back();
         printf("html ownership: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
@@ -3766,6 +3768,7 @@ int main(int argc, char **argv)
         t_ownership_later_borrowers();
         t_ownership_adoption();
         t_ownership_templates();
+        t_take_back();
         t_validity();
         t_structure();
         t_templates();

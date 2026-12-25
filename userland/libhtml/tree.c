@@ -215,10 +215,31 @@ static bool push_open(os64_html_parser_t *p, HNode *n)
  * on, as the standard's parser goes on whatever a script did to its tree.
  *
  * Either way a link made is told to the document's listener, and so is a
- * node taken out, as a verb's would be (html.h, THE LISTENER). */
+ * node taken out, as a verb's would be (html.h, THE LISTENER).
+ *
+ * A verb can also have moved one of the parser's nodes into another member
+ * of the lifetime group: a link that brings it back under the parser's tree
+ * is then the parser's document's insert, because HTML's insertion is DOM's
+ * insert, which adopts a node of another document (DOM § 4.2.3). The node's
+ * document hears it leave and the parser's hears it arrive adopted, and
+ * each one's version, ranges, counts and slots follow it. A node of another
+ * document of the parser's own member, which a link moves without a removal
+ * record, is told as adopted too.
+ *
+ * Neither holds for a node the parser has just made (born: unlinked, and
+ * still in the document it was made in, h_birth_document). The standard
+ * creates that one in its parent's document, so it arrives there as one of
+ * that document's own. */
 static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n)
 {
     HDoc *d = p->d;
+    bool born = !n->parent && os64_html_node_document(n) == h_birth_document(p);
+    if (d->disturbed && d_node_document_owner(parent) == d && d_node_document_owner(n) != d) {
+        int64_t verdict = os64_html_insert(&d->pub, parent, n, before);
+        if (verdict == OS64_HTML_TOO_DEEP)
+            h_refuse(p, verdict);
+        return verdict == OS64_HTML_OK;
+    }
     HSeen seen;
     d_seen(d, parent, n, before, &seen);
     if (!d->disturbed) {
@@ -226,6 +247,8 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
         d_tell_placed(d, parent, n, before, NULL, &seen, true);
         return true;
     }
+    if (!born)
+        seen.adopted_from = d_adopted_from(os64_html_node_document(n), parent);
     uint64_t steps = 0;
     int64_t verdict = d_place(d, parent, n, before, &steps);
     h_work(p, steps);

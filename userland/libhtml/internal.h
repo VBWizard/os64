@@ -621,8 +621,12 @@ typedef struct {
     HNode *from, *from_prev, *from_next; /* the parent a moved node left, its siblings there */
     HNode *first;                        /* a fragment's children: the first, how many */
     size_t count;
+    HNode *adopted_from;                 /* told as the change's adopted_from (html.h) */
 } HSeen;
 void d_seen(const HDoc *d, HNode *parent, HNode *node, HNode *before, HSeen *seen);
+/* `was`, the document a node belonged to before a placement under `parent`
+ * adopted it, when it is not the parent's document; NULL when it is. */
+HNode *d_adopted_from(const HNode *was, const HNode *parent);
 void d_tell_placed(HDoc *d, HNode *parent, HNode *node, HNode *before, HNode *replaced,
                    const HSeen *seen, bool log);
 void d_tell_removed(HDoc *d, HNode *parent, HNode *node, HNode *prev, HNode *next, bool log);
@@ -681,6 +685,8 @@ static inline HNode *h_adjusted_current(os64_html_parser_t *p)
     return p->fragment_context && p->stack.n == 1 ? (HNode *)p->fragment_context
                                                 : h_current(p);
 }
+/* The document the parser's new nodes are born into (h_node). */
+const HNode *h_birth_document(const os64_html_parser_t *p);
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind);
 void h_detach(HDoc *d, HNode *n);
 void h_unlink(HDoc *d, HNode *n);

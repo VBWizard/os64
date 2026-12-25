@@ -842,6 +842,12 @@ HNode *h_current(os64_html_parser_t *p)
 {
     return p->stack.n ? p->stack.v[p->stack.n - 1] : p->root;
 }
+const HNode *h_birth_document(const os64_html_parser_t *p)
+{
+    if (p->second)
+        return p->root;
+    return p->d->node_document ? p->d->node_document : p->d->pub.document;
+}
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
 {
     if (p->status->refusal)
