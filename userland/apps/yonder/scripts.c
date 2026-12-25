@@ -2121,11 +2121,12 @@ static void activation_mark(yonder_scripts_t *h, int64_t now)
     h->activated_us = now;
 }
 
-// HTML's activation notification, for the person's input that reached
-// `s`'s window now: that window, each window above it whatever its origin,
-// and every window of the page whose origin is the same as its own
-// (compared as origins, so an opaque origin matches only itself and two
-// sandboxed siblings never activate each other). Only LIVE frames' hosts
+// The activation notification, for the person's input that reached `s`'s
+// window now, as Chrome 159 spreads it (HTML's reaches the same-origin
+// windows below the document alone): that window, each window above it
+// whatever its origin, and every window of the page whose origin is the
+// same as its own (compared as origins, so an opaque origin matches only
+// itself and two sandboxed siblings never activate each other). Only LIVE frames' hosts
 // are marked: a removed or departing frame's window is no longer the
 // page's, and its kept navigator.userActivation reads false through its
 // detached binding.
@@ -2141,11 +2142,7 @@ static void activation_notify(yonder_scripts_t *s)
             if (h != NULL)
                 activation_mark(h, now);
         }
-    if (t != s && way_origin_same(&t->origin, &s->origin))
-        activation_mark(t, now);
-    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)
-        if (f->state == FRAME_LIVE && f->own != NULL && f->own != s && way_origin_same(&f->own->origin, &s->origin))
-            activation_mark(f->own, now);
+    yonder_scripts_activation_notify_origin(t, &s->origin);
 }
 
 bool yonder_scripts_activation_transient(const yonder_scripts_t *s)
@@ -5726,6 +5723,18 @@ void yonder_scripts_activation_notify(yonder_scripts_t *s)
 {
     if (s != NULL)
         activation_notify(s);
+}
+
+void yonder_scripts_activation_notify_origin(yonder_scripts_t *t, const way_origin_t *origin)
+{
+    if (t == NULL || origin == NULL)
+        return;
+    int64_t now = (int64_t)yonder_now_us();
+    if (way_origin_same(&t->origin, origin))
+        activation_mark(t, now);
+    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))
+            activation_mark(f->own, now);
 }
 
 void yonder_scripts_activate_since(yonder_scripts_t *s, int64_t at_us)

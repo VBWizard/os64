@@ -1303,8 +1303,8 @@ document's handler attributes name admits an untouched frame
 (`frame_door`, then `frame_join`), a move never does, and a press is the
 frame's and its ancestors' activation, kept on each frame's Page
 (`frames_touch`) so that a host born after it is born activated
-(`frame_join`), and the host that hears a press or a key notifies the
-page's live hosts as HTML does (§ The person's activation). With the Modern Web's input a click in a frame runs its
+(`frame_join`), and the press or key notifies the page's live
+same-origin hosts as Chrome 159 does (§ The person's activation). With the Modern Web's input a click in a frame runs its
 activation in the frame's realm, as other browsers' does: a checkbox or
 a radio button changes and fires `input` and `change`, its widget
 following (F.10.2),
@@ -3111,8 +3111,10 @@ kept-call-retired-caller-refused and receiver-tripwire-dropped.
 ## The person's activation
 
 **As built, CLICK-3.** HTML keeps a person's activation per window and
-spreads it by its activation notification; yonder does so across a
-page's hosts, as Chrome 159 does (its rows are the kit's
+spreads it by its activation notification, to the window's ancestors and
+its same-origin descendants. yonder spreads it across a page's hosts as
+Chrome 159 does, which reaches every same-origin window of the page,
+siblings included (its rows are the kit's
 `frames-f3/click/CLICK3_STATE.md`, U1 to U14, each host case citing its
 row).
 
@@ -3126,45 +3128,56 @@ the host that heard it, the host of each window above it whatever its
 origin, and the host of every live window of the page whose origin is
 the same as its own, compared as origins: an opaque origin matches only
 itself, so a sandboxed frame's press reaches itself and its ancestors,
-and never its sandboxed sibling from the same address. A frame's input
-reaches it through its member's dispatch door (`activation_note`), the
-root's press through `yonder_scripts_pointer`, and the media keys and a
-sound's own page through `yonder_scripts_activation_notify`.
-`yonder_scripts_activate` marks one host and no other: `frames_touch`
-uses it for a frame press's ancestors, which the notification already
-reaches, and a notification there would carry a cross-origin frame's
-press to the top's same-origin frames.
+and never its sandboxed sibling from the same address. Every door that
+delivers the person's input to a host notifies for it
+(`activation_note`, `yonder_scripts_pointer`), and input that reaches the
+page by way of yonder rather than an event (a media key, a sound's own
+page) notifies through `yonder_scripts_activation_notify`. A press in a
+frame with no serving host, where no door runs, notifies that frame's
+same-origin windows from `frames_touch`
+(`yonder_scripts_activation_notify_origin`). `frames_touch` marks each
+ancestor's host alone (`yonder_scripts_activate`) rather than notifying
+from it: a notification there would carry a cross-origin frame's press
+to the top's same-origin frames. A frame's activation is also kept on its
+Page for a host made after the input; what that mark does not follow is
+a DEBTS row.
 
 **Using it up** (`yonder_scripts_activation_consume`). The asking host's
 transient activation decides, as before; using it up clears every host's
 of the page, so one popup or one fullscreen request leaves no window a
-second. `hasBeenActive` is never cleared.
+second, but for a host made later from its Page's mark (the DEBTS row).
+`hasBeenActive` is never cleared.
 
 **`navigator.userActivation`** (libdom window.c, modern.c's row). One
 `UserActivation` a window, the same object at each read, its
 `isActive` and `hasBeenActive` asked of the host's provider
 (`os64_dom_set_user_activation`, dom.h) at every read, which yonder sets
 on every binding it presents from the host's own two answers. No
-constructor; a getter called on anything else throws TypeError. A worker
+constructor; a getter called on anything else throws TypeError, and one
+taken from another window's prototype answers for the window its
+receiver belongs to (internal.h § THE RECEIVER'S BINDING). A worker
 has the interface object and no navigator member. A window that has
 departed (a removed frame's, kept by its page) reads false and false: its
 departure detached the provider, and the notification visits live hosts
 alone.
 
 **What this changes for activation's readers.** Each reads the asking
-window's own host, as before, and that host is now activated by a press
-anywhere the notification reaches: the top, after a press in a frame of
-any origin, may open a window after a No, counts as used for `popups =
-allow`, may go fullscreen and start sound, and pushes history entries
-from script before its load ends; a cross-origin or sandboxed frame gains
-nothing from a press outside it, so its navigation of the top still needs
-its own.
+window's own host, as before (the top was already activated by a press in
+any frame, through `frames_touch`). Two things are new: a same-origin
+frame is activated by a press in the top or in a same-origin sibling, so
+it may now open a window, go fullscreen or start sound after one; and
+using the activation up spans the page, so a frame's popup leaves the top
+none for a second one. A cross-origin or sandboxed frame gains nothing
+from a press outside it, so its navigation of the top still needs its
+own.
 
 Cases: DOM host `--part modern,worker,child-install` (the interface's
-shape, a provider moving the answers, a worker, two windows two
-objects); scripted-page host `YONDER_FRAMES_ONLY=input`
-(`fi_user_activation`: U3, U5 to U10, U13, U14). Mutants:
-`tools/test_yonder_frames_input_mutants.py` ua-*, run after review.
+shape, a provider moving the answers, a worker, two windows two objects,
+each window's getters called on the other's objects); scripted-page host
+`YONDER_FRAMES_ONLY=input` (`fi_user_activation`: U3, U5 to U8, U10,
+U13, U14, and a frame with no script). Mutants:
+`tools/test_yonder_frames_input_mutants.py` ua-* and
+`tools/test_interfaces_mutants.py` ua-*, run after review.
 
 ## What the open slices do now
 

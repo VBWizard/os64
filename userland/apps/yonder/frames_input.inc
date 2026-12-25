@@ -603,10 +603,12 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 // document in a new window ends it (frame_commit), as a new Window has had
 // no activation, and one in the window kept keeps it (frame_commit_kept).
 // The host of each ancestor's document that has one is noted as activated
-// now, and no other host: `c`'s own is noted by the dispatch its input
-// goes through (yonder_frame_pointer_fire, yonder_frame_input_fire), which
-// also notifies the windows of `c`'s origin (scripts.c activation_notify),
-// and the root's Page by page_touch_note.
+// now: `c`'s own is noted by the dispatch its input goes through
+// (yonder_frame_pointer_fire, yonder_frame_input_fire), which also
+// notifies the windows of `c`'s origin (scripts.c activation_notify),
+// and the root's Page by page_touch_note. The ancestors are marked one by
+// one rather than notified: a notification there would carry a
+// cross-origin frame's press to the top's same-origin frames.
 static void frames_touch(Page *c)
 {
     int64_t now = (int64_t)yonder_now_us();
@@ -614,6 +616,14 @@ static void frames_touch(Page *c)
         p->touched = true;
         p->touched_us = now;
         yonder_scripts_activate(page_host(p->parent));
+    }
+    // A frame with no serving host hears no event, so no door notifies for
+    // it: its same-origin windows are notified here. One whose host is
+    // admitted by this input is notified twice, which marks nothing more.
+    if (c->frame_host == NULL || !yonder_frame_serves(c->frame_host)) {
+        way_origin_t origin;
+        page_origin(c, &origin);
+        yonder_scripts_activation_notify_origin(page_host(page_root(c)), &origin);
     }
 }
 

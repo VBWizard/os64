@@ -172,6 +172,7 @@ static void dom_user_activation_cases(void)
         "t=false;try{d.get.call(navigator)}catch(x){t=x instanceof TypeError}assert(t,n+': another object');});"
         "var n=Object.getOwnPropertyDescriptor(Navigator.prototype,'userActivation');"
         "assert(n&&typeof n.get==='function'&&n.set===undefined&&n.enumerable&&n.configurable,'the member');"
+        "var t3=false;try{n.get.call({})}catch(x){t3=x instanceof TypeError}assert(t3,'the member: a plain this');"
         "assert(!Object.getOwnPropertyDescriptor(navigator,'userActivation'),'on the prototype');"
         "var u=navigator.userActivation;"
         "assert(u===navigator.userActivation&&u instanceof UserActivation,'one object');"

@@ -2329,8 +2329,10 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
 /* NAVIGATOR.USERACTIVATION (HTML § 6.4.3, the UserActivation interface):
  * one object a window, [SameObject], whose two getters ask the host's
  * provider at every read, since the answer moves with time and with other
- * windows' input. The getters answer for the window whose prototype holds
- * them. A window that has departed (a removed frame's, a page that has
+ * windows' input. The getters answer for the window the object belongs
+ * to, and navigator's for the window of the navigator it is called on,
+ * whichever window's prototype a page took them from (internal.h § THE
+ * RECEIVER'S BINDING). A window that has departed (a removed frame's, a page that has
  * left) answers false and false, as Chrome 159's kept object does (kit
  * frames-f3/click CLICK3_STATE.md, U14): its departure detached the
  * provider, and a binding that no longer delivers is not asked. So does a
@@ -2342,12 +2344,12 @@ static JSValue activation_member(JSContext *ctx, JSValueConst self, int argc, JS
                                  JSValue *data)
 {
     (void)argc, (void)argv;
-    if (JS_GetClassID(self) != os64_js_class_id(&activation_slot))
-        return JS_ThrowTypeError(ctx, "Expected a UserActivation");
-    JSClassID id;
-    os64_dom_t *dom = JS_GetAnyOpaque(data[0], &id);
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_USER_ACTIVATION);
+    if (dom == NULL) return JS_EXCEPTION;
     bool active = false, been = false;
-    if (dom != NULL && dom->user_activation.state != NULL && d_provider_enter(dom)) {
+    if (dom->user_activation.state != NULL && d_provider_enter(dom)) {
         if (!dom->user_activation.state(dom->user_activation.opaque, &active, &been)) active = been = false;
         d_provider_leave(dom);
     }
@@ -2357,8 +2359,10 @@ static JSValue activation_member(JSContext *ctx, JSValueConst self, int argc, JS
 static JSValue navigator_activation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                     JSValue *data)
 {
-    (void)self, (void)argc, (void)argv, (void)magic;
+    (void)argc, (void)argv, (void)magic;
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
     if (dom == NULL) return JS_EXCEPTION;
     return dom->user_activation_object != NULL ? JS_DupValue(ctx, dom->user_activation_object->value)
                                                : JS_UNDEFINED;

@@ -76,22 +76,32 @@ bool yonder_scripts_activated(const yonder_scripts_t *scripts);
 // other window: for a window the person's input reached by way of
 // something else, as a press in a frame reaches the frame's ancestors.
 void yonder_scripts_activate(yonder_scripts_t *scripts);
-// HTML's activation notification for input that reached this document's
-// window now: the window, every window above it, and every live window of
-// the page whose origin is the same as its own (an opaque origin matches
-// only itself) count as interacted with from now on. For the person's
+// The activation notification for input that reached this document's
+// window now, as Chrome 159 spreads it: the window, every window above it,
+// and every live window of the page whose origin is the same as its own
+// (an opaque origin matches only itself) count as interacted with from now
+// on. HTML's own notification reaches the same-origin windows below the
+// document alone, not its siblings or theirs. For the person's
 // input that reaches the page by way of yonder rather than an event: a
 // media key the page acts on, or a sound's own page, which the person
 // navigated to (AUDIO_YONDER.md § The media document).
 void yonder_scripts_activation_notify(yonder_scripts_t *scripts);
-// The page counts as interacted with since `at_us` (yonder_now_us's clock),
-// as if the person's activating input had reached it then: for a host made
+// The same-origin half of the notification, for input that reached a
+// window with no host of its own (a frame whose document has no script to
+// hear it): `top`, the page's root host, and every live frame host of the
+// page whose origin is `origin` count as interacted with from now on.
+// The windows above the one the input reached are the caller's to mark.
+void yonder_scripts_activation_notify_origin(yonder_scripts_t *top, const way_origin_t *origin);
+// This document's window counts as interacted with since `at_us`
+// (yonder_now_us's clock), as if the person's activating input had
+// reached it then, and no other window: for a host made
 // after that input reached its page, a frame's member made by the press
 // that touched its frame, or later.
 void yonder_scripts_activate_since(yonder_scripts_t *scripts, int64_t at_us);
 // HTML's transient activation, which the Fullscreen API needs: true once
-// when the person's last activating input reached the page within
-// YONDER_ACTIVATION_US of `now_us`, which it then uses up in every window
+// when the person's last activating input reached this document's window,
+// itself or by notification, within YONDER_ACTIVATION_US of `now_us`,
+// which it then uses up in every window
 // of the page (HTML's consume user activation: the next ask, from any of
 // them, needs another input). The sticky activation above is untouched.
 #define YONDER_ACTIVATION_US 5000000

@@ -131,7 +131,13 @@ static void child_activation_case(void)
         realm_script(f.parent,STORAGE_ASSERT "globalThis.k=C.navigator.userActivation;"
             "assert(k!==navigator.userActivation&&k instanceof C.UserActivation,'the frame\\'s own object');"
             "assert(k.isActive===true&&k.hasBeenActive===true,'the frame\\'s provider answers');"
-            "assert(navigator.userActivation.isActive===false,'the parent has no provider');",
+            "assert(navigator.userActivation.isActive===false,'the parent has no provider');"
+            "var pg=Object.getOwnPropertyDescriptor(UserActivation.prototype,'isActive').get;"
+            "assert(pg.call(k)===true,'the parent\\'s getter answers for the frame\\'s object');"
+            "var cg=Object.getOwnPropertyDescriptor(C.UserActivation.prototype,'isActive').get;"
+            "assert(cg.call(navigator.userActivation)===false,'the frame\\'s getter answers for the parent\\'s object');"
+            "var nv=Object.getOwnPropertyDescriptor(C.Navigator.prototype,'userActivation').get;"
+            "assert(nv.call(navigator)===navigator.userActivation,'the frame\\'s member answers for the parent\\'s navigator');",
             "child install: a frame's userActivation, read from its parent");
         check(os64_dom_depart(child.binding,&out)==OS64_JS_OK && os64_dom_depart_finish(child.binding,&out)==OS64_JS_OK,
               "child install: the frame departs");

@@ -385,20 +385,24 @@ mutants = [
     ('frame-door-scripting-only', FRAMES,
      '        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL',
      '        if (names == 0 || !c->scripting || c->load != NULL', CASES),
-    # HTML's activation notification and consumption across the page's
-    # windows (CLICK-3, fi_user_activation): the windows above the one the
-    # input reached, the same-origin ones and no others, every window's
+    # The activation notification and consumption across the page's
+    # windows, as Chrome 159 has them (CLICK-3, fi_user_activation): the
+    # windows above the one the input reached, the same-origin ones and no
+    # others, a frame with no host notifying its same-origin windows, every window's
     # transient activation used up together, a modifier alone activating
     # nothing, and each binding asking its own host.
     ('ua-notify-no-ancestors', SCRIPTS,
      '    if (s->context != NULL)\n        for (os64_dom_context_t *c = os64_dom_context_parent(s->context);',
      '    if (false)\n        for (os64_dom_context_t *c = os64_dom_context_parent(s->context);', CASES),
     ('ua-notify-no-same-origin', SCRIPTS,
-     '        if (f->state == FRAME_LIVE && f->own != NULL && f->own != s && way_origin_same(&f->own->origin, &s->origin))',
-     '        if (f->state == FRAME_LIVE && f->own != NULL && f->own != s && false)', CASES),
+     '        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))',
+     '        if (f->state == FRAME_LIVE && f->own != NULL && false)', CASES),
     ('ua-notify-any-origin', SCRIPTS,
-     '        if (f->state == FRAME_LIVE && f->own != NULL && f->own != s && way_origin_same(&f->own->origin, &s->origin))',
-     '        if (f->state == FRAME_LIVE && f->own != NULL && f->own != s)', CASES),
+     '        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))',
+     '        if (f->state == FRAME_LIVE && f->own != NULL)', CASES),
+    ('ua-hostless-frame-alone', FRAMES,
+     '    if (c->frame_host == NULL || !yonder_frame_serves(c->frame_host)) {\n        way_origin_t origin;',
+     '    if (false) {\n        way_origin_t origin;', CASES),
     ('ua-consume-one-host', SCRIPTS,
      '    t->activated_us = -1;\n    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)\n'
      '        if (f->own != NULL)\n            f->own->activated_us = -1;',

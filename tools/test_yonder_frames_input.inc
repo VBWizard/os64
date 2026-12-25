@@ -874,11 +874,12 @@ static void fi_activation(bool modern) {
     frames_load_drop();
 }
 
-/* HTML's activation notification and consumption across a page's windows,
- * as Chrome 159 has them (kit frames-f3/click CLICK3_STATE.md, U2 to
- * U14): the top, two same-origin frames, a cross-origin one and two
- * sandboxed ones from one address, each with a script so each has a host
- * from its load. */
+/* The activation notification and consumption across a page's windows,
+ * as Chrome 159 has them (kit frames-f3/click CLICK3_STATE.md, the rows
+ * each check names): the top, two same-origin frames, a cross-origin one
+ * and two sandboxed ones from one address, each with a script so each has
+ * a host from its load; then a same-origin frame with no script beside
+ * one with a script. */
 #define FI_UA_CHILD "<style>html,body{margin:0}</style><div id=t style=height:50px>t</div><script>0</script>"
 #define FI_UA_FRAME(id, extra, src, left) "<iframe id=" id extra " src=" src \
     " style=left:" left "px;top:300px;width:100px;height:50px;border:0></iframe>"
@@ -974,7 +975,27 @@ static void fi_user_activation(bool modern) {
     fi_ua_key("cross","Tab");
     fi_ua_check("AH -- -- AH -- --","userActivation: Tab is an activating key (U3)");
 
-    /* U14: a removed frame's window is neither marked nor read. */
+    /* U5 for a frame no script hears: no door dispatches its press, and its
+     * same-origin sibling and the top are notified all the same. */
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    fake_answer(NULL,"https://fixture.test/bare.html",200,FI_HTML_TYPE,
+                "<style>html,body{margin:0}</style><div id=t style=height:50px>t</div>");
+    frames_load_page(FI_PARENT FI_UA_FRAME("same","","ua.html","0") FI_UA_FRAME("bare","","bare.html","120"),
+                     "https://fixture.test/page",true);
+    fi_settle();
+    fi_click(170,325);
+    {
+        Page *bare=frames_of(&g.page,"bare"), *same=frames_of(&g.page,"same");
+        check(bare!=NULL && bare->frame_host==NULL && same!=NULL && page_host(same)!=NULL &&
+              yonder_scripts_activation_transient(page_host(same)) && yonder_scripts_activated(page_host(same)) &&
+              yonder_scripts_activation_transient(g.page.scripts),
+              fi_name(name,sizeof(name),"userActivation: a press in a frame with no script reaches its same-origin "
+                      "sibling and the top (U5)"));
+    }
+    s_ua_loaded=true;
+
+    /* U14: a removed frame's kept object reads false. */
     fi_ua_page();
     fi_click(50,325);
     check(frames_js("var f=document.getElementById('same');window.k=f.contentWindow.navigator.userActivation;f.remove()"),
