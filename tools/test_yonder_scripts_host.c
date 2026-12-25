@@ -8926,6 +8926,12 @@ static uint32_t *stand_in_shot(void) {
 }
 #include "test_yonder_cover.inc"
 #include "test_yonder_planes.inc"
+/* What a page's SVG ledger holds between paints: its raster cache and its
+ * glyph outline cache. */
+static size_t svg_owned(const Page *p)
+{
+    return yonder_svg_cache_stats(p->svg_cache).owned_bytes + yonder_svg_glyphs_stats(p->svg_glyphs).owned_bytes;
+}
 #include "test_yonder_svg_images.inc"
 #include "test_yonder_canvas.inc"
 #include "test_yonder_animation.inc"
@@ -9015,7 +9021,7 @@ static void svg_cache_window_cases(void)
           "SVG cache: mutation resolves fresh values before reuse");
     os64_free(cold); os64_free(warm);
     stats = yonder_svg_cache_stats(g.page.svg_cache);
-    check(g.page.svg_bytes == stats.owned_bytes && stats.raster.entries == 2,
+    check(g.page.svg_bytes == svg_owned(&g.page) && stats.raster.entries == 2,
           "SVG cache: old and new variants remain inside the shared ledger");
     void *scratch=NULL;
     size_t needed=YONDER_SVG_MEMORY_MAX-g.page.svg_bytes+1;
@@ -9023,7 +9029,7 @@ static void svg_cache_window_cases(void)
           "SVG cache: raster scratch can reclaim retained variants at the shared cap");
     stats=yonder_svg_cache_stats(g.page.svg_cache);
     check(stats.raster.entries==0 && stats.raster.evictions==2 &&
-          g.page.svg_bytes==stats.owned_bytes+needed,
+          g.page.svg_bytes==svg_owned(&g.page)+needed,
           "SVG cache: pressure evicts entries without losing memory accounting");
     svg_free(&g.page,scratch,needed);
     warm=stand_in_shot();
@@ -9081,7 +9087,7 @@ static void svg_gradient_window_cases(void)
     check((px[16 * 800 + 16] & 0xffffff) == 0x4242ff && (px[48 * 800 + 16] & 0xffffff) == 0x4242ff,
           "SVG gradient: stop mutation repaints both consumers");
     os64_free(px);
-    check(g.page.svg_bytes == yonder_svg_cache_stats(g.page.svg_cache).owned_bytes, "SVG gradients retain only the accounted raster cache");
+    check(g.page.svg_bytes == svg_owned(&g.page), "SVG gradients retain only the accounted raster cache");
     probe_drop();
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'>"
                       "<linearGradient id='g'><stop stop-color='red'/><stop offset='1' "
@@ -9117,7 +9123,7 @@ static void svg_radial_window_cases(void)
     check(px[16 * 800 + 16] == px[48 * 800 + 16] && px[16 * 800 + 16] != original,
           "SVG radial: focal-point mutation repaints both consumers");
     os64_free(px);
-    check(g.page.svg_bytes == yonder_svg_cache_stats(g.page.svg_cache).owned_bytes, "SVG radial retains only the accounted raster cache");
+    check(g.page.svg_bytes == svg_owned(&g.page), "SVG radial retains only the accounted raster cache");
     probe_drop();
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'>"
                       "<radialGradient id='g' fx='.25' fy='.5'><stop stop-color='red'/>"
@@ -9146,7 +9152,7 @@ static void svg_window_cases(void)
     dash_pixels=stand_in_shot();
     check((dash_pixels[16*800+10]&0xffffffu)==0xffffff &&
         (dash_pixels[16*800+14]&0xffffffu)==0xff0000,"SVG dashes: script offset mutation moves the gaps");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG dashes: repaint releases temporary geometry and pixels");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG dashes: repaint releases temporary geometry and pixels");
     os64_free(dash_pixels);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9156,7 +9162,7 @@ static void svg_window_cases(void)
     uint32_t edge=px[8*800+8]&0xffffffu,overlap=px[24*800+24]&0xffffffu;
     check(edge==overlap && (edge>>16)==255 && (edge&255)>=126 && (edge&255)<=129,
         "SVG window: root opacity applies once after children overlap");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes && g.page.svg_peak>0,"SVG window: transient render allocations return to the cache baseline");
+    check(g.page.svg_bytes==svg_owned(&g.page) && g.page.svg_peak>0,"SVG window: transient render allocations return to the cache baseline");
     os64_free(px);probe_drop();
 
     const struct { const char *wrapper, *root, *child; unsigned channel; } opacity_cases[]={
@@ -9238,7 +9244,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+48]&0xffffffu)==0xe87925 && (px[16*800+10]&0xffffffu)==0xffffff,
         "SVG shapes: script changes geometry and paint through the live cascade");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG shapes: mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG shapes: mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9255,7 +9261,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[8*800+24]&0xffffffu)==0x2091de && (px[72*800+24]&0xffffffu)==0x338363,
         "SVG use: source mutation repaints both roots and host mutation stays local");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG use: cross-root mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG use: cross-root mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9270,7 +9276,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+40]&0xffffffu)==0x2091de && (px[16*800+52]&0xffffffu)==0xffffff,
         "SVG viewports: width mutation changes the frame and its clip together");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG viewports: resized symbol retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG viewports: resized symbol retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9286,7 +9292,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+40]&0xffffffu)==0x2091de && (px[80*800+40]&0xffffffu)==0x338363,
         "SVG clips: source geometry mutation repaints both clipped roots");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG clips: shared clip mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG clips: shared clip mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
 

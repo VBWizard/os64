@@ -51,7 +51,9 @@ typedef struct {
     // Outlines made (kept or not), lookups answered from the cache, glyphs
     // evicted, and outlines made for one paint because the cache was full.
     uint64_t made, hits, evictions, unkept;
-    size_t entries, bytes;
+    // Glyphs kept and their contours' bytes; owned_bytes is all the cache
+    // holds on its ledger (itself, its table and the contours).
+    size_t entries, bytes, owned_bytes;
 } yonder_svg_glyphs_stats_t;
 yonder_svg_glyphs_t *yonder_svg_glyphs_create(const os64_geometry_memory_t *);
 void yonder_svg_glyphs_free(yonder_svg_glyphs_t *);

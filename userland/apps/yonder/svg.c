@@ -1892,6 +1892,7 @@ yonder_svg_glyphs_stats_t yonder_svg_glyphs_stats(const yonder_svg_glyphs_t *c)
     yonder_svg_glyphs_stats_t s = c->stats;
     s.entries = c->count;
     s.bytes = c->bytes;
+    s.owned_bytes = sizeof(*c) + (c->entries ? GLYPH_BLOCK : 0) + c->bytes;
     return s;
 }
 // Room for `bytes` more: the least lately used glyph this preparation has
