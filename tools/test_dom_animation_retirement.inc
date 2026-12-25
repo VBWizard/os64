@@ -145,8 +145,11 @@ static void dom_animation_retirement_cases(void)
             }
             memset(p.calls,0,sizeof(p.calls));p.armed=true;
             if (mode<=AR_GET_DRIVE)
-                realm_script(realms[0],"var refused=false;try{B.document.getAnimations()}catch(e){refused=e.name==='InvalidStateError'}"
-                    "assert(refused);", "animation retirement: interrupted CSS query refuses partial result");
+                /* Retired while the host is asked: the list a retired
+                 * window gives, its script's alone, none of the host's. */
+                realm_script(realms[0],"var got=B.document.getAnimations();"
+                    "assert(Array.isArray(got)&&got.length===0,'listed '+got.length);",
+                    "animation retirement: interrupted CSS query lists none of the host's");
             else if (mode<=AR_STEP_AT) {
                 realm_script(realms[1],"addEventListener('animationstart',()=>{throw Error('late CSS event')});",
                              "animation retirement: CSS event listener installed");
@@ -161,13 +164,14 @@ static void dom_animation_retirement_cases(void)
                              "animation retirement: snapshot and installed table survive provider replacement attempt");
             else if (mode==AR_ANIMATE_CONVERT || mode==AR_RATE_CONVERT || mode==AR_START_CONVERT)
                 realm_script(realms[0],mode==AR_ANIMATE_CONVERT ?
-                    "var refused=false;try{B.document.body.animate(null,{get duration(){retireChild();return 100}})}"
-                    "catch(e){refused=e.name==='InvalidStateError'}assert(refused);" : mode==AR_RATE_CONVERT ?
-                    "var refused=false;try{B.css[0].updatePlaybackRate({valueOf(){retireChild();return 2}})}"
-                    "catch(e){refused=e.name==='InvalidStateError'}assert(refused);" :
-                    "var refused=false;try{B.css[0].startTime={valueOf(){retireChild();return 2}}}"
-                    "catch(e){refused=e.name==='InvalidStateError'}assert(refused);",
-                    "animation retirement: conversion retirement refuses timeline work");
+                    "assert(B.document.body.animate(null,{get duration(){retireChild();return 100}})===null);" :
+                    mode==AR_RATE_CONVERT ?
+                    "var was=B.css[0].playbackRate;"
+                    "assert(B.css[0].updatePlaybackRate({valueOf(){retireChild();return 2}})===undefined);"
+                    "assert(B.css[0].playbackRate===was);" :
+                    "var was=B.css[0].startTime;B.css[0].startTime={valueOf(){retireChild();return 2}};"
+                    "assert(B.css[0].startTime===was);",
+                    "animation retirement: conversion retirement answers inert and does no timeline work");
             if (mode==AR_GET_COUNT||mode==AR_STEP_COUNT)
                 check(p.calls[AR_AT_CALL]==0,"animation retirement: count retirement prevents record query");
             if (mode==AR_GET_AT||mode==AR_STEP_AT)
@@ -179,11 +183,14 @@ static void dom_animation_retirement_cases(void)
             check(os64_js_realm_retire(realms[1],OS64_JS_ABI_ID,&out)==OS64_JS_OK,"animation retirement: document marked");
             d_web_animations_cancel(bindings[1]);d_web_animations_cancel(bindings[1]);p.alive=false;
             unsigned before=0;for(unsigned i=0;i<4;++i)before+=p.calls[i];
-            realm_script(realms[0],"var refused=false;try{B.document.getAnimations()}catch(e){refused=e.name==='InvalidStateError'}"
-                "assert(refused);assert(document.getAnimations() instanceof Array);", "animation retirement: inactive query refuses while sibling stays usable");
+            /* The retired document lists without asking its host, and
+             * the retired animation's play() answers its row and plays
+             * nothing. */
+            realm_script(realms[0],"assert(Array.isArray(B.document.getAnimations()));"
+                "assert(document.getAnimations() instanceof Array);", "animation retirement: inactive query lists while sibling stays usable");
             if(retained) realm_script(realms[0],"assert(B.css[0].effect===B.cssEffect&&B.css[0].animationName==='retained');"
-                "B.css[0].currentTime=70;assert(B.css[0].currentTime===70);var refused=false;"
-                "try{B.css[0].play()}catch(e){refused=e.name==='InvalidStateError'}assert(refused);",
+                "B.css[0].currentTime=70;assert(B.css[0].currentTime===70);var state=B.css[0].playState;"
+                "assert(B.css[0].play()===undefined&&B.css[0].playState===state);",
                 "animation retirement: retained CSS identity and pure seeks survive cleanup");
             if(retained) {
                 size_t bytes=os64_dom_cluster_bytes(cluster).dom_bytes;
@@ -205,8 +212,8 @@ static void dom_animation_retirement_cases(void)
                     "animation retirement: retained seek reaches effect end");
                 realm_script(realms[0],"assert(departedFinished===0);",
                     "animation retirement: retained seek schedules no departed finish notification");
-                realm_script(realms[0],"assert(B.motion.effect===B.effect);var refused=false;"
-                    "try{B.motion.startTime=0}catch(e){refused=e.name==='InvalidStateError'}assert(refused);"
+                realm_script(realms[0],"assert(B.motion.effect===B.effect);var start=B.motion.startTime;"
+                    "B.motion.startTime=0;assert(B.motion.startTime===start);"
                     "B.motion.currentTime=40;B.effect.setKeyframes({opacity:[1,0]});",
                              "animation retirement: retained effect mutates after creator departure");
                 os64_dom_effects_release(bindings[0],UINT64_MAX);

@@ -370,9 +370,11 @@ static JSValue chrome_call(JSContext *ctx, JSValueConst self, int argc, JSValueC
     case A_RUNNING_STATE: return JS_NewString(ctx, "cannot_run");
     }
     JSValue state = JS_NewString(ctx, "not_installed");
-    int queued = JS_IsException(state) ? -1 : d_timer_page(dom, ctx, argv[0], state);
+    // A retired window's callback is never called.
+    d_owner_t queued = {D_OWNER_THROWN};
+    if (!JS_IsException(state)) queued = d_timer_page(dom, ctx, argv[0], state);
     JS_FreeValue(ctx, state);
-    return queued < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    return queued.is == D_OWNER_THROWN ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
 /* A function of window.chrome's: loadTimes and csi unnamed, with a
@@ -618,7 +620,13 @@ static JSValue high_entropy_values(os64_dom_t *dom, os64_dom_t *owner, JSContext
     JS_FreeValue(ctx, resolving[0]);
     JS_FreeValue(ctx, resolving[1]);
     JS_FreeValue(ctx, data[1]);
-    if (JS_IsException(answer) || d_timer_add(owner, made, answer, 0) == 0) {
+    if (JS_IsException(answer)) {
+        JS_FreeValue(ctx, promise);
+        return JS_EXCEPTION;
+    }
+    // A window departed while its values were made never settles, as above.
+    uint32_t timer;
+    if (d_timer_add(owner, made, answer, 0, &timer).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, promise);
         return JS_EXCEPTION;
     }

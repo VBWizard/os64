@@ -334,10 +334,14 @@ static JSValue import_run(os64_dom_t *dom, JSContext *ctx, const char *asked, co
     return JS_Throw(ctx, error);
 }
 
-/* The script at `url` had from the host, run, and given back. */
+/* The script at `url` had from the host, run, and given back. A retired
+ * worker's import loads nothing, and fails as a load does. */
 static JSValue import_one(os64_dom_t *dom, JSContext *ctx, const char *url)
 {
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is == D_OWNER_INERT)
+        return import_refused(dom, ctx, "NetworkError", "The script at ", url, " failed to load.");
+    if (owner.is != D_OWNER_LIVE) return JS_EXCEPTION;
     os64_dom_workers_t host = dom->workers;
     os64_dom_import_t script = {0};
     bool got = host.import != NULL && host.import(host.opaque, url, d_task_stop, dom, &script);
@@ -345,7 +349,11 @@ static JSValue import_one(os64_dom_t *dom, JSContext *ctx, const char *url)
     if (!got) return import_refused(dom, ctx, "NetworkError", "The script at ", url, " failed to load.");
     /* Run outside the loan: the script may import too, and the host keeps
      * the source until it is given back. */
-    JSValue result = d_require_active(dom, ctx) ? import_run(dom, ctx, url, &script) : JS_EXCEPTION;
+    owner = d_owner_live(dom, ctx);
+    JSValue result = owner.is == D_OWNER_LIVE  ? import_run(dom, ctx, url, &script)
+                     : owner.is == D_OWNER_INERT ? import_refused(dom, ctx, "NetworkError", "The script at ", url,
+                                                                  " failed to load.")
+                                                 : JS_EXCEPTION;
     d_provider_hold(dom);
     if (host.import_release != NULL) host.import_release(host.opaque, &script);
     d_provider_leave(dom);

@@ -693,6 +693,9 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
 // os64_dom_cluster_frames_removed); 0 with no runtime. A host that saw the
 // same number last time has no removed frame to look for.
 uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *scripts);
+// The root's cluster's count of acts answered quietly because a window had
+// retired (frames.h, os64_dom_cluster_quiet_acts); 0 with no runtime.
+uint64_t yonder_scripts_quiet_acts(const yonder_scripts_t *scripts);
 // A frame's finish said the runtime failed: the root is to be retired
 // (yonder_scripts_depart) at the window's next safe moment.
 bool yonder_scripts_frames_failed(const yonder_scripts_t *scripts);
