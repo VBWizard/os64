@@ -301,7 +301,7 @@ static const DModernRow kModern[] = {
      d_ui_events_install, NULL},
     {(const char *const[]){"onpointerdown", "onpointerup", "onpointermove", "onpointerover", "onpointerout",
         "onpointerenter", "onpointerleave", "onpointercancel", "ongotpointercapture", "onlostpointercapture",
-        "onmouseenter", "onmouseleave", "onauxclick", NULL}, d_pointer_install, NULL},
+        "onmouseenter", "onmouseleave", "onauxclick", "onpointerrawupdate", NULL}, d_pointer_install, NULL},
     /* MEMBERS.md's slice 3: window's handlers for the uncounted types
      * (event.c's kUncounted), whose events no feature of yonder's raises
      * but a script's, or whose feature has no row. event.c installs them,
@@ -310,7 +310,7 @@ static const DModernRow kModern[] = {
         "oncontentvisibilityautostatechange", "oncontextlost", "oncontextmenu", "oncontextrestored", "oncuechange",
         "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop",
         "onformdata", "onscrollend", "onsecuritypolicyviolation", "onselectstart", "onselectionchange",
-        "ontoggle", "onwheel", "onpointerrawupdate", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
+        "ontoggle", "onwheel", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
         "onpageshow", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
         "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL, NULL},
     /* The members other browsers have (members.c, MEMBERS.md): members of

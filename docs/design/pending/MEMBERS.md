@@ -1494,9 +1494,11 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
 #### As built: the rest of the slice
 
 - **The uncounted range** is § Handler types beyond the mask as written:
-  event.c's `kUncounted` names 50 types past `D_EVENT_COUNT` (the 31
-  standard names, Pointer Lock's two, the body's nine, window's four, the
-  media elements' four), each with two flags, whether an `on<type>`
+  event.c's `kUncounted` names 49 types past `D_EVENT_COUNT` (the 31
+  standard names but `pointerrawupdate`, which the pointer raises and so
+  is a counted kind, `D_EVENT_POINTERRAWUPDATE`, since CLICK-2; Pointer
+  Lock's two, the body's nine, window's four, the media elements' four),
+  each with two flags, whether an `on<type>`
   content attribute is a handler for it and whether it is a
   WindowEventHandlers name and no GlobalEventHandlers one (window's and a
   body's, below). A record's kind is `type_kind`'s, found once a dispatch
