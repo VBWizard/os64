@@ -35,6 +35,8 @@ static void dom_svg_measure_cases(void)
         "var r=document.createElementNS(NS,'rect');r.setAttribute('data-box','10 20 50 30');"
         "var b=r.getBBox();assert(b instanceof SVGRect&&String(b)==='[object SVGRect]','an SVGRect');"
         "assert(b.x===10&&b.y===20&&b.width===50&&b.height===30,'the provider\\'s box');"
+        "var q=document.createElementNS(NS,'rect');q.setAttribute('data-box','0.1 102.7 1 1');var c=q.getBBox();"
+        "assert(c.x===Math.fround(0.1)&&c.y===Math.fround(102.7),'the provider\\'s box is held as floats');"
         "assert(b!==r.getBBox(),'a fresh one each read');"
         "b.x=99;assert(r.getBBox().x===10,'a write does not reach the element');"
         "assert(JSON.stringify(b)==='{}','no toJSON');"

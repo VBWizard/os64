@@ -1,9 +1,12 @@
 /* getBBox FROM THE LAYOUT (svg.h § THE MEASURE SCENES): the shapes of the
  * measuring capture (Chrome 159's answers, the kit's chrome_svgm.txt),
  * row by row, each answered from the scene the page's drawing is made
- * from. Text is measured by a later slice and answers zeros here, so the
- * root's box is its shapes' alone (the capture's root row counts its text,
- * five pixels lower). */
+ * from. The last three rows are Chrome's in the kit's svgt_mutcases.html:
+ * an ellipse of no width is placed at its centre less its radii, and a
+ * percentage in defs resolves against the root while its use's instance
+ * resolves it against the svg holding the use. Text is measured by a
+ * later slice and answers zeros here, so the root's box is its shapes'
+ * alone (the capture's root row counts its text, five pixels lower). */
 #define SVG_MEASURE_SHAPES \
     "<svg id=root width=600 height=400>" \
     "<rect id=rect x=10 y=20 width=50 height=30 fill=red />" \
@@ -35,6 +38,9 @@
     "<rect id=hidden x=350 y=180 width=20 height=20 style='display:none' />" \
     "<rect id=invis x=380 y=180 width=20 height=20 visibility=hidden />" \
     "<svg id=inner x=420 y=170 width=100 height=50 viewBox='0 0 50 25'><rect id=inInner x=5 y=5 width=10 height=10 /></svg>" \
+    "<ellipse id=ellipseZero cx=560 cy=60 rx=0 ry=10 />" \
+    "<defs><rect id=defPct width='50%' height=10 /></defs>" \
+    "<svg id=narrow x=400 y=300 width=60 height=20><use id=usePct href='#defPct' /></svg>" \
     "<text id=text1 x=10 y=260>Hello world</text>" \
     "<path id=tpPath d='M200 380 L500 380' fill=none />" \
     "</svg>" \
@@ -48,7 +54,8 @@
     "pathLen:10,160,100,0 group:10,180,60,30 groupT:20,20,40,40 inT:10,10,20,20 groupNest:0,0,30,15 " \
     "inNest:0,0,20,10 groupEmpty:0,0,0,0 defRect:0,0,15,25 use:300,180,15,25 hidden:0,0,0,0 " \
     "invis:380,180,20,20 inner:5,5,10,10 inInner:5,5,10,10 vb:10,10,20,10 inVb:10,10,20,10 " \
-    "tpPath:200,380,300,0 text1:0,0,0,0 root:10,20,530,360 inHiddenSvg:0,0,0,0"
+    "tpPath:200,380,300,0 text1:0,0,0,0 root:10,20,530,360 inHiddenSvg:0,0,0,0 " \
+    "ellipseZero:560,50,0,20 defPct:0,0,300,10 usePct:0,0,30,10"
 static void svg_measure_cases(void)
 {
     probe_page("<!doctype html><style>body{margin:0}svg{display:block}</style><p id=result>pending</p>"
@@ -70,8 +77,8 @@ static void svg_measure_cases(void)
         "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
         "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>",true);
     for(unsigned i=0;i<20;i++)if(!script_turn())break;
-    if(!probe_text_is("result","passed 37"))fprintf(stderr,"SVG measure: %s console %s\n",probe_text_of("result"),yonder_host_console);
-    check(probe_text_is("result","passed 37"),"SVG getBBox: the capture's shapes, groups, use, viewports and the not rendered");
+    if(!probe_text_is("result","passed 40"))fprintf(stderr,"SVG measure: %s console %s\n",probe_text_of("result"),yonder_host_console);
+    check(probe_text_is("result","passed 40"),"SVG getBBox: the capture's shapes, groups, use, viewports and the not rendered");
     probe_drop();
 }
 
@@ -124,10 +131,13 @@ static void svg_measure_cases(void)
     "<g id=g38><rect id=s38 x=350 y=250 width=20 height=20 style='transform-origin:0 0' /><rect id=b38 x=400 y=250 width=10 height=10 /></g>" \
     "<symbol id=sym40><path class=ic d='M0 0h10v10z' /></symbol>" \
     "<g id=g40><use id=s40 href='#sym40' x=200 y=200 /><rect id=b40 x=260 y=200 width=10 height=10 /></g>" \
-    "<g id=g41><g id=s41 style='transform-origin:0 0'><g id=i41><rect x=200 y=230 width=10 height=10 /></g></g>" \
+    "<g id=g41><g id=s41 style='transform-origin:0 0'><g id=i41><rect id=r41 x=200 y=230 width=10 height=10 /></g></g>" \
     "<rect id=b41 x=260 y=230 width=10 height=10 /></g>" \
     "<g id=g42><rect id=s42 style='display:none' transform='rotate(' x=200 y=260 width=10 height=10 />" \
     "<rect id=b42 x=260 y=260 width=10 height=10 /></g>" \
+    "<g id=g43><rect id=s43 x=300 y=280 width=20 height=20 transform='translate(50) rotate(' />" \
+    "<rect id=b43 x=390 y=280 width=10 height=10 /></g>" \
+    "<g id=g44><rect id=s44 x=300 y=310 width=20 height=20 rx=1em /><rect id=b44 x=390 y=310 width=10 height=10 /></g>" \
     "</svg>"
 /* Per case: the subject, its group and what is inside it; R is a refusal.
  * The rectangle beside answers its own box in every case. */
@@ -167,8 +177,10 @@ static const struct {
     {37, "s:R i:R g:400,220,10,10", "an unreadable viewBox refuses the svg and its own content alone"},
     {38, "s:R g:400,250,10,10", "transform-origin refuses the rect alone"},
     {40, "s:R g:260,200,10,10", "a var() inside a use's instance refuses the use"},
-    {41, "s:R i:R g:260,230,10,10", "a group under a refused group refuses with it"},
+    {41, "s:R i:R r:200,230,10,10 g:260,230,10,10", "a group under a refused group refuses with it, a rect answers its own"},
     {42, "s:0,0,0,0 g:260,260,10,10", "display: none with an unreadable transform answers zeros"},
+    {43, "s:300,280,20,20 g:300,280,100,20", "a transform unreadable after a readable part is measured as none"},
+    {44, "s:R g:390,310,10,10", "rx in em refuses the rect, whose resolved place and size add nothing"},
 };
 static void svg_measure_refusal_cases(void)
 {
@@ -212,6 +224,92 @@ static void svg_measure_refusal_cases(void)
     /* The root's box is what it draws: the refused and the undrawn left out,
      * the line from the x1 it reads (0). */
     check(strstr(got, " root=0,10,410,500 ") != NULL, "SVG getBBox where the painter refuses: the root measures");
+    probe_drop();
+}
+
+/* A limit in the scene ends the whole measure: a polyline whose points are
+ * past what the adapter reads refuses no element alone, and every read of
+ * the root answers QuotaExceededError (svg.h § yonder_svg_bbox). */
+static void svg_measure_limit_cases(void)
+{
+    probe_page("<!doctype html><p id=result>pending</p>"
+        "<svg width=200 height=100><rect id=r x=1 y=2 width=3 height=4 /><polyline id=p points='0,0 5,5' /></svg>"
+        "<script>function name(id){try{document.getElementById(id).getBBox();return 'ok'}catch(e){return e.name}}"
+        "document.getElementById('p').setAttribute('points','1,1 '.repeat(270000));"
+        "document.getElementById('result').textContent=name('r')+' '+name('p');</script>", true);
+    for (unsigned i = 0; i < 20; i++)
+        if (!script_turn())
+            break;
+    if (!probe_text_is("result", "QuotaExceededError QuotaExceededError"))
+        fprintf(stderr, "SVG measure limit: %s\n", probe_text_of("result"));
+    check(probe_text_is("result", "QuotaExceededError QuotaExceededError"),
+          "SVG getBBox: a limit in the scene refuses every read of the root as QuotaExceededError");
+    probe_drop();
+}
+
+/* What keeps a measure scene (svg.h § THE MEASURE SCENES), read straight
+ * through yonder_svg_bbox: a second read with the same key makes no table,
+ * and a read with any part of the key moved makes one again (counted on
+ * the tables' own ledger). */
+static unsigned s_measure_tables;
+static os64_geometry_status_t measure_table_alloc(void *ctx, size_t bytes, void **out)
+{
+    ++s_measure_tables;
+    return svg_allocate(ctx, bytes, out);
+}
+typedef struct {
+    yonder_svg_measures_t *m;
+    flow_env_t env;
+    const flow_tree_t *tree;
+    const os64_html_node_t *node;
+    double box[4];
+} MeasureRead;
+// One read of r->node's box: true when it answered, s_measure_tables the
+// tables it made.
+static bool measure_read(MeasureRead *r, uint64_t generation, uint32_t zoom)
+{
+    os64_geometry_memory_t scratch = {&g.page, svg_allocate, svg_free};
+    s_measure_tables = 0;
+    return yonder_svg_bbox(r->m, g.page.way.doc, r->env.cascade, r->tree, generation, zoom, r->node, &scratch,
+                           NULL, NULL, r->box) == SVG_OK;
+}
+static void svg_measure_key_cases(void)
+{
+    probe_page("<!doctype html><style>body{margin:0}svg{display:block}</style>"
+        "<svg id=root width=200 height=100><polyline id=p points='10,10 30,40' /></svg>", false);
+    MeasureRead r = {0};
+    uint64_t layouts = 0, us = 0;
+    r.tree = layout_current(g.page.way.doc, &r.env, &layouts, &us);
+    os64_html_node_t *p = probe_id("p");
+    r.node = p;
+    r.m = yonder_svg_measures_create(&(os64_geometry_memory_t){&g.page, measure_table_alloc, svg_free});
+    bool ok = r.tree && p && r.m;
+    uint32_t zoom = r.env.zoom;
+    check(ok && measure_read(&r, 7, zoom) && s_measure_tables == 1 && r.box[0] == 10 && r.box[2] == 20 &&
+              measure_read(&r, 7, zoom) && s_measure_tables == 0,
+          "SVG measure scenes: a read with the key unchanged makes no table");
+    check(ok && measure_read(&r, 8, zoom) && s_measure_tables == 1,
+          "SVG measure scenes: another generation makes the table again");
+    check(ok && measure_read(&r, 8, zoom + 100) && s_measure_tables == 1,
+          "SVG measure scenes: another zoom makes the table again");
+    check(ok && measure_read(&r, 0, zoom) && s_measure_tables == 1 && measure_read(&r, 0, zoom) &&
+              s_measure_tables == 1,
+          "SVG measure scenes: generation 0 keeps no table");
+    // The root's content box as another layout would give it.
+    flow_box_t *rb = ok ? (flow_box_t *)flow_box_for(r.tree, probe_id("root")) : NULL;
+    bool kept = rb && measure_read(&r, 9, zoom) && measure_read(&r, 9, zoom) && s_measure_tables == 0;
+    if (rb)
+        rb->content.w += 1;
+    check(kept && measure_read(&r, 9, zoom) && s_measure_tables == 1,
+          "SVG measure scenes: a root box of another size makes the table again");
+    if (rb)
+        rb->content.w -= 1;
+    // A change to the document moves its version, whatever the cascade.
+    check(ok && measure_read(&r, 10, zoom) &&
+              os64_html_set_attr(g.page.way.doc, p, "points", "50,10 90,40", 11) >= 0 &&
+              measure_read(&r, 10, zoom) && s_measure_tables == 1 && r.box[0] == 50 && r.box[2] == 40,
+          "SVG measure scenes: the document's next version makes the table again");
+    yonder_svg_measures_free(r.m);
     probe_drop();
 }
 
@@ -264,6 +362,15 @@ static void frames_svg_measure_cases(void)
           "frames SVG measure: a frame's rect measures from its layout, into the frame's SVGRect");
     if (!os64_streq(probe_text_of("r"), "10,15,40,20 theirs"))
         fprintf(stderr, "frames SVG measure: '%s'\n", probe_text_of("r"));
+    // The measure gave the frame's window back: a frame added after it is
+    // made in the same cluster, which a window still lent refuses.
+    (void)frames_js("var b=document.createElement('iframe');b.id='b';b.srcdoc='<p id=q>here</p>';"
+                    "document.body.appendChild(b)");
+    frames_scripts_settle();
+    check(frames_js("var q=document.getElementById('b').contentDocument.getElementById('q');"
+                    "document.getElementById('r').textContent=q?q.textContent:'none'") &&
+              os64_streq(probe_text_of("r"), "here"),
+          "frames SVG measure: the frame's window is given back, so a frame added after is made");
     // In the task that removes the frame, and in a later one.
     check(frames_js("document.getElementById('a').remove();document.getElementById('r').textContent="
                     "(function(){try{var b=held.getBBox();return [b.x,b.y,b.width,b.height].join()}"
