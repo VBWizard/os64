@@ -25745,8 +25745,8 @@ static size_t script_text_rects(void *, const os64_html_node_t *, size_t, size_t
                                 os64_dom_geometry_stats_t *);
 static os64_geometry_status_t script_svg_hit(void *, const os64_html_node_t *, double, double,
     const os64_geometry_memory_t *, bool (*)(void *), void *, bool *, os64_dom_geometry_stats_t *);
-static os64_geometry_status_t script_svg_measure(void *, const os64_html_node_t *, const os64_geometry_memory_t *,
-    bool (*)(void *), void *, os64_dom_svg_box_t *, os64_dom_geometry_stats_t *);
+static os64_geometry_status_t script_svg_measure(void *, const os64_html_node_t *, const os64_dom_svg_query_t *,
+    const os64_geometry_memory_t *, bool (*)(void *), void *, os64_dom_svg_answer_t *, os64_dom_geometry_stats_t *);
 static bool script_computed(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out);
 static bool script_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out);
 static uint64_t script_style_generation(void *opaque);
@@ -30292,20 +30292,22 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     }
 }
 
-// getBBox's and getComputedTextLength's provider: the box, and a text's
-// length, from the page's current layout, through the Page's measure
-// scenes (svg.h), made at its first measuring read and charged to its SVG
-// ledger; a text is laid out with the page's fonts, as its inline drawing
-// is, and the glyph cache is neither asked nor made, since a measure
-// places no glyph. A frame with nothing laid out draws nothing
-// and answers zeros, as its fill query answers false.
+// getBBox's, getComputedTextLength's and the per-character members'
+// provider: the box, a text's length and its characters, from the page's
+// current layout, through the Page's measure scenes (svg.h), made at its
+// first measuring read and charged to its SVG ledger; a text is laid out
+// with the page's fonts, as its inline drawing is, and the glyph cache is
+// neither asked nor made, since a measure places no glyph. A frame with
+// nothing laid out draws nothing and answers zeros and no characters, as
+// its fill query answers false.
 static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_node_t *node,
+                                                 const os64_dom_svg_query_t *query,
                                                  const os64_geometry_memory_t *memory, bool (*cancelled)(void *),
-                                                 void *cancel_context, os64_dom_svg_box_t *box,
+                                                 void *cancel_context, os64_dom_svg_answer_t *box,
                                                  os64_dom_geometry_stats_t *cost)
 {
     const os64_html_document_t *doc = opaque;
-    *box = (os64_dom_svg_box_t){0, 0, 0, 0, 0};
+    *box = (os64_dom_svg_answer_t){.none = true, .at = -1};
     if (!os64_html_owns_node(doc, node))
         return OS64_GEOMETRY_BAD_ARGUMENT;
     flow_env_t env;
@@ -30327,11 +30329,33 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
     uint64_t given = tree == s_measured.tree ? s_measured.tree_given : tree == p->tree ? p->tree_given : 0;
     double answer[4], length = 0;
     yonder_svg_text_t text = {page_fonts_hinted, p, s_env.text, NULL};
-    svg_status_t status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node,
-                                          memory, &text, cancelled, cancel_context, answer, &length);
+    svg_status_t status;
+    if (query->ask == OS64_DOM_SVG_BOX) {
+        status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node, memory, &text,
+                                 cancelled, cancel_context, answer, &length);
+        if (status == SVG_OK)
+            *box = (os64_dom_svg_answer_t){answer[0], answer[1], answer[2], answer[3], length, .none = true,
+                                           .at = -1};
+    } else {
+        static const yonder_svg_ask_t asks[] = {
+            [OS64_DOM_SVG_COUNT] = YONDER_SVG_COUNT, [OS64_DOM_SVG_CHAR] = YONDER_SVG_CHAR,
+            [OS64_DOM_SVG_SUBSTRING] = YONDER_SVG_SUBSTRING, [OS64_DOM_SVG_AT] = YONDER_SVG_AT};
+        if ((size_t)query->ask >= sizeof(asks) / sizeof(*asks))
+            return OS64_GEOMETRY_BAD_ARGUMENT;
+        yonder_svg_chars_query_t q = {asks[query->ask], query->index, query->count, query->x, query->y};
+        yonder_svg_chars_t c;
+        status = yonder_svg_chars(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node, memory, &text,
+                                  cancelled, cancel_context, &q, &c);
+        // The binding counts in an unsigned long; a table holds far fewer.
+        if (status == SVG_OK && c.count > UINT32_MAX)
+            status = SVG_LIMIT;
+        if (status == SVG_OK)
+            *box = (os64_dom_svg_answer_t){c.extent[0], c.extent[1], c.extent[2], c.extent[3], c.length,
+                                           {c.start[0], c.start[1]}, {c.end[0], c.end[1]}, (uint32_t)c.count,
+                                           c.none, (int32_t)c.at};
+    }
     switch (status) {
     case SVG_OK:
-        *box = (os64_dom_svg_box_t){answer[0], answer[1], answer[2], answer[3], length};
         return OS64_GEOMETRY_OK;
     case SVG_LIMIT:
         return OS64_GEOMETRY_LIMIT;
