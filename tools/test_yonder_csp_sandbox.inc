@@ -125,6 +125,53 @@ static void csp_root_cases(const char *mode) {
     loop_drop();
 }
 
+/* A PAGE ITS RESPONSE REFUSES AN ORIGIN HAS ONE OPAQUE IDENTITY, made when
+ * its word arrives (stream_take_word) and held by its Page: its origin,
+ * what its requests ask as, what its binding is given and what its blob
+ * URLs belong to are the same, so its own URLs are found by it, by its
+ * scripts and its host's doors, and not by its address's tuple or another
+ * opaque origin (BLOB_URLS.md § 6). Frames on: with frames off it runs
+ * none. */
+static void csp_root_blob_case(void) {
+    if (!s_frames_switch) return;
+    csp_page(WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS,"<p id=out>-</p><p id=u>-</p><script>"
+             "var u=URL.createObjectURL(new Blob(['own']));document.getElementById('u').textContent=u;"
+             "fetch(u).then(function(r){return r.text()})"
+             ".then(function(t){document.getElementById('out').textContent=t},"
+             "function(e){document.getElementById('out').textContent=e.name})</script>");
+    bool settled=csp_settled();
+    /* Its fetch of its own URL is answered from the entry by the fetch
+     * job, run here as the pool would. */
+    while (request_land("")) settled=csp_settled() && settled;
+    way_origin_t page, asks, requester, bound;
+    page_origin(&g.page,&page);
+    request_origin(&g.page,7,&asks);
+    const char *address=NULL;
+    bool told=yonder_scripts_requester(g.page.scripts,&requester,&address);
+    bool made=os64_dom_blob_origin(yonder_scripts_binding(g.page.scripts),&bound);
+    check(settled && page.opaque && page.id!=0 && told && made && way_origin_same(&page,&asks) &&
+          way_origin_same(&page,&requester) && way_origin_same(&page,&bound),
+          "csp sandbox (frames on): its origin, its requests', its binding's and its blob URLs' are one identity");
+    check(csp_out_is("own","blob"),"csp sandbox (frames on): its script reads its own blob URL");
+    char url[160];
+    snprintf(url,sizeof(url),"%s",probe_text_of("u"));
+    os64_dom_blob_store_t *store=yonder_scripts_blobs(g.page.scripts);
+    os64_dom_blob_answer_t door=OS64_DOM_BLOB_NONE, tuple_answer=OS64_DOM_BLOB_NONE, other_answer=OS64_DOM_BLOB_NONE;
+    os64_dom_blob_t *b=yonder_scripts_blob_take(g.page.scripts,url,&door);
+    os64_dom_blob_release(b);
+    way_origin_t tuple, other;
+    way_origin_of("http://fixture.test/final",0,&tuple);
+    check(os64_dom_host_opaque_origin(&other),"csp sandbox (frames on): another opaque origin is issued");
+    os64_dom_blob_t *t=os64_dom_blob_url_take(store,url,&tuple,&tuple_answer);
+    os64_dom_blob_t *o=os64_dom_blob_url_take(store,url,&other,&other_answer);
+    check(strncmp(url,"blob:null/",10)==0 && b!=NULL && door==OS64_DOM_BLOB_FOUND && t==NULL &&
+          tuple_answer==OS64_DOM_BLOB_OTHER && o==NULL && other_answer==OS64_DOM_BLOB_OTHER,
+          "csp sandbox (frames on): its host's door finds its URL, its address's tuple and another opaque origin do not");
+    os64_dom_blob_release(t);
+    os64_dom_blob_release(o);
+    loop_drop();
+}
+
 /* WHO A PAGE ITS RESPONSE REFUSES AN ORIGIN ASKS AS (f319 t_sa2, t_nav2):
  * its scripts' fetches as an opaque origin (frames on: with frames off it
  * runs none), and the link a person follows in it with no Referer and as
@@ -483,12 +530,19 @@ static void csp_root_src_script_case(void) {
                 if (os64_streq(script_jobs[k].job->url,"http://fixture.test/s.js")) job=script_jobs[k].job;
             if (job==NULL) (void)loop_settle();
         }
+        /* Asked before its binding is made, as the page's own opaque
+         * identity, which the binding is then given: the page still on its
+         * stream, its parse waiting for the script. */
+        way_origin_t own;
+        page_origin(g.stream.active ? &g.stream.page : &g.page,&own);
         snprintf(what,sizeof(what),"csp sandbox (frames on): its src script is asked %s",
-                 same ? "as its tuple, naming it" : "as an opaque origin, naming no Referer");
+                 same ? "as its tuple, naming it" : "as its page's opaque origin, naming no Referer");
         check(job!=NULL && (same ? !job->hooks.metadata.origin.opaque &&
                                    os64_streq(job->hooks.metadata.origin.host,"fixture.test") &&
                                    os64_streq(job->hooks.referrer,"http://fixture.test/final")
-                                 : job->hooks.metadata.origin.opaque && job->hooks.referrer[0]=='\0'),what);
+                                 : job->hooks.metadata.origin.opaque && own.id!=0 &&
+                                   way_origin_same(&job->hooks.metadata.origin,&own) &&
+                                   job->hooks.referrer[0]=='\0'),what);
         if (job!=NULL) (void)script_land("/s.js","0");
         (void)csp_settled();
         loop_drop();
@@ -686,6 +740,7 @@ static void csp_sandbox_cases(void) {
     csp_root_asks_cases(mode);
     csp_root_mixed_cases(mode);
     csp_root_worker_case();
+    csp_root_blob_case();
     csp_root_src_script_case();
     csp_root_media_case(mode);
     csp_root_download_case(mode);

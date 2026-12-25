@@ -6418,6 +6418,111 @@ static void door_storage_late_window_cases(door_settled_fn settled)
     door_check(settled(), "frames door late window: teardown returns every allocation");
 }
 
+/* WHOSE A BLOB URL IS (BLOB_URLS.md § 6): one store for the page's tree,
+ * and the owner of an entry the window that named it. A frame's window
+ * takes the URLs it named with it when its frame is removed (its
+ * descendants' with it) and when its context shows another window (its
+ * descendants' with it too); a discard that is no removal revokes nothing
+ * (libdom cannot tell the page's own teardown, which leaves the page on
+ * screen until the next is laid out, from the other reasons); and a kept
+ * window, the same window under its next document, keeps them. */
+static size_t door_blob_count(void) { return os64_dom_blob_store_usage(door_blobs).entries; }
+
+static void door_blob_owner_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_blobs = os64_dom_blob_store_new(0);
+    door_check(door_blobs && door_open(&page, true, true) && door_root(&page) &&
+        os64_dom_frames_wanted(page.cluster, door_act_wanted, NULL, &out) == OS64_JS_OK,
+        "frames door blob owner: a page with a store, its frames' removal watched");
+    const char *make = "URL.createObjectURL(new Blob(['x']));";
+    os64_html_document_t *first_doc = NULL;
+    os64_dom_child_t first = door_child_showing(&page, &page.a, "https://a.test/first",
+        "<!doctype html><body><iframe id=inner></iframe></body>", &first_doc);
+    os64_html_document_t *second_doc = NULL;
+    os64_dom_child_t second = door_child_showing(&page, &page.b, "https://b.test/second",
+        "<!doctype html><body><iframe id=deep></iframe></body>", &second_doc);
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding,
+        door_find(page.document->document, "one"), "first", &out).context;
+    os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding,
+        door_find(page.document->document, "two"), "second", &out).context;
+    os64_dom_child_t inner = door_child(&page, &page.a, "https://a.test/inner");
+    os64_dom_context_t *c3 = c1 && first_doc ? os64_dom_context_create(page.cluster, c1, inner.binding,
+        door_find(first_doc->document, "inner"), "inner", &out).context : NULL;
+    os64_dom_child_t deep = door_child(&page, &page.b, "https://b.test/deep");
+    os64_dom_context_t *c4 = c2 && second_doc ? os64_dom_context_create(page.cluster, c2, deep.binding,
+        door_find(second_doc->document, "deep"), "deep", &out).context : NULL;
+    door_check(c1 && c2 && c3 && c4, "frames door blob owner: two frames, each with a frame of its own");
+    door_run(page.realm, make, "frames door blob owner: the page names one");
+    door_run(first.realm, "URL.createObjectURL(new Blob(['a']));URL.createObjectURL(new Blob(['b']));",
+        "frames door blob owner: the first frame names two");
+    door_run(inner.realm, make, "frames door blob owner: its frame names one");
+    door_run(second.realm, make, "frames door blob owner: the second frame names one");
+    door_run(deep.realm, make, "frames door blob owner: its frame names one too");
+    door_check(door_blob_count() == 6, "frames door blob owner: six entries in the one store");
+
+    door_run(page.realm, "document.getElementById('one').remove();", "frames door blob owner: the first frame removed");
+    door_check(door_blob_count() == 3,
+        "frames door blob owner: a removed frame's window takes its URLs, and its descendant's, at the removal");
+    door_check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), true, &out) == OS64_JS_OK &&
+        door_blob_count() == 3, "frames door blob owner: the host's discard after it finds nothing more");
+
+    os64_dom_child_t next = door_child(&page, &page.b, "https://b.test/next");
+    door_check(os64_dom_context_replace(c2, 1, next.binding, &out) == OS64_JS_OK && door_blob_count() == 1,
+        "frames door blob owner: a navigated frame's old window takes its URLs, and its descendant's");
+    door_run(next.realm, make, "frames door blob owner: the window shown now names one");
+    door_check(os64_dom_context_discard(c2, 2, false, &out) == OS64_JS_OK && door_blob_count() == 2,
+        "frames door blob owner: a discard that is no removal revokes nothing");
+    door_close(&page);
+    os64_dom_blob_store_free(door_blobs);
+    door_blobs = NULL;
+    door_check(settled(), "frames door blob owner: teardown returns every allocation");
+
+    /* The kept window: its URLs survive the next document. */
+    door_blobs = os64_dom_blob_store_new(0);
+    door_check(door_blobs && door_open(&page, true, true) && door_root(&page), "frames door blob owner keep: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door blob owner keep: an initial context");
+    door_run(blank.child.realm, make, "frames door blob owner keep: the about:blank names one");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
+    door_check(parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door blob owner keep: kept for its next document");
+    if (parser) door_arrival_feed(parser, door_arrived_html);
+    door_check(door_blob_count() == 1, "frames door blob owner keep: the kept window keeps its URL");
+    os64_dom_child_t after = door_child(&page, &page.a, "https://a.test/after");
+    door_check(os64_dom_context_replace(blank.context, 2, after.binding, &out) == OS64_JS_OK && door_blob_count() == 0,
+        "frames door blob owner keep: and takes it when the frame shows another window");
+    door_close(&page);
+    os64_dom_blob_store_free(door_blobs);
+    door_blobs = NULL;
+    door_check(settled(), "frames door blob owner keep: teardown returns every allocation");
+
+    /* A host token is a binding's origin as a token of the cluster's is
+     * (frames.h, os64_dom_host_opaque_origin): issued, it binds; one with
+     * the bit that was never issued does not. */
+    way_origin_t token, forged;
+    door_check(os64_dom_host_opaque_origin(&token) && token.opaque && (token.id & OS64_DOM_HOST_TOKEN_BIT),
+        "frames door host token: issued with the bit");
+    forged = token;
+    forged.id = OS64_DOM_HOST_TOKEN_BIT | ((token.id & ~OS64_DOM_HOST_TOKEN_BIT) + 1000);
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door host token: a cluster");
+    DoorSandboxHeard heard = {0};
+    door_check(door_sandbox_child(&page, &token, door_child_html, WAY_SANDBOX_ORIGIN, &heard, NULL, &out).state ==
+        OS64_DOM_CHILD_ACTIVE, "frames door host token: an issued one binds a document its sandbox refuses an origin");
+    door_check(door_sandbox_child(&page, &forged, door_child_html, WAY_SANDBOX_ORIGIN, &heard, NULL, &out).state !=
+        OS64_DOM_CHILD_ACTIVE && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door host token: one never issued is refused");
+    forged.id = OS64_DOM_HOST_TOKEN_BIT;
+    door_check(door_sandbox_child(&page, &forged, door_child_html, WAY_SANDBOX_ORIGIN, &heard, NULL, &out).state !=
+        OS64_DOM_CHILD_ACTIVE && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door host token: the bit alone, which no token is, is refused");
+    door_close(&page);
+    door_check(settled(), "frames door host token: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -6478,4 +6583,5 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_sandbox_invariant_cases(settled);
     door_sandbox_door_cases(settled, cut, cut_end);
     door_sandbox_handler_keep_cases(settled);
+    door_blob_owner_cases(settled);
 }

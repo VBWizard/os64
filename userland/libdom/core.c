@@ -1231,13 +1231,38 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *cluster, os64_
     return admission;
 }
 
-/* Origin tokens belong to this cluster's namespace. A copied token supports
- * inherited origins; consuming a token does not reserve a binding or a realm. */
+/* Origin tokens belong to this cluster's namespace, below the host tokens'
+ * (OS64_DOM_HOST_TOKEN_BIT). A copied token supports inherited origins;
+ * consuming a token does not reserve a binding or a realm. */
 bool d_next_opaque_origin(uint64_t *serial, way_origin_t *out)
 {
-    if (!serial || !out || *serial == UINT64_MAX) return false;
+    if (!serial || !out || *serial >= OS64_DOM_HOST_TOKEN_BIT - 1) return false;
     *out = (way_origin_t){.opaque=true, .id=++*serial};
     return true;
+}
+
+/* The host tokens issued so far (frames.h, os64_dom_host_opaque_origin),
+ * counted without the bit; read by binding_origin_valid, so a binding is
+ * made only with one that was issued. */
+static uint64_t s_host_tokens;
+
+bool os64_dom_host_opaque_origin(way_origin_t *out)
+{
+    if (!out) return false;
+    uint64_t seen = __atomic_load_n(&s_host_tokens, __ATOMIC_RELAXED);
+    do {
+        if (seen >= OS64_DOM_HOST_TOKEN_BIT - 1) return false;
+    } while (!__atomic_compare_exchange_n(&s_host_tokens, &seen, seen + 1, true, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
+    *out = (way_origin_t){.opaque = true, .id = OS64_DOM_HOST_TOKEN_BIT | (seen + 1)};
+    return true;
+}
+
+static bool host_token_issued(uint64_t id)
+{
+    uint64_t serial = id & ~OS64_DOM_HOST_TOKEN_BIT;
+    return (id & OS64_DOM_HOST_TOKEN_BIT) && serial != 0 &&
+        serial <= __atomic_load_n(&s_host_tokens, __ATOMIC_RELAXED);
 }
 
 bool d_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
@@ -1260,13 +1285,14 @@ void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence)
 
 /* Whether `origin` may be a binding's, made with sandbox word `sandbox`. A
  * document whose word refuses it an origin (WAY_SANDBOX_ORIGIN) has an
- * opaque one, whichever path makes it (IFRAME.md § Sandbox, invariant 2). */
+ * opaque one, whichever path makes it (IFRAME.md § Sandbox, invariant 2). An
+ * opaque one is a token the cluster issued or a host token issued. */
 static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_origin_t *origin, uint32_t sandbox)
 {
     if (!origin) return false;
     if ((sandbox & WAY_SANDBOX_ORIGIN) && !origin->opaque) return false;
     if (origin->opaque)
-        return origin->id && origin->id <= cluster->opaque_origin_serial &&
+        return origin->id && (origin->id <= cluster->opaque_origin_serial || host_token_issued(origin->id)) &&
             !origin->scheme[0] && !origin->host[0] && !origin->port;
     if (origin->id || origin->file || !os64_memchr(origin->scheme, 0, sizeof(origin->scheme)) ||
         !os64_memchr(origin->host, 0, sizeof(origin->host))) return false;

@@ -2367,10 +2367,30 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
  * os64_dom_blob_store_free lets one go: the last frees the store, so
  * whichever of the page and its workers ends second frees it.
  * os64_dom_blob_url_take: the entry `url` names in this store (its
- * fragment ignored), a reference taken; NULL when it names none (never
- * made, revoked, another page's, not a blob: address). The standard takes
- * it where it parses the URL; BLOB_URLS.md § 1.3 says where each door
- * does. os64_dom_blob_store_usage: the bytes (counted as the bound counts
+ * fragment ignored), taken AS the origin `as`, a reference taken; NULL when
+ * it names none (never made, revoked, another page's, not a blob: address)
+ * and when its entry is of another origin than `as` (way_origin_same: an
+ * opaque one is found only by its own identity), which `*answer`, when not
+ * NULL, tells apart. A NULL `as` finds nothing. The standard takes it where
+ * it parses the URL; BLOB_URLS.md § 1.3 says where each door does, and
+ * § 6 the origin each asks as.
+ * os64_dom_blob_origin: the origin `dom`'s document names and takes blob
+ * URLs as: its document's origin, except an opaque one with no identity
+ * (way_origin_of's, as a standalone binding of a file: or data: address
+ * has), which is given a host token of its own the first time it is asked
+ * (frames.h, os64_dom_host_opaque_origin), so the binding finds the URLs it
+ * made and nobody else does. A host taking for a document with a binding
+ * asks as this. False, *out unchanged, for a NULL `dom` or no token left.
+ * os64_dom_blob_revoke_own: every entry `dom` named, revoked as
+ * revokeObjectURL revokes one (a holder keeps what it took): what the
+ * WINDOW's end does (BLOB_URLS.md § 6's owner rule), which libdom sees for
+ * a frame's window, and its descendants', when the frame's context shows
+ * another window or the frame is removed. A window whose end libdom cannot
+ * see is the host's to revoke, while it still holds the store: a worker's
+ * binding at the worker's end, and a frame's descendants it discards ahead
+ * of that frame's next document. A binding that named nothing walks
+ * nothing.
+ * os64_dom_blob_store_usage: the bytes (counted as the bound counts
  * them) and entries named now, and
  * how many times createObjectURL was refused because naming the Blob
  * would have taken the store past its bound (the page's record says so:
@@ -2382,7 +2402,15 @@ typedef struct os64_dom_blob os64_dom_blob_t;
 os64_dom_blob_store_t *os64_dom_blob_store_new(size_t max);
 os64_dom_blob_store_t *os64_dom_blob_store_hold(os64_dom_blob_store_t *store);
 void os64_dom_blob_store_free(os64_dom_blob_store_t *store);
-os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char *url);
+typedef enum {
+    OS64_DOM_BLOB_FOUND = 0,
+    OS64_DOM_BLOB_NONE,   /* no entry: never made, revoked, not a blob: address */
+    OS64_DOM_BLOB_OTHER,  /* an entry of another origin than the taker's */
+} os64_dom_blob_answer_t;
+os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char *url, const way_origin_t *as,
+                                        os64_dom_blob_answer_t *answer);
+bool os64_dom_blob_origin(os64_dom_t *dom, way_origin_t *out);
+void os64_dom_blob_revoke_own(os64_dom_t *dom);
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob);
 void os64_dom_blob_release(os64_dom_blob_t *blob);
 const uint8_t *os64_dom_blob_bytes(const os64_dom_blob_t *blob);

@@ -17,7 +17,8 @@ static Page *tree_frame(Page *parent, const os64_html_node_t *frame, const char 
     child->state=os64_page_state_create(child->way.doc,0);
     child->scripting=child->modern=true;
     os64_strcopy(child->way.url,sizeof(child->way.url),"http://fixture.test/frame");
-    child->scripts=scripts_host(child->way.doc,child->state,child->way.url,false,child->serial,NULL,true,child->sandbox);
+    child->scripts=scripts_host(child->way.doc,child->state,child->way.url,false,child->serial,NULL,true,child->sandbox,
+                                child->sandbox_origin);
     return child;
 }
 

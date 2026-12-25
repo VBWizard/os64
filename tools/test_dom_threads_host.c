@@ -221,7 +221,8 @@ static void worker_report(void *opaque, os64_dom_link_t worker, const os64_dom_w
 }
 
 /* A blob: URL the worker was sent, taken as yonder's start takes a blob
- * worker script: natively, on this thread, racing the window's revoke. */
+ * worker script: natively, on this thread, as the worker's origin (the
+ * page's), racing the window's revoke. */
 static void worker_take_blob(Pair *p, const uint8_t *pack, size_t length)
 {
     const char *at = memmem(pack, length, "blob:", 5);
@@ -231,7 +232,9 @@ static void worker_take_blob(Pair *p, const uint8_t *pack, size_t length)
     char url[256];
     memcpy(url, at, n);
     url[n] = '\0';
-    os64_dom_blob_t *blob = os64_dom_blob_url_take(p->blobs, url);
+    way_origin_t as;
+    way_origin_of("https://page.test/w.js", 0, &as);
+    os64_dom_blob_t *blob = os64_dom_blob_url_take(p->blobs, url, &as, NULL);
     if (blob != NULL) {
         if (os64_dom_blob_length(blob) > 0 && os64_dom_blob_bytes(blob)[0] == 'x') p->blob_takes++;
         os64_dom_blob_release(blob);
