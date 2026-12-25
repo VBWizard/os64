@@ -133,6 +133,56 @@ static void workers_blob_case(void) {
     workers_page_drop();
 }
 
+/* Whose a worker's blob URL is (BLOB_URLS.md § 6): a dedicated worker of
+ * the page's origin and its page find each other's, and the worker's goes
+ * when the worker ends; a data: worker's origin is opaque, so it finds its
+ * own URL and not the page's, and the page does not find its URL. */
+#define WORKERS_BLOB_READ "function(u){return fetch(u).then(function(r){return r.text()}," \
+    "function(e){return e.name})}"
+/* workers_settle, every request out run as the pool would (a blob: fetch
+ * with an entry is answered by the fetch job, from the entry), until a
+ * settle leaves none out. */
+static bool workers_blob_settle(void) {
+    for(int round=0;round<64;round++) {
+        if(!workers_settle()) return false;
+        if(!request_land("")) return true;
+        while(request_land("")) {}
+    }
+    return false;
+}
+static void workers_blob_owner_case(void) {
+    workers_page("<p id=out>before</p><script>var read=" WORKERS_BLOB_READ ",mine;"
+        "var pu=URL.createObjectURL(new Blob(['page']));var w=new Worker('pair.js');"
+        "w.onmessage=function(e){mine=e.data.mine;read(mine).then(function(t){"
+        "document.getElementById('out').textContent=e.data.read+'|'+t;w.terminate()})};w.postMessage(pu)</script>");
+    check(script_land("/pair.js","var read=" WORKERS_BLOB_READ ";onmessage=function(e){"
+        "var mine=URL.createObjectURL(new Blob(['worker']));"
+        "read(e.data).then(function(t){postMessage({mine:mine,read:t})})}"),
+        "workers blob: the pair's worker script is landed");
+    check(workers_blob_settle(),"workers blob: the pair comes to rest");
+    check(probe_text_is("out","page|worker"),"workers blob: a worker and its page find each other's URL");
+    for(int i=0;i<2000 && yonder_workers_counts(s_workers).live!=0;i++) { workers_turn(); link_nap(); }
+    check(yonder_workers_counts(s_workers).live==0 &&
+          yonder_scripts_address(g.page.scripts,"javascript:void(read(mine).then(function(t){"
+              "document.getElementById('out').textContent='after '+t}))",NULL) &&
+          workers_blob_settle() && probe_text_is("out","after TypeError"),
+          "workers blob: the worker's URL goes with the worker");
+    workers_page_drop();
+
+    workers_page("<p id=out>before</p><script>var read=" WORKERS_BLOB_READ ";"
+        "var pu=URL.createObjectURL(new Blob(['page']));var w=new Worker('data:text/javascript,0');"
+        "w.onmessage=function(e){read(e.data.mine).then(function(t){"
+        "document.getElementById('out').textContent=e.data.read+'|'+t})};w.postMessage(pu)</script>");
+    check(script_land("data:text/javascript,0","var read=" WORKERS_BLOB_READ ";onmessage=function(e){"
+        "var mine=URL.createObjectURL(new Blob(['worker']));"
+        "read(mine).then(function(own){read(e.data).then(function(t){postMessage({mine:mine,read:own+'|'+t})})})}"),
+        "workers blob: the data: worker's script is landed");
+    check(workers_blob_settle(),"workers blob: the data: worker comes to rest");
+    check(probe_text_is("out","worker|TypeError|TypeError"),
+          "workers blob: a data: worker finds its own URL alone, and its page does not find it");
+    workers_page_drop();
+}
+
 /* The window's leave with a worker mid-loop and one whose script never
  * came: both end, every thread is joined, nothing is left. */
 static void workers_leave_case(void) {
@@ -368,6 +418,7 @@ static void worker_page_cases(void) {
     workers_frame_owner_case();
     workers_bound_case();
     workers_blob_case();
+    workers_blob_owner_case();
     workers_missing_case();
     workers_leave_case();
     workers_fetch_case();

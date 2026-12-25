@@ -729,8 +729,8 @@ mutants = [
      '    if (t != &s_web) {\n        frame_owes(p);\n        return;\n    }\n    s_web.moved = true;',
      '    (void)p; (void)t;\n    s_web.moved = true;', FRAME_FONTS),
     ('a-frame-asks-as-its-root', YONDER,
-     '    job->blob = os64_dom_blob_url_take(page_blobs(p), url);\n    way_origin_t from;\n    request_origin(p, 0, &from);\n    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);',
-     '    job->blob = os64_dom_blob_url_take(page_blobs(p), url);\n    way_origin_t from;\n    request_origin(&g.page, 0, &from);\n    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);', FRAME_FONTS),
+     '    job->blob = yonder_scripts_blob_take(page_host(p), url, NULL);\n    way_origin_t from;\n    request_origin(p, 0, &from);\n    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);',
+     '    job->blob = yonder_scripts_blob_take(page_host(p), url, NULL);\n    way_origin_t from;\n    request_origin(&g.page, 0, &from);\n    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);', FRAME_FONTS),
     ('a-frame-failure-is-the-roots', YONDER,
      '    return t == &s_web ? g.page.diag : p->diag;',
      '    (void)t; (void)p;\n    return g.page.diag;', FRAME_FONTS),
@@ -751,8 +751,8 @@ mutants = [
      '    s_frames_layout_owed = left || again;',
      '    s_frames_layout_owed = left;', FRAME_FONTS),
     ('a-frames-blob-store-is-not-its-members', YONDER,
-     '    return yonder_scripts_blobs(page_host(p));',
-     '    return yonder_scripts_blobs(page_scripts(p));', FRAME_FONTS),
+     '    job->blob = yonder_scripts_blob_take(page_host(p), url, NULL);\n    way_origin_t from;',
+     '    job->blob = yonder_scripts_blob_take(page_scripts(p), url, NULL);\n    way_origin_t from;', FRAME_FONTS),
     # One door from a Page to its host (page_host): each Page site that
     # forgets a frame's member, and the frame's turn that runs what is owed it.
     ('a-frames-sheet-verdict-is-not-owed-its-member', YONDER,
