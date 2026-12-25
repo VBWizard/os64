@@ -2047,6 +2047,11 @@ uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *s)
     return s != NULL && s->kept != NULL && !s->dead ? os64_dom_cluster_frames_removed(s->kept->cluster) : 0;
 }
 
+uint64_t yonder_scripts_quiet_acts(const yonder_scripts_t *s)
+{
+    return s != NULL && s->kept != NULL && !s->dead ? os64_dom_cluster_quiet_acts(s->kept->cluster) : 0;
+}
+
 bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 {
     return s != NULL && s->frames_failed && !s->dead;

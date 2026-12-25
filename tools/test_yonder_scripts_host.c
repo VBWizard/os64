@@ -14566,6 +14566,25 @@ static void timing_window_cases(void) {
         "timing: after its load, the page reads every milestone");
     loop_drop();
 }
+/* performance.memory reads the page's own runtime: its used and total no
+ * more than the heap yonder holds, and its limit the engine's, which is
+ * the heap yonder made less the runtime's own storage. */
+static void memory_window_case(void) {
+    fake_reset();
+    clock_us=10000000;
+    loop_page("<p id=out>start</p><script>var m=performance.memory;"
+        "document.getElementById('out').textContent=[m.usedJSHeapSize>0,m.usedJSHeapSize<=m.totalJSHeapSize,"
+        "m.totalJSHeapSize<=m.jsHeapSizeLimit,m.jsHeapSizeLimit].join();</script>");
+    check(loop_settle() && g.page.tree!=NULL,"memory: the page arrives");
+    os64_js_collector_t collector={0};
+    yonder_scripts_collector(g.page.scripts,&collector);
+    char want[96];
+    os64_snprintf(want,sizeof(want),"true,true,true,%lu",(unsigned long)collector.limit);
+    check(collector.limit>0 && collector.limit<yonder_scripts_memory_bytes(g.page.scripts) && probe_text_is("out",want),
+          "memory: a page's script reads its own heap, its limit the engine's");
+    if(!probe_text_is("out",want)) fprintf(stderr,"memory: %s, want %s\n",probe_text_of("out"),want);
+    loop_drop();
+}
 /* A page from disk: its navigation begins before the read, and its
  * response is the read. */
 static void timing_file_case(void) {
@@ -14629,6 +14648,7 @@ static void storage_cases(void) {
     storage_orphan_cases();
     cookie_file_cases();
     timing_window_cases();
+    memory_window_case();
     timing_redirect_case();
     timing_file_case();
     timing_fetch_case();

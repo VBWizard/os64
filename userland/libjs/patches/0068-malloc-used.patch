@@ -1,0 +1,170 @@
+# The bytes the engine's blocks hold, counted as they go, for
+# performance.memory's usedJSHeapSize (libdom performance.c): the engine's
+# own allocator kept only a used-block count per arena, so the sum was a
+# walk. Two counters in JSMallocContext, one add in each path: a small
+# block adds its size class when its arena gives it out and takes it back
+# in __js_free, the size read from the size class its header names (a
+# small realloc that outgrows its class is a malloc and a free, one that
+# fits changes nothing); a large block adds the host's
+# usable size of it (the block its header begins) when made, takes it at
+# free, and a large realloc moves it by the difference. JS_GetMallocUsed is
+# their sum. JS_WalkMallocSmallUsed gives the small part walked from every
+# arena beside the count, for tests. THE TEARDOWN IS REPORTED, NEVER
+# ASSERTED: JS_SetMallocUsedAtTeardown names where a JS_FreeRuntime run to
+# its end writes what is still counted given out once everything is freed, just before it
+# frees the runtime, so a block some page leaks cannot turn a page's close
+# into a crash; libjs's runtime and libdom's suites fail on a nonzero
+# remainder (runtime.c, OS64_JS_TEARDOWN_CHECK), a shipped program reads it
+# and carries on. Under ASan every block is large (upstream's
+# JS_MALLOC_LARGE_BLOCKS_ONLY), so the walk reads 0 there.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -312,6 +312,12 @@
+     /* callbacks to the host malloc */
+     JSMallocFunctions mf;
+     JSMallocState malloc_state;
++    /* os64: the bytes of the blocks given out and not yet freed
++       (JS_GetMallocUsed): a small block counts its size class, a large one
++       the host's usable size of it. Where the runtime's remainder is
++       written just before the runtime goes (JS_SetMallocUsedAtTeardown). */
++    size_t used_small, used_large;
++    size_t *used_at_teardown;
+ } JSMallocContext;
+ 
+ /* end JS Malloc */
+@@ -1686,12 +1692,20 @@
+     return ar;
+ }
+ 
++/* os64: what a large block counts in used_large, the host's usable size of
++   it (the block its header begins); 0 from a host that gives none. */
++static inline size_t js_malloc_large_bytes(JSMallocContext *s, const void *lb)
++{
++    return s->mf.js_malloc_usable_size ? s->mf.js_malloc_usable_size(lb) : 0;
++}
++
+ static no_inline void *js_malloc_large(JSMallocContext *s, size_t size)
+ {
+     JSMallocLargeBlockHeader *b;
+     b = s->mf.js_malloc(&s->malloc_state, sizeof(JSMallocLargeBlockHeader) + size);
+     if (!b)
+         return NULL;
++    s->used_large += js_malloc_large_bytes(s, b);
+     b->header.u.block_idx = FREE_NIL;
+     b->header.block_size_idx = 0xff; /* fail safe */
+ #ifdef JS_MALLOC_USE_ITER
+@@ -1733,6 +1747,7 @@
+             ar->first_free_block = b->u.free_next;
+             b->u.block_idx = block_idx;
+             ar->n_used_blocks++;
++            s->used_small += block_size;
+             if (unlikely(ar->n_used_blocks == ar->n_blocks)) {
+                 list_del(&ar->free_link);
+             }
+@@ -1762,6 +1777,7 @@
+ #ifdef JS_MALLOC_USE_ITER
+             list_del(&lb->link);
+ #endif
++            s->used_large -= js_malloc_large_bytes(s, lb);
+             s->mf.js_free(&s->malloc_state, lb);
+         }
+     } else {
+@@ -1769,6 +1785,8 @@
+         unsigned int block_size_idx = b->block_size_idx;
+         unsigned int block_size = js_malloc_block_sizes[block_size_idx];
+         JSMallocArena *ar = (JSMallocArena *)((uint8_t *)b - block_size * block_idx - sizeof(JSMallocArena));
++        /* os64: the size class the block's header names */
++        s->used_small -= block_size;
+         b->u.free_next = ar->first_free_block;
+         ar->first_free_block = block_idx;
+ #ifdef JS_MALLOC_USE_ITER
+@@ -1802,10 +1820,12 @@
+             return __js_malloc(s, size);
+         } else {
+             JSMallocLargeBlockHeader *lb, *new_lb;
++            size_t old_bytes;
+             lb = container_of(ptr, JSMallocLargeBlockHeader, header.user_data);
+ #ifdef JS_MALLOC_USE_ITER
+             list_del(&lb->link);
+ #endif
++            old_bytes = js_malloc_large_bytes(s, lb);
+             new_lb = s->mf.js_realloc(&s->malloc_state, lb, sizeof(JSMallocLargeBlockHeader) + size);
+             if (!new_lb) {
+ #ifdef JS_MALLOC_USE_ITER
+@@ -1814,6 +1834,7 @@
+ #endif
+                 return NULL;
+             }
++            s->used_large += js_malloc_large_bytes(s, new_lb) - old_bytes;
+             new_lb->header.u.block_idx = FREE_NIL;
+             new_lb->header.block_size_idx = 0xff; /* fail safe */
+ #ifdef JS_MALLOC_USE_ITER
+@@ -2440,6 +2461,36 @@
+     rt->malloc_ctx.malloc_state.malloc_limit = limit;
+ }
+ 
++/* os64: the blocks given out and not freed, counted as they go */
++size_t JS_GetMallocUsed(JSRuntime *rt)
++{
++    return rt->malloc_ctx.used_small + rt->malloc_ctx.used_large;
++}
++
++/* os64: the small blocks' part of it found by walking every arena, beside
++   the count kept; a walk, so a test's and never a hot path's */
++void JS_WalkMallocSmallUsed(JSRuntime *rt, size_t *counted, size_t *walked)
++{
++    JSMallocContext *s = &rt->malloc_ctx;
++    struct list_head *el;
++    size_t sum = 0;
++    int block_size_idx;
++
++    for(block_size_idx = 0; block_size_idx < JS_MALLOC_BLOCK_SIZE_COUNT; block_size_idx++) {
++        list_for_each(el, &s->arena_list[block_size_idx]) {
++            JSMallocArena *ar = list_entry(el, JSMallocArena, link);
++            sum += (size_t)ar->n_used_blocks * js_malloc_block_sizes[block_size_idx];
++        }
++    }
++    *counted = s->used_small;
++    *walked = sum;
++}
++
++void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out)
++{
++    rt->malloc_ctx.used_at_teardown = out;
++}
++
+ /* use -1 to disable automatic GC */
+ void JS_SetGCThreshold(JSRuntime *rt, size_t gc_threshold)
+ {
+@@ -3246,6 +3297,11 @@
+     }
+ #endif
+ 
++    /* os64: what is still counted given out once everything is freed,
++       reported where the host asked and never asserted: a block some page
++       leaks must not turn its teardown into a crash */
++    if (rt->malloc_ctx.used_at_teardown)
++        *rt->malloc_ctx.used_at_teardown = rt->malloc_ctx.used_small + rt->malloc_ctx.used_large;
+     {
+         JSMallocState ms = rt->malloc_ctx.malloc_state;
+         rt->malloc_ctx.mf.js_free(&ms, rt);
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -455,6 +455,17 @@
+ /* info lifetime must exceed that of rt */
+ void JS_SetRuntimeInfo(JSRuntime *rt, const char *info);
+ void JS_SetMemoryLimit(JSRuntime *rt, size_t limit);
++/* os64: the bytes of the blocks the engine has given out and not freed: a
++   small block's size class, a large block's usable size from the host.
++   Two loads. Garbage not yet collected is counted. */
++size_t JS_GetMallocUsed(JSRuntime *rt);
++/* os64: the small blocks' part of that count (counted) beside the same
++   figure walked from every arena (walked): a walk, for tests. */
++void JS_WalkMallocSmallUsed(JSRuntime *rt, size_t *counted, size_t *walked);
++/* os64: where a teardown that runs to its end writes what is still counted
++   given out once everything is freed, just before it frees the runtime;
++   one that stops early, and NULL, write nothing. Never an assertion. */
++void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out);
+ void JS_SetGCThreshold(JSRuntime *rt, size_t gc_threshold);
+ /* use 0 to disable maximum stack size check */
+ void JS_SetMaxStackSize(JSRuntime *rt, size_t stack_size);

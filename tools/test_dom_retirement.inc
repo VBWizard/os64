@@ -61,6 +61,12 @@ static void retirement_reentry_cases(void)
         "(()=>{let form=new FormData();form.append('a','1');form.append('b','2');"
         "form.forEach(()=>{calls++;retire()})})()"
     };
+    /* A port's post and a channel made after their own window retired are
+     * the owner's door's INERT answers (internal.h § THE OWNER'S DOOR): no
+     * throw, and still nothing transferred or delivered. The rest refuse. */
+    static const bool answered[] = {false, false, true, true, true, false, false, false};
+    _Static_assert(sizeof(answered) / sizeof(answered[0]) == sizeof(operations) / sizeof(operations[0]),
+                   "an answer for each operation");
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; ++policy) {
         for (size_t i = 0; i < sizeof(operations)/sizeof(operations[0]); ++i) {
             os64_js_config_t config = fixture_config();
@@ -89,13 +95,15 @@ static void retirement_reentry_cases(void)
                 snprintf(source, sizeof(source), STORAGE_ASSERT
                     "globalThis.channel=new MessageChannel();globalThis.buffer=new ArrayBuffer(16);"
                     "globalThis.calls=0;"
-                    "let refused=false;try{%s}catch(e){refused=e.name==='InvalidStateError'}"
-                    "assert(refused,'conversion or callback retirement must refuse work');"
+                    "let refused='none';try{%s}catch(e){refused=e.name}"
+                    "assert(refused==='%s','conversion or callback retirement: '+refused);"
                     "assert(buffer.byteLength===16,'refusal must not detach transfers');"
                     "assert(calls<=1,'later data callbacks must recheck their realm');"
-                    "channel.port1.close();channel.port2.close();", operations[i]);
+                    "channel.port1.close();channel.port2.close();", operations[i],
+                    answered[i] ? "none" : "InvalidStateError");
                 char name[100];
-                snprintf(name, sizeof(name), "retirement reentry: operation %zu refuses without transfer", i);
+                snprintf(name, sizeof(name), "retirement reentry: operation %zu %s without transfer", i,
+                         answered[i] ? "answers" : "refuses");
                 realm_script(retirement_realms[1], source, name);
                 check(os64_dom_message_next(f.binding) == UINT64_MAX && !os64_dom_message_fire(f.binding, &out),
                       "retirement reentry: no host message delivery");
@@ -302,8 +310,9 @@ static void dom_retirement_cases(void)
                 "C.observed.setAttribute('data-first','1');"
                 "queueMicrotask(B.deadTask);B.queueMicrotask(C.microLive);queueMicrotask(C.microLive);"
                 "for(const w of [B,A,C])w.host.appendChild(w.document.createElement('i'));pulse();"
-                "let converted=0;assert(refused(()=>B.setTimeout(C.timerLive,{valueOf(){"
-                "converted++;getterTarget.dispatchEvent(new Event('life'));return 0}})));"
+                "let converted=0;assert(B.setTimeout(C.timerLive,{valueOf(){"
+                "converted++;getterTarget.dispatchEvent(new Event('life'));return 0}})===0,"
+                "'a window gone during the conversion answers no timer');"
                 "assert(converted===1,'timer converts delay before checking reentrant departure');"
                 "assert(eventLog.join()==='tail','getter retires returned callback realm: '+eventLog);eventLog=[];"
                 "swapTarget.dispatchEvent(new Event('life'));"
@@ -358,16 +367,21 @@ static void dom_retirement_cases(void)
                 "retirement events: host getter and later listener recheck current activity");
             realm_script(retirement_realms[0],
                 "assert(taskLog.join()==='micro','microtask owners: '+taskLog);"
-                "assert(refused(()=>B.queueMicrotask(C.microLive)));"
-                "assert(refused(()=>B.setTimeout(C.timerLive,0)));"
-                "assert(refused(()=>B.requestAnimationFrame(C.rafLive)));"
-                "assert(refused(()=>B.requestIdleCallback(C.idleLive)));"
+                /* A retired window's members answer as Chrome's do (the
+                 * owner's door's INERT rows): no timer, frame or idle
+                 * callback, a port's post that sends nothing, a channel
+                 * made, and, in a cluster made without scheduled callback
+                 * settings, a queueMicrotask that queues nothing. */
+                "assert(B.queueMicrotask(C.microLive)===undefined);"
+                "assert(B.setTimeout(C.timerLive,0)===0);"
+                "assert(B.requestAnimationFrame(C.rafLive)===0);"
+                "assert(B.requestIdleCallback(C.idleLive)===0);"
                 "assert(B.postMessage('late','*')===undefined);"
-                "assert(refused(()=>B.channel.port1.postMessage('late')));"
+                "assert(B.channel.port1.postMessage('late')===undefined);"
                 "let serialized=0;let payload={get value(){serialized++;return 1}};"
                 "assert(B.postMessage(payload,'*')===undefined);"
-                "assert(refused(()=>B.channel.port1.postMessage(payload)));assert(serialized===0);"
-                "assert(refused(()=>new B.MessageChannel()));"
+                "assert(B.channel.port1.postMessage(payload)===undefined);assert(serialized===0,'serialized '+serialized);"
+                "assert(new B.MessageChannel() instanceof B.MessageChannel);"
                 "B.channel.port2.start();assert(B.missing()==='undefined');assert(C.missing()==='undefined');"
                 "assert(B.deadlineSaved.timeRemaining()===0&&!B.deadlineSaved.didTimeout);"
                 "const retainedInput=B.document.createElement('input');retainedInput.value='retained';"
@@ -393,7 +407,8 @@ static void dom_retirement_cases(void)
                 "globalThis.liveChannel=new MessageChannel();globalThis.portHeard=[];"
                 "liveChannel.port2.onmessage=e=>portHeard.push(e.data);"
                 "B.MessagePort.prototype.postMessage.call(liveChannel.port1,'live');"
-                "assert(refused(()=>MessagePort.prototype.postMessage.call(B.channel.port1,'dead')));",
+                /* A retired window's port posts nothing, its inert row. */
+                "assert(MessagePort.prototype.postMessage.call(B.channel.port1,'dead')===undefined);",
                 "retirement messages: borrowed methods follow receiver activity");
             check(os64_dom_message_fire(bindings[0], &out) && out.status == OS64_JS_OK,
                   "retirement messages: borrowed live port delivery succeeds");
@@ -464,9 +479,15 @@ static void dom_retirement_cases(void)
                 "let inactiveChild=B.document.createElement('span');B.inactiveTarget.appendChild(inactiveChild);"
                 "let plainWalk=B.document.createTreeWalker(B.inactiveTarget,1);assert(plainWalk.nextNode()===inactiveChild);"
                 "let lookups=0;let inactiveWalk=document.createTreeWalker(B.inactiveTarget,1,{get acceptNode(){lookups++;return C.filterLive}});"
-                "assert(refused(()=>inactiveWalk.nextNode())&&lookups===0);"
+                /* A retired window's document still has its tree, and a
+                 * live filter walks it, as Chrome walks a removed frame's
+                 * (walker.c filter_node). */
+                "let seen=inactiveWalk.nextNode();"
+                "assert(seen===inactiveChild&&lookups===1&&walkLog.join()==='C,C',"
+                "'a retired document walked: '+(seen&&seen.nodeName)+' '+lookups+' '+walkLog);"
                 "let movingWalk=document.createTreeWalker(root,1,{get acceptNode(){B.document.adoptNode(child);return C.filterLive}});"
-                "assert(refused(()=>movingWalk.nextNode())&&walkLog.join()==='C');"
+                "seen=movingWalk.nextNode();"
+                "assert(seen===child&&walkLog.join()==='C,C,C','a node adopted into it: '+(seen&&seen.nodeName)+' '+walkLog);"
                 "let iter=document.createNodeIterator(root,1,B.deadTask);assert(refused(()=>iter.nextNode()));"
                 "assert(taskLog.join()==='micro,timer,timeout-idle,raf,idle');",
                 "retirement traversal: gate filters by current target and function realm while pure traversal survives");

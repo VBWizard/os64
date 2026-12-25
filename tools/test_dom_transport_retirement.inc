@@ -187,7 +187,7 @@ static void dom_transport_retirement_cases(void)
             JS_FreeValue(bc, controller); JS_FreeValue(bc, bg);
             realm_script(realms[0],
                 "globalThis.deliveries=0;globalThis.finished=0;globalThis.streamResponse=null;"
-                "globalThis.refused=f=>{try{f();return false}catch(e){return e.name==='InvalidStateError'}};"
+                "globalThis.said=f=>{try{f();return 'none'}catch(e){return e.name}};"
                 "B.x.onload=B.x.onerror=B.x.onabort=B.x.ontimeout=()=>deliveries++;"
                 "fetch('/sibling').then(r=>r.text()).then(t=>{assert(t==='alive');finished++});",
                 "transport retirement: live sibling request and active callbacks");
@@ -210,13 +210,18 @@ static void dom_transport_retirement_cases(void)
                 if (mode == TR_FOREIGN_ABORT) transport_mark(&p[1]);
             } else if (mode == TR_RUN || mode == TR_RELEASE) {
                 realm_script(realms[0],
-                    "B.x.timeout=0;B.x.open('GET','/sync',false);assert(refused(()=>B.x.send()));"
+                    /* Retired while the host runs it: send() answers the
+                     * retired window's row. */
+                    "B.x.timeout=0;B.x.open('GET','/sync',false);var s=said(()=>B.x.send());assert(s==='NetworkError',s);"
                     "assert(B.x.responseText===''&&deliveries===0);",
                     "transport retirement: synchronous retirement refuses completion");
                 check(p[1].runs == 1 && p[1].releases == 1,
                       "transport retirement: synchronous loan released despite cleared provider");
             } else if (mode == TR_START || mode == TR_REFUSE || mode == TR_CLOCK) {
-                realm_script(realms[0], "assert(refused(()=>B.x.send('body')));assert(deliveries===0);",
+                /* The request was never sent, so its abort() has nothing
+                 * to end: it stays open (XHR § abort()). */
+                realm_script(realms[0], "var s=said(()=>B.x.send('body'));assert(s==='NetworkError',s);assert(deliveries===0);"
+                             "B.x.abort();assert(B.x.readyState===1,'aborted to '+B.x.readyState);",
                              "transport retirement: send cannot publish work after callback retirement");
                 check(p[1].cancels == (mode == TR_REFUSE ? 0u : 1u) &&
                       os64_dom_fetches_pending(p[1].binding) == 0,
@@ -277,7 +282,7 @@ static void dom_transport_retirement_cases(void)
                         "assert(B.x.status===200&&B.x.responseText==='part');"
                         "B.x.timeout=23;assert(B.x.timeout===23);"
                         "globalThis.savedText='';settledResponse.clone().text().then(t=>savedText=t);"
-                        "assert(refused(()=>XMLHttpRequest.prototype.open.call(B.x,'GET','/late')));"
+                        "assert(said(()=>XMLHttpRequest.prototype.open.call(B.x,'GET','/late'))==='none');"
                         "let a=new XMLHttpRequest();B.savedOpen.call(a,'GET','/borrowed');B.savedSend.call(a);",
                         "transport retirement: no synthetic events and borrowed XHR uses receiver owner");
                     realm_script(realms[0], "assert(savedText==='saved');",

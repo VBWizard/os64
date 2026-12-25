@@ -1828,7 +1828,12 @@ Timing's `mark`, `measure` (the L3 dictionary too), the entry lists and
 `clearMarks`/`clearMeasures`, `detail` a structured clone (§ P2b's rows;
 DataCloneError for what one refuses); the legacy `timing` and `navigation` objects
 and a `navigation` entry, which read the host's milestones whenever asked.
-The entry buffer is an engine object with no prototype that no page is
+A window's `memory` is a new MemoryInfo at each read (its prototype the
+realm's, with no interface object) holding the runtime's
+`os64_js_heap_used`, `os64_js_heap_bytes` and `os64_js_heap_limit`,
+a sample kept by the cluster and repeated for 50 ms on the host's clock,
+so every member reads one sample; a retired member's read is timed by a
+live member's clock, and with none live each read takes its own. The entry buffer is an engine object with no prototype that no page is
 handed, counted in C. Nothing else is recorded. `performance` and
 `screen.orientation` are plain event targets (§ Events).
 
@@ -2057,7 +2062,9 @@ QuotaExceededError), and
 `/dev/random`), written into the binding's scratch and copied into the
 array only when the host says every one is there: a host that refuses, or
 has no hook, is an OperationError, and the page never gets zeros or a
-short fill as randomness. A view is told by its class, and its buffer and
+short fill as randomness. A retired window's bytes are a live member of
+its cluster's host's, as Chrome fills for a removed frame
+(`d_crypto_entropy`). A view is told by its class, and its buffer and
 the buffer's resizability are read through the engine's own getters, taken
 before any page ran (a resizable buffer's view keeps the length it was made
 with in the engine's books, so it could not be filled whole), so nothing
@@ -2172,7 +2179,8 @@ and `d_origin_binding` for a question of origin, which a retired realm
 still answers until its page goes. `member_access` asks the second, so a
 retired caller is judged by its origin alone; each act it then reaches asks
 its own gate (`location_member`, `d_window_post_message`, the opened
-window's handle, the members' `d_require_active`).
+window's handle, the owner's door each member asks, `d_owner_live`, or
+`d_owner_look` for a member that goes on as a live window's).
 
 ### The media row
 

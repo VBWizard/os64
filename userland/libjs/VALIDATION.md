@@ -1619,6 +1619,23 @@ inside one case's time. `tools/test_dom_mutants.py`'s
 0064 stay hand mutants, as recorded above: one per guard of the script
 realm's test, and the hearer's fallback.
 
+## Strict native answers validation
+
+Patch 0065 adds `JS_NATIVE_ANSWER` at the two native returns.
+`tools/test_js_prepare.py` passes (7 tests): the placement pins, and the
+prepared engine compiled with and without the patch (host `cc -O2 -g`,
+debug prefix mapped) gives the same object bytes; by hand, the unpatched
+engine with one blank line added gives different bytes, so the compare
+sees a moved line. The DOM host's sanitized profile defines
+`OS64_JS_STRICT_NATIVE`, and its `frames-door` part passes there (1426
+checks, 0 failed), every native returning an exception with one pending.
+By hand, libdom's `d_inert` made to return `JS_EXCEPTION` for its zero
+rows stops that probe at the first such member, its message naming the
+native and its magic with the sanitizer's stack beneath. The engine
+identity (`OS64_JS_ENGINE_ID`) follows the prepared sources, so it
+changes with this patch and a bytecode blob cached before it is refused
+once.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)
