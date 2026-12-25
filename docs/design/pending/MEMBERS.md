@@ -490,7 +490,7 @@ Each family's reason:
 | The seven `aria...Element(s)` element reflections | Moved by R3: built for real in slice 2, for every agent (§ The aria element reflections); they are attribute reflection, which needs no accessibility tree |
 | `evaluate`, `createExpression`, `createNSResolver` | XPath. Nothing in the specification fails: a page calls `evaluate` and uses its result. An XPath engine is its own arc |
 | `caretPositionFromPoint`, `caretRangeFromPoint` | Hit testing to a text position, which yonder's layout does not answer |
-| `getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the nine SVGTextContentElement methods, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
+| `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, SVGTextContentElement's methods but `getComputedTextLength`, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories but `createSVGRect`, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
 | `attachInternals` | Form-associated custom elements: ElementInternals does not exist |
 | `computedStyleMap` | CSS Typed OM |
 | `setHTML` (Element, ShadowRoot), and the safe partial updates off the sampled set | The safe form needs a sanitizer (R6, question 4); Element's throw NotSupportedError under a Chrome agent (§ The sampled set) |
@@ -1494,9 +1494,11 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
 #### As built: the rest of the slice
 
 - **The uncounted range** is § Handler types beyond the mask as written:
-  event.c's `kUncounted` names 50 types past `D_EVENT_COUNT` (the 31
-  standard names, Pointer Lock's two, the body's nine, window's four, the
-  media elements' four), each with two flags, whether an `on<type>`
+  event.c's `kUncounted` names 49 types past `D_EVENT_COUNT` (the 31
+  standard names but `pointerrawupdate`, which the pointer raises and so
+  is a counted kind, `D_EVENT_POINTERRAWUPDATE`, since CLICK-2; Pointer
+  Lock's two, the body's nine, window's four, the media elements' four),
+  each with two flags, whether an `on<type>`
   content attribute is a handler for it and whether it is a
   WindowEventHandlers name and no GlobalEventHandlers one (window's and a
   body's, below). A record's kind is `type_kind`'s, found once a dispatch

@@ -24,7 +24,7 @@ static const char *const kinds[D_EVENT_COUNT] = {
     "pause", "ratechange", "volumechange", "fullscreenchange", "fullscreenerror",
     "transitionrun", "transitionstart", "transitionend", "transitioncancel",
     "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd",
-    "focusin", "focusout", "storage"
+    "focusin", "focusout", "storage", "pointerrawupdate"
 };
 /* A page's handler attributes are a bit per kind in an
  * os64_dom_handler_mask_t (os64_dom_handler_attributes, attribute_mask). */
@@ -51,7 +51,7 @@ enum {
     T_CONTENTVISIBILITYAUTOSTATECHANGE, T_CONTEXTLOST, T_CONTEXTMENU, T_CONTEXTRESTORED, T_CUECHANGE,
     T_DBLCLICK, T_DRAG, T_DRAGEND, T_DRAGENTER, T_DRAGLEAVE, T_DRAGOVER, T_DRAGSTART, T_DROP, T_FORMDATA,
     T_SCROLLEND, T_SECURITYPOLICYVIOLATION, T_SELECT, T_SELECTSTART, T_SELECTIONCHANGE, T_TOGGLE, T_WHEEL,
-    T_COPY, T_CUT, T_PASTE, T_POINTERRAWUPDATE,
+    T_COPY, T_CUT, T_PASTE,
     T_POINTERLOCKCHANGE, T_POINTERLOCKERROR,
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, T_PAGEHIDE, T_PAGESHOW, T_UNLOAD,
     T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED,
@@ -79,7 +79,7 @@ static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KIND
     U(T_SELECT) = {"select", T_ATTRIBUTE}, U(T_SELECTSTART) = {"selectstart", T_ATTRIBUTE},
     U(T_SELECTIONCHANGE) = {"selectionchange", T_ATTRIBUTE}, U(T_TOGGLE) = {"toggle", T_ATTRIBUTE},
     U(T_WHEEL) = {"wheel", T_ATTRIBUTE}, U(T_COPY) = {"copy", T_ATTRIBUTE}, U(T_CUT) = {"cut", T_ATTRIBUTE},
-    U(T_PASTE) = {"paste", T_ATTRIBUTE}, U(T_POINTERRAWUPDATE) = {"pointerrawupdate", T_ATTRIBUTE},
+    U(T_PASTE) = {"paste", T_ATTRIBUTE},
     /* Pointer Lock's, Document's own: no content attribute. */
     U(T_POINTERLOCKCHANGE) = {"pointerlockchange", 0}, U(T_POINTERLOCKERROR) = {"pointerlockerror", 0},
     /* WindowEventHandlers', window's and a body's. Chrome compiles no
@@ -283,11 +283,14 @@ static bool content_attribute(int kind)
 /* Whether on<type> is a handler on this page: the arc's types (SCROLL on,
  * the uncounted ones among them) only with the Modern Web switch on, so a
  * content attribute for one is an ordinary attribute with it off, as it
- * was before the arc; slotchange only with shadow trees' too. */
+ * was before the arc; slotchange only with shadow trees' too; and
+ * pointerrawupdate, [SecureContext] in Pointer Events, only on a secure
+ * page, where the pointer sends it (pointer.c). */
 static bool handler_on(const os64_dom_t *dom, int kind)
 {
     return has_handler_name(kind) && (kind < D_EVENT_SCROLL || dom->options.modern) &&
-        (kind != D_EVENT_SLOTCHANGE || dom->options.shadow_trees);
+        (kind != D_EVENT_SLOTCHANGE || dom->options.shadow_trees) &&
+        (kind != D_EVENT_POINTERRAWUPDATE || d_secure_context(dom));
 }
 
 /* A WindowEventHandlers name that is no GlobalEventHandlers one: window's
@@ -394,7 +397,7 @@ static const int kGlobalHandlers[] = {
 /* DocumentAndElementEventHandlers', on the element holders and Document. */
 static const int kClipboardHandlers[] = {T_COPY, T_CUT, T_PASTE};
 /* The GlobalEventHandlers name each holder lists later than the rest. */
-static const int kGlobalLate[] = {T_POINTERRAWUPDATE};
+static const int kGlobalLate[] = {D_EVENT_POINTERRAWUPDATE};
 /* WindowEventHandlers' names, window's and a body's. */
 static const int kWindowHandlers[] = {
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,

@@ -1,10 +1,11 @@
 # SVG text: drawn
 
 yonder draws an SVG's `<text>` and `<tspan>` in inline SVG, in SVG
-images, and in a canvas's `drawImage` of an SVG image. This is slice (a).
-Slice (b) is the measure: `getBBox` on text and tspan, and
-`getComputedTextLength`, read from the same layout the painter draws.
-The per-character members, `textLength` and `rotate` come after (b).
+images, and in a canvas's `drawImage` of an SVG image: slice (a). It
+measures them for a script, `getBBox` on a text, tspan or link and
+`getComputedTextLength`, from the layout the painter draws with: slice
+(b), § 9. The per-character members, `textLength` and `rotate` come
+next.
 DEBTS.md § SVG text lists what is still absent.
 
 The numbers here come from our own probe pages, drawn by Chrome 159 and
@@ -255,4 +256,65 @@ the shared allocator's trim frees every glyph no paint is using.
 - `tools/test_svg_glyphs.inc` (`--paint`): a glyph leaf paints exactly the
   pixels a nonzero path holding its outlines paints, in one batch and in several,
   filled and stroked, with every allocation refused.
-- `tools/pages/svg-text.html` is the page to judge by eye.
+- `tools/test_yonder_svg_text_measure.inc` (in the same suite) measures:
+  lengths and boxes as formulas in the face's measured advance, each
+  anchor, spacing both ways, tspans and links, a text in defs and through
+  a `use`, zoom, every omission's zeros, THE SAME PEN (a line's measured
+  length is the painter's pen travel over it, read from its pixels, for
+  positive and negative spacing, a tspan and each anchor), the cost of a
+  repeated read, and every allocation refused on both ledgers.
+- `tools/pages/svg-text.html` is the page to judge by eye; its measure
+  card draws each text's `getBBox` and a rule of its
+  `getComputedTextLength`.
+
+## 9. The measure
+
+`getBBox` and `getComputedTextLength` (SVG 2 § 11.10.2) are answered by
+the page's measure tables (`svg.h` § THE MEASURE SCENES): a read builds
+the table of every element of one `<svg>` once, from the scene the page's
+drawing is made from, and later reads find their row. Text joins it so:
+
+- The table's adapter lays text out with the drawing's fonts and pen
+  (spacing, anchors, white space, positions, baselines) and appends no
+  glyph: a measure reads a piece's box and advance alone, so it outlines
+  no glyph (the `middle` baseline's "x", outlined to find its height, is
+  the drawing's reading too) and never asks the glyph cache, which nothing
+  measured pins, evicts or charges. A paint effect the painter omits a text for (a
+  filter, mask or clip on a tspan, `paint-order`) is not consulted, as a
+  shape's paint is not: the text is measured where it would be drawn.
+- A text's row is its box and its length; a tspan's or link's row (one
+  per element inside a text) is the union of its segments' boxes and the
+  sum of their lengths. A glyph leaf has no row.
+- A text with no row is laid out on its own at each read, with the same
+  pen, its viewports found by walking its parents as a left-out shape's
+  are (`local_chain`). That is a text the drawn scene leaves out (in
+  `<defs>`, a `<symbol>`, an instanced subtree, under an element the
+  drawing takes as no group, such as a link outside a text), and a drawn
+  text the layout omits, which answers zeros: such a read is not a table
+  hit (DEBTS.md § SVG text).
+- What the layout omits (§ 1's omitted row) answers zeros, and so does
+  every text in a drawing with no fonts.
+- The length is getComputedTextLength's as Chrome 159 answers it: the sum
+  over the text's pieces of each piece's advance, letter-spacing
+  included, where a piece that goes back counts 0; positions (`x`, `dx`)
+  are not counted. A box is the union of the pieces' extents: each spans
+  its glyphs' cells and its pen's travel, from the ascent to the descent
+  of its faces at its size.
+- A read the table answers lays nothing out and allocates nothing, so a
+  script reading the length of hundreds of labels in a loop pays one
+  layout of the drawing (`yonder_svg_measures_stats`: `made` counts the
+  tables built, `reads` the answers they gave). A face that arrives lays
+  the page out again, a new tree, so no table outlives the fonts it
+  measured with.
+
+| Chrome 159, the kit's `svgt_codex2.html` | Chrome | yonder |
+|---|---|---|
+| `letter-spacing=-10` over "HHH" | 15.13 | 3A - 30 |
+| `letter-spacing=-20` over "HHH", or over "H" | 0 | 0 |
+| a tspan going back inside "H..H" | 30.09 | 2A |
+| `dx='0 -30 0'` | 45.14 | 3A |
+| the box of `letter-spacing=-20` over one "H" at x 300 | x 301, width 13 | x 300 - (20 - A), width 20: the cell and the pen's travel back (DEBTS.md § SVG text) |
+
+A is yonder's advance of "H" at 20 user units in DejaVu Sans; the
+Chrome column is Chrome's own faces, so the two agree in form, not in
+digits.

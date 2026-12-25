@@ -875,6 +875,7 @@ static void text_glyph_rule_cases(void)
     assert(!text_same_picture("<path d='M10 10h40v40h-40zM30 10h40v40h-40z' fill-rule=evenodd />",
                               "<path d='M10 10h40v40h-40zM30 10h40v40h-40z'/>"));
 }
+#include "test_yonder_svg_text_measure.inc"
 static void text_cases(const char *dir)
 {
     os64_text_options_t o = {.memory = {NULL, text_alloc_cb, text_free_cb},
@@ -889,6 +890,7 @@ static void text_cases(const char *dir)
     text_pen_back_cases();
     text_white_space_cases();
     text_glyph_rule_cases();
+    text_measure_cases();
     text_cache_cases();
     text_allocation_cases();
     text_image_cases(dir);
@@ -897,6 +899,7 @@ static void text_cases(const char *dir)
     assert(os64_text_destroy(s_svg_text) == OS64_FONT_OK);
     puts("SVG text: placement, anchors, sizes, baselines, white space, positions, families, "
          "omissions, tspan effects, baseline words, hidden triggers, object boxes, a pen that "
-         "goes back, white space against xml:space, glyph fill rules, glyph cache, "
+         "goes back, white space against xml:space, glyph fill rules, measured boxes and "
+         "lengths, glyph cache, "
          "allocation refusals and image road pass");
 }
