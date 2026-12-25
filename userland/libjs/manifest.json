@@ -418,6 +418,11 @@
       "path": "patches/0068-malloc-used.patch",
       "sha256": "d08e18cbe748138c3482210c407653d99919cbe35bf1ad4f868f6c76e674dc5f",
       "reason": "The bytes the engine's blocks hold, counted as they go (performance.memory's usedJSHeapSize): JSMallocContext keeps a small blocks' count, each block's size class added as its arena gives it out and taken in __js_free, and a large blocks' count, the host's usable size of each added when made, taken at free and moved by a resize; JS_GetMallocUsed is their sum, two loads. JS_WalkMallocSmallUsed walks every arena beside the count, for tests. JS_SetMallocUsedAtTeardown names where JS_FreeRuntime writes what is still counted given out once everything is freed, just before the runtime goes: a report, never an assertion, so a leaked block never makes a shipped program's teardown crash; libjs's runtime and the DOM host's suites stop on a nonzero remainder (runtime.c, OS64_JS_TEARDOWN_CHECK)."
+    },
+    {
+      "path": "patches/0069-unheard-get.patch",
+      "sha256": "5744a347b58ae6d4861a070be72d12bfadabe31969290cebcf305bf834dad376",
+      "reason": "A get whose own miss no census handler hears, for a host reading members of an object a caller handed it (a WebIDL dictionary): JS_GetPropertyInternal's last argument becomes flags, JS_GET_PROPERTY_THROW_REF_ERROR being upstream's throw_ref_error and JS_GET_PROPERTY_UNHEARD skipping js_hear_global_miss at the end of that one lookup's walk; a getter, a proxy's trap or an exotic object's get_property the lookup runs makes lookups of its own, heard as any are. JS_GetPropertyUnheard and JS_GetPropertyStrUnheard are JS_GetProperty and JS_GetPropertyStr with the flag. No answer changes."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

@@ -1636,6 +1636,37 @@ identity (`OS64_JS_ENGINE_ID`) follows the prepared sources, so it
 changes with this patch and a bytecode blob cached before it is refused
 once.
 
+## A get no census hears validation
+
+Patch 0069 turns `JS_GetPropertyInternal`'s `throw_ref_error` into flags
+and adds `JS_GET_PROPERTY_UNHEARD`. `tools/test_js_prepare.py` passes (7
+tests), and its pins now include the end of the walk's hearing guard, the
+throw test on upstream's bit, the two unheard entry points, and the
+opcode order that lets `OP_get_var` pass `opcode - OP_get_var_undef` as
+the throw bit. The
+prepared engine compiled before and after the patch (host `cc -O2` with
+that script's flags, no `-g`) differs in `JS_GetPropertyInternal` in three
+places, and nowhere on a found property's path. The miss tail's throw
+test is `and r11d,0x1` where it was `test r11d,r11d`, the same count.
+Inside the hearing, which is reached only with a census installed and an
+object looked up, one `test r11b,0x2` and its branch are added. The rest
+is the same blocks in another order and one `nop`'s encoding. The engine
+host probes pass (`test_js_port_host.sh`, `test_js_engine_host.sh`,
+`test_js_runtime_host.sh`, 145,788 runtime checks). Against the
+integration tree it merges (cc937665a), the DOM host's parallel run passes
+both profiles with one part changed, member-miss. Its fifth case (the
+window, its location and its document as an event's init) came after that
+run, and the part run alone in each profile is 586 checks on the base and
+596 here, the five new cases' two checks apiece. The scripted-page host
+passes with frames off (30,258 checks) and on (56,565), each check the same
+by name as the base's. By hand, libdom's `d_dictionary_get` and
+`d_dictionary_get_atom` made heard gets (`JS_GetPropertyStr`,
+`JS_GetProperty`) fail all five cases, each hearing the dictionary's
+members (`DOMRect.w`, `DOMPoint.height`, `bubbles`, `Location.bubbles` and
+the rest) beside the page's own misses. The engine
+identity (`OS64_JS_ENGINE_ID`) follows the prepared sources, so a bytecode
+blob cached before this patch is refused once.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)
