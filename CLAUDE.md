@@ -1895,7 +1895,11 @@ page tables exactly while the allocator considers it allocated.**
   the run is freed; inside a ledger chunk the ledger maps each extent it
   carves and unmaps what its frees fully contain (see paging.h for the
   boundary-page rules), pinning the chunk's frames in between so liveness
-  stays a one-load answer. Frees broadcast a TLB-shootdown IPI. Early-boot
+  stays a one-load answer. A free broadcasts a TLB-shootdown IPI, not
+  waited for; a region a task gives back goes through a batch
+  (`frame_batch.h`, TLB_BATCH.md), one broadcast before each batch of up
+  to 128 frames and one after the last, counted in
+  `/sys/memory/shootdown`. Early-boot
   allocations are retro-mapped when `init_os64_paging_tables()` builds the
   real tables. MMIO/reserved regions still require explicit mappings.
 

@@ -666,7 +666,9 @@ static uint64_t frames_alloc_bytes(uint64_t length, bool fallible)
 	return phys;
 }
 
-static void frames_free_bytes(uint64_t address)
+// `broadcast`: whether the other CPUs are told to drop the run's HHDM
+// entries now, or the caller sends that broadcast itself (free_memory_quiet).
+static void frames_free_bytes(uint64_t address, bool broadcast)
 {
 	uint64_t frame = address / PAGE_SIZE;
 	uint64_t flags = frames_lock();
@@ -692,7 +694,10 @@ static void frames_free_bytes(uint64_t address)
 #endif
 	// Unmapped before the run is released, under the same lock, so no
 	// liveness check sees it free and still mapped, or live and unmapped.
-	paging_hhdm_unmap_range(address, bytes);
+	if (broadcast)
+		paging_hhdm_unmap_range(address, bytes);
+	else
+		paging_hhdm_unmap_range_local(address, bytes);
 	frames_free(&kFrames, frame, NULL);
 	frames_unlock(flags);
 	printd(DEBUG_ALLOCATOR | DEBUG_DETAILED, "allocator: freed %lu frames at phys 0x%016lx\n", count, address);
@@ -729,8 +734,18 @@ uint64_t free_memory(uint64_t address)
 	if (frames_kind(&kFrames, address / PAGE_SIZE) == FRAMES_LEDGER)
 		ledger_free(address);
 	else
-		frames_free_bytes(address);
+		frames_free_bytes(address, true);
 	return 0;
+}
+
+void free_memory_quiet(uint64_t address)
+{
+	// A ledger extent shares its pages with live neighbours, so it is
+	// freed as free_memory frees it, broadcast and all.
+	if (frames_kind(&kFrames, address / PAGE_SIZE) == FRAMES_LEDGER)
+		ledger_free(address);
+	else
+		frames_free_bytes(address, false);
 }
 
 // One atomic reading of the books for SYSCALL_MEMORY (and anyone else who
