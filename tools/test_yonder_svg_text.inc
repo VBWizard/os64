@@ -188,6 +188,23 @@ static void text_paint_cases(const char *dir)
         "<text x=10 y=50 font-size=20>H<tspan alignment-baseline=central>H</tspan></text>", NULL,
         NULL, NULL);
     assert(near(aligned.y1 - h.y1, (0.928 - 0.236) / 2 * 20, 1.5) && aligned.y0 == h.y0);
+    // A tspan inside an aligned one keeps its own (auto) alignment, as
+    // Chrome draws it (the kit's svgt_nested.html; Firefox reads none).
+    {
+        Fixture f = fixture_make(
+            "<!doctype html><body style='margin:0'><svg id=art width=200 height=100 viewBox='0 0 "
+            "200 100'><text x=10 y=50 font-size=20 font-family='DejaVu Sans'>H<tspan "
+            "alignment-baseline=central fill='#0000ff'>H<tspan fill='#ff0000'>H</tspan></tspan>"
+            "</text></svg>");
+        SvgLedger l = {.cap = 64 << 20};
+        yonder_svg_pixels_t p;
+        assert(text_draw(&f, &l, NULL, &p) == SVG_OK);
+        Ink blue = text_ink(&p, 0x0000ff), red = text_ink(&p, 0xff0000);
+        assert(near(blue.y1 - h.y1, (0.928 - 0.236) / 2 * 20, 1.5));
+        assert(red.y0 == h.y0 && red.y1 == h.y1);
+        pixels_free(&l, &p);
+        fixture_free(&f);
+    }
     // White space collapses across the text and its ends are stripped;
     // preserve keeps it.
     Ink tight = text_one("<text x=10 y=50 font-size=20>a b</text>", NULL, NULL, NULL);
@@ -244,6 +261,36 @@ static void text_paint_cases(const char *dir)
         pixels_free(&l, &p);
         fixture_free(&f);
     }
+    // So does its letter-spacing, as flow computed it: 0.625rem is 10px
+    // against the page's root, a unit this reading does not resolve.
+    Ink unspaced = text_one("<text x=10 y=50 font-size=20>HH</text>", NULL, NULL, NULL);
+    Ink spaced[2];
+    static const char *const spacing[] = {"10px", "0.625rem"};
+    for (unsigned k = 0; k < 2; ++k) {
+        char html[512];
+        snprintf(html, sizeof(html),
+                 "<!doctype html><body style='margin:0;letter-spacing:%s'><svg id=art "
+                 "width=200 height=100 viewBox='0 0 200 100' style='display:block'><text "
+                 "x=10 y=50 font-size=20>HH</text></svg>",
+                 spacing[k]);
+        Fixture f = fixture_make(html);
+        SvgLedger l = {.cap = 64 << 20};
+        yonder_svg_pixels_t p;
+        assert(text_draw(&f, &l, NULL, &p) == SVG_OK && p.omitted_subtrees == 0);
+        spaced[k] = text_ink(&p, UINT32_MAX);
+        pixels_free(&l, &p);
+        fixture_free(&f);
+    }
+    assert(spaced[0].x0 == unspaced.x0 && near(spaced[0].x1, unspaced.x1 + 10, 1.5));
+    assert(spaced[1].x0 == spaced[0].x0 && spaced[1].x1 == spaced[0].x1);
+    // Glyphs with no contours (a space alone in its segment, a text of
+    // spaces) draw nothing and fail nothing.
+    Ink ab = text_one("<text x=10 y=50 font-size=20>a<tspan>b</tspan></text>", NULL, NULL, NULL);
+    Ink abc = text_one("<text x=10 y=50 font-size=20>a<tspan>b</tspan> <tspan>c</tspan></text>",
+                       NULL, NULL, &omitted);
+    assert(omitted == 0 && abc.x0 == ab.x0 && abc.x1 > ab.x1 + 10);
+    Ink blank = text_one("<text x=10 y=50 xml:space=preserve>   </text>", NULL, NULL, &omitted);
+    assert(omitted == 0 && !blank.n);
 }
 static void text_omission_cases(void)
 {
@@ -256,6 +303,10 @@ static void text_omission_cases(void)
         "<text x=10 y=50><tspan alignment-baseline=mathematical>H</tspan></text>",
         "<text x='10em' y=50>H</text>",
         "<text x=10 y=50 style='font-size:5vw'>H</text>",
+        // A size of its own replaces a refused size, never a refused spacing.
+        "<text x=10 y=50 style='letter-spacing:5vw'><tspan font-size=20>H</tspan></text>",
+        "<text x=10 y=50 style='font-size:5vw;letter-spacing:.1em'><tspan "
+        "font-size=20>H</tspan></text>",
     };
     for (size_t i = 0; i < sizeof(omitted) / sizeof(omitted[0]); ++i) {
         size_t n = 0;

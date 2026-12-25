@@ -154,9 +154,11 @@ typedef struct {
     double x, y; /* Where the outline's origin goes, in user units. */
 } svg_glyph_t;
 /* A leaf's glyphs paint as one path holding their outlines would, except
- * that a list whose outlines need more commands than a quarter of the
- * geometry command limit is painted in batches, whose coverage adds where
- * glyphs of two batches overlap. */
+ * that a list whose outlines need more than about an eighth of the
+ * geometry command limit (each glyph is charged twice its commands and one
+ * more against a quarter of it) is painted in batches, whose coverage adds
+ * where glyphs of two batches overlap. A glyph with no commands (a space)
+ * paints nothing. */
 typedef struct {
     const svg_glyph_t *glyphs;
     size_t count;

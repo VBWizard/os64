@@ -20,13 +20,14 @@ typedef struct {
     int overflow[2]; // visible, hidden, scroll, auto, clip
     // Text (§ Text). The family list as declared, borrowed from the cascade,
     // or the inline root's as flow computed it; the size and the spacing in
-    // user units. `font_refused`: a size or a spacing this reading cannot
-    // resolve, which omits a text that takes it.
+    // user units. `size_refused` and `spacing_refused`: a size or a spacing
+    // this reading cannot resolve, which omits a text that takes it. Two
+    // flags, since each inherits and is replaced on its own.
     const garb_val_t *family_css;
     const flow_family_list_t *family_box;
     double font_size, letter_spacing;
     uint16_t font_weight;
-    bool italic, preserve, font_refused;
+    bool italic, preserve, size_refused, spacing_refused;
     uint8_t anchor, dominant, alignment; // TEXT_ANCHOR_*, TEXT_BASELINE_*
 } Computed;
 enum { TEXT_ANCHOR_START, TEXT_ANCHOR_MIDDLE, TEXT_ANCHOR_END };
@@ -102,7 +103,7 @@ typedef struct {
     // to the glyph cache.
     const yonder_svg_text_t *text;
     const flow_style_t *root_style;
-    double root_font_px;
+    double root_font_px, root_spacing_px;
     TextLayout *layouts;
     size_t nlayouts, layouts_capacity;
     Unkept *unkept;
@@ -640,7 +641,7 @@ static void copy_property(Computed *d, const Computed *s, garb_prop_t p)
         break;
     case GARB_FONT_SIZE:
         d->font_size = s->font_size;
-        d->font_refused = s->font_refused;
+        d->size_refused = s->size_refused;
         break;
     case GARB_FONT_WEIGHT:
         d->font_weight = s->font_weight;
@@ -650,6 +651,7 @@ static void copy_property(Computed *d, const Computed *s, garb_prop_t p)
         break;
     case GARB_LETTER_SPACING:
         d->letter_spacing = s->letter_spacing;
+        d->spacing_refused = s->spacing_refused;
         break;
     case GARB_WHITE_SPACE:
         d->preserve = s->preserve;
@@ -706,7 +708,7 @@ static void text_font_size(Computed *c, const Computed *parent, const garb_val_t
     for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
         if (keyword(v, words[i])) {
             c->font_size = TEXT_MEDIUM * ratio[i];
-            c->font_refused = false;
+            c->size_refused = false;
             return;
         }
     // CSS Fonts' suggested ratio between neighbouring sizes.
@@ -722,10 +724,10 @@ static void text_font_size(Computed *c, const Computed *parent, const garb_val_t
     if (text_length(v, base, &n) && n >= 0) {
         c->font_size = n;
         if (!relative)
-            c->font_refused = false;
+            c->size_refused = false;
         return;
     }
-    c->font_refused = true;
+    c->size_refused = true;
 }
 static svg_status_t css_transform(const garb_val_t *v, Map *out)
 {
@@ -935,11 +937,17 @@ static svg_status_t apply(Adapter *a, Computed *c, const Computed *parent, garb_
         c->italic = keyword(v, "italic") || keyword(v, "oblique");
         break;
     case GARB_LETTER_SPACING:
-        // Its em is the element's own font size, which compute applies first.
-        if (keyword(v, "normal"))
+        // Its em is the element's own font size, which compute applies
+        // first; a refused size refuses an em spacing resolved against it.
+        // The computed length inherits, so an element's own spacing
+        // replaces whatever it inherited, refused or not.
+        if (keyword(v, "normal")) {
             c->letter_spacing = 0;
-        else if (!text_length(v, c->font_size, &c->letter_spacing))
-            c->font_refused = true;
+            c->spacing_refused = false;
+        } else if (text_length(v, c->font_size, &c->letter_spacing))
+            c->spacing_refused = c->size_refused && v->kind == GARB_V_LENGTH && v->unit == GARB_U_EM;
+        else
+            c->spacing_refused = true;
         break;
     case GARB_WHITE_SPACE:
         c->preserve = keyword(v, "pre") || keyword(v, "pre-wrap") || keyword(v, "break-spaces");
@@ -1119,12 +1127,15 @@ static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uin
         }
         // The outer CSS box includes HTML presentation hints and the face
         // ink; its resolved color is the SVG subtree's inheritance boundary.
-        // Its font is the boundary too, as flow computed it.
+        // Its font and letter-spacing are the boundary too, as flow computed
+        // them (an em spacing against flow's size, not this reading's).
         if (p == a->root && a->mode == SVG_MODE_INLINE) {
             c->color = a->root_color;
             if (a->root_style) {
                 c->font_size = a->root_font_px;
-                c->font_refused = false;
+                c->size_refused = false;
+                c->letter_spacing = a->root_spacing_px;
+                c->spacing_refused = false;
                 c->family_box = &a->root_style->family;
                 c->family_css = NULL;
                 c->font_weight = a->root_style->font_weight;
@@ -1994,8 +2005,9 @@ static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, size_t 
             else if (status != SVG_OK)
                 return status;
             const Computed *c = &s->style;
-            if (c->s.display && (c->font_refused || c->dominant == TEXT_BASELINE_OTHER ||
-                                 c->alignment == TEXT_BASELINE_OTHER))
+            if (c->s.display &&
+                (c->size_refused || c->spacing_refused || c->dominant == TEXT_BASELINE_OTHER ||
+                 c->alignment == TEXT_BASELINE_OTHER))
                 w->omitted = true;
         } else if (svg_named(n, "textPath")) {
             w->omitted = true;
@@ -2082,7 +2094,9 @@ static svg_status_t text_spaces(TextWork *w)
 // end): a value for each character in order, where no element inside `e`
 // gave one, since those are read first. Lengths are user units, a bare
 // number or px, or a percentage of the viewport's width (x, dx) or height
-// (y, dy); a list this reading cannot take omits the text.
+// (y, dy); a list this reading cannot take, past the last character too,
+// omits the text. The whole list is read, spent against the work budget
+// byte by byte as every attribute is; a budget spent ends with `stopped`.
 static void text_list(TextWork *w, const os64_html_node_t *e, size_t which, size_t start,
                       size_t end)
 {
@@ -2095,6 +2109,8 @@ static void text_list(TextWork *w, const os64_html_node_t *e, size_t which, size
         w->omitted = true;
         return;
     }
+    if (!adapter_spend(w->a, s.left))
+        return;
     double basis = which % 2 ? w->a->height : w->a->width;
     // Values are parted by white space, a comma or both: the unit check
     // below refuses anything else after a value.
@@ -2148,7 +2164,7 @@ static svg_status_t text_positions(TextWork *w, const os64_html_node_t *e, size_
     size_t end = *seg < w->nsegs ? w->segs[*seg].char0 : w->nchars;
     for (size_t which = 0; which < 4 && start < end; ++which)
         text_list(w, e, which, start, end);
-    return SVG_OK;
+    return w->a->stopped;
 }
 static void text_work_free(TextWork *w)
 {
@@ -2458,7 +2474,9 @@ static svg_status_t glyph_style(Adapter *a, const svg_style_request_t *r, svg_st
     if (status == SVG_OK)
         status = occurrence(a, r, false, out, d);
     // A paint the scene does not draw leaves this segment out, as an
-    // element is left out, rather than refusing the whole drawing.
+    // element is left out, rather than refusing the whole drawing. The
+    // layout has placed the text by now, so the rest of it draws around a
+    // gap (DEBTS.md § SVG text).
     if (status == SVG_UNSUPPORTED || status == SVG_MALFORMED) {
         ++a->omitted_subtrees;
         *out = svg_initial_style();
@@ -3346,7 +3364,9 @@ svg_status_t yonder_svg_render(const os64_html_document_t *doc, const garb_casca
                  .text = text,
                  .root_style = box->style,
                  // flow's sizes are the zoomed page's; user units are not.
-                 .root_font_px = box->style->font_size / (double)FLOW_UNITS_PER_PX * 1000 / zoom};
+                 .root_font_px = box->style->font_size / (double)FLOW_UNITS_PER_PX * 1000 / zoom,
+                 .root_spacing_px =
+                     box->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom};
     Map map;
     svg_status_t status = viewport(&a, content.w, content.h, zoom, &map);
     if (status == SVG_PENDING)

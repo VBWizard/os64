@@ -77,10 +77,14 @@ static void glyph_paint_contracts(void)
         }
         CHECK(inked > 100);
     }
-    /* Scale zero and an empty list paint nothing and are no failure. */
-    svg_glyphs_t none = {list, 3, 0, {.empty = true}}, empty = {NULL, 0, 1, {.empty = true}};
-    const svg_glyphs_t *quiet[] = {&none, &empty};
-    for (unsigned k = 0; k < 2; ++k) {
+    /* Scale zero, an empty list and glyphs with no contours (spaces) paint
+     * nothing and are no failure. */
+    svg_glyph_outline_t space = {3, NULL, 0};
+    svg_glyph_t spaces[] = {{&space, 8, 40}, {&space, 20, 40}};
+    svg_glyphs_t none = {list, 3, 0, {.empty = true}}, empty = {NULL, 0, 1, {.empty = true}},
+                 blank = {spaces, 2, 2, {false, 8, 30, 30, 40}};
+    const svg_glyphs_t *quiet[] = {&none, &empty, &blank};
+    for (unsigned k = 0; k < 3; ++k) {
         Document d = {0};
         add(&d, SIZE_MAX, NULL, 0);
         add(&d, 0, NULL, 0xff000000);
@@ -309,8 +313,8 @@ static void glyph_batch_contracts(void)
         at += (size_t)snprintf(d_text + at, sizeof(d_text) - at, "M%g %gL%g %gL%g %gL%g %gZ", x,
                                y, x + 2, y, x + 2, y - 2, x, y - 2);
     }
-    // Eleven commands a square against the quarter of the geometry limit a
-    // batch is: three batches.
+    // Each square charged eleven (twice its five commands and one) against
+    // a batch's quarter of the geometry limit: three batches.
     CHECK(256 * 11 > 2 * (OS64_GEOMETRY_COMMAND_MAX / 4));
     svg_glyphs_t glyphs = {list, 256, .5, {false, 0, 0, 64, 64}};
     uint32_t a[68 * 64], b[68 * 64];
@@ -333,6 +337,31 @@ static void glyph_batch_contracts(void)
             inked += (a[i] >> 24) && a[i] != 0xdeadbeef;
         }
         CHECK(inked >= 256 * 4);
+    }
+    /* A batch of spaces alone (each charged one, so a batch is that many)
+     * paints nothing, and the square after it paints as its path does. */
+    static svg_glyph_t lead[OS64_GEOMETRY_COMMAND_MAX / 4 + 1];
+    svg_glyph_outline_t space = {3, NULL, 0};
+    size_t nlead = sizeof(lead) / sizeof(lead[0]);
+    for (size_t i = 0; i + 1 < nlead; ++i)
+        lead[i] = (svg_glyph_t){&space, 4, 40};
+    lead[nlead - 1] = (svg_glyph_t){&square, 8, 40};
+    svg_glyphs_t led = {lead, nlead, 2, {false, 4, 32, 16, 40}};
+    {
+        Document leaf = {0}, path = {0};
+        add(&leaf, SIZE_MAX, NULL, 0);
+        add(&leaf, 0, NULL, 0xff2060c0);
+        leaf.nodes[1].glyphs = &led;
+        add(&path, SIZE_MAX, NULL, 0);
+        add(&path, 0, "M8 40L16 40L16 32L8 32Z", 0xff2060c0);
+        glyph_pixels(&leaf, a);
+        glyph_pixels(&path, b);
+        size_t inked = 0;
+        for (size_t i = 0; i < 68 * 64; ++i) {
+            CHECK(a[i] == b[i]);
+            inked += (a[i] >> 24) && a[i] != 0xdeadbeef;
+        }
+        CHECK(inked >= 64);
     }
     Ledger l = {0};
     svg_context_t *c = create(&l);

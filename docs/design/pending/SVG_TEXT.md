@@ -23,7 +23,8 @@ Firefox 161 on the development host. Probe 2 is the second probe page.
 | `display: none` on a tspan | its characters leave the layout |
 | dominant-baseline and alignment-baseline `middle` and `central` | drawn (§ 5) |
 | `<title>`, `<desc>`, unknown elements, shapes, `<g>`, `<switch>`, a nested `<text>` inside a text | skipped with their subtree, as Chrome and Firefox both do; the characters on either side stay one run |
-| `textPath`, `rotate`, `textLength`, any other baseline, a length in a unit the adapter does not resolve, a face that will not open, a paint the scene does not draw | the whole text is OMITTED and counted in `omitted_subtrees`. Nothing is drawn wrong to look present, and the rest of the drawing still draws |
+| `textPath`, `rotate`, `textLength`, any other baseline, a length in a unit the adapter does not resolve, a face that will not open | the whole text is OMITTED and counted in `omitted_subtrees`. Nothing is drawn wrong to look present, and the rest of the drawing still draws |
+| a paint the scene does not draw (`vector-effect`, a dash it cannot read, a pattern, …) | the characters it falls on are left out, as an element with that paint is left out, each segment counted in `omitted_subtrees`: the others draw where the layout put them, with a gap where the left-out characters would be (the paint is only met when the scene styles each segment, after the layout) |
 
 ## 2. The lifecycle
 
@@ -81,7 +82,9 @@ has the hinted-size fault; it is a DEBTS row.
   kerning does not cross a piece or a tspan.
 - The pen starts at the first x and y. `dx` and `dy` add to the pen, and
   dy persists for the characters after it. The pen advances by each run's
-  advance, with letter-spacing after every character.
+  advance, with letter-spacing after every character. The letter-spacing
+  inherited across the inline root is flow's computed length, as its size
+  is.
 - A chunk's anchor shifts the whole chunk by its advance total A: -A/2
   for middle, -A for end.
 - A segment's box: x spans its pieces, y = baseline - ascent, and height =
@@ -93,6 +96,8 @@ has the hinted-size fault; it is a DEBTS row.
   segment down by half the x-height, read from the top of the unhinted
   "x" outline. `central` moves it down by (ascent - descent) / 2. Chrome
   honours both on a tspan as well as on a text, and yonder does the same.
+  alignment-baseline is not inherited: a tspan inside an aligned one keeps
+  its own, auto, as Chrome draws it (the kit's `svgt_nested.html`).
   Firefox ignores alignment-baseline.
 
 ## 6. libsvg's glyph leaf, and the glyph outline cache
@@ -104,8 +109,11 @@ goes. Its box replaces the path's bounds wherever bounds are taken. The
 scene copies the list, never the commands; the provider keeps every
 outline a scene names alive until the scene is released.
 
-Painting lowers the glyphs in BATCHES (`paint.c` `glyph_outlines`), each
-batch a quarter of the geometry command limit. A long text would otherwise
+Painting lowers the glyphs in BATCHES (`paint.c` `glyph_outlines`): each
+glyph is charged twice its commands and one more against a quarter of the
+geometry command limit, so a batch holds about an eighth of the limit in
+commands. A batch whose glyphs have no contours (spaces) is skipped, since
+the backend refuses a path of no commands. A long text would otherwise
 outgrow the limit one path is held to, and its allocations would spend the
 render's work budget. One geometry and one raster scratch serve every
 batch. The batches' coverage adds where their glyphs overlap (a DEBTS row).
@@ -126,8 +134,12 @@ the shared allocator's trim frees every glyph no paint is using.
 - A text's characters: 1 MiB of character data, more is LIMIT.
 - Glyphs and outlines are allocated from the adapter's ledger and counted
   in its work budget, so a scene of a million glyphs ends as a scene of a
-  million shapes does.
-- Position lists are read only as far as the characters go.
+  million shapes does. Painting spends the geometry work budget for each
+  batch, so a single text of some twenty thousand glyphs or more fails the
+  whole picture, as any drawing past that budget does.
+- Position lists are read whole, each spent against the work budget as
+  every attribute is; a value past the last character that this reading
+  cannot take still omits the text.
 - Out of memory anywhere in a layout frees its partial work and ends the
   preparation with NO_MEMORY. No half-laid text is ever drawn.
 

@@ -179,9 +179,11 @@ done:
 }
 /* A glyph leaf's fill and stroke as pieces: its glyphs lowered in batches,
  * each batch an outline with its ink, because a long text outgrows the
- * geometry limit one path is held to. A batch's commands are a quarter of
- * that limit, leaving its stroke, which the same limit holds, room to
- * grow. The pieces' coverage is summed where they overlap (raster_pieces). */
+ * geometry limit one path is held to. Each glyph is charged twice its
+ * commands and one more against a quarter of that limit, so a batch holds
+ * about an eighth of it, leaving its stroke, which the same limit holds,
+ * room to grow (svg_glyph_lower). The pieces' coverage is summed where
+ * they overlap (raster_pieces). */
 static Status glyph_outlines(Render *r, const svg_scene_item_t *s, Item *p)
 {
     size_t limit = r->c->options.limits.geometry_commands;
@@ -195,7 +197,9 @@ static Status glyph_outlines(Render *r, const svg_scene_item_t *s, Item *p)
         status = svg_glyph_lower(r->c, &s->glyphs, first, budget, &next, &g);
         if (status != SVG_OK)
             return status;
-        for (unsigned part = 0; part < 2 && status == SVG_OK; ++part) {
+        // A batch of glyphs with no contours (spaces) has nothing to fill or
+        // stroke, and the backend refuses a path of no commands.
+        for (unsigned part = 0; part < 2 && status == SVG_OK && g->count; ++part) {
             if (!p->paint[part])
                 continue;
             p->pieces[part] = svg_grow(r->c, p->pieces[part], &p->pieces_capacity[part],
@@ -307,7 +311,10 @@ static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
     /* The backend's work cap is per call. Reserve an equal quota for create
      * plus build/bounds/raster for each paint or clip mask, before work starts.
      * Calls may leave quota unused; they cannot collectively exceed the render
-     * budget. This deliberately conservative division can refuse uneven jobs. */
+     * budget. This deliberately conservative division can refuse uneven jobs:
+     * a glyph leaf builds, bounds and rasters each of its batches, so a text
+     * of tens of thousands of glyphs can spend past the budget, and the
+     * picture fails. */
     r->quota = r->options->max_geometry_work / (1 + 3 * (uint64_t)paints);
     if (r->quota > OS64_GEOMETRY_WORK_DEFAULT)
         r->quota = OS64_GEOMETRY_WORK_DEFAULT;
