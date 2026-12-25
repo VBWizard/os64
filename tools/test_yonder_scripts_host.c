@@ -12935,9 +12935,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(&s_web,0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -13579,7 +13579,7 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(&s_web,0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
             webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
