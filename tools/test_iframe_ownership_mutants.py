@@ -4,9 +4,10 @@ isolated source files and bounded child logs.
 
 Each mutant breaks one rule in a copy of one source file, outside the tree,
 and runs its suite's driver built against it: `--ownership` cases unless the
-mutant names the driver's argument itself (the pin rules that are not the
-join's are held exactly by the walk's oracle, `--random`, which the
-ownership cases do not repeat). A mutant is caught when the driver fails
+mutant names the driver's argument itself. `--ownership` runs the pin rule's
+cases and its model (test_html_pins_model.inc); a mutant naming `--random`
+is held by the walk's oracle, one naming `--arrival` by the arrivals, and
+one naming `--pins-model` by the pins model alone, no hand case beside it. A mutant is caught when the driver fails
 with a check's FAIL, a sanitizer's report or libhtml's fatal; MISSED when it
 passes or dies of anything else; "did not build" when its copy does not
 compile. The drivers are those of these suites, built here with
@@ -14,6 +15,7 @@ compile. The drivers are those of these suites, built here with
 tools/mutants_parallel.py runs the suites unmutated first:
     bash tools/test_html_dom_host.sh --ownership
     bash tools/test_html_dom_host.sh --random
+    bash tools/test_html_dom_host.sh --pins-model 1 8 2000
     bash tools/test_libpage_host.sh
 --only runs the mutants whose name contains it; --logs keeps each mutant's
 log."""
@@ -52,12 +54,39 @@ mutants = [
     ('template-document-not-moved', "html", "userland/libhtml/dom.c",
      "return parent->template_contents == n ? template_document(owner) : owner;",
      "return parent->template_contents == n ? owner : owner;"),
-    ('sibling-pin-ignored', "html", "userland/libhtml/core.c",
-     "bool d_pinned_below(const HDoc *d, uint64_t epoch)\n{\n"
-     "    for (const HDoc *m = d->group ? d->group->first : d; m;\n"
-     "         m = d->group ? m->group_next : NULL)",
-     "bool d_pinned_below(const HDoc *d, uint64_t epoch)\n{\n"
-     "    for (const HDoc *m = d; m; m = NULL)"),
+    # The pin rule (core.c, Pins and retirement; dom.c, os64_html_adopt and d_collect).
+    ('wide-pins-ignored', "html", "userland/libhtml/core.c",
+     "uint64_t below = m == from || m->left_at > stamp ? stamp : m->left_at;",
+     "uint64_t below = m == from ? stamp : 0;"),
+    ('own-pins-narrow', "html", "userland/libhtml/core.c",
+     "uint64_t below = m == from || m->left_at > stamp ? stamp : m->left_at;",
+     "uint64_t below = m->left_at > stamp ? stamp : m->left_at;"),
+    ('every-pin-wide', "html", "userland/libhtml/core.c",
+     "uint64_t below = m == from || m->left_at > stamp ? stamp : m->left_at;",
+     "uint64_t below = stamp;"),
+    ('left-at-at-the-epoch', "html", "userland/libhtml/core.c",
+     "        from->left_at = now + 1;", "        from->left_at = now;"),
+    ('adopt-departure-not-recorded', "html", "userland/libhtml/dom.c",
+     "        if (from != to) d_left(from);\n        moved(from);", "        moved(from);"),
+    ('parser-growth-by-the-parser', "html", "userland/libhtml/tree.c",
+     "    if (h_text_put(p, owner, n, c))", "    if (h_text_put(p, p->d, n, c))"),
+    ('retired-by-the-ledger', "html", "userland/libhtml/core.c",
+     "    b->retired_by = d;", "    b->retired_by = b->owner;"),
+    ('reclaim-by-the-ledger', "html", "userland/libhtml/core.c",
+     "if (!d_retirement_held(b->retired_by, b->stamp))", "if (!d_retirement_held(b->owner, b->stamp))"),
+    ('unit-by-the-first-member', "html", "userland/libhtml/dom.c",
+     "            if (d_retirement_held(d_node_document_owner(n), m->stamp))",
+     "            if (d_retirement_held(d, m->stamp))"),
+    ('units-freed-as-judged', "html", "userland/libhtml/dom.c",
+     "                m->pending_next = doomed;\n                doomed = n;",
+     "                subtree_free(d, n);", "--arrival"),
+    ('document-unit-freed-while-named', "html", "userland/libhtml/dom.c",
+     "            if (names_waiting(d, n)) {",
+     "            if (false && names_waiting(d, n)) {", "--pins-model 1 8 2000"),
+    ('document-unit-freed-before-its-namer', "html", "userland/libhtml/dom.c",
+     "            if (n->kind == DOCUMENT) {\n                m->pending_next = documents;",
+     "            if (n->kind == DOCUMENT && names_waiting(d, n)) {\n                m->pending_next = documents;",
+     "--pins-model 1 8 2000"),
     ('state-stays-in-source', "page", "userland/libpage/state.c",
      "os64_page_state_t *owner = os64_html_owns_node(to->doc, r->node) ? to : from;",
      "os64_page_state_t *owner = from;"),
@@ -85,11 +114,11 @@ mutants = [
     ('delayed-stamp', "html", "userland/libhtml/dom.c",
      "m->stamp = d_epoch(d) + 1;", "m->stamp = d_epoch(d);", "--random"),
     ('pin-equality', "html", "userland/libhtml/core.c",
-     "if (m->pins[i] && m->pins[i] < epoch) return true;",
-     "if (m->pins[i] && m->pins[i] <= epoch) return true;", "--random"),
+     "if (m->pins[i] && m->pins[i] < below) return true;",
+     "if (m->pins[i] && m->pins[i] <= below) return true;", "--random"),
     ('pin-protection', "html", "userland/libhtml/dom.c",
-     "        if (d_pinned_below(d, m->stamp))\n            queue(d, n, true);",
-     "        if (false && d_pinned_below(d, m->stamp))\n            queue(d, n, true);"),
+     "            if (d_retirement_held(d_node_document_owner(n), m->stamp))\n                queue(d, n, true);",
+     "            if (false && d_retirement_held(d_node_document_owner(n), m->stamp))\n                queue(d, n, true);"),
 ]
 DEFAULT_ARGUMENT = "--ownership"
 # What a caught mutant's log shows. A timeout, the file-size signal or an
@@ -158,7 +187,7 @@ def main():
         for suite, argument in baselines:
             driver = work / (suite + "-baseline")
             linked, excerpt = link(suite, driver)
-            status, excerpt = run([str(driver), argument], work / (suite + argument + ".log")) if linked else (1, excerpt)
+            status, excerpt = run([str(driver), *argument.split()], work / (suite + argument.replace(" ", "_") + ".log")) if linked else (1, excerpt)
             if status != 0:
                 print(suite + " " + argument + " baseline failed\n" + excerpt[:4096], file=sys.stderr)
                 return 2
@@ -181,7 +210,7 @@ def main():
                 verdict = "did not build"
                 unbuilt.append(name)
             else:
-                status, excerpt = run([str(driver), argument], log)
+                status, excerpt = run([str(driver), *argument.split()], log)
                 if status not in (0, None) and any(mark in excerpt for mark in MARKS):
                     verdict = "caught"
                     caught.append(name)
