@@ -150,7 +150,7 @@ mutants = [
      '    way_metadata_navigation(out, WAY_BY_PERSON, &own);\n', CSP),
     ('download-save-names-page', YONDER,
      '    download_ask(url, from, &asked, disposition, blob);\n',
-     '    download_ask(url, g.page.way.url, &asked, disposition, blob);\n', CSP),
+     '    (void)from;\n    download_ask(url, g.page.way.url, &asked, disposition, blob);\n', CSP),
     ('attachment-asked-from-referrer', YONDER,
      '        way_metadata_t asked = g.stream.page.asked;\n',
      '        way_metadata_t asked;\n        way_origin_t asked_from;\n'
