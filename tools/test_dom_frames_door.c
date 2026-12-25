@@ -6745,7 +6745,8 @@ static void door_blob_owner_cases(door_settled_fn settled)
     os64_dom_context_t *c4 = c2 && second_doc ? os64_dom_context_create(page.cluster, c2, deep.binding,
         door_find(second_doc->document, "deep"), "deep", &out).context : NULL;
     door_check(c1 && c2 && c3 && c4, "frames door blob owner: two frames, each with a frame of its own");
-    door_run(page.realm, make, "frames door blob owner: the page names one");
+    door_run(page.realm, "globalThis.pageURL=URL.createObjectURL(new Blob(['x']));globalThis.keptURL=frames[0].URL;",
+        "frames door blob owner: the page names one, and keeps the first frame's URL");
     door_run(first.realm, "URL.createObjectURL(new Blob(['a']));URL.createObjectURL(new Blob(['b']));",
         "frames door blob owner: the first frame names two");
     door_run(inner.realm, make, "frames door blob owner: its frame names one");
@@ -6758,6 +6759,14 @@ static void door_blob_owner_cases(door_settled_fn settled)
         "frames door blob owner: a removed frame's window takes its URLs, and its descendant's, at the removal");
     door_check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), true, &out) == OS64_JS_OK &&
         door_blob_count() == 3, "frames door blob owner: the host's discard after it finds nothing more");
+    /* The retired window names and strikes nothing (blob_url.c
+     * retired_owner): "" as Chrome 159 answers, and the page's entry of its
+     * origin stays. */
+    door_run(page.realm,
+        "assert(keptURL.createObjectURL(new Blob(['z']))==='','a retired window names a URL');"
+        "assert(keptURL.revokeObjectURL(pageURL)===undefined);delete globalThis.keptURL;",
+        "frames door blob owner: the removed frame's kept URL members");
+    door_check(door_blob_count() == 3, "frames door blob owner: a retired window's members leave the store as it was");
 
     os64_dom_child_t next = door_child(&page, &page.b, "https://b.test/next");
     door_check(os64_dom_context_replace(c2, 1, next.binding, &out) == OS64_JS_OK && door_blob_count() == 1,

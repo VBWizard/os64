@@ -730,6 +730,10 @@ mutants = [
      '    return d_error(ctx, "InvalidStateError", "No style provider is installed");',
      '    (void)owner; (void)row;\n'
      '    return d_error(ctx, "InvalidStateError", "No style provider is installed");'),
+    # A retired window naming a blob URL that would outlive it.
+    ('retired-blob-named', BLOB_URL,
+     '    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;',
+     '    if (retired < 0) return JS_EXCEPTION;'),
     # A retired request never opened answering its state before the door.
     ('retired-send-state-first', XHR,
      '    if (door.is != D_OWNER_LIVE) {\n        if (door.is == D_OWNER_INERT) d_quiet_act(dom);',

@@ -327,6 +327,19 @@ static int name_entry(os64_dom_blob_store_t *s, const char *origin, const way_or
     return 0;
 }
 
+/* A retired window's URL members name and strike nothing: its entries went
+ * at its removal (os64_dom_blob_revoke_own), and one named after it would
+ * stay until the page goes. Chrome 159's createObjectURL answers "" there
+ * (frames-f3 kit chrome_f36w.txt, R static URL.createObjectURL()). 1 for a
+ * retired window, a quiet act; -1 with the door's refusal thrown; 0 to go
+ * on. */
+static int retired_owner(os64_dom_t *dom, JSContext *ctx)
+{
+    if (!os64_js_realm_is_retired(dom->realm)) return 0;
+    d_owner_t door = d_owner_live(dom, ctx);
+    return door.is == D_OWNER_INERT ? 1 : door.is == D_OWNER_THROWN ? -1 : 0;
+}
+
 static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     const uint8_t *bytes;
@@ -339,6 +352,8 @@ static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     if (argc < 1 || !d_blob_get(argv[0], &bytes, &length, &type))
         return JS_ThrowTypeError(ctx,
                                  "Failed to execute 'createObjectURL' on 'URL': parameter 1 is not a Blob or MediaSource");
+    int retired = retired_owner(dom, ctx);
+    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
     if (dom->options.blobs == NULL)
         return JS_ThrowTypeError(ctx, "This page cannot name a Blob");
     char origin[WAY_ORIGIN_TEXT_MAX], uuid[37];
@@ -369,6 +384,11 @@ static JSValue revoke_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     const char *url = JS_ToCStringLen(ctx, &length, argv[0]);
     if (url == NULL)
         return JS_EXCEPTION;
+    int retired = retired_owner(dom, ctx);
+    if (retired != 0) {
+        JS_FreeCString(ctx, url);
+        return retired > 0 ? JS_UNDEFINED : JS_EXCEPTION;
+    }
     os64_dom_blob_store_t *s = dom->options.blobs;
     os64_dom_blob_t *gone = NULL;
     /* The text as named: a URL with a fragment, or of another page, names
