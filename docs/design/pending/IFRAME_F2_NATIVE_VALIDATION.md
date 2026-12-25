@@ -101,8 +101,10 @@ The mutant runner compiles isolated source variants and requires passing
 baselines plus recognized assertions/sanitizer failures. Compilation failure,
 timeout and arbitrary crash are not accepted as proof. It checks creation
 realm corruption, missing document migration, wrong physical free ledger,
-missing range migration, wrong template document, ignored widened pins,
-missing state migration, early snapshot-buffer free and ignored aggregate
+missing range migration, wrong template document, each part of the pin
+rule (own pins, widened pins, where a departure is recorded and when, which
+document a retired block or unit is judged by, and a unit freed before its
+round is judged), missing state migration, early snapshot-buffer free and ignored aggregate
 state cap. Each child log is capped at 8 MiB and read back at most 64 KiB.
 
 ## Cost and bounded recovery
@@ -127,8 +129,8 @@ not merely the requested metadata bytes.
 
 With A's pin stalled and a node moved from A into B after it, B reaches its
 512 KiB local cap after 324 fragment replacements; without the move the same
-churn holds nothing. B goes **5,616 → 513,972 → 5,616 bytes** after releasing A;
-the aggregate peak is **529,764 bytes**. Refusal is nonsticky and retry works.
+churn holds nothing. B goes **5,760 → 514,116 → 5,760 bytes** after releasing A;
+the aggregate peak is **530,116 bytes**. Refusal is nonsticky and retry works.
 Additional tests retain replaced text, on the other sibling's ledger, using a
 pin of the document the text was moved into before the pin, find nothing
 retained for a sibling's pin whose document never held it, and verify

@@ -120,7 +120,7 @@ static bool pm_held(const HDoc *from, uint64_t stamp)
     int y = -1;
     for (int i = 0; i < PM_DOCS; i++)
         if ((const HDoc *)pm_docs[i] == from) y = i;
-    if (y < 0) return true;     /* a document the model did not make holds nothing of its own */
+    if (y < 0) return true;     /* retired from a document the model did not make: not judged */
     for (size_t i = 0; i < PM_SNAPS; i++) {
         const PinSnap *s = &pm_snaps[i];
         if (!s->pin || s->epoch >= stamp) continue;
@@ -321,6 +321,18 @@ static HNode *pc_text(os64_html_document_t *doc)
 {
     return doc->body->first_child->first_child;
 }
+/* The arena's listener for the arrival case: the arrival's html element,
+ * linked under the arrival's own document node. */
+static os64_html_document_t *pa_arena;
+static HNode *pa_html;
+static void pa_listen(void *opaque, const os64_html_change_t *c)
+{
+    (void)opaque;
+    if (!pa_html && c->kind == OS64_HTML_CHANGE_CHILDREN && c->target &&
+        c->target->kind == OS64_HTML_DOCUMENT && c->target != pa_arena->document &&
+        c->added && c->added->kind == OS64_HTML_ELEMENT)
+        pa_html = (HNode *)c->added;
+}
 static void t_pins_cases(void)
 {
     // A node of B's tree moves into A after B's pin; A replaces its text,
@@ -392,7 +404,8 @@ static void t_pins_cases(void)
     os64_html_pin_t later = os64_html_pin(a);
     os64_html_unpin(a, pin);
     check(!os64_html_retired_bytes(a), "(d) the first pin's release reclaims");
-    check(!os64_html_set_text(b, text, "delta", 5) && !os64_html_retired_bytes(a),
+    check(!os64_html_retired_bytes(b), "(d) nothing is retired on B before its next replacement");
+    check(!os64_html_set_text(b, text, "delta", 5) && !os64_html_retired_bytes(a) && !os64_html_retired_bytes(b),
           "(d) a pin taken after the departure holds nothing that left");
     os64_html_unpin(a, later);
     pc_close(&c);
@@ -415,4 +428,87 @@ static void t_pins_cases(void)
         check(!os64_html_retired_bytes(a), "(%c) and its release reclaims it", after ? 'c' : 'b');
         pc_close(&c);
     }
+
+    // The parser takes back an element a verb moved away: its adoption
+    // agency links the open div under A's body again, a departure from B
+    // with no os64_html_adopt, so B's pin holds what A then retires of it.
+    os64_html_group_t *g = os64_html_group_create(64u << 20);
+    b = parse("<body><p>beta</p>");
+    os64_html_parser_t *parser = lb_parser(false);
+    a = os64_html_parser_document(parser);
+    const char *open = "<body><b><div id=blk><p>kept";
+    os64_html_parser_feed(parser, open, strlen(open));
+    HNode *blk = id_in(a, "blk");
+    check(b && blk && !os64_html_group_add(g, b, 1) && !os64_html_group_add(g, a, 2),
+          "taken back: a parsing document and another member share a group");
+    check(!os64_html_insert(b, b->body, blk, NULL), "taken back: B takes the parser's open div");
+    text = blk->first_child->first_child;
+    check(!os64_html_set_text(b, text, "beta", 4), "taken back: B replaces its text");
+    pin = os64_html_pin(b);
+    bytes = text->text;
+    os64_html_parser_feed(parser, "</b>", 4);
+    check(d_node_document_owner(blk) == (HDoc *)a, "taken back: the adoption agency links it in A again");
+    check(!os64_html_set_text(a, text, "gamma", 5) && !memcmp(bytes, "beta", 4) &&
+          os64_html_retired_bytes(b) > 0, "taken back: B's pin holds A's replacement of it");
+    os64_html_parser_end(parser);
+    check(os64_html_parser_finish(parser) == a && !memcmp(bytes, "beta", 4) && blk->kind == OS64_HTML_ELEMENT,
+          "taken back: the parse finishes with B's snapshot still reading");
+    os64_html_unpin(b, pin);
+    check(!os64_html_retired_bytes(a) && !os64_html_retired_bytes(b), "taken back: B's release reclaims it");
+    os64_html_group_free(g);
+
+    // The parser grows a text whose paragraph a verb moved into B; B's pin
+    // holds the block the growth replaces, since B's tree holds the node.
+    g = os64_html_group_create(64u << 20);
+    b = parse("<body><p>beta</p>");
+    parser = lb_parser(false);
+    a = os64_html_parser_document(parser);
+    os64_html_parser_feed(parser, "<body><p id=g>grow", 18);
+    HNode *grown = id_in(a, "g");
+    check(b && grown && !os64_html_group_add(g, b, 1) && !os64_html_group_add(g, a, 2) &&
+          !os64_html_insert(b, b->body, grown, NULL), "grown: B takes the paragraph the parser is filling");
+    text = grown->first_child;
+    pin = os64_html_pin(b);
+    bytes = text->text;
+    size_t had = text->text_len;
+    char more[4096];
+    memset(more, 'x', sizeof more);
+    os64_html_parser_feed(parser, more, sizeof more);
+    check(text->text_len > had && !memcmp(bytes, "grow", 4), "grown: B's snapshot still reads what it borrowed");
+    os64_html_unpin(b, pin);
+    os64_html_parser_end(parser);
+    check(os64_html_parser_finish(parser) == a && !os64_html_retired_bytes(a) && !os64_html_retired_bytes(b),
+          "grown: B's release reclaims it");
+    os64_html_group_free(g);
+
+    // An abandoned arrival's html element, removed by a verb while the
+    // parser referred to it, waits under a pin at the epoch it was taken,
+    // while its document node, detached fresh by the abandon, would not:
+    // the document node it is judged through waits with it. The arena's
+    // listener hears the arrival's links, which is how its html is found.
+    pa_arena = parse("<body>x");
+    pa_html = NULL;
+    os64_html_options_t opt = os64_html_options_default();
+    opt.charset = "utf-8";
+    int64_t status = 0;
+    parser = os64_html_parser_for_arrival(pa_arena, &opt, &status);
+    check(parser && !status, "arrival: it opens");
+    os64_html_observe(pa_arena, pa_listen, NULL);
+    char pad[1300];     // past the encoding sniff's window, then character data
+    memset(pad, ' ', sizeof pad);
+    memcpy(pad, "<!--", 4);
+    memcpy(pad + sizeof pad - 5, "-->", 3);
+    pad[sizeof pad - 2] = 'y';
+    pad[sizeof pad - 1] = 0;
+    os64_html_parser_feed(parser, pad, strlen(pad));
+    os64_html_parser_feed(parser, "<p>hello", 8);
+    os64_html_observe(pa_arena, NULL, NULL);
+    check(pa_html && !os64_html_remove(pa_arena, pa_html), "arrival: a verb removes the html it linked");
+    pin = os64_html_pin(pa_arena);
+    os64_html_parser_abandon(parser);
+    os64_html_unpin(pa_arena, pin);
+    check(!((HDoc *)pa_arena)->waiting_nodes && !os64_html_retired_bytes(pa_arena),
+          "arrival: the html element and its document go at the pin's release");
+    os64_html_document_free(pa_arena);
+    pa_arena = NULL;
 }

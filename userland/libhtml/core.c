@@ -222,10 +222,14 @@ void h_free(HDoc *d, void *ptr)
  * from document Y (its tree held it then) is held by
  * - a pin of Y below S: Y's snapshot may have borrowed it; and
  * - a pin of another member X below S and below X's `left_at`: something
- *   left X for another member after that pin was taken, and a node leaves a
- *   document only by os64_html_adopt, so X's snapshot may be borrowing what
- *   is now elsewhere. A pin taken after the departure saw none of it.
- * Document-local revisions remain independent for change readers. */
+ *   left X for another member after that pin was taken, so X's snapshot
+ *   may be borrowing what is now elsewhere. A pin taken after the
+ *   departure saw none of it.
+ * Wherever a node's owner document changes from one member to another, the
+ * departure is recorded by d_left: a verb's adoption, and a link under
+ * another member's tree, which the parser's adoption agency makes when it
+ * takes back an element a verb moved away. Document-local revisions remain
+ * independent for change readers. */
 bool d_retirement_held(const HDoc *from, uint64_t stamp)
 {
     for (const HDoc *m = from->group ? from->group->first : from; m;
@@ -235,6 +239,17 @@ bool d_retirement_held(const HDoc *from, uint64_t stamp)
             if (m->pins[i] && m->pins[i] < below) return true;
     }
     return false;
+}
+/* Every pin of `from` holds a value at or below the epoch now, so the epoch
+ * after it is past them all. A pin taken later, before the epoch moves, is
+ * below it too and holds more than it needs to, until it goes. */
+void d_left(HDoc *from)
+{
+    uint64_t now = d_epoch(from);
+    if (now == UINT64_MAX)
+        d_fatal("libhtml: departure version overflow\n");
+    if (from->left_at <= now)
+        from->left_at = now + 1;
 }
 static void retired_free(HDoc *d, HBlock *b)
 {
@@ -400,8 +415,8 @@ int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *do
  *   means something only on a detached unit, and a later detach rewrites
  *   it);
  * - the epoch to G+2, so whatever is retired from now on is above them too.
- * Every member's `left_at` is zero at its join: a document alone has no
- * other member to lose a node to (os64_html_may_adopt), so no pin of the
+ * Every member's `left_at` is zero at its join: a node moves only between
+ * members of one group, so a document alone has lost none, no pin of the
  * joiner holds another member's retirement, and no older member's pin holds
  * the joiner's until something leaves that member (d_retirement_held).
  * The retention is conservative. Each joiner pin holds every block the
@@ -410,7 +425,8 @@ int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *do
  * behave like pins taken at the join for pinned_since: each counts as
  * seeing every other member's live block, so while it stands an older
  * member's parser moves each text node it grows once and retires the old
- * block, which the pins of that member then judge. Exact retention would
+ * block, which is judged like any other: by the pins of the document that
+ * holds the node, and the widened pins of the rest. Exact retention would
  * rank the pin numbers, and no case needs it. */
 int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
                             uint8_t creation_realm)
@@ -1074,7 +1090,12 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
     HNode *document = parent == &d->root && d->node_document ? d->node_document
                         : (HNode *)os64_html_node_document(parent);
     bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
-    if (h_meta(n)->document != document) d_document_walk(n, document);
+    if (h_meta(n)->document != document) {
+        HDoc *left = d_node_document_owner(n);
+        d_document_walk(n, document);
+        if (left != d_node_document_owner(n))
+            d_left(left);
+    }
     d_linking(d, parent, n);
     n->parent = parent;
     n->next = before;

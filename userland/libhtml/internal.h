@@ -120,8 +120,8 @@ struct HDoc {
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
     size_t retired_bytes;
-    /* The group epoch just after a node last left this document for another
-     * member (os64_html_adopt), zero if none has: a pin of this document
+    /* Past every pin this document held when a node last left it for
+     * another member (d_left), zero if none has: a pin of this document
      * below it may be borrowing what is now another member's, so it holds
      * that member's retirements too (d_retirement_held). */
     uint64_t left_at;
@@ -242,6 +242,9 @@ void d_version_advance(HDoc *d);
  * from `from`, the document whose tree held it (core.c, Pins and
  * retirement). */
 bool d_retirement_held(const HDoc *from, uint64_t stamp);
+/* A node has left `from`'s tree for another member's: every pin `from`
+ * holds now may be borrowing it (core.c, Pins and retirement). */
+void d_left(HDoc *from);
 _Static_assert(offsetof(HDoc, root_meta) == offsetof(HDoc, root) + sizeof(HNode) &&
                offsetof(HDoc, html_meta) == offsetof(HDoc, html) + sizeof(HNode),
                "an embedded node's private word must sit where h_word looks for it");

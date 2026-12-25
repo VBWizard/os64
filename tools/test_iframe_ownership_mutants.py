@@ -4,9 +4,9 @@ isolated source files and bounded child logs.
 
 Each mutant breaks one rule in a copy of one source file, outside the tree,
 and runs its suite's driver built against it: `--ownership` cases unless the
-mutant names the driver's argument itself (the pin rules that are not the
-join's are held exactly by the walk's oracle, `--random`, which the
-ownership cases do not repeat). A mutant is caught when the driver fails
+mutant names the driver's argument itself. `--ownership` runs the pin rule's
+cases and its model (test_html_pins_model.inc); a mutant naming `--random`
+is held by the walk's oracle, and one naming `--arrival` by the arrivals. A mutant is caught when the driver fails
 with a check's FAIL, a sanitizer's report or libhtml's fatal; MISSED when it
 passes or dies of anything else; "did not build" when its copy does not
 compile. The drivers are those of these suites, built here with
@@ -52,7 +52,7 @@ mutants = [
     ('template-document-not-moved', "html", "userland/libhtml/dom.c",
      "return parent->template_contents == n ? template_document(owner) : owner;",
      "return parent->template_contents == n ? owner : owner;"),
-    # The pin rule (core.c, Pins and retirement; dom.c, os64_html_adopt).
+    # The pin rule (core.c, Pins and retirement; dom.c, os64_html_adopt and d_collect).
     ('wide-pins-ignored', "html", "userland/libhtml/core.c",
      "uint64_t below = m == from || m->left_at > stamp ? stamp : m->left_at;",
      "uint64_t below = m == from ? stamp : 0;"),
@@ -62,12 +62,14 @@ mutants = [
     ('every-pin-wide', "html", "userland/libhtml/core.c",
      "uint64_t below = m == from || m->left_at > stamp ? stamp : m->left_at;",
      "uint64_t below = stamp;"),
-    ('left-at-taken-at-entry', "html", "userland/libhtml/dom.c",
-     "            from->left_at = d_epoch(from);\n            if (from->left_at <= pinned_at_most)",
-     "            from->left_at = pinned_at_most;\n            if (false)"),
-    ('left-at-not-set', "html", "userland/libhtml/dom.c",
-     "            from->left_at = d_epoch(from);\n            if (from->left_at <= pinned_at_most)",
-     "            if (false)"),
+    ('left-at-at-the-epoch', "html", "userland/libhtml/core.c",
+     "        from->left_at = now + 1;", "        from->left_at = now;"),
+    ('adopt-departure-not-recorded', "html", "userland/libhtml/dom.c",
+     "        if (from != to) d_left(from);\n        moved(from);", "        moved(from);"),
+    ('link-departure-not-recorded', "html", "userland/libhtml/core.c",
+     "        if (left != d_node_document_owner(n))\n            d_left(left);", "        (void)left;"),
+    ('parser-growth-by-the-parser', "html", "userland/libhtml/core.c",
+     "        d_retire(d_node_document_owner(n), (char *)n->text);", "        d_retire(d, (char *)n->text);"),
     ('retired-by-the-ledger', "html", "userland/libhtml/core.c",
      "    b->retired_by = d;", "    b->retired_by = b->owner;"),
     ('reclaim-by-the-ledger', "html", "userland/libhtml/core.c",
@@ -78,6 +80,9 @@ mutants = [
     ('units-freed-as-judged', "html", "userland/libhtml/dom.c",
      "                m->pending_next = doomed;\n                doomed = n;",
      "                subtree_free(d, n);", "--arrival"),
+    ('document-unit-freed-while-named', "html", "userland/libhtml/dom.c",
+     "            if (n->kind == DOCUMENT && names_waiting(d, n)) {",
+     "            if (false && names_waiting(d, n)) {"),
     ('state-stays-in-source', "page", "userland/libpage/state.c",
      "os64_page_state_t *owner = os64_html_owns_node(to->doc, r->node) ? to : from;",
      "os64_page_state_t *owner = from;"),
