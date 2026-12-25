@@ -1272,6 +1272,8 @@ static bool svg_property(const flow_computed_t *c, Out *o, int32_t prop)
     case GARB_STROKE_LINEJOIN: initial = "miter"; break;
     case GARB_STROKE_MITERLIMIT: initial = "4"; break;
     case GARB_COLOR_INTERPOLATION: initial = "srgb"; break;
+    case GARB_TEXT_ANCHOR: initial = "start"; break;
+    case GARB_DOMINANT_BASELINE: case GARB_ALIGNMENT_BASELINE: initial = "auto"; break;
     case GARB_X: case GARB_Y: case GARB_CX: case GARB_CY: case GARB_R:
     case GARB_STROKE_DASHOFFSET: initial = "0px"; break;
     case GARB_RX: case GARB_RY: initial = "auto"; break;

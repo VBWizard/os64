@@ -470,6 +470,15 @@ typedef struct {
     // Optional CSS-page coordinates captured with the event, before callbacks.
     bool page_coordinates;
     double page_x, page_y;
+    /* MOUSE and POINTER: a click no pointer placed (a key's), whose
+     * offsetX and offsetY read 0, as Chrome's do. Its client, screen and
+     * page coordinates are the host's to give: Chrome's are 0, 0 and the
+     * view's scroll. */
+    bool positionless;
+    /* KEY: the key is held and this down is its repeat. */
+    bool repeat;
+    /* INPUT: the edit's inputType (Input Events § 4.1); NULL reads "". */
+    const char *input_type;
     /* POINTER adds identity and pressure to the mouse coordinate record. */
     int32_t pointer_id;
     const char *pointer_type;
