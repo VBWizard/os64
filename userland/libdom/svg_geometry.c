@@ -214,11 +214,12 @@ static JSValue svg_rect_member(JSContext *ctx, JSValueConst self, int argc, JSVa
 }
 
 /* getBBox (SVG 2 § 5.4.1): an SVGGraphicsElement's box from the measure
- * provider of the document that owns it. An element whose document's
- * window has gone (its frame removed, from the task that removed it on) or
- * that can take no work draws nothing and is answered zeros without
- * asking, as the provider answers an element that draws nothing; a live
- * window with no provider is the host's omission and throws. */
+ * provider of the document that owns it, through the owner's door: a
+ * retired window (INERT) draws nothing and is answered zeros, as the
+ * provider answers an element that draws nothing, and so is one whose
+ * window has gone (its frame removed, from the task that removed it on);
+ * an owner the door refuses throws, and a live window with no provider is
+ * the host's omission and throws. */
 static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)argc; (void)argv; (void)magic;
@@ -229,11 +230,22 @@ static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     if (!d_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement"))
         return JS_ThrowTypeError(ctx, "Illegal invocation");
     double box[4] = {0, 0, 0, 0};
+    // The window deciding is the one whose document holds the element
+    // (d_owner), whichever realm the receiver was made in.
     os64_dom_t *owner = d_owner(dom, n);
-    if (owner == NULL || !d_delivery_active(owner) || d_window_gone(owner)) return svg_rect_new(ctx, box);
-    if (!owner->svg_measure) return d_error(ctx, "InvalidStateError", "No SVG geometry provider");
+    // A window gone before the owner's door says retired (its frame removed
+    // in this task) already draws nothing, as Chrome 159's answers zeros.
+    if (owner == NULL || d_window_gone(owner)) return svg_rect_new(ctx, box);
+    d_owner_t door;
+    if (!owner->svg_measure) {
+        // A departed window has no providers and still answers as retired.
+        if ((door = d_owner_live(owner, ctx)).is != D_OWNER_LIVE)
+            return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;
+        return d_error(ctx, "InvalidStateError", "No SVG geometry provider");
+    }
     if (cancelled(owner)) return d_error(ctx, "InvalidStateError", "SVG query requires a live script budget");
-    if (!d_provider_begin(owner, ctx)) return JS_EXCEPTION;
+    if ((door = d_owner_borrow(owner, ctx)).is != D_OWNER_LIVE)
+        return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;
     os64_geometry_memory_t memory = {owner, d_canvas_allocate, d_canvas_release};
     os64_dom_geometry_stats_t cost = {0};
     os64_dom_svg_box_t answer = {0, 0, 0, 0};
@@ -243,7 +255,9 @@ static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     owner->geometry_stats.layouts = add_sat(owner->geometry_stats.layouts, cost.layouts);
     owner->geometry_stats.elapsed_us = add_sat(owner->geometry_stats.elapsed_us, cost.elapsed_us);
     if (cancelled(owner)) return d_error(ctx, "InvalidStateError", "SVG query requires a live script budget");
-    if (!d_require_active(owner, ctx)) return JS_EXCEPTION;
+    // What the provider answered is a live window's; a retired one's is zeros.
+    if ((door = d_owner_live(owner, ctx)).is != D_OWNER_LIVE)
+        return door.is == D_OWNER_INERT ? svg_rect_new(ctx, box) : JS_EXCEPTION;
     if (result != OS64_GEOMETRY_OK)
         return d_error(ctx,
                        result == OS64_GEOMETRY_LIMIT || result == OS64_GEOMETRY_NO_MEMORY ? "QuotaExceededError"
