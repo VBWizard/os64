@@ -835,6 +835,10 @@ os64_js_status_t yonder_scripts_pointer(yonder_scripts_t *, const os64_dom_point
                                         os64_dom_pointer_default_t, void *, bool *ran, os64_js_outcome_t *);
 void yonder_scripts_pointer_cancel(yonder_scripts_t *);
 bool yonder_scripts_pointer_active(const yonder_scripts_t *);
+// libdom's answer to whether a press at `node` is a disabled form control's
+// or inside one (os64_dom_pointer_press_disabled), in *disabled; false when
+// the page has no live binding to ask.
+bool yonder_scripts_press_disabled(const yonder_scripts_t *, const os64_html_node_t *node, bool *disabled);
 
 os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                          const os64_dom_event_t *event, bool *prevented,

@@ -132,10 +132,18 @@ replaced storage and detached units are protected until pins that could have
 borrowed them leave. Change-log entries retain explicit node/payload holds.
 Raw parser references remain counted until their parser releases them.
 
-A group-wide oldest-pin check is the conservative initial reclamation rule:
-an old snapshot in A may delay reclamation in B. This is a bounded-retention
-tradeoff, not a claim of independent reclamation. Test stalled pins, releasing
-pins in either order, cross-arena text replacement, re-adoption, and churn.
+**Pins.** A snapshot reads its own document's tree, so a pin holds what is
+retired from its own document. It holds another member's retirements only
+once a node has left its document for another member since the pin was
+taken. A node's owner document changes from one member to another in
+`os64_html_adopt` (the parser's links across members are the verbs' insert,
+which adopts), and there the source records as its `left_at` an epoch past
+every pin it then holds. A pin below its document's `left_at` holds every member's
+retirements (libhtml core.c, Pins and retirement; `tools/test_html_pins_model.inc`
+is the rule's model). A pin that outlives such a departure delays
+reclamation across the group, bounded by the physical and aggregate caps.
+Test stalled pins, releasing pins in either order, cross-arena text
+replacement, re-adoption, and churn.
 Do not use a permanent pin to keep exported nodes alive; that would disable
 ordinary reclamation for the source arena. Keep group epoch and document
 revision overflow fail-closed, as identity/pin serial exhaustion is today.
@@ -152,9 +160,9 @@ Snapshot owners and release points at this baseline:
 Pins have a count bound (`H_PINS`, 16 per arena), not a wall-clock expiry.
 A retained layout/cascade can stall reclamation until its owner releases or
 refreshes it. Storage remains bounded by the local arena and aggregate caps;
-progress is not guaranteed under an indefinitely held pin. Prove pin A held,
-fragment churn B reaching B's cap, a nonsticky refusal, then release A and
-verify B reclaims and proceeds. Record the retained-byte peak and recovered
+progress is not guaranteed under an indefinitely held pin. Prove pin A held
+and widened by a node moved from A into B, fragment churn B reaching B's
+cap, a nonsticky refusal, then release A and verify B reclaims and proceeds. Record the retained-byte peak and recovered
 bytes in the as-built; F.8 must use that measured cross-document cost.
 
 The cluster adopts its first arena's existing singleton lifetime group,

@@ -1073,6 +1073,7 @@ mutants = [
     ('measure-created-point-not-zeros', 'measure', 'svg_geometry', 'const double zeros[2] = {0, 0};', 'const double zeros[2] = {0, 1};'),
     ('measure-inherits-own-row-only', 'measure', 'name_only',
      '        row = kRows[row].parent != NULL ? d_name_only_row(kRows[row].parent) : -1;', '        row = -1;'),
+    # Doubles held, and every conversion to the storage a double's.
     ('measure-floats-held-as-doubles', 'measure', 'svg_geometry', 'typedef float SvgFloat;', 'typedef double SvgFloat;'),
     ('measure-rect-takes-past-halfway', 'measure', 'svg_geometry', 'fabs(v) >= 0x1.ffffffp+127', 'fabs(v) >= 0x1p+128'),
     ('measure-rect-takes-non-finite', 'measure', 'svg_geometry', 'if (!isfinite(v) || fabs(v)', 'if (false || fabs(v)'),
