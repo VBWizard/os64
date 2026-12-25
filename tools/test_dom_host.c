@@ -862,22 +862,34 @@ static void dom_member_miss_cases(void)
               "assert(DOMRect.fromRect(new DOMPoint(3,4)).x===3);"
               "assert(screen.noSuchK===undefined);",
               "Screen.noSuchK|","member miss: a dictionary read that throws changes nothing for the next");
-    /* A page's Proxy handed as a dictionary is read unheard itself, and what
-     * it forwards is heard as the same forward is for the page's own read.
-     * A trap's Reflect.get reads the DOMPoint behind it as its own receiver,
-     * so its misses of DOMRectInit's height and width are heard. With no
-     * trap the forward keeps the Proxy as its receiver, which no census
-     * names, so neither the page's own miss through it nor the dictionary's
-     * is heard. (That target is an object over DOMPoint's prototype holding
-     * its own x and y: a DOMPoint's accessors refuse the Proxy as their
-     * receiver.) */
+    /* A Proxy's own lookup, flag or none, answers through its hook and is
+     * never heard; what it forwards is heard as the same forward is for the
+     * page's own read. A trap's Reflect.get reads the DOMPoint behind it as
+     * its own receiver, so its misses of DOMRectInit's height and width are
+     * heard. With no trap the forward keeps the Proxy as its receiver, which
+     * no census names, so neither the page's own miss through it nor the
+     * dictionary's is heard. That target, an object over DOMPoint's
+     * prototype holding its own x and y (a DOMPoint's accessors refuse the
+     * Proxy as their receiver), is a DOMPoint instance to the census, so
+     * handed as a dictionary itself it is read unheard. */
     miss_form(&f,&m,"var trapped=new Proxy(new DOMPoint(5,6),{get(t,k){return Reflect.get(t,k);}});"
               "assert(DOMRect.fromRect(trapped).y===6);"
-              "var bare=new Proxy(Object.create(DOMPoint.prototype,{x:{value:7},y:{value:8}}),{});"
+              "var o=Object.create(DOMPoint.prototype,{x:{value:7},y:{value:8}}),bare=new Proxy(o,{});"
               "assert(bare.noSuchP===undefined);"
-              "assert(DOMRect.fromRect(bare).y===8);",
+              "assert(DOMRect.fromRect(bare).y===8);"
+              "assert(DOMRect.fromRect(o).x===7);",
               "DOMPoint.height|DOMPoint.width|",
               "member miss: a Proxy's forward is heard as the page's own read through it is");
+    /* The window itself, its location and its document handed as an event's
+     * init are read unheard: the window's misses go unheard by the global
+     * census as the others' do by the member census, and the page's own read
+     * of the window after them is heard. (Another window's proxy is not
+     * this: DEBTS.md books it.) */
+    os64_dom_set_global_miss(f.binding,heard_miss,&m);
+    miss_form(&f,&m,"new Event('x',window);new Event('x',location);new Event('x',document);"
+              "assert(window.noSuchQ===undefined);",
+              "noSuchQ|","member miss: the window, its location and its document handed as a dictionary");
+    os64_dom_set_global_miss(f.binding,ignore_global,NULL);
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);

@@ -1964,10 +1964,11 @@ int d_dictionary(JSContext *ctx, int argc, JSValueConst *argv, int at);
  * member): the page's object read for what it holds, which is no page
  * reaching for a member, so this lookup's own miss is told to no census
  * (libjs patch 0069): an SVGPoint handed as a DOMPointInit is not heard
- * lacking `w`. A getter or a proxy's trap it runs is the page's
- * code, and that code's lookups are heard as any are; so is an exotic
- * object's own forward (a window proxy handed as a dictionary is heard as
- * its forward to the window would be). */
+ * lacking `w`. A getter (the page's or the platform's) or a proxy's trap
+ * it runs makes lookups of its own, heard as any are; so does an exotic
+ * object's get_property, which is told nothing of the flag (another
+ * window's proxy or location handed as a dictionary is heard by that
+ * window as their forwards hear any read; DEBTS.md books it). */
 static inline JSValue d_dictionary_get(JSContext *ctx, JSValueConst dict, const char *name)
 {
     return JS_GetPropertyStrUnheard(ctx, dict, name);

@@ -384,6 +384,12 @@ class PrepareTests(unittest.TestCase):
                       '        js_hear_global_miss(ctx, obj, this_obj, prop);\n'
                       '    if (unlikely(flags & JS_GET_PROPERTY_THROW_REF_ERROR)) {\n', source)
         self.assertIn('    ret = JS_GetPropertyUnheard(ctx, this_obj, atom);\n', source)
+        # OP_get_var passes `opcode - OP_get_var_undef` as the flags, which
+        # is the throw bit only while get_var follows get_var_undef and the
+        # throw bit is 1.
+        self.assertIn('opcode - OP_get_var_undef);', source)
+        opcodes = (self.lib / 'upstream/quickjs-opcode.h').read_text()
+        self.assertRegex(opcodes, r'DEF\(\s*get_var_undef,[^\n]*\nDEF\(\s*get_var,')
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
@@ -393,6 +399,7 @@ class PrepareTests(unittest.TestCase):
         for name in ('size_t JS_GetMallocUsed(JSRuntime *rt);',
                      'void JS_WalkMallocSmallUsed(JSRuntime *rt, size_t *counted, size_t *walked);',
                      'void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out);',
+                     '#define JS_GET_PROPERTY_THROW_REF_ERROR (1 << 0)',
                      '#define JS_GET_PROPERTY_UNHEARD (1 << 1)',
                      'return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, JS_GET_PROPERTY_UNHEARD);',
                      'JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,'):
