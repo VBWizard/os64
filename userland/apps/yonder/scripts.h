@@ -204,6 +204,9 @@ typedef struct {
     // built, at the view's size. NULL: a script's measurement throws.
     os64_dom_geometry_provider_t geometry;
     os64_dom_svg_hit_provider_t svg_hit;
+    // getBBox's measure provider (dom.h), given `opaque`. NULL: getBBox
+    // throws InvalidStateError.
+    os64_dom_svg_measure_provider_t svg_measure;
     // elementFromPoint's hit provider (dom.h), given `opaque`. NULL: every
     // point answers null.
     os64_dom_hit_provider_t hit;

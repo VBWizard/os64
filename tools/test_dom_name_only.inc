@@ -163,6 +163,10 @@ static void dom_name_only_frame_cases(void)
             "assert(Object.getPrototypeOf(r)===kid.SVGRectElement.prototype,'a node the frame\\'s parser made');"
             "assert(typeof r.isPointInFill==='function'&&r.isPointInFill===kid.SVGGeometryElement.prototype.isPointInFill,"
             "'and its isPointInFill is the frame\\'s');"
+            "assert(r.getBBox===kid.SVGGraphicsElement.prototype.getBBox&&r.getBBox!==SVGGraphicsElement.prototype.getBBox,"
+            "'its getBBox is the frame\\'s');"
+            "var made=kid.document.body.firstChild.createSVGRect();"
+            "assert(made instanceof kid.SVGRect&&!(made instanceof SVGRect),'and an SVGRect it makes is the frame\\'s');"
             "delete window.kid;",
             "name-only: a frame's binding has its own interfaces, and a node of each is an instance of its own");
     }

@@ -1283,6 +1283,21 @@ typedef os64_geometry_status_t (*os64_dom_svg_hit_provider_t)(void *,
     const os64_html_node_t *, double x, double y, const os64_geometry_memory_t *,
     bool (*cancelled)(void *), void *, bool *inside, os64_dom_geometry_stats_t *cost);
 void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
+/* getBBox's (SVG 2 § 5.4.1): the element's bounding box in its own user
+ * space, its geometry with no stroke, from the layout its drawing is made
+ * from (laid out first when stale). An element that is display: none, or
+ * under one, detached, or under no laid-out svg is answered OK with the
+ * box all zeros, as other browsers answer it; the binding answers zeros
+ * without asking for an element of a document whose window has gone (its
+ * frame removed, even in the task that removed it). Memory, cancellation,
+ * cost, borrowing and refusals as the fill query's; the binding throws
+ * QuotaExceededError for LIMIT and NO_MEMORY, InvalidStateError for the
+ * rest. */
+typedef struct { double x, y, width, height; } os64_dom_svg_box_t;
+typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
+    const os64_geometry_memory_t *, bool (*cancelled)(void *), void *, os64_dom_svg_box_t *box,
+    os64_dom_geometry_stats_t *cost);
+void os64_dom_set_svg_measure(os64_dom_t *, os64_dom_svg_measure_provider_t, void *);
 /* elementFromPoint's and elementsFromPoint's (CSSOM View § 5.1; RANGE.md
  * § 8): the elements under (x, y), CSS pixels in the viewport of the page's
  * document, topmost first: the one the pointer's hit test finds there (a
