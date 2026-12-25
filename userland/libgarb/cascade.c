@@ -2912,6 +2912,14 @@ static int32_t svg_attributes(garb_cascade_t *c, const os64_html_node_t *el, Dec
                                         "stroke-dashoffset",
                                         "vector-effect",
                                         "color-interpolation",
+                                        "font-family",
+                                        "font-size",
+                                        "font-weight",
+                                        "font-style",
+                                        "letter-spacing",
+                                        "text-anchor",
+                                        "dominant-baseline",
+                                        "alignment-baseline",
                                         "color",
                                         "opacity",
                                         "display",
@@ -2943,9 +2951,11 @@ static int32_t svg_attributes(garb_cascade_t *c, const os64_html_node_t *el, Dec
         garb_free(&temporary);
         if (count && !values)
             break;
-        // SVG width/height accept unitless user coordinates. This conversion
-        // is specific to presentation attributes, not CSS declarations.
-        if (os64_streq(names[i], "width") || os64_streq(names[i], "height")) {
+        // SVG width/height, a font size and a letter spacing accept unitless
+        // user units. This conversion is specific to presentation
+        // attributes, not CSS declarations.
+        if (os64_streq(names[i], "width") || os64_streq(names[i], "height") ||
+            os64_streq(names[i], "font-size") || os64_streq(names[i], "letter-spacing")) {
             int32_t first = 0, last = count;
             while (first < last && values[first].kind == GARB_WHITESPACE)
                 ++first;

@@ -30,6 +30,9 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_RY] = {"ry", false, true},
     [GARB_STOP_COLOR] = {"stop-color", false, true},
     [GARB_STOP_OPACITY] = {"stop-opacity", false, true},
+    [GARB_TEXT_ANCHOR] = {"text-anchor", true, true},
+    [GARB_DOMINANT_BASELINE] = {"dominant-baseline", true, true},
+    [GARB_ALIGNMENT_BASELINE] = {"alignment-baseline", false, true},
     [GARB_CONTENT] = {"content", false, true},
     [GARB_COUNTER_RESET] = {"counter-reset", false, true},
     [GARB_COUNTER_INCREMENT] = {"counter-increment", false, true},
@@ -2454,6 +2457,17 @@ static const char *const kSvgVector[] = {"none",         "non-scaling-stroke", "
                                          "non-rotation", "fixed-position",     NULL};
 static const char *const kSvgColor[] = {"auto", "srgb", "linearrgb", NULL};
 static const char *const kSvgPaint[] = {"none", "context-fill", "context-stroke", NULL};
+static const char *const kSvgAnchor[] = {"start", "middle", "end", NULL};
+// Chrome 159's words: Inline 3's but text-top and text-bottom, which it
+// refuses on both properties, and the SVG 1.1 words it still takes.
+static const char *const kSvgDominant[] = {"auto", "alphabetic", "ideographic", "middle",
+                                           "central", "mathematical", "hanging",
+                                           "text-before-edge", "text-after-edge", "use-script",
+                                           "no-change", "reset-size", NULL};
+static const char *const kSvgAlignment[] = {"auto", "baseline", "alphabetic", "ideographic",
+                                            "middle", "central", "mathematical", "before-edge",
+                                            "after-edge", "text-before-edge", "text-after-edge",
+                                            "hanging", NULL};
 static const Longhand kLonghands[] = {
     {GARB_X, G_SVG_POSITION, NULL},
     {GARB_Y, G_SVG_POSITION, NULL},
@@ -2486,6 +2500,9 @@ static const Longhand kLonghands[] = {
     {GARB_STROKE_DASHARRAY, G_SVG_DASHES, NULL},
     {GARB_VECTOR_EFFECT, G_KEYWORDS, kSvgVector},
     {GARB_COLOR_INTERPOLATION, G_KEYWORDS, kSvgColor},
+    {GARB_TEXT_ANCHOR, G_KEYWORDS, kSvgAnchor},
+    {GARB_DOMINANT_BASELINE, G_KEYWORDS, kSvgDominant},
+    {GARB_ALIGNMENT_BASELINE, G_KEYWORDS, kSvgAlignment},
     {GARB_DISPLAY, G_KEYWORDS, kDisplay}, {GARB_COLOR, G_COLOR, NULL},
     {GARB_TEXT_FILL_COLOR, G_COLOR, NULL},
     {GARB_BACKGROUND_COLOR, G_COLOR, NULL}, {GARB_BACKGROUND_IMAGE, G_BG_IMAGE, NULL},
