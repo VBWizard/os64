@@ -320,6 +320,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_storage.inc"
 #include "test_dom_text.inc"
 #include "test_dom_canvas.inc"
+#include "test_dom_shapes.inc"
 #include "test_dom_canvas_images.inc"
 #include "test_dom_turn_checks.inc"
 #include "test_dom_canvas_paints.inc"
@@ -1273,6 +1274,7 @@ int main(int argc, char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--core")){dom_identity_cases();dom_control_cases();dom_clone_control_cases();dom_clone_character_data_cases();dom_refusal_cases();dom_budget_cases();printf("DOM core probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--canvas")){dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();printf("DOM canvas probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--shapes")){dom_shapes_cases();printf("DOM shapes probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--reclaim")){dom_reclaim_cases();printf("DOM reclaim probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--clone")){dom_clone_control_cases();dom_clone_native_cases();dom_clone_state_cap_cases();dom_clone_character_data_cases();dom_clone_allocation_cases();printf("DOM clone probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--implementation")){dom_implementation_cases();implementation_allocation_cases();printf("DOM implementation probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1462,6 +1464,7 @@ int main(int argc, char **argv)
     if(dom_part("turn-check")){dom_turn_check_cases();}
     if(dom_part("canvas-paint")){dom_canvas_paint_cases();}
     if(dom_part("canvas-refusals")){dom_canvas_refusals();}
+    if(dom_part("shapes")){dom_shapes_cases();}
     if(dom_part("screen")){dom_screen_cases();}
     if(dom_part("performance")){dom_performance_cases();}
     if(dom_part("performance-observer")){dom_performance_observer_cases();}

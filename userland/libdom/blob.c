@@ -14,9 +14,11 @@
  * here is a container a page can reach: a FormData's entries are a C array,
  * read by index and looked up again after anything that can run page code.
  *
- * FileList (File API § 5.2) is the list of files a file field holds.
- * There is no file picker (DEBTS.md), so every list is empty: `length` is
- * 0, `item` answers null, and there are no indexed properties to serve. */
+ * FileList (File API § 5.2) is the list of files a file field holds, or a
+ * DataTransfer's `files`. There is no file picker (DEBTS.md), so a file
+ * field's own list is empty; a DataTransfer's is live, its File items in
+ * the store's order (data_transfer.c), which a script may set as a file
+ * field's (`input.files = dt.files`). */
 
 static JSClassID blob_slot, form_slot, form_iterator_slot, file_list_slot;
 
@@ -969,8 +971,10 @@ static void form_entry_heard(void *opaque, const char *name, size_t name_length,
 {
     struct { JSContext *ctx; JSValueConst form; int result; } *at = opaque;
     if (at->result < 0) return;
-    /* A file control with no file chosen (nothing can choose one yet) is an
-     * empty File named "" of type application/octet-stream. */
+    /* A file control is an empty File named "" of type
+     * application/octet-stream, HTML's entry for one with no file chosen:
+     * nothing can choose one, and the Files a script gives it (a
+     * DataTransfer's `files`) are not in libpage's entry list (DEBTS.md). */
     if (is_file) {
         DForm *f = form_state(at->form);
         DEntry e = {engine_copy(at->ctx, name, name_length), NULL, name_length, 0, JS_UNDEFINED};
@@ -1593,6 +1597,17 @@ JSValue d_form_data_parse(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes,
 
 enum { L_LENGTH, L_ITEM };
 
+/* A FileList's record: the DataTransfer whose File items it lists, or none
+ * (no record) for a file field's own empty list. */
+typedef struct {
+    JSValue owner;
+} DFileList;
+
+static DFileList *file_list_record(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&file_list_slot));
+}
+
 bool d_file_list_is(JSValueConst value)
 {
     return JS_IsObject(value) && JS_GetClassID(value) == os64_js_class_id(&file_list_slot);
@@ -1604,24 +1619,113 @@ JSValue d_file_list_new(os64_dom_t *dom, JSContext *ctx)
     return JS_NewObjectProtoClass(ctx, dom->file_list_prototype->value, os64_js_class_id(&file_list_slot));
 }
 
+JSValue d_file_list_of(os64_dom_t *dom, JSContext *ctx, JSValueConst owner)
+{
+    JSValue list = d_file_list_new(dom, ctx);
+    if (JS_IsException(list)) return list;
+    DFileList *r = js_malloc(ctx, sizeof(*r));
+    if (r == NULL) {
+        JS_FreeValue(ctx, list);
+        return JS_EXCEPTION;
+    }
+    r->owner = JS_DupValue(ctx, owner);
+    JS_SetOpaque(list, r);
+    return list;
+}
+
+static void file_list_finalize(JSRuntime *rt, JSValue value)
+{
+    DFileList *r = file_list_record(value);
+    if (r == NULL) return;
+    JS_FreeValueRT(rt, r->owner);
+    js_free_rt(rt, r);
+}
+
+static void file_list_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+{
+    DFileList *r = file_list_record(value);
+    if (r != NULL) JS_MarkValue(rt, r->owner, mark);
+}
+
+static uint32_t file_list_count(JSValueConst list)
+{
+    DFileList *r = file_list_record(list);
+    return r != NULL ? d_data_transfer_file_count(r->owner) : 0;
+}
+
 static JSValue file_list_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                 JSValue *data)
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (!d_file_list_is(self)) return JS_ThrowTypeError(ctx, "Expected a FileList");
-    if (magic == L_LENGTH) return JS_NewUint32(ctx, 0);
-    /* item(unsigned long index): the argument converted, and no file at
-     * any index of an empty list. */
+    if (magic == L_LENGTH) return JS_NewUint32(ctx, file_list_count(self));
+    /* item(unsigned long index): the argument converted, then the File at
+     * that index, or null past the end. */
     if (argc < 1) return JS_ThrowTypeError(ctx, "item needs an index");
     uint32_t index;
     if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
-    return JS_NULL;
+    DFileList *r = file_list_record(self);
+    return r != NULL ? d_data_transfer_file(ctx, r->owner, index) : JS_NULL;
 }
+
+/* The list's indices, live and read-only (WebIDL's indexed getter with no
+ * setter), as every live list's are. */
+static int file_list_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
+{
+    uint32_t index;
+    int numeric = d_index_key(ctx, atom, &index);
+    if (numeric <= 0) return numeric;
+    if (index >= file_list_count(object)) return 0;
+    if (desc == NULL) return 1;
+    desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+    desc->value = d_data_transfer_file(ctx, file_list_record(object)->owner, index);
+    desc->getter = JS_UNDEFINED;
+    desc->setter = JS_UNDEFINED;
+    return 1;
+}
+
+static int file_list_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
+{
+    return d_index_names(ctx, file_list_count(object), table, length);
+}
+
+static int file_list_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                            JSValueConst getter, JSValueConst setter, int flags)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return -1;
+    uint32_t index;
+    int numeric = d_index_key(ctx, atom, &index);
+    if (numeric < 0) return -1;
+    return JS_DefineProperty(ctx, numeric ? dom->index_guard->value : object, atom, value, getter, setter,
+                             flags | JS_PROP_NO_EXOTIC);
+}
+
+static int file_list_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
+{
+    uint32_t index;
+    int numeric = d_index_key(ctx, atom, &index);
+    if (numeric <= 0) return numeric < 0 ? -1 : 1;
+    return index >= file_list_count(object);
+}
+
+static int file_list_prevent_extensions(JSContext *ctx, JSValueConst object)
+{
+    (void)ctx; (void)object;
+    return 0;
+}
+
+static JSClassExoticMethods file_list_exotic = {
+    .get_own_property = file_list_own, .get_own_property_names = file_list_names,
+    .define_own_property = file_list_define, .delete_property = file_list_delete,
+    .prevent_extensions = file_list_prevent_extensions,
+};
 
 static int file_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    static const JSClassDef definition = {.class_name = "FileList"};
+    static const JSClassDef definition = {.class_name = "FileList", .finalizer = file_list_finalize,
+                                          .gc_mark = file_list_mark, .exotic = &file_list_exotic};
     JSClassID id = os64_js_class_id(&file_list_slot);
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0) return -1;
     JSValue prototype = JS_NewObject(ctx);

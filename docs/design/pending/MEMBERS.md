@@ -1517,8 +1517,9 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   Chrome lists them, and reflect window's as HTML says
   (`document.body.onload = f` sets window's), beside the WindowEventHandlers
   run and the gamepad pair. That ends the body's part of difference 5.
-  yonder has no HTMLFrameSetElement interface, so a frameset's names are
-  not built; its content attributes reflect window's, as a body's do.
+  `HTMLFrameSetElement.prototype` has the same 24 (Modern Web M2a-2a,
+  `frames.c` § THE FRAMESET ROW), each its own accessor and branded to a
+  frameset, reflecting window's as a body's do.
 - **A window-only name's content attribute is a handler on a body-like
   element alone** (`window_handler`, `attribute_holder`), counted or not:
   `<div onpageshow>` or `<div onpopstate>` is an ordinary attribute, as a

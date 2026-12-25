@@ -419,7 +419,7 @@ static void dom_modern_cases(void)
         "i=new InputEvent('i',{data:'z',inputType:'insertText',targetRanges:[],dataTransfer:null});"
         "assert(i.data==='z'&&i.inputType==='insertText'&&Array.isArray(i.getTargetRanges())&&"
         "i.getTargetRanges()!==i.getTargetRanges(),'InputEventInit');"
-        "throws(()=>new InputEvent('i',{dataTransfer:{}}),'no DataTransfer');"
+        "throws(()=>new InputEvent('i',{dataTransfer:{}}),'a DataTransfer or null');"
         "throws(()=>new InputEvent('i',{targetRanges:[1]}),'no StaticRange');"
         "assert(new CompositionEvent('c').data===''&&new CompositionEvent('c',{data:'x'}).data==='x');"
         "var form=document.createElement('form'),btn=document.createElement('button');form.append(btn);"

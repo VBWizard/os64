@@ -158,10 +158,17 @@ JSValue d_canvas_result(JSContext *ctx, canvas_status_t status)
     return d_error(ctx, status == CANVAS_LIMIT || status == CANVAS_NO_MEMORY ?
         "QuotaExceededError" : status == CANVAS_UNSUPPORTED ? "NotSupportedError" : "InvalidStateError", "Canvas operation refused");
 }
-/* The unsupported creation profiles are refused, so callers do not mistake
- * a transparent sRGB bitmap for an opaque or wide-gamut one. */
-static int settings(JSContext *ctx, JSValueConst object)
+/* CanvasRenderingContext2DSettings, read in WebIDL's order. The
+ * unsupported creation profiles are refused (0), so callers do not mistake
+ * a transparent sRGB bitmap for an opaque or wide-gamut one; a value no
+ * member's type takes throws. willReadFrequently is the enum Chrome 159
+ * converts it to (CanvasWillReadFrequently: "true", "false", "undefined"),
+ * so `true` is "true" and "yes" a TypeError (kit missing_probe/m2a2):
+ * *read_frequently says whether it was "true", the one member
+ * getContextAttributes gives back as asked. */
+static int settings(JSContext *ctx, JSValueConst object, bool *read_frequently)
 {
+    *read_frequently = false;
     if (JS_IsUndefined(object) || JS_IsNull(object)) return 1;
     if (!JS_IsObject(object)) return 1;
     const char *names[] = {"alpha", "colorSpace", "colorType", "desynchronized", "willReadFrequently"};
@@ -170,18 +177,20 @@ static int settings(JSContext *ctx, JSValueConst object)
         JSValue v = JS_GetPropertyStr(ctx, object, names[i]);
         if (JS_IsException(v)) return -1;
         if (!JS_IsUndefined(v)) {
-            if (i == 1 || i == 2) {
+            if (i == 1 || i == 2 || i == 4) {
                 size_t n; const char *s = JS_ToCStringLen(ctx, &n, v);
                 if (!s) { JS_FreeValue(ctx, v); return -1; }
-                const char *yes = i == 1 ? "srgb" : "unorm8";
-                const char *no = i == 1 ? "display-p3" : "float16";
+                const char *yes = i == 1 ? "srgb" : i == 2 ? "unorm8" : "true";
+                const char *no = i == 1 ? "display-p3" : i == 2 ? "float16" : "false";
                 bool primary = n == os64_strlen(yes) && !os64_memcmp(s, yes, n);
                 bool secondary = n == os64_strlen(no) && !os64_memcmp(s, no, n);
+                bool unset = i == 4 && n == 9 && !os64_memcmp(s, "undefined", 9);
                 JS_FreeCString(ctx, s);
-                if (!primary && !secondary) {
+                if (!primary && !secondary && !unset) {
                     JS_FreeValue(ctx, v); JS_ThrowTypeError(ctx, "Invalid Canvas %s", names[i]); return -1;
                 }
-                supported &= primary;
+                if (i == 4) *read_frequently = primary;
+                else supported &= primary;
             } else if (i == 0) supported &= JS_ToBool(ctx, v) != 0;
         }
         JS_FreeValue(ctx, v);
@@ -205,7 +214,8 @@ static JSValue get_context(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (!two) return JS_NULL;
     DValue *e = d_find(dom, node);
     if (d_more_peek(e)->canvas_object) return JS_DupValue(ctx, d_more_peek(e)->canvas_object->value);
-    int supported = settings(ctx, argc > 1 ? argv[1] : JS_UNDEFINED);
+    bool read_frequently;
+    int supported = settings(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, &read_frequently);
     if (supported < 0) return JS_EXCEPTION;
     /* A dictionary getter may itself have created the context. */
     if (d_more_peek(e)->canvas_object) return JS_DupValue(ctx, d_more_peek(e)->canvas_object->value);
@@ -222,10 +232,41 @@ static JSValue get_context(JSContext *ctx, JSValueConst self, int argc, JSValueC
     d_view_keep(e, held);
     /* d_canvas_prepare's success made the DValueMore. */
     e->more->canvas_object = held;
+    e->more->canvas_read_frequently = read_frequently;
     storage->contexts++;
     JS_SetOpaque(object, e);
     d_canvas_touch(e);
     return JS_DupValue(ctx, object);
+}
+/* getContextAttributes(): what the context really is, a new dictionary
+ * at each call, its members in WebIDL's order. A context is made only for
+ * the profile libcanvas keeps (settings), a transparent 8-bit sRGB store
+ * that presents nothing early, so all but willReadFrequently are that
+ * store's, and willReadFrequently is what getContext was asked. */
+static JSValue context_attributes(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                  JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (!dom) return JS_EXCEPTION;
+    DValue *e = JS_GetOpaque(self, dom->canvas_class);
+    if (!e || !d_same_cluster(e->dom, dom)) return JS_ThrowTypeError(ctx, "Expected a CanvasRenderingContext2D");
+    JSValue object = JS_NewObject(ctx), tone = JS_NewObject(ctx);
+    if (JS_IsException(object) || JS_IsException(tone) ||
+        JS_DefinePropertyValueStr(ctx, tone, "mode", JS_NewString(ctx, "standard"), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "alpha", JS_TRUE, JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "colorSpace", JS_NewString(ctx, "srgb"), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "colorType", JS_NewString(ctx, "unorm8"), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "desynchronized", JS_FALSE, JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "toneMapping", JS_DupValue(ctx, tone), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "willReadFrequently",
+                                  JS_NewBool(ctx, d_more_peek(e)->canvas_read_frequently), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, tone);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, tone);
+    return object;
 }
 static int integer(JSContext *ctx, JSValueConst v, int64_t *out)
 {
@@ -493,7 +534,8 @@ int d_canvas_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (unsigned i = 0; i < sizeof(methods)/sizeof(*methods); ++i)
         if (d_method(dom, ctx, prototype, methods[i].name, member, methods[i].length, methods[i].magic) < 0)
             return -1;
-    if (d_method(dom, ctx, dom->prototypes[D_PROTO_CANVAS]->value, "getContext", get_context, 1, 0) < 0)
+    if (d_method(dom, ctx, prototype, "getContextAttributes", context_attributes, 0, 0) < 0 ||
+        d_method(dom, ctx, dom->prototypes[D_PROTO_CANVAS]->value, "getContext", get_context, 1, 0) < 0)
         return -1;
     d_mutation_register(dom, &dom->canvas_mutations, changed);
     return 0;
