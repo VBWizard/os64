@@ -17,6 +17,9 @@ flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
     -I userland/libmath/include -I userland/libjs/port -I userland/libjs/include
     -I userland/libos64/include -I abi/include -isystem userland/obj/js/upstream
     -fsanitize=address,undefined -fno-sanitize-recover=all -DLIBJS_INTL_DIR='"userland/libjs/intl/"')
+# A runtime torn down with engine blocks still counted given out stops the
+# suite (libjs patch 0068's report, runtime.c teardown_checked).
+flags+=(-DOS64_JS_TEARDOWN_CHECK)
 for source in userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libos64/str.c userland/libos64/fmt.c \
     tools/test_js_port_calendar.c tools/test_js_runtime_host.c; do
     observe_call=()

@@ -3,7 +3,8 @@
 
 /* `performance` (High Resolution Time; Performance Timeline; User Timing;
  * Navigation Timing's `timing`, `navigation` and the `navigation` entry;
- * Resource Timing's buffer members, over an empty buffer).
+ * Resource Timing's buffer members, over an empty buffer; and Chrome's
+ * `memory`, § performance.memory below).
  *
  * THE CLOCK. A page's time origin is when its navigation began, read once
  * from the host's timing (options.timing) when the binding is made, or the
@@ -12,7 +13,9 @@
  * are coarsened to 100 microseconds, the resolution HR-Time recommends for
  * a context that is not cross-origin isolated, which none here is.
  * Live clock requests refuse inactive documents; explicit mark/measure
- * timestamps and saved navigation timing remain readable after departure.
+ * timestamps and saved navigation timing remain readable after departure,
+ * and `memory`, which is the runtime's and not the document's, is timed by
+ * a live member's clock.
  *
  * THE ENTRIES. Marks and measures are kept in the order made, in an engine
  * object the registry holds, so the collector sees what they hold: one
@@ -48,7 +51,7 @@
  * redirect pairs 0 (a redirect's times are not measured, though their
  * count, redirectCount, is the host's: os64_dom_timing_t.redirects). */
 
-static JSClassID performance_slot, entry_slot, timing_slot, navigation_slot;
+static JSClassID performance_slot, entry_slot, timing_slot, navigation_slot, memory_slot;
 
 enum { K_MARK, K_MEASURE, K_NAVIGATION };
 /* dom->entry_prototypes: PerformanceEntry's, then each kind's. */
@@ -902,7 +905,8 @@ done:
 enum {
     M_NOW, M_TIME_ORIGIN, M_TO_JSON, M_MARK, M_MEASURE, M_CLEAR_MARKS, M_CLEAR_MEASURES,
     M_CLEAR_RESOURCES, M_RESOURCE_SIZE,
-    M_ENTRIES, M_BY_TYPE, M_BY_NAME, M_TIMING, M_NAVIGATION, M_WINDOW,
+    M_ENTRIES, M_BY_TYPE, M_BY_NAME, M_TIMING, M_NAVIGATION, M_MEMORY, M_WINDOW,
+    I_TOTAL, I_USED, I_LIMIT,
     E_NAME, E_TYPE, E_START, E_DURATION, E_DETAIL, E_TO_JSON,
     N_TYPE, N_REDIRECTS, N_TO_JSON, N_TIMING_JSON,
     R_INITIATOR, R_PROTOCOL, R_ZERO, R_SERVER_TIMING, R_NAV_TYPE, R_NAV_REDIRECTS,
@@ -966,6 +970,86 @@ static JSValue frozen_empty_array(JSContext *ctx)
     return array;
 }
 
+/* ── performance.memory ──────────────────────────────────────────────── */
+
+/* A window's heap in Chrome's three numbers (a worker's Performance has no
+ * `memory`, as Chrome's has none). Each read makes a new MemoryInfo that
+ * keeps the numbers of the runtime's sample, exact bytes:
+ * usedJSHeapSize is the engine's live blocks (os64_js_heap_used),
+ * totalJSHeapSize what the engine holds from the host, its arenas whole
+ * (os64_js_heap_bytes), and jsHeapSizeLimit the engine's memory limit
+ * (os64_js_heap_limit). The runtime is the top-level page's, so every
+ * frame of a page, whatever its origin or sandbox, reads one sample. A
+ * sample is repeated for 50 ms after it was taken, as Chrome's exact
+ * numbers are; with no clock to time it (no member of the page delivering)
+ * each read takes its own. Every read asks libdom's clock, which is a
+ * system call here; a taking is three calls into libjs that enter no
+ * engine. A MemoryInfo is made in the receiver's realm, as Chrome makes
+ * it whichever realm's getter is called. MemoryInfo has no interface object
+ * and no global name: its prototype, the realm's own, holds the three
+ * getters and the tag and no constructor. */
+#define MEMORY_REFRESH_US 50000
+
+typedef struct {
+    uint64_t total, used, limit;
+} DMemoryInfo;
+
+static void memory_finalizer(JSRuntime *rt, JSValue value)
+{
+    DMemoryInfo *info = JS_GetOpaque(value, os64_js_class_id(&memory_slot));
+    if (info != NULL) js_free_rt(rt, info);
+}
+
+/* The clock a sample is timed by: the reader's, or for a retired reader,
+ * whose clock stands still, a live member's of its cluster, as
+ * retired_time reads now(). False when no member is live. */
+static bool memory_now(os64_dom_t *dom, uint64_t *now)
+{
+    if (d_delivery_active(dom)) {
+        *now = d_host_now_us(dom);
+        return true;
+    }
+    os64_dom_cluster_t *cluster = dom->cluster;
+    for (size_t i = 0; cluster != NULL && i < cluster->count; ++i)
+        if (d_delivery_active(cluster->members[i])) {
+            *now = d_host_now_us(cluster->members[i]);
+            return true;
+        }
+    return false;
+}
+
+/* The runtime's sample: the one kept, while a clock says it is under 50 ms
+ * old; otherwise taken afresh, and kept only when a clock timed it (a
+ * clock behind the sample's time takes afresh too). */
+static DMemorySample memory_sample(os64_dom_t *dom)
+{
+    DMemorySample *sample = dom->cluster != NULL ? &dom->cluster->memory_sample : &dom->memory_sample;
+    uint64_t now = 0;
+    bool timed = memory_now(dom, &now);
+    if (!sample->taken || !timed || now < sample->at_us || now - sample->at_us >= MEMORY_REFRESH_US) {
+        sample->used = os64_js_heap_used(dom->runtime);
+        sample->total = os64_js_heap_bytes(dom->runtime);
+        sample->limit = os64_js_heap_limit(dom->runtime);
+        sample->at_us = now;
+        sample->taken = timed;
+    }
+    return *sample;
+}
+
+static JSValue memory_info_new(os64_dom_t *dom, JSContext *ctx)
+{
+    DMemorySample sample = memory_sample(dom);
+    JSValue object = JS_NewObjectProtoClass(ctx, dom->memory_prototype->value, os64_js_class_id(&memory_slot));
+    DMemoryInfo *info = JS_IsException(object) ? NULL : js_malloc(ctx, sizeof(*info));
+    if (info == NULL) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    *info = (DMemoryInfo){sample.total, sample.used, sample.limit};
+    JS_SetOpaque(object, info);
+    return object;
+}
+
 /* The receiver's binding (internal.h § d_receiver_binding) of a
  * Performance, a PerformanceTiming or a PerformanceNavigation: each holds
  * its own record (d_performance_fresh), which names its binding, whichever
@@ -995,6 +1079,12 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
             return done < 0 ? JS_EXCEPTION : JS_UNDEFINED;
         }
         return JS_DupValue(ctx, dom->performance->value);
+    }
+    if (magic >= I_TOTAL && magic <= I_LIMIT) {
+        const DMemoryInfo *info = JS_GetOpaque(self, os64_js_class_id(&memory_slot));
+        if (info == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+        uint64_t bytes = magic == I_TOTAL ? info->total : magic == I_USED ? info->used : info->limit;
+        return JS_NewInt64(ctx, (int64_t)bytes);
     }
     if (magic >= N_TYPE && magic <= N_TIMING_JSON) {
         JSClassID want = magic == N_TIMING_JSON ? os64_js_class_id(&timing_slot) : os64_js_class_id(&navigation_slot);
@@ -1053,6 +1143,7 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     case M_TIME_ORIGIN: return JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us));
     case M_TIMING: return JS_DupValue(ctx, dom->performance_timing->value);
     case M_NAVIGATION: return JS_DupValue(ctx, dom->performance_navigation->value);
+    case M_MEMORY: return memory_info_new(dom, ctx);
     case M_TO_JSON: {
         /* A worker's Performance has timeOrigin alone: timing and
          * navigation are a window's. WebIDL's default toJSON makes its
@@ -1200,10 +1291,12 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                                            .gc_mark = entry_mark};
     static const JSClassDef timing_class = {.class_name = "PerformanceTiming", .finalizer = clear};
     static const JSClassDef navigation_class = {.class_name = "PerformanceNavigation", .finalizer = clear};
+    static const JSClassDef memory_class = {.class_name = "MemoryInfo", .finalizer = memory_finalizer};
     JSClassID performance_id = os64_js_class_id(&performance_slot), entry_id = os64_js_class_id(&entry_slot);
     JSClassID timing_id = os64_js_class_id(&timing_slot), navigation_id = os64_js_class_id(&navigation_slot);
     if (class_of(dom, performance_id, &performance_class) < 0 || class_of(dom, entry_id, &entry_class) < 0 ||
-        class_of(dom, timing_id, &timing_class) < 0 || class_of(dom, navigation_id, &navigation_class) < 0)
+        class_of(dom, timing_id, &timing_class) < 0 || class_of(dom, navigation_id, &navigation_class) < 0 ||
+        class_of(dom, os64_js_class_id(&memory_slot), &memory_class) < 0)
         return -1;
     /* A mark's and a measure's detail are structured clones. */
     if (d_clone_setup(dom, ctx, global) < 0) return -1;
@@ -1254,14 +1347,30 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (d_method(dom, ctx, on, kMethods[i].name, performance_member, kMethods[i].argc, kMethods[i].magic) < 0)
             return -1;
     /* A worker has no navigation, so Navigation Timing's members, interfaces
-     * and entry are a window's (WebIDL's [Exposed=Window]). */
+     * and entry are a window's (WebIDL's [Exposed=Window]); `memory` is a
+     * window's too, as Chrome has it. */
     bool window = !d_is_worker(dom);
     if (d_accessor(dom, ctx, on, "timeOrigin", performance_member, M_TIME_ORIGIN, false) < 0 ||
         (window && d_accessor(dom, ctx, on, "timing", performance_member, M_TIMING, false) < 0) ||
         (window && d_accessor(dom, ctx, on, "navigation", performance_member, M_NAVIGATION, false) < 0) ||
+        (window && d_accessor(dom, ctx, on, "memory", performance_member, M_MEMORY, false) < 0) ||
         d_event_target(dom, ctx, on, performance_id, NULL) < 0 ||
         d_event_handler_named(dom, ctx, on, "resourcetimingbufferfull") < 0)
         return -1;
+    /* MemoryInfo's prototype: Chrome's three getters in Chrome's order and
+     * the tag, over Object.prototype. */
+    if (window) {
+        dom->memory_prototype = prototype_new(dom, ctx, JS_UNDEFINED);
+        if (dom->memory_prototype == NULL) return -1;
+        static const struct { const char *name; int magic; } kMemory[] = {
+            {"totalJSHeapSize", I_TOTAL}, {"usedJSHeapSize", I_USED}, {"jsHeapSizeLimit", I_LIMIT},
+        };
+        for (size_t i = 0; i < sizeof(kMemory) / sizeof(kMemory[0]); i++)
+            if (d_accessor(dom, ctx, dom->memory_prototype->value, kMemory[i].name, performance_member,
+                           kMemory[i].magic, false) < 0)
+                return -1;
+        if (d_string_tag(ctx, dom->memory_prototype->value, "MemoryInfo") < 0) return -1;
+    }
 
     /* PerformanceEntry and its kinds. */
     static const struct { const char *name; int magic; } kEntry[] = {

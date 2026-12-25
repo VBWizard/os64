@@ -365,12 +365,27 @@ class PrepareTests(unittest.TestCase):
                       'fail:\n    js_join_leave(ctx, &frame);\n', source)
         self.assertIn('    assert(js_rc(ctx)->ref_count == 0);\n    /* os64: a join\'s function object holds its realm',
                       source)
+        # 0068: the engine counts its blocks as they go, a small one at its
+        # size class in each of the three paths, a large one at the host's
+        # usable size, and reports what is left at teardown where asked.
+        self.assertIn('            ar->n_used_blocks++;\n            s->used_small += block_size;\n', source)
+        self.assertIn('        /* os64: the size class the block\'s header names */\n'
+                      '        s->used_small -= block_size;\n', source)
+        self.assertIn('            s->used_large -= js_malloc_large_bytes(s, lb);\n'
+                      '            s->mf.js_free(&s->malloc_state, lb);\n', source)
+        self.assertIn('            s->used_large += js_malloc_large_bytes(s, new_lb) - old_bytes;\n', source)
+        self.assertIn('    if (rt->malloc_ctx.used_at_teardown)\n        *rt->malloc_ctx.used_at_teardown = '
+                      'rt->malloc_ctx.used_small + rt->malloc_ctx.used_large;\n', source)
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
                       source)
         header = (self.root / 'prepared/quickjs.h').read_text()
         self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
+        for name in ('size_t JS_GetMallocUsed(JSRuntime *rt);',
+                     'void JS_WalkMallocSmallUsed(JSRuntime *rt, size_t *counted, size_t *walked);',
+                     'void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out);'):
+            self.assertIn(name, header)
         # 0065: both native calls return through the strict answer, and its
         # include takes a blank line's place.
         self.assertIn('#include "allocator.h"\n#endif\n#include "strict_native.h"\n#define OPTIMIZE', source)
