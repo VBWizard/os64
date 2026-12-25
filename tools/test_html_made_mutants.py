@@ -31,7 +31,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMIT = 8 * 1024 * 1024
+# Each file a child writes, the compiler's included: cc1's assembly for the
+# DOM suite under the sanitizers is past 10 MB, and a ceiling below it fails
+# the base build.
+LIMIT = 64 * 1024 * 1024
 CASE_SECONDS = 600
 FLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
          "-DHTML_RECLAIM_TEST", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
@@ -328,7 +331,10 @@ def main():
             obj = work / (str(index) + ".o")
             built, excerpt = compile_source(ROOT / source, obj, source, work / "compile.log")
             if not built:
-                print("compile failed: " + source + "\n" + excerpt, file=sys.stderr)
+                # Every mutant needs this object, so none can have a verdict:
+                # the compiler's last lines say why, and the status is not 1.
+                tail = "\n".join(excerpt.splitlines()[-20:])
+                print("BASE BUILD FAILED, no mutant run: " + source + "\n" + tail, file=sys.stderr, flush=True)
                 return 2
             objects[source] = obj
 

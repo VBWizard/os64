@@ -174,60 +174,63 @@ static void pm_precision(uint32_t seed, unsigned step)
     check(!pm_unheld, "pins model seed %u step %u: %zu blocks and %zu units kept that no pin holds",
           seed, step, blocks, pm_unheld - blocks);
 }
-/* What a feed moved out of a member, by the definition a pin needs: a node
- * that was in the member's tree, which its snapshots read, and is in
- * another member's after the feed (the adoption agency, fostering, adding
- * to an element a verb carried away). A node the parser makes and gives
- * to another member without its ever being in the tree is none. A node is
- * known again by its address, arena and serial, which no later node of
- * that arena shares, so a freed node's slot reused is not mistaken. */
-typedef struct {
-    const HNode *n;
-    const HDoc *arena;
-    uint32_t serial;
-    int doc;
-} PmSeen;
-static size_t pm_seen_tree(int doc, PmSeen *out, size_t at, size_t cap)
+/* What the parser moved out of a member as it was fed or ended: a node a
+ * member owned that has had a parent or carries something, and belongs to
+ * another member afterwards (the adoption agency, fostering, adding to an
+ * element a verb carried away). The parser keeps references the model
+ * cannot see, among them elements the verbs removed, which a snapshot taken
+ * while they were in the tree may have read; so "has had a parent" is read
+ * off the node, and every live node of every member's arena is asked, each
+ * held across the parse. A node the parser makes and gives to another
+ * member alone is none, a template whose contents are still empty too. */
+static int pm_member_of(const os64_html_document_t *doc)
 {
-    const HNode *root = pm_docs[doc]->document;
-    for (const HNode *n = root; n && at < cap; n = pm_next(root, n))
-        out[at++] = (PmSeen){n, h_meta(n)->allocation_owner, h_meta(n)->serial, doc};
-    return at;
+    for (int i = 0; i < PM_DOCS; i++)
+        if (pm_member[i] && pm_docs[i] == doc) return i;
+    return -1;
 }
-static size_t pm_tree_size(int doc)
-{
-    size_t count = 0;
-    const HNode *root = pm_docs[doc]->document;
-    for (const HNode *n = root; n; n = pm_next(root, n)) count++;
-    return count;
-}
-static void pm_feed(const char *f)
+static os64_html_document_t *pm_feed(const char *f, bool end)
 {
     size_t cap = 0;
     for (int i = 0; i < PM_DOCS; i++)
-        if (pm_member[i]) cap += pm_tree_size(i);
-    PmSeen *before = malloc((cap ? cap : 1) * sizeof(*before));
+        if (pm_member[i])
+            for (HNode *n = ((HDoc *)pm_docs[i])->live_nodes; n; n = h_meta(n)->live_next) cap++;
+    HNode **was = malloc((cap ? cap : 1) * sizeof(*was));
+    int *from = malloc((cap ? cap : 1) * sizeof(*from));
     size_t had = 0;
-    for (int i = 0; i < PM_DOCS; i++)
-        if (pm_member[i]) had = pm_seen_tree(i, before, had, cap);
-    os64_html_parser_feed(pm_parser, f, strlen(f));
-    bool left[PM_DOCS] = {false};
-    for (int j = 0; j < PM_DOCS; j++) {
-        if (!pm_member[j]) continue;
-        const HNode *root = pm_docs[j]->document;
-        for (const HNode *n = root; n; n = pm_next(root, n))
-            for (size_t k = 0; k < had; k++)
-                if (before[k].n == n && before[k].doc != j && before[k].arena == h_meta(n)->allocation_owner &&
-                    before[k].serial == h_meta(n)->serial)
-                    left[before[k].doc] = true;
+    for (int i = 0; i < PM_DOCS; i++) {
+        if (!pm_member[i]) continue;
+        for (HNode *n = ((HDoc *)pm_docs[i])->live_nodes; n && had < cap; n = h_meta(n)->live_next) {
+            int owner = pm_member_of(os64_html_node_owner(n));
+            if (owner < 0 || n->kind == OS64_HTML_DOCUMENT) continue;
+            if (!(h_meta(n)->flags & H_NODE_LINKED) && !n->first_child && !n->shadow_root &&
+                (!n->template_contents || !n->template_contents->first_child))
+                continue;
+            os64_html_hold(pm_docs[owner], n);
+            was[had] = n;
+            from[had++] = owner;
+        }
     }
-    free(before);
+    os64_html_document_t *done = NULL;
+    if (f) os64_html_parser_feed(pm_parser, f, strlen(f));
+    else if (end) {
+        os64_html_parser_end(pm_parser);
+        done = os64_html_parser_finish(pm_parser);
+    } else done = os64_html_parser_abandon(pm_parser);
+    bool left[PM_DOCS] = {false};
+    for (size_t k = 0; k < had; k++)
+        if (os64_html_node_owner(was[k]) != pm_docs[from[k]]) left[from[k]] = true;
+    for (size_t k = 0; k < had; k++)
+        os64_html_release((os64_html_document_t *)os64_html_node_owner(was[k]), was[k]);
+    free(was);
+    free(from);
     for (int i = 0; i < PM_DOCS; i++)
         if (left[i]) {
             pm_left[i] = pm_epoch(i);
             pm_departures++;
         }
-    pm_feeds++;
+    if (f) pm_feeds++;
+    return done;
 }
 static size_t pm_nodes(int doc, HNode **out, bool movable)
 {
@@ -407,15 +410,14 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
             // The first member's parser: a piece fed, or the parse ended.
             if (!pm_parser) break;
             if (pm_pick(24)) {
-                pm_feed(feeding[pm_pick(H_ARRAY(feeding))]);
+                pm_feed(feeding[pm_pick(H_ARRAY(feeding))], false);
             } else {
                 os64_html_document_t *was = pm_docs[0];
-                if (pm_pick(4)) {
-                    os64_html_parser_end(pm_parser);
-                    check(os64_html_parser_finish(pm_parser) == was,
+                if (pm_pick(4))
+                    check(pm_feed(NULL, true) == was,
                           "pins model seed %u step %u: the parse finishes its own document", seed, step);
-                } else
-                    check(os64_html_parser_abandon(pm_parser) == was,
+                else
+                    check(pm_feed(NULL, false) == was,
                           "pins model seed %u step %u: the abandoned parse leaves its document", seed, step);
                 pm_parser = NULL;
             }
@@ -543,6 +545,11 @@ static void t_departure_cases(void)
     check(made && !pd_departs(b, made, "a leaf element made in A"), "departure: a made leaf is none");
     made = os64_html_create_text(a, "made", 4, &why);
     check(made && !pd_departs(b, made, "a text made in A"), "departure: a made text is none");
+    // A template's contents are born with it, empty: nothing a pin names.
+    made = os64_html_create_element(a, OS64_HTML_NS_HTML, "template", &why);
+    check(made && made->template_contents && !made->template_contents->first_child &&
+          !pd_departs(b, made, "a template made in A, its contents empty"),
+          "departure: a made template with empty contents is none");
     HNode *text = pc_text(b);
     check(!os64_html_set_text(b, text, "gamma", 5) && !os64_html_retired_bytes(b),
           "departure: after a made leaf, A's pin holds nothing B replaces");

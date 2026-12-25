@@ -1615,11 +1615,16 @@ int64_t os64_html_may_adopt(const os64_html_document_t *destination, const HNode
  * the node a parser makes for a parent in another member, or one a script
  * makes and appends there. Anything that carries a child may carry one that
  * was in the tree, whatever its own past, and is a departure (DEBTS § the
- * script-built subtree). Asked before the node is taken out of its place. */
+ * script-built subtree). A template's contents are such a carrier only when
+ * they hold a child: no pin reads template contents, and a template is born
+ * with its contents empty, so empty ones are nothing a pin can name, while
+ * full ones may hold a node moved there out of the tree. Asked before the
+ * node is taken out of its place. */
 static bool may_be_borrowed(const HDoc *from, const HNode *node)
 {
     return node->parent || host(node) || node == from->pub.html || node == from->pub.head ||
-           node == from->pub.body || node->first_child || node->shadow_root || node->template_contents ||
+           node == from->pub.body || node->first_child || node->shadow_root ||
+           (node->template_contents && node->template_contents->first_child) ||
            (h_meta(node)->flags & H_NODE_LINKED);
 }
 int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNode *node)
