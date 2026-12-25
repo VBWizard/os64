@@ -86,9 +86,10 @@ void yonder_svg_measures_trim(yonder_svg_measures_t *);
 // geometry for one it leaves out (under an element the drawing takes as no
 // group, defs and a among them) whose chain has
 // no display: none; zeros for anything else (not rendered, text, detached).
-// Paint never refuses a box. Geometry the measure cannot resolve refuses
-// its own element (SVG_UNSUPPORTED) and the boxes around it leave it out;
-// a root viewBox it cannot read refuses every element of the root, and a
+// Paint is never computed for a box. Geometry the measure cannot resolve
+// refuses its element (SVG_UNSUPPORTED), with the containers under it and
+// the use whose instance holds it, and the boxes around it leave it out; a
+// root viewBox it cannot read refuses every element of the root, and a
 // limit, memory or cancellation refuses the read.
 // `scratch` is the preparation's memory; a table is `measures`' own.
 svg_status_t yonder_svg_bbox(yonder_svg_measures_t *, const os64_html_document_t *,

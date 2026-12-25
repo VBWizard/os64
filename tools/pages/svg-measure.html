@@ -10,6 +10,7 @@ iframe { width:200px; height:110px; border:1px solid #c9c2b4; vertical-align:top
 table { border-collapse:collapse; margin-top:10px; font:13px monospace; }
 td, th { border:1px solid #d8d2c6; padding:2px 8px; text-align:left; }
 .differs { background:#ffd9d9; }
+.ic { fill:var(--c); }
 </style></head><body>
 <h1>SVG: getBBox</h1>
 <p>Each shape below is outlined in magenta by the box its own
@@ -65,8 +66,9 @@ widths, dashes, markers, masks, filters, gradients) never changes a box,
 so those rows are Chrome's. The rows marked <em>booked</em> are a known
 gap with its own DEBTS row, shown beside Chrome's answer: a kind yonder
 does not draw answers zeros and its group leaves it out; geometry yonder
-cannot resolve refuses that element alone (InvalidStateError) and its
-group leaves it out. A row that is neither is pink.</p>
+cannot resolve refuses that element (InvalidStateError), with the groups
+under it and a use whose instance holds it, and its group leaves it out.
+A row that is neither is pink.</p>
 <p id="refuseSummary">The script has not run.</p>
 <div style="height:0;overflow:hidden;font:16px 'DejaVu Sans'">
 <svg id="refuseRoot" xmlns="http://www.w3.org/2000/svg" width="800" height="600">
@@ -107,6 +109,10 @@ group leaves it out. A row that is neither is pink.</p>
   <g id="g36"><use id="s36" href="other.svg#x" x="5" y="5"/><rect x="400" y="190" width="10" height="10"/></g>
   <g id="g37"><svg id="s37" x="350" y="220" width="40" height="20" viewBox="0 0 zz"><rect id="i37" x="0" y="0" width="10" height="10"/></svg><rect x="400" y="220" width="10" height="10"/></g>
   <g id="g38"><rect id="s38" x="350" y="250" width="20" height="20" style="transform-origin:0 0"/><rect x="400" y="250" width="10" height="10"/></g>
+  <symbol id="sym40"><path class="ic" d="M0 0h10v10z"/></symbol>
+  <g id="g40"><use id="s40" href="#sym40" x="200" y="200"/><rect x="260" y="200" width="10" height="10"/></g>
+  <g id="g41"><g id="s41" style="transform-origin:0 0"><g id="i41"><rect x="200" y="230" width="10" height="10"/></g></g><rect x="260" y="230" width="10" height="10"/></g>
+  <g id="g42"><rect id="s42" style="display:none" transform="rotate(" x="200" y="260" width="10" height="10"/><rect x="260" y="260" width="10" height="10"/></g>
 </svg>
 </div>
 <table id="refuseRows"><tr><th>element</th><th>getBBox here</th><th>Chrome 159</th><th></th></tr></table>
@@ -180,7 +186,7 @@ var REFUSE = [
   ['s11','10,310,20,20'], ['g11','10,310,40,20'], ['s12','10,350,50,0'], ['g12','10,340,70,10'],
   ['s13','10,370,20,20'], ['g13','10,370,40,20'], ['s14','10,400,20,20'], ['g14','10,400,40,20'],
   ['s16','0,0,60,30'], ['g16','10,460,60,30'], ['s17','10,490,20,20'], ['g17','10,490,40,20'],
-  ['s15','0,0,60,30', R], ['i15','0,0,60,30'], ['g15','10,430,60,30', '60,430,10,10'],
+  ['s15','0,0,60,30'], ['i15','0,0,60,30'], ['g15','10,430,60,30'],
   ['s20','200,15,16.48,19', '0,0,0,0'], ['g20','200,10,70,24', '260,10,10,10'],
   ['s21','200,50,30,20', '0,0,0,0'], ['g21','200,50,70,20', '260,50,10,10'],
   ['s22','200,80,40,20', '0,0,0,0'], ['g22','200,80,70,20', '260,80,10,10'],
@@ -190,11 +196,13 @@ var REFUSE = [
   ['s31','350,40,15,20', R], ['g31','350,40,60,20', '400,40,10,10'],
   ['s32','16,70,364,10', '0,70,380,10'], ['g32','16,70,394,10', '0,70,410,10'],
   ['s33','350,100,20,20', R], ['g33','243.11,100,166.89,188.92', '400,100,10,10'],
-  ['s34','350,130,20,20', R], ['g34','350,130,60,20', '400,130,10,10'],
+  ['s34','350,130,20,20'], ['g34','350,130,60,20'], ['s42','0,0,0,0'], ['g42','260,260,10,10'],
   ['s35','350,160,20,20', R], ['g35','366,160,44,20', '400,160,10,10'],
   ['s36','0,0,0,0', R], ['g36','400,190,10,10'],
   ['s37','0,0,10,10', R], ['i37','0,0,10,10', R], ['g37','350,220,60,10', '400,220,10,10'],
   ['s38','350,250,20,20', R], ['g38','350,250,60,20', '400,250,10,10'],
+  ['s40','200,200,10,10', R], ['g40','200,200,70,10', '260,200,10,10'],
+  ['s41','200,230,10,10', R], ['i41','200,230,10,10', R], ['g41','200,230,70,10', '260,230,10,10'],
   ['refuseRoot','10,10,400,500', '0,10,410,500']];
 function refusals() {
   var table = document.getElementById('refuseRows'), same = 0, booked = 0, other = 0;

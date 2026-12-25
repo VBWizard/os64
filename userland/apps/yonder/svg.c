@@ -45,9 +45,9 @@ typedef struct {
     Instance *instances;
     size_t capacity;
     bool base_checked, clip_geometry, clip_style, query_without_viewport;
-    // A measure scene's (yonder_svg_bbox): paint, opacity, dash, markers,
-    // masks and filters are never computed, so none of their values can
-    // refuse; geometry the drawing refuses refuses its own element alone
+    // A measure scene's (yonder_svg_bbox): paint, opacity, overflow, dash,
+    // markers, masks and filters are never computed, so none of their
+    // values can refuse; geometry the drawing refuses refuses its element
     // (measure_refuses).
     bool measuring;
     svg_mode_t mode;
@@ -887,9 +887,9 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
                 prop != GARB_TRANSFORM && prop != GARB_CLIP_PATH && prop != GARB_CLIP_RULE)
                 continue;
             // A box is geometry alone: paint is never computed for one, so
-            // no value the painter refuses can refuse a measure.
-            if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY &&
-                prop != GARB_TRANSFORM && prop != GARB_OVERFLOW_X && prop != GARB_OVERFLOW_Y)
+            // no value the painter refuses can refuse a measure. Overflow
+            // clips the drawing and never a box, so it is not read either.
+            if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM)
                 continue;
             // HTML ancestors contribute inherited paint/color, not their box
             // transforms. The outer SVG's CSS transform is painted by flow.
@@ -909,8 +909,13 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
                 return SVG_LIMIT;
             if (!adapter_spend(a, scan.left))
                 return a->stopped;
-            if (!transform_attribute(scan.p, &c->s.transform))
-                return SVG_MALFORMED;
+            // Other browsers measure an element whose transform they cannot
+            // read as if it had none; the painter refuses to draw it.
+            if (!transform_attribute(scan.p, &c->s.transform)) {
+                if (!a->measuring)
+                    return SVG_MALFORMED;
+                c->s.transform = identity;
+            }
         }
     }
     if (c->current_fill)
@@ -1079,16 +1084,26 @@ static svg_status_t line_coordinate(Adapter *a, const os64_html_node_t *n, const
     return SVG_OK;
 }
 // In a measure, geometry it cannot resolve (a unit or calc() in a length, a
-// transform it cannot read, a viewport it does not draw, a reference it
-// cannot follow) refuses the element it belongs to and no other: the
-// element is marked, a read of its own box is refused, and the boxes around
-// it leave it out, as they leave out a kind yonder does not draw. A limit,
-// memory or cancellation still ends the whole measure.
+// CSS transform it cannot resolve, a viewport it cannot read, a reference
+// it cannot follow) refuses the element it belongs to: the element is
+// marked, a read of its own box is refused, and the boxes around it leave
+// it out, as they leave out a kind yonder does not draw. Its subtree's
+// groups refuse with it; a path or shape in it answers its own geometry
+// where that resolves without it. Inside a use's instance the use refuses
+// too (instances have no rows of their own), and the boxes around the use
+// count what of it did resolve. A limit, memory or cancellation still ends
+// the whole measure.
 static bool measure_refuses(Adapter *a, uint64_t instance, svg_status_t status, uint8_t how)
 {
     if (!a->measuring || (status != SVG_UNSUPPORTED && status != SVG_MALFORMED))
         return false;
     a->instances[instance].refused = how;
+    // The use outermost in the instance chain is drawn, so it has an item.
+    uint64_t host = instance;
+    while (host && a->instances[host].instanced)
+        host = a->instances[host].parent;
+    if (host != instance && host && !a->instances[host].refused)
+        a->instances[host].refused = MEASURE_REFUSED_ITEM;
     return true;
 }
 static svg_status_t shape_of(Adapter *a, const svg_style_request_t *r, svg_shape_t *out)
@@ -2642,6 +2657,16 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
     if (status == SVG_OK) {
         s->read = ++m->clock;
         const MeasureEntry *e = measure_find(s, node);
+        // A container under a refused element is out of the scene with it,
+        // and its box depends on what it holds: it refuses too.
+        for (const os64_html_node_t *up = node->parent;
+             !e && up && node_kind(node) != SVG_NODE_PATH && !basic_shape(node); up = up == root ? NULL : up->parent) {
+            const MeasureEntry *held = measure_find(s, up);
+            if (held && held->refused) {
+                e = held;
+                break;
+            }
+        }
         if (e && e->refused)
             status = SVG_UNSUPPORTED;
         else if (e)

@@ -77,12 +77,14 @@ static void svg_measure_cases(void)
 
 /* getBBox where the painter refuses (svg.c § measure_refuses; the kit's
  * chrome_svgm_refuse.txt is Chrome 159's, Firefox's the same). Each case is
- * a group holding the subject sN beside a plain rectangle bN. Paint never
- * refuses a box, so those rows are Chrome's. A kind yonder does not draw
+ * a group holding the subject sN beside a plain rectangle bN. Paint and
+ * overflow are never computed for a box, so those rows are Chrome's (a
+ * var() inside a use's instance is the exception). A kind yonder does not draw
  * answers zeros and its group leaves it out; geometry yonder cannot resolve
- * refuses its own element alone and its group leaves it out; a line's x1 in
- * em reads as 0, as it is drawn. The rows that differ from Chrome's are the
- * booked gaps (DEBTS), and the rectangle beside answers in every case. */
+ * refuses its element (with the groups under it, and the use whose instance
+ * holds it) and its group leaves it out; a line's x1 in em reads as 0, as it
+ * is drawn. The rows that differ from Chrome's are the booked gaps (DEBTS),
+ * and the rectangle beside answers in every case. */
 #define SVG_MEASURE_REFUSE \
     "<svg id=root width=800 height=600><defs>" \
     "<mask id=m><rect width=10 height=10 fill=white /></mask>" \
@@ -120,6 +122,12 @@ static void svg_measure_cases(void)
     "<g id=g36><use id=s36 href='other.svg#x' x=5 y=5 /><rect id=b36 x=400 y=190 width=10 height=10 /></g>" \
     "<g id=g37><svg id=s37 x=350 y=220 width=40 height=20 viewBox='0 0 zz'><rect id=i37 width=10 height=10 /></svg><rect id=b37 x=400 y=220 width=10 height=10 /></g>" \
     "<g id=g38><rect id=s38 x=350 y=250 width=20 height=20 style='transform-origin:0 0' /><rect id=b38 x=400 y=250 width=10 height=10 /></g>" \
+    "<symbol id=sym40><path class=ic d='M0 0h10v10z' /></symbol>" \
+    "<g id=g40><use id=s40 href='#sym40' x=200 y=200 /><rect id=b40 x=260 y=200 width=10 height=10 /></g>" \
+    "<g id=g41><g id=s41 style='transform-origin:0 0'><g id=i41><rect x=200 y=230 width=10 height=10 /></g></g>" \
+    "<rect id=b41 x=260 y=230 width=10 height=10 /></g>" \
+    "<g id=g42><rect id=s42 style='display:none' transform='rotate(' x=200 y=260 width=10 height=10 />" \
+    "<rect id=b42 x=260 y=260 width=10 height=10 /></g>" \
     "</svg>"
 /* Per case: the subject, its group and what is inside it; R is a refusal.
  * The rectangle beside answers its own box in every case. */
@@ -142,7 +150,7 @@ static const struct {
     {13, "s:10,370,20,20 g:10,370,40,20", "paint-order"},
     {14, "s:10,400,20,20 g:10,400,40,20", "a fill naming no paint server"},
     {17, "s:10,490,20,20 g:10,490,40,20", "a var() falling back to calc() in a paint"},
-    {15, "s:R i:0,0,60,30 g:60,430,10,10", "overflow: scroll refuses the svg alone"},
+    {15, "s:0,0,60,30 i:0,0,60,30 g:10,430,60,30", "overflow: scroll, which clips no box"},
     {16, "s:0,0,60,30 g:10,460,60,30", "a one-axis overflow"},
     {20, "s:0,0,0,0 g:260,10,10,10", "text answers zeros and its group leaves it out"},
     {21, "s:0,0,0,0 g:260,50,10,10", "image answers zeros and its group leaves it out"},
@@ -153,11 +161,14 @@ static const struct {
     {31, "s:R g:400,40,10,10", "width: calc() refuses the rect alone"},
     {32, "s:0,70,380,10 g:0,70,410,10", "x1 in em reads as 0, as it is drawn"},
     {33, "s:R g:400,100,10,10", "rotate refuses the rect alone"},
-    {34, "s:R g:400,130,10,10", "an unreadable transform refuses the rect alone"},
+    {34, "s:350,130,20,20 g:350,130,60,20", "an unreadable transform is measured as none"},
     {35, "s:R g:400,160,10,10", "a transform in em refuses the rect alone"},
     {36, "s:R g:400,190,10,10", "a use of another document refuses the use alone"},
     {37, "s:R i:R g:400,220,10,10", "an unreadable viewBox refuses the svg and its own content alone"},
     {38, "s:R g:400,250,10,10", "transform-origin refuses the rect alone"},
+    {40, "s:R g:260,200,10,10", "a var() inside a use's instance refuses the use"},
+    {41, "s:R i:R g:260,230,10,10", "a group under a refused group refuses with it"},
+    {42, "s:0,0,0,0 g:260,260,10,10", "display: none with an unreadable transform answers zeros"},
 };
 static void svg_measure_refusal_cases(void)
 {
@@ -169,7 +180,7 @@ static void svg_measure_refusal_cases(void)
     }
     char page[16384];
     snprintf(page, sizeof(page),
-        "<!doctype html><style>body{margin:0}svg{display:block}</style><p id=result>pending</p>"
+        "<!doctype html><style>body{margin:0}svg{display:block}.ic{fill:var(--c)}</style><p id=result>pending</p>"
         SVG_MEASURE_REFUSE
         "<script>try{var out=[];"
         "function r2(v){return String(Math.round(v*100)/100)}"
