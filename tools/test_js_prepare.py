@@ -355,6 +355,43 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('    return js_object_toString(ctx, val, 0, NULL);\n}\n\n/* Boolean */\n', source)
         header = (self.root / 'prepared/quickjs.h').read_text()
         self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
+        # 0065: both native calls return through the strict answer, and its
+        # include takes a blank line's place.
+        self.assertIn('#include "allocator.h"\n#endif\n#include "strict_native.h"\n#define OPTIMIZE', source)
+        self.assertIn('    return JS_NATIVE_ANSWER(ctx, result, s->func, s->magic);\n}\n\n'
+                      'JSValue JS_NewCFunctionData(', source)
+        self.assertIn('    return JS_NATIVE_ANSWER(ctx, ret_val, func.generic, p->u.cfunc.magic);\n}\n\n'
+                      'static JSValue js_call_bound_function(', source)
+
+    def test_strict_native_off_is_the_engine_unpatched(self):
+        # 0065 compiles to nothing without OS64_JS_STRICT_NATIVE: the engine
+        # object, debug information included, is the same bytes with and
+        # without the patch.
+        def prepared(name):
+            result = self.prepare()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            where = self.root / name
+            shutil.copytree(self.root / 'prepared', where)
+            return where
+        patched = prepared('patched')
+        self.manifest['patches'] = [entry for entry in self.manifest['patches']
+                                    if not entry['path'].startswith('patches/0065-')]
+        unpatched = prepared('unpatched')
+        self.assertIn('JS_NATIVE_ANSWER', (patched / 'quickjs.c').read_text())
+        self.assertNotIn('JS_NATIVE_ANSWER', (unpatched / 'quickjs.c').read_text())
+        flags = ['-O2', '-g', '-std=gnu11', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
+                 '-DOS64_JS_TARGET', '-U__linux__', '-DCONFIG_VERSION="2026-06-04"', '-w']
+        for path in ['userland/libjs/port/compat', 'userland/libjs/port', 'userland/libjs/include',
+                     'userland/libmath/include', 'userland/libos64/include', 'abi/include']:
+            flags += ['-I' + str(ROOT / path)]
+        builds = [subprocess.Popen(['cc', *flags, '-fdebug-prefix-map=%s=.' % where, '-I.',
+                                    '-c', 'quickjs.c', '-o', 'quickjs.o'], cwd=where,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  for where in (patched, unpatched)]
+        for build in builds:
+            output = build.communicate()[0]
+            self.assertEqual(build.returncode, 0, output)
+        self.assertEqual((patched / 'quickjs.o').read_bytes(), (unpatched / 'quickjs.o').read_bytes())
 
     def test_engine_identity(self):
         # The identity a bytecode blob is tied to follows the prepared
