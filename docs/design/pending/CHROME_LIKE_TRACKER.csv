@@ -41,3 +41,4 @@ CL.37,"The console runs the page code Chrome runs for a call and no other: the F
 CL.38,"A count's or a timer's label is a WebIDL DOMString (every agent)",CL.37,review,,"F3.17. CHROME_LIKE.md § 5 CL.38"
 CL.39,"The console namespace shaped as Chrome's: its prototype, its tag, its methods in Chrome's order with profile, profileEnd and timeStamp (every agent)",,review,,"F3.17. CHROME_LIKE.md § 5 CL.39"
 CL.40,"The uncaught report runs what Chrome's runs: nothing for an Error or a Proxy (every agent)",,review,,"F3.17. CHROME_LIKE.md § 5 CL.40"
+CL.41,"A join meets an array it is joining as the empty string: one set per realm, join, toLocaleString and the typed arrays' (every agent)",,review,,"F3.18. CHROME_LIKE.md § 5 CL.41; libjs patch 0067"

@@ -1504,6 +1504,101 @@ static void door_discard_reason_cases(door_settled_fn settled)
     door_check(settled(), "frames door discard reason: teardown returns every allocation");
 }
 
+/* THE JOIN OF A FRAME THAT GOES (libjs patch 0067, the frames-f3 kit's
+ * chrome_f318_ret.txt): the frame's own join of its own array, whose
+ * element removes the frame, or navigates it, while the join runs, with
+ * the array as its own element too. A removal marks the frame at once and
+ * the host retires its realm at the discard after the script; a navigation
+ * is an ask the host commits after it; and the host may retire the realm
+ * from a callback inside the join. Each way the join answers Chrome's, and
+ * the kept array joined again by the retired realm's join answers whole,
+ * which a receiver left in the realm's set would not; the realm's context
+ * is freed at the teardown, where the engine asserts no join is left. */
+typedef struct {
+    os64_js_realm_t *realm;
+    unsigned calls;
+    bool retired;
+} DoorJoinRetire;
+
+static void door_join_retire(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)holder; (void)element;
+    DoorJoinRetire *r = opaque;
+    os64_js_outcome_t out;
+    r->calls++;
+    r->retired = os64_js_realm_retire(r->realm, OS64_JS_ABI_ID, &out) == OS64_JS_OK &&
+                 os64_js_realm_is_retired(r->realm);
+}
+
+static const char door_join_kept[] =
+    "assert(joined==='1,E,,3',joined);assert(keptJoin!==Array.prototype.join,'the frame\\'s own join');"
+    "const again=kept.join();assert(again==='1,E,,3',again);"
+    "const b=[5];b.push(b);const fresh=keptJoin.call(b);assert(fresh==='5,5,',fresh);assert(calls===2,calls);"
+    "delete globalThis.kept;delete globalThis.keptJoin;delete globalThis.joined;delete globalThis.calls;";
+
+static void door_join_retired_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorAsked asked = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = door_asked_snapshot, .allow = door_asked_allow};
+    door_check(door_open(&page, true, true) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door join: parent and a policy");
+    static const char *const kActs[] = {
+        "const f=frameElement;if(f)f.remove();",
+        "location.href='https://a.test/next';",
+        "const f=parent.document.createElement('iframe');parent.document.body.appendChild(f);f.contentWindow;",
+    };
+    static const char *const kHow[] = {"removed", "navigated", "retired by the host"};
+    static const char *const kFrame[] = {"one", "two", "three"};
+    door_run(page.realm, "const f=document.createElement('iframe');f.id='three';document.body.appendChild(f);",
+        "frames door join: a third iframe");
+    for (int how = 0; how < 3; ++how) {
+        char name[160], script[640];
+        const os64_html_node_t *element = door_find(page.document->document, kFrame[how]);
+        os64_dom_child_t child = door_child(&page, &page.a, "https://a.test/joined");
+        os64_dom_context_t *context = os64_dom_context_create(page.cluster, page.context, child.binding,
+            element, "", &out).context;
+        snprintf(name, sizeof(name), "frames door join %s: a frame", kHow[how]);
+        door_check(context != NULL, name);
+        DoorJoinRetire retire = {.realm = child.realm};
+        if (how == 2)
+            door_check(os64_dom_frames_wanted(page.cluster, door_join_retire, &retire, &out) == OS64_JS_OK,
+                "frames door join retired by the host: the hook");
+        unsigned asks = asked.asked;
+        snprintf(script, sizeof(script),
+            "const P=parent;P.calls=0;"
+            "const a=[1,{toString(){if(P.calls++===0){%s}return 'E'}},0,3];a[2]=a;"
+            "P.kept=a;P.keptJoin=Array.prototype.join;P.joined=a.join();", kActs[how]);
+        snprintf(name, sizeof(name), "frames door join %s: the frame's own join", kHow[how]);
+        door_run(child.realm, script, name);
+        if (how == 0) {
+            door_check(os64_dom_context_discard(context, os64_dom_context_generation(context), true, &out) ==
+                OS64_JS_OK && os64_js_realm_is_retired(child.realm),
+                "frames door join removed: the host's discard after the script retires the realm");
+        } else if (how == 1) {
+            os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+            door_check(asked.asked == asks + 1 &&
+                os64_dom_context_replace(context, os64_dom_context_generation(context), next.binding, &out) ==
+                OS64_JS_OK && os64_js_realm_is_retired(child.realm),
+                "frames door join navigated: the ask, and the host's commit after the script retires the realm");
+        } else {
+            if (retire.calls != 1 || !retire.retired)
+                fprintf(stderr, "frames door join retired by the host: calls=%u retired=%d\n", retire.calls,
+                    retire.retired);
+            door_check(retire.calls == 1 && retire.retired,
+                "frames door join retired by the host: the realm retired inside the join");
+            door_check(os64_dom_frames_wanted(page.cluster, NULL, NULL, &out) == OS64_JS_OK,
+                "frames door join retired by the host: the hook cleared");
+        }
+        snprintf(name, sizeof(name), "frames door join %s: Chrome's answers, and the kept array joins whole", kHow[how]);
+        door_run(page.realm, door_join_kept, name);
+    }
+    door_close(&page);
+    door_check(settled(), "frames door join: teardown frees each realm's context and returns every allocation");
+}
+
 /* WHO ASKS decides where a navigation goes: a root's own document keeps the
  * binding's queue, with the node, submitter and delta the door cannot carry;
  * a framed document, and another document asking of the root, go through the
@@ -6345,6 +6440,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_change_cases(settled);
     door_kept_context_cases(settled);
     door_discard_reason_cases(settled);
+    door_join_retired_cases(settled);
     door_departure_cases(settled);
     door_retired_callback_cases(settled);
     door_kept_promise_cases(settled);
