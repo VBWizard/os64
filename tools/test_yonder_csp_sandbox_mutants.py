@@ -7,11 +7,13 @@ page's head, the page's origin and Referer, its scripts' requests and the
 navigations it asks, its scripts with frames off, its meta refresh, its
 javascript: addresses, a person's submission of its forms, the
 mixed content its requests, pictures and frames are judged by, and the
-origin and Referer its src scripts, media elements, a person's Save and
-its own reload ask with. Against libway's fetch host
+origin and Referer its src scripts, media elements, a person's Save, an
+attachment it navigates to and its own reload ask with, and the mixed
+content its media is judged by. Against libway's fetch host
 (tools/test_way_fetch_host.sh), its sandbox host
-(tools/test_way_sandbox_host.sh) and the scripted-page host's CSP cases
-(YONDER_FRAMES_ONLY=csp, both frames modes). A mutant is CAUGHT when its
+(tools/test_way_sandbox_host.sh), the media threads host
+(tools/test_yonder_media_threads_host.sh) and the scripted-page host's CSP
+cases (YONDER_FRAMES_ONLY=csp, both frames modes). A mutant is CAUGHT when its
 cases fail, and MISSED when they pass, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -39,10 +41,12 @@ SANDBOX_H = 'userland/libway/include/way/sandbox.h'
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 PICTURE = 'userland/apps/yonder/picture.c'
+MEDIA = 'userland/apps/yonder/media.c'
 POLICY = 'userland/libway/frame_policy.c'
 FETCH = 'bash tools/test_way_fetch_host.sh'
 WORD = 'bash tools/test_way_sandbox_host.sh'
 CSP = 'YONDER_FRAMES_ONLY=csp bash tools/test_yonder_scripts_host.sh'
+MEDIA_THREADS = 'bash tools/test_yonder_media_threads_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
 # replacement expectation.
@@ -98,7 +102,7 @@ mutants = [
      '    if (s->options.sandbox & WAY_SANDBOX_ORIGIN) {\n        if (!os64_dom_cluster_opaque_origin(cluster, origin))',
      '    if (false) {\n        if (!os64_dom_cluster_opaque_origin(cluster, origin))', CSP),
     ('root-requester-tuple', SCRIPTS,
-     '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))',
+     '    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))',
      '    if (s == NULL || s->frame == NULL)', CSP),
     ('root-navigation-from-address', YONDER,
      '    if (g.page.sandbox & WAY_SANDBOX_ORIGIN) {\n        page_origin(&g.page, storage);\n        *initiator = storage;\n'
@@ -130,11 +134,29 @@ mutants = [
      '        (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n',
      '        way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n', CSP),
     ('media-referrer-named', YONDER,
-     '    yonder_media_request_t r = {url,   media_origin(host, serial), yonder_scripts_referrer(host), serial, cors,\n',
-     '    yonder_media_request_t r = {url,   media_origin(host, serial), yonder_scripts_url(host), serial, cors,\n', CSP),
+     '    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),\n'
+     '                                yonder_scripts_referrer(host), serial,',
+     '    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),\n'
+     '                                yonder_scripts_url(host), serial,', CSP),
+    ('media-mixed-not-asked', YONDER,
+     '    return p != NULL && request_prohibits_mixed(p);\n',
+     '    return p != NULL && p == NULL;\n', CSP),
+    ('media-mixed-not-carried', MEDIA,
+     '    job->request.prohibits_mixed = m->prohibits_mixed;\n', '', MEDIA_THREADS),
     ('download-save-page-tuple', YONDER,
-     '    download_ask(url, from, initiator, disposition, blob);\n',
-     '    download_ask(url, from[0] != \'\\0\' ? from : g.page.way.url, NULL, disposition, blob);\n', CSP),
+     '        way_origin_of(from, 0, &own);\n        initiator = &own;\n    }\n'
+     '    way_metadata_navigation(out, WAY_BY_PERSON, initiator);\n',
+     '        initiator = &own;\n    }\n    way_origin_of(g.page.way.url, 0, &own);\n'
+     '    way_metadata_navigation(out, WAY_BY_PERSON, &own);\n', CSP),
+    ('download-save-names-page', YONDER,
+     '    download_ask(url, from, &asked, disposition, blob);\n',
+     '    download_ask(url, g.page.way.url, &asked, disposition, blob);\n', CSP),
+    ('attachment-asked-from-referrer', YONDER,
+     '        way_metadata_t asked = g.stream.page.asked;\n',
+     '        way_metadata_t asked;\n        way_origin_t asked_from;\n'
+     '        way_origin_of(referrer, 0, &asked_from);\n'
+     '        way_metadata_navigation(&asked, referrer[0] != \'\\0\' ? WAY_BY_PERSON : WAY_BY_BROWSER, &asked_from);\n',
+     CSP),
     ('reload-page-tuple', YONDER,
      '    start_trip_as(url, NULL, url, initiator, NAV_RELOAD, by, NULL);\n',
      '    start_trip_as(url, NULL, url, NULL, NAV_RELOAD, by, NULL);\n', CSP),

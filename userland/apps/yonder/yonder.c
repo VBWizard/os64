@@ -5610,6 +5610,23 @@ static const char *page_navigation_from(way_origin_t *storage, const way_origin_
     return page_referrer_address(&g.page);
 }
 
+// HOW A DOWNLOAD A PERSON ASKS OF THE PAGE ON SCREEN IS ASKED (a Save, an
+// `<a download>`): as a link of the page that person follows
+// (page_navigation_from), its metadata in `out`; its Referer address is
+// returned.
+static const char *page_download_asked(way_metadata_t *out)
+{
+    way_origin_t storage, own;
+    const way_origin_t *initiator;
+    const char *from = page_navigation_from(&storage, &initiator);
+    if (initiator == NULL) {
+        way_origin_of(from, 0, &own);
+        initiator = &own;
+    }
+    way_metadata_navigation(out, WAY_BY_PERSON, initiator);
+    return from;
+}
+
 // WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
 // document's own `<base href>` (os64_page_resolve_in applies that): HTML's
 // fallback base URL, in `out`. A Page's own address, except a frame
@@ -12724,7 +12741,7 @@ static void click_reload(os64_ui_widget_t *w, void *user);
 static void reload_as(way_initiator_t by);
 static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by);
 static void follow_link(int32_t link);
-static void download_ask(const char *url, const char *referrer, const way_origin_t *initiator,
+static void download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                          const char *disposition, os64_dom_blob_t *blob);
 static void download_ask_page(const char *url, const char *disposition);
 static void download_arrived(os64_work_id_t id, yonder_download_job_t *job);
@@ -14219,8 +14236,10 @@ static bool request_prohibits_mixed(const Page *p)
 // (yonder_scripts_requester: its frame's origin as bound, an about:blank
 // document's the one it inherited, its cookies the address of the document
 // it inherits from, or for an about:blank a script asked for the address
-// its parent's are of); a page's document as the address its scripts run
-// at, an opaque origin named by `document`. Its document.cookie has a door
+// its parent's are of), and so does a page's whose sandbox refuses it an
+// origin, before its binding is made and after (an opaque origin); any
+// other page's document asks as the address its scripts run at, an opaque
+// origin named by `document`. Its document.cookie has a door
 // of its own, script_cookie_address, which also refuses an address of
 // another origin than the document's.
 static const char *script_requester(const yonder_scripts_t *host, uint64_t document, way_origin_t *origin)
@@ -25814,6 +25833,16 @@ static way_origin_t media_origin(yonder_scripts_t *host, uint64_t serial)
     return origin;
 }
 
+// Whether a media element's requests are prohibited mixed content whatever
+// their origin says, as its scripts' are (request_job_as): a page its
+// response refuses an origin is judged by its address, and a frame by the
+// pages above it (request_prohibits_mixed).
+static bool media_prohibits_mixed(yonder_scripts_t *host)
+{
+    Page *p = host != NULL ? page_of_host(host) : NULL;
+    return p != NULL && request_prohibits_mixed(p);
+}
+
 static void *media_open(void *opaque, const os64_html_node_t *node, const char *url, os64_dom_media_cors_t cors,
                         os64_dom_media_preload_t preload)
 {
@@ -25838,9 +25867,9 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
     media_element_name(node, element, sizeof(element));
     yonder_net_tap_t *tap = host != NULL ? net_tap(yonder_scripts_diag(host), YONDER_NET_MEDIA,
                                                    "a sound's or a video's bytes are not kept") : NULL;
-    yonder_media_request_t r = {url,   media_origin(host, serial), yonder_scripts_referrer(host), serial, cors,
-                                g.way.agent, g.way.identity, blob, picture, element,
-                                picture_name(url, name, sizeof(name)), false, tap};
+    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),
+                                yonder_scripts_referrer(host), serial, cors, g.way.agent, g.way.identity, blob,
+                                picture, element, picture_name(url, name, sizeof(name)), false, tap};
     yonder_media_t *session = yonder_media_open(&r);
     os64_dom_blob_release(blob);
     yonder_net_tap_done(tap);
@@ -25925,9 +25954,9 @@ static void *fed_open(void *opaque, const os64_html_node_t *node)
     bool picture = is_video_node(node);
     char element[32];
     media_element_name(node, element, sizeof(element));
-    yonder_media_request_t r = {"mediasource:", media_origin(host, serial), yonder_scripts_referrer(host), serial,
-                                OS64_DOM_MEDIA_NO_CORS, g.way.agent, g.way.identity, NULL, picture, element,
-                                "a MediaSource", true, NULL};
+    yonder_media_request_t r = {"mediasource:", media_origin(host, serial), media_prohibits_mixed(host),
+                                yonder_scripts_referrer(host), serial, OS64_DOM_MEDIA_NO_CORS, g.way.agent,
+                                g.way.identity, NULL, picture, element, "a MediaSource", true, NULL};
     yonder_media_t *session = yonder_media_open(&r);
     if (session == NULL)
         media_refused(node, "a MediaSource could not begin: no memory, no thread or no sound output");
@@ -27280,11 +27309,10 @@ static bool blob_follow(const os64_dom_navigation_t *ask)
         disposition[at++] = *c == '"' || *c == '\\' ? '_' : *c;
     disposition[at++] = '"';
     disposition[at] = '\0';
-    way_origin_t storage;
-    const way_origin_t *initiator;
-    const char *from = page_navigation_from(&storage, &initiator);
+    way_metadata_t asked;
+    const char *from = page_download_asked(&asked);
     if (blob != NULL)
-        download_ask(url, from, initiator, download->value[0] != '\0' ? disposition : NULL, blob);
+        download_ask(url, from, &asked, download->value[0] != '\0' ? disposition : NULL, blob);
     else
         status_rest("That blob: address names nothing here: it was revoked, or never made.");
     os64_dom_blob_release(blob);
@@ -33336,6 +33364,12 @@ static bool stream_turn(void)
         way_offer_t offer = g.stream.verdict.offer;
         char referrer[OS64_FETCH_URL_MAX];
         os64_strcopy(referrer, sizeof(referrer), g.stream.referrer);
+        // The download is asked as the trip that found it was: its
+        // initiator and origin (a page's link or script, from an opaque
+        // origin when the page's sandbox refuses it one), whatever its
+        // Referer names, as Chrome 159's one request is (the kit's f319
+        // t_att_*).
+        way_metadata_t asked = g.stream.page.asked;
         stream_drop();
         buttons_follow();
         if (offer.url[0] != '\0') {
@@ -33343,7 +33377,7 @@ static bool stream_turn(void)
                 say_laid_out(g.laid_ms);    // the page's own line again, not the fetch's
             else
                 status_rest("");
-            download_ask(offer.url, referrer, NULL, offer.disposition, NULL);
+            download_ask(offer.url, referrer, &asked, offer.disposition, NULL);
         } else {
             status_rest(trim(line));
         }
@@ -37144,18 +37178,11 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
 
 typedef enum { DL_WAITING, DL_RUNNING, DL_DONE, DL_FAILED, DL_CANCELLED } DownloadState;
 
-// Who a download's request asks as, as way_metadata_navigation takes it:
-// the origin it is made from, and whether a person asked for it.
-typedef struct {
-    way_origin_t origin;
-    bool person;
-} DownloadAsker;
-
 typedef struct {
     DownloadState state;
     uint32_t serial;            // which download, for a verb picked from its row
     char *url, *referrer;       // os64_malloc'd
-    DownloadAsker asker;
+    way_metadata_t asked;       // how its request is asked (download_ask)
     // A blob: address's entry (BLOB_URLS.md), held while the row waits:
     // its job takes it (downloads_feed), and a row failed or cancelled
     // first lets it go, so a finished row holds no bytes.
@@ -37208,7 +37235,7 @@ static uint64_t s_download_flash_from, s_download_flash_seen;
 // nothing is asked. The dialog opens between turns (downloads_turn).
 static struct {
     char *url, *referrer;       // os64_malloc'd
-    DownloadAsker asker;
+    way_metadata_t asked;
     char dir[OS64_PATH_MAX];
     char name[YONDER_DOWNLOAD_NAME_MAX];
     // A blob: address's entry (BLOB_URLS.md), held while the dialog is
@@ -37237,12 +37264,11 @@ static bool download_taken(void *ctx, const char *name)
 // Asks where a download of `url` goes, asked from the page at `referrer`
 // ("" for none), named from `disposition` (a Content-Disposition line, NULL
 // for none) or the address. A question already up is brought forward
-// instead: one dialog at a time. Its request is made from `initiator`, a
-// person's from the page on screen (page_navigation_from: an opaque origin
-// when the page's sandbox refuses it one); NULL, from the origin of
-// `referrer`, a person's when it names a page and the browser's when not.
+// instead: one dialog at a time. Its request is asked as `asked` says:
+// the trip's that found it, or a person's from the page on screen
+// (page_download_asked).
 // `blob` is a blob: address's entry, borrowed: the question holds its own.
-static void download_ask(const char *url, const char *referrer, const way_origin_t *initiator,
+static void download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                          const char *disposition, os64_dom_blob_t *blob)
 {
     fs_leave(true);     // yonder asks the person (C.7)
@@ -37273,12 +37299,7 @@ static void download_ask(const char *url, const char *referrer, const way_origin
         os64_strcopy(s_ask.name, sizeof(s_ask.name), proposed);
     s_ask.url = copy_text(url);
     s_ask.referrer = copy_text(referrer != NULL ? referrer : "");
-    if (initiator != NULL)
-        s_ask.asker = (DownloadAsker){*initiator, true};
-    else {
-        way_origin_of(referrer != NULL ? referrer : "", 0, &s_ask.asker.origin);
-        s_ask.asker.person = referrer != NULL && referrer[0] != '\0';
-    }
+    s_ask.asked = *asked;
     if (s_ask.url == NULL || s_ask.referrer == NULL) {
         os64_free(s_ask.url);
         os64_free(s_ask.referrer);
@@ -37303,15 +37324,14 @@ static bool page_downloadable(const char *url)
 // A Save asked of the page on screen: a blob: address's entry is taken
 // from its store now, which is the person's moment, as it is the
 // standard's for a link they click. It is asked from the page as a link
-// the page follows is (page_navigation_from: no Referer and an opaque
-// origin when the page's sandbox refuses it one).
+// the person follows on it is (page_download_asked: no Referer and an
+// opaque origin when the page's sandbox refuses it one).
 static void download_ask_page(const char *url, const char *disposition)
 {
     os64_dom_blob_t *blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
-    way_origin_t storage;
-    const way_origin_t *initiator;
-    const char *from = page_navigation_from(&storage, &initiator);
-    download_ask(url, from, initiator, disposition, blob);
+    way_metadata_t asked;
+    const char *from = page_download_asked(&asked);
+    download_ask(url, from, &asked, disposition, blob);
     os64_dom_blob_release(blob);
 }
 
@@ -37371,8 +37391,7 @@ static void downloads_feed(void)
         job->hooks.jar = g.way.jar;
         job->hooks.identity = g.way.identity;
         os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), d->referrer);
-        way_metadata_navigation(&job->hooks.metadata, d->asker.person ? WAY_BY_PERSON : WAY_BY_BROWSER,
-                                &d->asker.origin);
+        job->hooks.metadata = d->asked;
         os64_work_t work = {yonder_download_run, yonder_download_release, job, YONDER_DOWNLOAD_RESERVE};
         d->id = os64_work_submit(g.pool, &work);
         if (d->id == 0) {
@@ -37405,7 +37424,7 @@ static void download_forget(int32_t i)
 
 // A download the dialog said yes to: `url`, `referrer` and the blob:
 // address's entry `blob` (NULL for none) are taken.
-static void download_start(char *url, char *referrer, const DownloadAsker *asker, const char *path, bool replace,
+static void download_start(char *url, char *referrer, const way_metadata_t *asked, const char *path, bool replace,
                            os64_dom_blob_t *blob)
 {
     if (s_ndownloads == DOWNLOADS_MAX) {
@@ -37428,7 +37447,7 @@ static void download_start(char *url, char *referrer, const DownloadAsker *asker
     d->serial = ++s_download_serial;
     d->url = url;
     d->referrer = referrer;
-    d->asker = *asker;
+    d->asked = *asked;
     d->blob = blob;
     d->replace = replace;
     if (os64_strcopy(d->path, sizeof(d->path), path) >= sizeof(d->path))
@@ -37475,7 +37494,7 @@ static void downloads_turn(void)
     s_ask.url = s_ask.referrer = NULL;
     s_ask.blob = NULL;
     if (accepted && url != NULL) {
-        download_start(url, referrer, &s_ask.asker, path, replace, blob);
+        download_start(url, referrer, &s_ask.asked, path, replace, blob);
     } else {
         os64_free(url);
         os64_free(referrer);

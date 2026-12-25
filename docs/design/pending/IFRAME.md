@@ -1760,7 +1760,9 @@ frame-only steps once the head arrives:
   `page_navigation_from`), its own reload and a form's reply it sends
   again (`reload_as`, `resend_form`; Chrome 159 asks that reload
   cross-site, the kit's f319 t_rl3), a person's Save of a link on it
-  (`download_ask_page`), and its media elements, each Range request
+  (`download_ask_page`), an attachment it navigates to (asked as the trip
+  that found it was, `g.stream.page.asked`, as Chrome 159's one request is:
+  the kit's f319 t_att_sa, cross-site with no Referer), and its media elements, each Range request
   included (`media_origin`, through `script_requester`; yonder asks for no
   favicon, and has no EventSource, WebSocket or beacon to ask with), its binding is given a fresh opaque origin of
   its cluster (scripts.c `frames_origin`), its scripts, `<noscript>` and
@@ -1774,10 +1776,12 @@ frame-only steps once the head arrives:
   as in a frame. Its mixed content is judged by its address, as Blink
   judges an opaque origin by the one it was made from: an https page whose
   word refuses an origin prohibits the http requests of its scripts, its
-  sheets and its CORS pictures, its workers' and its frames' loads, as
-  it did with no word (`page_precursor_prohibits_mixed`, carried as
-  `way_request_t.prohibits_mixed` and `way_frame_load_t.prohibits_mixed`
-  into `way_frame_mixed`'s `prohibited`); a frame's opaque origin is not
+  sheets, its CORS pictures and its media (each Range request included),
+  its workers' and its frames' loads, as it did with no word
+  (`page_precursor_prohibits_mixed`, carried as
+  `way_request_t.prohibits_mixed`, `yonder_media_request_t.prohibits_mixed`
+  and `way_frame_load_t.prohibits_mixed` into `way_frame_mixed`'s
+  `prohibited`); a frame's opaque origin is not
   judged so (DEBTS.md). Autofocus stays a frame's rule: Chrome 159
   focuses an `autofocus` control in a page its response sandboxes and
   refuses it in a sandboxed frame as a cross-origin subframe's. With

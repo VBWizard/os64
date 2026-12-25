@@ -15,10 +15,11 @@
  *      after the close frees the session; and, for contrast, a helper that
  *      started and has not said it is done keeps its session until it does.
  *
- * And a session's fetch asks as the origin its request gave it, and names
- * a Referer only when the request gave it an address to name: a document
- * whose sandbox refuses it an origin asks as an opaque one, whatever its
- * address, and names none.
+ * And a session's fetch asks as the origin its request gave it, carries the
+ * request's mixed-content prohibition, and names a Referer only when the
+ * request gave it an address to name: a document whose sandbox refuses it
+ * an origin asks as an opaque one, whatever its address, with the
+ * prohibition the request carries, and names none.
  *
  * The live renderer is also stepped directly to check disconnect, drain and
  * reconnect with a bounded PCM queue.
@@ -171,9 +172,11 @@ int os64_media_type_supported(const char *type) { (void)type; return 0; }
 /* A new pipe has two holders, the job and the session's reader
  * (fetch_pipe.h): `s_pipes` counts the holds not yet let go. */
 static int s_pipes, s_jobs_released;
-/* What the last job let go asked as, and the address it would have named
- * as its Referer (way_referrer's `page`, below; "" when it was not asked). */
+/* What the last job let go asked as, whether mixed content was prohibited
+ * to it, and the address it would have named as its Referer
+ * (way_referrer's `page`, below; "" when it was not asked). */
 static way_origin_t s_released_origin;
+static bool s_released_prohibits;
 static char s_referrer_asked[128];
 static int s_dummy_pipe;
 yonder_fetch_pipe_t *yonder_fetch_pipe_new(void (*ring)(void *), void *ctx)
@@ -187,6 +190,7 @@ void yonder_fetch_release(void *raw, void *product)
         return;
     s_jobs_released++;
     s_released_origin = job->request.origin;
+    s_released_prohibits = job->request.prohibits_mixed;
     if (job->pipe != NULL)
         yonder_fetch_pipe_release(job->pipe);
     free(job->url);
@@ -296,7 +300,8 @@ static void refused_helper(void)
 // The loader's job asks as the request said: its tuple and its Referer's
 // address for an ordinary page; an opaque origin and no Referer for one
 // whose sandbox refuses it an origin (a response's `Content-Security-Policy:
-// sandbox`), though its address is the same. The loader is refused, so the
+// sandbox`), though its address is the same, and with the mixed-content
+// prohibition the request carries (yonder's media_prohibits_mixed). The loader is refused, so the
 // job is let go at once, and what it carried is read there.
 static void request_origin_case(bool sandboxed)
 {
@@ -305,10 +310,12 @@ static void request_origin_case(bool sandboxed)
     yonder_media_request_t r = request("http://page.test/a.mp3", false);
     if (sandboxed) {
         r.origin = (way_origin_t){.opaque = true, .id = 7};
+        r.prohibits_mixed = true;
         r.referrer = NULL;
     }
     s_referrer_asked[0] = '\0';
     memset(&s_released_origin, 0, sizeof(s_released_origin));
+    s_released_prohibits = !sandboxed;
     yonder_media_t *m = yonder_media_open(&r);
     snprintf(what, sizeof(what), "origin (%s): the session opens", which);
     check(m != NULL, what);
@@ -319,13 +326,15 @@ static void request_origin_case(bool sandboxed)
     (void)s_cfg.prepare(s_cfg.ctx, &source);
     s_refuse_threads = false;
     if (sandboxed) {
-        snprintf(what, sizeof(what), "origin (%s): its fetch asks as the opaque origin it was given", which);
-        check(s_released_origin.opaque && s_released_origin.id == 7, what);
+        snprintf(what, sizeof(what), "origin (%s): its fetch asks as the opaque origin it was given, prohibited mixed "
+                 "content", which);
+        check(s_released_origin.opaque && s_released_origin.id == 7 && s_released_prohibits, what);
         snprintf(what, sizeof(what), "origin (%s): and names no Referer", which);
         check(s_referrer_asked[0] == '\0', what);
     } else {
         snprintf(what, sizeof(what), "origin (%s): its fetch asks as the page's tuple", which);
-        check(!s_released_origin.opaque && strcmp(s_released_origin.host, "page.test") == 0, what);
+        check(!s_released_origin.opaque && strcmp(s_released_origin.host, "page.test") == 0 && !s_released_prohibits,
+              what);
         snprintf(what, sizeof(what), "origin (%s): and its Referer is made from the page's address", which);
         check(strcmp(s_referrer_asked, "http://page.test/") == 0, what);
     }

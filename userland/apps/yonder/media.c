@@ -177,6 +177,7 @@ struct yonder_media {
     // loader job holds it too, and answers from it.
     struct os64_dom_blob *blob;
     way_origin_t origin;            // what its requests ask as (yonder_media_request_t)
+    bool prohibits_mixed;           // ... and whether mixed content is prohibited to them
     char *referrer;                 // the address its Referer is made from; NULL for none
     const char *agent;              // borrowed (yonder_media_request_t)
     const way_identity_t *identity;
@@ -809,6 +810,7 @@ static bool loader_start(yonder_media_t *m, uint64_t from)
     m->heard = (MediaHeard){.from = from};
     m->headed = false;
     job->request.origin = m->origin;
+    job->request.prohibits_mixed = m->prohibits_mixed;
     // HTML's CORS settings attribute: none is no-cors with credentials,
     // anonymous is cors same-origin, use-credentials is cors with them.
     job->request.mode = m->cors == OS64_DOM_MEDIA_NO_CORS ? WAY_MODE_NO_CORS : WAY_MODE_CORS;
@@ -1264,6 +1266,7 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     m->blob = os64_dom_blob_hold(r->blob);
     m->tap = yonder_net_tap_like(r->tap);
     m->origin = r->origin;
+    m->prohibits_mixed = r->prohibits_mixed;
     m->referrer = r->referrer != NULL ? copy_text(r->referrer) : NULL;
     m->picture = r->picture;
     os64_strcopy(m->element, sizeof(m->element), r->element != NULL ? r->element : (r->picture ? "video" : "audio"));

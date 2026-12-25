@@ -498,33 +498,149 @@ static void csp_root_src_script_case(void) {
 /* A media element of a page whose response's word refuses it an origin asks
  * as the opaque origin its scripts' requests ask as, and names no Referer,
  * even for a sound at its own address; with the word gone, the same page's
- * asks as its tuple and names itself. With frames off such a page runs no
- * scripts and so has no binding to open a media session from. */
+ * asks as its tuple and names itself. Its mixed content is judged as its
+ * scripts' is: an https page refuses http media sandboxed or not (by the
+ * prohibition its request carries, or by its tuple origin), and an http
+ * page refuses none. Refused is what way_main_fetch answers, at the first
+ * hop and at a redirect's, from the two facts the media request carries
+ * (media.c hands both to each loader job: the media threads host's origin
+ * case). With frames
+ * off a sandboxed page runs no scripts and so has no binding to open a
+ * media session from. */
+static bool csp_media_refuses(const char *first, const char *then) {
+    way_request_t r; memset(&r,0,sizeof(r));
+    r.origin=fake_media_origin; r.prohibits_mixed=fake_media_prohibits_mixed;
+    r.mode=WAY_MODE_CORS; r.credentials=WAY_CREDENTIALS_SAME_ORIGIN; r.redirect=WAY_REDIRECT_FOLLOW;
+    os64_strcopy(r.method,sizeof(r.method),"GET");
+    way_request_start(&r,first);
+    way_refusal_t why;
+    if (way_main_fetch(&r,first,&why)==WAY_HOP_REFUSED) return why==WAY_REFUSE_MIXED;
+    if (then==NULL) return false;
+    bool drop;
+    if (way_redirect_follow(&r,302,first,then,&drop)!=WAY_FOLLOW_GO) return false;
+    return way_main_fetch(&r,then,&why)==WAY_HOP_REFUSED && why==WAY_REFUSE_MIXED;
+}
 static void csp_root_media_case(const char *mode) {
-    char what[200];
-    for (int sandboxed=1; sandboxed>=0; sandboxed--) {
-        fake_media_on=true; fake_media_opens=0;
-        probe_sandbox=sandboxed ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS : 0;
-        probe_page("<!doctype html><audio crossorigin=anonymous preload=auto src=https://fixture.test/a.mp3></audio>"
-                   "<script>document.querySelector('audio').load()</script>", true);
-        probe_sandbox=0;
-        for (int i=0;i<8;i++) { now_ms+=300; script_turn(); players_ask_run(); media_turn(); }
-        bool opened=fake_media_opens>0 && os64_streq(fake_media_url,"https://fixture.test/a.mp3");
-        if (sandboxed && !s_frames_switch) {
-            snprintf(what,sizeof(what),"csp sandbox (%s): a sandboxed page runs no scripts, so opens no media session",mode);
-            check(!opened,what);
-        } else if (sandboxed) {
-            snprintf(what,sizeof(what),"csp sandbox (%s): its <audio crossorigin> of its own address asks as an opaque "
-                     "origin, naming no Referer",mode);
-            check(opened && fake_media_origin.opaque && fake_media_referrer[0]=='\0',what);
-        } else {
-            snprintf(what,sizeof(what),"csp sandbox (%s): unsandboxed, the same <audio> asks as the page's tuple and "
-                     "names its address",mode);
-            check(opened && !fake_media_origin.opaque && os64_streq(fake_media_origin.host,"fixture.test") &&
-                  os64_streq(fake_media_referrer,"https://fixture.test/page"),what);
+    char what[240];
+    for (int secure=1; secure>=0; secure--)
+        for (int sandboxed=1; sandboxed>=0; sandboxed--) {
+            const char *page=secure ? "https://fixture.test/page" : "http://fixture.test/page";
+            const char *sound=secure ? "https://fixture.test/a.mp3" : "http://fixture.test/a.mp3";
+            char html[256];
+            snprintf(html,sizeof(html),"<!doctype html><audio crossorigin=anonymous preload=auto src=%s></audio>"
+                     "<script>document.querySelector('audio').load()</script>",sound);
+            fake_media_on=true; fake_media_opens=0;
+            probe_sandbox=sandboxed ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_SCRIPTS : 0;
+            probe_url=secure ? NULL : page;
+            probe_page(html, true);
+            probe_sandbox=0; probe_url=NULL;
+            for (int i=0;i<8;i++) { now_ms+=300; script_turn(); players_ask_run(); media_turn(); }
+            bool opened=fake_media_opens>0 && os64_streq(fake_media_url,sound);
+            /* http media, and a redirect to it from a trustworthy http
+             * address (an https one's is refused as a downgrade whatever
+             * the page, way_redirect_follow), each refused as mixed. */
+            bool refuses=opened && csp_media_refuses("http://plain.test/a.mp3",NULL);
+            bool redirect=opened && csp_media_refuses("http://127.0.0.1/a.mp3","http://plain.test/a.mp3");
+            const char *scheme=secure ? "https" : "http";
+            if (sandboxed && !s_frames_switch) {
+                snprintf(what,sizeof(what),"csp sandbox (%s): a sandboxed %s page runs no scripts, so opens no media "
+                         "session",mode,scheme);
+                check(!opened,what);
+            } else if (sandboxed) {
+                snprintf(what,sizeof(what),"csp sandbox (%s): a sandboxed %s page's <audio crossorigin> of its own "
+                         "address asks as an opaque origin, naming no Referer, and %s http media and a redirect to it",mode,scheme,
+                         secure ? "refuses" : "does not refuse");
+                check(opened && fake_media_origin.opaque && fake_media_referrer[0]=='\0' && refuses==(bool)secure &&
+                      redirect==(bool)secure,what);
+            } else {
+                snprintf(what,sizeof(what),"csp sandbox (%s): an unsandboxed %s page's <audio> asks as its tuple, names "
+                         "its address, and %s http media and a redirect to it",mode,scheme,
+                         secure ? "refuses" : "does not refuse");
+                check(opened && !fake_media_origin.opaque && os64_streq(fake_media_origin.host,"fixture.test") &&
+                      os64_streq(fake_media_referrer,page) && refuses==(bool)secure && redirect==(bool)secure,what);
+            }
+            probe_drop();
+            fake_media_on=false;
         }
-        probe_drop();
-        fake_media_on=false;
+}
+
+/* The downloads folder and each folder above it, made in the fake file
+ * system for a Save dialog's ask; the count to put nfake_dirs back to after
+ * it. */
+static int csp_downloads_folder(void) {
+    int dirs=nfake_dirs;
+    char folder[256];
+    (void)yonder_settings_saved_downloads(folder,sizeof(folder));
+    for (char *at=folder+1;;at++)
+        if (*at=='/' || *at=='\0') {
+            char was=*at; *at='\0';
+            if (!fake_is_dir(folder) && nfake_dirs<16) snprintf(fake_dirs[nfake_dirs++],256,"%s",folder);
+            *at=was;
+            if (was=='\0') break;
+        }
+    return dirs;
+}
+
+/* The Save dialog's yes to the question up, played as downloads_turn plays
+ * it: the download's job, handed to door_submit (the caller puts
+ * pool_submit_hook back), or NULL when nothing was asked. */
+static const yonder_download_job_t *csp_download_yes(void) {
+    pool_submit_hook=door_submit;
+    door_download=NULL;
+    if (s_ask.url==NULL) return NULL;
+    char *url=s_ask.url, *referrer=s_ask.referrer;
+    s_ask.url=s_ask.referrer=NULL;
+    download_start(url,referrer,&s_ask.asked,"/home/downloads/f.txt",false,NULL);
+    return door_download;
+}
+
+/* A NAVIGATION ANSWERED WITH AN ATTACHMENT, which a page's script asked for:
+ * the download is fetched again, asked as the trip was (the page's, not a
+ * person's: no Sec-Fetch-User) and from the trip's origin, opaque for a
+ * page its response refuses an origin, so its site is worked out at the hop
+ * as Chrome 159's one request is (f319 t_att_sa: cross-site, no Referer;
+ * t_att_plain: same-origin, the page named); never as the browser's own
+ * ask (WAY_SITE_NONE), whatever its Referer names. Frames on:
+ * with frames off a sandboxed page runs no script. */
+static void csp_root_attachment_case(void) {
+    if (!s_frames_switch) return;
+    char what[220];
+    for (int same=0;same<2;same++) {
+        uint32_t word=WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC);
+        if (same) word&=~WAY_SANDBOX_ORIGIN;
+        csp_page(word,"<script>setTimeout(function(){location.href='/f.txt'},0)</script>");
+        bool settled=csp_settled();
+        yonder_trip_t *t=fnav_trip();
+        bool tripped=settled && t!=NULL && os64_streq(t->url,"http://fixture.test/f.txt");
+        int dirs=csp_downloads_folder();
+        if (tripped) {
+            yonder_verdict_t v; memset(&v,0,sizeof(v));
+            v.fetch=OS64_FETCH_OK;
+            os64_strcopy(v.reason,sizeof(v.reason),"That is no page: a file");
+            os64_strcopy(v.offer.url,sizeof(v.offer.url),"http://fixture.test/f.txt");
+            os64_strcopy(v.offer.type,sizeof(v.offer.type),"text/plain");
+            os64_strcopy(v.offer.disposition,sizeof(v.offer.disposition),"attachment");
+            yonder_mail_post_verdict(g.stream.mail,&v);
+            (void)loop_settle();
+        }
+        nfake_dirs=dirs;
+        os64_work_id_t (*was)(const os64_work_t *)=pool_submit_hook;
+        int32_t row=s_ndownloads;
+        const yonder_download_job_t *job=csp_download_yes();
+        const way_metadata_t *m=job!=NULL ? &job->hooks.metadata : NULL;
+        snprintf(what,sizeof(what),"csp sandbox (frames on): an attachment its script navigated to is fetched as the "
+                 "page's ask, %s",same ? "from its tuple, naming it" : "from an opaque origin, naming no Referer");
+        check(tripped && m!=NULL && m->site!=WAY_SITE_NONE && !m->activation &&
+              (same ? !m->origin.opaque && os64_streq(m->origin.host,"fixture.test") &&
+                      os64_streq(job->hooks.referrer,"http://fixture.test/final")
+                    : m->origin.opaque && job->hooks.referrer[0]=='\0'),what);
+        if (m==NULL || m->site==WAY_SITE_NONE)
+            printf("csp sandbox: %s: tripped %d job %d site %d\n",what,tripped,job!=NULL,m!=NULL ? (int)m->site : -1);
+        if (door_download!=NULL) yonder_download_release(door_download,NULL);
+        while (s_ndownloads>row) download_forget(s_ndownloads-1);
+        pool_submit_hook=was;
+        fnav_trip_drop();
+        loop_drop();
     }
 }
 
@@ -538,31 +654,12 @@ static void csp_root_download_case(const char *mode) {
     for (int sandboxed=1; sandboxed>=0; sandboxed--) {
         csp_page_at("https://fixture.test/page",sandboxed ? WAY_SANDBOX_ALL : 0,"<p>a page</p>");
         bool settled=csp_settled();
-        /* The downloads folder and each folder above it, in the fake file
-         * system for the ask, and gone after it. */
-        int dirs=nfake_dirs;
-        char folder[256];
-        (void)yonder_settings_saved_downloads(folder,sizeof(folder));
-        for (char *at=folder+1;;at++)
-            if (*at=='/' || *at=='\0') {
-                char was=*at; *at='\0';
-                if (!fake_is_dir(folder) && nfake_dirs<16) snprintf(fake_dirs[nfake_dirs++],256,"%s",folder);
-                *at=was;
-                if (was=='\0') break;
-            }
+        int dirs=csp_downloads_folder();
         download_ask_page("http://fixture.test/f.txt", NULL);
         nfake_dirs=dirs;
-        bool asked=s_ask.url!=NULL;
         os64_work_id_t (*was)(const os64_work_t *)=pool_submit_hook;
-        pool_submit_hook=door_submit;
-        door_download=NULL;
         int32_t row=s_ndownloads;
-        if (asked) {
-            char *url=s_ask.url, *referrer=s_ask.referrer;
-            s_ask.url=s_ask.referrer=NULL;
-            download_start(url,referrer,&s_ask.asker,"/home/downloads/f.txt",false,NULL);
-        }
-        const yonder_download_job_t *job=door_download;
+        const yonder_download_job_t *job=csp_download_yes();
         if (sandboxed) {
             snprintf(what,sizeof(what),"csp sandbox (%s): a person's Save of its link names no Referer and asks as an "
                      "opaque origin, a person's",mode);
@@ -592,5 +689,6 @@ static void csp_sandbox_cases(void) {
     csp_root_src_script_case();
     csp_root_media_case(mode);
     csp_root_download_case(mode);
+    csp_root_attachment_case();
     csp_frame_cases();
 }

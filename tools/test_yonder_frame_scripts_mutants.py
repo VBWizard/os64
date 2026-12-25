@@ -116,9 +116,9 @@ mutants = [
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
     ('frame-asks-as-its-member', SCRIPTS,
-     '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))\n'
-     '        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
-     '    if (s == NULL || s != NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;', CASES),
+     '    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))\n'
+     '        return false;\n',
+     '    if (s == NULL || s != NULL)\n        return false;\n', CASES),
     ('frame-blank-cookies-inherited', SCRIPTS,
      '    m->origin = *bound;\n    if (!holders)\n        return true;',
      '    m->origin = *bound;\n    if (holders || !holders)\n        return true;', CASES),
@@ -300,13 +300,14 @@ mutants = [
     # abort's: tools/test_frame_abort_mutants.py.)
     # A member's requests ask as its frame's origin (the origin table).
     ('frame-request-origin-table', YONDER,
-     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
-     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);', CASES),
+     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n    // The page\'s own address goes',
+     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n    // The page\'s own address goes',
+     CASES),
     # ... and not as its root: its requests and its cookies; its storage,
     # keyed by its binding's address.
     ('frame-asks-not-as-its-root', SCRIPTS,
-     '    if (origin != NULL)\n        *origin = s->origin;\n    *address = requester_address(s);\n    return true;',
-     '    *address = s->root->url;\n    if (origin != NULL)\n        way_origin_of(*address, 0, origin);\n    return true;',
+     '        *origin = s->origin;\n    *address = requester_address(s);\n    return true;',
+     '        way_origin_of(s->root->url, 0, origin);\n    *address = s->root->url;\n    return true;',
      CASES),
     ('frame-storage-not-its-roots', SCRIPTS,
      '    options->url = s->url;',

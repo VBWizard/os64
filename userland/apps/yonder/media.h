@@ -53,8 +53,10 @@ typedef struct {
 
 // The resource: its absolute address (http, https, data:, blob: or file:),
 // the document that asks (the origin its requests ask as, an opaque one
-// when its sandbox refuses it an origin; the address its Referer is made
-// from, NULL for none; and its serial), and the element's
+// when its sandbox refuses it an origin; whether mixed content is
+// prohibited to them whatever that origin says, way_request_t's
+// `prohibits_mixed`; the address its Referer is made from, NULL for none;
+// and its serial), and the element's
 // crossorigin; the browser's agent and preset lines as they are chosen
 // when it opens (Settings can change them), borrowed for the session's
 // life as a script's request borrows them; and a blob: address's entry,
@@ -72,6 +74,7 @@ typedef struct {
 typedef struct {
     const char *url;
     way_origin_t origin;
+    bool prohibits_mixed;
     const char *referrer;
     uint64_t page;
     os64_dom_media_cors_t cors;
