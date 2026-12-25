@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SVG: words in the picture</title>
+<style>
+body { margin:24px; background:#eef1f7; color:#26304a; font:16px sans-serif; }
+h1 { margin-bottom:8px; } h2 { font-size:20px; margin:0 0 10px; }
+p { max-width:720px; line-height:1.5; }
+.card { display:inline-block; vertical-align:top; width:300px; margin:0 16px 20px 0; padding:18px; background:white; border:1px solid #bcc6dc; border-radius:12px; }
+.card > svg { display:block; width:280px; height:168px; background:#f4f6fb; }
+.wide { width:620px; } .wide > svg { width:600px; height:auto; }
+.html-line { margin:2px 0 10px 4px; font-family:"DejaVu Sans", sans-serif; }
+</style></head><body>
+<h1>SVG: words in the picture</h1>
+<p>Drawings can carry their own words now. Every card says what you should see. Try them at 25%, 100% and 400% zoom: the words should grow and shrink with the drawing and stay sharp.</p>
+
+<div class="card"><h2>1. Three ways to line up</h2>
+<svg viewBox="0 0 140 84">
+<line x1="70" y1="6" x2="70" y2="78" stroke="#9aa7c4" stroke-dasharray="2 2"/>
+<text x="70" y="24" font-size="11" font-family="DejaVu Sans">starts here</text>
+<text x="70" y="46" font-size="11" font-family="DejaVu Sans" text-anchor="middle">centred</text>
+<text x="70" y="68" font-size="11" font-family="DejaVu Sans" text-anchor="end">ends here</text>
+</svg><p>The first line starts at the dashed line, the second is centred on it, the third ends at it.</p></div>
+
+<div class="card"><h2>2. Words in colour</h2>
+<svg viewBox="0 0 140 84">
+<text x="10" y="34" font-size="13" font-family="DejaVu Sans" fill="#2f5bb7">Plain, then <tspan fill="#c8402b" font-weight="bold">bold red</tspan></text>
+<text x="10" y="62" font-size="13" font-family="DejaVu Sans" fill="none" stroke="#2a7a4b" stroke-width=".6">Outlined only</text>
+</svg><p>Blue words with two bold red ones in the same line, then a line drawn as green outlines with nothing inside.</p></div>
+
+<div class="card"><h2>3. On the line</h2>
+<svg viewBox="0 0 140 84">
+<line x1="0" y1="42" x2="140" y2="42" stroke="#9aa7c4" stroke-dasharray="2 2"/>
+<text x="4" y="42" font-size="12" font-family="DejaVu Sans">Hxg</text>
+<text x="50" y="42" font-size="12" font-family="DejaVu Sans" dominant-baseline="middle">Hxg</text>
+<text x="96" y="42" font-size="12" font-family="DejaVu Sans" dominant-baseline="central">Hxg</text>
+</svg><p>The first word sits on the dashed line. The second is centred on it by its small letters, the third by its whole height, so both straddle it.</p></div>
+
+<div class="card"><h2>4. Tiny and huge</h2>
+<svg viewBox="0 0 14 8.4">
+<text x="1" y="3.6" font-size="2" font-family="DejaVu Sans">Size two</text>
+</svg>
+<svg viewBox="0 0 1400 840" style="margin-top:8px">
+<text x="100" y="500" font-size="200" font-family="DejaVu Sans">Size 200</text>
+</svg><p>One drawing is a hundred times smaller inside than the other, but both words come out the same size and equally sharp.</p></div>
+
+<div class="card"><h2>5. Spaced and placed</h2>
+<svg viewBox="0 0 140 84">
+<text x="10" y="28" font-size="12" font-family="DejaVu Sans" letter-spacing="3">wide apart</text>
+<text x="10 40 70 100" y="60" font-size="12" font-family="DejaVu Sans">ABCD</text>
+</svg><p>The first word's letters are spread out evenly. The four capitals below sit on their own posts, evenly spaced across the card.</p></div>
+
+<div class="card"><h2>6. Faces</h2>
+<svg viewBox="0 0 140 84">
+<text x="10" y="24" font-size="13" font-family="DejaVu Serif">Serif face</text>
+<text x="10" y="46" font-size="13" font-family="DejaVu Sans Mono">Mono face</text>
+<text x="10" y="68" font-size="13" font-family="NoSuchFace">An unknown face</text>
+</svg><p>Three different letter shapes: serif, typewriter, and the plain sans face the drawing falls back to when it names a face nobody has.</p></div>
+
+<div class="card wide"><h2>7. A chart's labels</h2>
+<svg viewBox="0 0 300 150">
+<line x1="40" y1="120" x2="290" y2="120" stroke="#26304a"/>
+<line x1="40" y1="10" x2="40" y2="120" stroke="#26304a"/>
+<rect x="60" y="70" width="30" height="50" fill="#5b8fd8"/><rect x="110" y="40" width="30" height="80" fill="#5b8fd8"/>
+<rect x="160" y="55" width="30" height="65" fill="#5b8fd8"/><rect x="210" y="25" width="30" height="95" fill="#5b8fd8"/>
+<g font-family="DejaVu Sans" font-size="9" text-anchor="middle">
+<text x="75" y="132">Spring</text><text x="125" y="132">Summer</text><text x="175" y="132">Autumn</text><text x="225" y="132">Winter</text>
+</g>
+<g font-family="DejaVu Sans" font-size="8" text-anchor="end" dominant-baseline="central">
+<text x="36" y="120">0</text><text x="36" y="70">50</text><text x="36" y="20">100</text>
+</g>
+<text x="165" y="12" font-family="DejaVu Sans" font-size="10" font-weight="bold" text-anchor="middle">Visitors by season</text>
+</svg><p>Each season's name is centred under its bar, the numbers line up beside the ticks at the left, and the title is centred above.</p></div>
+
+<div class="card wide"><h2>8. Reading sizes</h2>
+<svg width="600" height="22"><text x="4" y="16" font-size="13" font-family="DejaVu Sans">The quick brown fox jumps over the lazy dog, 13px, in a drawing</text></svg>
+<div class="html-line" style="font-size:13px">The quick brown fox jumps over the lazy dog, 13px, as page text</div>
+<svg width="600" height="24"><text x="4" y="18" font-size="16" font-family="DejaVu Sans">The quick brown fox jumps over the lazy dog, 16px, in a drawing</text></svg>
+<div class="html-line" style="font-size:16px">The quick brown fox jumps over the lazy dog, 16px, as page text</div>
+<p>Each line drawn in a picture, then the same words as ordinary page text. They should be about the same length and equally easy to read.</p></div>
+
+<div class="card"><h2>9. Not yet</h2>
+<svg viewBox="0 0 140 84">
+<rect x="8" y="8" width="124" height="68" fill="none" stroke="#9aa7c4" stroke-dasharray="2 2"/>
+<text x="20" y="46" font-size="12" font-family="DejaVu Sans" rotate="20">Turned letters</text>
+</svg><p>Each letter turned on its own is not drawn yet, so the dashed box is empty. Nothing else on this page should be missing.</p></div>
+</body></html>
