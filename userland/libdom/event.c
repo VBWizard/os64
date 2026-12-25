@@ -180,16 +180,18 @@ typedef struct {
      * KeyboardEvent's key and code, an InputEvent's data, null or a string,
      * and inputType, a CompositionEvent's data) are detail[0] to [3]
      * (U_VIEW on), traced with the event; the rest are here. `which` is
-     * UIEventInit's, or a key's code (a mouse family event reads its
-     * button instead: ui_member); `modifiers` a bit each in
-     * EventModifierInit's member order (kModifiers). A PointerEvent uses
-     * U_TEXT for pointerType. */
+     * none of them: ui_member answers it from the button or the keyCode.
+     * `modifiers` is a bit each in EventModifierInit's member order
+     * (kModifiers). A PointerEvent uses U_TEXT for pointerType.
+     * `positionless` marks a click no pointer placed (element.click()'s, a
+     * key's from the host), whose offsetX and offsetY read 0
+     * (d_mouse_member); it is the event's own and never copied to another. */
     uint8_t ui;
     int32_t ui_detail;
-    uint32_t which, location, char_code, key_code;
+    uint32_t location, char_code, key_code;
     uint16_t modifiers, buttons;
     int16_t button;
-    bool repeat, composing, native_activation;
+    bool repeat, composing, native_activation, positionless;
     double screen_x, screen_y, client_x, client_y, page_x, page_y;
     /* A MouseEvent's movementX and movementY (Pointer Lock § 7.1): its
      * dictionary's, or for a move made from a host sample the sample's
@@ -4181,7 +4183,7 @@ enum {
  * converted as its IDL type says. The _LONG coordinates are
  * initMouseEvent's, longs where the dictionary's are doubles. */
 enum {
-    F_DETAIL, F_VIEW, F_WHICH, F_MODIFIER, F_BUTTON, F_BUTTONS, F_CLIENT_X, F_CLIENT_Y, F_MOVEMENT_X,
+    F_DETAIL, F_VIEW, F_MODIFIER, F_BUTTON, F_BUTTONS, F_CLIENT_X, F_CLIENT_Y, F_MOVEMENT_X,
     F_MOVEMENT_Y, F_RELATED, F_SCREEN_X, F_SCREEN_Y, F_SCREEN_X_LONG, F_SCREEN_Y_LONG, F_CLIENT_X_LONG, F_CLIENT_Y_LONG,
     F_CHAR_CODE, F_CODE, F_COMPOSING, F_KEY, F_KEY_CODE, F_LOCATION, F_REPEAT,
     F_INPUT_DATA, F_DATA_TRANSFER, F_INPUT_TYPE, F_TARGET_RANGES, F_DATA, F_SUBMITTER,
@@ -4194,8 +4196,11 @@ typedef struct { const char *name; uint8_t field, bit; } DUIMember;
 /* Each init dictionary's own members, in WebIDL's reading order (by name;
  * a legacy partial dictionary's members join theirs). UIEventInit's come
  * before an inheriting one's, and EventModifierInit's (kModifiers) between
- * them for a MouseEventInit or a KeyboardEventInit. */
-static const DUIMember kUIInit[] = {{"detail", F_DETAIL, 0}, {"view", F_VIEW, 0}, {"which", F_WHICH, 0}};
+ * them for a MouseEventInit or a KeyboardEventInit. UIEventInit's legacy
+ * `which` is not read: Chrome 159 never reads it, and a constructed
+ * event's which is its button's or keyCode's or 0 whatever the dictionary
+ * says (kit frames-f3/click T5_STATE.md § 1d). */
+static const DUIMember kUIInit[] = {{"detail", F_DETAIL, 0}, {"view", F_VIEW, 0}};
 static const DUIMember kMouseInit[] = {
     {"button", F_BUTTON, 0}, {"buttons", F_BUTTONS, 0}, {"clientX", F_CLIENT_X, 0}, {"clientY", F_CLIENT_Y, 0},
     {"movementX", F_MOVEMENT_X, 0}, {"movementY", F_MOVEMENT_Y, 0},
@@ -4364,7 +4369,6 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
     }
     case F_PRIMARY: event->is_primary = JS_ToBool(ctx, value) != 0; return 0;
     case F_DETAIL: return JS_ToInt32(ctx, &event->ui_detail, value);
-    case F_WHICH: return JS_ToUint32(ctx, &event->which, value);
     case F_CHAR_CODE: return JS_ToUint32(ctx, &event->char_code, value);
     case F_KEY_CODE: return JS_ToUint32(ctx, &event->key_code, value);
     case F_LOCATION: return JS_ToUint32(ctx, &event->location, value);
@@ -4654,10 +4658,12 @@ bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value)
  * from that box's padding edge (its client rectangle's corner plus its own
  * border: one geometry read) and layer from the layer origin the provider
  * finds (one read whatever the depth); any other, never dispatched, or
- * read with no provider, answers its page position, as Chrome does. So
- * does a target outside the HTML namespace, an svg element or one inside
- * it, which the geometry answer gives no box: there Chrome measures from
- * the outer svg element's box (a DEBTS.md row). */
+ * read with no provider, answers its page position, as Chrome does. A
+ * target outside the HTML namespace, an svg element or one inside it,
+ * answers its page position too, as the geometry answer gives it no box:
+ * there Chrome measures from the outer svg element's box (a DEBTS.md row).
+ * A positionless event (DEvent) answers offset 0 wherever its target is,
+ * and measures layer as any other. */
 JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
                        int argc, JSValueConst *argv)
 {
@@ -4668,6 +4674,9 @@ JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const
     bool x = magic == D_MOUSE_OFFSET_X || magic == D_MOUSE_LAYER_X;
     bool layer = magic == D_MOUSE_LAYER_X || magic == D_MOUSE_LAYER_Y;
     double page = x ? event->page_x : event->page_y;
+    // A click no pointer placed has no point to measure: Blink answers its
+    // offset 0 wherever its target is, and asks for no box to do it.
+    if (!layer && event->positionless) return JS_NewFloat64(ctx, 0);
     DValue *entry = JS_GetOpaque(event->target, dom->node_class);
     const os64_html_node_t *target = entry != NULL ? entry->node : NULL;
     bool ours = target != NULL && (entry->dom == dom || (dom->cluster != NULL && entry->dom->cluster == dom->cluster));
@@ -4710,12 +4719,14 @@ static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case UM_DELTA_MODE: return JS_NewUint32(ctx, event->delta_mode);
     case UM_VIEW: return JS_DupValue(ctx, event->detail[U_VIEW]);
     case UM_DETAIL: return JS_NewInt32(ctx, event->ui_detail);
-    /* Blink's rule (kit frames-f3/click DESIGN_STATE.md § C1.D): a mouse
-     * family event's which is its stored button plus one, trusted or
-     * constructed, and MouseEvent's button reads a stored -1 (none) as 0,
-     * where PointerEvent's reads it as it is. */
+    /* Blink's rule (kit frames-f3/click DESIGN_STATE.md § C1.D, T5_STATE.md
+     * § 1d): a mouse family event's which is its stored button plus one, a
+     * KeyboardEvent's its keyCode, any other's 0, trusted or constructed.
+     * MouseEvent's button reads a stored -1 (none) as 0, where
+     * PointerEvent's reads it as it is. */
     case UM_WHICH:
-        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1) : event->which);
+        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1)
+                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : 0);
     case UM_SCREEN_X: return JS_NewFloat64(ctx, event->screen_x);
     case UM_SCREEN_Y: return JS_NewFloat64(ctx, event->screen_y);
     case UM_CLIENT_X: return JS_NewFloat64(ctx, event->client_x);
@@ -4760,27 +4771,29 @@ static int ui_kind_of(os64_dom_event_kind_t kind)
 
 /* A host event as the UI event its kind names, trusted: its view the
  * window (a SubmitEvent has none), its other node its relatedTarget or
- * submitter. A mouse event's `which` is its button's, one up, and a key
- * event's its keyCode, as Blink answers (UI Events § 8.3 leaves both to
- * the browser). An InputEvent's data is null and its inputType "": the
- * host does not say what the edit was (DEBTS.md), and a KeyboardEvent's
- * code is "" for the same reason. */
+ * submitter (`which` is ui_member's to answer). An InputEvent's inputType
+ * is the host's, "" when it names none, and its data null: the host does
+ * not say what an edit inserted (DEBTS.md), and a KeyboardEvent's code is
+ * "" for the same reason. */
 static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_event_t *ev, int kind)
 {
     JSValue object = d_event_new_at(dom, ctx, dom->ui_prototypes[kind]->value, ev->type, ev->bubbles,
                                     ev->cancelable, true, ev->at_us);
     if (JS_IsException(object)) return object;
     DEvent *event = JS_GetOpaque(object, dom->event_class);
-    JSValue related = JS_NULL, key = JS_UNDEFINED;
+    JSValue related = JS_NULL, key = JS_UNDEFINED, input_type = JS_UNDEFINED;
     bool failed = ui_defaults(dom, ctx, event, kind) < 0;
     if (!failed && ev->related != NULL) related = d_wrap(dom, ctx, ev->related);
     if (!failed && kind == D_UI_KEYBOARD) key = JS_NewString(ctx, ev->key != NULL ? ev->key : "");
-    if (failed || JS_IsException(related) || JS_IsException(key)) {
+    if (!failed && kind == D_UI_INPUT && ev->input_type != NULL) input_type = JS_NewString(ctx, ev->input_type);
+    if (failed || JS_IsException(related) || JS_IsException(key) || JS_IsException(input_type)) {
         JS_FreeValue(ctx, related);
         JS_FreeValue(ctx, key);
+        JS_FreeValue(ctx, input_type);
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    if (!JS_IsUndefined(input_type)) ui_set(ctx, event, U_TEXT2, input_type);
     if (kind != D_UI_SUBMIT) ui_set(ctx, event, U_VIEW, d_window_identity(dom, ctx));
     ui_set(ctx, event, U_RELATED, related);
     event->ui_detail = ev->detail;
@@ -4798,6 +4811,7 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
          * read from it (ui_member's UM_WHICH). */
         event->button = (int16_t)ev->button;
         event->buttons = ev->buttons;
+        event->positionless = ev->positionless;
         /* Movement is a move's alone, and the sample's being dispatched
          * (pointer.c): a click or a boundary event at the same sample has
          * none. */
@@ -4819,7 +4833,7 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
         ui_set(ctx, event, U_TEXT, key);
         event->key_code = ev->key_code;
         event->char_code = ev->char_code;
-        event->which = ev->key_code;
+        event->repeat = ev->repeat;
     }
     return object;
 }
@@ -4860,6 +4874,17 @@ JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
             event->pointer_id = from->pointer_id;
             event->is_primary = from->is_primary;
             event->pressure = from->pressure;
+        }
+    } else {
+        /* element.click(): no pointer placed it, so Chrome 159 gives it
+         * client and screen 0, page the window's scroll and offset 0
+         * (kit frames-f3/click T5_STATE.md § 1f). A label's forwarded click
+         * above keeps its origin's place and is measured. */
+        event->positionless = true;
+        if (d_window_document(dom, node)) {
+            os64_dom_view_t view = d_view_now(dom);
+            event->page_x = view.scroll_x;
+            event->page_y = view.scroll_y;
         }
     }
     return object;

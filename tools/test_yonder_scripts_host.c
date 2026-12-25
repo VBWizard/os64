@@ -4514,6 +4514,115 @@ static void input_forms(void) {
     check(status_says("background workers"),"input: an uncancelled submit sends the form after its listeners");
     probe_drop();
 }
+/* ENTER'S DOOR (kit frames-f3/click T5_STATE.md § 3a, Chrome 159's rows):
+ * a key sent as the window sends it, down or up, its scancode Enter's for
+ * '\r' and Space's for anything else. */
+static void door_key(char ascii, bool down) {
+    os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_KEY_DOWN : OS64_GUI_EVENT_KEY_UP,
+                         .key={.ascii=ascii,.scancode=ascii=='\r' ? 0x1c : 0x39}};
+    if(!key_event(&ev) && !password_key(&ev)) os64_ui_dispatch(&g.ui,&ev);
+    inputs_run();
+}
+static void door_enter(void) { door_key('\r',true); door_key('\r',false); }
+/* The control `id` focused as a key would focus it, from the view, the
+ * window's widget following (a read-only or file control's is disabled, so
+ * the view keeps the window's focus); what the page logs from here is the
+ * tail door_said returns. */
+static size_t door_focus(const char *id) {
+    os64_ui_set_focus(&g.ui,&g.view); inputs_run();
+    page_focus_in(&g.page,probe_id(id),OS64_DOM_FOCUS_KEY);
+    inputs_run();
+    return strlen(probe_text_of("log"));
+}
+static const char *door_said(size_t from) {
+    const char *all=probe_text_of("log");
+    size_t n=strlen(all);
+    return from<n ? all+from+(all[from]=='|') : "";
+}
+/* Enter at each kind of control, as the door's reach table says (§ 3a
+ * step 3): what Chrome fires, and its default action. A text field
+ * edited as text hears beforeinput; a field, a box or a list box submits
+ * its form implicitly with the default button's click first, trusted and
+ * positionless; a textarea, a color field and a one-line select submit
+ * nothing; a button is clicked by the key before its keyup; a link hears
+ * no keypress. A held Enter is a whole Enter each repeat. A cancel at each
+ * step stops what follows; a disabled default button, or two fields and no
+ * button, submit nothing; one field and no button submits with no click. */
+static void input_enter_door(void) {
+    probe_page("<form id=f action=/send><input id=t name=t value=v><input id=ro name=ro readonly value=r>"
+        "<textarea id=ta name=ta></textarea><input id=ck type=checkbox name=ck><input id=dt type=date name=dt>"
+        "<input id=co type=color name=co><select id=lb name=lb size=3><option>a</option></select>"
+        "<select id=dd name=dd><option>a</option></select><input id=pl type=button value=plain>"
+        "<input id=ckp name=ckp data-cancel=keypress><input id=cbi name=cbi data-cancel=beforeinput>"
+        "<input id=pw name=pw type=password><button id=go>go</button></form>"
+        "<form id=f2 action=/send><input id=t2 name=t2><button id=go2 data-cancel=click>go</button></form>"
+        "<form id=f3 action=/send><input id=t3 name=t3><button id=go3 disabled>go</button></form>"
+        "<form id=f4 action=/send><input id=t4 name=t4></form>"
+        "<form id=f5 action=/send><input id=t5 name=t5><input id=t6 name=t6></form>"
+        "<a id=ln href=#x>link</a><p id=log></p>"
+        "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+        "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
+        "for(const t in short)document.addEventListener(t,e=>{"
+        "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
+        "if(t==='keydown')s+=' '+e.repeat;"
+        "if(t==='keypress')s+=' '+e.charCode+','+e.keyCode+','+e.which+' '+e.repeat;"
+        "if(t==='beforeinput')s+=' '+e.inputType+' '+e.constructor.name+' '+e.cancelable;"
+        "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+','+e.screenX+','+e.screenY+"
+        "' '+(e.pageY===scrollY)+' '+e.offsetX+','+e.offsetY+' '+e.pointerId+' '+e.constructor.name;"
+        "if(t==='submit')e.preventDefault();"
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}"
+        "note(s)},true);</script>",true);
+    script_turn();
+    const char *keyed=" true 0 0,0,0,0 true 0,0 -1 PointerEvent";
+    static char want[512];
+    size_t at=door_focus("t"); door_enter();
+    snprintf(want,sizeof(want),"kd t false|kp t 13,13,13 false|bi t insertLineBreak InputEvent true|ck go%s|sb go|ku t",keyed);
+    check(os64_streq(door_said(at),want),"enter door: a text field, beforeinput, then the default button's keyed click and submit");
+    if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    /* Held: each repeat is a whole Enter, one submit a repeat. */
+    at=door_focus("t");
+    door_key('\r',true); door_key('\r',true); door_key('\r',true); door_key('\r',false);
+    snprintf(want,sizeof(want),"kd t false|kp t 13,13,13 false|bi t insertLineBreak InputEvent true|ck go%s|sb go|"
+        "kd t true|kp t 13,13,13 true|bi t insertLineBreak InputEvent true|ck go%s|sb go|"
+        "kd t true|kp t 13,13,13 true|bi t insertLineBreak InputEvent true|ck go%s|sb go|ku t",keyed,keyed,keyed);
+    check(os64_streq(door_said(at),want),"enter door: a held Enter submits once a repeat, the repeats marked");
+    if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    static const struct { const char *id, *said; } rows[]={
+        {"ro","kd ro false|kp ro 13,13,13 false|ck go%s|sb go|ku ro"},
+        {"ta","kd ta false|kp ta 13,13,13 false|bi ta insertLineBreak InputEvent true|ku ta"},
+        {"ck","kd ck false|kp ck 13,13,13 false|ck go%s|sb go|ku ck"},
+        {"dt","kd dt false|kp dt 13,13,13 false|ck go%s|sb go|ku dt"},
+        {"co","kd co false|kp co 13,13,13 false|ku co"},
+        {"lb","kd lb false|kp lb 13,13,13 false|ck go%s|sb go|ku lb"},
+        {"dd","kd dd false|kp dd 13,13,13 false|ku dd"},
+        {"pl","kd pl false|kp pl 13,13,13 false|ck pl%s|ku pl"},
+        {"go","kd go false|kp go 13,13,13 false|ck go%s|sb go|ku go"},
+        {"pw","kd pw false|kp pw 13,13,13 false|bi pw insertLineBreak InputEvent true|ck go%s|sb go|ku pw"},
+        {"ckp","kd ckp false|kp ckp 13,13,13 false X|ku ckp"},
+        {"cbi","kd cbi false|kp cbi 13,13,13 false|bi cbi insertLineBreak InputEvent true X|ku cbi"},
+        {"t2","kd t2 false|kp t2 13,13,13 false|bi t2 insertLineBreak InputEvent true|ck go2%s X|ku t2"},
+        {"t3","kd t3 false|kp t3 13,13,13 false|bi t3 insertLineBreak InputEvent true|ku t3"},
+        {"t4","kd t4 false|kp t4 13,13,13 false|bi t4 insertLineBreak InputEvent true|sb null|ku t4"},
+        {"t5","kd t5 false|kp t5 13,13,13 false|bi t5 insertLineBreak InputEvent true|ku t5"},
+        {"ln","kd ln false|ku ln"},
+    };
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char name[160];
+        at=door_focus(rows[i].id); door_enter();
+        snprintf(want,sizeof(want),rows[i].said,keyed);
+        snprintf(name,sizeof(name),"enter door: Enter at #%s does what Chrome's does",rows[i].id);
+        check(os64_streq(door_said(at),want),name);
+        if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    }
+    check(!status_says("background workers"),"enter door: every submission here was its listener's to cancel");
+    /* A person's click after a key's is placed again: the flag is the
+     * event's, never the window's. */
+    at=door_focus("pl");
+    input_click_at("pl");
+    const char *got=door_said(at);
+    check(strstr(got,"ck pl true 1 ")!=NULL && strstr(got,keyed)==NULL,"enter door: a person's click after a key's has its place");
+    probe_drop();
+}
 /* 0f's P8: what the window tells the binding of each input, read back as
  * the UI event's members: a click's detail and the button held, the key's
  * codes, focus's other control, an edit's InputEvent, a submission's
@@ -4909,6 +5018,7 @@ static void input_cases(void) {
     input_attribute_backstop();
     input_hover();
     input_forms();
+    input_enter_door();
     input_window_keys();
     input_hid_arrows();
     input_ui_events();
@@ -24019,6 +24129,15 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"pointer: text released");
         check(live==0,"pointer: heap empty");
         printf("yonder pointer: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_ENTER_ONLY")) {
+        /* Enter's door and the forms and keys it reaches. */
+        input_forms(); input_enter_door(); input_ui_events(); input_script_buttons(); input_validation();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"enter: text released");
+        check(live==0,"enter: heap empty");
+        printf("yonder enter: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_CANVAS_ONLY")) {

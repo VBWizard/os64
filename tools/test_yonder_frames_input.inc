@@ -11,7 +11,8 @@
  * checkbox and submit control under each input;
  * a frame's controls' widgets: their order and place, Tab and Shift+Tab
  * across a frame's edge and over a frame with none, in a frame inside a
- * frame, the events at the edge, a key, Enter and reset in a frame, and
+ * frame, the events at the edge, a key, Enter at each kind of control and
+ * reset in a frame, and
  * what they cost;
  * the frame element's border opening nothing, and a stand-in at the top
  * opening its source; the states let go when a frame goes, by script
@@ -169,6 +170,7 @@ static void fi_gesture_end(bool modern);
 static void fi_controls(bool modern);
 static void fi_widgets(bool modern);
 static void fi_widget_forms(bool modern);
+static void fi_enter(bool modern);
 static void fi_widget_cost(bool modern);
 static void fi_still(bool modern);
 static void fi_span_button(bool modern);
@@ -208,6 +210,7 @@ static void fi_round(bool modern) {
     fi_controls(modern);
     fi_widgets(modern);
     fi_widget_forms(modern);
+    fi_enter(modern);
     fi_widget_cost(modern);
     fi_still(modern);
     fi_span_button(modern);
@@ -1419,6 +1422,91 @@ static void fi_widgets(bool modern) {
     fi_tab(true);
     check(g1!=NULL && g.ui.focus==g1->w && fi_log_ends(gf,"w:focus|g1:focus:-"),
           fi_name(name,sizeof(name),"Shift+Tab goes back into the inner frame"));
+    frames_load_drop();
+}
+
+/* ENTER'S DOOR IN A FRAME (kit frames-f3/click T5_STATE.md § 3a): the
+ * frame's document hears what the root's does (input_enter_door), through
+ * the one door and the one implicit submission: beforeinput at a text
+ * field, the default button's keyed click, positionless in the frame,
+ * then submit; a held Enter a whole Enter each repeat; a textarea nothing;
+ * a box a submission; a button clicked before its keyup; a link no
+ * keypress; a cancelled beforeinput or click stopping what follows. Under
+ * the Modern Web, whose events carry what is read here. The keypress
+ * entries are dropped from what is compared: the root's case reads them. */
+static void fi_enter_key(bool down) {
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_KEY_DOWN : OS64_GUI_EVENT_KEY_UP,.key={.ascii='\r',.scancode=0x1c}};
+    window_event(NULL,&ev);
+    inputs_run();
+}
+static size_t fi_enter_focus(Page *a, const char *id) {
+    page_focus_in(a,probe_id_in(page_doc(a),id),OS64_DOM_FOCUS_KEY);
+    inputs_run();
+    return strlen(frames_text_in(a,"log"));
+}
+static const char *fi_enter_said(const Page *a, size_t from) {
+    const char *all=frames_text_in(a,"log");
+    size_t n=strlen(all);
+    return from<n ? all+from+(all[from]=='|') : "";
+}
+static void fi_enter(bool modern) {
+    if (!modern) return;
+    char name[240];
+    Page *a=fi_page("","https://fixture.test/f.html",
+        "<style>html,body{margin:0}input,button,textarea{display:block;height:8px;font-size:4px;padding:0;border:0;"
+        "margin:0}</style><form action=/s><input id=t name=t><textarea id=ta name=ta></textarea>"
+        "<input id=ck type=checkbox name=ck><input id=cbi name=cbi data-cancel=beforeinput>"
+        "<input id=pl type=button value=p><button id=go>g</button></form>"
+        "<form action=/s><input id=t2 name=t2><button id=go2 data-cancel=click>g</button></form>"
+        "<a id=ln href=#x>l</a><p id=log></p>"
+        "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
+        "for(const t in short)document.addEventListener(t,e=>{"
+        "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
+        "if(t==='keydown')s+=' '+e.repeat;if(t==='beforeinput')s+=' '+e.inputType;"
+        "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+' '+(e.pageY===scrollY)+' '+"
+        "e.offsetX+' '+e.pointerId;"
+        "if(t==='submit')e.preventDefault();"
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}L(s)},true)</script>",modern);
+    check(a!=NULL && a->tree!=NULL,fi_name(name,sizeof(name),"Enter's fixture lays out"));
+    if (a==NULL || a->tree==NULL) { frames_load_drop(); return; }
+    static const struct { const char *id, *said; int downs; } rows[]={
+        {"t","kd t false|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|ku t",1},
+        {"t","kd t false|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|"
+             "kd t true|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|ku t",2},
+        {"ta","kd ta false|bi ta insertLineBreak|ku ta",1},
+        {"ck","kd ck false|ck go true 0 0,0 true 0 -1|sb go|ku ck",1},
+        {"cbi","kd cbi false|bi cbi insertLineBreak X|ku cbi",1},
+        {"pl","kd pl false|ck pl true 0 0,0 true 0 -1|ku pl",1},
+        {"go","kd go false|ck go true 0 0,0 true 0 -1|sb go|ku go",1},
+        {"t2","kd t2 false|bi t2 insertLineBreak|ck go2 true 0 0,0 true 0 -1 X|ku t2",1},
+        {"ln","kd ln false|ku ln",1},
+    };
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char what[120];
+        size_t at=fi_enter_focus(a,rows[i].id);
+        for (int k=0;k<rows[i].downs;k++) fi_enter_key(true);
+        fi_enter_key(false);
+        snprintf(what,sizeof(what),"Enter at the frame's #%s%s does what Chrome's does",rows[i].id,
+                 rows[i].downs>1 ? ", held" : "");
+        const char *got=fi_enter_said(a,at);
+        char plain[1024];
+        size_t n=0;
+        for (const char *s=got;*s;) {
+            const char *bar=strchr(s,'|');
+            size_t len=bar!=NULL ? (size_t)(bar-s) : strlen(s);
+            if (strncmp(s,"kp ",3)!=0 && n+len+2<sizeof(plain)) {
+                if (n>0) plain[n++]='|';
+                memcpy(plain+n,s,len); n+=len;
+            }
+            s+=len+(bar!=NULL);
+        }
+        plain[n]='\0';
+        check(os64_streq(plain,rows[i].said),fi_name(name,sizeof(name),what));
+        if (!os64_streq(plain,rows[i].said)) fprintf(stderr,"  got [%s]\n  want [%s]\n",got,rows[i].said);
+    }
+    check(!g.stream.active,fi_name(name,sizeof(name),"Enter in the frame sent nothing its listeners cancelled"));
     frames_load_drop();
 }
 
