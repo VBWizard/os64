@@ -116,14 +116,20 @@ static os64_js_realm_t *door_entropy_retires;
 /* Every entropy read, so a case can say a member asked the host nothing. */
 static unsigned door_entropy_reads;
 
-/* A blob URL's UUID wants randomness: bytes that never repeat, so no two
- * names are one. */
+/* A blob URL's UUID wants randomness: bytes spread as a random source's
+ * are (xorshift64*), so no two names are one and their hashes fall in the
+ * store's table as real names' do, runs of neighbours included. */
 static bool door_entropy(void *opaque, uint8_t *out, size_t length)
 {
     (void)opaque;
-    static uint8_t next;
+    static uint64_t state = 0x9e3779b97f4a7c15ull;
     door_entropy_reads++;
-    for (size_t i = 0; i < length; i++) out[i] = next++;
+    for (size_t i = 0; i < length; i++) {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        out[i] = (uint8_t)((state * 0x2545f4914f6cdd1dull) >> 56);
+    }
     if (door_entropy_retires != NULL) {
         os64_js_outcome_t out_retire;
         os64_js_realm_t *realm = door_entropy_retires;
@@ -6940,16 +6946,21 @@ static void door_blob_owner_cases(door_settled_fn settled)
     door_check(c1 && c2 && c3 && c4, "frames door blob owner: two frames, each with a frame of its own");
     door_run(page.realm, "globalThis.pageURL=URL.createObjectURL(new Blob(['x']));globalThis.keptURL=frames[0].URL;",
         "frames door blob owner: the page names one, and keeps the first frame's URL");
-    door_run(first.realm, "URL.createObjectURL(new Blob(['a']));URL.createObjectURL(new Blob(['b']));",
-        "frames door blob owner: the first frame names two");
-    door_run(inner.realm, make, "frames door blob owner: its frame names one");
     door_run(second.realm, make, "frames door blob owner: the second frame names one");
     door_run(deep.realm, make, "frames door blob owner: its frame names one too");
-    door_check(door_blob_count() == 6, "frames door blob owner: six entries in the one store");
+    size_t others = os64_dom_blob_store_usage(door_blobs).bytes;
+    /* Forty names of one window fill the table's runs, so revoking them
+     * meets an entry of the same window moved into a slot just emptied. */
+    door_run(first.realm, "for(let i=0;i<40;i++)URL.createObjectURL(new Blob(['a'+i]));",
+        "frames door blob owner: the first frame names forty");
+    door_run(inner.realm, make, "frames door blob owner: its frame names one");
+    door_check(door_blob_count() == 44, "frames door blob owner: forty-four entries in the one store");
 
     door_run(page.realm, "document.getElementById('one').remove();", "frames door blob owner: the first frame removed");
     door_check(door_blob_count() == 3,
         "frames door blob owner: a removed frame's window takes its URLs, and its descendant's, at the removal");
+    door_check(os64_dom_blob_store_usage(door_blobs).bytes == others,
+        "frames door blob owner: and the store's bytes are the other windows' again");
     door_check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), true, &out) == OS64_JS_OK &&
         door_blob_count() == 3, "frames door blob owner: the host's discard after it finds nothing more");
     /* The retired window names and strikes nothing (blob_url.c
@@ -7048,6 +7059,24 @@ static void door_blob_owner_cases(door_settled_fn settled)
     os64_dom_blob_store_free(door_blobs);
     door_blobs = NULL;
     door_check(settled(), "frames door blob owner keep: teardown returns every allocation");
+
+    /* A host's discard for the frame's removal ends the window, whether or
+     * not libdom saw the element go. */
+    door_blobs = os64_dom_blob_store_new(0);
+    door_check(door_blobs && door_open(&page, true, true) && door_root(&page),
+        "frames door blob owner discard: parent");
+    os64_dom_child_t gone = door_child(&page, &page.a, "https://a.test/gone");
+    os64_dom_context_t *cg = os64_dom_context_create(page.cluster, page.context, gone.binding,
+        door_find(page.document->document, "one"), "gone", &out).context;
+    door_check(cg != NULL, "frames door blob owner discard: a frame");
+    door_run(gone.realm, make, "frames door blob owner discard: its window names one");
+    door_check(door_blob_count() == 1 &&
+        os64_dom_context_discard(cg, os64_dom_context_generation(cg), true, &out) == OS64_JS_OK &&
+        door_blob_count() == 0, "frames door blob owner discard: a discard for its removal takes its URL");
+    door_close(&page);
+    os64_dom_blob_store_free(door_blobs);
+    door_blobs = NULL;
+    door_check(settled(), "frames door blob owner discard: teardown returns every allocation");
 
     /* A host token is a binding's origin as a token of the cluster's is
      * (frames.h, os64_dom_host_opaque_origin): issued, it binds; one with
