@@ -1470,10 +1470,10 @@ struct os64_dom {
     bool focus_window_away, focus_visible, focus_pointer, focus_removed;
     /* Whether the focus steps running now are a person's move (a press or
      * a key): their focus events carry the window's InputDeviceCapabilities,
-     * a script's focus() and a label's activation none. focus.c sets it
-     * around a person's move and clears it around the steps and events no
-     * person made, each putting back what it found, so a listener's
-     * focus() inside a person's move carries none. */
+     * a script's focus() and a label's activation none. Clear outside a
+     * person's move; focus.c sets it around one, and clears it around any
+     * steps nested inside one that no person made (a listener's focus()
+     * or blur()), each time putting back what it found. */
     bool focus_person;
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
      * (the recorded chain's foot, below, held there, or NULL); the focused

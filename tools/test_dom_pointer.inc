@@ -417,20 +417,31 @@ static void pointer_caps_cases(void)
         "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:5}));"
         "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:null}));"
         "throws('TypeError',()=>new PointerEvent('x',{predictedEvents:[new MouseEvent('x')]}));"
+        /* Each element converted as it is yielded: the first that is no
+         * PointerEvent throws before the next is asked for. */
+        "let asked=0;function* gen(){asked++;yield p1;asked++;yield {};asked++;yield p2}"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:gen()}));assert(asked===2,'drained: '+asked);"
+        /* The lists are defined, never [[Set]]: a page's setter on
+         * Array.prototype sees none of them. */
+        "let setter=0;Object.defineProperty(Array.prototype,'0',{set(v){setter++},configurable:true});"
+        "const ps=new PointerEvent('x',{coalescedEvents:[p1]});"
+        "assert(ps.getCoalescedEvents()[0]===p1&&ps.getCoalescedEvents().length===1&&setter===0,'defined: '+setter);"
+        "delete Array.prototype[0];"
         "const m=Object.getOwnPropertyDescriptor(PointerEvent.prototype,'getCoalescedEvents');"
         "assert(typeof m.value==='function'&&m.value.length===0&&m.enumerable&&m.writable);"
         "throws('TypeError',()=>m.value.call(new MouseEvent('x')));"
         "assert(!('getCoalescedEvents' in new MouseEvent('x'))&&!('sourceCapabilities' in new Event('x')));",
         "caps: the interface, the member and the lists, constructed");
-    /* A person's input (S1-S4, S7, S8, S10, S11, S16, S18). */
+    /* A person's input (S1-S4, S8, S10, S11, S16, S18). The host sends no
+     * wheel (S7). */
     dom_script(&f, POINTER_ASSERT CAPS_NAME
         "document.body.innerHTML='<div id=a></div><div id=b></div>';globalThis.heard=[];globalThis.objs=new Set();"
         "globalThis.moves=[];"
-        "for(const t of ['pointerover','pointerenter','pointerdown','pointermove','pointerup','pointerout',"
-        "'pointerleave','gotpointercapture','lostpointercapture','mouseover','mouseenter','mousedown','mousemove',"
-        "'mouseup','mouseout','mouseleave','click','auxclick','keydown','keyup','wheel'])"
+        "for(const t of ['pointerover','pointerenter','pointerdown','pointermove','pointerrawupdate','pointerup',"
+        "'pointerout','pointerleave','gotpointercapture','lostpointercapture','mouseover','mouseenter','mousedown',"
+        "'mousemove','mouseup','mouseout','mouseleave','click','auxclick','keydown','keyup'])"
         "document.addEventListener(t,e=>{heard.push(t+' '+cn(e));if(e.sourceCapabilities)objs.add(e.sourceCapabilities);"
-        "if(t==='pointermove'||t==='pointerdown')moves.push(e)},true);"
+        "if(t==='pointermove'||t==='pointerdown'||t==='pointerrawupdate')moves.push(e)},true);"
         "document.getElementById('a').onpointerdown=e=>{if(e.button===0)e.target.setPointerCapture(1)};",
         "caps: listeners");
     pointer_send(&f, "a", OS64_DOM_POINTER_MOVE, -1, 0);
@@ -439,8 +450,10 @@ static void pointer_caps_cases(void)
     pointer_send(&f, "a", OS64_DOM_POINTER_DOWN, 1, 4);
     pointer_send(&f, "a", OS64_DOM_POINTER_UP, 1, 0);
     dom_script(&f, POINTER_ASSERT
-        "const bad=heard.filter(s=>{const [t,c]=s.split(' ');return t.startsWith('pointer')||t.endsWith('capture')?"
-        "c!=='null':c!=='idc'});"
+        /* mouseenter and mouseleave are not among S1's captured types, so
+         * they are not judged. */
+        "const bad=heard.filter(s=>{const [t,c]=s.split(' ');if(t==='mouseenter'||t==='mouseleave')return false;"
+        "return t.startsWith('pointer')||t.endsWith('capture')?c!=='null':c!=='idc'});"
         "assert(bad.length===0&&heard.includes('click idc')&&heard.includes('auxclick idc')&&"
         "heard.includes('mousemove idc')&&heard.includes('gotpointercapture null')&&"
         "heard.includes('lostpointercapture null'),'pointer family null, mouse family the object: '+heard.join());"
@@ -448,7 +461,10 @@ static void pointer_caps_cases(void)
         "assert(Object.getOwnPropertyNames([...objs][0]).length===0);heard=[];",
         "caps: the mouse family and its clicks carry the window's object, the pointer family null");
     dom_script(&f, POINTER_ASSERT
-        "const mv=moves[0],dn=moves[1];assert(mv.type==='pointermove'&&dn.type==='pointerdown');"
+        "const rw=moves[0],mv=moves[1],dn=moves[2];"
+        "assert(rw.type==='pointerrawupdate'&&mv.type==='pointermove'&&dn.type==='pointerdown',moves.map(e=>e.type).join());"
+        "const r1=rw.getCoalescedEvents();assert(r1.length===1&&r1[0]!==rw&&r1[0].type==='pointerrawupdate'&&"
+        "r1[0].isTrusted&&r1[0].target===rw.target,'a raw update coalesces to one copy of itself (S10)');"
         "const l1=mv.getCoalescedEvents(),l2=mv.getCoalescedEvents();"
         "assert(l1.length===1&&l1!==l2&&l1[0]===l2[0],'one copy, the same each call (S10, S18)');"
         "const c=l1[0];assert(c!==mv&&c instanceof PointerEvent&&c.type==='pointermove'&&c.isTrusted);"
@@ -466,16 +482,49 @@ static void pointer_caps_cases(void)
                               .positionless = true, .button = 0, .pointer_id = -1, .pointer_type = ""};
     os64_dom_event_t key = {.type = "keydown", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
                             .key = "Enter", .key_code = 13};
+    os64_dom_event_t key_up = key;
+    key_up.type = "keyup";
     bool prevented = false;
     os64_js_outcome_t out;
     check(os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &key, &prevented, &out) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &key_up, &prevented, &out) == OS64_JS_OK &&
           os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &keyed, &prevented, &out) == OS64_JS_OK,
-          "caps: a key and its click dispatched");
+          "caps: a key, its release and its click dispatched");
     dom_script(&f, POINTER_ASSERT
-        "assert(heard.join()==='keydown idc,click null','a key carries the object, its click null (S16): '+heard);"
+        "assert(heard.join()==='keydown idc,keyup idc,click null',"
+        "'a key and its release carry the object, its click null (S4, S16): '+heard);"
         "heard=[];document.getElementById('b').click();assert(heard.join()==='click null','click(): '+heard);",
-        "caps: a key carries the object; a key's click and click() carry null");
+        "caps: a key and its release carry the object; a key's click and click() carry null");
     fixture_free(&f);
+
+    /* The coalesced copy's target is the event's at each call: inside a
+     * closed shadow tree the inner node, at the document and after the
+     * dispatch the host, which DOM's clearTargets leaves showing as it is
+     * in no shadow tree (Pointer Events § 4.1.3.1). */
+    os64_dom_options_t options = os64_dom_default_options();
+    options.shadow_trees = true;
+    DomFixture s = fixture_new(&options);
+    if (!fixture_ready(&s)) return;
+    dom_script(&s, POINTER_ASSERT
+        "document.body.innerHTML='<div id=h></div>';const r=document.getElementById('h').attachShadow({mode:'closed'});"
+        "r.innerHTML='<div id=in></div>';const inner=r.firstChild,h=document.getElementById('h');globalThis.seen=[];"
+        "inner.addEventListener('pointermove',e=>seen.push(e.getCoalescedEvents()[0].target===inner&&e.target===inner));"
+        "document.addEventListener('pointermove',e=>{seen.push(e.getCoalescedEvents()[0].target===h&&e.target===h);"
+        "globalThis.kept=e});",
+        "caps: a shadow tree's listeners");
+    os64_html_node_t *host = native_id(s.document->document, "h");
+    os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_MOVE,
+        .hit = host != NULL && host->shadow_root != NULL ? native_id(host->shadow_root->first_child, "in") : NULL,
+        .event = {.page_coordinates = true, .button = -1}};
+    check(sample.hit != NULL, "caps: the shadow tree's inner node");
+    check(sample.hit != NULL && os64_dom_pointer_dispatch(s.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
+          "caps: a move inside a closed shadow tree");
+    dom_script(&s, POINTER_ASSERT
+        "assert(seen.join()==='true,true','the copy retargeted as the event: '+seen.join());"
+        "const ht=document.getElementById('h');"
+        "assert(kept.target===ht&&kept.getCoalescedEvents()[0].target===ht,'after the dispatch: the host');",
+        "caps: the coalesced copy's target follows the event's");
+    fixture_free(&s);
 }
 #undef CAPS_NAME
 static void dom_pointer_cases(void)

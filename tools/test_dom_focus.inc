@@ -661,6 +661,7 @@ static void dom_focus_caps_case(void)
     }
     dom_script(&f, STORAGE_ASSERT
         "const s=takec();assert(s.includes('wblur false')&&s.includes('wfocus false'),'window: '+s);"
+        "assert(s.includes('blur a null')&&s.includes('focus a null'),'the element pair fired, null: '+s);"
         "assert(!s.includes('idc'),'the window pair carries none: '+s);",
         "caps: the window's own focus is a plain Event, its element pair null (S6)");
     check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran,

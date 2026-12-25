@@ -980,8 +980,8 @@ mutants = [
     ('caps-pointer-family-given', EVENT_C,
      '            (os64_strlen(ev->type) >= 7 && os64_memcmp(ev->type, "pointer", 7) == 0))',
      '            false)', (DOM_CLICK,)),
-    ('caps-capture-given', EVENT_C, '            if (os64_strcmp(ev->type, kPointerFamily[i]) == 0) return false;',
-     '            (void)kPointerFamily[i];', (DOM_CLICK,)),
+    ('caps-capture-given', EVENT_C, '            if (os64_strcmp(ev->type, kCaptureEvents[i]) == 0) return false;',
+     '            (void)kCaptureEvents[i];', (DOM_CLICK,)),
     ('caps-key-click-given', EVENT_C, '        if (ev->positionless || ev->type == NULL ||',
      '        if (ev->type == NULL ||', (DOM_CLICK,)),
     ('caps-mouse-none', EVENT_C, '    case D_UI_KEYBOARD: case D_UI_MOUSE: return true;',
@@ -1015,12 +1015,30 @@ mutants = [
      '    if (word == 0) return JS_ThrowTypeError(ctx, "Expected an InputDeviceCapabilities");',
      '    if (word == 0) return JS_FALSE;', (DOM_CLICK,)),
     ('coalesce-not-kept', EVENT_C,
-     '    if (JS_IsUndefined(event->coalesced) && event->trusted && move && pointer_coalesce(dom, ctx, event) < 0)',
-     '    if (event->trusted && move && (JS_FreeValue(ctx, event->coalesced), event->coalesced = JS_UNDEFINED, '
-     'pointer_coalesce(dom, ctx, event) < 0))', (DOM_CLICK,)),
-    ('coalesce-untrusted', EVENT_C,
-     '    if (JS_IsUndefined(event->coalesced) && event->trusted && move && pointer_coalesce(dom, ctx, event) < 0)',
-     '    if (JS_IsUndefined(event->coalesced) && move && pointer_coalesce(dom, ctx, event) < 0)', (DOM_CLICK,)),
+     '        if (JS_IsUndefined(event->coalesced) && pointer_coalesce(dom, ctx, event) < 0) return JS_EXCEPTION;',
+     '        if ((JS_FreeValue(ctx, event->coalesced), event->coalesced = JS_UNDEFINED, '
+     'pointer_coalesce(dom, ctx, event) < 0)) return JS_EXCEPTION;', (DOM_CLICK,)),
+    # Only a move the host made owes the copy: every host pointer event, or
+    # an untrusted move, would answer one too.
+    ('coalesce-any-host-pointer', EVENT_C,
+     '    event->coalesce_owed = kind == D_UI_POINTER && ev->type != NULL &&\n'
+     '        (os64_strcmp(ev->type, "pointermove") == 0 || os64_strcmp(ev->type, "pointerrawupdate") == 0);',
+     '    event->coalesce_owed = kind == D_UI_POINTER;', (DOM_CLICK,)),
+    ('coalesce-untrusted', EVENT_C, '    if (event->coalesce_owed) {',
+     '    if (event->coalesce_owed || (event->type != NULL && os64_strcmp(event->type, "pointermove") == 0 && '
+     'JS_IsUndefined(event->coalesced))) {', (DOM_CLICK,)),
+    # The copy's target follows the event's at each call, not its first.
+    ('coalesce-target-once', EVENT_C, '        if (copy != NULL) {',
+     '        if (copy != NULL && JS_IsNull(copy->target)) {', (DOM_CLICK,)),
+    # Lists are defined, so a page's Array.prototype setter never sees them.
+    ('coalesce-list-set', EVENT_C,
+     'JS_DefinePropertyValueUint32(ctx, copy, i, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E)',
+     'JS_SetPropertyUint32(ctx, copy, i, JS_GetPropertyUint32(ctx, list, i))', (DOM_CLICK,)),
+    ('coalesce-init-set', EVENT_C,
+     '    return JS_DefinePropertyValueUint32(ctx, adding->list, adding->count++, JS_DupValue(ctx, item),\n'
+     '                                        JS_PROP_C_W_E) < 0 ? -1 : 0;',
+     '    return JS_SetPropertyUint32(ctx, adding->list, adding->count++, JS_DupValue(ctx, item)) < 0 ? -1 : 0;',
+     (DOM_CLICK,)),
     ('coalesce-copy-untrusted', EVENT_C,
      '    JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_POINTER]->value, event->type, false, false,\n'
      '                                       true);',
@@ -1032,10 +1050,10 @@ mutants = [
     ('coalesce-copy-untimed', EVENT_C, '    copy->time = event->time;\n', '', (DOM_CLICK,)),
     ('coalesce-copy-no-view', EVENT_C, '    ui_set(ctx, copy, U_VIEW, JS_DupValue(ctx, event->detail[U_VIEW]));\n', '',
      (DOM_CLICK,)),
-    ('coalesce-copy-no-target', EVENT_C, '    copy->target = JS_DupValue(ctx, event->target);',
-     '    copy->target = JS_NULL;', (DOM_CLICK,)),
-    ('coalesce-any-event', EVENT_C, '            if (item == NULL || item->ui != D_UI_POINTER) {',
-     '            if (item == NULL) {', (DOM_CLICK,)),
+    ('coalesce-copy-no-target', EVENT_C, '            copy->target = JS_DupValue(ctx, event->target);',
+     '            copy->target = JS_NULL;', (DOM_CLICK,)),
+    ('coalesce-any-event', EVENT_C, '    if (event == NULL || event->ui != D_UI_POINTER) {',
+     '    if (event == NULL) {', (DOM_CLICK,)),
     ('switch-off-fields-on-every-kind', EVENT_C,
      '    if (ev->kind != OS64_DOM_EVENT_MOUSE && ev->kind != OS64_DOM_EVENT_KEY) return true;',
      '    if (ev->kind == OS64_DOM_EVENT_PLAIN) return true;', (DOM,)),

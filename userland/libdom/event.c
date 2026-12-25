@@ -213,10 +213,13 @@ typedef struct {
     uint32_t delta_mode;
     /* A PointerEvent's coalesced and predicted lists (Pointer Events
      * § 4.1.3, 4.1.4): an array of PointerEvents, its dictionary's or, for a
-     * trusted move, the one copy getCoalescedEvents made at its first call
-     * (an empty array on that copy itself); undefined for none. Each call
-     * answers a new array of the same elements. Traced with the event. */
+     * move the host made, the one copy getCoalescedEvents made at its first
+     * call (an empty array on that copy itself); undefined for none. Each
+     * call answers a new array of the same elements, and no page holds
+     * these. Traced with the event. `coalesce_owed`: the host made this
+     * event a move, so getCoalescedEvents answers the copy (ui_host_event). */
     JSValue coalesced, predicted;
+    bool coalesce_owed;
 } DEvent;
 
 int d_event_kind(const char *type)
@@ -4333,8 +4336,10 @@ static JSValue caps_new(JSContext *ctx, JSValueConst prototype, bool touch)
 }
 
 /* The window's own instance, made at its first use (firesTouchEvents
- * false: yonder's pointer is a mouse). JS_NULL when the UI interfaces are
- * not installed; JS_EXCEPTION when making it failed. */
+ * false: yonder's pointer is a mouse). JS_NULL while no realm of the
+ * runtime has registered the class; JS_EXCEPTION when making it failed.
+ * Its prototype is the one this realm installed for the class, so it is
+ * asked for only in a realm whose UI interfaces are installed. */
 static JSValue caps_window(os64_dom_t *dom, JSContext *ctx)
 {
     if (dom->input_caps == NULL) {
@@ -4440,6 +4445,27 @@ static int ui_double(JSContext *ctx, JSValueConst value, double *out)
     return 0;
 }
 
+/* A sequence<PointerEvent> being made: WebIDL converts each value as the
+ * iterator yields it, so the first that is no PointerEvent throws before
+ * the next is asked for. Elements are defined on the array, never [[Set]],
+ * so no setter a page put on Array.prototype runs. */
+typedef struct { os64_dom_t *dom; JSValue list; uint32_t count; } PointerList;
+static int pointer_list_add(void *opaque, JSContext *ctx, JSValueConst item)
+{
+    PointerList *adding = opaque;
+    const DEvent *event = JS_GetOpaque(item, adding->dom->event_class);
+    if (event == NULL || event->ui != D_UI_POINTER) {
+        JS_ThrowTypeError(ctx, "A coalesced or predicted event is a PointerEvent");
+        return -1;
+    }
+    if (adding->count == D_SEQUENCE_MAX) {
+        JS_ThrowTypeError(ctx, "The sequence is longer than this browser takes");
+        return -1;
+    }
+    return JS_DefinePropertyValueUint32(ctx, adding->list, adding->count++, JS_DupValue(ctx, item),
+                                        JS_PROP_C_W_E) < 0 ? -1 : 0;
+}
+
 /* One member or argument, `value`, converted as `field`'s IDL type says
  * and set on `event` (`bit`: F_MODIFIER's row). -1 with an exception
  * pending, the member perhaps half-written (a number's conversion writes
@@ -4515,23 +4541,15 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
         return -1;
     }
     case F_COALESCED: case F_PREDICTED: {
-        /* sequence<PointerEvent>: kept as an array of the elements given. */
-        JSValue *items;
-        size_t count;
-        if (d_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return -1;
-        JSValue list = JS_NewArray(ctx);
-        for (size_t i = 0; !JS_IsException(list) && i < count; i++) {
-            const DEvent *item = JS_GetOpaque(items[i], dom->event_class);
-            if (item == NULL || item->ui != D_UI_POINTER) {
-                JS_FreeValue(ctx, list);
-                list = JS_ThrowTypeError(ctx, "A coalesced or predicted event is a PointerEvent");
-            } else if (JS_SetPropertyUint32(ctx, list, (uint32_t)i, JS_DupValue(ctx, items[i])) < 0) {
-                JS_FreeValue(ctx, list);
-                list = JS_EXCEPTION;
-            }
+        /* sequence<PointerEvent>: kept as an array of the elements given,
+         * each converted as the iterator yields it (pointer_list_add). */
+        PointerList adding = {dom, JS_NewArray(ctx), 0};
+        if (JS_IsException(adding.list)) return -1;
+        if (d_sequence_each(dom, ctx, value, JS_UNDEFINED, pointer_list_add, &adding) < 0) {
+            JS_FreeValue(ctx, adding.list);
+            return -1;
         }
-        d_sequence_free(ctx, items, count);
-        if (JS_IsException(list)) return -1;
+        JSValue list = adding.list;
         JSValue *keep = field == F_COALESCED ? &event->coalesced : &event->predicted;
         JS_FreeValue(ctx, *keep);
         *keep = list;
@@ -4832,7 +4850,8 @@ JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const
 }
 
 /* A new array of `list`'s elements (an event's coalesced or predicted
- * list, which no page holds), or an empty one for none. */
+ * list, which no page holds), or an empty one for none. Defined, never
+ * [[Set]], as pointer_list_add's. */
 static JSValue pointer_list(JSContext *ctx, JSValueConst list)
 {
     JSValue copy = JS_NewArray(ctx);
@@ -4846,21 +4865,22 @@ static JSValue pointer_list(JSContext *ctx, JSValueConst list)
         return JS_EXCEPTION;
     }
     for (uint32_t i = 0; i < length; i++)
-        if (JS_SetPropertyUint32(ctx, copy, i, JS_GetPropertyUint32(ctx, list, i)) < 0) {
+        if (JS_DefinePropertyValueUint32(ctx, copy, i, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, copy);
             return JS_EXCEPTION;
         }
     return copy;
 }
 
-/* A trusted pointermove's or pointerrawupdate's coalesced list, made at
- * the first call: one trusted event copied from it, as Chrome 159 answers
- * for a mouse (ITEM8_STATE.md, S10 and S18). The copy has the event's
- * type, target, time, view, coordinates, movement, buttons, modifiers and
- * pointer fields; it neither bubbles nor can be canceled, is not composed,
- * was never dispatched, its detail is 0, its relatedTarget and
- * sourceCapabilities null, and its own lists empty (so a call on it makes
- * no copy of its own). 0, or -1 with an exception pending. */
+/* A host pointermove's or pointerrawupdate's coalesced list, made at the
+ * first call: one trusted event copied from it, as Chrome 159 answers for
+ * a mouse (ITEM8_STATE.md, S10 and S18). The copy has the event's type,
+ * time, view, coordinates, movement, buttons, modifiers and pointer fields
+ * (its target is pointer_coalesced's); it neither bubbles nor can be
+ * canceled, is not composed, was never dispatched, its detail is 0, its
+ * relatedTarget and sourceCapabilities null, and its own lists empty (so a
+ * call on it makes no copy of its own). 0, or -1 with an exception
+ * pending. */
 static int pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
 {
     JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_POINTER]->value, event->type, false, false,
@@ -4869,15 +4889,13 @@ static int pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
     DEvent *copy = JS_GetOpaque(object, dom->event_class);
     JSValue list = ui_defaults(dom, ctx, copy, D_UI_POINTER) < 0 ? JS_EXCEPTION : JS_NewArray(ctx);
     JSValue empty = JS_IsException(list) ? JS_EXCEPTION : JS_NewArray(ctx);
-    if (JS_IsException(empty) || JS_SetPropertyUint32(ctx, list, 0, JS_DupValue(ctx, object)) < 0) {
+    if (JS_IsException(empty) || JS_DefinePropertyValueUint32(ctx, list, 0, JS_DupValue(ctx, object), JS_PROP_C_W_E) < 0) {
         JS_FreeValue(ctx, empty);
         JS_FreeValue(ctx, list);
         JS_FreeValue(ctx, object);
         return -1;
     }
     copy->time = event->time;
-    JS_FreeValue(ctx, copy->target);
-    copy->target = JS_DupValue(ctx, event->target);
     ui_set(ctx, copy, U_VIEW, JS_DupValue(ctx, event->detail[U_VIEW]));
     ui_set(ctx, copy, U_TEXT, JS_DupValue(ctx, event->detail[U_TEXT]));
     copy->modifiers = event->modifiers;
@@ -4910,13 +4928,22 @@ static int pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
 }
 
 /* getCoalescedEvents (Pointer Events § 4.1.3): the dictionary's list, or a
- * trusted move's one copy, or none. */
+ * host move's one copy, or none. The copy's target is the event's own at
+ * each call, so it follows the event's retargeting as dispatch moves on
+ * (into and out of a shadow tree, and the null DOM's clearTargets leaves
+ * after a dispatch), as Pointer Events § 4.1.3.1 asks. */
 static JSValue pointer_coalesced(os64_dom_t *dom, JSContext *ctx, DEvent *event)
 {
-    bool move = event->type != NULL &&
-        (os64_strcmp(event->type, "pointermove") == 0 || os64_strcmp(event->type, "pointerrawupdate") == 0);
-    if (JS_IsUndefined(event->coalesced) && event->trusted && move && pointer_coalesce(dom, ctx, event) < 0)
-        return JS_EXCEPTION;
+    if (event->coalesce_owed) {
+        if (JS_IsUndefined(event->coalesced) && pointer_coalesce(dom, ctx, event) < 0) return JS_EXCEPTION;
+        JSValue item = JS_GetPropertyUint32(ctx, event->coalesced, 0);
+        DEvent *copy = JS_GetOpaque(item, dom->event_class);
+        if (copy != NULL) {
+            JS_FreeValue(ctx, copy->target);
+            copy->target = JS_DupValue(ctx, event->target);
+        }
+        JS_FreeValue(ctx, item);
+    }
     return pointer_list(ctx, event->coalesced);
 }
 
@@ -5002,13 +5029,14 @@ static int ui_kind_of(os64_dom_event_kind_t kind)
 
 /* Whether a host event of `kind` carries the window's
  * InputDeviceCapabilities as its sourceCapabilities, as Chrome 159's do
- * (kit frames-f3/click ITEM8_STATE.md, S1 to S7 and S14 to S16): a mouse
+ * (kit frames-f3/click ITEM8_STATE.md, S1 to S6 and S14 to S16): a mouse
  * event, a click, auxclick or contextmenu, and a key's events do; the
- * pointer family does not, nor a click no pointer placed (a key's); the
- * focus events do when a person's press or key moved the focus. */
+ * pointer family (the pointer* types and the capture events) does not, nor
+ * a click no pointer placed (a key's); the focus events do when a person's
+ * press or key moved the focus. The host sends no wheel event (S7). */
 static bool ui_host_caps(const os64_dom_t *dom, const os64_dom_event_t *ev, int kind)
 {
-    static const char *const kPointerFamily[] = {"gotpointercapture", "lostpointercapture"};
+    static const char *const kCaptureEvents[] = {"gotpointercapture", "lostpointercapture"};
     switch (kind) {
     case D_UI_KEYBOARD: case D_UI_MOUSE: return true;
     case D_UI_FOCUS: return dom->focus_person;
@@ -5016,8 +5044,8 @@ static bool ui_host_caps(const os64_dom_t *dom, const os64_dom_event_t *ev, int 
         if (ev->positionless || ev->type == NULL ||
             (os64_strlen(ev->type) >= 7 && os64_memcmp(ev->type, "pointer", 7) == 0))
             return false;
-        for (size_t i = 0; i < sizeof(kPointerFamily) / sizeof(kPointerFamily[0]); i++)
-            if (os64_strcmp(ev->type, kPointerFamily[i]) == 0) return false;
+        for (size_t i = 0; i < sizeof(kCaptureEvents) / sizeof(kCaptureEvents[0]); i++)
+            if (os64_strcmp(ev->type, kCaptureEvents[i]) == 0) return false;
         return true;
     default: return false;
     }
@@ -5026,7 +5054,8 @@ static bool ui_host_caps(const os64_dom_t *dom, const os64_dom_event_t *ev, int 
 /* A host event as the UI event its kind names, trusted: its view the
  * window (a SubmitEvent has none), its other node its relatedTarget or
  * submitter (`which` is ui_member's to answer), its sourceCapabilities as
- * ui_host_caps says. An InputEvent's inputType
+ * ui_host_caps says, and a pointermove or pointerrawupdate owing the copy
+ * getCoalescedEvents answers (pointer_coalesced). An InputEvent's inputType
  * is the host's, "" when it names none, and its data null: the host does
  * not say what an edit inserted (DEBTS.md), and a KeyboardEvent's code is
  * "" for the same reason. */
@@ -5060,6 +5089,8 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
         ui_set(ctx, event, U_CAPS, caps);
     }
     if (kind != D_UI_SUBMIT) ui_set(ctx, event, U_VIEW, d_window_identity(dom, ctx));
+    event->coalesce_owed = kind == D_UI_POINTER && ev->type != NULL &&
+        (os64_strcmp(ev->type, "pointermove") == 0 || os64_strcmp(ev->type, "pointerrawupdate") == 0);
     ui_set(ctx, event, U_RELATED, related);
     event->ui_detail = ev->detail;
     if (ui_is_mouse(kind) || kind == D_UI_KEYBOARD)
