@@ -285,9 +285,10 @@ typedef struct {
 static bool measure_read(MeasureRead *r, uint64_t generation, uint32_t zoom)
 {
     os64_geometry_memory_t scratch = {&g.page, svg_allocate, svg_free};
+    double length = 0;
     s_measure_tables = 0;
     return yonder_svg_bbox(r->m, g.page.way.doc, r->env.cascade, r->tree, generation, zoom, r->node, &scratch,
-                           NULL, NULL, r->box) == SVG_OK;
+                           NULL, NULL, NULL, r->box, &length) == SVG_OK;
 }
 static void svg_measure_key_cases(void)
 {
