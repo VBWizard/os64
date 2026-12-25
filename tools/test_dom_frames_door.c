@@ -4485,6 +4485,11 @@ static void door_inert_cases(door_settled_fn settled)
         "frames door inert: removals, a read that asks no door, and members that go on");
     door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
         "frames door inert: none is counted");
+    /* A retired canvas's currentColor is the computed-style fallback's. */
+    door_run(page.realm,
+        "inert.o.ctx2d.fillStyle='#ff0000';inert.o.ctx2d.fillStyle='currentColor';"
+        "assert(inert.o.ctx2d.fillStyle==='#000000','currentColor: '+inert.o.ctx2d.fillStyle);",
+        "frames door inert: a retired canvas's currentColor");
     /* A retired range's rects: none, and one act for the member however
      * many nodes it selects. */
     before = os64_dom_cluster_quiet_acts(page.cluster);

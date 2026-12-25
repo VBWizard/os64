@@ -660,10 +660,10 @@ mutants = [
     # window's randomness is a live member's.
     ('inert-answers-thrown', CORE,
      '        if (counted) d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
-     '        d_error(ctx, "InvalidStateError", "refused");\n        return (d_owner_t){D_OWNER_THROWN};'),
+     '        (void)counted;\n        d_error(ctx, "InvalidStateError", "refused");\n        return (d_owner_t){D_OWNER_THROWN};'),
     ('inert-uncounted', CORE,
      '        if (counted) d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
-     '        return (d_owner_t){D_OWNER_INERT};'),
+     '        (void)counted;\n        return (d_owner_t){D_OWNER_INERT};'),
     # A member that goes on as a live window's (d_owner_look) counted as a
     # quiet answer.
     ('inert-look-counted', CORE,
@@ -693,7 +693,8 @@ mutants = [
      '        if (door.is == D_OWNER_INERT) {\n'
      '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
      '        if (false) {\n'
-     '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {'),
+     '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
+     RETIREMENT),
     # A write whose conversion retired the window handed to the host.
     ('converted-write-refused', WINDOW,
      '    d_owner_t door = d_owner_live(window, ctx);\n'
@@ -720,7 +721,7 @@ mutants = [
      '    if (owner.is == D_OWNER_INERT) {\n        r->count = 0;'),
     ('inert-refusal-undefined', INTERNAL,
      '    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;',
-     '    return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;'),
+     '    return owner.is == D_OWNER_INERT ? ((void)ctx, (void)row, JS_UNDEFINED) : JS_EXCEPTION;'),
     ('inert-microtask-queued-retired', BROWSING,
      '    os64_dom_t *queued = door.is == D_OWNER_INERT ? report : dom;',
      '    os64_dom_t *queued = dom;'),
