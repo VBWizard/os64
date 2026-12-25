@@ -685,6 +685,8 @@ static inline HNode *h_adjusted_current(os64_html_parser_t *p)
     return p->fragment_context && p->stack.n == 1 ? (HNode *)p->fragment_context
                                                 : h_current(p);
 }
+/* `c` as UTF-8 in `s`; its length. */
+size_t h_utf8(uint32_t c, char s[4]);
 /* The document the parser's new nodes are born into (h_node). */
 const HNode *h_birth_document(const os64_html_parser_t *p);
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind);

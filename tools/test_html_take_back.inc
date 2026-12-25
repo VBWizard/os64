@@ -1,10 +1,12 @@
 /* The parser's links across members of a lifetime group (tree.c, attach):
  * a script moves an element the parser still holds open into another
- * member's document, and the markup then reaches it again. Each case is a
- * row of the capture both other browsers agree on: the adoption agency
- * takes the element back into the parsing document, adopted, out of the
- * other document's tree, and everything that document kept about it goes
- * with it. */
+ * member's document, and the markup then reaches it again. The first
+ * cases are rows of the capture both other browsers agree on: the adoption
+ * agency takes the element back into the parsing document, adopted, out of
+ * the other document's tree, and everything that document kept about it
+ * goes with it. The later ones are Chrome 159's rows for the markup the
+ * parser builds on under the element where it now is: the other member's,
+ * made there and told there. */
 typedef struct {
     os64_html_group_t *g;
     os64_html_parser_t *parser;
@@ -133,5 +135,49 @@ static void t_take_back(void)
     tb_feed(&t, "</i>");
     check(blk2->parent == t.a->body && os64_html_slot_assigned_count(t.b, slot) == 0 && !host->first_child,
           "take back slot: the agency takes it back and B's slot has nothing assigned");
+    tb_close(&t);
+
+    /* What the parser makes under an element B took is made B's: a new
+     * iframe is counted by B and not by A, B's version moves, and B hears it
+     * arrive as one of its own. A character the parser adds to a text of
+     * B's is B's change too. */
+    check(tb_open(&t, "<body>", "<body><div id=blk3>gr"), "take back born: a parsing document and another member");
+    HNode *blk3 = id_in(t.a, "blk3"), *text = blk3 ? blk3->first_child : NULL;
+    check(text && !os64_html_insert(t.b, t.b->body, blk3, NULL), "take back born: B takes the open div");
+    os64_html_observe(t.b, tb_listen, NULL);
+    tb_heard_nothing(t.b);
+    bv = os64_html_version(t.b);
+    tb_feed(&t, "ow");
+    check(text->text_len == 4 && !memcmp(text->text, "grow", 4) && os64_html_version(t.b) > bv,
+          "take back born: the parser grows B's text as B's change");
+    bv = os64_html_version(t.b);
+    tb_feed(&t, "<iframe></iframe>");
+    HNode *frame = blk3->last_child;
+    check(frame && frame->tag == OS64_HTML_TAG_IFRAME && os64_html_node_owner(frame) == t.b &&
+          os64_html_iframe_count(t.b) == 1 && os64_html_iframe_count(t.a) == 0 && os64_html_version(t.b) > bv,
+          "take back born: a new iframe under B's div is B's and counted by B");
+    check(tb_adds == 1 && tb_added == frame && !tb_adopted && !tb_foreign,
+          "take back born: B hears it arrive, not adopted");
+    check(!os64_html_remove(t.b, blk3) && os64_html_iframe_count(t.b) == 1 && os64_html_iframe_count(t.a) == 0,
+          "take back born: B takes the div out, and the parser's hold keeps it counted by B");
+    tb_close(&t);
+
+    /* The agency's whole repair inside B: the common ancestor went there,
+     * so the clones are made B's before anything is put under them, and
+     * nothing is adopted on the way (HTML § 13.2.6.1, a clone's intended
+     * parent is the common ancestor). */
+    check(tb_open(&t, "<body>", "<body><div id=outer><b><i><div id=fb>x"), "take back agency: a group");
+    HNode *outer = id_in(t.a, "outer"), *fb = id_in(t.a, "fb");
+    check(outer && fb && !os64_html_insert(t.b, t.b->body, outer, NULL), "take back agency: B takes the common ancestor");
+    os64_html_observe(t.a, tb_listen, NULL);
+    os64_html_observe(t.b, tb_listen, NULL);
+    tb_heard_nothing(t.b);
+    tb_feed(&t, "</b>");
+    bool all_b = true;
+    for (const HNode *n = outer; n; n = os64_html_shadow_including_next(outer, n))
+        all_b = all_b && os64_html_node_owner(n) == t.b && os64_html_node_document(n) == t.b->document;
+    check(fb->parent && fb->parent->parent == outer && fb->first_child && fb->first_child->first_child &&
+          fb->first_child->first_child->kind == OS64_HTML_TEXT, "take back agency: the block under a clone, its text under another");
+    check(all_b && !tb_adopted && !tb_foreign, "take back agency: everything B's, nothing adopted, and A hears nothing");
     tb_close(&t);
 }

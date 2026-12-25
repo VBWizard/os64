@@ -707,9 +707,8 @@ bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
     b->s[b->len] = 0;
     return true;
 }
-bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
+size_t h_utf8(uint32_t c, char s[4])
 {
-    char s[4];
     size_t n;
     if (c < 0x80) {
         s[0] = (char)c;
@@ -730,7 +729,12 @@ bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
         s[3] = (char)(0x80 | (c & 63));
         n = 4;
     }
-    return h_buf_bytes(p, b, s, n);
+    return n;
+}
+bool h_buf_put(os64_html_parser_t *p, HBuf *b, uint32_t c)
+{
+    char s[4];
+    return h_buf_bytes(p, b, s, h_utf8(c, s));
 }
 /* DOM.md's "grow in place". A text node's bytes are a block of the node's
  * own once its private word holds a capacity, and the tree can be read

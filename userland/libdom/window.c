@@ -2423,7 +2423,19 @@ int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node)
 
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    if (dom == NULL || node == NULL || !os64_html_owns_node(dom->document, node)) return -1;
+    if (dom == NULL || node == NULL) return -1;
+    bool owned = os64_html_owns_node(dom->document, node);
+    /* A script element a parser of this document stopped at after a script
+     * moved it into another document of the group: HTML's prepare steps
+     * end at "the parser document is not the element's node document",
+     * having marked it started and before they ask whether scripting is
+     * on, so no sandbox refused it. */
+    if (html_element(node, OS64_HTML_TAG_SCRIPT) && os64_html_node_document(node) != dom->document->document &&
+        (owned || (dom->cluster != NULL && d_owner(dom, node) != NULL))) {
+        (void)d_script_mark(dom, node);
+        return 0;
+    }
+    if (!owned) return -1;
     int marked = d_script_mark(dom, node);
     if (marked != 1 || !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return marked;
     d_sandbox_refused(dom, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");

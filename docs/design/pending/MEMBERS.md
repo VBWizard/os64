@@ -1650,12 +1650,13 @@ what follows is what the code does.
   the page's verbs act on a host the parser still holds open: removed or
   moved, the parse goes on into it where it is; adopted into a document of
   the page's own arena, the same. Adopted into another frame's document,
-  the later links are left out (DEBTS.md, a parser does not build into
-  another frame's arena); adopted there before its template's start tag,
-  the host is no declarative host, as `attachShadow`'s rule for another
-  arena's host has it, so the template is an ordinary one and is left out
-  too. The page's first script may be the root's: the script binding made
-  then associates the page's inert template document, which takes ordinary
+  the same too: each later link is that document's insert (libhtml tree.c,
+  attach). Adopted there before its template's start tag, the host is no
+  declarative host, as `attachShadow`'s rule for another arena's host has
+  it, so the template is an ordinary one, linked under the host there
+  (DEBTS.md books the root other browsers make). The page's first script
+  may be the root's: the script binding made then associates the page's
+  inert template document, which takes ordinary
   templates' contents and leaves the open root, and what is parsed into
   it, in the page's document. `attachShadow` on the open host hands back the
   root emptied, and the parse goes on into it. `document.write` inside
