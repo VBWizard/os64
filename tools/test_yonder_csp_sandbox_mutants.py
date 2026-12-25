@@ -134,7 +134,7 @@ mutants = [
      '    yonder_media_request_t r = {url,   media_origin(host, serial), yonder_scripts_url(host), serial, cors,\n', CSP),
     ('download-save-page-tuple', YONDER,
      '    download_ask(url, from, initiator, disposition, blob);\n',
-     '    download_ask(url, g.page.way.url, NULL, disposition, blob);\n', CSP),
+     '    download_ask(url, from[0] != \'\\0\' ? from : g.page.way.url, NULL, disposition, blob);\n', CSP),
     ('reload-page-tuple', YONDER,
      '    start_trip_as(url, NULL, url, initiator, NAV_RELOAD, by, NULL);\n',
      '    start_trip_as(url, NULL, url, NULL, NAV_RELOAD, by, NULL);\n', CSP),
