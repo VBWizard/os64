@@ -153,6 +153,10 @@ typedef struct {
     const svg_glyph_outline_t *outline;
     double x, y; /* Where the outline's origin goes, in user units. */
 } svg_glyph_t;
+/* A leaf's glyphs paint as one path holding their outlines would, except
+ * that a list whose outlines need more commands than a quarter of the
+ * geometry command limit is painted in batches, whose coverage adds where
+ * glyphs of two batches overlap. */
 typedef struct {
     const svg_glyph_t *glyphs;
     size_t count;

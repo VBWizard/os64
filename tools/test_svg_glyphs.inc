@@ -294,9 +294,74 @@ static void glyph_failure_sweeps(void)
     CHECK(svg_scene_release(c, s) == SVG_OK && !d.pins);
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
+/* A leaf of more glyphs than one batch holds (paint.c glyph_outlines) paints
+ * what one path holding them paints, filled and stroked, and refuses each
+ * allocation of its paint without a leak. */
+static void glyph_batch_contracts(void)
+{
+    svg_glyph_outline_t square = {1, kSquare, 5};
+    svg_glyph_t list[256];
+    char d_text[256 * 48];
+    size_t at = 0;
+    for (size_t i = 0; i < 256; ++i) {
+        double x = 1 + (double)(i % 16) * 4, y = 3 + (double)(i / 16) * 4;
+        list[i] = (svg_glyph_t){&square, x, y};
+        at += (size_t)snprintf(d_text + at, sizeof(d_text) - at, "M%g %gL%g %gL%g %gL%g %gZ", x,
+                               y, x + 2, y, x + 2, y - 2, x, y - 2);
+    }
+    // Eleven commands a square against the quarter of the geometry limit a
+    // batch is: three batches.
+    CHECK(256 * 11 > 2 * (OS64_GEOMETRY_COMMAND_MAX / 4));
+    svg_glyphs_t glyphs = {list, 256, .5, {false, 0, 0, 64, 64}};
+    uint32_t a[68 * 64], b[68 * 64];
+    for (int stroked = 0; stroked < 2; ++stroked) {
+        Document leaf = {0}, path = {0};
+        add(&leaf, SIZE_MAX, NULL, 0);
+        add(&leaf, 0, NULL, 0xff2060c0);
+        leaf.nodes[1].glyphs = &glyphs;
+        add(&path, SIZE_MAX, NULL, 0);
+        add(&path, 0, d_text, 0xff2060c0);
+        if (stroked) {
+            stroke(&leaf.nodes[1], 0xc0e03010, .5);
+            stroke(&path.nodes[1], 0xc0e03010, .5);
+        }
+        glyph_pixels(&leaf, a);
+        glyph_pixels(&path, b);
+        size_t inked = 0;
+        for (size_t i = 0; i < 68 * 64; ++i) {
+            CHECK(a[i] == b[i]);
+            inked += (a[i] >> 24) && a[i] != 0xdeadbeef;
+        }
+        CHECK(inked >= 256 * 4);
+    }
+    Ledger l = {0};
+    svg_context_t *c = create(&l);
+    Document d = {0};
+    add(&d, SIZE_MAX, NULL, 0);
+    add(&d, 0, NULL, 0xff000000);
+    d.nodes[1].glyphs = &glyphs;
+    stroke(&d.nodes[1], 0xff2091de, .5);
+    svg_scene_t *s = NULL;
+    CHECK(prepare_glyphs(c, &d, &s) == SVG_OK);
+    svg_render_target_t t = target(a);
+    svg_render_options_t o = svg_render_options_default(os64_freetype_geometry_v1());
+    size_t kept = l.live, start = l.allocations;
+    CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK);
+    size_t rendered = l.allocations - start;
+    for (size_t i = 1; i <= rendered; ++i) {
+        l.fail = l.allocations + i;
+        CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_NO_MEMORY);
+        CHECK(l.live == kept);
+        l.fail = 0;
+    }
+    printf("Glyph batches: %zu paint allocation positions\n", rendered);
+    CHECK(svg_scene_release(c, s) == SVG_OK && !d.pins);
+    CHECK(svg_destroy(c) == SVG_OK && !l.live);
+}
 static void glyph_contracts(void)
 {
     glyph_paint_contracts();
+    glyph_batch_contracts();
     glyph_bounds_contracts();
     glyph_key_contracts();
     glyph_refusals();

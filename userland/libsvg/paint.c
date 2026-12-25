@@ -9,13 +9,22 @@ typedef struct {
     Rect box;
     Pixel *pixels;
 } Layer;
+// A batch of a glyph leaf's glyphs as one outline, and its ink.
+typedef struct {
+    os64_geometry_outline_t *outline;
+    Rect ink;
+} Piece;
 typedef struct {
     bool active, paint[2];
     svg_linear_sampler_t gradient[2];
     svg_radial_sampler_t radial[2];
     Map map;
     Rect box, ink[2];
+    // A path's fill and stroke are an outline each; a glyph leaf's are its
+    // pieces (glyph_outlines).
     os64_geometry_outline_t *outline[2], *clip[2];
+    Piece *pieces[2];
+    size_t npieces[2], pieces_capacity[2];
     Map clip_map[2];
     Rect clip_box[2];
     bool clips[2], clip_even_odd[2];
@@ -168,6 +177,63 @@ done:
     svg_free_geometry(r->c, caps);
     return status;
 }
+/* A glyph leaf's fill and stroke as pieces: its glyphs lowered in batches,
+ * each batch an outline with its ink, because a long text outgrows the
+ * geometry limit one path is held to. A batch's commands are a quarter of
+ * that limit, leaving its stroke, which the same limit holds, room to
+ * grow. The pieces' coverage is summed where they overlap (raster_pieces). */
+static Status glyph_outlines(Render *r, const svg_scene_item_t *s, Item *p)
+{
+    size_t limit = r->c->options.limits.geometry_commands;
+    if (limit > OS64_GEOMETRY_COMMAND_MAX)
+        limit = OS64_GEOMETRY_COMMAND_MAX;
+    size_t budget = limit / 4 ? limit / 4 : 1;
+    Status status = SVG_OK;
+    svg_geometry_t *g = NULL;
+    for (size_t first = 0; first < s->glyphs.count && status == SVG_OK;) {
+        size_t next;
+        status = svg_glyph_lower(r->c, &s->glyphs, first, budget, &next, &g);
+        if (status != SVG_OK)
+            return status;
+        for (unsigned part = 0; part < 2 && status == SVG_OK; ++part) {
+            if (!p->paint[part])
+                continue;
+            p->pieces[part] = svg_grow(r->c, p->pieces[part], &p->pieces_capacity[part],
+                                       p->npieces[part], sizeof(Piece), SIZE_MAX / sizeof(Piece));
+            if (r->c->why != SVG_OK) {
+                status = r->c->why;
+                break;
+            }
+            Piece *piece = &p->pieces[part][p->npieces[part]];
+            *piece = (Piece){0};
+            if (part) {
+                status = stroke_outline(r, g, &s->style, &p->map, &piece->outline);
+            } else {
+                status = operation(r, r->backend->path(r->engine, g->commands, g->count, &p->map,
+                                                       r->options->quantization_error,
+                                                       &piece->outline));
+                if (status == SVG_OK && !piece->outline)
+                    status = SVG_ENGINE_ERROR;
+            }
+            // Counted before its bounds, so a failure there still releases it.
+            if (piece->outline)
+                ++p->npieces[part];
+            if (status != SVG_OK || !piece->outline)
+                continue;
+            os64_geometry_bounds_t bounds;
+            status = operation(r, r->backend->bounds(r->engine, piece->outline, &p->map,
+                                                     r->target->origin_x, r->target->origin_y,
+                                                     &bounds));
+            if (status == SVG_OK)
+                status = clip_bounds(r, bounds, &piece->ink);
+            p->ink[part] = unite(p->ink[part], piece->ink);
+            p->box = unite(p->box, piece->ink);
+        }
+        first = next;
+    }
+    svg_free_geometry(r->c, g);
+    return status;
+}
 static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
 {
     size_t paints = 0;
@@ -315,10 +381,14 @@ static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
         }
         if (!p->paint[0] && !p->paint[1])
             continue;
+        if (s->kind == SVG_NODE_GLYPHS) {
+            status = glyph_outlines(r, s, p);
+            if (status != SVG_OK)
+                return status;
+            continue;
+        }
         svg_geometry_t *g = NULL;
-        status = s->kind == SVG_NODE_GLYPHS
-                     ? svg_glyph_lower(r->c, &s->glyphs, &g)
-                     : svg_lower(r->c, s->path, &p->map, r->options->arc_error, &g);
+        status = svg_lower(r->c, s->path, &p->map, r->options->arc_error, &g);
         if (status != SVG_OK)
             return status;
         for (unsigned part = 0; part < 2; ++part) {
@@ -473,6 +543,61 @@ static Status clip_layer(Render *r, const Item *p, Layer *layer)
     Status status = clip_one(r, p, 0, layer);
     return status == SVG_OK ? clip_one(r, p, 1, layer) : status;
 }
+/* A glyph leaf's coverage over `b`: one piece rasters straight into the
+ * target; more each raster their own ink and add into it, saturating. Where
+ * glyphs of two pieces overlap the sum is a little more than one outline's
+ * coverage at an antialiased edge (DEBTS.md § SVG text); elsewhere it is the
+ * same. */
+static Status raster_pieces(Render *r, const Item *p, unsigned part, Rect b,
+                            const os64_geometry_target_t *target)
+{
+    if (p->npieces[part] == 1)
+        return operation(r, r->backend->raster(r->engine, p->pieces[part][0].outline, &p->map,
+                                               target));
+    for (uint32_t y = b.y0; y < b.y1; ++y)
+        for (uint32_t x = b.x0; x < b.x1; ++x)
+            target->pixels[(size_t)(y - b.y0) * target->stride + (x - b.x0)] = 0;
+    // One scratch for every piece, allocated once: allocating is work the
+    // render's budget counts.
+    size_t most = 0;
+    for (size_t i = 0; i < p->npieces[part]; ++i) {
+        Rect pb = intersect(p->pieces[part][i].ink, b);
+        most = area(pb) > most ? area(pb) : most;
+    }
+    if (!most)
+        return SVG_OK;
+    uint8_t *own = svg_alloc(r->c, most);
+    if (!own)
+        return r->c->why;
+    Status status = SVG_OK;
+    for (size_t i = 0; i < p->npieces[part] && status == SVG_OK; ++i) {
+        Rect pb = intersect(p->pieces[part][i].ink, b);
+        if (empty(pb))
+            continue;
+        if (!raster_work(r, 2 * (uint64_t)area(pb))) {
+            status = r->c->why;
+            break;
+        }
+        os64_geometry_target_t piece = {.origin_x = r->target->origin_x + pb.x0,
+                                        .origin_y = r->target->origin_y + pb.y0,
+                                        .width = pb.x1 - pb.x0,
+                                        .height = pb.y1 - pb.y0,
+                                        .stride = pb.x1 - pb.x0,
+                                        .capacity = area(pb),
+                                        .pixels = own,
+                                        .even_odd = target->even_odd};
+        status = operation(
+            r, r->backend->raster(r->engine, p->pieces[part][i].outline, &p->map, &piece));
+        for (uint32_t y = pb.y0; status == SVG_OK && y < pb.y1; ++y) {
+            uint8_t *from = own + (size_t)(y - pb.y0) * piece.stride;
+            uint8_t *to = target->pixels + (size_t)(y - b.y0) * target->stride + (pb.x0 - b.x0);
+            for (uint32_t x = 0; x < piece.width; ++x)
+                to[x] = from[x] > 255 - to[x] ? 255 : (uint8_t)(to[x] + from[x]);
+        }
+    }
+    svg_free(r->c, own);
+    return status;
+}
 static Status paint_path(Render *r, const svg_scene_item_t *s, Item *p, Layer *surface)
 {
     for (unsigned part = 0; part < 2; ++part) {
@@ -493,7 +618,9 @@ static Status paint_path(Render *r, const svg_scene_item_t *s, Item *p, Layer *s
         Status status = SVG_OK;
         if (!raster_work(r, area(b)))
             status = r->c->why;
-        if (status == SVG_OK)
+        if (status == SVG_OK && s->kind == SVG_NODE_GLYPHS)
+            status = raster_pieces(r, p, part, b, &target);
+        else if (status == SVG_OK)
             status =
                 operation(r, r->backend->raster(r->engine, p->outline[part], &p->map, &target));
         if (status != SVG_OK) {
@@ -696,10 +823,16 @@ done:
     free_layer(&r, &root);
     if (items)
         for (size_t i = 0; i < scene->count; ++i) {
-            for (unsigned part = 0; part < 2; ++part)
+            for (unsigned part = 0; part < 2; ++part) {
                 if (items[i].outline[part] &&
                     r.backend->release(r.engine, items[i].outline[part]) != OS64_GEOMETRY_OK)
                     status = SVG_ENGINE_ERROR;
+                for (size_t k = 0; k < items[i].npieces[part]; ++k)
+                    if (r.backend->release(r.engine, items[i].pieces[part][k].outline) !=
+                        OS64_GEOMETRY_OK)
+                        status = SVG_ENGINE_ERROR;
+                svg_free(c, items[i].pieces[part]);
+            }
             for (unsigned mask = 0; mask < 2; ++mask)
                 if (items[i].clip[mask] &&
                     r.backend->release(r.engine, items[i].clip[mask]) != OS64_GEOMETRY_OK)

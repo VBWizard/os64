@@ -237,18 +237,38 @@ Status svg_lower(Context *c, const svg_path_t *p, const Map *map, double toleran
     }
     return c->why;
 }
-/* A glyph leaf's outlines in its user space: each outline's points scaled
- * and moved to its glyph's origin, the same commands a path holding them
- * would lower to. Each outline begins a subpath; after a CLOSE, a drawing
- * command continues from the closed subpath's start. */
-Status svg_glyph_lower(Context *c, const svg_glyphs_t *glyphs, svg_geometry_t **out)
+/* Glyphs [first, *next) of a glyph leaf as outlines in its user space: each
+ * outline's points scaled and moved to its glyph's origin, the same commands
+ * a path holding them would lower to. Each outline begins a subpath; after a
+ * CLOSE, a drawing command continues from the closed subpath's start. The
+ * glyphs taken are as many as fit `budget` commands, counting each glyph at
+ * twice its outline (a MOVE may be added before every drawing command that
+ * follows a CLOSE), and one at least, held then to the geometry limit.
+ * `*inout`, when not NULL, is the geometry of the batch before, emptied and
+ * filled again: its storage is allocated once for a leaf, since allocating
+ * is work the render's budget counts. On failure it is freed and NULL. */
+Status svg_glyph_lower(Context *c, const svg_glyphs_t *glyphs, size_t first, size_t budget,
+                       size_t *next, svg_geometry_t **inout)
 {
-    *out = NULL;
-    svg_geometry_t *g = svg_alloc(c, sizeof(*g));
-    if (!g)
-        return c->why;
-    *g = (svg_geometry_t){.owner = c};
-    for (size_t i = 0; i < glyphs->count && c->why == SVG_OK; ++i) {
+    *next = first;
+    svg_geometry_t *g = *inout;
+    if (!g) {
+        g = svg_alloc(c, sizeof(*g));
+        if (!g)
+            return c->why;
+        *g = (svg_geometry_t){.owner = c};
+        ++c->stats.geometries;
+    }
+    *inout = NULL;
+    g->count = 0;
+    size_t spent = 0;
+    for (size_t i = first; i < glyphs->count && c->why == SVG_OK; ++i) {
+        size_t cost = glyphs->glyphs[i].outline->count;
+        cost = cost > SIZE_MAX / 2 - 1 ? SIZE_MAX / 2 : 2 * cost + 1;
+        if (i > first && cost > budget - spent)
+            break;
+        spent = cost > budget - spent ? budget : spent + cost;
+        *next = i + 1;
         const svg_glyph_t *glyph = &glyphs->glyphs[i];
         const svg_glyph_outline_t *o = glyph->outline;
         double s = glyphs->scale;
@@ -283,13 +303,10 @@ Status svg_glyph_lower(Context *c, const svg_glyphs_t *glyphs, svg_geometry_t **
                 break;
         }
     }
-    if (c->why == SVG_OK) {
-        ++c->stats.geometries;
-        *out = g;
-    } else {
-        svg_free(c, g->commands);
-        svg_free(c, g);
-    }
+    if (c->why == SVG_OK)
+        *inout = g;
+    else
+        svg_free_geometry(c, g);
     return c->why;
 }
 const os64_geometry_command_t *svg_geometry_commands(const svg_geometry_t *g, size_t *count)
