@@ -852,6 +852,32 @@ static void dom_member_miss_cases(void)
               "assert(screen.noSuchJ===undefined);",
               "Navigator.noSuchI|Screen.noSuchJ|",
               "member miss: a getter on a dictionary reaching for another object's missing member is heard");
+    /* A dictionary read that throws partway leaves the next one as it was:
+     * the next platform object handed as a dictionary is still read unheard,
+     * and the page's own miss after it is heard. */
+    miss_form(&f,&m,"var t=new DOMPoint(1,2);"
+              "Object.defineProperty(t,'x',{get(){throw Error('x')}});"
+              "var threw=false;try{DOMRect.fromRect(t);}catch(e){threw=e.message==='x';}"
+              "assert(threw,'the getter\\'s error reaches the page');"
+              "assert(DOMRect.fromRect(new DOMPoint(3,4)).x===3);"
+              "assert(screen.noSuchK===undefined);",
+              "Screen.noSuchK|","member miss: a dictionary read that throws changes nothing for the next");
+    /* A page's Proxy handed as a dictionary is read unheard itself, and what
+     * it forwards is heard as the same forward is for the page's own read.
+     * A trap's Reflect.get reads the DOMPoint behind it as its own receiver,
+     * so its misses of DOMRectInit's height and width are heard. With no
+     * trap the forward keeps the Proxy as its receiver, which no census
+     * names, so neither the page's own miss through it nor the dictionary's
+     * is heard. (That target is an object over DOMPoint's prototype holding
+     * its own x and y: a DOMPoint's accessors refuse the Proxy as their
+     * receiver.) */
+    miss_form(&f,&m,"var trapped=new Proxy(new DOMPoint(5,6),{get(t,k){return Reflect.get(t,k);}});"
+              "assert(DOMRect.fromRect(trapped).y===6);"
+              "var bare=new Proxy(Object.create(DOMPoint.prototype,{x:{value:7},y:{value:8}}),{});"
+              "assert(bare.noSuchP===undefined);"
+              "assert(DOMRect.fromRect(bare).y===8);",
+              "DOMPoint.height|DOMPoint.width|",
+              "member miss: a Proxy's forward is heard as the page's own read through it is");
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);
