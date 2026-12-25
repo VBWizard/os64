@@ -114,13 +114,14 @@ SCREEN = 'userland/libdom/screen.c'
 CUSTOM = 'userland/libdom/custom.c'
 ADOPTED = 'userland/libdom/adopted.c'
 SUBTLE = 'userland/libdom/subtle.c'
+CRYPTO = 'userland/libdom/crypto.c'
 CHROME = 'userland/libdom/chrome.c'
 # A registration of a callback that can never run (report.c
 # d_capture_retired) refused again, at each door that answers it quietly.
 QUIET_REFUSAL = 'd_error(ctx, "InvalidStateError", "refused"); goto fail;'
-OBSERVER_QUIET = '     * one\'s is, and never delivers. */\n    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) {\n'
+OBSERVER_QUIET = '     * one\'s is, and never delivers. */\n    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {\n'
 OBSERVER_REFUSED = ('     * one\'s is, and never delivers. */\n'
-                    '    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN || !d_scheduled_live(ctx, &callback)) {\n')
+                    '    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN || !d_scheduled_live(ctx, &callback)) {\n')
 IMPORTMAP = 'userland/libdom/importmap.c'
 PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
            '        !os64_dom_context_keeps(context, expected, arrival->origin) ||\n')
@@ -500,8 +501,8 @@ mutants = [
     ('quiet-resize-observer-refuses', RESIZE, OBSERVER_QUIET, OBSERVER_REFUSED),
     ('quiet-intersection-observer-refuses', INTERSECTION, OBSERVER_QUIET, OBSERVER_REFUSED),
     ('quiet-media-session-refuses', MEDIA_SESSION,
-     '            if (d_owner_live(dom, ctx).is == D_OWNER_THROWN ||\n                (script',
-     '            if (d_owner_live(dom, ctx).is == D_OWNER_THROWN || !d_scheduled_live(ctx, &callback) ||\n                (script'),
+     '            if (d_owner_look(dom, ctx).is == D_OWNER_THROWN ||\n                (script',
+     '            if (d_owner_look(dom, ctx).is == D_OWNER_THROWN || !d_scheduled_live(ctx, &callback) ||\n                (script'),
     ('quiet-filter-invalid-state', REPORT,
      '    JSValue error = JS_NewError(ctx);\n',
      '    return d_error(ctx, "InvalidStateError", "refused");\n    JSValue error = JS_NewError(ctx);\n'),
@@ -651,15 +652,52 @@ mutants = [
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
      '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
     # The owner's door (internal.h § THE OWNER'S DOOR): a retired window's
-    # member answers its row and is counted, a binding with anything else
-    # wrong throws, and the page's microtask through a retired window is
-    # queued as the callback's window's.
+    # member answers its row and is counted, one that goes on is not, a
+    # binding with anything else wrong throws, the page's microtask through
+    # a retired window is queued as the callback's window's, and a retired
+    # window's randomness is a live member's.
     ('inert-answers-thrown', CORE,
-     '        d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
+     '        if (counted) d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
      '        d_error(ctx, "InvalidStateError", "refused");\n        return (d_owner_t){D_OWNER_THROWN};'),
     ('inert-uncounted', CORE,
-     '        d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
+     '        if (counted) d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
      '        return (d_owner_t){D_OWNER_INERT};'),
+    # A member that goes on as a live window's (d_owner_look) counted as a
+    # quiet answer.
+    ('inert-look-counted', CORE,
+     '    return owner_refused(dom, ctx, false);',
+     '    return owner_refused(dom, ctx, true);'),
+    # A retired window's randomness refused, where Chrome fills it.
+    ('inert-randomness-refused', CRYPTO,
+     '            if (cluster->members[i] != dom && d_delivery_active(cluster->members[i]))\n'
+     '                return d_crypto_entropy(cluster->members[i], ctx, out, length);',
+     '            if (false) return false;'),
+    # A window that retires while its host is asked for randomness refuses,
+    # where a live member fills it.
+    ('retiring-randomness-refused', CRYPTO,
+     '    if (!active) return d_crypto_entropy(dom, ctx, out, length);',
+     '    if (!active) { d_error(ctx, "OperationError", refused); return false; }'),
+    # A window its host retired while asked believes the host's answer.
+    ('retiring-cookie-enabled-believed', CLASSIC,
+     '            if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE)\n'
+     '                return d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_COOKIEENABLED);\n'
+     '            return JS_NewBool(ctx, enabled);',
+     '            return JS_NewBool(ctx, enabled);'),
+    # A retired window's own document refused by its host, where Chrome
+    # answers.
+    ('retired-document-refused', WINDOW,
+     '        if (door.is == D_OWNER_INERT) {\n'
+     '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
+     '        if (false) {\n'
+     '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {'),
+    # A write whose conversion retired the window handed to the host.
+    ('converted-write-refused', WINDOW,
+     '    d_owner_t door = d_owner_live(window, ctx);\n'
+     '    if (door.is != D_OWNER_LIVE) {\n'
+     '        d_free(dom, text);',
+     '    d_owner_t door = {D_OWNER_LIVE};\n'
+     '    if (door.is != D_OWNER_LIVE) {\n'
+     '        d_free(dom, text);'),
     ('inert-refusal-undefined', INTERNAL,
      '    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;',
      '    return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;'),

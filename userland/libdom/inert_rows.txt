@@ -1,6 +1,7 @@
 # What a retired window's member answers, a row each: the frames-f3 W
 # probe's (f36w_probe.js) rows on a removed frame as Chrome 159 answered
-# them, "<Interface> <object> <member> = <answer>". tools/gen_inert.py says
+# them, "<Interface> <object> <member> = <answer>"; a row with a bracketed
+# note answers yonder's answer, Chrome's in the note. tools/gen_inert.py says
 # the format, writes inert.h, inert.inc and the frames door's rows from
 # this file, and with --select rewrites the answers from a capture.
 Window win setTimeout() = 0

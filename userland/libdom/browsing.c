@@ -145,7 +145,9 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
 {
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if (!d_scheduled_capture(dom, ctx, function, &callback)) return JS_EXCEPTION;
-    d_owner_t door = d_owner_live(dom, ctx);
+    /* A retired window's queueMicrotask goes on (below), so its door
+     * answer is no quiet act. */
+    d_owner_t door = d_owner_look(dom, ctx);
     if (door.is == D_OWNER_THROWN) {
         d_scheduled_clear(dom, &callback);
         return JS_EXCEPTION;
@@ -377,6 +379,10 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
             return JS_ThrowTypeError(ctx, "queueMicrotask needs a function");
         if (d_settings(dom, scheduled)) return queue_callback(dom, ctx, argv[0]);
+        /* A cluster made without scheduled callback settings (a host that
+         * did not ask os64_dom_cluster_create_with_scheduled_settings for
+         * them) captures none to queue the callback as its own window's,
+         * so a retired window answers its row and queues nothing. */
         d_owner_t door = d_owner_live(dom, ctx);
         if (door.is != D_OWNER_LIVE) return d_owner_refusal(ctx, door, D_INERT_WINDOW_QUEUEMICROTASK);
         os64_dom_t *report_owner;

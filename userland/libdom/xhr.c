@@ -713,7 +713,7 @@ static JSValue xhr_open(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
     }
     /* A retired window's request opens as a live one's does (Chrome's
      * does); its send() is what is refused. */
-    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) {
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         d_free(dom, parsed);
         return JS_EXCEPTION;
     }

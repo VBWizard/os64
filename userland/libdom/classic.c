@@ -453,6 +453,9 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
             bool enabled = dom->cookies.get != NULL &&
                 (dom->cookies.enabled == NULL || dom->cookies.enabled(dom->cookies.opaque));
             d_provider_leave(dom);
+            // A window its host retired while asked answers its row.
+            if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE)
+                return d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_COOKIEENABLED);
             return JS_NewBool(ctx, enabled);
         }
         /* A page sizes a pool of workers by it, so it is a middling

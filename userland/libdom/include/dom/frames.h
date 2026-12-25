@@ -401,10 +401,14 @@ bool os64_dom_context_removed(const os64_dom_context_t *);
  * os64_dom_context_removed of the contexts it holds. */
 uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *);
 /* How many acts the cluster has answered quietly because a window had
- * retired, ever: a removed or navigated window's member answering its
- * inert answer (0, null, "", a refusal that throws nothing), or a callback
- * made in a retired realm refused without a word. A host's reading shows
- * it when it is not 0. */
+ * retired, ever: every quiet answer the owner's door gave (a removed or
+ * navigated window's member answering its inert row: 0, null, "", an
+ * object, or Chrome's own throw), and every callback made in a retired
+ * realm that a registration refused without a word (a listener's add
+ * included). A removal (removeEventListener and its kin, a handler set to
+ * null), a read that asks no door, and a member that goes on as a live
+ * window's (an observer made, a walk, a microtask queued for a live
+ * window) are not counted. A host's reading shows it when it is not 0. */
 uint64_t os64_dom_cluster_quiet_acts(const os64_dom_cluster_t *);
 /* The parent (NULL at a root). A discarded context keeps the parent it had. */
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *);

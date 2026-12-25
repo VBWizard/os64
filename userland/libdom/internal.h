@@ -746,8 +746,10 @@ struct os64_dom_cluster {
      * knows no context of the cluster has been removed since. */
     uint64_t frames_removed;
     /* Acts answered quietly because a window had retired (d_quiet_act):
-     * a member of a retired owner answering its inert answer, a callback
-     * made in a retired realm refused without a word
+     * every INERT answer of the owner's door but d_owner_look's, and every
+     * registration that refused a retired realm's callback without a word,
+     * a listener's add included; not a removal, not a read that asks no
+     * door
      * (os64_dom_cluster_quiet_acts). */
     uint64_t quiet_acts;
     /* Web storage's areas, one per origin and kind for every member
@@ -1852,10 +1854,11 @@ static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KI
  * INERT: the owner's realm has retired and nothing else is wrong with the
  * binding; nothing is thrown, one quiet act is counted, and the member
  * answers its inert answer (inert.inc), as Chrome 159 answers a removed
- * window's member. THROWN: an exception is pending (InvalidStateError for
- * an owner closed, installing, poisoned, drained or recovering, or what a
- * helper threw). A struct, so an answer cannot be read as a truth value:
- * every caller says what its member answers when INERT. A helper that
+ * window's member (a member that goes on instead asks d_owner_look).
+ * THROWN: an exception is pending (InvalidStateError for an owner closed,
+ * installing, poisoned, drained or recovering, or what a helper threw). A
+ * struct, so an answer cannot be read as a truth value: every caller says
+ * what its member answers when INERT. A helper that
  * meets the door hands back the same type, what it made going through an
  * out-parameter written only on LIVE. */
 typedef enum { D_OWNER_LIVE = 1, D_OWNER_INERT, D_OWNER_THROWN } d_owner_is;
@@ -1863,6 +1866,11 @@ typedef struct {
     d_owner_is is;
 } d_owner_t;
 d_owner_t d_owner_live(os64_dom_t *dom, JSContext *ctx);
+/* The door for a member that goes on as a live window's when INERT (an
+ * object made as a live one's is, a walk over the retired document's
+ * tree, randomness from a live member's host): the same three answers,
+ * but its INERT is no quiet answer and is not counted. */
+d_owner_t d_owner_look(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.
  * The cluster count makes a sibling's outstanding loan visible to cleanup.
  * Coverage is inventoried in IFRAME_F3_PROVIDERS.md. d_owner_borrow is

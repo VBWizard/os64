@@ -314,12 +314,13 @@ void d_quiet_act(os64_dom_t *dom)
 
 /* The door's refusal, reached only when d_delivery_active said no: INERT
  * for a retired realm whose binding is otherwise sound, THROWN for every
- * other state (the lifecycle table: F36B's design state, PR (2)). */
-static d_owner_t owner_refused(os64_dom_t *dom, JSContext *ctx)
+ * other state (the lifecycle table: F36B's design state, PR (2)). An
+ * INERT answer is a quiet act when `counted`. */
+static d_owner_t owner_refused(os64_dom_t *dom, JSContext *ctx, bool counted)
 {
     if (dom && !dom->closed && !dom->installing && os64_js_realm_is_retired(dom->realm) &&
         !(dom->cluster && (dom->cluster->poisoned || dom->cluster->drained || dom->cluster->recovering))) {
-        d_quiet_act(dom);
+        if (counted) d_quiet_act(dom);
         return (d_owner_t){D_OWNER_INERT};
     }
     d_error(ctx, "InvalidStateError", "The document's host service is inactive");
@@ -329,7 +330,13 @@ static d_owner_t owner_refused(os64_dom_t *dom, JSContext *ctx)
 d_owner_t d_owner_live(os64_dom_t *dom, JSContext *ctx)
 {
     if (d_delivery_active(dom)) return (d_owner_t){D_OWNER_LIVE};
-    return owner_refused(dom, ctx);
+    return owner_refused(dom, ctx, true);
+}
+
+d_owner_t d_owner_look(os64_dom_t *dom, JSContext *ctx)
+{
+    if (d_delivery_active(dom)) return (d_owner_t){D_OWNER_LIVE};
+    return owner_refused(dom, ctx, false);
 }
 
 void d_provider_hold(os64_dom_t *dom)
@@ -348,7 +355,7 @@ bool d_provider_enter(os64_dom_t *dom)
 d_owner_t d_owner_borrow(os64_dom_t *dom, JSContext *ctx)
 {
     if (d_provider_enter(dom)) return (d_owner_t){D_OWNER_LIVE};
-    return owner_refused(dom, ctx);
+    return owner_refused(dom, ctx, true);
 }
 
 #include "inert.inc"

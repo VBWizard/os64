@@ -152,7 +152,7 @@ static JSValue prepared_filter(JSContext *ctx, JSValueConst filter, void *opaque
     /* Getter reentry can retire captured settings or adopt the candidate.
      * A retired node's document still has its tree, and the walk goes on. */
     if (!d_synchronous_live(ctx, &call->walk->callback) ||
-        d_owner_live(d_owner(call->dom, call->node), ctx).is == D_OWNER_THROWN) goto done;
+        d_owner_look(d_owner(call->dom, call->node), ctx).is == D_OWNER_THROWN) goto done;
     if (!JS_IsFunction(ctx, method)) {
         result = JS_ThrowTypeError(ctx, "The NodeFilter's acceptNode is not a function");
         goto done;
@@ -192,7 +192,7 @@ static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_htm
     /* whatToShow's bit for a node is its nodeType's, less one. */
     if ((w->what & (1u << (d_node_type(node) - 1))) == 0) return FILTER_SKIP;
     if (JS_IsNull(w->callback.captured.value)) return FILTER_ACCEPT;
-    if (d_owner_live(d_owner(dom, node), ctx).is == D_OWNER_THROWN) return -1;
+    if (d_owner_look(d_owner(dom, node), ctx).is == D_OWNER_THROWN) return -1;
     if (w->callback.captured.runtime) {
         FilterCall call = {dom, w, node};
         w->active = true;
@@ -218,10 +218,12 @@ static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_htm
     }
     JSValue result = JS_EXCEPTION;
     if (!JS_IsException(call)) {
-        /* acceptNode lookup can move the target or retire its activity. */
-        int eligible = d_delivery_eligible(d_owner(dom, node), ctx, call);
-        if (eligible > 0) result = JS_Call(ctx, call, self, 1, &argument);
-        else if (eligible == 0) d_error(ctx, "InvalidStateError", "The traversal's filter is inactive");
+        /* acceptNode lookup can move the target or retire a realm. A
+         * retired node's document still has its tree, and the walk goes
+         * on; a retired realm's filter is refused. */
+        os64_dom_t *owner = d_owner(dom, node);
+        if (d_owner_look(owner, ctx).is != D_OWNER_THROWN && d_require_callback(owner, ctx, call))
+            result = JS_Call(ctx, call, self, 1, &argument);
     }
     uint32_t value = 0;
     int status = JS_IsException(result) || JS_ToUint32(ctx, &value, result) < 0 ? -1 : (int)(value & 0xFFFF);

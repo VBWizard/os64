@@ -2918,7 +2918,7 @@ static DWaAnimation *css_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_cs
     /* A clock push may retire the provider before the registry takes its
      * strong hold. Do not return a pointer after releasing that last value.
      * A retired window's wrapper is held as a live one's is. */
-    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) { JS_FreeValue(ctx, animation); return NULL; }
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) { JS_FreeValue(ctx, animation); return NULL; }
     wa_keep(ctx, a);
     JS_FreeValue(ctx, animation);
     return a;
@@ -3044,7 +3044,7 @@ static DWaAnimation *tr_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_css
     set_effect(ctx, a, effect);
     JS_FreeValue(ctx, effect);
     /* As css_wrap: the registry's hold before the last value goes. */
-    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) { JS_FreeValue(ctx, animation); return NULL; }
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) { JS_FreeValue(ctx, animation); return NULL; }
     wa_keep(ctx, a);
     JS_FreeValue(ctx, animation);
     return a;
@@ -3708,7 +3708,7 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
     /* A retired window's are listed as a live one's are, from what its
      * script made: the host is not asked (d_provider_enter refuses), as
      * Chrome lists a removed frame's. */
-    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) return JS_EXCEPTION;
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) return JS_EXCEPTION;
     if (d_provider_busy(dom)) return d_error(ctx, "InvalidStateError", "An animation snapshot is borrowed");
     JSValue list = JS_NewArray(ctx);
     if (JS_IsException(list)) return list;
@@ -3769,7 +3769,7 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, ended[k]);
     }
     js_free(ctx, ended);
-    if (broke || d_owner_live(dom, ctx).is == D_OWNER_THROWN) {
+    if (broke || d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, list);
         return JS_EXCEPTION;
     }

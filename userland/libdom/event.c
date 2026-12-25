@@ -936,8 +936,9 @@ static JSValue handler_assign(os64_dom_t *dom, JSContext *ctx, DValue *entry,
         return JS_EXCEPTION;
     JSValue result = JS_EXCEPTION;
     if (tracked) {
-        // A retired window's handler could never run: the setter sets nothing.
-        d_owner_t door = d_owner_live(dom, ctx);
+        /* A retired window's handler could never run: the setter sets
+         * nothing, a quiet act for a function given, none for a removal. */
+        d_owner_t door = JS_IsObject(value) ? d_owner_live(dom, ctx) : d_owner_look(dom, ctx);
         if (door.is == D_OWNER_INERT) result = JS_UNDEFINED;
         if (door.is != D_OWNER_LIVE) goto done;
     }

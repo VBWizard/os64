@@ -1118,8 +1118,9 @@ static bool boxless(const os64_dom_t *dom)
 // the parent's `clip` counting as `hidden`, as the WPT holds it. The body
 // has no box when it is display none or contents, or when its parent (the
 // root, whose own computed display is not the body's) generates none, as
-// `html { display: none }` does. The owner's door's answer, the verdict in
-// `*scrolls` on LIVE. With no style provider nothing is known to scroll.
+// `html { display: none }` does. The owner's door's answer; `*scrolls` is
+// false from the start and made true only on LIVE. With no style provider
+// nothing is known to scroll.
 static d_owner_t body_scrolls(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *body, bool *scrolls)
 {
     *scrolls = false;
@@ -1162,8 +1163,8 @@ enum { SCROLLS_NOTHING, SCROLLS_VIEW, SCROLLS_OWN };
 // namespace, and for the body in quirks mode when it is not potentially
 // scrollable; nothing for another foreign element (outside the geometry
 // contract); else its own scroll container. yonder's geometry snapshot
-// reads by the same rule. The owner's door's answer, the choice in
-// `*scrolled` on LIVE.
+// reads by the same rule. The owner's door's answer; `*scrolled` is
+// SCROLLS_NOTHING from the start and chosen only on LIVE.
 static d_owner_t scroll_owner(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, int *scrolled)
 {
     d_owner_t owner = {D_OWNER_LIVE};

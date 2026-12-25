@@ -1381,7 +1381,7 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
     /* A callback that can never run (d_capture_retired) is kept, and its
      * delivery refused; a retired window's observer is made as a live
      * one's is, and never delivers. */
-    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) {
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }

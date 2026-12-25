@@ -120,6 +120,10 @@ static bool door_entropy(void *opaque, uint8_t *out, size_t length)
     return true;
 }
 
+/* A binding made while it is set has door_entropy without blobs; a case
+ * that sets it clears it before it makes the next binding. */
+static bool door_random;
+
 static os64_dom_options_t door_options(const char *url, bool modern)
 {
     os64_dom_options_t options = os64_dom_default_options();
@@ -129,7 +133,7 @@ static os64_dom_options_t door_options(const char *url, bool modern)
     options.blobs = door_blobs;
     options.media_source = door_media_source;
     options.ranges = door_ranges;
-    if (door_blobs) options.entropy = door_entropy;
+    if (door_blobs || door_random) options.entropy = door_entropy;
     options.now_ms = door_ms;
     options.now_us = door_us;
     return options;
@@ -4203,10 +4207,14 @@ static bool door_geometry(void *opaque, const os64_html_node_t *node, os64_dom_g
  * arguments, a setter assigned, a constructor kept and made, and a member
  * of what it made. Each answer is put in the probe's words (a primitive's
  * kind, "[object X]", "ok", "throws <Name> <realm>") and compared with the
- * row's. A row the case cannot call fails it, as does an object or a
- * constructor of the generator's lists it did not take. Then the quiet-act
- * count: one more for each door answer and each retired registration; and
- * the page's microtask queued through the retired window. */
+ * row's. A row the case cannot call fails it (an object the frame did not
+ * give, a constructor that is no function), as does a name of the
+ * generator's object list the case has no way to take; and what the rows
+ * did beyond answering is checked (no timer fires, no cookie is written,
+ * the microtasks run). Then the quiet-act count: one more for each quiet
+ * door answer and each retired registration, none for a removal, a read
+ * that asks no door, or a member that goes on as a live one's; and the
+ * page's microtask queued through the retired window. */
 static const char door_inert_take[] =
     "const w=frames[0],d=w.document,t=g=>{try{return g()}catch(e){return null}};"
     "const x={Error:w.Error,DOMException:w.DOMException};"
@@ -4225,7 +4233,6 @@ static const char door_inert_take[] =
     "img:t(()=>{const i=d.createElement('img');d.body.appendChild(i);return i}),uad:t(()=>w.navigator.userAgentData)};"
     "const C={};for(const n of ctors.split(' '))C[n]=t(()=>w[n]);"
     "for(const n of objects.split(' '))assert(n in o,'the case takes the object '+n);"
-    "for(const n of ctors.split(' '))assert(n in C,'the case keeps the constructor '+n);"
     /* The probe calls an operation after the ones before it by name; send
      * after open is the one the rows depend on. */
     "o.xhr.open('GET','f37_echo.txt');"
@@ -4241,8 +4248,9 @@ static const char door_inert_call[] =
     "(e instanceof Error||e instanceof DOMException?'page':e instanceof x.Error||e instanceof x.DOMException?'frame':'other');"
     /* The probe's arguments for the members the rows name (f36w_probe.js
      * argsFor); a member it gave none is called with none. */
-    "const args=(holder,m)=>({setTimeout:[()=>{},50],setInterval:[()=>{},50],requestAnimationFrame:[()=>{}],"
-    "requestIdleCallback:[()=>{}],queueMicrotask:[()=>{}],matchMedia:['(min-width: 1px)'],"
+    "const fire=()=>inert.fired++;"
+    "const args=(holder,m)=>({setTimeout:[fire,50],setInterval:[fire,50],requestAnimationFrame:[fire],"
+    "requestIdleCallback:[fire],queueMicrotask:[()=>inert.queued++],matchMedia:['(min-width: 1px)'],"
     "fetch:['f37_echo.txt'],scrollTo:[0,0],scrollBy:[0,0],scroll:[0,0],getPropertyValue:['color'],"
     "elementFromPoint:[1,1],elementsFromPoint:[1,1],getItem:['k'],removeItem:['k'],setItem:['k','v'],key:[0],"
     "define:['x-inert-'+(++inert.defined),x.ceClass],updatePlaybackRate:[1],animate:[[{opacity:0},{opacity:1}],1000],"
@@ -4254,7 +4262,7 @@ static const char door_inert_call[] =
     "PerformanceObserver:[()=>{}]};"
     "const CTOR_MEMBER={'MessageChannel port1.postMessage()':m=>m.port1.postMessage('m'),"
     "'MediaSource addSourceBuffer()':m=>m.addSourceBuffer('video/mp4; codecs=\"avc1.42E01E\"')};"
-    "inert.defined=0;"
+    "inert.defined=0;inert.fired=0;inert.queued=0;"
     "const call=key=>{let p;"
     "if(p=key.match(/^set (\\w+) ([\\w$]+)$/)){const k=p[1]+' '+p[2];"
     "assert(k in SETS,'a setter the case knows: '+k);"
@@ -4263,6 +4271,8 @@ static const char door_inert_call[] =
     "try{made=new C[p[1]](...(CTOR_ARGS[p[1]]||[]))}catch(e){return thrown(e)}"
     "if(!p[2])return fmt(made);const k=p[1]+' '+p[2];assert(k in CTOR_MEMBER,'a member the case knows: '+k);"
     "try{return fmt(CTOR_MEMBER[k](made))}catch(e){return thrown(e)}}"
+    "if(p=key.match(/^static (\\w+)\\.([\\w$]+)\\(\\)$/)){"
+    "try{return fmt(C[p[1]][p[2]](...args(p[1],p[2])))}catch(e){return thrown(e)}}"
     "p=key.match(/^(\\w+) ([\\w$]+)(\\(\\))?$/);assert(p,'a key the case can call: '+key);"
     "const h=o[p[1]];assert(h!==null&&h!==undefined,'the object '+p[1]+' was taken');"
     /* As the probe found a member: an object whose own names refuse (a
@@ -4275,7 +4285,8 @@ static const char door_inert_call[] =
     "const wrong=[];let n=0;"
     "for(const r of rows){const at=r.lastIndexOf(' = '),key=r.slice(0,at),want=r.slice(at+3);"
     "const got=call(key);n++;if(got!==want)wrong.push(key+': '+got+', the row says '+want)}"
-    "assert(n===rows.length&&n>0,'every row called');"
+    "assert(n>0,'the rows are called');"
+    "inert.queuedRows=rows.filter(r=>/^win queueMicrotask\\(\\)/.test(r)).length;"
     "assert(wrong.length===0,wrong.join('; '));";
 
 /* A style that puts nothing: every property reads "" while the window lives. */
@@ -4292,7 +4303,10 @@ static void door_inert_cases(door_settled_fn settled)
     DoorStore store = {0};
     DoorJar jar = {0};
     door_ranges = true;
+    /* Only the page has randomness, so the retired frame's can only be its. */
+    door_random = true;
     door_check(door_open(&page, true, true) && door_root(&page), "frames door inert: parent");
+    door_random = false;
     os64_dom_set_user_agent(page.binding, door_chrome_agent, NULL);
     const os64_html_node_t *one = door_find(page.document->document, "one");
     /* The frame has MediaSource, as Chrome's does, so its rows are called. */
@@ -4332,6 +4346,7 @@ static void door_inert_cases(door_settled_fn settled)
     snprintf(call, length, "%s%s", rows, door_inert_call);
     door_run(page.realm, take, "frames door inert: the frame's objects and constructors taken");
     door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door inert: the frame is removed");
+    unsigned jar_sets = jar.sets;
     door_run(page.realm, call, "frames door inert: every row answers as Chrome 159 did");
     /* What the rows started (a fetch's rejection, a decode) settles. */
     for (unsigned turn = 0; turn < 3; turn++) {
@@ -4341,6 +4356,16 @@ static void door_inert_cases(door_settled_fn settled)
         while (os64_dom_media_fire(page.binding, &out) || os64_dom_view_step(page.binding, &out)) {
         }
     }
+    /* An answer is not all a row is: none of the retired window's timers
+     * or frames fires, its microtask runs (the engine row), its cookie
+     * write reaches no jar, and its randomness is filled. */
+    door_check(jar.sets == jar_sets, "frames door inert: the retired document's cookie reaches no jar");
+    door_run(page.realm,
+        "assert(inert.fired===0,'a retired window\\'s callback fired '+inert.fired+' times');"
+        "assert(inert.queued===inert.queuedRows,'its microtasks ran '+inert.queued+' of '+inert.queuedRows);"
+        "const r=inert.o.crypto.getRandomValues(new Uint8Array(16));"
+        "assert(r.length===16&&r.some(b=>b!==0),'a retired window\\'s randomness is filled');",
+        "frames door inert: what the rows did, beyond their answers");
     /* The quiet acts: a door answer each, and a retired registration each,
      * counted once and in the cluster. */
     uint64_t before = os64_dom_cluster_quiet_acts(page.cluster);
@@ -4355,10 +4380,13 @@ static void door_inert_cases(door_settled_fn settled)
         "frames door inert: the page registers a retired function three times");
     door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
         "frames door inert: three quiet acts for three registrations refused");
-    door_run(page.realm, "removeEventListener('x',dead);inert.o.win.document;",
-        "frames door inert: a removal and a read that asks no door");
+    door_run(page.realm,
+        "removeEventListener('x',dead);inert.o.win.document;inert.o.win.onmessage=null;"
+        "new inert.C.MutationObserver(()=>{});inert.o.walker.firstChild();"
+        "inert.o.crypto.getRandomValues(new Uint8Array(1));",
+        "frames door inert: removals, a read that asks no door, and members that go on");
     door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
-        "frames door inert: neither is counted");
+        "frames door inert: none is counted");
     /* The page's callback queued through the retired window's
      * queueMicrotask runs as the callback's window's, in its place among
      * the page's own, and what it throws is the page's to hear (frames-f3

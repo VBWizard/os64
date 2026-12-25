@@ -367,7 +367,7 @@ static JSValue session_member(JSContext *ctx, JSValueConst self, int argc, JSVal
             /* A handler that can never run (d_capture_retired), or one a
              * retired window's session is given, is kept, as Chrome keeps
              * it, and its call refused (d_scheduled_call). */
-            if (d_owner_live(dom, ctx).is == D_OWNER_THROWN ||
+            if (d_owner_look(dom, ctx).is == D_OWNER_THROWN ||
                 (script = d_callback_record(dom, ctx, argv[1], &owner)) == D_SCRIPT_FAILED) {
                 d_scheduled_clear(dom, &callback);
                 return JS_EXCEPTION;

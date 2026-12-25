@@ -27,10 +27,21 @@ bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t leng
 {
     static const char refused[] = "This browser could not read the system's randomness";
     if (length == 0) return true;
-    /* A retired window cannot ask its host for randomness, and is refused
-     * as a host with none is (Chrome's still fills: F36B's design state). */
-    d_owner_t owner = d_owner_live(dom, ctx);
-    if (owner.is == D_OWNER_INERT) d_error(ctx, "OperationError", refused);
+    /* A retired window's randomness comes from a live member of its
+     * cluster, as Chrome 159 fills for a removed frame (frames-f3 kit
+     * chrome_f36b_w.txt, "W crypto randomUUID"); with no member live it is
+     * refused as a host with none is. Work done, so no quiet act. A window
+     * that retires while its host is asked starts again here, and its
+     * host's bytes are not used. */
+    d_owner_t owner = d_owner_look(dom, ctx);
+    if (owner.is == D_OWNER_INERT) {
+        os64_dom_cluster_t *cluster = dom->cluster;
+        for (size_t i = 0; cluster != NULL && i < cluster->count; ++i)
+            if (cluster->members[i] != dom && d_delivery_active(cluster->members[i]))
+                return d_crypto_entropy(cluster->members[i], ctx, out, length);
+        d_error(ctx, "OperationError", refused);
+        return false;
+    }
     if (owner.is != D_OWNER_LIVE) return false;
     uint8_t *scratch = d_alloc(dom, length);
     if (scratch == NULL) {
@@ -39,8 +50,7 @@ bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t leng
     }
     if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
         d_free(dom, scratch);
-        if (owner.is == D_OWNER_INERT) d_error(ctx, "OperationError", refused);
-        return false;
+        return owner.is == D_OWNER_INERT && d_crypto_entropy(dom, ctx, out, length);
     }
     bool got = dom->options.entropy != NULL && dom->options.entropy(dom->options.host_opaque, scratch, length);
     bool active = d_delivery_active(dom);
@@ -51,10 +61,7 @@ bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t leng
     for (size_t i = 0; i < length; i++) v[i] = 0;
     d_free(dom, scratch);
     d_provider_leave(dom);
-    if (!active) {
-        if ((owner = d_owner_live(dom, ctx)).is == D_OWNER_INERT) d_error(ctx, "OperationError", refused);
-        return owner.is == D_OWNER_LIVE;
-    }
+    if (!active) return d_crypto_entropy(dom, ctx, out, length);
     if (!got) d_error(ctx, "OperationError", refused);
     return got;
 }

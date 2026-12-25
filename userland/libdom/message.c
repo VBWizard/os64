@@ -1202,7 +1202,7 @@ static JSValue channel_construct(JSContext *ctx, JSValueConst new_target, int ar
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
     /* A retired window's channel is made as a live one's is. */
-    if (d_owner_live(dom, ctx).is == D_OWNER_THROWN) {
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         return JS_EXCEPTION;
     }

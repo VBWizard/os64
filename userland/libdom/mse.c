@@ -602,8 +602,10 @@ enum {
 
 /* What a member that would ask the host answers for an owner's door that
  * did not say LIVE: a retired window's MediaSource and its SourceBuffers
- * throw the InvalidStateError Chrome's addSourceBuffer does there, and
- * change nothing. JS_EXCEPTION. */
+ * throw an InvalidStateError, and change nothing. JS_EXCEPTION. Chrome's
+ * row it borrows (addSourceBuffer's) was captured on a MediaSource never
+ * opened, so it measures the closed state and not retirement: DEBTS.md,
+ * "A removed frame's open MediaSource answers an InvalidStateError". */
 static JSValue retired_refusal(JSContext *ctx, d_owner_t owner)
 {
     return d_owner_refusal(ctx, owner, D_INERT_MEDIASOURCE_ADDSOURCEBUFFER);

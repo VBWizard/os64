@@ -534,6 +534,13 @@ static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ct
     for (int i = 0; i < done; i++) d_string_free(dom, &parts[i]);
     d_free(dom, parts);
     if (!ok) return JS_EXCEPTION;
+    /* A conversion may have retired the window: then it writes nothing,
+     * as one retired before the call (window_member). */
+    d_owner_t door = d_owner_live(window, ctx);
+    if (door.is != D_OWNER_LIVE) {
+        d_free(dom, text);
+        return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
+    }
     JSValue result = window_write(window, dom, ctx, text, length);
     d_free(dom, text);
     return result;
@@ -826,6 +833,23 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
      * always the caller's own window's. */
     os64_dom_t *window = dom;
     const os64_html_node_t *made = magic >= W_WRITE ? write_target(dom, self, &window) : NULL;
+    /* A retired window's document is opened, written and closed by nothing
+     * (the owner's door's INERT answer): open() answers the document and
+     * the rest undefined, write and writeln still converting what they
+     * were given, as Chrome 159 answers a page calling them on a removed
+     * frame's kept document (where it writes; DEBTS.md). */
+    if (made == NULL && magic >= W_WRITE && !(magic == W_OPEN && argc >= 3)) {
+        d_owner_t door = d_owner_live(window, ctx);
+        if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
+        if (door.is == D_OWNER_INERT) {
+            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {
+                JSValue text = JS_ToString(ctx, argv[i]);
+                if (JS_IsException(text)) return text;
+                JS_FreeValue(ctx, text);
+            }
+            return magic == W_OPEN ? JS_DupValue(ctx, self) : JS_UNDEFINED;
+        }
+    }
     if (window != dom && (window->options.reopen == NULL || (magic == W_OPEN && argc >= 3)))
         return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);
     switch (magic) {

@@ -11819,9 +11819,12 @@ static void diag_transitions(Page *p)
 }
 
 // What the page's cluster answered quietly because a window had retired
-// (os64_dom_cluster_quiet_acts): a removed or navigated frame's member
-// answering 0, null or "" where a live one would have worked, or a
-// callback made in a retired realm refused. Written only when not 0, and
+// (os64_dom_cluster_quiet_acts): every quiet answer the owner's door gave
+// (a removed or navigated frame's member answering its inert row where a
+// live one would have worked), and every registration that refused a
+// retired realm's callback, a listener's add included; a removal, a read
+// that asks no door and a member that goes on as a live window's are not
+// counted. Written only when not 0, and
 // whether or not a frame is left to list.
 static void diag_quiet_acts(Page *p)
 {

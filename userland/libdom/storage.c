@@ -647,7 +647,10 @@ static bool hand_over(DStorageArea *area)
 
 /* The owner's door for a Storage member, every one of which a retired
  * window throws from, as Chrome's do (SecurityError, the THROW row `row`):
- * true for LIVE, else false with the exception pending. */
+ * true for LIVE, else false with the exception pending. receiver() has
+ * already refused a retired window's Storage with its SecurityError, so an
+ * INERT here is a window that retired during the call (a provider's
+ * callback). */
 static bool storage_live(os64_dom_t *dom, JSContext *ctx, unsigned row)
 {
     d_owner_t owner = d_owner_live(dom, ctx);
