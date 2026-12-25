@@ -245,6 +245,45 @@ What S1 does NOT fix, said in the code and in DEBTS: the hole in § 1 (2).
 - What the speedup removes, to be stated with the P5's measured size and
   never QEMU's: the IPIs. The poison and the per-page locks stay.
 
+### The navigation stress (item 3), as a procedure
+
+The load is `docs/webp-evidence/stress.md`'s reproducer. Each round, a page
+asks for six 4096 x 4096 WebP pictures (64 MiB decoded each) and leaves for
+a page without images a second later, with picture jobs still running.
+Fifteen seconds of idle follow. There are twelve rounds, then `done.html`.
+It suits the batch because every round's image buffers are large regions
+given back by unmap while the page is being left.
+
+1. Pages: `python3 tools/webp_stress_pages.py --output <dir>` (twelve
+   rounds by default), served over HTTP where the machine can reach it.
+   `yonder.conf`: `scripts = on`, `diagnostics = /home/webp-stress-diag`,
+   `cache = off`.
+2. Before: `cat /sys/memory/frames /sys/memory/shootdown /sys/cpu/waits >
+   /tmp/nav-before.txt`, and keep the boot's test lines from the log.
+3. Run: `/tests/webpwatch http://<server>/start.html > /tmp/nav-watch.txt`.
+   Close yonder after `done.html` arrives.
+4. After: the same three files into `/tmp/nav-after.txt`.
+5. Read the run with `tools/analyze_webp_stress.py <watch> <page records>
+   --rounds 12 --address-prefix http://<server>/load-`.
+
+A pass reads:
+
+- webpwatch exits 0 with no watchdog kill, and the analyzer passes twelve
+  rounds: every image burst drained and every stable heap sample balanced;
+- `/sys/memory/frames` says `balanced` in both readings;
+- in the after reading, `release batches since last read` shows the frames
+  the run gave back, with far fewer broadcasts than frames, and `largest`
+  no more than 128;
+- `/sys/cpu/waits`' tripwire (`kernel threads entering a wait with
+  interrupts off`) still reads 0, and its longest system-call stretch,
+  with the call named, is the number to set beside the base build's;
+- the boot's `test_frame_batch` line says OK. `task_teardown_leak` is
+  judged beside the base build's verdict on the same machine, booted the
+  same way. A FAIL alone convicts nothing, because the test fails on the
+  P5 on code without the batch.
+
+The base build runs the same steps, so each number has a before.
+
 ## 8. Text that changes with it
 
 - `syscall_unmap`'s comment block: "EACH PAGE UNDER signalLock" stays true
