@@ -39,6 +39,28 @@ static void pointer_route_to(PointerDefault *action, Page *p)
     action->doc = page_doc(p);
 }
 
+// A sample's hit in document `p`: what is there, else the document's root
+// element, which is what a page hears a pointer over none of its elements
+// at, a drag carried past its viewport included (Chrome 159 never targets
+// the window: kit frames-f3/click, the c1 capture's margin, drag and
+// frame-drag rows). A sample saying the pointer LEFT the document (`left`:
+// a boundary sample from outside the view) keeps its NULL hit, which is how
+// a document hears that; the samples telling a document the pointer left
+// it for another (hover_chain_modern's first loop) never ask.
+static const os64_html_node_t *pointer_hit_in(Page *p, const os64_html_node_t *hit, bool left)
+{
+    if (hit != NULL || left) return hit;
+    const os64_html_document_t *doc = page_doc(p);
+    return doc != NULL ? os64_html_document_element(doc) : NULL;
+}
+
+// Whether window point (x, y) is in the root's viewport.
+static bool pointer_in_view(int32_t x, int32_t y)
+{
+    os64_gui_rect_t v = g.view.bounds;
+    return x >= v.x && y >= v.y && (int64_t)x < (int64_t)v.x + v.w && (int64_t)y < (int64_t)v.y + v.h;
+}
+
 // The widget of frame `c`'s holding libui's grab (a press held on it), NULL
 // for none: looked for in `c`'s run of the list (forms_spans).
 static const FormWidget *frame_widget_held(const Page *c)
@@ -163,7 +185,10 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
     if (os64_streq(event->type, "mousedown")) {
         // A listener may remove the hit or capture a chord to another node.
         // Do not focus an unrelated native control under the physical cursor.
-        if (node != element_at(p->native.mouse.x, p->native.mouse.y, NULL) ||
+        // The hit is compared as the sample made it (pointer_hit_in), so a
+        // press over no element, the root element's, still replays and
+        // still lets the focus go (FOCUS.md m10).
+        if (node != pointer_hit_in(&g.page, element_at(p->native.mouse.x, p->native.mouse.y, NULL), false) ||
             (node && os64_html_attr(node, "disabled"))) return true;
     }
     s_pointer_replay = true;
@@ -437,7 +462,8 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
         hover_level_set(k, in, NULL);
         s_nhover = h->n;
         os64_dom_pointer_sample_t sample = {.action = act,
-            .event = pointer_coordinates_at(in, &h->at[k], x, y, s_pointer_modifiers), .hit = inner};
+            .event = pointer_coordinates_at(in, &h->at[k], x, y, s_pointer_modifiers),
+            .hit = pointer_hit_in(in, inner, act == OS64_DOM_POINTER_BOUNDARY && !pointer_in_view(x, y))};
         sample.event.button = button;
         pointer_route_to(action, in);
         pointer_out_owed(in, &sample.event);
@@ -492,7 +518,7 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     }
     os64_dom_pointer_sample_t sample = {.action = act,
         .event = pointer_coordinates_at(gesture, where, x, y, s_pointer_modifiers),
-        .hit = element_cut(&h, gesture, inner)};
+        .hit = pointer_hit_in(gesture, element_cut(&h, gesture, inner), false)};
     sample.event.button = button;
     pointer_route_to(action, gesture);
     pointer_packet_in(gesture, &sample, action);
@@ -548,7 +574,8 @@ static bool pointer_turn(void)
     } else {
         os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_BOUNDARY,
             .event = pointer_coordinates(g.pointer_x, g.pointer_y, s_pointer_modifiers),
-            .hit = element_at(g.pointer_x, g.pointer_y, NULL)};
+            .hit = pointer_hit_in(&g.page, element_at(g.pointer_x, g.pointer_y, NULL),
+                                  !pointer_in_view(g.pointer_x, g.pointer_y))};
         pointer_packet(&sample, NULL);
     }
     if (revision != s_pointer_revision) s_pointer_rehit = true;
@@ -575,8 +602,7 @@ static bool pointer_route(const os64_gui_event_t *ev)
     if (!g.modern || !scripts_live()) return false;
     int32_t x = presence ? (ev->pointer.inside ? ev->pointer.x : -1) : ev->mouse.x;
     int32_t y = presence ? (ev->pointer.inside ? ev->pointer.y : -1) : ev->mouse.y;
-    os64_gui_rect_t v = g.view.bounds;
-    bool inside = x >= v.x && y >= v.y && (int64_t)x < (int64_t)v.x + v.w && (int64_t)y < (int64_t)v.y + v.h;
+    bool inside = pointer_in_view(x, y);
     bool active = pointer_gesture_active();
     // Idle chrome motion reconciles viewport exit without exposing movement
     // to page listeners. A page-owned drag still receives outside motion.
@@ -617,7 +643,8 @@ static bool pointer_route(const os64_gui_event_t *ev)
     } else {
         if (s_nhover != 0) hover_chain_clear(0);
         os64_dom_pointer_sample_t sample = {.action = act, .event = pointer_coordinates(x, y, s_pointer_modifiers),
-                                            .hit = element_at(x, y, NULL)};
+                                            .hit = pointer_hit_in(&g.page, element_at(x, y, NULL),
+                                                                  boundary_only && !inside)};
         sample.event.button = button;
         pointer_packet(&sample, boundary_only ? NULL : &action);
     }
