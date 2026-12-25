@@ -53,7 +53,7 @@ mutants = [
     # What a measure computes: geometry alone.
     ('measure-computes-paint', SVG, [('if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&\n'
                                       '                !text_property(prop))',
-                                      'if (a->measuring && false)')]),
+                                      'if (a->measuring && false && !text_property(prop))')]),
     ('measure-reads-overflow', SVG, [('if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&\n'
                                       '                !text_property(prop))',
                                       'if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&\n'

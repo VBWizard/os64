@@ -1066,7 +1066,9 @@ mutants = [
      'd_name_only_inherits(tag_row(dom, n), "SVGSVGElement")', 'd_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement")'),
     ('measure-inherits-own-row-only', 'measure', 'name_only',
      '        row = kRows[row].parent != NULL ? d_name_only_row(kRows[row].parent) : -1;', '        row = -1;'),
-    ('measure-rect-doubles', 'measure', 'svg_geometry', 'typedef struct { float v[4]; } SvgRect;', 'typedef struct { double v[4]; } SvgRect;'),
+    # Doubles held, and every float conversion after it a double's.
+    ('measure-rect-doubles', 'measure', 'svg_geometry', 'typedef struct { float v[4]; } SvgRect;',
+     'typedef struct { double v[4]; } SvgRect;\n#define float double'),
     ('measure-rect-takes-past-halfway', 'measure', 'svg_geometry', 'fabs(v) >= 0x1.ffffffp+127', 'fabs(v) >= 0x1p+128'),
     ('measure-rect-takes-non-finite', 'measure', 'svg_geometry', 'if (!isfinite(v) || fabs(v)', 'if (false || fabs(v)'),
     ('measure-rect-unbranded-read', 'measure', 'svg_geometry',
