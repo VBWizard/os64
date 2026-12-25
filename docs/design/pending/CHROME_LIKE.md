@@ -1607,10 +1607,12 @@ itself is `1,`) where it used to overflow the stack (frames-f3 kit
   function`) (the kit's `chrome_f318_tls.txt`).
 
 How deep a nest of arrays without a cycle can join is the stack's, not
-this rule's: Chrome joins one 3,000 deep and not one 10,000 deep, with
-V8's RangeError, which the `v8` dialect's words already match (CL.11,
-"The stack runs out"); QuickJS's frames are its own size, so its depth
-is its budget's.
+this rule's: Chrome 159 joins one 4,274 deep and throws V8's RangeError
+at 4,275, words the `v8` dialect already matches (CL.11, "The stack runs
+out"); yonder joins 718 deep on the page's 2 MiB engine budget, about
+2.9 KB of C stack a level (the kit's `chrome_f318_depth.txt` and
+`yonder_f318_depth.txt`). DEBTS.md books the difference, with what a
+level costs and SCRIPT_STACK.md's options.
 
 The engine's part is libjs patch 0067: each join in progress is a frame
 on the join's own C stack, linked from its realm (`JSContext`), so
