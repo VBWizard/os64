@@ -2995,8 +2995,8 @@ bool d_media_fed_has_error(const void *media);
 /* mse.c's side: the row (from the media row's install); the drain and
  * the free with the media row's; whether `value` is a MediaSource; the
  * MediaSource a `blob:` URL names (borrowed, JS_UNDEFINED for none), and
- * the URL made and revoked (blob_url.c's createObjectURL and
- * revokeObjectURL); the attach (true with the fed session in *session) and
+ * the URL made with the UUID its caller drew and revoked (blob_url.c's
+ * createObjectURL and revokeObjectURL); the attach (true with the fed session in *session) and
  * the detach; whether every SourceBuffer has had its first initialization
  * segment (HAVE_METADATA); the element's buffered and seekable over its
  * MediaSource (ranges in `out`, their count); a decode error the element's
@@ -3006,7 +3006,7 @@ void d_mse_drain(os64_dom_t *dom);
 void d_mse_free(os64_dom_t *dom);
 bool d_mse_is(os64_dom_t *dom, JSValueConst value);
 JSValue d_mse_lookup(os64_dom_t *dom, const char *url);
-JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source);
+JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source, const char *uuid);
 void d_mse_url_revoke(os64_dom_t *dom, const char *url);
 bool d_mse_attach(os64_dom_t *dom, JSValueConst source, void *media, const os64_html_node_t *node, void **session);
 void d_mse_detach(os64_dom_t *dom, JSValueConst source);

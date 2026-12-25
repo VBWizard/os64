@@ -342,6 +342,17 @@ static int retired_owner(os64_dom_t *dom, JSContext *ctx)
     return door.is == D_OWNER_INERT ? 1 : door.is == D_OWNER_THROWN ? -1 : 0;
 }
 
+/* A URL's UUID, and the door asked again after it: the host asked for the
+ * UUID's entropy may retire this window before it answers, and the bytes
+ * then come from a live member (d_crypto_entropy), so a URL named after
+ * that would miss the window's revoke. retired_owner's answer, -1 too when
+ * the entropy was refused. */
+static int owner_uuid(os64_dom_t *dom, JSContext *ctx, char uuid[37])
+{
+    if (!d_uuid_text(dom, ctx, uuid)) return -1;
+    return retired_owner(dom, ctx);
+}
+
 static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     const uint8_t *bytes;
@@ -349,8 +360,16 @@ static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     const char *type;
     /* A MediaSource is named in MSE's own registry (mse.c): the page's
      * object, which only its media elements resolve, never the host's
-     * store of bytes. */
-    if (argc >= 1 && d_mse_is(dom, argv[0])) return d_mse_url_create(dom, ctx, argv[0]);
+     * store of bytes. A retired window names none, as it names no Blob
+     * (retired_owner): one named after its drain (d_mse_drain) would hold
+     * the source until its binding goes. */
+    if (argc >= 1 && d_mse_is(dom, argv[0])) {
+        char uuid[37];
+        int retired = retired_owner(dom, ctx);
+        if (retired == 0) retired = owner_uuid(dom, ctx, uuid);
+        if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
+        return d_mse_url_create(dom, ctx, argv[0], uuid);
+    }
     if (argc < 1 || !d_blob_get(argv[0], &bytes, &length, &type))
         return JS_ThrowTypeError(ctx,
                                  "Failed to execute 'createObjectURL' on 'URL': parameter 1 is not a Blob or MediaSource");
@@ -364,13 +383,7 @@ static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     way_origin_t as;
     if (!os64_dom_blob_origin(dom, &as))
         return JS_ThrowOutOfMemory(ctx);
-    if (!d_uuid_text(dom, ctx, uuid))
-        return JS_EXCEPTION;
-    /* The host asked for the UUID's entropy may retire this window before
-     * it answers, and the bytes then come from a live member
-     * (d_crypto_entropy); an entry named after that would miss the
-     * window's revoke. So the door is asked again before the entry is. */
-    retired = retired_owner(dom, ctx);
+    retired = owner_uuid(dom, ctx, uuid);
     if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
     if (dom->blob_owner == 0)
         dom->blob_owner = __atomic_add_fetch(&s_owners, 1, __ATOMIC_RELAXED);

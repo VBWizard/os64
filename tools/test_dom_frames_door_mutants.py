@@ -718,7 +718,7 @@ mutants = [
      '    d_owner_t owner = d_owner_live(dom, ctx);\n    if (owner.is == D_OWNER_THROWN) return JS_EXCEPTION;\n'
      '    if (owner.is == D_OWNER_INERT && (magic == C_USER_AGENT'),
     ('retired-range-uncounted', RANGE,
-     '    if (owner.is == D_OWNER_INERT) {\n        d_quiet_act(dom);\n        r->count = 0;',
+     '    if (owner.is == D_OWNER_INERT) {\n        d_quiet_act(at);\n        r->count = 0;',
      '    if (owner.is == D_OWNER_INERT) {\n        r->count = 0;'),
     # A departed window, whose providers are gone, refusing for want of one.
     ('departed-geometry-refused', GEOMETRY,
@@ -741,12 +741,31 @@ mutants = [
     # A window retired by its URL's entropy read naming an entry that
     # misses its revoke.
     ('retired-blob-named-mid-call', BLOB_URL,
-     '    retired = retired_owner(dom, ctx);\n'
+     '    retired = owner_uuid(dom, ctx, uuid);\n'
      '    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;\n'
      '    if (dom->blob_owner == 0)',
-     '    retired = retired_owner(dom, ctx);\n'
+     '    retired = owner_uuid(dom, ctx, uuid);\n'
      '    if (retired < 0) return JS_EXCEPTION;\n'
      '    if (dom->blob_owner == 0)'),
+    # The door not asked again after a URL's UUID, for either registry.
+    ('retired-url-uuid-unasked', BLOB_URL,
+     '    if (!d_uuid_text(dom, ctx, uuid)) return -1;\n    return retired_owner(dom, ctx);',
+     '    if (!d_uuid_text(dom, ctx, uuid)) return -1;\n    return 0;'),
+    # A retired window drawing a MediaSource URL's UUID from a live member.
+    ('retired-mse-asks-entropy', BLOB_URL,
+     '        int retired = retired_owner(dom, ctx);\n        if (retired == 0) retired = owner_uuid(dom, ctx, uuid);',
+     '        int retired = 0;\n        if (retired == 0) retired = owner_uuid(dom, ctx, uuid);'),
+    # A retired window naming a MediaSource that outlives its drain.
+    # A range's rects decided by the window it was made in, so a removed
+    # frame's range over the page's nodes measures nothing.
+    ('range-rects-maker-decides', RANGE,
+     '    os64_dom_t *at = d_owner(dom, b.start);',
+     '    os64_dom_t *at = dom;'),
+    ('retired-mse-named', BLOB_URL,
+     '        if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;\n'
+     '        return d_mse_url_create(dom, ctx, argv[0], uuid);',
+     '        if (retired < 0) return JS_EXCEPTION;\n'
+     '        return d_mse_url_create(dom, ctx, argv[0], uuid);'),
     # A retired window striking an entry of its origin.
     ('retired-blob-struck', BLOB_URL,
      '    if (retired != 0) {\n        JS_FreeCString(ctx, url);',

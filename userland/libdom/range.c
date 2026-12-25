@@ -820,12 +820,12 @@ static uint64_t rect_add_sat(uint64_t a, uint64_t b)
     return b > UINT64_MAX - a ? UINT64_MAX : a + b;
 }
 
-/* The rects of bytes [from, to) of Text node `n`, from the host: none for
- * a retired window, which has no layout (as Chrome's has none). 0, or -1
- * with the exception thrown. */
-static int text_rects(JSContext *ctx, Rects *r, const os64_html_node_t *n, size_t from, size_t to)
+/* The rects of bytes [from, to) of Text node `n`, from the host of `dom`,
+ * the binding whose document holds `n`: none for a retired window, which
+ * has no layout (as Chrome's has none). 0, or -1 with the exception
+ * thrown. */
+static int text_rects(os64_dom_t *dom, JSContext *ctx, Rects *r, const os64_html_node_t *n, size_t from, size_t to)
 {
-    os64_dom_t *dom = r->dom;
     if (dom->text_rects == NULL) return 0;
     double few[4 * 8];
     os64_dom_geometry_stats_t cost = {0};
@@ -877,17 +877,24 @@ static int text_rects(JSContext *ctx, Rects *r, const os64_html_node_t *n, size_
  * node, and add nothing. -1 with the exception thrown. */
 static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rects *r)
 {
-    /* A retired window has no layout, and its range none: one quiet act
-     * for the member, and none per node. A window that retires during the
-     * walk answers the same, its first refused door the act. */
-    d_owner_t owner = d_owner_look(dom, ctx);
+    /* The layout is that of the window whose document holds the
+     * boundaries, which may not be the one the range was made in: a range
+     * a removed frame made over the page's nodes still measures them, as
+     * Chrome 159's does (frames-f3 kit chrome_f36b_r.txt, RR range page
+     * bcr). A retired window has no layout, and a range over its nodes
+     * none: one quiet act for the member, and none per node. A window that
+     * retires during the walk answers the same, its first refused door the
+     * act. */
+    Bounds b = bounds_of(range);
+    os64_dom_t *at = d_owner(dom, b.start);
+    if (at == NULL) at = dom;
+    d_owner_t owner = d_owner_look(at, ctx);
     if (owner.is == D_OWNER_THROWN) return -1;
     if (owner.is == D_OWNER_INERT) {
-        d_quiet_act(dom);
+        d_quiet_act(at);
         r->count = 0;
         return 0;
     }
-    Bounds b = bounds_of(range);
     const os64_html_node_t *n = b.start;
     bool end_done = false;
     for (;;) {
@@ -895,12 +902,12 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
             size_t from = n == b.start ? os64_html_utf16_byte(n->text, n->text_len, b.start_offset) : 0;
             size_t to = n == b.end ? os64_html_utf16_byte(n->text, n->text_len, b.end_offset) : n->text_len;
             if (to < from) to = from;
-            if (text_rects(ctx, r, n, from, to) < 0) return -1;
+            if (text_rects(at, ctx, r, n, from, to) < 0) return -1;
             end_done = end_done || n == b.end;
         } else if (n->kind == OS64_HTML_ELEMENT && contained(&b, n) &&
                    (n->parent == NULL || !contained(&b, n->parent))) {
             os64_dom_geometry_t box;
-            if (d_geometry_read(dom, ctx, n, OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN) return -1;
+            if (d_geometry_read(at, ctx, n, OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN) return -1;
             if (box.boxed) {
                 if (rects_room(r, 1) < 0) {
                     d_error(ctx, "QuotaExceededError", "DOM range quota exceeded");
@@ -913,7 +920,7 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
                 v[3] = box.height;
             }
         }
-        if ((owner = d_owner_look(dom, ctx)).is != D_OWNER_LIVE) {
+        if ((owner = d_owner_look(at, ctx)).is != D_OWNER_LIVE) {
             r->count = 0;
             return owner.is == D_OWNER_INERT ? 0 : -1;
         }
@@ -930,8 +937,8 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
      * stops at a node not before the end: it is partly selected all the
      * same, its zero-width rect the answer. */
     if (!end_done && b.end->kind == OS64_HTML_TEXT && b.end != b.start && b.end_offset == 0) {
-        if (text_rects(ctx, r, b.end, 0, 0) < 0) return -1;
-        if ((owner = d_owner_look(dom, ctx)).is != D_OWNER_LIVE) {
+        if (text_rects(at, ctx, r, b.end, 0, 0) < 0) return -1;
+        if ((owner = d_owner_look(at, ctx)).is != D_OWNER_LIVE) {
             r->count = 0;
             return owner.is == D_OWNER_INERT ? 0 : -1;
         }

@@ -1369,16 +1369,15 @@ JSValue d_mse_lookup(os64_dom_t *dom, const char *url)
     return JS_UNDEFINED;
 }
 
-JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source)
+JSValue d_mse_url_create(os64_dom_t *dom, JSContext *ctx, JSValueConst source, const char *uuid)
 {
     struct DMseState *m = dom->mse;
     if (m == NULL || source_of(dom, source) == NULL) return JS_ThrowTypeError(ctx, "The argument is not a MediaSource");
     if (m->url_count >= MSE_URLS_MAX)
         return d_error(ctx, "QuotaExceededError", "The page names more MediaSources than its bound");
-    char origin[WAY_ORIGIN_TEXT_MAX], uuid[37];
+    char origin[WAY_ORIGIN_TEXT_MAX];
     if (!d_document_origin_text(dom, origin, sizeof(origin)))
         os64_strcopy(origin, sizeof(origin), "null");
-    if (!d_uuid_text(dom, ctx, uuid)) return JS_EXCEPTION;
     size_t cap = 5 + os64_strlen(origin) + 1 + 36 + 1;
     char *url = d_alloc(dom, cap);
     if (url == NULL) return JS_ThrowOutOfMemory(ctx);

@@ -4470,7 +4470,12 @@ static void door_inert_cases(door_settled_fn settled)
         "assert(inert.fired===0,'a retired window\\'s callback fired '+inert.fired+' times');"
         "assert(inert.queued===inert.queuedRows,'its microtasks ran '+inert.queued+' of '+inert.queuedRows);"
         "const r=inert.o.crypto.getRandomValues(new Uint8Array(16));"
-        "assert(r.length===16&&r.some(b=>b!==0),'a retired window\\'s randomness is filled');",
+        "assert(r.length===16&&r.some(b=>b!==0),'a retired window\\'s randomness is filled');"
+        /* Its key is made too, from a live member's entropy, and its promise
+         * answered: a key held by nothing the page keeps, so nothing is left
+         * behind. */
+        "const gk=inert.o.crypto.subtle.generateKey({name:'HMAC',hash:'SHA-256'},true,['sign']);"
+        "assert(typeof gk.then==='function','a retired window\\'s generateKey answers a promise');",
         "frames door inert: what the rows did, beyond their answers");
     /* The quiet acts: a door answer each, and a retired registration each,
      * counted once and in the cluster. */
@@ -4594,6 +4599,125 @@ static void door_inert_cases(door_settled_fn settled)
     door_close(&page);
     door_ranges = false;
     door_check(settled(), "frames door inert: teardown returns every allocation");
+}
+
+/* Every element a 100 by 50 box, every Text one 40 by 10 rect, and every
+ * property "100px": a measure that tells a live answer from a retired one. */
+static bool door_box_geometry(void *opaque, const os64_html_node_t *node, os64_dom_geometry_t *out)
+{
+    (void)opaque; (void)node;
+    *out = (os64_dom_geometry_t){.need = out->need, .boxed = true, .width = 100, .height = 50,
+        .offset_width = 100, .offset_height = 50, .client_width = 100, .client_height = 50};
+    return true;
+}
+
+static size_t door_box_text(void *opaque, const os64_html_node_t *node, size_t from, size_t to,
+    double *out, size_t cap, os64_dom_geometry_stats_t *cost)
+{
+    (void)opaque; (void)node; (void)from; (void)to; (void)cost;
+    if (cap < 1) return 1;
+    out[0] = 0; out[1] = 0; out[2] = 40; out[3] = 10;
+    return 1;
+}
+
+static bool door_box_style(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out)
+{
+    (void)opaque; (void)element;
+    for (int32_t prop = 0; os64_dom_computed_put(out, prop, "100px", 5); prop++) {
+    }
+    return true;
+}
+
+static void door_box_measure(os64_dom_t *binding)
+{
+    os64_dom_set_geometry(binding, door_box_geometry, NULL);
+    os64_dom_set_text_rects(binding, door_box_text, NULL);
+    os64_dom_set_computed(binding, door_box_style, NULL);
+}
+
+/* What a removed frame's members measure is decided by where the measured
+ * node lives: a Range the frame made over the page's nodes, an element the
+ * frame made and the page adopted, the frame's getComputedStyle and
+ * Element.prototype.getBoundingClientRect on the page's element, and a Range
+ * the removed frame's constructor makes all measure the page's layout, while
+ * the frame's own nodes measure nothing (frames-f3 kit chrome_f36b_r.txt,
+ * the RR rows). A boundary set in another tree collapses the range there,
+ * so a range's boundaries are one document's (RR range cross). */
+static void door_departed_measure_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_ranges = true;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door measure: parent");
+    os64_dom_child_t kid = door_child_showing(&page, &page.a, "https://a.test/first",
+        "<!doctype html><body><div id=fbox>frame text</div></body>", NULL);
+    door_box_measure(page.binding);
+    door_box_measure(kid.binding);
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, kid.binding,
+        door_find(page.document->document, "one"), "first", &out).context;
+    door_check(c1 != NULL, "frames door measure: a same-origin child");
+    static const char rows[] =
+        "globalThis.m={};const w=frames[0],fd=w.document,box=document.createElement('div');"
+        "box.textContent='page text';document.body.append(box);"
+        "const fbox=fd.getElementById('fbox'),ad=fd.createElement('div');document.body.append(ad);"
+        "const rP=new w.Range();rP.selectNode(box);"
+        "const rT=fd.createRange();rT.selectNodeContents(box.firstChild);"
+        "const rF=new w.Range();rF.selectNode(fbox);"
+        "const rX=new w.Range();rX.setStart(box,0);rX.setEnd(fbox,0);"
+        "const bcr=w.Element.prototype.getBoundingClientRect,R=w.Range,gcs=w.getComputedStyle;"
+        "m.rows={"
+        "'range page bcr':()=>rP.getBoundingClientRect().width,"
+        "'range page rects':()=>rP.getClientRects().length,"
+        "'range page text rects':()=>rT.getClientRects().length,"
+        "'range frame bcr':()=>rF.getBoundingClientRect().width,"
+        "'range frame rects':()=>rF.getClientRects().length,"
+        "'range cross':()=>rX.collapsed+' '+(rX.startContainer===fbox),"
+        "'adopted bcr':()=>ad.getBoundingClientRect().width,"
+        "'adopted offsetWidth':()=>ad.offsetWidth,"
+        "'adopted page style':()=>getComputedStyle(ad).width,"
+        "'adopted frame style':()=>gcs.call(w,ad).width,"
+        "'frame style on page box':()=>gcs.call(w,box).width,"
+        "'frame method on page box':()=>bcr.call(box).width,"
+        "'frame element bcr':()=>fbox.getBoundingClientRect().width,"
+        "'frame element style':()=>gcs.call(w,fbox).width,"
+        "'range made after':()=>{const r=new R();r.selectNode(box);return r.getBoundingClientRect().width}};"
+        "m.ask=()=>Object.keys(m.rows).map(k=>{let v;try{v=String(m.rows[k]())}catch(e){v='throws '+e.name}"
+        "return k+' = '+v});"
+        "m.check=(want,tag)=>{const got=m.ask(),w=want.split('; '),bad=got.filter((g,i)=>g!==w[i]);"
+        "assert(bad.length===0&&got.length===w.length,tag+': '+bad.join('; '))};";
+    door_run(page.realm, rows, "frames door measure: the frame's ranges, element and style taken");
+    /* An element and the Text inside it: a rect each. */
+    door_run(page.realm,
+        "m.check('range page bcr = 100; range page rects = 2; range page text rects = 1; range frame bcr = 100; "
+        "range frame rects = 2; range cross = true true; adopted bcr = 100; adopted offsetWidth = 100; "
+        "adopted page style = 100px; adopted frame style = 100px; frame style on page box = 100px; "
+        "frame method on page box = 100; frame element bcr = 100; frame element style = 100px; range made after = 100',"
+        "'live');",
+        "frames door measure: everything measures while the frame lives");
+    door_check(os64_dom_context_discard(c1, 1, true, &out) == OS64_JS_OK, "frames door measure: the frame is removed");
+    /* Retired: the page's nodes measure as before, the frame's nothing,
+     * and only a read of the frame's own nodes is the retired window's
+     * quiet act. */
+    static const char retired[] =
+        "range page bcr = 100; range page rects = 2; range page text rects = 1; range frame bcr = 0; "
+        "range frame rects = 0; range cross = true true; adopted bcr = 100; adopted offsetWidth = 100; "
+        "adopted page style = 100px; adopted frame style = 100px; frame style on page box = 100px; "
+        "frame method on page box = 100; frame element bcr = 0; frame element style = ; range made after = 100";
+    char check[2048];
+    snprintf(check, sizeof(check), "m.check('%s','retired');", retired);
+    uint64_t before = os64_dom_cluster_quiet_acts(page.cluster);
+    door_run(page.realm, check, "frames door measure: retired, the page's nodes still measure");
+    door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 4,
+        "frames door measure: retired, a quiet act for each read of the frame's own nodes");
+    /* Departed: the frame's providers are gone, and the answers stay. */
+    door_check(os64_dom_depart(kid.binding, &out) == OS64_JS_OK &&
+        os64_dom_depart_finish(kid.binding, &out) == OS64_JS_OK,
+        "frames door measure: the frame's departure finishes");
+    door_run(page.realm, check, "frames door measure: departed, the page's nodes still measure");
+    door_run(page.realm, "delete globalThis.m;", "frames door measure: the rows go");
+    door_close(&page);
+    door_ranges = false;
+    door_check(settled(), "frames door measure: teardown returns every allocation");
 }
 
 /* F3.7's second half: a member taken from another same-origin window acts
@@ -6803,12 +6927,18 @@ static void door_blob_owner_cases(door_settled_fn settled)
     door_blobs = os64_dom_blob_store_new(0);
     door_check(door_blobs && door_open(&page, true, true) && door_root(&page),
         "frames door blob owner mid-call: a page with a store");
-    os64_html_document_t *kid_doc = NULL;
+    door_media_source = true;
+    os64_html_document_t *kid_doc = NULL, *media_doc = NULL;
     os64_dom_child_t kid = door_child_showing(&page, &page.a, "https://a.test/first",
         "<!doctype html><body></body>", &kid_doc);
+    os64_dom_child_t media = door_child_showing(&page, &page.a, "https://a.test/second",
+        "<!doctype html><body></body>", &media_doc);
+    door_media_source = false;
     os64_dom_context_t *kc = os64_dom_context_create(page.cluster, page.context, kid.binding,
         door_find(page.document->document, "one"), "first", &out).context;
-    door_check(kc != NULL, "frames door blob owner mid-call: a frame");
+    os64_dom_context_t *mc = os64_dom_context_create(page.cluster, page.context, media.binding,
+        door_find(page.document->document, "two"), "second", &out).context;
+    door_check(kc != NULL && mc != NULL, "frames door blob owner mid-call: two frames");
     door_run(page.realm, "globalThis.kidURL=frames[0].URL;", "frames door blob owner mid-call: the page keeps its URL");
     door_run(kid.realm, make, "frames door blob owner mid-call: the frame names one");
     door_check(door_blob_count() == 1, "frames door blob owner mid-call: one entry");
@@ -6818,6 +6948,28 @@ static void door_blob_owner_cases(door_settled_fn settled)
         "frames door blob owner mid-call: the frame's createObjectURL as its entropy retires it");
     door_check(door_entropy_retires == NULL && os64_js_realm_is_retired(kid.realm) && door_blob_count() == 1,
         "frames door blob owner mid-call: retired, and the store as it was");
+    /* A MediaSource, named in MSE's registry and not the store, by the same
+     * rule: a window that retires while its UUID is drawn names nothing,
+     * and a retired one names nothing and asks for no entropy (blob_url.c
+     * create_url's MediaSource branch). */
+    door_run(media.realm,
+        "globalThis.ms=new MediaSource();"
+        "assert(URL.createObjectURL(ms).startsWith('blob:https://a.test/'),'a live window names its MediaSource');",
+        "frames door blob owner mid-call: the second frame names a MediaSource");
+    door_run(page.realm, "globalThis.mediaURL=frames[1].URL;globalThis.keptMS=frames[1].ms;",
+        "frames door blob owner mid-call: the page keeps its URL and its MediaSource");
+    door_entropy_retires = media.realm;
+    door_run(page.realm,
+        "assert(mediaURL.createObjectURL(keptMS)==='','a MediaSource named by a window gone mid-call');",
+        "frames door blob owner mid-call: the MediaSource's createObjectURL as its entropy retires the frame");
+    door_check(door_entropy_retires == NULL && os64_js_realm_is_retired(media.realm),
+        "frames door blob owner mid-call: the MediaSource's window retired by the read");
+    reads = door_entropy_reads;
+    door_run(page.realm,
+        "assert(mediaURL.createObjectURL(keptMS)==='','a retired window names a MediaSource');"
+        "delete globalThis.mediaURL;delete globalThis.keptMS;",
+        "frames door blob owner mid-call: a retired window's MediaSource createObjectURL");
+    door_check(door_entropy_reads == reads, "frames door blob owner mid-call: a retired MediaSource's name asks no entropy");
     door_close(&page);
     os64_dom_blob_store_free(door_blobs);
     door_blobs = NULL;
@@ -6906,6 +7058,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_receiver_cases(settled);
     door_receiver_window_cases(settled);
     door_inert_cases(settled);
+    door_departed_measure_cases(settled);
     door_storage_share_cases(settled, cut, cut_end);
     door_storage_event_cases(settled);
     door_storage_late_window_cases(settled);
