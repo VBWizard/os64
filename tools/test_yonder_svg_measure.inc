@@ -252,10 +252,21 @@ static void svg_measure_limit_cases(void)
  * and a read with any part of the key moved makes one again (counted on
  * the tables' own ledger). */
 static unsigned s_measure_tables;
+// What the measures hold between reads: allocations less frees.
+static long s_measure_live;
 static os64_geometry_status_t measure_table_alloc(void *ctx, size_t bytes, void **out)
 {
     ++s_measure_tables;
-    return svg_allocate(ctx, bytes, out);
+    os64_geometry_status_t status = svg_allocate(ctx, bytes, out);
+    if (status == OS64_GEOMETRY_OK)
+        ++s_measure_live;
+    return status;
+}
+static void measure_table_free(void *ctx, void *bytes, size_t size)
+{
+    if (bytes)
+        --s_measure_live;
+    svg_free(ctx, bytes, size);
 }
 typedef struct {
     yonder_svg_measures_t *m;
@@ -282,7 +293,9 @@ static void svg_measure_key_cases(void)
     r.tree = layout_current(g.page.way.doc, &r.env, &layouts, &us);
     os64_html_node_t *p = probe_id("p");
     r.node = p;
-    r.m = yonder_svg_measures_create(&(os64_geometry_memory_t){&g.page, measure_table_alloc, svg_free});
+    s_measure_live = 0;
+    r.m = yonder_svg_measures_create(&(os64_geometry_memory_t){&g.page, measure_table_alloc, measure_table_free});
+    long empty = s_measure_live;
     bool ok = r.tree && p && r.m;
     uint32_t zoom = r.env.zoom;
     check(ok && measure_read(&r, 7, zoom) && s_measure_tables == 1 && r.box[0] == 10 && r.box[2] == 20 &&
@@ -292,8 +305,8 @@ static void svg_measure_key_cases(void)
           "SVG measure scenes: another generation makes the table again");
     check(ok && measure_read(&r, 8, zoom + 100) && s_measure_tables == 1,
           "SVG measure scenes: another zoom makes the table again");
-    check(ok && measure_read(&r, 0, zoom) && s_measure_tables == 1 && measure_read(&r, 0, zoom) &&
-              s_measure_tables == 1,
+    check(ok && measure_read(&r, 0, zoom) && s_measure_tables == 1 && s_measure_live == empty &&
+              measure_read(&r, 0, zoom) && s_measure_tables == 1 && s_measure_live == empty,
           "SVG measure scenes: generation 0 keeps no table");
     // The root's content box as another layout would give it.
     flow_box_t *rb = ok ? (flow_box_t *)flow_box_for(r.tree, probe_id("root")) : NULL;
