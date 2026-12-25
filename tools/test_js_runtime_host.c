@@ -1134,6 +1134,7 @@ static void console_quiet_cases(void)
     status = console_page(&config,
         "hooks('count',function(){return console.count(prim())},'prim string:1');"
         "hooks('count valueOf',function(){return console.count({valueOf(){bump('valueOf');return 'V'}})},'0');"
+        "hooks('count cyclic',function(){var c=[1];c.push(c);return console.count(c)},'0');"
         "hooks('count Symbol',function(){return console.count(Symbol())},'0','!TypeError');"
         "hooks('count null proto',function(){return console.count(Object.create(null))},'0','!TypeError');"
         "hooks('count throws',function(){return console.count({toString(){bump('toString');throw Error()}})},"
@@ -1145,9 +1146,10 @@ static void console_quiet_cases(void)
         "hooks('timeStamp Symbol',function(){return console.timeStamp(Symbol())},'0','!TypeError');"
         "done()", &outcome);
     check(status == OS64_JS_OK, outcome.message);
-    check(console_output_is("P: 1\n[object Object]: 1\nTimer 'none' does not exist\n"
+    check(console_output_is("P: 1\n[object Object]: 1\n1,: 1\nTimer 'none' does not exist\n"
                             "Count for 'none' does not exist\n"),
-          "console: labels by ToString, a Symbol refused, profile and timeStamp write nothing");
+          "console: labels by ToString, a cyclic array's as its join (Chrome 159: it runs), a Symbol refused, "
+          "profile and timeStamp write nothing");
 
     /* The namespace as other browsers shape it. */
     status = console_page(&config,
@@ -2504,12 +2506,76 @@ static const char kJoinChrome[] =
     " cycle, length = 3891\nnested 100000 no cycle, length = !RangeError: Maximum call s"
     "tack size exceeded\nnested 1000 with cycle at the bottom, length = 3892\nDONE";
 
+/* What each element's toLocaleString is given and how the two
+ * toLocaleStrings read, as Chrome 159 answers (the frames-f3 kit's
+ * chrome_f318_tls.txt): the locales and the options, two arguments
+ * whatever the caller passed, to an Array's elements and a typed array's
+ * alike. These rows hold in a realm with Intl or without it. */
+static const char kJoinLocaleProbe[] =
+    "var rows=[];function row(k,f){var v;try{v=f();v=typeof v==='string'?JSON.stringify(v):String(v)}"
+    "catch(e){v='!'+(e&&e.name)+': '+(e&&e.message)}rows.push(k+' = '+v)}"
+    "function argc(){return{toLocaleString:function(){return arguments.length+':'+"
+    "[].map.call(arguments,function(a){return typeof a}).join('/')}}}"
+    "function typed(){var s=Number.prototype.toLocaleString;Number.prototype.toLocaleString=argc().toLocaleString;"
+    "try{return Uint8Array.prototype.toLocaleString.apply(new Uint8Array([1]),arguments)}"
+    "finally{Number.prototype.toLocaleString=s}}"
+    "row('arguments, none',function(){return[argc()].toLocaleString()});"
+    "row('arguments, one',function(){return[argc()].toLocaleString('de')});"
+    "row('arguments, two',function(){return[argc()].toLocaleString('de',{})});"
+    "row('arguments, three',function(){return[argc()].toLocaleString('de',{},3)});"
+    "row('typed arguments, none',function(){return typed()});"
+    "row('typed arguments, three',function(){return typed('de',{},3)});"
+    "row('not callable',function(){return[{toLocaleString:5}].toLocaleString()});"
+    "row('not callable, others',function(){var w=[];['s',{},null,undefined].forEach(function(f){"
+    "try{[{toLocaleString:f}].toLocaleString()}catch(e){w.push(e.name+': '+e.message)}});"
+    "var s=Number.prototype.toLocaleString;Number.prototype.toLocaleString=5;"
+    "try{new Uint8Array([1]).toLocaleString()}catch(e){w.push(e.name+': '+e.message)}"
+    "finally{Number.prototype.toLocaleString=s}return w.join(' ; ')});"
+    "row('holes',function(){return[1,,null,undefined,2].toLocaleString()});"
+    "row('length and name',function(){var f=Array.prototype.toLocaleString;return f.length+' '+f.name});"
+    "row('typed length and name',function(){var f=Object.getPrototypeOf(Uint8Array.prototype).toLocaleString;"
+    "return f.length+' '+f.name});"
+    "row('re-entry on array-like, result and reads',function(){var len=0,idx=0,o={get length(){len++;return 2}};"
+    "Object.defineProperty(o,0,{get:function(){idx++;return{toLocaleString:function(){"
+    "return 'I('+Array.prototype.toLocaleString.call(o)+')'}}}});"
+    "Object.defineProperty(o,1,{get:function(){idx++;return 'z'}});"
+    "return Array.prototype.toLocaleString.call(o)+' len '+len+' idx '+idx});"
+    "row('element toLocaleString getter reads',function(){var n=0,e={};Object.defineProperty(e,'toLocaleString',"
+    "{get:function(){n++;return function(){return 'e'}}});return[e,e].toLocaleString()+' '+n});"
+    "row('primitive this, strict',function(){var s=Number.prototype.toLocaleString;"
+    "Number.prototype.toLocaleString=function(){'use strict';return typeof this};"
+    "try{return[5].toLocaleString()}finally{Number.prototype.toLocaleString=s}});"
+    "globalThis.said=rows.join('\\n')";
+static const char kJoinLocaleChrome[] =
+    "arguments, none = \"2:undefined/undefined\"\narguments, one = \"2:string/undefined\"\n"
+    "arguments, two = \"2:string/object\"\narguments, three = \"2:string/object\"\n"
+    "typed arguments, none = \"2:undefined/undefined\"\ntyped arguments, three = \"2:string/object\"\n"
+    "not callable = !TypeError: number 5 is not a function\n"
+    "not callable, others = \"TypeError: string \\\"s\\\" is not a function ; TypeError: object is not a function ; "
+    "TypeError: object null is not a function ; TypeError: undefined is not a function ; "
+    "TypeError: number 5 is not a function\"\nholes = \"1,,,,2\"\n"
+    "length and name = \"0 toLocaleString\"\ntyped length and name = \"0 toLocaleString\"\n"
+    "re-entry on array-like, result and reads = \"I(),z len 2 idx 2\"\n"
+    "element toLocaleString getter reads = \"e,e 2\"\nprimitive this, strict = \"number\"";
+/* And with Intl installed, what Intl does with what it is given, an
+ * Array's elements and a typed array's alike (the same capture). */
+static const char kJoinIntlProbe[] =
+    "var o={style:'currency',currency:'EUR'},n=0,t=0,c={get style(){n++;return 'decimal'}},"
+    "d={get style(){t++;return 'decimal'}};[1,2,3].toLocaleString('en',c);new Uint8Array([1,2,3]).toLocaleString('en',d);"
+    "globalThis.said=[[1234.5].toLocaleString('en',o),new Float64Array([1234.5]).toLocaleString('en',o),"
+    "new BigInt64Array([12345n]).toLocaleString('en',o),[12345n].toLocaleString('en',o),"
+    "[1234.5,new Date(0),null,'x'].toLocaleString('en-US',{timeZone:'UTC'}),n,t].join(' ; ')";
+static const char kJoinIntlChrome[] =
+    "\xe2\x82\xac" "1,234.50 ; \xe2\x82\xac" "1,234.50 ; \xe2\x82\xac" "12,345.00 ; \xe2\x82\xac" "12,345.00 ; "
+    "1,234.5,1/1/1970, 12:00:00 AM,,x ; 3 ; 3";
+
 /* A runtime for the join's cases: room for a 100,000-deep nest of arrays
  * and a stack budget a 1,000-deep join fits in under the sanitizers
  * (join_cycle_cases gives the thread the stack), in the v8 dialect, with
- * `F` the global of a second realm. */
+ * `F` the global of a second realm; with `intl`, both realms have Intl
+ * installed, as every realm yonder runs does. */
 #define JOIN_STACK_BYTES (16u << 20)
-static os64_js_runtime_t *join_runtime(void)
+static os64_js_runtime_t *join_runtime(bool intl)
 {
     os64_js_config_t config = fixture_config();
     config.limits.memory_bytes = 64u << 20;
@@ -2525,12 +2591,16 @@ static os64_js_runtime_t *join_runtime(void)
     bool ready = context != NULL && other_context != NULL &&
                  JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0 &&
                  JS_SetErrorDialect(other_context, JS_ERROR_DIALECT_V8) == 0;
+    if (ready && intl)
+        ready = os64_js_install_intl(runtime, "en-US", &outcome) == OS64_JS_OK &&
+                os64_js_realm_install_intl(other, "en-US", &outcome) == OS64_JS_OK;
     if (ready) {
         JSValue global = JS_GetGlobalObject(context);
         ready = JS_SetPropertyStr(context, global, "F", JS_GetGlobalObject(other_context)) >= 0;
         JS_FreeValue(context, global);
     }
-    check(ready, "join: a runtime with a second realm in the v8 dialect");
+    check(ready, intl ? "join: a runtime with a second realm in the v8 dialect, Intl in both"
+                      : "join: a runtime with a second realm in the v8 dialect");
     if (!ready) {
         os64_js_destroy(runtime);
         return NULL;
@@ -2554,16 +2624,64 @@ static char *join_said(os64_js_runtime_t *runtime, const char *script)
     return copy;
 }
 
-static void *join_cycle_thread(void *unused)
+/* `script`'s `said` against `chrome`, its differences printed whole. */
+static void join_rows(os64_js_runtime_t *runtime, bool intl, const char *script, const char *chrome,
+                      const char *what)
 {
-    (void)unused;
-    os64_js_runtime_t *runtime = join_runtime();
-    if (!runtime) return NULL;
-    char *said = join_said(runtime, kJoinProbe);
-    check(said != NULL && strcmp(said, kJoinChrome) == 0, "join: every row of the probe answers as Chrome 159's");
-    if (said != NULL && strcmp(said, kJoinChrome) != 0) fprintf(stderr, "join said:\n%s\n", said);
+    char *said = join_said(runtime, script);
+    check(said != NULL && strcmp(said, chrome) == 0, what);
+    if (said == NULL || strcmp(said, chrome) != 0)
+        fprintf(stderr, "join (%s) said:\n%s\n", intl ? "Intl installed" : "no Intl", said ? said : "(nothing)");
     free(said);
+}
+
+/* A join's way out takes its frame out, each proved by a join of the same
+ * object that follows it at once from the same call depth: a frame left
+ * behind still names the object there, so that join would answer "". Each
+ * case has a runtime of its own, freed before anything else joins, since
+ * what a frame left behind names is the dead stack's to keep or lose (the
+ * engine asserts at the free that no frame is left). */
+static const struct { const char *script, *said, *what; } kJoinWaysOut[] = {
+    {"var a=[3,4];globalThis.said=a.join(a.join())", "33,44",
+     "join: an Array's join that returns takes its frame out"},
+    {"var t=new Uint8Array([1,2]);globalThis.said=t.join(t.join())", "11,22",
+     "join: a typed array's join that returns takes its frame out"},
+    {"var s=true,f=[1,{toString:function(){if(s){s=false;throw new Error('x')}return 'E'}}];"
+     "try{f.join()}catch(e){}globalThis.said=f.join()", "1,E",
+     "join: an Array's join that throws takes its frame out"},
+    {"var u=true,g=new Uint8Array([5]),L=Number.prototype.toLocaleString;"
+     "Number.prototype.toLocaleString=function(){if(u){u=false;throw new Error('y')}return 'G'};"
+     "try{g.toLocaleString()}catch(e){}globalThis.said=g.toLocaleString();Number.prototype.toLocaleString=L", "G",
+     "join: a typed array's join that throws takes its frame out"},
+};
+
+/* The cases, in realms with Intl installed or without it (`*intl`): the
+ * same functions run in both, so the same rows hold. */
+static void *join_cycle_thread(void *with_intl)
+{
+    const bool intl = *(const bool *)with_intl;
+    os64_js_runtime_t *runtime;
+    for (size_t i = 0; i < sizeof(kJoinWaysOut) / sizeof(kJoinWaysOut[0]); i++) {
+        runtime = join_runtime(intl);
+        if (!runtime) return NULL;
+        char *said = join_said(runtime, kJoinWaysOut[i].script);
+        check(said != NULL && strcmp(said, kJoinWaysOut[i].said) == 0, kJoinWaysOut[i].what);
+        free(said);
+        os64_js_destroy(runtime);
+    }
+    runtime = join_runtime(intl);
+    if (!runtime) return NULL;
+    join_rows(runtime, intl, kJoinProbe, kJoinChrome, "join: every row of the probe answers as Chrome 159's");
     os64_js_destroy(runtime);
+    runtime = join_runtime(intl);
+    if (!runtime) return NULL;
+    join_rows(runtime, intl, kJoinLocaleProbe, kJoinLocaleChrome,
+              "join: the toLocaleStrings hand each element the locales and the options, as Chrome 159's");
+    if (intl)
+        join_rows(runtime, intl, kJoinIntlProbe, kJoinIntlChrome,
+                  "join: Intl formats an Array's elements and a typed array's with what they are handed");
+    os64_js_destroy(runtime);
+    char *said;
 
     /* What no script can catch takes the receiver out too. A native's
      * uncatchable throw from an element leaves the script, and the same
@@ -2571,7 +2689,7 @@ static void *join_cycle_thread(void *unused)
      * end the runtime, which is freed with no join left in its realm (the
      * engine asserts it at the free). */
     os64_js_outcome_t outcome;
-    runtime = join_runtime();
+    runtime = join_runtime(intl);
     if (!runtime) return NULL;
     check(install_native(runtime, "stop", console_stop) >= 0, "join: the stopping native");
     check(execute_fixture(runtime, "var s=true,a=[1,{toString:function(){if(s){s=false;stop()}return 'E'}}];a.push(a);"
@@ -2593,7 +2711,7 @@ static void *join_cycle_thread(void *unused)
     check(said != NULL && strcmp(said, "!t ; 1,2 ; !u|x,x") == 0, "join: a typed array's join that throws leaves the set");
     free(said);
     os64_js_destroy(runtime);
-    runtime = join_runtime();
+    runtime = join_runtime(intl);
     if (!runtime) return NULL;
     clock_step = 1000;
     check(execute_fixture(runtime, "var a=[1,{toString:function(){for(;;){}}}];a.push(a);a.join()", &outcome) ==
@@ -2601,7 +2719,7 @@ static void *join_cycle_thread(void *unused)
           "join: the interrupt inside an element's toString ends the join");
     clock_step = 0;
     os64_js_destroy(runtime);
-    runtime = join_runtime();
+    runtime = join_runtime(intl);
     if (!runtime) return NULL;
     check(execute_fixture(runtime, "var a=[1,{toString:function(){var k=[];for(;;)k.push(new Array(4096).fill(1))}}];"
                                    "a.push(a);a.join()", &outcome) == OS64_JS_LIMIT &&
@@ -2613,17 +2731,21 @@ static void *join_cycle_thread(void *unused)
 
 /* The cases on a thread whose stack holds the runtimes' budget and a
  * margin past it, so the 100,000-deep join meets the engine's own stack
- * check and never the thread's end. */
+ * check and never the thread's end: once in realms without Intl and once
+ * with it installed. */
 static void join_cycle_cases(void)
 {
-    pthread_attr_t attributes;
-    pthread_t thread;
-    bool ran = pthread_attr_init(&attributes) == 0 &&
-               pthread_attr_setstacksize(&attributes, JOIN_STACK_BYTES + (16u << 20)) == 0 &&
-               pthread_create(&thread, &attributes, join_cycle_thread, NULL) == 0;
-    if (ran) pthread_join(thread, NULL);
-    pthread_attr_destroy(&attributes);
-    check(ran, "join: the cases' thread runs");
+    static const bool kIntl[] = {false, true};
+    for (size_t i = 0; i < sizeof(kIntl) / sizeof(kIntl[0]); i++) {
+        pthread_attr_t attributes;
+        pthread_t thread;
+        bool ran = pthread_attr_init(&attributes) == 0 &&
+                   pthread_attr_setstacksize(&attributes, JOIN_STACK_BYTES + (16u << 20)) == 0 &&
+                   pthread_create(&thread, &attributes, join_cycle_thread, (void *)&kIntl[i]) == 0;
+        if (ran) pthread_join(thread, NULL);
+        pthread_attr_destroy(&attributes);
+        check(ran, "join: the cases' thread runs");
+    }
 }
 
 /* Math.hypot as V8 computes it (libjs patch 0060, CHROME_LIKE.md § 5

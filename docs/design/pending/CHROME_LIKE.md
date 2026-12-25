@@ -1595,6 +1595,16 @@ itself is `1,`) where it used to overflow the stack (frames-f3 kit
 - **Every way out of the join takes the receiver out**: a return, a
   throw, the interrupt, the memory limit and a native's uncatchable
   throw, so the next join of the same array reads it whole.
+- **One implementation, in every realm**: `Array.prototype.toLocaleString`
+  and the typed arrays' are the engine's whether Intl is installed or
+  not. They hand each element's `toLocaleString` the locales and the
+  options, two arguments whatever the caller passed, as ECMA-402 has it
+  (`[1234.5].toLocaleString('en', {style: 'currency', currency: 'EUR'})`
+  is `€1,234.50`, from an Array or a `Float64Array`), and under the `v8`
+  dialect an element whose `toLocaleString` is no function throws in
+  V8's words for a builtin's callee: its typeof, then a primitive's value (`number 5 is not
+  a function`, `string "s" is not a function`, `object is not a
+  function`) (the kit's `chrome_f318_tls.txt`).
 
 How deep a nest of arrays without a cycle can join is the stack's, not
 this rule's: Chrome joins one 3,000 deep and not one 10,000 deep, with
@@ -1610,11 +1620,15 @@ realm for the whole call (`JS_NewCFunction3`), which is what makes that
 an invariant: a frame removed or navigated in the middle of its own join
 leaves its realm alive until the join has returned.
 
-Tests: `tools/test_js_runtime_host.sh` (`join_cycle_cases`: the kit's
-probe in a realm and a second realm beside Chrome's rows, and a join
-ended by the interrupt, the memory limit and an uncatchable throw;
-`tools/test_js_join_host.sh` runs it alone), `tools/test_js_join_mutants.py`
-(each rule broken), `tools/test_js_prepare.py` (0067), the DOM host's
+Tests: `tools/test_js_runtime_host.sh` (`join_cycle_cases`, once in
+realms without Intl and once with it installed: the kit's probe in a
+realm and a second realm beside Chrome's rows, what the elements are
+handed and Intl's formatting of it, a join that returns or throws
+followed by a join of the same object, and a join ended by the interrupt,
+the memory limit and an uncatchable throw; the console cases' cyclic
+label; `tools/test_js_join_host.sh` runs the join's cases alone), `tools/test_js_join_mutants.py`
+(each rule broken), `tools/test_js_prepare.py` (0067), test262's
+`Array/prototype/toLocaleString` directories (`tools/test262_host.sh`), the DOM host's
 `frames-door` part (a frame's own join of its own array, the frame
 removed, navigated or its realm retired by the host while the join runs,
 the kit's `chrome_f318_ret.txt`) and its `worker` part (a cyclic join in

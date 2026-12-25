@@ -143,7 +143,7 @@ it); a present one that misbehaves is rule 1's worse case.
 | `Intl.Locale` — parsing and canonicalizing a BCP 47 tag, its parts; `maximize`/`minimize` by CLDR's likely subtags for the English tags and every `und` row, and the identity for any other tag the data lacks (the algorithm's own answer when no row matches: `new Intl.Locale("de-DE").maximize()` is `de-DE`) | 15 hosts; every constructor's locale argument is parsed the same way; primer-react's RelativeTime constructs one in render |
 | `Intl.Segmenter` — every granularity (grapheme, word, sentence), `segment`, `containing`, the iterator, `isWordLike`; UAX #29's rules at the engine's Unicode version, in C (SEGMENTER.md, 2026-11-07) | 6 hosts that test for it and ask for word or sentence, and one that constructs it at module scope untested; booked here until a page broke on its absence |
 | `Intl.getCanonicalLocales`, `Intl.supportedValuesOf` | small, and the second answers truly what the data holds |
-| The redefined built-ins: `Date.prototype.toLocaleString`/`DateString`/`TimeString`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Array.prototype.toLocaleString` (unchanged in shape, its elements' now honoured) | 32 hosts; as § 1 says, wrong silently today |
+| The redefined built-ins: `Date.prototype.toLocaleString`/`DateString`/`TimeString`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`; `Array.prototype.toLocaleString` and the typed arrays' are the engine's own, which hand each element the locales and the options (libjs patch 0067, CHROME_LIKE.md CL.41), so Intl does not redefine them | 32 hosts; as § 1 says, wrong silently today |
 
 | Booked, absent (a feature test answers `undefined`) | Why it waits |
 |---|---|

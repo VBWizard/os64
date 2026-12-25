@@ -761,8 +761,10 @@ only once all of it is made, so a refused allocation or a failed definition
 leaves no `Intl`. As the script's last step it redefines the built-ins
 ECMA-402 redefines (`Date.prototype.toLocaleString` and its date and time
 halves, `Number`'s and `BigInt`'s `toLocaleString`,
-`Array.prototype.toLocaleString`, `String.prototype.localeCompare`,
-`toLocaleUpperCase` and `toLocaleLowerCase`); every refusal that can come
+`String.prototype.localeCompare`, `toLocaleUpperCase` and
+`toLocaleLowerCase`). `Array.prototype.toLocaleString` and the typed
+arrays' stay the engine's, which hand each element the locales and the
+options (§ A join's cycle check); every refusal that can come
 before that step (a default locale the data does not hold among them)
 leaves them as they were, and any after it (an allocation refused, the
 setup deadline, a cancel) is the runtime's sticky failure. Its script captures the built-ins it calls
@@ -1757,9 +1759,14 @@ Patch 0067 gives each context the set of objects its joins are joining,
 as V8 keeps it, in every context and dialect: `Array.prototype.join`,
 `toLocaleString` and the typed arrays' two answer the empty string for a
 receiver their own realm is joining already (CHROME_LIKE.md § 5 CL.41).
-It adds no export. A context is freed with no join in progress, which
-`JS_FreeContext` asserts: the join's function object holds its realm for
-the whole call.
+The two toLocaleStrings hand each element's `toLocaleString` the locales
+and the options, two arguments whatever the caller passed, as ECMA-402
+has them, so the Intl install leaves them in place and a realm with Intl
+runs these same functions; under the v8 dialect an element whose
+`toLocaleString` is no function throws in V8's words for a builtin's
+callee (`number 5 is not a function`). It adds no export. A context is
+freed with no join in progress, which `JS_FreeContext` asserts: the join's
+function object holds its realm for the whole call.
 
 ### Named "not a function"
 

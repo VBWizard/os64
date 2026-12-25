@@ -365,6 +365,10 @@ class PrepareTests(unittest.TestCase):
                       'fail:\n    js_join_leave(ctx, &frame);\n', source)
         self.assertIn('    assert(js_rc(ctx)->ref_count == 0);\n    /* os64: a join\'s function object holds its realm',
                       source)
+        # Both toLocaleStrings hand each element the locales and the options.
+        self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
+        self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
+                      source)
         header = (self.root / 'prepared/quickjs.h').read_text()
         self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
 
