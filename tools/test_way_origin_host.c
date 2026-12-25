@@ -1813,17 +1813,18 @@ static void mixed_content(void)
     req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "http://b.test/");
     expect("151 and blocked at the hop", hop(&q, "http://b.test/", &why) == WAY_HOP_REFUSED && why == WAY_REFUSE_MIXED, NULL);
     // 152: an opaque page (a sandboxed frame's) prohibits nothing by its
-    // own origin, and is prohibited when a document holding it is https
-    // (Mixed Content § 4.3), which the caller says; a trustworthy address
-    // still goes.
+    // own origin, and is prohibited when its context prohibits mixed
+    // content (Mixed Content § 4.3: an https document holding it, or an
+    // https page it was made for), which the caller says; a trustworthy
+    // address still goes.
     req(&q, "data:text/html,x", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "http://b.test/");
     expect("152 opaque page alone", q.r.origin.opaque && hop(&q, "http://b.test/", &why) == WAY_HOP_OPAQUE, NULL);
     req(&q, "data:text/html,x", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "http://b.test/");
-    q.r.ancestors_prohibit_mixed = true;
+    q.r.prohibits_mixed = true;
     expect("152 under an https ancestor, blocked",
            hop(&q, "http://b.test/", &why) == WAY_HOP_REFUSED && why == WAY_REFUSE_MIXED, NULL);
     req(&q, "data:text/html,x", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "http://127.0.0.1/");
-    q.r.ancestors_prohibit_mixed = true;
+    q.r.prohibits_mixed = true;
     expect("152 and loopback still goes", hop(&q, "http://127.0.0.1/", &why) == WAY_HOP_OPAQUE, NULL);
 }
 

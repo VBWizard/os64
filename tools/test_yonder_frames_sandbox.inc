@@ -97,7 +97,7 @@ static const char *const SANDBOX_WINDOW_NAV_REFUSED =
 static const char *const SANDBOX_WINDOW_CLOSE_REFUSED =
     "FAILED navigation: refused: a sandboxed document asked to close a window it did not open";
 static const char *const SANDBOX_POPUP_REFUSED =
-    "FAILED window: refused: a sandboxed frame without allow-popups asked to open a window";
+    "FAILED window: refused: a sandboxed document without allow-popups asked to open a window";
 
 /* The leaf `l` (the page's first frame, sandboxed by `attr`) asked to do
  * `what`: what it says, after the frames settle. */
@@ -594,7 +594,7 @@ static void frames_sandbox_cases(void) {
             const yonder_fetch_job_t *asked=NULL;
             for (int i=0;i<nrequest_jobs;i++)
                 if (os64_streq(request_jobs[i].job->url,"http://plain.test/x")) asked=request_jobs[i].job;
-            check(asked!=NULL && asked->request.origin.opaque && asked->request.ancestors_prohibit_mixed==(k==0),
+            check(asked!=NULL && asked->request.origin.opaque && asked->request.prohibits_mixed==(k==0),
                   k==0 ? "frames sandbox: an opaque frame's fetch under an https page is prohibited mixed content"
                        : "frames sandbox: and under an http page it is not");
             frames_load_drop();

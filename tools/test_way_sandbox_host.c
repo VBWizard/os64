@@ -9,10 +9,12 @@
 // HTML's five whitespace characters splits, a vertical tab, U+00A0 and a
 // comma do not); case; whole-token matching (a prefix or a suffix of a real
 // token lifts nothing); duplicates; a very long value; NULL and ""; a
-// value read no further than its length; the union. Each value is parsed
-// from a buffer of exactly its own length, so a read past it is ASan's.
-// The token rows match Chrome 159's capture (chrome_f33a.txt's parse and
-// idl rows).
+// value read no further than its length; the union. Each attribute value
+// is parsed from a buffer of exactly its own length, so a read past it is
+// ASan's. The token rows match Chrome 159's capture (chrome_f33a.txt's parse and
+// idl rows). Then a response's Content-Security-Policy sandbox
+// (way_csp_sandbox_hear) and the one maker of a document's word
+// (way_sandbox_document).
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -75,6 +77,134 @@ static const struct {
     {"allow-storage-access-by-user-activation", WAY_SANDBOX_STORAGE_ACCESS},
     {"allow-same-site-none-cookies", WAY_SANDBOX_SAME_SITE_NONE},
 };
+
+// ── A response's Content-Security-Policy sandbox ────────────────────────
+//
+// way_csp_sandbox_hear, each name and value from a buffer of exactly its
+// own length. The rows are Chrome 159's (f319 captures: rep1's f_two,
+// f_comma, f_dup, f_dup2, f_other2, f_ro, f_case, f_tab, f_empty; rep5's
+// and rep6's parser edges).
+
+static uint32_t hear(uint32_t word, const char *name, const char *value)
+{
+    size_t nl = strlen(name);
+    char *n = malloc(nl != 0 ? nl : 1);
+    memcpy(n, name, nl);
+    char *v = NULL;
+    size_t vl = value != NULL ? strlen(value) : 0;
+    if (value != NULL) {
+        v = malloc(vl != 0 ? vl : 1);
+        memcpy(v, value, vl);
+    }
+    uint32_t got = way_csp_sandbox_hear(word, n, nl, v, vl);
+    free(v);
+    free(n);
+    return got;
+}
+
+static uint32_t csp(const char *value)
+{
+    return hear(0, "Content-Security-Policy", value);
+}
+
+#define SA (ALL & ~(WAY_SANDBOX_SCRIPTS | WAY_SANDBOX_AUTOMATIC))
+#define SAS (SA & ~WAY_SANDBOX_ORIGIN)
+
+static void csp_cases(void)
+{
+    expect("csp: sandbox allow-scripts", csp("sandbox allow-scripts") == SA);
+    expect("csp: sandbox alone is the whole word", csp("sandbox") == ALL);
+    expect("csp: no sandbox directive is nothing", csp("img-src *; script-src 'self'") == 0);
+    expect("csp: other directives beside it change nothing", csp("img-src *; sandbox allow-scripts") == SA);
+    expect("csp: an empty value is nothing", csp("") == 0);
+
+    // The header's name: exact, case-insensitive.
+    expect("csp: the name's case does not matter",
+           hear(0, "content-security-policy", "sandbox allow-scripts") == SA &&
+           hear(0, "CONTENT-SECURITY-POLICY", "sandbox allow-scripts") == SA);
+    expect("csp: Report-Only is another header",
+           hear(0, "Content-Security-Policy-Report-Only", "sandbox allow-scripts") == 0);
+    expect("csp: a name longer by one is another header",
+           hear(0, "Content-Security-Policy2", "sandbox allow-scripts") == 0);
+    expect("csp: a name shorter by one is another header",
+           hear(0, "Content-Security-Polic", "sandbox allow-scripts") == 0);
+    expect("csp: another header's value is not read", hear(0, "X-Frame-Options", "sandbox") == 0);
+    expect("csp: another header leaves the word alone", hear(SA, "X-Frame-Options", "sandbox") == SA);
+    expect("csp: no name", way_csp_sandbox_hear(SA, NULL, 0, "sandbox", 7) == SA);
+
+    // A line the reader could not keep is closed.
+    expect("csp: an unread line is the whole word", hear(0, "Content-Security-Policy", NULL) == ALL);
+    expect("csp: an unread Report-Only line is nothing", hear(0, "Content-Security-Policy-Report-Only", NULL) == 0);
+
+    // The directive's name: whole, case-insensitive.
+    expect("csp: the directive's case does not matter", csp("SANDBOX allow-scripts") == SA);
+    expect("csp: tokens through the attribute's parser",
+           csp("sandbox ALLOW-SCRIPTS Allow-Same-Origin") == SAS);
+    expect("csp: sandboxed is not the directive", csp("sandboxed allow-scripts") == 0);
+    expect("csp: sandbox-x is not the directive", csp("sandbox-x allow-scripts") == 0);
+    expect("csp: sandbo is not the directive", csp("sandbo allow-scripts") == 0);
+    expect("csp: a directive whose name only ends in sandbox", csp("xsandbox allow-scripts") == 0);
+
+    // Whitespace and empty pieces.
+    expect("csp: a tab ends the directive's name", csp("sandbox\tallow-scripts") == SA);
+    expect("csp: tabs around it", csp("\tsandbox\tallow-scripts\t") == SA);
+    expect("csp: leading and trailing spaces", csp("   sandbox allow-scripts   ") == SA);
+    expect("csp: empty directives are skipped", csp(";;sandbox allow-scripts;") == SA);
+    expect("csp: empty policies are skipped", csp(" , ,sandbox allow-scripts, ") == SA);
+    expect("csp: the value ends at the semicolon", csp("sandbox allow-scripts;allow-same-origin") == SA);
+    expect("csp: the value ends at the comma", csp("sandbox allow-scripts,allow-same-origin") == SA);
+    expect("csp: a bare sandbox before a semicolon", csp("sandbox;img-src *") == ALL);
+
+    // First directive in a policy; every policy counts.
+    expect("csp: the first sandbox in a policy is read", csp("sandbox allow-scripts allow-same-origin; sandbox allow-scripts") == SAS);
+    expect("csp: the first, the other way round", csp("sandbox allow-scripts; sandbox allow-scripts allow-same-origin") == SA);
+    expect("csp: a repeat after a bare sandbox is not read", csp("sandbox; sandbox allow-scripts") == ALL);
+    expect("csp: a comma starts a policy whose own first counts",
+           csp("sandbox allow-scripts allow-same-origin, sandbox allow-scripts") == SA);
+    expect("csp: policies are unioned whatever their order",
+           csp("sandbox allow-scripts, sandbox allow-scripts allow-same-origin") == SA);
+    expect("csp: one policy without it changes nothing", csp("img-src *, sandbox allow-scripts allow-same-origin") == SAS);
+
+    // Lines are unioned by the caller's fold.
+    uint32_t w = hear(0, "Content-Security-Policy", "sandbox allow-scripts allow-same-origin");
+    w = hear(w, "Content-Security-Policy", "sandbox allow-scripts");
+    expect("csp: two lines are unioned", w == SA);
+    w = 0;
+    for (int i = 0; i < 100; i++)
+        w = hear(w, "Content-Security-Policy", "sandbox allow-scripts allow-same-origin");
+    w = hear(w, "Content-Security-Policy", "sandbox allow-scripts");
+    expect("csp: a hundred lines and one", w == SA);
+    expect("csp: a line without it keeps the word", hear(SA, "Content-Security-Policy", "img-src *") == SA);
+
+    // A long value: the directive after 2,000 unknown tokens.
+    size_t cap = 16 + 2000 * 6 + 16;
+    char *line = malloc(cap);
+    size_t n = 0;
+    memcpy(line + n, "sandbox ", 8);
+    n += 8;
+    for (int i = 0; i < 2000; i++) {
+        memcpy(line + n, "x-yz ", 5);
+        n += 5;
+    }
+    memcpy(line + n, "allow-scripts", 13);
+    n += 13;
+    expect("csp: a long line", way_csp_sandbox_hear(0, "Content-Security-Policy", 23, line, n) == SA);
+    // The length bounds the read.
+    expect("csp: a value is read no further than its length",
+           way_csp_sandbox_hear(0, "Content-Security-Policy", 23, "sandbox allow-scripts", 7) == ALL);
+    free(line);
+
+    // The one maker.
+    expect("document: a top with no response word is unsandboxed", way_sandbox_document(0, NULL, 0, 0) == 0);
+    expect("document: a top takes its response's word", way_sandbox_document(0, NULL, 0, SA) == SA);
+    expect("document: the attribute and the response, the stricter per flag",
+           way_sandbox_document(0, "allow-scripts allow-same-origin", 31, SA) == SA);
+    expect("document: the response cannot grant what the attribute refuses",
+           way_sandbox_document(0, "allow-scripts", 13, SAS) == SA);
+    expect("document: the holder's word stays", way_sandbox_document(SA, NULL, 0, SAS) == SA);
+    expect("document: the holder and the attribute alone",
+           way_sandbox_document(0, "allow-forms", 11, 0) == (ALL & ~WAY_SANDBOX_FORMS));
+}
 
 int main(void)
 {
@@ -199,6 +329,8 @@ int main(void)
            (way_sandbox_union(frame, parent) & WAY_SANDBOX_FORMS) != 0);
     expect("no sandbox under no sandbox is none", way_sandbox_union(0, 0) == 0);
     expect("the union with no sandbox is the word", way_sandbox_union(frame, 0) == frame);
+
+    csp_cases();
 
     printf("way sandbox: %d checks, %d failed\n", checks, failures);
     return failures != 0;

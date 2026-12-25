@@ -176,7 +176,9 @@ struct yonder_media {
     // A blob: address's entry (BLOB_URLS.md), held for the session: each
     // loader job holds it too, and answers from it.
     struct os64_dom_blob *blob;
-    char *page_url;
+    way_origin_t origin;            // what its requests ask as (yonder_media_request_t)
+    bool prohibits_mixed;           // ... and whether mixed content is prohibited to them
+    char *referrer;                 // the address its Referer is made from; NULL for none
     const char *agent;              // borrowed (yonder_media_request_t)
     const way_identity_t *identity;
     uint64_t page;
@@ -807,7 +809,8 @@ static bool loader_start(yonder_media_t *m, uint64_t from)
     m->asked_from = from;
     m->heard = (MediaHeard){.from = from};
     m->headed = false;
-    way_origin_of(m->page_url, m->page != 0 ? m->page : 1, &job->request.origin);
+    job->request.origin = m->origin;
+    job->request.prohibits_mixed = m->prohibits_mixed;
     // HTML's CORS settings attribute: none is no-cors with credentials,
     // anonymous is cors same-origin, use-credentials is cors with them.
     job->request.mode = m->cors == OS64_DOM_MEDIA_NO_CORS ? WAY_MODE_NO_CORS : WAY_MODE_CORS;
@@ -817,7 +820,8 @@ static bool loader_start(yonder_media_t *m, uint64_t from)
     job->request.policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
     os64_strcopy(job->request.method, sizeof(job->request.method), "GET");
     os64_url_t to;
-    if (os64_url_parse(m->url, &to) != OS64_URL_OK || !way_referrer(m->page_url, &to, job->referrer, sizeof(job->referrer)))
+    if (m->referrer == NULL || os64_url_parse(m->url, &to) != OS64_URL_OK ||
+        !way_referrer(m->referrer, &to, job->referrer, sizeof(job->referrer)))
         job->referrer[0] = '\0';
     job->jar = s_env.jar;
     job->preflight = s_env.preflight;
@@ -1236,7 +1240,7 @@ static void session_free(yonder_media_t *m)
     os64_free(m->named);
     os64_dom_blob_release(m->blob);
     yonder_net_tap_done(m->tap);
-    os64_free(m->page_url);
+    os64_free(m->referrer);
     os64_free(m);
 }
 
@@ -1261,11 +1265,13 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     m->url = copy_text(r->url);
     m->blob = os64_dom_blob_hold(r->blob);
     m->tap = yonder_net_tap_like(r->tap);
-    m->page_url = copy_text(r->page_url != NULL ? r->page_url : "about:blank");
+    m->origin = r->origin;
+    m->prohibits_mixed = r->prohibits_mixed;
+    m->referrer = r->referrer != NULL ? copy_text(r->referrer) : NULL;
     m->picture = r->picture;
     os64_strcopy(m->element, sizeof(m->element), r->element != NULL ? r->element : (r->picture ? "video" : "audio"));
     m->named = copy_text(r->named != NULL ? r->named : r->url);
-    if (m->url == NULL || m->page_url == NULL || m->named == NULL || os64_bell_make(&m->bell) != 0 ||
+    if (m->url == NULL || (r->referrer != NULL && m->referrer == NULL) || m->named == NULL || os64_bell_make(&m->bell) != 0 ||
         (r->fed && os64_media_fed_create(&m->fed) != 0)) {
         session_free(m);
         return NULL;

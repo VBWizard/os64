@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a response's sandbox, what the page asks as</title>
+<!-- frames-csp-sandbox.html's page that asks: served with
+     ?csp=sandbox%20allow-scripts its origin is null, so a fetch of its own
+     address is a cross-origin request this server does not allow, and a
+     link from it sends no Referer. Sent no line, the same fetch is
+     answered and the link's next page names this one. -->
+<body style="margin:0;background:#e3e6d8;font:17px sans-serif">
+<main style="max-width:900px;margin:24px auto;padding:0 24px">
+<h1 style="font-size:30px">What a page asks as</h1>
+<p id="origin">script did not run</p>
+<p id="fetch">-</p>
+<p id="referrer">-</p>
+<p><a href="frames-csp-asks.html">Follow this link</a> to the same page sent
+no line: it says, on its <i>came from</i> line, which page the link named.</p>
+<p><a href="frames-csp-sandbox.html">Back to the page of a response's sandbox</a></p>
+</main>
+<script>
+function say(id, text) { document.getElementById(id).textContent = text; console.log(text); }
+say('origin', 'origin: ' + self.origin);
+say('referrer', 'came from: ' + (document.referrer || '(no page named)'));
+fetch(location.pathname).then(function (r) { say('fetch', 'a fetch of its own address: answered ' + r.status); },
+                              function (e) { say('fetch', 'a fetch of its own address: refused (' + e.name + ')'); });
+</script>

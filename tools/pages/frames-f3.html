@@ -48,6 +48,13 @@ and two forms you press Send in, one without <code>allow-forms</code>
 is another origin, which the page may not read, so its first two lines
 say they are not checked (the frame's own text says what it did) and the
 title counts the other lines.</li>
+<li><a href="frames-csp-sandbox.html">frames-csp-sandbox.html</a>
+(<i>served</i>): frames and pages sandboxed by their response's
+<code>Content-Security-Policy: sandbox</code> line rather than by an
+attribute. After about two seconds it shows six lines; below them are
+three links to pages sandboxed by themselves, each saying what it should
+show. As a local file no line is sent, and its one line says it was not
+checked.</li>
 <li><a href="frames-born-load.html">frames-born-load.html</a>: an
 iframe with no address (none, empty, spaces or <code>about:blank</code>)
 hears its blank document's load where it is inserted, one inserted with an

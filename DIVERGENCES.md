@@ -383,6 +383,19 @@ page's script can see them.
   `chrome_f315.txt`, `fi`), and for an address of a scheme it does not
   know aborts it and keeps it, as after a 204 (`ex`). yonder's other
   refusals before the start were not captured.
+- **A `Content-Security-Policy` line too long to read sandboxes with no
+  allowances.** libfetch reads a header line of `HTTP_LINE_MAX` (8256
+  bytes) at most and offers a longer one by name with no value; yonder
+  cannot tell what such a line allows, so a document whose response
+  carries one is sandboxed with every flag (`way_csp_sandbox_hear`,
+  IFRAME.md § Sandbox, as built in F3.19). Chrome 159 reads the line and
+  honours its allowances at 12 KB and at 68 KB (the frames-f3 kit's f319
+  captures; about 290 KB is a network error there), so a page sent a
+  sandbox line between the two sizes runs its scripts, or keeps its
+  origin, in Chrome and not in yonder. Failing closed was chosen over
+  raising the line limit for one header: a refusal a page did not ask for
+  breaks the page, while an allowance it did not ask for would be the
+  escape the sandbox exists to stop.
 - **The parser's iframe with no `src`, or `about:blank`, hears its `load`
   where the parse stops, not where the iframe is.** Other browsers fire
   that `load` at the insertion: inside the call for a script's, and, for

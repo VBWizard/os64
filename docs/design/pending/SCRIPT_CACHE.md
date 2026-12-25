@@ -65,7 +65,7 @@ asset (a font from a CDN, a common library) is fetched once per site rather
 than once. It is decided now because it changes every entry's key, which is
 cheap while the cache is young and a migration later.
 
-`way_hooks_t` gains the partition (`hooks_ask` already learns the page's
+`way_hooks_t` gains the partition (`hooks_ask_from` already learns the page's
 address); `way_fetch_whole` keys by it; the entry format becomes version 2,
 and a version 1 entry reads as a miss and is swept as it ages. 7a's
 companions follow their entries' keys unchanged — a companion is named by
