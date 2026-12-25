@@ -107,6 +107,9 @@ static const DModernRow kModern[] = {
     /* AUDIO_YONDER.md § Y.6: navigator.mediaSession, after the row above,
      * whose Navigator.prototype it joins. */
     {(const char *const[]){"MediaSession", "MediaMetadata", NULL}, d_media_session_install, NULL},
+    /* HTML § 6.4.3: UserActivation, after the window objects' row too; a
+     * worker has the interface and no navigator member. */
+    {(const char *const[]){"UserActivation", NULL}, d_user_activation_install, kSame},
     /* VIDEO.md § 9: the Fullscreen API, members of Element's and Document's
      * prototypes and none of window's, so the row lists no name (as P1-Da's
      * document row). */

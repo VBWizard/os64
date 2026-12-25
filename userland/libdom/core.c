@@ -2040,6 +2040,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->hit = NULL; dom->hit_opaque = NULL;
     dom->text_rects = NULL; dom->text_rects_opaque = NULL;
     dom->user_agent = NULL; dom->user_agent_opaque = NULL;
+    os64_memset(&dom->user_activation, 0, sizeof(dom->user_activation));
     os64_memset(&dom->cookies, 0, sizeof(dom->cookies));
     os64_memset(&dom->view, 0, sizeof(dom->view));
     dom->computed = NULL; dom->computed_opaque = NULL;

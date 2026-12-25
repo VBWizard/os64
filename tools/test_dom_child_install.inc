@@ -112,8 +112,41 @@ static void child_install_publish(ChildInstallFixture *f, os64_dom_child_t child
     check(JS_SetPropertyStr(ctx,global,name,JS_GetGlobalObject(other))>=0,"child install: explicitly publish after commit");
     JS_FreeValue(ctx,global);
 }
+/* A removed frame's navigator.userActivation, kept by its parent, answers
+ * false for both once the frame has departed, and its provider is asked no
+ * more (kit frames-f3/click CLICK3_STATE.md, U14). */
+static void child_activation_case(void)
+{
+    ChildInstallFixture f;
+    if (!child_install_open(&f,OS64_JS_TEARDOWN_FATAL,true)) { child_install_close(&f,OS64_JS_TEARDOWN_FATAL); return; }
+    os64_js_outcome_t out;
+    f.pending=child_install_document();
+    os64_dom_child_t child=child_install_attempt(&f,&out);
+    child_install_unconsumed(&f.pending,child);
+    if (child.state==OS64_DOM_CHILD_ACTIVE) {
+        child_install_publish(&f,child,"C");
+        os64_dom_user_activation_t provider={.opaque=NULL,.state=activation_state_of};
+        activation_host=(__typeof__(activation_host)){.answer=true,.active=true,.been=true};
+        os64_dom_set_user_activation(child.binding,&provider);
+        realm_script(f.parent,STORAGE_ASSERT "globalThis.k=C.navigator.userActivation;"
+            "assert(k!==navigator.userActivation&&k instanceof C.UserActivation,'the frame\\'s own object');"
+            "assert(k.isActive===true&&k.hasBeenActive===true,'the frame\\'s provider answers');"
+            "assert(navigator.userActivation.isActive===false,'the parent has no provider');",
+            "child install: a frame's userActivation, read from its parent");
+        check(os64_dom_depart(child.binding,&out)==OS64_JS_OK && os64_dom_depart_finish(child.binding,&out)==OS64_JS_OK,
+              "child install: the frame departs");
+        unsigned asked=activation_host.asked;
+        realm_script(f.parent,STORAGE_ASSERT
+            "assert(k.isActive===false&&k.hasBeenActive===false,'a departed frame\\'s kept object: false');",
+            "child install: a departed frame's userActivation answers false (U14)");
+        check(activation_host.asked==asked,"child install: a departed frame's provider is not asked");
+    } else check(false,"child install: the activation case's frame installed");
+    child_install_close(&f,OS64_JS_TEARDOWN_FATAL);
+}
+
 static void dom_child_install_cases(void)
 {
+    child_activation_case();
     for (int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;++policy) {
         ChildInstallFixture f;
         if (!child_install_open(&f,policy,true)) { child_install_close(&f,policy); continue; }

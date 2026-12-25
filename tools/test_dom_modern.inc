@@ -140,6 +140,72 @@ static char *modern_chain_shape(DomFixture *f)
     return copy;
 }
 
+/* navigator.userActivation (window.c), its shape as Chrome 159's (kit
+ * frames-f3/click CLICK3_STATE.md, U1) and its answers the provider's, asked
+ * at every read. */
+static struct { bool answer, active, been; unsigned asked; } activation_host;
+static bool activation_state_of(void *opaque, bool *active, bool *been)
+{
+    (void)opaque;
+    activation_host.asked++;
+    *active = activation_host.active;
+    *been = activation_host.been;
+    return activation_host.answer;
+}
+static void dom_user_activation_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MODERN_ASSERT
+        "assert(typeof UserActivation==='function'&&UserActivation.length===0,'the interface');"
+        "var g=Object.getOwnPropertyDescriptor(globalThis,'UserActivation');"
+        "assert(g.writable&&!g.enumerable&&g.configurable,'its global');"
+        "var t1=false,t2=false;try{new UserActivation()}catch(x){t1=x instanceof TypeError}"
+        "try{UserActivation()}catch(x){t2=x instanceof TypeError}assert(t1&&t2,'not constructible');"
+        "var P=UserActivation.prototype;"
+        "assert(Object.getOwnPropertyNames(P).sort().join()==='constructor,hasBeenActive,isActive',"
+        "Object.getOwnPropertyNames(P).join());"
+        "['hasBeenActive','isActive'].forEach(function(n){var d=Object.getOwnPropertyDescriptor(P,n);"
+        "assert(typeof d.get==='function'&&d.set===undefined&&d.enumerable&&d.configurable,n+': a getter');"
+        "assert(d.get.name==='get '+n,n+': its name '+d.get.name);"
+        "var t=false;try{d.get.call({})}catch(x){t=x instanceof TypeError}assert(t,n+': a plain this');"
+        "t=false;try{d.get.call(navigator)}catch(x){t=x instanceof TypeError}assert(t,n+': another object');});"
+        "var n=Object.getOwnPropertyDescriptor(Navigator.prototype,'userActivation');"
+        "assert(n&&typeof n.get==='function'&&n.set===undefined&&n.enumerable&&n.configurable,'the member');"
+        "assert(!Object.getOwnPropertyDescriptor(navigator,'userActivation'),'on the prototype');"
+        "var u=navigator.userActivation;"
+        "assert(u===navigator.userActivation&&u instanceof UserActivation,'one object');"
+        "assert(Object.getPrototypeOf(u)===P&&Object.getOwnPropertyNames(u).length===0,'no own names');"
+        "assert(Object.prototype.toString.call(u)==='[object UserActivation]'&&JSON.stringify(u)==='{}','its tag');"
+        "assert(u.isActive===false&&u.hasBeenActive===false,'no provider: false');",
+        "user activation: the interface and the member");
+
+    os64_dom_user_activation_t provider = {.opaque = NULL, .state = activation_state_of};
+    activation_host = (__typeof__(activation_host)){.answer = true, .active = true, .been = true};
+    os64_dom_set_user_activation(f.binding, &provider);
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===true&&u.hasBeenActive===true,'the provider answers');",
+        "user activation: the provider's answer");
+    check(activation_host.asked == 2, "user activation: the provider asked at each read");
+    activation_host.active = false;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===true,'transient gone');",
+        "user activation: nothing kept between reads");
+    activation_host.active = true;
+    activation_host.answer = false;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===false,'declined');",
+        "user activation: a provider that declines answers false");
+    activation_host.answer = true;
+    os64_dom_set_user_activation(f.binding, NULL);
+    unsigned asked = activation_host.asked;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===false,'removed');",
+        "user activation: no provider after removal");
+    check(activation_host.asked == asked, "user activation: a removed provider is not asked");
+    fixture_free(&f);
+}
+
 static void dom_modern_cases(void)
 {
     check(os64_dom_default_options().modern, "modern: the switch is on unless a host turns it off");

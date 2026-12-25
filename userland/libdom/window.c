@@ -2326,6 +2326,74 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     return result;
 }
 
+/* NAVIGATOR.USERACTIVATION (HTML § 6.4.3, the UserActivation interface):
+ * one object a window, [SameObject], whose two getters ask the host's
+ * provider at every read, since the answer moves with time and with other
+ * windows' input. The getters answer for the window whose prototype holds
+ * them. A window that has departed (a removed frame's, a page that has
+ * left) answers false and false, as Chrome 159's kept object does (kit
+ * frames-f3/click CLICK3_STATE.md, U14): its departure detached the
+ * provider, and a binding that no longer delivers is not asked. So does a
+ * window with no provider, or one whose provider declines to answer. A
+ * worker has the interface object and no navigator member (U1). */
+static JSClassID activation_slot;
+
+static JSValue activation_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)argc, (void)argv;
+    if (JS_GetClassID(self) != os64_js_class_id(&activation_slot))
+        return JS_ThrowTypeError(ctx, "Expected a UserActivation");
+    JSClassID id;
+    os64_dom_t *dom = JS_GetAnyOpaque(data[0], &id);
+    bool active = false, been = false;
+    if (dom != NULL && dom->user_activation.state != NULL && d_provider_enter(dom)) {
+        if (!dom->user_activation.state(dom->user_activation.opaque, &active, &been)) active = been = false;
+        d_provider_leave(dom);
+    }
+    return JS_NewBool(ctx, magic == 1 ? active : been);
+}
+
+static JSValue navigator_activation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                    JSValue *data)
+{
+    (void)self, (void)argc, (void)argv, (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    return dom->user_activation_object != NULL ? JS_DupValue(ctx, dom->user_activation_object->value)
+                                               : JS_UNDEFINED;
+}
+
+int d_user_activation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    static const JSClassDef kClass = {.class_name = "UserActivation"};
+    JSClassID id = os64_js_class_id(&activation_slot);
+    JSValue prototype;
+    if (d_interface_class(dom, ctx, global, id, &kClass, &prototype) < 0 ||
+        d_accessor(dom, ctx, prototype, "hasBeenActive", activation_member, 0, false) < 0 ||
+        d_accessor(dom, ctx, prototype, "isActive", activation_member, 1, false) < 0)
+        return -1;
+    if (d_is_worker(dom) || dom->navigator == NULL) return 0;
+    dom->user_activation_object = d_retain(dom, ctx, JS_NewObjectClass(ctx, (int)id));
+    if (dom->user_activation_object == NULL) return -1;
+    /* A member of Navigator.prototype, which the window objects' row made
+     * navigator's own prototype level. */
+    JSValue navigator_prototype = JS_GetPrototype(ctx, dom->navigator->value);
+    if (JS_IsException(navigator_prototype)) return -1;
+    int done = d_accessor(dom, ctx, navigator_prototype, "userActivation", navigator_activation, 0, false);
+    JS_FreeValue(ctx, navigator_prototype);
+    return done;
+}
+
+void os64_dom_set_user_activation(os64_dom_t *dom, const os64_dom_user_activation_t *provider)
+{
+    if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
+    if (provider != NULL)
+        dom->user_activation = *provider;
+    else
+        os64_memset(&dom->user_activation, 0, sizeof(dom->user_activation));
+}
+
 /* SCRIPT ELEMENTS. */
 
 static bool ascii_space(unsigned char c)

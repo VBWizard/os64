@@ -603,9 +603,10 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 // document in a new window ends it (frame_commit), as a new Window has had
 // no activation, and one in the window kept keeps it (frame_commit_kept).
 // The host of each ancestor's document that has one is noted as activated
-// now; `c`'s own is noted by the dispatch its input goes through
-// (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's
-// Page by page_touch_note.
+// now, and no other host: `c`'s own is noted by the dispatch its input
+// goes through (yonder_frame_pointer_fire, yonder_frame_input_fire), which
+// also notifies the windows of `c`'s origin (scripts.c activation_notify),
+// and the root's Page by page_touch_note.
 static void frames_touch(Page *c)
 {
     int64_t now = (int64_t)yonder_now_us();

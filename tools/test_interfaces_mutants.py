@@ -1179,6 +1179,19 @@ mutants = [
     ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM_CLICK,)),
     ('host-submit-composed-never', EVENT_C, '    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);',
      '    if (kind == D_UI_SUBMIT) return false;', (DOM_CLICK, SCRIPTS)),
+    # navigator.userActivation (CLICK-3): one object a window, its getters
+    # refusing another object and asking the provider at every read.
+    ('ua-object-each-read', WINDOW_C,
+     '    return dom->user_activation_object != NULL ? JS_DupValue(ctx, dom->user_activation_object->value)',
+     '    return dom->user_activation_object != NULL ? JS_NewObjectClass(ctx, (int)os64_js_class_id(&activation_slot))',
+     (DOM_CLICK,)),
+    ('ua-getter-any-this', WINDOW_C, '    if (JS_GetClassID(self) != os64_js_class_id(&activation_slot))',
+     '    if (false)', (DOM_CLICK,)),
+    ('ua-decline-ignored', WINDOW_C,
+     '        if (!dom->user_activation.state(dom->user_activation.opaque, &active, &been)) active = been = false;',
+     '        (void)dom->user_activation.state(dom->user_activation.opaque, &active, &been);', (DOM_CLICK,)),
+    ('ua-worker-navigator', WINDOW_C, '    if (d_is_worker(dom) || dom->navigator == NULL) return 0;',
+     '    if (dom->navigator == NULL) return 0;', ('tools/test_dom_host.sh --part worker',)),
     # The window's own focus and blur are plain Events, whatever the host named.
     ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
      '        window_focus.kind = ev->kind;', (DOM_CLICK,)),
