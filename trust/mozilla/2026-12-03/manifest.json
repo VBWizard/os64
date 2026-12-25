@@ -1,7 +1,7 @@
 {
   "source": "https://curl.se/ca/cacert.pem",
-  "source_date": "2026-08-13",
-  "source_sha256": "f66dff1bdf8f96060b8177976f8b7d9254bc89bc4db933d769f7384d28480bc9",
+  "source_date": "2026-12-03",
+  "source_sha256": "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12",
   "accepted": [
     {
       "subject": "C = GB, ST = Greater Manchester, L = Salford, O = COMODO CA Limited, CN = COMODO ECC Certification Authority",
@@ -54,16 +54,6 @@
       "policy": "OK"
     },
     {
-      "subject": "C = NO, O = Buypass AS-983163327, CN = Buypass Class 2 Root CA",
-      "der_sha256": "9a114025197c5bb95d94e63d55cd43790847b646b23cdf11ada4a00eff15fb48",
-      "policy": "OK"
-    },
-    {
-      "subject": "C = NO, O = Buypass AS-983163327, CN = Buypass Class 3 Root CA",
-      "der_sha256": "edf7ebbca27a2a384d387b7d4010c666e2edb4843e4c29b4ae1d5b9332e6b24d",
-      "policy": "OK"
-    },
-    {
       "subject": "C = DE, O = T-Systems Enterprise Services GmbH, OU = T-Systems Trust Center, CN = T-TeleSec GlobalRoot Class 3",
       "der_sha256": "fd73dad31c644ff1b43bef0ccdda96710b9cd9875eca7e31707af3e96d522bbd",
       "policy": "OK"
@@ -99,18 +89,8 @@
       "policy": "OK"
     },
     {
-      "subject": "C = BM, O = QuoVadis Limited, CN = QuoVadis Root CA 1 G3",
-      "der_sha256": "8a866fd1b276b57e578e921c65828a2bed58e9f2f288054134b7f1f4bfc9cc74",
-      "policy": "OK"
-    },
-    {
       "subject": "C = BM, O = QuoVadis Limited, CN = QuoVadis Root CA 2 G3",
       "der_sha256": "8fe4fb0af93a4d0d67db0bebb23e37c71bf325dcbcdd240ea04daf58b47e1840",
-      "policy": "OK"
-    },
-    {
-      "subject": "C = BM, O = QuoVadis Limited, CN = QuoVadis Root CA 3 G3",
-      "der_sha256": "88ef81de202eb018452e43f864725cea5fbd1fc2d9d205730709c5d8b8690f46",
       "policy": "OK"
     },
     {
@@ -171,6 +151,11 @@
     {
       "subject": "C = CN, O = China Financial Certification Authority, CN = CFCA EV ROOT",
       "der_sha256": "5cc3d78e4e1d5e45547a04e6873e64f90cf9536d1ccc2ef800f355c4c5fd70fd",
+      "policy": "OK"
+    },
+    {
+      "subject": "C = CH, O = WISeKey, OU = OISTE Foundation Endorsed, CN = OISTE WISeKey Global Root GB CA",
+      "der_sha256": "6b9c08e86eb0f767cfad65cd98b62149e5494a67f5845e7bd1ed019f27b86bd6",
       "policy": "OK"
     },
     {
@@ -259,6 +244,11 @@
       "policy": "OK"
     },
     {
+      "subject": "C = CH, O = WISeKey, OU = OISTE Foundation Endorsed, CN = OISTE WISeKey Global Root GC CA",
+      "der_sha256": "8560f91c3624daba9570b5fea0dbe36ff11a8323be9486854fb3f34a5571198d",
+      "policy": "OK"
+    },
+    {
       "subject": "C = CN, O = UniTrust, CN = UCA Global G2 Root",
       "der_sha256": "9bea11c976fe014764c1be56a6f914b5a560317abd9988393382e5161aa0493c",
       "policy": "OK"
@@ -269,33 +259,23 @@
       "policy": "OK"
     },
     {
-      "subject": "C = FR, O = Dhimyotis, OU = 0002 48146308100036, CN = Certigna Root CA",
-      "der_sha256": "d48d3d23eedb50a459e55197601c27774b9d7b18c94d5a059511a10250b93168",
-      "policy": "OK"
-    },
-    {
       "subject": "C = IN, OU = emSign PKI, O = eMudhra Technologies Limited, CN = emSign Root CA - G1",
       "der_sha256": "40f6af0346a99aa1cd1d555a4e9cce62c7f9634603ee406615833dc8c8d00367",
       "policy": "OK"
     },
     {
-      "subject": "C = IN, OU = emSign PKI, O = eMudhra Technologies Limited, CN = emSign ECC Root CA - G3",
-      "der_sha256": "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b",
-      "policy": "OK"
-    },
-    {
-      "subject": "C = US, OU = emSign PKI, O = eMudhra Inc, CN = emSign Root CA - C1",
-      "der_sha256": "125609aa301da0a249b97a8239cb6a34216f44dcac9f3954b14292f2e8c8608f",
-      "policy": "OK"
-    },
-    {
-      "subject": "C = US, OU = emSign PKI, O = eMudhra Inc, CN = emSign ECC Root CA - C3",
-      "der_sha256": "bc4d809b15189d78db3e1d8cf4f9726a795da1643ca5f1358e1ddb0edc0d7eb3",
-      "policy": "OK"
-    },
-    {
       "subject": "C = HK, ST = Hong Kong, L = Hong Kong, O = Hongkong Post, CN = Hongkong Post Root CA 3",
       "der_sha256": "5a2fc03f0c83b090bbfa40604b0988446c7636183df9846e17101a447fb8efd6",
+      "policy": "OK"
+    },
+    {
+      "subject": "C = US, O = Microsoft Corporation, CN = Microsoft ECC Root Certificate Authority 2017",
+      "der_sha256": "358df39d764af9e1b766e9c972df352ee15cfac227af6ad1d70e8e4a6edcba02",
+      "policy": "OK"
+    },
+    {
+      "subject": "C = US, O = Microsoft Corporation, CN = Microsoft RSA Root Certificate Authority 2017",
+      "der_sha256": "c741f70f4b2a8d88bf2e71c14122ef53ef10eba0cfa5e64cfa20f418853073e0",
       "policy": "OK"
     },
     {
@@ -586,30 +566,70 @@
       "policy": "SAN"
     },
     {
-      "subject": "C = CH, O = WISeKey, OU = OISTE Foundation Endorsed, CN = OISTE WISeKey Global Root GB CA",
-      "der_sha256": "6b9c08e86eb0f767cfad65cd98b62149e5494a67f5845e7bd1ed019f27b86bd6",
-      "policy": "EXTENSION"
-    },
-    {
-      "subject": "C = CH, O = WISeKey, OU = OISTE Foundation Endorsed, CN = OISTE WISeKey Global Root GC CA",
-      "der_sha256": "8560f91c3624daba9570b5fea0dbe36ff11a8323be9486854fb3f34a5571198d",
-      "policy": "EXTENSION"
-    },
-    {
-      "subject": "C = US, O = Microsoft Corporation, CN = Microsoft ECC Root Certificate Authority 2017",
-      "der_sha256": "358df39d764af9e1b766e9c972df352ee15cfac227af6ad1d70e8e4a6edcba02",
-      "policy": "EXTENSION"
-    },
-    {
-      "subject": "C = US, O = Microsoft Corporation, CN = Microsoft RSA Root Certificate Authority 2017",
-      "der_sha256": "c741f70f4b2a8d88bf2e71c14122ef53ef10eba0cfa5e64cfa20f418853073e0",
-      "policy": "EXTENSION"
-    },
-    {
       "subject": "C = ES, CN = Autoridad de Certificacion Firmaprofesional CIF A62634068",
       "der_sha256": "57de0583efd2b26e0361da99da9df4648def7ee8441c3b728afa9bcde0f9b26a",
       "policy": "ANCHOR"
     }
   ],
-  "bundle_sha256": "84731395ad8a9bbcd9cc09c68fc03c91be32be6b328760f5c0da657dafa87101"
+  "history_since": "2026-08-13",
+  "removed_upstream": [
+    {
+      "subject": "C = NO, O = Buypass AS-983163327, CN = Buypass Class 2 Root CA",
+      "der_sha256": "9a114025197c5bb95d94e63d55cd43790847b646b23cdf11ada4a00eff15fb48",
+      "spki_sha256": "5955ae291574a931342cf7450e16652ede1e0fb3097e1571dfac11c915601564",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = NO, O = Buypass AS-983163327, CN = Buypass Class 3 Root CA",
+      "der_sha256": "edf7ebbca27a2a384d387b7d4010c666e2edb4843e4c29b4ae1d5b9332e6b24d",
+      "spki_sha256": "b03d87b056d08cc9d4e675ef19ca83ab53532168a8258598be72e6d85c7dd7c1",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = BM, O = QuoVadis Limited, CN = QuoVadis Root CA 1 G3",
+      "der_sha256": "8a866fd1b276b57e578e921c65828a2bed58e9f2f288054134b7f1f4bfc9cc74",
+      "spki_sha256": "86a68f050034126a540d39db2c5f917ef66a94fb9619fa1ecd827cea46ba0cb0",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = BM, O = QuoVadis Limited, CN = QuoVadis Root CA 3 G3",
+      "der_sha256": "88ef81de202eb018452e43f864725cea5fbd1fc2d9d205730709c5d8b8690f46",
+      "spki_sha256": "f3438e23b3ce532522facf307923f58fd18608e9ba7addc30e952b43c49616c3",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = FR, O = Dhimyotis, OU = 0002 48146308100036, CN = Certigna Root CA",
+      "der_sha256": "d48d3d23eedb50a459e55197601c27774b9d7b18c94d5a059511a10250b93168",
+      "spki_sha256": "8e8046ec4cac015a507ce0d2d0154a4b40e8e42b3165cfa546571435112d17e5",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = IN, OU = emSign PKI, O = eMudhra Technologies Limited, CN = emSign ECC Root CA - G3",
+      "der_sha256": "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b",
+      "spki_sha256": "8d417db2dd8bf5e3084d1e3f196d583849d81bdd4c00c70b9d39369e96b8c782",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = US, OU = emSign PKI, O = eMudhra Inc, CN = emSign Root CA - C1",
+      "der_sha256": "125609aa301da0a249b97a8239cb6a34216f44dcac9f3954b14292f2e8c8608f",
+      "spki_sha256": "b7408b4d2be0238ba37004dd34e276c6019bd2f24c9db7d4980f5f6c359a4bcc",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    },
+    {
+      "subject": "C = US, OU = emSign PKI, O = eMudhra Inc, CN = emSign ECC Root CA - C3",
+      "der_sha256": "bc4d809b15189d78db3e1d8cf4f9726a795da1643ca5f1358e1ddb0edc0d7eb3",
+      "spki_sha256": "eabc185c4e82d942b1a5978ba3c0181487d6b3b9974e5c49f72f6d0bd9637150",
+      "last_snapshot": "2026-08-13",
+      "policy_then": "OK"
+    }
+  ],
+  "added_upstream": [],
+  "bundle_sha256": "e2283a19eac7755662799aa0a096001e83cd42314fd8dcbf240cba94eb66fc46"
 }
