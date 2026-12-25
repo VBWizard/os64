@@ -232,7 +232,8 @@ void h_free(HDoc *d, void *ptr)
  *   may be borrowing what is now elsewhere. A pin taken after the
  *   departure saw none of it.
  * A node's owner document changes from one member to another in
- * os64_html_adopt, which records the departure (d_left); the parser's links
+ * os64_html_adopt, which records the departure (d_left) unless what moves
+ * is a lone node no pin could have read (dom.c, may_be_borrowed); the parser's links
  * across members are the verbs' insert, which adopts (tree.c, attach), and
  * h_link refuses to change a node's member. Document-local revisions remain
  * independent for change readers. */

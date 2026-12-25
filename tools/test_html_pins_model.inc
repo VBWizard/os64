@@ -19,7 +19,13 @@
  * records), an input with a `form` attribute (its explicit inputs) and a
  * shadow root (its slot tables). An arrival in a member's arena is opened,
  * mostly with such nodes, its html element perhaps removed by a verb, and
- * abandoned, which makes a document unit beside the html's. */
+ * abandoned, which makes a document unit beside the html's.
+ *
+ * The first member is still being parsed when the walk begins: its parser
+ * is fed between the verbs' steps, so the parser adds to elements a verb
+ * may have moved into another member, grows texts a pin can see, takes
+ * back what its adoption agency names and fosters out of tables, until a
+ * step finishes or abandons it. Its arrivals wait until it is done. */
 typedef struct {
     const HNode *node;
     os64_html_node_kind_t kind;
@@ -48,8 +54,9 @@ static bool pm_member[PM_DOCS];
 static uint64_t pm_left[PM_DOCS];       /* the epoch after the latest departure the model saw */
 static PinSnap pm_snaps[PM_SNAPS];
 static os64_html_parser_t *pm_arrival[PM_DOCS];
+static os64_html_parser_t *pm_parser;   /* the first member's, until a step ends it */
 static os64_html_group_t *pm_group;
-static size_t pm_held_tested, pm_departures, pm_arrivals;
+static size_t pm_held_tested, pm_departures, pm_arrivals, pm_feeds, pm_made;
 
 static uint64_t pm_epoch(int doc)
 {
@@ -167,6 +174,61 @@ static void pm_precision(uint32_t seed, unsigned step)
     check(!pm_unheld, "pins model seed %u step %u: %zu blocks and %zu units kept that no pin holds",
           seed, step, blocks, pm_unheld - blocks);
 }
+/* What a feed moved out of a member, by the definition a pin needs: a node
+ * that was in the member's tree, which its snapshots read, and is in
+ * another member's after the feed (the adoption agency, fostering, adding
+ * to an element a verb carried away). A node the parser makes and gives
+ * to another member without its ever being in the tree is none. A node is
+ * known again by its address, arena and serial, which no later node of
+ * that arena shares, so a freed node's slot reused is not mistaken. */
+typedef struct {
+    const HNode *n;
+    const HDoc *arena;
+    uint32_t serial;
+    int doc;
+} PmSeen;
+static size_t pm_seen_tree(int doc, PmSeen *out, size_t at, size_t cap)
+{
+    const HNode *root = pm_docs[doc]->document;
+    for (const HNode *n = root; n && at < cap; n = pm_next(root, n))
+        out[at++] = (PmSeen){n, h_meta(n)->allocation_owner, h_meta(n)->serial, doc};
+    return at;
+}
+static size_t pm_tree_size(int doc)
+{
+    size_t count = 0;
+    const HNode *root = pm_docs[doc]->document;
+    for (const HNode *n = root; n; n = pm_next(root, n)) count++;
+    return count;
+}
+static void pm_feed(const char *f)
+{
+    size_t cap = 0;
+    for (int i = 0; i < PM_DOCS; i++)
+        if (pm_member[i]) cap += pm_tree_size(i);
+    PmSeen *before = malloc((cap ? cap : 1) * sizeof(*before));
+    size_t had = 0;
+    for (int i = 0; i < PM_DOCS; i++)
+        if (pm_member[i]) had = pm_seen_tree(i, before, had, cap);
+    os64_html_parser_feed(pm_parser, f, strlen(f));
+    bool left[PM_DOCS] = {false};
+    for (int j = 0; j < PM_DOCS; j++) {
+        if (!pm_member[j]) continue;
+        const HNode *root = pm_docs[j]->document;
+        for (const HNode *n = root; n; n = pm_next(root, n))
+            for (size_t k = 0; k < had; k++)
+                if (before[k].n == n && before[k].doc != j && before[k].arena == h_meta(n)->allocation_owner &&
+                    before[k].serial == h_meta(n)->serial)
+                    left[before[k].doc] = true;
+    }
+    free(before);
+    for (int i = 0; i < PM_DOCS; i++)
+        if (left[i]) {
+            pm_left[i] = pm_epoch(i);
+            pm_departures++;
+        }
+    pm_feeds++;
+}
 static size_t pm_nodes(int doc, HNode **out, bool movable)
 {
     size_t count = 0;
@@ -187,14 +249,30 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
                                          "<input form=f name=c>"};
     static const char *const arriving[] = {"<p>hello", "<p>hello<iframe></iframe>",
                                            "<form><input name=q></form><input form=f>"};
+    // What the first member's parser is fed, a piece a step: text for the
+    // open element, elements left open, end tags the adoption agency and
+    // the open stack act on, a table to foster out of, counted nodes.
+    static const char *const feeding[] = {"more text", "<p>a new paragraph", "</b>", "<b><i>bold and",
+                                          "</i> after</b>", "<div><b>open", "</div>", "</p>",
+                                          "<table><tr><td>cell", "</td></tr></table>",
+                                          "<table>fostered<b>text", "</table>", "<iframe></iframe>",
+                                          "<form id=g><input name=z>", "</form>", "<input form=f name=w>",
+                                          "<button>press", "<template><p>kept</template>",
+                                          "<select><option>one", "</select>", "<svg><g><text>s</text></g></svg>"};
     static HNode *nodes[PM_NODES];
     HNode *held[PM_HELD] = {0};
     int held_doc[PM_HELD] = {0};
     pm_rng = seed ? seed : 1;
     pm_group = os64_html_group_create(256u << 20);
+    static const char *const start = "<body><div><p>one</p>two</div><section title=s><b>three</b></section>"
+                                     "<form id=f><input name=q><button>go</button></form><input form=f name=r>"
+                                     "<iframe></iframe>";
+    // The first member is a parse under way, left with elements open.
+    pm_parser = lb_parser(false);
+    os64_html_parser_feed(pm_parser, start, strlen(start));
+    os64_html_parser_feed(pm_parser, "<b><div id=blk><p>kept", 22);
     for (int i = 0; i < PM_DOCS; i++) {
-        pm_docs[i] = parse("<body><div><p>one</p>two</div><section title=s><b>three</b></section>"
-                           "<form id=f><input name=q><button>go</button></form><input form=f name=r><iframe></iframe>");
+        pm_docs[i] = i ? parse(start) : os64_html_parser_document(pm_parser);
         pm_arrival[i] = NULL;
         pm_member[i] = false;
         pm_left[i] = 0;
@@ -217,7 +295,7 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
         size_t movable = pm_nodes(x, nodes, true);
         HNode *n = movable ? nodes[pm_pick((uint32_t)movable)] : NULL;
         int64_t status = 0;
-        switch (pm_pick(13)) {
+        switch (pm_pick(15)) {
         case 0: case 1: pm_take(x); break;
         case 2: {
             size_t i = pm_pick(PM_SNAPS);
@@ -300,7 +378,7 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
             // An arrival in a member's arena: opened with counted nodes, its
             // html perhaps removed by a verb, then abandoned.
             os64_html_parser_t *p = pm_arrival[x];
-            if (!pm_member[x]) break;
+            if (!pm_member[x] || (x == 0 && pm_parser)) break;
             if (!p) {
                 os64_html_options_t opt = os64_html_options_default();
                 opt.charset = "utf-8";
@@ -325,6 +403,49 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
             }
             break;
         }
+        case 13:
+            // The first member's parser: a piece fed, or the parse ended.
+            if (!pm_parser) break;
+            if (pm_pick(24)) {
+                pm_feed(feeding[pm_pick(H_ARRAY(feeding))]);
+            } else {
+                os64_html_document_t *was = pm_docs[0];
+                if (pm_pick(4)) {
+                    os64_html_parser_end(pm_parser);
+                    check(os64_html_parser_finish(pm_parser) == was,
+                          "pins model seed %u step %u: the parse finishes its own document", seed, step);
+                } else
+                    check(os64_html_parser_abandon(pm_parser) == was,
+                          "pins model seed %u step %u: the abandoned parse leaves its document", seed, step);
+                pm_parser = NULL;
+            }
+            break;
+        case 14: {
+            // A node made in one member and put in another, as a script
+            // builds a frame's document from its parent's: alone it was
+            // never anything a pin could read, and is no departure; with a
+            // child put under it first, it is one.
+            if (x == y || !pm_member[x] || !pm_member[y]) break;
+            int64_t why = 0;
+            HNode *made = pm_pick(2) ? os64_html_create_element(pm_docs[x], OS64_HTML_NS_HTML, "span", &why)
+                                     : os64_html_create_text(pm_docs[x], "made", 4, &why);
+            if (!made) break;
+            bool carries = made->kind == OS64_HTML_ELEMENT && pm_pick(2);
+            if (carries) {
+                HNode *inside = os64_html_create_text(pm_docs[x], "inside", 6, &why);
+                if (!inside || os64_html_insert(pm_docs[x], made, inside, NULL)) carries = false;
+            }
+            const os64_html_document_t *was = os64_html_node_owner(made);
+            if (os64_html_insert(pm_docs[y], pm_docs[y]->body, made, NULL) == OS64_HTML_OK &&
+                os64_html_node_owner(made) != was) {
+                pm_made++;
+                if (carries) {
+                    pm_left[x] = pm_epoch(x);
+                    pm_departures++;
+                }
+            }
+            break;
+        }
         }
         pm_read_back(seed, step);
         pm_precision(seed, step);
@@ -332,6 +453,11 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
     }
     for (int i = 0; i < PM_DOCS; i++)
         if (pm_arrival[i]) os64_html_parser_abandon(pm_arrival[i]);
+    if (pm_parser) {
+        os64_html_parser_end(pm_parser);
+        check(os64_html_parser_finish(pm_parser) == pm_docs[0], "pins model seed %u: the parse finishes", seed);
+        pm_parser = NULL;
+    }
     for (size_t i = 0; i < PM_HELD; i++)
         if (held[i]) os64_html_release((os64_html_document_t *)os64_html_node_owner(held[i]), held[i]);
     for (size_t i = 0; i < PM_SNAPS; i++)
@@ -350,11 +476,11 @@ static void pm_walk(uint32_t seed, unsigned steps, size_t *done)
 static void t_pins_model(uint32_t first, unsigned seeds, unsigned steps)
 {
     size_t done = 0, failed = checks_failed;
-    pm_held_tested = pm_departures = pm_arrivals = 0;
+    pm_held_tested = pm_departures = pm_arrivals = pm_feeds = pm_made = 0;
     for (unsigned i = 0; i < seeds && checks_failed == failed; i++)
         pm_walk(first + i, steps, &done);
-    printf("pins model: seeds %u..%u, %zu steps, %zu departures, %zu arrivals, %zu retirements judged\n",
-           first, first + seeds - 1, done, pm_departures, pm_arrivals, pm_held_tested);
+    printf("pins model: seeds %u..%u, %zu steps, %zu departures, %zu arrivals, %zu feeds, %zu made and given, %zu retirements judged\n",
+           first, first + seeds - 1, done, pm_departures, pm_arrivals, pm_feeds, pm_made, pm_held_tested);
 }
 
 /* The rule's cases, one fresh group each (libhtml core.c, Pins and
@@ -392,6 +518,130 @@ static void pa_listen(void *opaque, const os64_html_change_t *c)
         c->target->kind == OS64_HTML_DOCUMENT && c->target != pa_arena->document &&
         c->added && c->added->kind == OS64_HTML_ELEMENT)
         pa_html = (HNode *)c->added;
+}
+/* Whether putting `n` at the end of `to`'s body recorded a departure from
+ * the member that owned it: its `left_at` moved. */
+static bool pd_departs(os64_html_document_t *to, HNode *n, const char *what)
+{
+    HDoc *from = d_node_document_owner(n);
+    uint64_t was = from->left_at;
+    check(!os64_html_insert(to, to->body, n, NULL), "departure: %s is put in another member", what);
+    return from->left_at != was;
+}
+/* A departure is recorded when a node a pin of its member could have read
+ * leaves it (dom.c, may_be_borrowed): never for a lone node that never had
+ * a parent, hangs off no host, is no landmark and carries nothing. */
+static void t_departure_cases(void)
+{
+    int64_t why = 0;
+    // A leaf made in A and put in B: no departure, and A's pin then holds
+    // none of what B retires.
+    PinCase c = pc_open();
+    os64_html_document_t *a = c.d[0], *b = c.d[1], *x = c.d[2];
+    os64_html_pin_t pin = os64_html_pin(a);
+    HNode *made = os64_html_create_element(a, OS64_HTML_NS_HTML, "span", &why);
+    check(made && !pd_departs(b, made, "a leaf element made in A"), "departure: a made leaf is none");
+    made = os64_html_create_text(a, "made", 4, &why);
+    check(made && !pd_departs(b, made, "a text made in A"), "departure: a made text is none");
+    HNode *text = pc_text(b);
+    check(!os64_html_set_text(b, text, "gamma", 5) && !os64_html_retired_bytes(b),
+          "departure: after a made leaf, A's pin holds nothing B replaces");
+    os64_html_unpin(a, pin);
+    pc_close(&c);
+
+    // A subtree made in A, never in its tree: a departure, which holds more
+    // than it needs (DEBTS § the script-built subtree).
+    c = pc_open();
+    a = c.d[0], b = c.d[1];
+    made = os64_html_create_element(a, OS64_HTML_NS_HTML, "div", &why);
+    HNode *inside = os64_html_create_text(a, "inside", 6, &why);
+    check(made && inside && !os64_html_insert(a, made, inside, NULL) && pd_departs(b, made, "a made subtree"),
+          "departure: a made subtree is one");
+    pc_close(&c);
+
+    // A root never linked, carrying a node that was in A's tree: a
+    // departure, and A's pin holds what B then replaces of it.
+    c = pc_open();
+    a = c.d[0], b = c.d[1];
+    pin = os64_html_pin(a);
+    made = os64_html_create_element(a, OS64_HTML_NS_HTML, "div", &why);
+    HNode *p = a->body->first_child;
+    text = pc_text(a);
+    const char *bytes = text->text;
+    check(made && !os64_html_insert(a, made, p, NULL) && !(h_meta(made)->flags & H_NODE_LINKED) &&
+          pd_departs(b, made, "an unlinked root carrying what was in A's tree"),
+          "departure: an unlinked root carrying a once-linked child is one");
+    check(!os64_html_set_text(b, text, "gamma", 5) && !memcmp(bytes, "alpha", 5),
+          "departure: A's pin holds B's replacement of what the root carried");
+    os64_html_unpin(a, pin);
+    pc_close(&c);
+
+    // A host made in A whose shadow root carries a node of A's tree, and a
+    // template whose contents do: each a departure, with A's pin holding
+    // what B then replaces of it.
+    for (int contents = 0; contents < 2; contents++) {
+        c = pc_open();
+        a = c.d[0], b = c.d[1];
+        pin = os64_html_pin(a);
+        made = os64_html_create_element(a, OS64_HTML_NS_HTML, contents ? "template" : "div", &why);
+        HNode *holder = !made ? NULL : contents ? made->template_contents
+                                               : (HNode *)os64_html_attach_shadow(a, made, OS64_HTML_SHADOW_OPEN, &why);
+        p = a->body->first_child;
+        text = pc_text(a);
+        bytes = text->text;
+        check(holder && !os64_html_insert(a, holder, p, NULL) &&
+              pd_departs(b, made, contents ? "a template carrying A's node" : "a host carrying A's node"),
+              "departure: a %s carrying a node of A's tree is one", contents ? "template" : "shadow host");
+        check(!os64_html_set_text(b, text, "gamma", 5) && !memcmp(bytes, "alpha", 5),
+              "departure: A's pin holds B's replacement of what the %s carried", contents ? "template" : "host");
+        os64_html_unpin(a, pin);
+        pc_close(&c);
+    }
+    // The shadow root itself is no node to adopt.
+    c = pc_open();
+    a = c.d[0], b = c.d[1];
+    HNode *host = os64_html_create_element(a, OS64_HTML_NS_HTML, "div", &why);
+    HNode *root = host ? (HNode *)os64_html_attach_shadow(a, host, OS64_HTML_SHADOW_OPEN, &why) : NULL;
+    check(root && os64_html_adopt(b, b->document, root) == OS64_HTML_HIERARCHY,
+          "departure: a shadow root is refused adoption");
+    pc_close(&c);
+
+    // Linked once in C, adopted into A detached, put in B: a departure from
+    // A, though A's tree never held it (the over-hold LINKED buys: a node's
+    // past in another member is not told apart).
+    c = pc_open();
+    a = c.d[0], b = c.d[1], x = c.d[2];
+    p = x->body->first_child;
+    os64_html_hold(x, p);
+    check(!os64_html_remove(x, p) && !os64_html_adopt(a, a->document, p) && pd_departs(b, p, "a node linked in C"),
+          "departure: a node once linked elsewhere, passed through A, is one");
+    os64_html_release(b, p);
+    pc_close(&c);
+
+    // A template's contents, which hang off their template: a departure.
+    c = pc_open();
+    a = c.d[0], b = c.d[1];
+    made = os64_html_create_element(a, OS64_HTML_NS_HTML, "template", &why);
+    check(made && made->template_contents && !os64_html_insert(a, a->body, made, NULL),
+          "departure: a template joins A's tree");
+    HDoc *from = d_node_document_owner(made->template_contents);
+    uint64_t was = from->left_at;
+    check(!os64_html_adopt(b, b->document, made->template_contents) && from->left_at != was,
+          "departure: a template's contents adopted into B are one");
+    pc_close(&c);
+
+    // A node a landmark names while unlinked (a document with no element
+    // names its parser's html element): a departure, whatever else it is.
+    c = pc_open();
+    a = c.d[0], b = c.d[1];
+    made = os64_html_create_element(a, OS64_HTML_NS_HTML, "html", &why);
+    HDoc *ad = (HDoc *)a;
+    os64_html_node_t *landmark = ad->pub.html;
+    ad->pub.html = made;
+    bool departed = made && pd_departs(b, made, "an unlinked landmark");
+    ad->pub.html = landmark;
+    check(departed, "departure: an unlinked landmark is one");
+    pc_close(&c);
 }
 static void t_pins_cases(void)
 {
@@ -578,4 +828,5 @@ static void t_pins_cases(void)
         os64_html_document_free(pa_arena);
         pa_arena = NULL;
     }
+    t_departure_cases();
 }

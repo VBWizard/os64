@@ -29,7 +29,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMIT = 8 * 1024 * 1024
+# Each file a child writes, the compiler's included: cc1's assembly for the
+# DOM suite under the sanitizers is past 10 MB, and a ceiling below it fails
+# the base build.
+LIMIT = 64 * 1024 * 1024
 CASE_SECONDS = 600
 FLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
          "-DHTML_RECLAIM_TEST", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
@@ -67,7 +70,25 @@ mutants = [
     ('left-at-at-the-epoch', "html", "userland/libhtml/core.c",
      "        from->left_at = now + 1;", "        from->left_at = now;"),
     ('adopt-departure-not-recorded', "html", "userland/libhtml/dom.c",
-     "        if (from != to) d_left(from);\n        moved(from);", "        moved(from);"),
+     "may_be_borrowed(from, node)) d_left(from);", "may_be_borrowed(from, node)) (void)0;"),
+    # What may_be_borrowed asks of a node leaving its member.
+    ('departure-for-every-node', "html", "userland/libhtml/dom.c",
+     "    return node->parent || host(node) ||", "    return true || node->parent || host(node) ||"),
+    ('departure-for-every-node-by-the-model', "html", "userland/libhtml/dom.c",
+     "    return node->parent || host(node) ||", "    return true || node->parent || host(node) ||",
+     "--pins-model 1 8 2000"),
+    ('departure-not-for-a-fragment-host', "html", "userland/libhtml/dom.c",
+     "    return node->parent || host(node) ||", "    return node->parent ||"),
+    ('departure-not-for-a-landmark', "html", "userland/libhtml/dom.c",
+     "node == from->pub.html || node == from->pub.head ||\n           node == from->pub.body || ", ""),
+    ('departure-not-for-children', "html", "userland/libhtml/dom.c",
+     "node->first_child || node->shadow_root", "node->shadow_root"),
+    ('departure-not-for-a-shadow-host', "html", "userland/libhtml/dom.c",
+     "node->first_child || node->shadow_root || ", "node->first_child || "),
+    ('departure-not-for-template-contents', "html", "userland/libhtml/dom.c",
+     "node->shadow_root || node->template_contents ||", "node->shadow_root ||"),
+    ('departure-not-for-a-linked-node', "html", "userland/libhtml/dom.c",
+     "node->template_contents ||\n           (h_meta(node)->flags & H_NODE_LINKED);", "node->template_contents;"),
     ('parser-growth-by-the-parser', "html", "userland/libhtml/tree.c",
      "    if (h_text_put(p, owner, n, c))", "    if (h_text_put(p, p->d, n, c))"),
     ('retired-by-the-ledger', "html", "userland/libhtml/core.c",
@@ -174,7 +195,10 @@ def main():
             obj = work / (str(index) + ".o")
             built, excerpt = compile_source(ROOT / source, obj, source, work / "compile.log")
             if not built:
-                print("compile failed: " + source + "\n" + excerpt, file=sys.stderr)
+                # Every mutant needs this object, so none can have a verdict:
+                # the compiler's last lines say why, and the status is not 1.
+                tail = "\n".join(excerpt.splitlines()[-20:])
+                print("BASE BUILD FAILED, no mutant run: " + source + "\n" + tail, file=sys.stderr, flush=True)
                 return 2
             objects[source] = obj
 

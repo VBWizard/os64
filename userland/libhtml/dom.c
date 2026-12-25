@@ -1607,11 +1607,31 @@ int64_t os64_html_may_adopt(const os64_html_document_t *destination, const HNode
     return OS64_HTML_OK;
 }
 
+/* Whether a pin of `from` may be borrowing something `node` takes with it
+ * when it leaves: a pin reads its document's tree, shadow trees included,
+ * and its html landmark, which a document with no element can name while it
+ * is unlinked. So a lone node that never had a parent, hangs off no host,
+ * is no landmark and carries nothing was never anything a pin could read:
+ * the node a parser makes for a parent in another member, or one a script
+ * makes and appends there. Anything that carries a child may carry one that
+ * was in the tree, whatever its own past, and is a departure (DEBTS § the
+ * script-built subtree). Asked before the node is taken out of its place. */
+static bool may_be_borrowed(const HDoc *from, const HNode *node)
+{
+    return node->parent || host(node) || node == from->pub.html || node == from->pub.head ||
+           node == from->pub.body || node->first_child || node->shadow_root || node->template_contents ||
+           (h_meta(node)->flags & H_NODE_LINKED);
+}
 int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNode *node)
 {
     int64_t verdict = os64_html_may_adopt(destination, document, node);
     if (verdict) return verdict;
     HDoc *to = (HDoc *)destination, *from = d_node_document_owner(node);
+    /* Every pin `from` holds may be borrowing what is now `to`'s: they hold
+     * what `to` retires from here on (d_left, d_retirement_held). Recorded
+     * before anything moves, so a removal refused below leaves it recorded,
+     * which holds more and never less. */
+    if (from != to && h_meta(node)->document != document && may_be_borrowed(from, node)) d_left(from);
     /* The transaction's hold protects an unwrapped subtree through removal
      * and observer log cleanup; it is not a new wrapper reference. */
     os64_html_hold(&from->pub, node);
@@ -1636,9 +1656,6 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
         /* Existing node serials belong to their allocation arenas. Slot
          * caches also key by node identity, so no serial is reassigned. */
         d_shadows_arrived(to, node);
-        /* Every pin `from` holds may be borrowing what is now `to`'s: they
-         * hold what `to` retires from here on (d_left, d_retirement_held). */
-        if (from != to) d_left(from);
         moved(from);
         if (from != to) moved(to);
     }

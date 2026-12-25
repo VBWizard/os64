@@ -138,7 +138,11 @@ once a node has left its document for another member since the pin was
 taken. A node's owner document changes from one member to another in
 `os64_html_adopt` (the parser's links across members are the verbs' insert,
 which adopts), and there the source records as its `left_at` an epoch past
-every pin it then holds. A pin below its document's `left_at` holds every member's
+every pin it then holds, unless what moves is a lone node no pin could have
+read: never linked, hanging off no host, no landmark, carrying nothing (the
+node a parser makes for a parent in another member, a `createElement` put
+in a frame's document; dom.c `may_be_borrowed`, DEBTS for the subtree a
+script builds first). A pin below its document's `left_at` holds every member's
 retirements (libhtml core.c, Pins and retirement; `tools/test_html_pins_model.inc`
 is the rule's model). A pin that outlives such a departure delays
 reclamation across the group, bounded by the physical and aggregate caps.
