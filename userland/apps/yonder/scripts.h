@@ -260,6 +260,15 @@ typedef struct {
     // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
+    // A root's own opaque origin when `sandbox` refuses it one: the host
+    // token its page minted with the word (dom/frames.h,
+    // os64_dom_host_opaque_origin), which its requests carry before its
+    // binding is made and its binding is made with, so the page is one
+    // origin throughout (frames_origin, yonder_scripts_requester). Id 0
+    // (none given) leaves the binding a fresh token of its cluster and the
+    // requests before it an opaque origin equal to nothing. Read for a root
+    // alone.
+    way_origin_t sandbox_origin;
     // The Modern Web arc's surface (os64_dom_options_t.modern), as the
     // page's navigation found the switch.
     bool modern;
@@ -1013,6 +1022,17 @@ bool yonder_scripts_take_navigation(yonder_scripts_t *scripts, os64_dom_navigati
 // The page's blob URL store (BLOB_URLS.md): what its doors take a blob:
 // address's entry from; NULL for none (no scripts host, or no memory).
 os64_dom_blob_store_t *yonder_scripts_blobs(const yonder_scripts_t *scripts);
+// A blob: address's entry taken for `scripts`' DOCUMENT (BLOB_URLS.md § 6):
+// from its tree's store, as the document's origin, so it finds only an
+// entry of that origin (os64_dom_blob_url_take, whose `answer` this
+// passes on). As its binding's blob origin once it has one
+// (os64_dom_blob_origin), and as that same origin after the binding is
+// retired; else as the origin its requests are made from
+// (yonder_scripts_requester, or its address's): a document with no binding
+// yet has named no URL. NULL for no host, no store, no entry, another
+// origin's.
+os64_dom_blob_t *yonder_scripts_blob_take(yonder_scripts_t *scripts, const char *url,
+                                          os64_dom_blob_answer_t *answer);
 // A new task budget, from the next task on, and the budget tasks have.
 void yonder_scripts_set_execution_ms(yonder_scripts_t *scripts, uint64_t ms);
 uint64_t yonder_scripts_execution_ms(const yonder_scripts_t *scripts);

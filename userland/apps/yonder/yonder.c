@@ -1315,10 +1315,17 @@ typedef struct Page {
     // `frame_origin` is opaque, whatever its address or its inheriting says
     // (frame_commit_facts, frames_birth), while `frame_inherits` keeps
     // saying its base and encryption are its creator's; a reopened document
-    // keeps its word (frame_reopen_commit keeps the document).
+    // keeps its word (frame_reopen_commit keeps the document). A ROOT whose
+    // word refuses it an origin has `sandbox_origin`: a host token
+    // (frames.h, os64_dom_host_opaque_origin) minted with the word
+    // (stream_take_word), the one identity it has wherever its origin is
+    // asked, before its binding is made and after (page_origin,
+    // request_origin, and its scripts host's frames_origin and
+    // yonder_scripts_requester); id 0 when no token was left, an opaque
+    // origin equal to nothing.
     struct FrameLoad *load;
     uint32_t sandbox;
-    way_origin_t frame_origin;
+    way_origin_t frame_origin, sandbox_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
     int32_t frames_count;
     uint64_t frame_commits;
@@ -2969,13 +2976,6 @@ static flow_tree_t *profile_flow_layout(Page *p, int32_t width)
 
 static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
-// The blob URL store of the scripts `p` runs, wherever the page is in its
-// life (a page still on the stream has its scripts there, a frame's its
-// member: page_host): NULL without.
-static os64_dom_blob_store_t *page_blobs(const Page *p)
-{
-    return yonder_scripts_blobs(page_host(p));
-}
 static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, const os64_html_node_t *x);
 
 // The cascade's scopes (SHADOW_DOM.md § 6): every (cascade input, tree)
@@ -5669,16 +5669,16 @@ static bool page_base_address(Page *p, char *out, size_t cap)
     return true;
 }
 
-// The origin of `p`'s document: a root's from its address, or opaque
-// (equal to nothing, as a sandboxed frame's) when its sandbox refuses it
-// an origin; a frame's as its commit left it (Page.frame_origin).
+// The origin of `p`'s document: a root's from its address, or its own
+// opaque one (Page.sandbox_origin) when its sandbox refuses it an origin;
+// a frame's as its commit left it (Page.frame_origin).
 static void page_origin(Page *p, way_origin_t *out)
 {
     size_t cap;
     if (p->parent != NULL)
         *out = p->frame_origin;
     else if (p->sandbox & WAY_SANDBOX_ORIGIN)
-        *out = (way_origin_t){.opaque = true};
+        *out = p->sandbox_origin;
     else
         way_origin_of(page_address(p, &cap), 0, out);
 }
@@ -5784,11 +5784,22 @@ static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
 // (a runtime that failed: its root retires first, frames_turn). Their
 // elements stay in their document, so they go as removed only when they
 // were already going for that: the others' realms stop as the replaced
-// document's do.
+// document's do. Their windows end with that document, so the blob URLs
+// each named go now (frames_windows_end): the departure's discard, made
+// for a reason other than a removal, revokes none, and the commit after
+// it finds these contexts already gone.
+static void frames_windows_end(Page *c)
+{
+    os64_dom_blob_revoke_own(yonder_frame_binding(c->frame_host));
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling)
+        frames_windows_end(k);
+}
+
 static bool frames_drop(Page *c)
 {
     bool done = true;
     for (Page *k = c->first_child; k != NULL; k = k->next_sibling) {
+        frames_windows_end(k);
         frames_going(k, false);
         done = frames_depart(k, k->frame_removed) && done;
     }
@@ -13185,7 +13196,9 @@ static bool stream_parser(const void *first, size_t n);
 // response's Content-Security-Policy refuses (way_sandbox_document, with
 // nothing above it and no attribute), taken at its head, before its parse
 // begins, its first subresource is asked for or its host is made, so every
-// one of those reads it. A page from a file has no response and takes 0.
+// one of those reads it; a word that refuses an origin mints the page's
+// opaque one with it (Page.sandbox_origin), for the same reason. A page
+// from a file has no response and takes 0.
 // Said on the record when it is not 0 (sandbox_said). With frames off a
 // word that refuses an origin closes the page: the standalone binding has
 // no opaque origin to give, so the page parses with scripting off and gets
@@ -13195,6 +13208,9 @@ static bool stream_parser(const void *first, size_t n);
 static void stream_take_word(uint32_t response)
 {
     g.stream.page.sandbox = way_sandbox_document(0, NULL, 0, response);
+    g.stream.page.sandbox_origin = (way_origin_t){.opaque = true};
+    if (g.stream.page.sandbox & WAY_SANDBOX_ORIGIN)
+        (void)os64_dom_host_opaque_origin(&g.stream.page.sandbox_origin);
     sandbox_said(g.stream.diag, g.stream.head.url, response);
     if (!s_frames_switch && (g.stream.page.sandbox & WAY_SANDBOX_ORIGIN) && g.stream.scripting)
         yonder_diag_failed(g.stream.diag, "sandbox",
@@ -14189,16 +14205,17 @@ static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_des
 
 // The origin `p`'s own subresources are asked for from: a frame's
 // document's (an about:blank document's is the one it inherited, which its
-// address does not say), any other page's from its address, `document`
-// naming it when that origin is opaque, which it is whatever the address
-// when the page's sandbox refuses it an origin. The page's word decides,
-// not a binding, so a page with no scripts asks as its sandbox says.
+// address does not say), a root's its own opaque one when its sandbox
+// refuses it an origin (Page.sandbox_origin), any other page's from its
+// address, `document` naming it when that origin is opaque. The page's word
+// decides, not a binding, so a page with no scripts asks as its sandbox
+// says.
 static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
 {
     if (p->parent != NULL)
         *out = p->frame_origin;
     else if (p->sandbox & WAY_SANDBOX_ORIGIN)
-        way_origin_of("about:blank", document, out);
+        *out = p->sandbox_origin;
     else
         way_origin_of(p->way.url, document, out);
 }
@@ -14327,7 +14344,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
         // later than the standard parses it, booked in DEBTS (BLOB_URLS.md
         // § 1.3); a page that revokes in onload is served.
         if (!job->source)
-            job->blob = os64_dom_blob_url_take(page_blobs(p), pic->url);
+            job->blob = yonder_scripts_blob_take(page_host(p), pic->url, NULL);
     }
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
@@ -14682,7 +14699,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     // A blob: address's entry is taken as its sheet is sent for: later than
     // the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
     os64_dom_blob_t *blob = !p->measuring && sh->url != NULL
-        ? os64_dom_blob_url_take(page_blobs(p), url) : NULL;
+        ? yonder_scripts_blob_take(page_host(p), url, NULL) : NULL;
     bool fetchable = !p->measuring && sh->url != NULL &&
                      ((os64_strlen(url) > 7 && os64_memcmp(url, "http://", 7) == 0) ||
                       (os64_strlen(url) > 8 && os64_memcmp(url, "https://", 8) == 0) ||
@@ -16882,13 +16899,13 @@ static void webfonts_request(Page *p, WebFonts *t, yonder_webfont_job_t *job, co
     // A blob: address's entry, taken at the face's first use: later
     // than the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
     if (t == &s_web) {
-        job->blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
+        job->blob = yonder_scripts_blob_take(g.page.scripts, url, NULL);
         way_origin_t page;
         request_origin(&g.page, 0, &page);
         hooks_ask_from(&job->hooks, &page, WAY_DEST_FONT);
         return;
     }
-    job->blob = os64_dom_blob_url_take(page_blobs(p), url);
+    job->blob = yonder_scripts_blob_take(page_host(p), url, NULL);
     way_origin_t from;
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);
@@ -25520,7 +25537,7 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
 {
     (void)opaque;
     yonder_scripts_t *host = scripts_for_document(serial);
-    os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url) : NULL;
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(host, url, NULL);
     yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL) && g.pool != NULL
         ? os64_calloc(1, sizeof(*job)) : NULL;
     if (job == NULL) {
@@ -25880,7 +25897,7 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
     // A blob: address's entry is taken here, at the resource selection's
     // turn, which is where the standard parses the element's URL too
     // (BLOB_URLS.md § 1.8).
-    os64_dom_blob_t *blob = os64_dom_blob_url_take(yonder_scripts_blobs(host), url);
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(host, url, NULL);
     bool picture = is_video_node(node);
     char element[32], name[128];
     media_element_name(node, element, sizeof(element));
@@ -26114,10 +26131,12 @@ static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
 // (page_referrer_address, empty for a document refused an origin, its
 // document's `<base
 // href>` against page_base_address, page_encrypted), and the origin its
-// binding was made with (yonder_scripts_origin: an opaque one is its
-// cluster's token, so an about:blank made of it is the same origin as the
-// asker, which page_origin's untokened opaque answer never is; a file's is
-// the exception frame_blank makes), which the
+// binding was made with (yonder_scripts_origin: an opaque one is a token,
+// its cluster's or its page's host token, so an about:blank made of it is
+// the same origin as the asker, which page_origin's untokened answer for
+// an opaque address never is (a root its sandbox refuses an origin answers
+// the token its binding was given); a file's is the exception frame_blank
+// makes), which the
 // request carries to its perform, so it is performed from them whatever
 // becomes of that Page by then. Only a host with a binding runs the script
 // that asks, so the bound origin is there for a root and for a frame
@@ -26148,9 +26167,12 @@ static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64
     return os64_strcopy(out->source_url, sizeof(out->source_url), page_referrer_address(p)) < sizeof(out->source_url);
 }
 
+// The root's scripts host for `doc`, its response's word `sandbox` and the
+// opaque identity minted with it (Page.sandbox_origin).
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
-                                      yonder_diag_t *diag, bool modern, uint32_t sandbox)
+                                      yonder_diag_t *diag, bool modern, uint32_t sandbox,
+                                      way_origin_t sandbox_origin)
 {
     char referrer[OS64_URL_REF_MAX];
     int64_t modified;
@@ -26191,7 +26213,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
         .windows = kWindows, .opened = windows_opened, .window_name_take = windows_name_take,
         .retiring = windows_retiring, .workers = kWorkers,
-        .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = sandbox};
+        .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = sandbox,
+        .sandbox_origin = sandbox_origin};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -27319,7 +27342,7 @@ static bool blob_follow(const os64_dom_navigation_t *ask)
         return true;
     }
     os64_dom_blob_t *blob = ask->blob != NULL ? os64_dom_blob_hold(ask->blob)
-                                              : os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
+                                              : yonder_scripts_blob_take(g.page.scripts, url, NULL);
     // The attribute's name, given to the naming rules as a server's would
     // be; a quote or a backslash in it would end or escape the parameter.
     char disposition[YONDER_DOWNLOAD_NAME_MAX + 32];
@@ -27333,7 +27356,7 @@ static bool blob_follow(const os64_dom_navigation_t *ask)
     if (blob != NULL)
         download_ask(url, from, &asked, download->value[0] != '\0' ? disposition : NULL, blob);
     else
-        status_rest("That blob: address names nothing here: it was revoked, or never made.");
+        status_rest("That blob: address names nothing here: it was revoked, never made, or another origin's.");
     os64_dom_blob_release(blob);
     return true;
 }
@@ -32684,7 +32707,8 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         g.stream.state = os64_page_state_create(doc, 0);
         g.stream.scripts = g.stream.state != NULL
             ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                           g.stream.diag, g.stream.modern, g.stream.page.sandbox) : NULL;
+                           g.stream.diag, g.stream.modern, g.stream.page.sandbox,
+                           g.stream.page.sandbox_origin) : NULL;
         if (g.stream.scripts == NULL) {
             os64_page_state_free(g.stream.state);
             g.stream.state = NULL;
@@ -32779,6 +32803,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     page_children_move(&fresh, found);
     fresh.encrypted = found->encrypted;
     fresh.sandbox = found->sandbox;
+    fresh.sandbox_origin = found->sandbox_origin;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
@@ -32948,7 +32973,8 @@ static bool stream_host_make(void)
     g.stream.state = os64_page_state_create(doc, 0);
     g.stream.scripts = g.stream.state != NULL
         ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                       g.stream.diag, g.stream.modern, g.stream.page.sandbox) : NULL;
+                       g.stream.diag, g.stream.modern, g.stream.page.sandbox,
+                       g.stream.page.sandbox_origin) : NULL;
     if (g.stream.scripts == NULL) {
         os64_page_state_free(g.stream.state);
         g.stream.state = NULL;
@@ -37335,7 +37361,7 @@ static bool page_downloadable(const char *url)
 {
     if (downloadable(url, NULL))
         return true;
-    os64_dom_blob_t *blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(g.page.scripts, url, NULL);
     os64_dom_blob_release(blob);
     return blob != NULL;
 }
@@ -37347,7 +37373,7 @@ static bool page_downloadable(const char *url)
 // opaque origin when the page's sandbox refuses it one).
 static void download_ask_page(const char *url, const char *disposition)
 {
-    os64_dom_blob_t *blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(g.page.scripts, url, NULL);
     way_metadata_t asked;
     const char *from = page_download_asked(&asked);
     download_ask(url, from, &asked, disposition, blob);
@@ -39056,7 +39082,7 @@ static uint64_t workers_fetch(void *opaque, os64_dom_t *owner, os64_dom_link_t t
 {
     (void)opaque;
     yonder_scripts_t *host = workers_host(owner);
-    os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url) : NULL;
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(host, url, NULL);
     bool data = os64_strlen(url) > 5 && os64_memcmp(url, "data:", 5) == 0;
     yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL || data) && g.pool != NULL
         ? os64_calloc(1, sizeof(*job)) : NULL;
@@ -39148,14 +39174,15 @@ static void workers_reaped(const yonder_fetch_job_t *job, yonder_fetched_t *got)
 // script and mode no-cors, from the worker's origin and with its address
 // as the referrer (the kit's workers/capture11), the cookies sent to any
 // origin, as Chrome sends them (capture14). A blob:
-// address's entry is the owner's store's, as the worker's binding parsed
-// it against.
+// address's entry is the owner's store's, taken as the worker's binding
+// takes one (`blob_as`): a data: worker finds only its own.
 static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
-                               const char *worker_url, const char *url)
+                               const char *worker_url, const way_origin_t *blob_as, const char *url)
 {
     (void)opaque;
     yonder_scripts_t *host = workers_host(owner);
-    os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url) : NULL;
+    os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as, NULL)
+                                         : NULL;
     bool data = os64_strlen(url) > 5 && os64_memcmp(url, "data:", 5) == 0;
     yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL || data) && g.pool != NULL &&
                                        os64_strlen(url) < sizeof(job->url)

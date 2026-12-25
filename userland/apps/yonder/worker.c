@@ -115,6 +115,12 @@ struct Record {
     uint64_t memory, execution_ms;
     int32_t console;
     os64_dom_blob_store_t *blobs;
+    // The origin the worker's binding names and takes blob URLs as
+    // (os64_dom_blob_origin), written by the serving thread when the
+    // binding is made, before it posts any request, and read by the window
+    // at each importScripts request it submits (request_submit). An opaque
+    // one equal to nothing until then.
+    way_origin_t blob_origin;
     char key[WORKER_KEY_MAX];   // "worker <address>"
     // The lanes each side has given on the link (OS64_DOM_LINK_LANE),
     // each count written by its own side's thread alone: [0] the window's
@@ -607,6 +613,7 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
     if (r == NULL)
         return OS64_DOM_NO_LINK;
     r->w = w;
+    r->blob_origin = (way_origin_t){.opaque = true};
     r->url = copy_text(spec->url);
     r->name = copy_span(spec->name != NULL ? spec->name : "", spec->name != NULL ? spec->name_length : 0);
     r->agent = spec->agent != NULL ? copy_text(spec->agent) : NULL;
@@ -1459,6 +1466,7 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);
     if (dom == NULL)
         return NULL;
+    (void)os64_dom_blob_origin(dom, &r->blob_origin);
     const os64_dom_workers_t provider = {.opaque = s, .link = serving_link, .report = serving_report,
                                          .import = relay_import, .import_release = relay_import_release};
     os64_dom_set_workers(dom, &provider);
@@ -1608,8 +1616,12 @@ static uint64_t serving_patience(uint64_t due)
 static void serving_end(WThread *t, Serving *s, const char *why)
 {
     Record *r = s->r;
-    if (s->dom != NULL)
+    // The worker's end is its global's: the blob URLs it named go with it
+    // (BLOB_URLS.md § 6), while the record still holds the store.
+    if (s->dom != NULL) {
         os64_dom_drain(s->dom);
+        os64_dom_blob_revoke_own(s->dom);
+    }
     os64_lock_acquire(&r->lock);
     os64_js_runtime_t *runtime = r->runtime;
     r->runtime = NULL;
@@ -1875,7 +1887,7 @@ static void request_submit(yonder_workers_t *w, Record *r, Request *q)
     Out *o = os64_calloc(1, sizeof(*o));
     uint64_t job = 0;
     if (o != NULL && import && e->import != NULL)
-        job = e->import(e->opaque, r->owner, r->token, q->relay, r->final_url, q->url);
+        job = e->import(e->opaque, r->owner, r->token, q->relay, r->final_url, &r->blob_origin, q->url);
     else if (o != NULL && !import && e->request != NULL)
         job = e->request(e->opaque, r->owner, r->token, q->relay, r->final_url, &q->q, q->pipe);
     else

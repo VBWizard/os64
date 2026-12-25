@@ -808,6 +808,15 @@ struct os64_dom {
      * the one change of document a binding outlives, needs a
      * `binding_origin`. */
     way_origin_t address_origin;
+    /* THE BLOB URLS' OWNER AND IDENTITY (blob_url.c): `blob_owner` names
+     * the window's entries in the store, issued at its first
+     * createObjectURL (0: it named none, and its end walks nothing);
+     * `blob_token` is the host token an opaque document origin with no
+     * identity names and takes as (os64_dom_blob_origin), issued at its
+     * first need (id 0: none yet). Neither changes once issued, and a keep
+     * keeps both: the window is the owner. */
+    uint64_t blob_owner;
+    way_origin_t blob_token;
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
     uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
@@ -3218,9 +3227,10 @@ bool d_uuid_text(os64_dom_t *dom, JSContext *ctx, char out[37]);
 /* URL.createObjectURL and URL.revokeObjectURL (blob_url.c, BLOB_URLS.md),
  * installed on URL by url.c with these magics; and the take libdom makes
  * where the standard parses a URL it was given (fetch(), xhr.open(), a
- * followed link): the page's entry for `url`, a reference the caller
- * releases, or NULL for an address that names none or a binding with no
- * store. */
+ * followed link): the entry for `url` taken as the binding's own blob
+ * origin (os64_dom_blob_origin), a reference the caller releases, or NULL
+ * for an address that names none or an entry of another origin, and for a
+ * binding with no store. */
 enum { D_BLOB_URL_CREATE, D_BLOB_URL_REVOKE };
 JSValue d_blob_url_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                           JSValue *data);

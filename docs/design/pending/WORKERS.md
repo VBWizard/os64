@@ -734,8 +734,8 @@ being read by a fetch outlives its revocation); `revokeObjectURL(url)`
 removes the entry when the URL's origin is the caller's; the store is
 the page's (`os64_dom_blob_store_t`, made by yonder per Page, handed to
 the window's binding and every worker's, locked, since a worker thread
-writes it); yonder's fetch door asks `os64_dom_blob_url_take(store, url)`
-before the pool for every request kind, serving the bytes with the
+writes it); yonder's fetch door asks `os64_dom_blob_url_take(store, url,
+as, answer)`, as the asking document's origin (BLOB_URLS.md § 6), before the pool for every request kind, serving the bytes with the
 entry's type as a 200 answer (the standard's "blob URL fetch"), and a
 missing or revoked entry is a network error. The uuid is `crypto.c`'s
 `randomUUID`. A blob URL's origin is its inner origin (url.c already

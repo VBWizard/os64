@@ -243,7 +243,7 @@ mutants = [
     ('keep-commit-an-outlived-record', KEEP, COMMIT,
      COMMIT.replace(' !keep_context_fit(context, keep->expected) ||', '')),
     ('keep-commit-keeps-descendants', KEEP,
-     '    context_discard_descendants(context, false);\n', ''),
+     '    context_discard_descendants(context, false, true);\n', ''),
     ('keep-commit-same-generation', KEEP, '    context->generation++;\n', ''),
     ('keep-commit-still-initial', KEEP, '    context->initial = false;\n', ''),
     # The window the arrived document is given: its address, referrer and

@@ -130,10 +130,11 @@ typedef struct {
     uint64_t (*request)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
                         const char *worker_url, const os64_dom_request_t *q, yonder_fetch_pipe_t *pipe);
     // importScripts' fetch of `url` (a classic script: destination script,
-    // no-cors) for the worker at `worker_url`: the job, answered by
-    // yonder_workers_imported, or 0.
+    // no-cors) for the worker at `worker_url`, whose binding takes a blob:
+    // address's entry as `blob_as` (os64_dom_blob_origin): the job,
+    // answered by yonder_workers_imported, or 0.
     uint64_t (*import)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
-                       const char *worker_url, const char *url);
+                       const char *worker_url, const way_origin_t *blob_as, const char *url);
 } yonder_workers_env_t;
 
 // NULL on no memory, or for an `env` with no `ring`. The workers hold

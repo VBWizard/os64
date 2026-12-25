@@ -122,6 +122,11 @@ struct yonder_scripts {
     // of its refusals at the bound the record has a line for.
     os64_dom_blob_store_t *blobs;
     size_t blob_refused_said;
+    // The origin its binding named and took blob URLs as
+    // (os64_dom_blob_origin), kept when the binding goes (blob_as_keep), so
+    // the doors that go on taking for the document ask as the same one.
+    way_origin_t blob_as;
+    bool blob_as_kept;
     // The layout counts a retired binding had, kept for the report that
     // asks after its task.
     const char *(*user_agent)(void *);
@@ -613,6 +618,14 @@ static void storage_listed_settle(yonder_scripts_t *s)
     }
 }
 
+// The binding's blob origin kept on the host before the host lets go of
+// the binding (yonder_scripts_blob_take asks as it from then on).
+static void blob_as_keep(yonder_scripts_t *s)
+{
+    if (s->dom != NULL && !s->blob_as_kept)
+        s->blob_as_kept = os64_dom_blob_origin(s->dom, &s->blob_as);
+}
+
 // A MEMBER ENDS: its items released (their fetches cancelled, their nodes
 // let go, an inner run's that libdom never closed among them), its owed
 // events' nodes released, its module map ended (its
@@ -628,6 +641,7 @@ static void member_end(yonder_scripts_t *m)
 {
     if (m == NULL || m->dead)
         return;
+    blob_as_keep(m);
     storage_unlist(m);
     m->dead = true;
     m->blocking = -1;
@@ -757,6 +771,7 @@ static void retire(yonder_scripts_t *s)
     if (s->options.retiring != NULL)
         s->options.retiring(s->options.opaque, s);
     children_end(s);
+    blob_as_keep(s);
     s->dead = true;
     s->blocking = -1;
     s->inside_top = -1;
@@ -1465,13 +1480,17 @@ static size_t own_stack_bytes(void)
 // origin (file:, data:, about:blank), keeping a file: address's mark.
 // way_origin_of names no cluster's token, so its opaque answer is never
 // used as one. A page whose sandbox refuses it an origin (WAY_SANDBOX_ORIGIN,
-// its response's Content-Security-Policy) gets a fresh opaque token of the
-// cluster whatever its address. A token refused leaves the origin zeroed,
+// its response's Content-Security-Policy) is bound with its own opaque one
+// whatever its address: the host token its page minted
+// (options.sandbox_origin), which its requests carried before this, else a
+// fresh token of the cluster. A token refused leaves the origin zeroed,
 // which the binding's door refuses, so that page runs nothing.
 static void frames_origin(yonder_scripts_t *s, os64_dom_cluster_t *cluster, way_origin_t *origin)
 {
     if (s->options.sandbox & WAY_SANDBOX_ORIGIN) {
-        if (!os64_dom_cluster_opaque_origin(cluster, origin))
+        if (s->options.sandbox_origin.opaque && s->options.sandbox_origin.id != 0)
+            *origin = s->options.sandbox_origin;
+        else if (!os64_dom_cluster_opaque_origin(cluster, origin))
             os64_memset(origin, 0, sizeof(*origin));
         return;
     }
@@ -2004,7 +2023,9 @@ void yonder_scripts_free(yonder_scripts_t *s)
     os64_free(s->referrer);
     // After the binding, whose finalizers release the entries its objects
     // held; a retired binding kept for a standing tree only ever releases
-    // entries, which outlive the store, and never names or takes one.
+    // entries, which outlive the store, and never names, takes or revokes
+    // one (its windows ended at the retire, and no context of its cluster
+    // changes after it).
     os64_dom_blob_store_free(s->blobs);
     // Its frames' hosts are their Pages' (retire left each DONE or DEAD, and
     // each member ended), so they are only let go of here.
@@ -3100,6 +3121,25 @@ os64_dom_blob_store_t *yonder_scripts_blobs(const yonder_scripts_t *s)
     return s != NULL ? blobs_of(s) : NULL;
 }
 
+os64_dom_blob_t *yonder_scripts_blob_take(yonder_scripts_t *s, const char *url, os64_dom_blob_answer_t *answer)
+{
+    if (answer != NULL)
+        *answer = OS64_DOM_BLOB_NONE;
+    if (s == NULL)
+        return NULL;
+    way_origin_t as;
+    const char *address;
+    if (s->dom != NULL) {
+        if (!os64_dom_blob_origin(s->dom, &as))
+            return NULL;
+    } else if (s->blob_as_kept) {
+        as = s->blob_as;
+    } else if (!yonder_scripts_requester(s, &as, &address)) {
+        way_origin_of(s->url, 0, &as);
+    }
+    return os64_dom_blob_url_take(blobs_of(s), url, &as, answer);
+}
+
 // A copy of `text`, NULL for none or no memory: the address is for the
 // page's record, and a script runs the same without it.
 static char *keep(const char *text)
@@ -3260,7 +3300,7 @@ static uint64_t module_start(void *opaque, const char *url, uint32_t token)
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
     module_request(s, url, &q);
-    q.blob = os64_dom_blob_url_take(blobs_of(s), url);
+    q.blob = yonder_scripts_blob_take(s, url, NULL);
     uint64_t id = s->options.request != NULL ? s->options.request(s->options.opaque, s->options.serial, token, &q) : 0;
     os64_dom_blob_release(q.blob);
     return id;
@@ -3283,7 +3323,7 @@ static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *r
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
     module_request(s, url, &q);
-    q.blob = os64_dom_blob_url_take(blobs_of(s), url);
+    q.blob = yonder_scripts_blob_take(s, url, NULL);
     bool ran = s->options.run != NULL &&
                s->options.run(s->options.opaque, s->window_serial, &q, module_stop, s, response);
     os64_dom_blob_release(q.blob);
@@ -5214,11 +5254,13 @@ bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, c
     // A root asks as its address says, unless its sandbox refuses it an
     // origin: then as the opaque one its binding was given (frames_origin),
     // or, before the binding is made (a parser-blocking src script is asked
-    // for before any script runs), as an opaque one equal to nothing.
+    // for before any script runs), as the one its page minted
+    // (options.sandbox_origin, the one the binding is then given), or with
+    // none minted as an opaque one equal to nothing.
     if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))
         return false;
     if (origin != NULL && s->frame == NULL && s->kept == NULL)
-        way_origin_of("about:blank", 0, origin);
+        *origin = s->options.sandbox_origin.opaque ? s->options.sandbox_origin : (way_origin_t){.opaque = true};
     else if (origin != NULL)
         *origin = s->origin;
     *address = requester_address(s);
