@@ -743,9 +743,8 @@ static void door_change_cases(door_settled_fn settled)
  * nothing (DIVERGENCES.md). The last row is a member answered from the old
  * window's own binding, called bare (core.c d_member_callback): across
  * origins the window shown now refuses the old code, and within one the
- * retired old window refuses it itself, where Chrome takes the timer and
- * never runs it (DEBTS.md, "A retired realm's code is refused what Chrome
- * takes and never runs"). */
+ * retired old window takes the timer and never runs it, as Chrome does
+ * (kit chrome_f36_k4.txt, gtimer; timer.c timer_set). */
 static const char door_kept_leave[] =
     "const d=n=>{for(let o=window;o;o=Object.getPrototypeOf(o)){const x=Object.getOwnPropertyDescriptor(o,n);if(x)return x}};"
     "parent.oldF={name:()=>name,setName:v=>{name=v;return name},length:()=>length,parent:()=>parent,top:()=>top,"
