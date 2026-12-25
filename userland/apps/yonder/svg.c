@@ -1152,7 +1152,8 @@ static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uin
                 prop != GARB_TRANSFORM && prop != GARB_CLIP_PATH && prop != GARB_CLIP_RULE)
                 continue;
             // A box is geometry alone: paint is never computed for one, so
-            // no value the painter refuses can refuse a measure. Overflow
+            // no value the painter refuses can refuse a measure, and the
+            // paint checks occurrence makes find nothing to refuse. Overflow
             // clips the drawing and never a box, so it is not read either.
             if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM)
                 continue;
@@ -1636,7 +1637,7 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
     a->instances[r->instance].clip_css = c.clip_css;
     bool path = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "path");
     bool geometry = path || basic_shape(n) || glyphs;
-    if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE && !a->measuring) {
+    if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE) {
         if (c.vector)
             return SVG_UNSUPPORTED;
         double percent = hypot(a->width, a->height) / sqrt(2);
@@ -1662,14 +1663,14 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
             !value(c.dashoffset_css, percent, &out->dash.offset))
             return SVG_UNSUPPORTED;
     }
-    if (geometry && out->visible && !a->measuring) {
+    if (geometry && out->visible) {
         status = gradient_paint(a, c.fill_css, c.color, 0, &out->fill);
         if (status == SVG_OK)
             status = gradient_paint(a, c.stroke_css, c.color, 1, &out->stroke);
         if (status != SVG_OK)
             return status;
     }
-    if (c.linear && !a->measuring)
+    if (c.linear)
         return SVG_UNSUPPORTED;
     // Features absent from the prepared-scene profile must not masquerade as
     // ordinary solid artwork. CSS declarations not read by garb are also
@@ -1689,9 +1690,8 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
                 return SVG_UNSUPPORTED;
     }
     // Hidden shapes still supply geometry for bounds, but their unresolved
-    // paint URLs must not reach the scene's supported-paint validation; a
-    // measure paints nothing at all.
-    if (!geometry || !out->visible || a->measuring) {
+    // paint URLs must not reach the scene's supported-paint validation.
+    if (!geometry || !out->visible) {
         out->fill.kind = SVG_PAINT_NONE;
         out->stroke.kind = SVG_PAINT_NONE;
     }
