@@ -68,6 +68,8 @@ TABLES_C = 'userland/libdom/tables.c'
 COMPARE_C = 'userland/libdom/compare.c'
 INTERNAL_H = 'userland/libdom/internal.h'
 UI_CONTROLS_C = 'userland/libos64/ui_controls.c'
+POINTER_C = 'userland/libdom/pointer.c'
+POINTER_INC = 'userland/apps/yonder/pointer_input.inc'
 DOM = 'tools/test_dom_host.sh'
 # The modern probe alone, for a mutant whose catching case is one of its
 # own: the whole DOM suite runs past a case's timeout, which is no verdict.
@@ -942,7 +944,15 @@ mutants = [
      '    return object;', (DOM,)),
     ('host-no-view', EVENT_C, '    if (kind != D_UI_SUBMIT) ui_set(ctx, event, U_VIEW, JS_DupValue(ctx, dom->window->value));',
      '    if (false) ui_set(ctx, event, U_VIEW, JS_DupValue(ctx, dom->window->value));', (DOM,)),
-    ('host-which-raw', EVENT_C, '        event->which = (uint32_t)(ev->button + 1);', '        event->which = (uint32_t)ev->button;', (DOM,)),
+    ('host-which-raw', EVENT_C, '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1) : event->which);',
+     '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)event->button : event->which);', (DOM,)),
+    ('mouse-which-from-field', EVENT_C, '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1) : event->which);',
+     '        return JS_NewUint32(ctx, event->which);', (DOM,)),
+    # A MouseEvent with no button reads button 0; a PointerEvent keeps -1.
+    ('button-none-negative', EVENT_C, '    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);',
+     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button);', (DOM,)),
+    ('pointer-button-none-zero', EVENT_C, '    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);',
+     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button == -1 ? 0 : event->button);', (DOM,)),
     ('host-key-which-char', EVENT_C, '        event->which = ev->key_code;', '        event->which = ev->char_code;', (DOM,)),
     ('host-page-is-client', EVENT_C, '        event->page_x = ev->page_coordinates ? ev->page_x : ev->client_x;',
      '        event->page_x = ev->client_x;', (DOM,)),
@@ -979,7 +989,13 @@ mutants = [
      'fire(dom, ctx, form, "submit", true, true)', (DOM,)),
     ('press-held-on-release', YONDER_C, 'bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;',
      'bool held = pressed;', (SCRIPTS,)),
-    ('press-detail-zero', YONDER_C, '    ev.detail = press ? 1 : 0;', '    ev.detail = press ? 0 : 0;', (SCRIPTS,)),
+    ('press-detail-zero', YONDER_C, '    ev.detail = press && !keyed ? 1 : 0;', '    ev.detail = press && !keyed ? 0 : 0;', (SCRIPTS,)),
+    # A key's click (Space at a button, a box) has detail 0, a press's 1.
+    ('keyed-detail-one', YONDER_C, '    ev.detail = press && !keyed ? 1 : 0;', '    ev.detail = press ? 1 : 0;', (SCRIPTS,)),
+    ('keyed-never', YONDER_C, 'was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,',
+     'was, false,', (SCRIPTS,)),
+    ('keyed-by-pointer', YONDER_C, 'was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,',
+     'was, (kind == IN_BUTTON || kind == IN_CHECK),', (SCRIPTS,)),
     # A person's focus move names the other element as relatedTarget: the
     # document's own steps do (focus.c), which yonder's inputs run.
     ('focus-related-dropped', FOCUS_C,
@@ -993,6 +1009,34 @@ mutants = [
     ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),
     ('input-plain', YONDER_C, '            kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);',
      '            plain_event("input", true, false, in.node);', (SCRIPTS,)),
+    # What the document fires is trusted; a script's click() is not.
+    ('fired-untrusted', WINDOW_C, '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, true));',
+     '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, false));', (DOM,)),
+    ('activation-input-untrusted', WINDOW_C, '            JSValue input = d_event_new(dom, ctx, "input", true, false, true);',
+     '            JSValue input = d_event_new(dom, ctx, "input", true, false, false);', (DOM,)),
+    ('script-click-trusted', WINDOW_C, '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, false));',
+     '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, true));', (DOM,)),
+    # A submit is composed exactly when it has a submitter, made or the host's.
+    ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM,)),
+    ('host-submit-composed-never', EVENT_C, '    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);',
+     '    if (kind == D_UI_SUBMIT) return false;', (DOM, SCRIPTS)),
+    # The window's own focus and blur are plain Events, whatever the host named.
+    ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
+     '        window_focus.kind = ev->kind;', (DOM,)),
+    # A held pointer's samples say which button is down; gotpointercapture none.
+    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event);', '    e.button = q->event.button;', (DOM,)),
+    ('held-left-is-one', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
+     '            return s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM,)),
+    ('held-none-zero', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
+     '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM,)),
+    ('capture-button-raw', POINTER_C, '    if (os64_streq(type, "gotpointercapture")) return -1;',
+     '    if (os64_streq(type, "gotpointercapture")) return s->button;', (DOM,)),
+    # A sample over no element hits the root element; one leaving the view hits none.
+    ('hit-in-no-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    return hit;', (SCRIPTS,)),
+    ('hit-in-left-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    if (hit != NULL) return hit;', (SCRIPTS,)),
+    ('view-always-inside', POINTER_INC,
+     '    return x >= v.x && y >= v.y && (int64_t)x < (int64_t)v.x + v.w && (int64_t)y < (int64_t)v.y + v.h;',
+     '    return true;', (SCRIPTS,)),
 ]
 
 caught, missed, unbuilt = [], [], []
