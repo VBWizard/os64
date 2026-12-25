@@ -3680,6 +3680,43 @@ static void task_cases(void)
           "NULL has no census and no charge");
     os64_js_destroy(runtime);
 
+    /* libjs patch 0068: the bytes the engine's blocks hold, counted as they
+     * go, agree with a walk of its arenas after churn and after a
+     * collection, follow a large block both ways, and never pass the
+     * charge; the limit is the engine's own. (Under ASan every block is
+     * large and the walk reads 0 beside a count of 0.) The teardown's
+     * remainder is the suite's OS64_JS_TEARDOWN_CHECK, at every destroy
+     * whose leak report is clean. */
+    runtime = task_fixture(&config, "globalThis.churn=()=>{var a=[];for(var i=0;i<30000;i++){"
+                                    "a.push({i:i,s:'y'+i});if(i%3==0)a.pop()}globalThis.kept=a}");
+    if (!runtime) return;
+    JSRuntime *engine = JS_GetRuntime(os64_js_context(runtime, OS64_JS_ABI_ID, &outcome));
+    size_t counted = 0, walked = 1;
+    os64_js_collector_t collector;
+    os64_js_collector(runtime, &collector);
+    check(os64_js_heap_limit(runtime) > 0 && os64_js_heap_limit(runtime) == collector.limit,
+          "the heap's limit is the engine's memory limit");
+    size_t used_made = os64_js_heap_used(runtime);
+    check(used_made > 0 && used_made <= os64_js_heap_bytes(runtime), "a new runtime's used bytes are at most its charge");
+    check(os64_js_task_begin(runtime, OS64_JS_ABI_ID, "churn", &outcome) == OS64_JS_OK &&
+          task_call(runtime, "churn", NULL, &outcome) == OS64_JS_OK &&
+          os64_js_task_end(runtime, OS64_JS_ABI_ID, &outcome) == OS64_JS_OK, "a task that churns objects runs");
+    JS_WalkMallocSmallUsed(engine, &counted, &walked);
+    check(counted == walked, "after churn the small blocks' count is what a walk of the arenas finds");
+    size_t used_churned = os64_js_heap_used(runtime);
+    check(used_churned > used_made + ((size_t)1 << 20) && used_churned <= os64_js_heap_bytes(runtime),
+          "used rises with what script holds, and stays at most the charge");
+    check(execute_fixture(runtime, "globalThis.big=new ArrayBuffer(1<<22)", &outcome) == OS64_JS_OK &&
+          os64_js_heap_used(runtime) >= used_churned + ((size_t)4 << 20) &&
+          os64_js_heap_used(runtime) <= os64_js_heap_bytes(runtime), "a large block counts at its size");
+    check(execute_fixture(runtime, "kept=null;big=null", &outcome) == OS64_JS_OK, "script lets them go");
+    JS_RunGC(engine);
+    JS_WalkMallocSmallUsed(engine, &counted, &walked);
+    check(counted == walked, "after a collection the small blocks' count is what the walk finds");
+    check(os64_js_heap_used(runtime) < used_churned - ((size_t)1 << 20), "used falls when they are collected");
+    check(os64_js_heap_used(NULL) == 0 && os64_js_heap_limit(NULL) == 0, "NULL has no used bytes and no limit");
+    os64_js_destroy(runtime);
+
     /* A peak only a resize reaches: one array grown by reallocation to
      * 4 MB and let go before anything else is allocated. */
     runtime = task_fixture(&config, "globalThis.burst=()=>{(function(){var a=[];"

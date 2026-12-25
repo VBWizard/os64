@@ -1093,7 +1093,8 @@ if args.objects is None:
         said=[l for l in (args.logs/'objects.log').read_text(errors='replace').splitlines()
               if l.startswith('DOM host artifacts: ')]
         if built.returncode or not said: raise SystemExit(f'the DOM host suite did not build its objects; see {args.logs}/objects.log')
-        kept=pathlib.Path(said[-1].split(': ',1)[1])
+        # The line names the folder, then says in parentheses when it is swept.
+        kept=pathlib.Path(said[-1].split(': ',1)[1].split(' (',1)[0])
         note.write_text(str(kept))
         suite_probes={' '.join(shlex.split(SUITE)[2:])}
     args.objects=kept
