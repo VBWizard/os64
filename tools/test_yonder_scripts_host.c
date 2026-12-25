@@ -78,8 +78,20 @@ uint64_t yonder_now_ms(void);
  * false), for the provider's QuotaExceededError case. */
 static bool fake_fed_on;
 static int fake_fed_session, fake_fed_media, fake_fed_buffer, fake_fed_evicts;
+/* The last session asked for (fed or not): how many, what it fetches, the
+ * origin it asks as, whether mixed content is prohibited to it, and the
+ * address its Referer is made from ("" for none). */
+static int fake_media_opens;
+static char fake_media_url[256], fake_media_referrer[256];
+static way_origin_t fake_media_origin;
+static bool fake_media_prohibits_mixed;
 yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
 {
+    fake_media_opens++;
+    fake_media_prohibits_mixed = r->prohibits_mixed;
+    snprintf(fake_media_url, sizeof(fake_media_url), "%s", r->url);
+    snprintf(fake_media_referrer, sizeof(fake_media_referrer), "%s", r->referrer != NULL ? r->referrer : "");
+    fake_media_origin = r->origin;
     if (r->fed)
         return fake_fed_on ? (yonder_media_t *)&fake_fed_session : NULL;
     return fake_media_on ? (yonder_media_t *)&fake_media_session : NULL;
@@ -1318,6 +1330,7 @@ static os64_font_status_t probe_fonts(void *ctx, const flow_family_list_t *famil
     return OS64_FONT_OK;
 }
 static bool probe_modern_off;  /* the next probe_page's window: the modern switch off */
+static uint32_t probe_sandbox;  /* the next probe_page's word, as its response's (stream_take_word) */
 static size_t probe_script_memory;  /* the next probe_page's script heap, bytes; 0: libjs's own */
 static yonder_page_memory_t probe_page_memory;  /* the next probe_page's document ceilings; 0s: the libraries' own */
 /* The window's agent's preset lines: not NULL, so a job handed none is told
@@ -1341,6 +1354,7 @@ static void probe_page(const char *html, bool scripts) {
     os64_memset(&s_frames,0,sizeof(s_frames));
     g.scripts_on=scripts; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
     g.modern=g.page.modern=!probe_modern_off;
+    g.page.sandbox=probe_sandbox;
     g.script_memory=probe_script_memory;
     page_memory_set(probe_page_memory);
     g.zoom=g.zoom_default=1000;
@@ -1378,7 +1392,7 @@ static void probe_page(const char *html, bool scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
         g.page.scripts=scripts_host(g.page.way.doc,g.page.state,
-            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
@@ -3452,7 +3466,7 @@ static void bounded_resources(void) {
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     cut_arm(&engine_cut, attempts+1);
-    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true)==NULL,
+    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,0)==NULL,
         "a script host the heap refuses publishes nothing");
     cut_disarm(&engine_cut);
     probe_drop();
@@ -4245,7 +4259,7 @@ static void javascript_page(const char *html, bool scripts) {
     if(!scripts) return;
     yonder_scripts_free(g.page.scripts);
     g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
-        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox);
     for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
         if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
             yonder_scripts_connected(g.page.scripts,n);
@@ -15340,8 +15354,12 @@ static void blob_download_case(void)
     pool_submit_hook = door_submit;
     door_download = NULL;
     int32_t row = s_ndownloads;
-    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), "/home/downloads/abc.txt",
-                   false, os64_dom_blob_hold(blob));
+    way_origin_t from;
+    way_origin_of("http://fixture.test/p", 0, &from);
+    way_metadata_t asked;
+    way_metadata_navigation(&asked, WAY_BY_PERSON, &from);
+    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), &asked,
+                   "/home/downloads/abc.txt", false, os64_dom_blob_hold(blob));
     check(s_ndownloads == row + 1 && door_download != NULL && door_download->blob == blob &&
           s_downloads[row].blob == NULL && s_downloads[row].state == DL_RUNNING,
           "blob download: the waiting row hands its entry to the job it starts");
@@ -23669,6 +23687,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_fragment_doors.inc"
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
+#include "test_yonder_csp_sandbox.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23699,7 +23718,8 @@ int main(void)
          * frame's time origin and navigation timing, =written
          * a frame's document reopened and written, =srcdoc a frame's
          * srcdoc document, =blank an about:blank a script asks a frame
-         * for, =sandbox an iframe's sandbox, =events a frame's load and its
+         * for, =sandbox an iframe's sandbox and a response's, =csp a
+         * response's sandbox alone, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -23730,6 +23750,9 @@ int main(void)
             frames_blank_cases();
         } else if (os64_streq(only,"sandbox")) {
             frames_sandbox_cases();
+            csp_sandbox_cases();
+        } else if (os64_streq(only,"csp")) {
+            csp_sandbox_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
             frames_birth_cases();
@@ -23780,6 +23803,7 @@ int main(void)
             frames_srcdoc_cases();
             frames_blank_cases();
             frames_sandbox_cases();
+            csp_sandbox_cases();
             frames_abort_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
@@ -24233,6 +24257,7 @@ int main(void)
     frames_srcdoc_cases();
     frames_blank_cases();
     frames_sandbox_cases();
+    csp_sandbox_cases();
     frames_abort_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");

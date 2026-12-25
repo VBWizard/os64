@@ -116,8 +116,9 @@ mutants = [
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
     ('frame-asks-as-its-member', SCRIPTS,
-     '    if (s == NULL || s->frame == NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
-     '    if (s == NULL || s != NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;', CASES),
+     '    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))\n'
+     '        return false;\n',
+     '    if (s == NULL || s != NULL)\n        return false;\n', CASES),
     ('frame-blank-cookies-inherited', SCRIPTS,
      '    m->origin = *bound;\n    if (!holders)\n        return true;',
      '    m->origin = *bound;\n    if (holders || !holders)\n        return true;', CASES),
@@ -299,13 +300,14 @@ mutants = [
     # abort's: tools/test_frame_abort_mutants.py.)
     # A member's requests ask as its frame's origin (the origin table).
     ('frame-request-origin-table', YONDER,
-     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
-     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);', CASES),
+     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n    // The page\'s own address goes',
+     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n    // The page\'s own address goes',
+     CASES),
     # ... and not as its root: its requests and its cookies; its storage,
     # keyed by its binding's address.
     ('frame-asks-not-as-its-root', SCRIPTS,
-     '    if (origin != NULL)\n        *origin = s->origin;\n    *address = requester_address(s);\n    return true;',
-     '    *address = s->root->url;\n    if (origin != NULL)\n        way_origin_of(*address, 0, origin);\n    return true;',
+     '        *origin = s->origin;\n    *address = requester_address(s);\n    return true;',
+     '        way_origin_of(s->root->url, 0, origin);\n    *address = s->root->url;\n    return true;',
      CASES),
     ('frame-storage-not-its-roots', SCRIPTS,
      '    options->url = s->url;',
@@ -782,8 +784,8 @@ mutants = [
     # scripts bit runs none of the document's own; the verdict, window.open
     # and autofocus read it.
     ('sandbox-snapshot-drops-parent', YONDER,
-     '    return way_sandbox_union(parent->sandbox,',
-     '    return way_sandbox_union(((void)parent, 0),', SANDBOX),
+     '    return way_sandbox_document(parent->sandbox,',
+     '    return way_sandbox_document(((void)parent, 0),', SANDBOX),
     ('sandbox-reread-at-commit', YONDER,
      '    c->sandbox = word;\n    c->frame_inherits = origin == NULL;',
      '    c->sandbox = frame_sandbox_snapshot(c);\n    c->frame_inherits = origin == NULL;', SANDBOX),
@@ -849,8 +851,8 @@ mutants = [
     # A scripts-off document lays out out of scripting mode: its noscript
     # is shown.
     ('sandbox-layout-scripting', YONDER,
-     '    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS);',
-     '    return p->scripting;', SANDBOX),
+     '    return p->scripting && !(p->sandbox & WAY_SANDBOX_SCRIPTS) &&',
+     '    return p->scripting &&', SANDBOX),
     # An opaque frame's requests carry its https ancestor's prohibition of
     # mixed content.
     ('sandbox-mixed-ancestors-ignored', YONDER,

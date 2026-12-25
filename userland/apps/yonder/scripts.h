@@ -255,8 +255,9 @@ typedef struct {
     // The page arrived encrypted (way_head_t.encrypted): what its scripts
     // may do with Secure cookies.
     bool encrypted;
-    // The document's sandbox word (os64_dom_options_t.sandbox): 0 for a
-    // root, which nothing sandboxes; a frame's member takes its document's
+    // The document's sandbox word (os64_dom_options_t.sandbox): a root's is
+    // what its response's Content-Security-Policy refuses (0 when it sent
+    // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
     // The Modern Web arc's surface (os64_dom_options_t.modern), as the
@@ -800,7 +801,9 @@ void yonder_scripts_preload(yonder_scripts_t *scripts);
 // in its turn, named `javascript:#inline-<n>` on the page's record. A
 // string it evaluates to is not made the page (DECLINED.md). False, and
 // nothing queued, when the host is retired, the code is longer than a
-// script may be, the page has run out of scripts, or memory ran out.
+// script may be, the page has run out of scripts, or memory ran out. True
+// with nothing queued when the document's sandbox refuses scripts
+// (WAY_SANDBOX_SCRIPTS), which a FAILED "sandbox" line says.
 bool yonder_scripts_address(yonder_scripts_t *scripts, const char *url, const char *fragment);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
@@ -1136,8 +1139,11 @@ bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activa
 // bound (an about:blank or srcdoc document's the one it inherited) in
 // `origin` when that is not NULL, and in `address` the address its
 // document.cookie is of (its own, or an about:blank or srcdoc document's
-// the address of the document it inherits from). False, both untouched,
-// for any other host, which asks as its address says.
+// the address of the document it inherits from). A root whose sandbox
+// refuses it an origin (its response's) answers too: its binding's opaque
+// origin (one equal to nothing before its binding is made), and its own
+// address. False, both untouched, for any other host, which asks as its
+// address says.
 bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // With `frames`: the origin `scripts`' binding was made with, an opaque one
 // carrying its cluster's identity, so it is the same origin as the

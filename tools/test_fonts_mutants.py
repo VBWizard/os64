@@ -730,7 +730,7 @@ mutants = [
      '    (void)p; (void)t;\n    s_web.moved = true;', FRAME_FONTS),
     ('a-frame-asks-as-its-root', YONDER,
      '    job->blob = os64_dom_blob_url_take(page_blobs(p), url);\n    way_origin_t from;\n    request_origin(p, 0, &from);\n    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);',
-     '    job->blob = os64_dom_blob_url_take(page_blobs(p), url);\n    hooks_ask(&job->hooks, g.page.way.url, WAY_DEST_FONT);', FRAME_FONTS),
+     '    job->blob = os64_dom_blob_url_take(page_blobs(p), url);\n    way_origin_t from;\n    request_origin(&g.page, 0, &from);\n    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);', FRAME_FONTS),
     ('a-frame-failure-is-the-roots', YONDER,
      '    return t == &s_web ? g.page.diag : p->diag;',
      '    (void)t; (void)p;\n    return g.page.diag;', FRAME_FONTS),

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to libway's sandbox word
 (userland/libway/sandbox.c: each token's lifts, the split, case, whole-token
-matching, NULL and the length bound), against tools/test_way_sandbox_host.sh:
+matching, NULL and the length bound, and what a response's
+Content-Security-Policy refuses), against tools/test_way_sandbox_host.sh:
 a mutant is CAUGHT when the suite fails, MISSED when it passes, which means a
 test is missing and gets written. A build failure is neither. A mutant that
 loops forever is caught by the timeout.
@@ -52,9 +53,9 @@ mutants = [
      '    {"allow-same-site-none-cookies", WAY_SANDBOX_SAME_SITE_NONE},\n'
      '    {"allow-top-navigation-to-custom-protocols", WAY_SANDBOX_CUSTOM_PROTOCOLS},\n'),
     # Matching.
-    ('case-sensitive', 'lower(token[n]) == name[n]', 'token[n] == lower(name[n])'),
-    ('prefix-matches', 'if (n == length && name[n] == \'\\0\')', 'if (n == length)'),
-    ('suffix-matches', 'if (n == length && name[n] == \'\\0\')', "if (name[n] == '\\0')"),
+    ('case-sensitive', 'lower(span[n]) == name[n]', 'span[n] == lower(name[n])'),
+    ('prefix-matches', 'return n == length && name[n] == \'\\0\';', 'return n == length;'),
+    ('suffix-matches', 'return n == length && name[n] == \'\\0\';', "return name[n] == '\\0';"),
     # The split.
     ('vertical-tab-splits', "return c == '\\t' || c == '\\n' || c == '\\f' || c == '\\r' || c == ' ';",
      "return c == '\\t' || c == '\\n' || c == '\\f' || c == '\\r' || c == ' ' || c == '\\v';"),
@@ -70,6 +71,21 @@ mutants = [
     ('empty-refuses-nothing', '    uint32_t word = WAY_SANDBOX_ALL;', '    uint32_t word = length == 0 ? 0 : WAY_SANDBOX_ALL;'),
     ('first-token-only', '        if (at > start)\n            word &= ~way_sandbox_token(value + start, at - start);\n',
      '        if (at > start) {\n            word &= ~way_sandbox_token(value + start, at - start);\n            break;\n        }\n'),
+    # A response's Content-Security-Policy (way_csp_sandbox_hear).
+    ('csp-report-only-counts', '!span_is(name, name_len, "content-security-policy")',
+     '!span_is(name, name_len < 23 ? name_len : 23, "content-security-policy")'),
+    ('csp-null-value-open', '    if (value == 0)\n        return WAY_SANDBOX_ALL;', '    if (value == 0)\n        return word;'),
+    ('csp-every-directive-read', 'if (!read && span_is(value + start, stop - start, "sandbox"))',
+     'if ((read || !read) && span_is(value + start, stop - start, "sandbox"))'),
+    ('csp-no-comma-split', "while (end < value_len && value[end] != ';' && value[end] != ',')",
+     "while (end < value_len && value[end] != ';')"),
+    ('csp-comma-keeps-first', "if (end < value_len && value[end] == ',')\n            read = false;",
+     "if (end < value_len && value[end] == ',')\n            (void)read;"),
+    ('csp-directive-prefix', 'span_is(value + start, stop - start, "sandbox")',
+     'span_is(value + start, stop - start < 7 ? stop - start : 7, "sandbox")'),
+    ('csp-tab-not-space', 'while (start < end && space(value[start]))', "while (start < end && value[start] == ' ')"),
+    ('csp-policies-replace', '            word |= way_sandbox_parse(value + stop, end - stop);',
+     '            word = way_sandbox_parse(value + stop, end - stop);'),
 ]
 
 path = root / SANDBOX

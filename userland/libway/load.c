@@ -5,6 +5,7 @@
 #include <stdarg.h>
 
 #include "internal.h"
+#include "way/sandbox.h"
 #include "os64/date.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
@@ -121,13 +122,14 @@ static void frame_line(way_frame_load_t *f, const char *canonical, const char *n
 }
 
 // Each head's Content-Disposition, for way_leg_t.offer, its opener policy
-// lines, and a frame's framing lines: a redirect's are heard too, and the
-// hop that follows it empties them (hop_ask), so what is left when the last
-// head is in is the final head's.
+// lines, its sandbox, and a frame's framing lines: a redirect's are heard
+// too, and the hop that follows it empties them (hop_ask), so what is left
+// when the last head is in is the final head's.
 static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
 {
     way_leg_t *s = ctx;
     way_coop_hear(&s->coop, name, name_len, value, value_len);
+    s->sandbox = way_csp_sandbox_hear(s->sandbox, name, name_len, value, value_len);
     if (s->frame != NULL) {
         if (name_is(name, name_len, "content-security-policy"))
             frame_line(s->frame, "Content-Security-Policy", name, name_len, value, value_len);
@@ -433,14 +435,21 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
     // A hop that names nowhere is never followed. Without a Location field
     // at all it is no redirect to Fetch but the final response, which a
     // frame is judged by and shows (way_open), so what was heard of its
-    // head stays: its framing lines and its disposition.
-    if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE)
+    // head stays: its framing lines and its disposition. The load ends
+    // stopped, and way_open takes a stopped load's opener policy and
+    // sandbox from the pair set aside, so this head's are copied there.
+    if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE) {
+        s->coop_hop = s->coop;
+        s->sandbox_hop = s->sandbox;
         return OS64_FETCH_HOP_STOP;
+    }
     s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
-    // The redirect's opener policy lines are kept aside, not emptied: a
-    // page's load that stops here shows this head (way_open).
+    // The redirect's opener policy lines and sandbox are kept aside, not
+    // emptied: a page's load that stops here shows this head (way_open).
     s->coop_hop = s->coop;
     os64_memset(&s->coop, 0, sizeof(s->coop));
+    s->sandbox_hop = s->sandbox;
+    s->sandbox = 0;
     if (s->frame != NULL)
         s->frame->lines_len = s->frame->omitted_len = 0;
     // The first hop whose target is off the asked origin, or has no parsed
@@ -458,7 +467,7 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
             s->left_at = hop->number;
     }
     if (s->frame != NULL && parsed &&
-        way_frame_mixed(hop->whole, s->frame->chain, s->frame->n) != WAY_FRAME_ALLOWED) {
+        way_frame_mixed(hop->whole, s->frame->chain, s->frame->n, s->frame->prohibits_mixed) != WAY_FRAME_ALLOWED) {
         s->frame->verdict = WAY_FRAME_MIXED;
         os64_strcopy(s->frame->at, sizeof(s->frame->at), hop->whole);
         leg_say(s, " a frame on an encrypted page may not follow a hop to unencrypted %s", hop->target.host);
@@ -542,6 +551,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     s->left_at = 0;
     os64_memset(&s->coop, 0, sizeof(s->coop));
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
+    s->sandbox = s->sandbox_hop = 0;
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
     s->no_content = 0;
     way_frame_load_t *frame = s->frame;
@@ -562,7 +572,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
             return false;
         }
         // The first request is a hop as each redirect is (hop_ask).
-        if (way_frame_mixed(url, frame->chain, frame->n) != WAY_FRAME_ALLOWED) {
+        if (way_frame_mixed(url, frame->chain, frame->n, frame->prohibits_mixed) != WAY_FRAME_ALLOWED) {
             frame->verdict = WAY_FRAME_MIXED;
             os64_strcopy(frame->at, sizeof(frame->at), url);
             leg_say(s, " a frame on an encrypted page may not load %s unencrypted", url);
@@ -727,6 +737,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     // hop_ask set aside; every other load's final head is the last heard.
     bool stopped = ended == OS64_FETCH_REDIRECT_STOPPED || ended == OS64_FETCH_TOO_MANY_HOPS;
     out->head.opener_policy = way_coop_of_heard(stopped ? &s->coop_hop : &s->coop, head->url_text);
+    out->head.sandbox = stopped ? s->sandbox_hop : s->sandbox;
     const os64_fetch_detail_t *detail = os64_fetch_detail(f);
     out->head.tls_version = detail->tls_version;
     out->head.tls_fallback = detail->tls_fallback;
