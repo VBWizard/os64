@@ -74,6 +74,9 @@ DOM = 'tools/test_dom_host.sh'
 # The modern probe alone, for a mutant whose catching case is one of its
 # own: the whole DOM suite runs past a case's timeout, which is no verdict.
 DOM_MODERN = 'tools/test_dom_host.sh --modern'
+# The parts that hold a click's, a key's and a pointer's event cases, for the
+# same reason.
+DOM_CLICK = 'tools/test_dom_host.sh --part events,focus,members,modern,pointer'
 PAGE = 'tools/test_libpage_host.sh'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 HTML = 'tools/test_html_fragment_host.sh'
@@ -947,25 +950,25 @@ mutants = [
     # which: a mouse family event's button plus one, a KeyboardEvent's
     # keyCode, any other's 0, whatever its dictionary said.
     ('host-which-raw', EVENT_C, '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1)\n',
-     '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)event->button\n', (DOM,)),
+     '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)event->button\n', (DOM_CLICK,)),
     ('mouse-which-as-key', EVENT_C, '        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1)\n',
-     '        return JS_NewUint32(ctx, false ? (uint32_t)(event->button + 1)\n', (DOM,)),
+     '        return JS_NewUint32(ctx, false ? (uint32_t)(event->button + 1)\n', (DOM_CLICK,)),
     ('key-which-char', EVENT_C, '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : 0);',
-     '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->char_code : 0);', (DOM,)),
+     '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->char_code : 0);', (DOM_CLICK,)),
     ('ui-which-detail', EVENT_C, '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : 0);',
-     '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : (uint32_t)event->ui_detail);', (DOM,)),
+     '                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : (uint32_t)event->ui_detail);', (DOM_CLICK,)),
     # A click no pointer placed: offset 0, page the window's scroll, and
     # the host's flag, repeat and inputType carried to the event.
-    ('positionless-offset-measured', EVENT_C, '    if (!layer && event->positionless) return JS_NewFloat64(ctx, 0);\n', '', (DOM,)),
-    ('click-page-no-scroll', EVENT_C, '            event->page_y = view.scroll_y;\n', '', (DOM,)),
-    ('host-positionless-dropped', EVENT_C, '        event->positionless = ev->positionless;\n', '', (DOM,)),
-    ('host-repeat-dropped', EVENT_C, '        event->repeat = ev->repeat;\n', '', (DOM,)),
-    ('host-input-type-dropped', EVENT_C, '    if (!JS_IsUndefined(input_type)) ui_set(ctx, event, U_TEXT2, input_type);\n', '', (DOM,)),
+    ('positionless-offset-measured', EVENT_C, '    if (!layer && event->positionless) return JS_NewFloat64(ctx, 0);\n', '', (DOM_CLICK,)),
+    ('click-page-no-scroll', EVENT_C, '            event->page_y = view.scroll_y;\n', '', (DOM_CLICK,)),
+    ('host-positionless-dropped', EVENT_C, '        event->positionless = ev->positionless;\n', '', (DOM_CLICK,)),
+    ('host-repeat-dropped', EVENT_C, '        event->repeat = ev->repeat;\n', '', (DOM_CLICK,)),
+    ('host-input-type-dropped', EVENT_C, '    if (!JS_IsUndefined(input_type)) ui_set(ctx, event, U_TEXT2, input_type);\n', '', (DOM_CLICK,)),
     # A MouseEvent with no button reads button 0; a PointerEvent keeps -1.
     ('button-none-negative', EVENT_C, '    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);',
-     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button);', (DOM,)),
+     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button);', (DOM_CLICK,)),
     ('pointer-button-none-zero', EVENT_C, '    case UM_BUTTON: return JS_NewInt32(ctx, event->ui != D_UI_POINTER && event->button == -1 ? 0 : event->button);',
-     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button == -1 ? 0 : event->button);', (DOM,)),
+     '    case UM_BUTTON: return JS_NewInt32(ctx, event->button == -1 ? 0 : event->button);', (DOM_CLICK,)),
     ('host-page-is-client', EVENT_C, '        event->page_x = ev->page_coordinates ? ev->page_x : ev->client_x;',
      '        event->page_x = ev->client_x;', (DOM,)),
     ('host-focus-plain', EVENT_C, '    case OS64_DOM_EVENT_FOCUS: return D_UI_FOCUS;',
@@ -1054,26 +1057,26 @@ mutants = [
      '            plain_event("input", true, false, in.node);', (SCRIPTS,)),
     # What the document fires is trusted; a script's click() is not.
     ('fired-untrusted', WINDOW_C, '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, true));',
-     '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, false));', (DOM,)),
+     '    return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, false));', (DOM_CLICK,)),
     ('activation-input-untrusted', WINDOW_C, '            JSValue input = d_event_new(dom, ctx, "input", true, false, true);',
-     '            JSValue input = d_event_new(dom, ctx, "input", true, false, false);', (DOM,)),
+     '            JSValue input = d_event_new(dom, ctx, "input", true, false, false);', (DOM_CLICK,)),
     ('script-click-trusted', WINDOW_C, '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, false));',
-     '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, true));', (DOM,)),
+     '    int result = fire_made(dom, ctx, node, d_event_new(dom, ctx, "click", true, true, true));', (DOM_CLICK,)),
     # A submit is composed exactly when it has a submitter, made or the host's.
-    ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM,)),
+    ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM_CLICK,)),
     ('host-submit-composed-never', EVENT_C, '    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);',
-     '    if (kind == D_UI_SUBMIT) return false;', (DOM, SCRIPTS)),
+     '    if (kind == D_UI_SUBMIT) return false;', (DOM_CLICK, SCRIPTS)),
     # The window's own focus and blur are plain Events, whatever the host named.
     ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
-     '        window_focus.kind = ev->kind;', (DOM,)),
+     '        window_focus.kind = ev->kind;', (DOM_CLICK,)),
     # A held pointer's samples say which button is down; gotpointercapture none.
-    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event);', '    e.button = q->event.button;', (DOM,)),
+    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event);', '    e.button = q->event.button;', (DOM_CLICK,)),
     ('held-left-is-one', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
-     '            return s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM,)),
+     '            return s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM_CLICK,)),
     ('held-none-zero', POINTER_C, '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
-     '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM,)),
+     '            return s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM_CLICK,)),
     ('capture-button-raw', POINTER_C, '    if (os64_streq(type, "gotpointercapture")) return -1;',
-     '    if (os64_streq(type, "gotpointercapture")) return s->button;', (DOM,)),
+     '    if (os64_streq(type, "gotpointercapture")) return s->button;', (DOM_CLICK,)),
     # A sample over no element hits the root element; one leaving the view hits none.
     ('hit-in-no-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    return hit;', (SCRIPTS,)),
     ('hit-in-left-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    if (hit != NULL) return hit;', (SCRIPTS,)),
