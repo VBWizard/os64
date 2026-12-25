@@ -534,6 +534,13 @@ static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ct
     for (int i = 0; i < done; i++) d_string_free(dom, &parts[i]);
     d_free(dom, parts);
     if (!ok) return JS_EXCEPTION;
+    /* A conversion may have retired the window: then it writes nothing,
+     * as one retired before the call (window_member). */
+    d_owner_t door = d_owner_live(window, ctx);
+    if (door.is != D_OWNER_LIVE) {
+        d_free(dom, text);
+        return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
+    }
     JSValue result = window_write(window, dom, ctx, text, length);
     d_free(dom, text);
     return result;
@@ -644,7 +651,13 @@ static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind
             kind == OS64_DOM_NAVIGATE_REPLACE ? D_NAV_REPLACE : assign ? D_NAV_ASSIGN : D_NAV_HREF);
     DString text = {0};
     if (!d_string(dom, ctx, value, &text)) return JS_EXCEPTION;
-    if (!d_require_active(dom, ctx)) { d_string_free(dom, &text); return JS_EXCEPTION; }
+    /* A retired window navigates nowhere, as HTML's navigate does nothing
+     * for a document that is not fully active. */
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        d_string_free(dom, &text);
+        return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
+    }
     char url[OS64_DOM_URL_MAX];
     bool resolved;
     if (fragment) {
@@ -791,12 +804,15 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
     case L_HASH: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, true, false);
     case L_ASSIGN: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, false, true);
     case L_REPLACE: return ask_url(document, ctx, OS64_DOM_NAVIGATE_REPLACE, value, false, false);
-    case L_RELOAD:
+    case L_RELOAD: {
         if (!asks_for_itself(document, OS64_DOM_NAVIGATE_RELOAD))
             return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
-        if (!d_require_active(document, ctx)) return JS_EXCEPTION;
-        d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
-        return JS_UNDEFINED;
+        /* As ask_url: a retired window reloads nothing. */
+        d_owner_t owner = d_owner_live(document, ctx);
+        if (owner.is == D_OWNER_LIVE)
+            d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
+        return owner.is == D_OWNER_THROWN ? JS_EXCEPTION : JS_UNDEFINED;
+    }
     default: return JS_UNDEFINED;
     }
 }
@@ -817,6 +833,23 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
      * always the caller's own window's. */
     os64_dom_t *window = dom;
     const os64_html_node_t *made = magic >= W_WRITE ? write_target(dom, self, &window) : NULL;
+    /* A retired window's document is opened, written and closed by nothing
+     * (the owner's door's INERT answer): open() answers the document and
+     * the rest undefined, write and writeln still converting what they
+     * were given, as Chrome 159 answers a page calling them on a removed
+     * frame's kept document (where it writes; DEBTS.md). */
+    if (made == NULL && magic >= W_WRITE && !(magic == W_OPEN && argc >= 3)) {
+        d_owner_t door = d_owner_live(window, ctx);
+        if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
+        if (door.is == D_OWNER_INERT) {
+            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {
+                JSValue text = JS_ToString(ctx, argv[i]);
+                if (JS_IsException(text)) return text;
+                JS_FreeValue(ctx, text);
+            }
+            return magic == W_OPEN ? JS_DupValue(ctx, self) : JS_UNDEFINED;
+        }
+    }
     if (window != dom && (window->options.reopen == NULL || (magic == W_OPEN && argc >= 3)))
         return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);
     switch (magic) {
@@ -1753,9 +1786,10 @@ static JSValue history_event(os64_dom_t *dom, JSContext *ctx, void *arg);
  * dispatched or, when the binding had no room for it, reported, since the
  * navigation the script asked for stands; 0, with nothing changed and
  * nothing fired, when the host could not take it; -1 when it was made and
- * the runtime failed under a listener, or the provider retired the document,
- * with an exception pending. Retirement prevents a local commit and fallback
- * navigation even if the host already accepted its entry. */
+ * the runtime failed under a listener, or the owner's door threw, with an
+ * exception pending. A window the provider retired meanwhile answers 1 with
+ * nothing changed and nothing fired: retirement prevents a local commit and
+ * fallback navigation even if the host already accepted its entry. */
 static int fragment_navigation(os64_dom_t *dom, JSContext *ctx, const char *url, bool replace)
 {
     if (!dom->options.modern || dom->history_host.fragment == NULL) return 0;
@@ -1766,9 +1800,10 @@ static int fragment_navigation(os64_dom_t *dom, JSContext *ctx, const char *url,
         accepted = dom->history_host.fragment(dom->history_host.opaque, url, replace);
         d_provider_leave(dom);
     }
-    if (!d_require_active(dom, ctx)) {
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
         d_free(dom, address);
-        return -1;
+        return owner.is == D_OWNER_INERT ? 1 : -1;
     }
     if (!accepted) {
         d_free(dom, address);

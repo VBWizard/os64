@@ -312,11 +312,19 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
 #define COOKIE_READ_FIRST (16 * 1024)
 
 /* The members that say the agent read the binding's copy of it
- * (d_agent_changed), refused, as the host's services are, once the
- * document's are inactive. Constant Navigator members read nothing. */
+ * (d_agent_changed), through the owner's door: a retired window's
+ * userAgent and appVersion answer their rows (""), and the members derived
+ * from the agent answer from it, as Chrome 159's do there (going on, so
+ * only the two rows are quiet acts). Constant Navigator members read
+ * nothing. */
 static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
 {
-    if (!d_delivery_active(dom)) return d_error(ctx, "InvalidStateError", "The document's host service is inactive");
+    d_owner_t owner = d_owner_look(dom, ctx);
+    if (owner.is == D_OWNER_THROWN) return JS_EXCEPTION;
+    if (owner.is == D_OWNER_INERT && (magic == C_USER_AGENT || magic == C_APP_VERSION)) {
+        d_quiet_act(dom);
+        return d_inert(ctx, magic == C_USER_AGENT ? D_INERT_NAVIGATOR_USERAGENT : D_INERT_NAVIGATOR_APPVERSION);
+    }
     const char *agent = dom->agent != NULL ? dom->agent : "yonder/1.0 (os64)";
     const char *text = agent;
     switch (magic) {
@@ -360,28 +368,39 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         /* Then an opaque origin throws, both ways (HTML § 3.1.3), except a
          * file document's, which other browsers answer without throwing
          * (d_document_storage_refused). Past it, a host that gives no
-         * provider reads "" and drops an assignment. */
+         * provider reads "" and drops an assignment, and so does a retired
+         * window's document, as Chrome's does. */
         if (d_document_storage_refused(dom))
             return d_error(ctx, "SecurityError", "Access is denied for this document");
+        d_owner_t owner;
         if (set) {
             DString text = {0};
             if (!d_string(dom, ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &text)) return JS_EXCEPTION;
-            if (!d_provider_begin(dom, ctx)) { d_string_free(dom, &text); return JS_EXCEPTION; }
+            if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+                d_string_free(dom, &text);
+                return d_owner_refusal(ctx, owner, D_INERT_DOCUMENT_SET_COOKIE);
+            }
             if (dom->cookies.set != NULL) dom->cookies.set(dom->cookies.opaque, text.data, text.length);
             d_provider_leave(dom);
             d_string_free(dom, &text);
             return JS_UNDEFINED;
         }
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, D_INERT_DOCUMENT_COOKIE);
         if (dom->cookies.get == NULL) return JS_NewString(ctx, "");
         for (size_t cap = COOKIE_READ_FIRST; cap != 0 && cap <= SIZE_MAX / 2; cap *= 2) {
             char *buffer = d_alloc(dom, cap);
             if (buffer == NULL) return d_error(ctx, "QuotaExceededError", "DOM cookie quota exceeded");
             bool whole = true;
-            if (!d_provider_begin(dom, ctx)) { d_free(dom, buffer); return JS_EXCEPTION; }
+            if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+                d_free(dom, buffer);
+                return d_owner_refusal(ctx, owner, D_INERT_DOCUMENT_COOKIE);
+            }
             size_t n = dom->cookies.get(dom->cookies.opaque, buffer, cap, &whole);
             d_provider_leave(dom);
-            if (!d_require_active(dom, ctx)) { d_free(dom, buffer); return JS_EXCEPTION; }
+            if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+                d_free(dom, buffer);
+                return d_owner_refusal(ctx, owner, D_INERT_DOCUMENT_COOKIE);
+            }
             if (!whole) {
                 d_free(dom, buffer);
                 continue;
@@ -432,10 +451,14 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         /* Nothing tells a page the network went away, so it never has. */
         case C_ON_LINE: return JS_TRUE;
         case C_COOKIE_ENABLED: {
-            if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+            d_owner_t owner = d_owner_borrow(dom, ctx);
+            if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_COOKIEENABLED);
             bool enabled = dom->cookies.get != NULL &&
                 (dom->cookies.enabled == NULL || dom->cookies.enabled(dom->cookies.opaque));
             d_provider_leave(dom);
+            // A window its host retired while asked answers its row.
+            if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE)
+                return d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_COOKIEENABLED);
             return JS_NewBool(ctx, enabled);
         }
         /* A page sizes a pool of workers by it, so it is a middling

@@ -44,11 +44,16 @@ static JSValue animation_method(JSContext *ctx,JSValueConst self,int argc,
         return JS_ThrowTypeError(ctx,"requestAnimationFrame needs a function");
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if(!d_scheduled_capture(dom,ctx,argv[0],&callback))return JS_EXCEPTION;
-    if(!d_require_active(dom,ctx))goto fail;
+    d_owner_t owner=d_owner_live(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE) {
+        d_scheduled_clear(dom,&callback);
+        return d_owner_refusal(ctx,owner,D_INERT_WINDOW_REQUESTANIMATIONFRAME);
+    }
     /* A callback that can never run (d_capture_retired) takes a handle and
-     * waits for no frame. */
+     * waits for no frame, a quiet act. */
     if(d_capture_retired(callback.entry,&callback.captured)) {
         if(dom->animation_handle==UINT32_MAX){d_error(ctx,"QuotaExceededError","Too many animation callbacks");goto fail;}
+        d_quiet_act(dom);
         d_scheduled_clear(dom,&callback);
         return JS_NewUint32(ctx,++dom->animation_handle);
     }
@@ -63,11 +68,13 @@ static JSValue animation_method(JSContext *ctx,JSValueConst self,int argc,
     *entry=(DAnimation){.callback=callback,.handle=++dom->animation_handle,.script=script,.report_owner=report_owner};
     callback=(DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
     uint64_t now=dom->animations?0:d_host_now_ms(dom);
-    bool active=d_require_active(dom,ctx);
-    if(!active||d_capture_retired(entry->callback.entry,&entry->callback.captured)) {
+    owner=d_owner_live(dom,ctx);
+    bool retired=owner.is==D_OWNER_LIVE&&d_capture_retired(entry->callback.entry,&entry->callback.captured);
+    if(owner.is!=D_OWNER_LIVE||retired) {
         uint32_t handle=entry->handle;
+        if(retired)d_quiet_act(dom);
         d_scheduled_clear(dom,&entry->callback);d_free(dom,entry);
-        return active?JS_NewUint32(ctx,handle):JS_EXCEPTION;
+        return retired?JS_NewUint32(ctx,handle):d_owner_refusal(ctx,owner,D_INERT_WINDOW_REQUESTANIMATIONFRAME);
     }
     if(dom->animation_last)dom->animation_last->next=entry;
     else {

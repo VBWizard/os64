@@ -438,9 +438,10 @@ static void made_write_frames_cases(void)
                   os64_dom_depart_finish(f.bindings[2], &out) == OS64_JS_OK && f.bindings[2]->writers == NULL,
               "made write frames: the child departs, its writer abandoned");
         fm_script(ce_realms[0],
-            "let e;try{dc.write('<b>')}catch(x){e=x}"
-            "assert(e&&e.name==='InvalidStateError','a departed binding\\'s document is refused');"
-            "e=null;try{dc.open()}catch(x){e=x}assert(e&&e.name==='InvalidStateError');"
+            /* A departed binding's document is written and opened by
+             * nothing: the owner's door's INERT answers, no throw. */
+            "assert(dc.write('<b>')===undefined&&!dc.querySelector('b'),'a departed binding\\'s document is written');"
+            "assert(dc.open()===dc&&dc.getElementById('inc'),'a departed binding\\'s document is opened');"
             "globalThis.left=document.implementation.createHTMLDocument('');left.write('<p>left open at the drain');",
             "made write frames: after the departure");
         ce_close(&f);

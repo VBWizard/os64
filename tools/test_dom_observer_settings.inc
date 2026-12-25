@@ -155,10 +155,13 @@ static void dom_observer_settings_cases(void)
                 realm_script(observer_realms[0],source,"observer settings: unprepared Promise constructor");
                 realm_script(observer_realms[0],"assert(refused);","observer settings: Promise does not borrow host scope");
             } else if(mode==6||mode==7||mode==13||mode==14) {
-                /* Retiring the queue's owner (D) refuses; retiring the
-                 * callback's realm (B) or the incumbent (A) makes an
-                 * observer whose delivery is refused (d_capture_retired). */
-                char source[768];snprintf(source,sizeof(source),"let nt=new Proxy(function(){},{get(t,k){if(k==='prototype'){%s}return Reflect.get(t,k)}});let r;try{r=Reflect.construct(D.%s,[B.p],nt)}catch(e){r=e}assert(%s)",mode==6?"throw 42;":mode==13?"retireA();return D.Object.prototype;":mode==14?"retireD();return D.Object.prototype;":"retireB();return D.Object.prototype;",names[family],mode==6?"r===42":mode==14?"r.name==='InvalidStateError'":"Object.getPrototypeOf(r)===D.Object.prototype");
+                /* Retiring the queue's owner (D) makes the observer as a
+                 * live window's is, one that never delivers (the owner's
+                 * door's INERT answer, as Chrome makes one for a removed
+                 * frame); retiring the callback's realm (B) or the
+                 * incumbent (A) makes an observer whose delivery is
+                 * refused (d_capture_retired). */
+                char source[768];snprintf(source,sizeof(source),"let nt=new Proxy(function(){},{get(t,k){if(k==='prototype'){%s}return Reflect.get(t,k)}});let r;try{r=Reflect.construct(D.%s,[B.p],nt)}catch(e){r=e}assert(%s)",mode==6?"throw 42;":mode==13?"retireA();return D.Object.prototype;":mode==14?"retireD();return D.Object.prototype;":"retireB();return D.Object.prototype;",names[family],mode==6?"r===42":"Object.getPrototypeOf(r)===D.Object.prototype");
                 realm_script(observer_realms[0],source,"observer settings: prototype reentry answers by whose realm retired");
             } else if(mode==10) {
                 char source[768];snprintf(source,sizeof(source),"B.weak=new B.WeakRef(B.p);globalThis.o=new D.%s(B.p);B.p=null;o=null;",names[family]);
