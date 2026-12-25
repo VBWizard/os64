@@ -89,8 +89,9 @@ MPL-2.0; the bundle's changed packaging is described above.
 ## Validation
 
 `python3 tools/check_tls_public_roots.py` judges the snapshot, which is the
-one dated directory under `trust/mozilla/` (the build and the policy suite
-find it the same way, so no file names its date). It checks the source
+one dated directory under `trust/mozilla/` (the build takes its
+`install/roots.pem` and the policy suite asks this tool for it, so no file
+names its date). It checks the source
 against the recorded and published checksums and against its own "as of"
 date and directory name; that every source root has exactly one verdict, in
 source order; that the bundle is exactly the provenance header and the
