@@ -71,6 +71,9 @@ idlharness.https.window.html	Element interface: calling setPointerCapture(long) 
 idlharness.https.window.html	Element interface: document.body must inherit property "hasPointerCapture(long)" with the proper type
 idlharness.https.window.html	Element interface: document.body must inherit property "releasePointerCapture(long)" with the proper type
 idlharness.https.window.html	Element interface: document.body must inherit property "setPointerCapture(long)" with the proper type
+idlharness.https.window.html	Element interface: operation hasPointerCapture(long)
+idlharness.https.window.html	Element interface: operation releasePointerCapture(long)
+idlharness.https.window.html	Element interface: operation setPointerCapture(long)
 idlharness.https.window.html	HTMLElement includes ElementContentEditable: member names are unique
 idlharness.https.window.html	HTMLElement includes GlobalEventHandlers: member names are unique
 idlharness.https.window.html	HTMLElement includes HTMLOrSVGOrMathMLElement: member names are unique
@@ -121,6 +124,8 @@ idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "screenX" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "screenY" with the proper type
 idlharness.https.window.html	MouseEvent interface: new PointerEvent("type") must inherit property "shiftKey" with the proper type
+idlharness.https.window.html	MouseEvent interface: operation getModifierState(DOMString)
+idlharness.https.window.html	MouseEvent interface: operation initMouseEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long, optional long, optional long, optional long, optional long, optional boolean, optional boolean, optional boolean, optional boolean, optional short, optional EventTarget?)
 idlharness.https.window.html	Navigator includes NavigatorConcurrentHardware: member names are unique
 idlharness.https.window.html	Navigator includes NavigatorContentUtils: member names are unique
 idlharness.https.window.html	Navigator includes NavigatorCookies: member names are unique
