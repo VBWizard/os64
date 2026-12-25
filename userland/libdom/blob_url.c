@@ -328,7 +328,7 @@ static int name_entry(os64_dom_blob_store_t *s, const char *origin, const way_or
 }
 
 /* A retired window's URL members name and strike nothing: its entries went
- * at its removal (os64_dom_blob_revoke_own), and one named after it would
+ * when its window ended (os64_dom_blob_revoke_own), and one named after it would
  * stay until the page goes. Chrome 159's createObjectURL answers "" there
  * (frames-f3 kit chrome_f36w.txt, R static URL.createObjectURL()). 1 for a
  * retired window, a quiet act; -1 with the door's refusal thrown; 0 to go
