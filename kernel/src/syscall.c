@@ -16,6 +16,7 @@
 #include "memory/paging.h"
 #include "memory/kmalloc.h"
 #include "memory/vma.h"   // call_in_kernel_context
+#include "memory/frame_batch.h"   // unmap releases its frames a batch at a time
 #include "log.h"
 #include "os64/klog.h"     // os64_logent_t — klog_read's out-struct (abi)
 #include "thread_join.h"   // the object behind HANDLE_THREAD
@@ -3748,24 +3749,30 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 
 	// Give back every page that was actually faulted in. paging_unmap_page
 	// invlpg's locally; pages never touched have no PTE and nothing to free.
+	// The frames go back a batch at a time (frame_batch.h): one broadcast
+	// tells the other CPUs to drop a batch's translations, cleared before
+	// it, and the batch is released after it.
 	//
-	// EACH PAGE UNDER signalLock (Codex #29 rd8). Signal delivery writes a
-	// frame onto the target thread's user stack through the HHDM alias, which
-	// is dereferenceable only while the page is ALLOCATED — so a sibling
-	// thread that pivoted RSP into a map()'d region and then raced unmap()
-	// here could free the page between delivery's resolve and its store, and
-	// that store would take a ring-0 #PF. Ring 3 must not be able to panic
-	// the kernel by racing its own address space. The lock is what delivery
-	// holds across its frame writes (see task.h), so taking it here is the
-	// whole barrier.
+	// EACH PAGE'S CLEAR UNDER signalLock (Codex #29 rd8). Signal delivery
+	// writes a frame onto the target thread's user stack through the HHDM
+	// alias, which is dereferenceable only while the page is ALLOCATED — so
+	// a sibling thread that pivoted RSP into a map()'d region and then raced
+	// unmap() here must never see a frame freed between delivery's resolve
+	// and its store, or that store would take a ring-0 #PF. Ring 3 must not
+	// be able to panic the kernel by racing its own address space. Delivery
+	// resolves and stores inside one hold of the lock (see task.h), and
+	// re-resolves before every 8-byte store: with the clear inside a hold of
+	// its own, delivery either stores before the clear, into a frame that
+	// stays the task's until its batch is released, or resolves nothing
+	// after it. So the release needs no hold, and runs outside it, where a
+	// full batch is made room for before the next page's hold is taken
+	// (TLB_BATCH.md § 5 tables every reader that resolves a task's entry and
+	// then touches the frame).
 	//
-	// PER PAGE, not around the loop: wrapping a large region in one
-	// irqsave hold would keep IF=0 across every free and its TLB-shootdown
-	// broadcast — seconds of a wedged core on a big unmap. One uncontended
-	// spinlock round-trip per page is noise next to the IPI already there.
-	// Per-page is sufficient because signal_write_user RE-RESOLVES before
-	// every 8-byte store, so the only fatal window is one resolve→store
-	// pair, and that pair is entirely inside delivery's own hold.
+	// PER PAGE, not around the loop: one hold around a large region would
+	// keep signal delivery and every fault of the task's other threads
+	// waiting for the whole walk. One uncontended spinlock round-trip per
+	// page is noise next to the clear itself.
 	//
 	// What this deliberately does NOT prevent: a free landing BETWEEN two
 	// deliveries, so a program that unmaps the stack it is about to be
@@ -3776,10 +3783,12 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	// AND EACH PAGE'S WALK AND REMOVAL UNDER THE TASK'S PAGE LOCK, inside
 	// signalLock (the order task.h gives), so a fault's publish lands wholly
 	// before the walk (and the page is freed here) or wholly after it (and
-	// finds the mapping delisted). The frame is freed after the page lock is
-	// released, still under signalLock.
+	// finds the mapping delisted).
+	frame_batch_t batch;
+	frame_batch_begin(&batch, &kFrameBatchOps);
 	for (uintptr_t va = vma->start; va < vma->end; va += PAGE_SIZE)
 	{
+		frame_batch_make_room(&batch);
 		uint64_t uf = spinlock_acquire_irqsave(&task->signalLock);
 		uint64_t pf = counted_lock_acquire(&task->pageLock);
 		uintptr_t phys = paging_walk_paging_table((pt_entry_t *)task->pml4v, va);
@@ -3787,12 +3796,11 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		if (present)
 			paging_unmap_page((pt_entry_t *)task->pml4v, va);
 		counted_lock_release(&task->pageLock, pf);
-		// The allocator choke point: also HHDM-unmaps + TLB-shoots the
-		// kernel alias, per the lazy-HHDM rules.
 		if (present)
-			free_memory(phys);
+			frame_batch_add(&batch, phys);   // a store: the batch has room
 		spinlock_release_irqrestore(&task->signalLock, uf);
 	}
+	frame_batch_end(&batch);
 
 	printd(DEBUG_SYSCALL, "unmap: task %s: region 0x%016lx-0x%016lx released\n",
 	       task->exename, vma->start, vma->end);

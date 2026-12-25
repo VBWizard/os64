@@ -20125,8 +20125,8 @@ static uint32_t s_scratch_paints;
 // Each paint counted since the last time ends for the paint scratch
 // (yonder_scratch_paint_end), which lets go of the buffers no paint used
 // in YONDER_SCRATCH_IDLE_PAINTS. A buffer of 128 KB or more goes back to
-// the kernel by an unmap, which on many CPUs can take a display frame's
-// time or more (DEBTS: batch TLB shootdowns), and what it frees no paint
+// the kernel by an unmap, which tells every other CPU to drop its
+// translations of the pages (TLB_BATCH.md), and what it frees no paint
 // in that while used, so it is the cost of whatever grew it (a scroll's
 // layers), never an animation's: this runs after the paint's measure has
 // closed (frame_paint_measured). It frees only idle buffers, never one
