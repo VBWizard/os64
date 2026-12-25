@@ -366,6 +366,8 @@ idlharness.html	Document interface: calling elementsFromPoint(double, double) on
 idlharness.html	Document interface: document must inherit property "elementFromPoint(double, double)" with the proper type
 idlharness.html	Document interface: document must inherit property "elementsFromPoint(double, double)" with the proper type
 idlharness.html	Document interface: document must inherit property "scrollingElement" with the proper type
+idlharness.html	Document interface: operation elementFromPoint(double, double)
+idlharness.html	Document interface: operation elementsFromPoint(double, double)
 idlharness.html	Element includes ChildNode: member names are unique
 idlharness.html	Element includes GeometryUtils: member names are unique
 idlharness.html	Element includes NonDocumentTypeChildNode: member names are unique
@@ -461,6 +463,9 @@ idlharness.html	Element interface: document.createElementNS("x", "y") must inher
 idlharness.html	Element interface: document.createElementNS("x", "y") must inherit property "scrollTo(unrestricted double, unrestricted double)" with the proper type
 idlharness.html	Element interface: document.createElementNS("x", "y") must inherit property "scrollTop" with the proper type
 idlharness.html	Element interface: document.createElementNS("x", "y") must inherit property "scrollWidth" with the proper type
+idlharness.html	Element interface: operation checkVisibility(optional CheckVisibilityOptions)
+idlharness.html	Element interface: operation getBoundingClientRect()
+idlharness.html	Element interface: operation getClientRects()
 idlharness.html	HTMLElement includes ElementCSSInlineStyle: member names are unique
 idlharness.html	HTMLElement includes ElementContentEditable: member names are unique
 idlharness.html	HTMLElement includes GlobalEventHandlers: member names are unique
@@ -493,6 +498,8 @@ idlharness.html	MediaQueryList interface: matchMedia("all") must inherit propert
 idlharness.html	MediaQueryList interface: matchMedia("all") must inherit property "media" with the proper type
 idlharness.html	MediaQueryList interface: matchMedia("all") must inherit property "onchange" with the proper type
 idlharness.html	MediaQueryList interface: matchMedia("all") must inherit property "removeListener(EventListener?)" with the proper type
+idlharness.html	MediaQueryList interface: operation addListener(EventListener?)
+idlharness.html	MediaQueryList interface: operation removeListener(EventListener?)
 idlharness.html	MediaQueryList must be primary interface of matchMedia("all")
 idlharness.html	MediaQueryListEvent interface object length
 idlharness.html	MediaQueryListEvent interface object name
@@ -542,6 +549,8 @@ idlharness.html	Partial interface Window[2]: member names are unique
 idlharness.html	Partial interface Window[3]: member names are unique
 idlharness.html	Range interface: new Range() must inherit property "getBoundingClientRect()" with the proper type
 idlharness.html	Range interface: new Range() must inherit property "getClientRects()" with the proper type
+idlharness.html	Range interface: operation getBoundingClientRect()
+idlharness.html	Range interface: operation getClientRects()
 idlharness.html	Screen interface object length
 idlharness.html	Screen interface object name
 idlharness.html	Screen interface: attribute availHeight
