@@ -1909,7 +1909,15 @@ static bool author_family(Author *a, const garb_val_t *v, flow_family_list_t *ou
         list_alloc(a->c, (size_t)v->nitems * (sizeof(*names) + sizeof(flow_family_written_t)), &spent);
     if (names == NULL)
         return spent;
-    flow_family_written_t *written = (flow_family_written_t *)(names + v->nitems);
+    flow_family_from_value(v, names, (flow_family_written_t *)(names + v->nitems), out);
+    return true;
+}
+
+bool flow_family_from_value(const garb_val_t *v, flow_family_name_t *names,
+                            flow_family_written_t *written, flow_family_list_t *out)
+{
+    if (v->items == NULL || v->nitems <= 0)
+        return false;
     uint32_t n = 0, nwritten = 0;
     bool have_generic = false;
     flow_generic_t generic = FLOW_GENERIC_SANS;
@@ -4948,6 +4956,7 @@ static bool may_hold_length(garb_prop_t p)
     case GARB_FILL_OPACITY: case GARB_STROKE_OPACITY: case GARB_FILL_RULE: case GARB_STROKE_LINECAP:
     case GARB_STROKE_LINEJOIN: case GARB_STROKE_MITERLIMIT: case GARB_VECTOR_EFFECT:
     case GARB_COLOR_INTERPOLATION: case GARB_CLIP_RULE: case GARB_STOP_COLOR: case GARB_STOP_OPACITY:
+    case GARB_TEXT_ANCHOR: case GARB_DOMINANT_BASELINE: case GARB_ALIGNMENT_BASELINE:
     case GARB_MIX_BLEND_MODE: case GARB_ISOLATION:
         return false;
     default:

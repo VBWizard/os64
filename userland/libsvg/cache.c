@@ -78,6 +78,27 @@ static void path(Writer *w, const svg_path_t *p)
         }
     }
 }
+/* An outline is its identity (svg_glyph_outline_t's promise). The box
+ * paints no pixel of its own, but it decides objectBoundingBox units. */
+static void glyphs(Writer *w, const svg_glyphs_t *g)
+{
+    key_word(w, g->count);
+    if (!g->count && g->box.empty)
+        return;
+    number(w, g->scale);
+    key_word(w, g->box.empty);
+    if (!g->box.empty) {
+        number(w, g->box.min_x);
+        number(w, g->box.min_y);
+        number(w, g->box.max_x);
+        number(w, g->box.max_y);
+    }
+    for (size_t i = 0; i < g->count && w->c->why == SVG_OK; ++i) {
+        key_word(w, g->glyphs[i].outline->identity);
+        number(w, g->glyphs[i].x);
+        number(w, g->glyphs[i].y);
+    }
+}
 static void paint(Writer *w, const svg_paint_t *p)
 {
     key_word(w, p->kind);
@@ -162,6 +183,7 @@ static void encode(Writer *w, const svg_scene_t *s, const svg_render_options_t *
             mapping(w, &v->viewport.content_transform);
         }
         path(w, item->path);
+        glyphs(w, &item->glyphs);
         key_word(w, item->clip.active);
         if (item->clip.active) {
             key_word(w, item->clip.even_odd);

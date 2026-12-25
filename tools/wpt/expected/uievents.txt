@@ -181,6 +181,7 @@ idlharness.window.html	CompositionEvent interface: existence and properties of i
 idlharness.window.html	CompositionEvent interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.window.html	CompositionEvent interface: new CompositionEvent("event") must inherit property "data" with the proper type
 idlharness.window.html	CompositionEvent interface: new CompositionEvent("event") must inherit property "initCompositionEvent(DOMString, optional boolean, optional boolean, optional WindowProxy?, optional DOMString)" with the proper type
+idlharness.window.html	CompositionEvent interface: operation initCompositionEvent(DOMString, optional boolean, optional boolean, optional WindowProxy?, optional DOMString)
 idlharness.window.html	CompositionEvent must be primary interface of new CompositionEvent("event")
 idlharness.window.html	FocusEvent interface object length
 idlharness.window.html	FocusEvent interface object name
@@ -248,6 +249,8 @@ idlharness.window.html	KeyboardEvent interface: new KeyboardEvent("event") must 
 idlharness.window.html	KeyboardEvent interface: new KeyboardEvent("event") must inherit property "metaKey" with the proper type
 idlharness.window.html	KeyboardEvent interface: new KeyboardEvent("event") must inherit property "repeat" with the proper type
 idlharness.window.html	KeyboardEvent interface: new KeyboardEvent("event") must inherit property "shiftKey" with the proper type
+idlharness.window.html	KeyboardEvent interface: operation getModifierState(DOMString)
+idlharness.window.html	KeyboardEvent interface: operation initKeyboardEvent(DOMString, optional boolean, optional boolean, optional Window?, optional DOMString, optional unsigned long, optional boolean, optional boolean, optional boolean, optional boolean)
 idlharness.window.html	KeyboardEvent must be primary interface of new KeyboardEvent("event")
 idlharness.window.html	Partial dictionary KeyboardEventInit: member names are unique
 idlharness.window.html	Partial dictionary KeyboardEventInit: original dictionary defined
@@ -303,6 +306,7 @@ idlharness.window.html	UIEvent interface: new UIEvent("event") must inherit prop
 idlharness.window.html	UIEvent interface: new UIEvent("event") must inherit property "initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long)" with the proper type
 idlharness.window.html	UIEvent interface: new UIEvent("event") must inherit property "view" with the proper type
 idlharness.window.html	UIEvent interface: new UIEvent("event") must inherit property "which" with the proper type
+idlharness.window.html	UIEvent interface: operation initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long)
 idlharness.window.html	UIEvent must be primary interface of new UIEvent("event")
 idlharness.window.html	Window includes AnimationFrameProvider: member names are unique
 idlharness.window.html	Window includes GlobalEventHandlers: member names are unique

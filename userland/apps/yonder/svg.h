@@ -35,11 +35,66 @@ typedef struct {
     // Zero on failure; resources and deliberately inert content do not count.
     uint32_t omitted_subtrees;
 } yonder_svg_pixels_t;
+// THE GLYPH OUTLINE CACHE: a page's SVG text glyphs, each glyph's contours
+// at the reference size (yonder_svg_text_t), kept for the paints after the
+// one that made them, so a repaint names its glyphs and outlines none. At
+// most YONDER_SVG_GLYPH_BYTES of contours and YONDER_SVG_GLYPH_ENTRIES
+// glyphs, charged to `memory` (the Page's SVG ledger); past either the
+// least lately used glyph goes, never one the paint being prepared has
+// named. When every glyph is named by that paint, the glyph it still needs
+// is outlined for that paint alone. A hit allocates nothing.
+// Window-serialized, as the raster cache.
+#define YONDER_SVG_GLYPH_BYTES ((size_t)2 << 20)
+#define YONDER_SVG_GLYPH_ENTRIES 2048
+typedef struct yonder_svg_glyphs yonder_svg_glyphs_t;
+typedef struct {
+    // Outlines made (kept or not), lookups answered from the cache, glyphs
+    // evicted, and outlines made for one paint because the cache was full.
+    uint64_t made, hits, evictions, unkept;
+    // Glyphs kept and their contours' bytes; owned_bytes is all the cache
+    // holds on its ledger (itself, its table and the contours).
+    size_t entries, bytes, owned_bytes;
+} yonder_svg_glyphs_stats_t;
+yonder_svg_glyphs_t *yonder_svg_glyphs_create(const os64_geometry_memory_t *);
+void yonder_svg_glyphs_free(yonder_svg_glyphs_t *);
+// The ledger the glyphs are charged to from now on, the same ledger at a
+// new address (its owner moved); what is charged stays charged.
+void yonder_svg_glyphs_ledger(yonder_svg_glyphs_t *, const os64_geometry_memory_t *);
+// Every glyph no paint is using freed, for the shared allocator; a no-op
+// while the cache is changing.
+void yonder_svg_glyphs_trim(yonder_svg_glyphs_t *);
+yonder_svg_glyphs_stats_t yonder_svg_glyphs_stats(const yonder_svg_glyphs_t *);
+
+// SVG TEXT's fonts. Every face is opened at one reference size,
+// YONDER_SVG_TEXT_PX, unhinted, and the layout is scaled by font-size /
+// YONDER_SVG_TEXT_PX into user units. HTML text opens its faces at its
+// size, hinted, which rounds each advance to a whole pixel at that size;
+// that is right for text drawn at its size and wrong here, because a
+// viewBox scales user units, so a size in user units is not a size in
+// pixels (font-size 1 under a 20x viewBox would be a 1 px face). Unhinted,
+// the reference size holds the face's design units exactly, and a text
+// reads the same at every size, zoom and transform.
+// `fonts` answers a family list at a pixel size and a hinting, as the
+// page's resolver does for HTML text (an inline SVG passes the page's, an
+// SVG image the system's); its list is lent until its next call. `glyphs`
+// is optional: without it each paint outlines its own glyphs. Without this
+// struct, or without `fonts` or `text`, every text is omitted.
+#define YONDER_SVG_TEXT_PX 64
+typedef struct {
+    os64_font_status_t (*fonts)(void *context, const flow_family_list_t *, bool bold, bool italic,
+                                uint32_t px, os64_font_hint_t, os64_text_font_t *const **list,
+                                size_t *count, os64_font_face_info_t *primary);
+    void *context;
+    os64_text_context_t *text;
+    yonder_svg_glyphs_t *glyphs;
+} yonder_svg_text_t;
+
 svg_status_t yonder_svg_render(const os64_html_document_t *, const garb_cascade_t *,
                                const flow_box_t *, os64_gui_rect_t content, os64_gui_rect_t clip,
                                uint32_t zoom, uint32_t initial_color,
                                const os64_geometry_memory_t *, const os64_geometry_backend_t *,
-                               yonder_svg_cache_t *, yonder_svg_pixels_t *);
+                               yonder_svg_cache_t *, const yonder_svg_text_t *,
+                               yonder_svg_pixels_t *);
 /* Image viewport dimensions are caller-resolved CSS pixels at resolution 1.
  * Root presentation is independent of a host page's box/style. */
 typedef struct {
@@ -51,9 +106,13 @@ typedef struct {
     void *cancel_context;
     bool (*cancelled)(void *);
     yonder_svg_cache_t *cache; // Optional; stores resolved pixels, not document/cascade pointers.
+    // Optional: the system's fonts, never a page's (an image's text names
+    // no page face); NULL omits its text.
+    const yonder_svg_text_t *text;
 } yonder_svg_image_view_t;
 /* Internal document adapter entry; the standalone owner constructs the isolated
- * cascade. It uses IMAGE mode and never invokes flow or a resource resolver. */
+ * cascade. It uses IMAGE mode and never invokes flow or a resource resolver;
+ * its text's fonts are the view's. */
 svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *, const garb_cascade_t *,
                                          const yonder_svg_image_view_t *,
                                          const os64_geometry_memory_t *,

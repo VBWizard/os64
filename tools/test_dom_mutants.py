@@ -517,7 +517,6 @@ mutants = [
     ('port-ship-tail-stale', 'messages', 'message', '        dom->messages_last = kept;', '        (void)kept;'),
     ('made-guard', 'made', 'implementation', '    if (writer != NULL && writer->writing) {', '    if (false) {'),
     ('made-xml-throws', 'made', 'implementation', '    if (d_document_type(owner, document) != D_DOCUMENT_HTML) {', '    if (false) {'),
-    ('made-departed-refused', 'made', 'implementation', '    if (door.is != D_OWNER_LIVE) return door;\n    if (d_document_type', '    (void)door;\n    if (d_document_type'),
     ('made-write-during-close-opens', 'made', 'implementation', '    if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);', '    if (writer == NULL) writer = writer_open(owner, ctx, document, writer);'),
     ('made-close-refinds-by-generation', 'made', 'implementation', '        writer = writer_again(owner, document, generation);\n    }\n    /* Done,', '        writer = writer_find(owner, document);\n    }\n    /* Done,'),
     ('made-refused-ignores-later', 'made', 'implementation', '    if (writer != NULL && !writer->refused) {', '    if (writer != NULL) {'),

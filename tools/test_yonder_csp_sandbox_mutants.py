@@ -110,12 +110,13 @@ mutants = [
      '    }\n    return page_referrer_address(&g.page);',
      '    (void)storage;\n    return g.page.way.url;', CSP),
     ('root-form-validates-first', YONDER,
-     '                if (form_sandbox_refuses(&g.page, false) ||\n'
-     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))',
-     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))', CSP),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))', CSP),
     ('root-implicit-validates-first', YONDER,
-     '            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && form_sandbox_refuses(&g.page, false)) ||',
-     '            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && false) ||', CSP),
+     '        if (form_sandbox_refuses(p, false))\n            return;\n        const os64_page_control_t *button',
+     '        if (false)\n            return;\n        const os64_page_control_t *button', CSP),
     ('jsaddress-ignores-sandbox', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {\n        sandbox_refused(s, "a javascript: address',
      '    if (false) {\n        sandbox_refused(s, "a javascript: address', CSP),

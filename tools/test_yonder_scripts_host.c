@@ -4514,6 +4514,204 @@ static void input_forms(void) {
     check(status_says("background workers"),"input: an uncancelled submit sends the form after its listeners");
     probe_drop();
 }
+/* ENTER'S DOOR (kit frames-f3/click T5_STATE.md § 3a, Chrome 159's rows):
+ * a key sent as the window sends it, down or up, its scancode Enter's for
+ * '\r' and Space's for anything else. */
+static void door_key(char ascii, bool down) {
+    os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_KEY_DOWN : OS64_GUI_EVENT_KEY_UP,
+                         .key={.ascii=ascii,.scancode=ascii=='\r' ? 0x1c : 0x39}};
+    if(!key_event(&ev) && !password_key(&ev)) os64_ui_dispatch(&g.ui,&ev);
+    inputs_run();
+}
+static void door_enter(void) { door_key('\r',true); door_key('\r',false); }
+/* The control `id` focused as a key would focus it, from the view, the
+ * window's widget following (a read-only or file control's is disabled, so
+ * the view keeps the window's focus); what the page logs from here is the
+ * tail door_said returns. */
+static size_t door_focus(const char *id) {
+    os64_ui_set_focus(&g.ui,&g.view); inputs_run();
+    page_focus_in(&g.page,probe_id(id),OS64_DOM_FOCUS_KEY);
+    inputs_run();
+    return strlen(probe_text_of("log"));
+}
+static const char *door_said(size_t from) {
+    const char *all=probe_text_of("log");
+    size_t n=strlen(all);
+    return from<n ? all+from+(all[from]=='|') : "";
+}
+/* Enter at each kind of control, as the door's reach table says (§ 3a
+ * step 3): what Chrome fires, and its default action. A text field
+ * edited as text hears beforeinput; a field, a box or a list box submits
+ * its form implicitly with the default button's click first, trusted and
+ * positionless; a textarea, a color field and a one-line select submit
+ * nothing; a button is clicked by the key before its keyup; a link hears
+ * no keypress. A held Enter is a whole Enter each repeat. A cancel at each
+ * step stops what follows; a disabled default button, or two fields and no
+ * button, submit nothing; one field and no button submits with no click. */
+static void input_enter_door(void) {
+    probe_page("<form id=f action=/send><input id=t name=t value=v><input id=ro name=ro readonly value=r>"
+        "<textarea id=ta name=ta></textarea><input id=ck type=checkbox name=ck><input id=dt type=date name=dt>"
+        "<input id=co type=color name=co><select id=lb name=lb size=3><option>a</option></select>"
+        "<select id=dd name=dd><option>a</option></select><input id=pl type=button value=plain>"
+        "<input id=ckp name=ckp data-cancel=keypress><input id=cbi name=cbi data-cancel=beforeinput>"
+        "<input id=pw name=pw type=password><button id=go>go</button></form>"
+        "<form id=f2 action=/send><input id=t2 name=t2><button id=go2 data-cancel=click>go</button></form>"
+        "<form id=f3 action=/send><input id=t3 name=t3><button id=go3 disabled>go</button></form>"
+        "<form id=f4 action=/send><input id=t4 name=t4></form>"
+        "<form id=f5 action=/send><input id=t5 name=t5><input id=t6 name=t6></form>"
+        "<a id=ln href=#x>link</a><p id=log></p>"
+        "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+        "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
+        "for(const t in short)document.addEventListener(t,e=>{"
+        "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
+        "if(t==='keydown')s+=' '+e.repeat;"
+        "if(t==='keypress')s+=' '+e.charCode+','+e.keyCode+','+e.which+' '+e.repeat;"
+        "if(t==='beforeinput')s+=' '+e.inputType+' '+e.constructor.name+' '+e.cancelable;"
+        "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+','+e.screenX+','+e.screenY+"
+        "' '+(e.pageY===scrollY)+' '+e.offsetX+','+e.offsetY+' '+e.pointerId+' '+e.constructor.name;"
+        "if(t==='submit')e.preventDefault();"
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}"
+        "note(s)},true);</script>",true);
+    script_turn();
+    const char *keyed=" true 0 0,0,0,0 true 0,0 -1 PointerEvent";
+    static char want[512];
+    size_t at=door_focus("t"); door_enter();
+    snprintf(want,sizeof(want),"kd t false|kp t 13,13,13 false|bi t insertLineBreak InputEvent true|ck go%s|sb go|ku t",keyed);
+    check(os64_streq(door_said(at),want),"enter door: a text field, beforeinput, then the default button's keyed click and submit");
+    if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    /* Held: each repeat is a whole Enter, one submit a repeat. */
+    at=door_focus("t");
+    door_key('\r',true); door_key('\r',true); door_key('\r',true); door_key('\r',false);
+    snprintf(want,sizeof(want),"kd t false|kp t 13,13,13 false|bi t insertLineBreak InputEvent true|ck go%s|sb go|"
+        "kd t true|kp t 13,13,13 true|bi t insertLineBreak InputEvent true|ck go%s|sb go|"
+        "kd t true|kp t 13,13,13 true|bi t insertLineBreak InputEvent true|ck go%s|sb go|ku t",keyed,keyed,keyed);
+    check(os64_streq(door_said(at),want),"enter door: a held Enter submits once a repeat, the repeats marked");
+    if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    static const struct { const char *id, *said; } rows[]={
+        {"ro","kd ro false|kp ro 13,13,13 false|ck go%s|sb go|ku ro"},
+        {"ta","kd ta false|kp ta 13,13,13 false|bi ta insertLineBreak InputEvent true|ku ta"},
+        {"ck","kd ck false|kp ck 13,13,13 false|ck go%s|sb go|ku ck"},
+        {"dt","kd dt false|kp dt 13,13,13 false|ck go%s|sb go|ku dt"},
+        {"co","kd co false|kp co 13,13,13 false|ku co"},
+        {"lb","kd lb false|kp lb 13,13,13 false|ck go%s|sb go|ku lb"},
+        {"dd","kd dd false|kp dd 13,13,13 false|ku dd"},
+        {"pl","kd pl false|kp pl 13,13,13 false|ck pl%s|ku pl"},
+        {"go","kd go false|kp go 13,13,13 false|ck go%s|sb go|ku go"},
+        {"pw","kd pw false|kp pw 13,13,13 false|bi pw insertLineBreak InputEvent true|ck go%s|sb go|ku pw"},
+        {"ckp","kd ckp false|kp ckp 13,13,13 false X|ku ckp"},
+        {"cbi","kd cbi false|kp cbi 13,13,13 false|bi cbi insertLineBreak InputEvent true X|ku cbi"},
+        {"t2","kd t2 false|kp t2 13,13,13 false|bi t2 insertLineBreak InputEvent true|ck go2%s X|ku t2"},
+        {"t3","kd t3 false|kp t3 13,13,13 false|bi t3 insertLineBreak InputEvent true|ku t3"},
+        {"t4","kd t4 false|kp t4 13,13,13 false|bi t4 insertLineBreak InputEvent true|sb null|ku t4"},
+        {"t5","kd t5 false|kp t5 13,13,13 false|bi t5 insertLineBreak InputEvent true|ku t5"},
+        {"ln","kd ln false|ku ln"},
+    };
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char name[160];
+        at=door_focus(rows[i].id); door_enter();
+        snprintf(want,sizeof(want),rows[i].said,keyed);
+        snprintf(name,sizeof(name),"enter door: Enter at #%s does what Chrome's does",rows[i].id);
+        check(os64_streq(door_said(at),want),name);
+        if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    }
+    check(!status_says("background workers"),"enter door: every submission here was its listener's to cancel");
+    /* A person's click after a key's is placed again: the flag is the
+     * event's, never the window's. */
+    at=door_focus("pl");
+    input_click_at("pl");
+    const char *got=door_said(at);
+    check(strstr(got,"ck pl true 1 ")!=NULL && strstr(got,keyed)==NULL,"enter door: a person's click after a key's has its place");
+    probe_drop();
+}
+/* ENTER WITH THE TREE CHANGED UNDER IT (#988 round 1; kit frames-f3/click
+ * reports/chrome-t5-20261225-100432.json, Chrome 159): a listener at the
+ * first event of `at` changes the tree one way, `row`, and what follows is
+ * Chrome's. After keydown the key goes to whatever holds the focus then;
+ * after keypress, beforeinput or change the field is kept and its form and
+ * default button are read again (beforeinput going where the focus is);
+ * after the default button's click that button is kept, and its activation
+ * judges it as the tree has it then. The submit names its form, its
+ * submitter, the action and the entries FormData with that submitter would
+ * carry. The change cells type an x first, which lands where each
+ * browser's focus put the caret: before the value in Chrome's capture,
+ * after it here. */
+static void input_enter_mutations(void) {
+    static const struct { const char *row, *at, *said; } cells[]={
+        {"insert","keydown","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","keypress","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","beforeinput","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","change","kd t|kp t|bi t|ch t|ck ins|sb f ins /ia t=typedx&b=ins|ku t"},
+        {"insert","click","kd t|kp t|bi t|ck sub|sb f sub /sa t=typed&b=sub|ku t"},
+        {"rmfield","keydown","kd t|kp BODY|ku BODY"},
+        {"rmfield","keypress","kd t|kp t|ku BODY"},
+        {"rmfield","beforeinput","kd t|kp t|bi t|ku BODY"},
+        {"rmfield","change","kd t|kp t|bi t|ch t|ku BODY"},
+        {"rmfield","click","kd t|kp t|bi t|ck sub|sb f sub /sa b=sub|ku BODY"},
+        {"rmbutton","keydown","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","keypress","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","beforeinput","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","change","kd t|kp t|bi t|ch t|sb f null /fa t=typedx|ku t"},
+        {"rmbutton","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"disable","keydown","kd t|kp t|bi t|ku t"},
+        {"disable","keypress","kd t|kp t|bi t|ku t"},
+        {"disable","beforeinput","kd t|kp t|bi t|ku t"},
+        {"disable","change","kd t|kp t|bi t|ch t|ku t"},
+        {"disable","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"typebutton","keydown","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","keypress","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","beforeinput","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","change","kd t|kp t|bi t|ch t|sb f null /fa t=typedx|ku t"},
+        {"typebutton","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"movefield","keydown","kd t|kp BODY|ku BODY"},
+        {"movefield","keypress","kd t|kp t|bi BODY|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typed|ku BODY"},
+        {"movefield","beforeinput","kd t|kp t|bi t|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typed|ku BODY"},
+        {"movefield","change","kd t|kp t|bi t|ch t|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typedx|ku BODY"},
+        {"movefield","click","kd t|kp t|bi t|ck sub|sb f sub /sa b=sub|ku BODY"},
+        {"rmform","keydown","kd t|kp BODY|ku BODY"},
+        {"rmform","keypress","kd t|kp t|ku BODY"},
+        {"rmform","beforeinput","kd t|kp t|bi t|ku BODY"},
+        {"rmform","change","kd t|kp t|bi t|ch t|ku BODY"},
+        {"rmform","click","kd t|kp t|bi t|ck sub|ku BODY"},
+    };
+    for (size_t i=0;i<sizeof(cells)/sizeof(cells[0]);i++) {
+        static char html[3072];
+        snprintf(html,sizeof(html),
+            "<form id=f action=/fa><input id=t name=t value=typed> <button id=sub name=b value=sub formaction=/sa>s"
+            "</button></form><form id=g action=/ga><input name=gx value=g> <button id=gsub name=b value=gsub>g</button>"
+            "</form><p id=log></p>"
+            "<script>var log=[],done=false,armed=false,ROW='%s',AT='%s';"
+            "function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+            "function mut(){var f=document.getElementById('f'),t=document.getElementById('t'),"
+            "sub=document.getElementById('sub');"
+            "if(ROW==='insert'){var b=document.createElement('button');b.id='ins';b.name='b';b.value='ins';"
+            "b.setAttribute('formaction','/ia');b.textContent='i';f.insertBefore(b,sub);}"
+            "else if(ROW==='rmfield')t.remove();else if(ROW==='rmbutton')sub.remove();"
+            "else if(ROW==='disable')sub.disabled=true;else if(ROW==='typebutton')sub.type='button';"
+            "else if(ROW==='movefield')document.getElementById('g').appendChild(t);else if(ROW==='rmform')f.remove();}"
+            "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',change:'ch',click:'ck',submit:'sb',keyup:'ku'};"
+            "for(const ty in short)window.addEventListener(ty,e=>{"
+            "if(ty==='keydown'&&e.key==='Enter')armed=true;"
+            "if(ty===AT&&armed&&!done){done=true;mut();}"
+            "var s=short[ty]+' '+(e.target.id||e.target.nodeName);"
+            "if(ty==='submit'){var by=e.submitter;"
+            "s+=' '+(by?by.id:null)+' '+((by&&by.getAttribute('formaction'))||e.target.getAttribute('action'))+' '+"
+            "Array.from(e.target.elements).filter(x=>x.name&&(x.tagName!=='BUTTON'||x===by))"
+            ".map(x=>x.name+'='+x.value).join('&');e.preventDefault();}"
+            "note(s)},true);</script>",cells[i].row,cells[i].at);
+        probe_page(html,true);
+        script_turn();
+        door_focus("t");
+        if (os64_streq(cells[i].at,"change")) { door_key('x',true); door_key('x',false); }
+        size_t at=strlen(probe_text_of("log"));
+        door_enter();
+        char name[160];
+        snprintf(name,sizeof(name),"enter mutations: %s at %s does what Chrome's does",cells[i].row,cells[i].at);
+        check(os64_streq(door_said(at),cells[i].said),name);
+        if(!os64_streq(door_said(at),cells[i].said))
+            fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),cells[i].said);
+        probe_drop();
+    }
+}
 /* 0f's P8: what the window tells the binding of each input, read back as
  * the UI event's members: a click's detail and the button held, the key's
  * codes, focus's other control, an edit's InputEvent, a submission's
@@ -4634,6 +4832,17 @@ static void input_validation(void) {
     os64_ui_set_focus(&g.ui,code->w); inputs_run();
     input_key('\r');
     check(probe_text_is("log","invalid m|submit|invalid c|submit|invalid m"),"validation: Enter is validated too");
+    probe_drop();
+    /* With no submit button Enter's form submits itself, validated the
+     * same; the default button's case above is that button's activation. */
+    probe_page("<form action=/send><input id=need name=n required></form><p id=log>-</p>"
+        "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+        "document.forms[0].addEventListener('invalid',function(e){note('invalid '+e.target.name)},true);"
+        "document.forms[0].addEventListener('submit',function(e){note('submit');e.preventDefault()});</script>",true);
+    script_turn();
+    os64_ui_set_focus(&g.ui,probe_field("need")->w); inputs_run();
+    input_key('\r');
+    check(probe_text_is("log","invalid n"),"validation: Enter in a form with no submit button is validated too");
     probe_drop();
     /* Validated once, before submit: a submit listener that empties a
      * required field (the hash-then-clear login) is still sent. */
@@ -4909,6 +5118,8 @@ static void input_cases(void) {
     input_attribute_backstop();
     input_hover();
     input_forms();
+    input_enter_door();
+    input_enter_mutations();
     input_window_keys();
     input_hid_arrows();
     input_ui_events();
@@ -8926,6 +9137,12 @@ static uint32_t *stand_in_shot(void) {
 }
 #include "test_yonder_cover.inc"
 #include "test_yonder_planes.inc"
+/* What a page's SVG ledger holds between paints: its raster cache and its
+ * glyph outline cache. */
+static size_t svg_owned(const Page *p)
+{
+    return yonder_svg_cache_stats(p->svg_cache).owned_bytes + yonder_svg_glyphs_stats(p->svg_glyphs).owned_bytes;
+}
 #include "test_yonder_svg_images.inc"
 #include "test_yonder_canvas.inc"
 #include "test_yonder_animation.inc"
@@ -9015,7 +9232,7 @@ static void svg_cache_window_cases(void)
           "SVG cache: mutation resolves fresh values before reuse");
     os64_free(cold); os64_free(warm);
     stats = yonder_svg_cache_stats(g.page.svg_cache);
-    check(g.page.svg_bytes == stats.owned_bytes && stats.raster.entries == 2,
+    check(g.page.svg_bytes == svg_owned(&g.page) && stats.raster.entries == 2,
           "SVG cache: old and new variants remain inside the shared ledger");
     void *scratch=NULL;
     size_t needed=YONDER_SVG_MEMORY_MAX-g.page.svg_bytes+1;
@@ -9023,7 +9240,7 @@ static void svg_cache_window_cases(void)
           "SVG cache: raster scratch can reclaim retained variants at the shared cap");
     stats=yonder_svg_cache_stats(g.page.svg_cache);
     check(stats.raster.entries==0 && stats.raster.evictions==2 &&
-          g.page.svg_bytes==stats.owned_bytes+needed,
+          g.page.svg_bytes==svg_owned(&g.page)+needed,
           "SVG cache: pressure evicts entries without losing memory accounting");
     svg_free(&g.page,scratch,needed);
     warm=stand_in_shot();
@@ -9081,7 +9298,7 @@ static void svg_gradient_window_cases(void)
     check((px[16 * 800 + 16] & 0xffffff) == 0x4242ff && (px[48 * 800 + 16] & 0xffffff) == 0x4242ff,
           "SVG gradient: stop mutation repaints both consumers");
     os64_free(px);
-    check(g.page.svg_bytes == yonder_svg_cache_stats(g.page.svg_cache).owned_bytes, "SVG gradients retain only the accounted raster cache");
+    check(g.page.svg_bytes == svg_owned(&g.page), "SVG gradients retain only the accounted raster cache");
     probe_drop();
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'>"
                       "<linearGradient id='g'><stop stop-color='red'/><stop offset='1' "
@@ -9117,7 +9334,7 @@ static void svg_radial_window_cases(void)
     check(px[16 * 800 + 16] == px[48 * 800 + 16] && px[16 * 800 + 16] != original,
           "SVG radial: focal-point mutation repaints both consumers");
     os64_free(px);
-    check(g.page.svg_bytes == yonder_svg_cache_stats(g.page.svg_cache).owned_bytes, "SVG radial retains only the accounted raster cache");
+    check(g.page.svg_bytes == svg_owned(&g.page), "SVG radial retains only the accounted raster cache");
     probe_drop();
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'>"
                       "<radialGradient id='g' fx='.25' fy='.5'><stop stop-color='red'/>"
@@ -9146,7 +9363,7 @@ static void svg_window_cases(void)
     dash_pixels=stand_in_shot();
     check((dash_pixels[16*800+10]&0xffffffu)==0xffffff &&
         (dash_pixels[16*800+14]&0xffffffu)==0xff0000,"SVG dashes: script offset mutation moves the gaps");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG dashes: repaint releases temporary geometry and pixels");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG dashes: repaint releases temporary geometry and pixels");
     os64_free(dash_pixels);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9156,7 +9373,7 @@ static void svg_window_cases(void)
     uint32_t edge=px[8*800+8]&0xffffffu,overlap=px[24*800+24]&0xffffffu;
     check(edge==overlap && (edge>>16)==255 && (edge&255)>=126 && (edge&255)<=129,
         "SVG window: root opacity applies once after children overlap");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes && g.page.svg_peak>0,"SVG window: transient render allocations return to the cache baseline");
+    check(g.page.svg_bytes==svg_owned(&g.page) && g.page.svg_peak>0,"SVG window: transient render allocations return to the cache baseline");
     os64_free(px);probe_drop();
 
     const struct { const char *wrapper, *root, *child; unsigned channel; } opacity_cases[]={
@@ -9238,7 +9455,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+48]&0xffffffu)==0xe87925 && (px[16*800+10]&0xffffffu)==0xffffff,
         "SVG shapes: script changes geometry and paint through the live cascade");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG shapes: mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG shapes: mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9255,7 +9472,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[8*800+24]&0xffffffu)==0x2091de && (px[72*800+24]&0xffffffu)==0x338363,
         "SVG use: source mutation repaints both roots and host mutation stays local");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG use: cross-root mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG use: cross-root mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9270,7 +9487,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+40]&0xffffffu)==0x2091de && (px[16*800+52]&0xffffffu)==0xffffff,
         "SVG viewports: width mutation changes the frame and its clip together");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG viewports: resized symbol retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG viewports: resized symbol retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9286,7 +9503,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+40]&0xffffffu)==0x2091de && (px[80*800+40]&0xffffffu)==0x338363,
         "SVG clips: source geometry mutation repaints both clipped roots");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG clips: shared clip mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG clips: shared clip mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
 
@@ -10878,7 +11095,7 @@ static void diag_page_cases(void) {
      * page's location is an object that forwards its lookups; either way
      * it is heard for itself and not for an object made over it, a symbol
      * or an index. `then`, which a promise resolved with navigator asks of
-     * it, is no line (scripts.c's member_left_out). */
+     * it, is no line (diag.h's yonder_diag_member_counted). */
     loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
         "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent,"
         "location.noSuchPlace,location['noSuchPlace'],Object.create(location).noSuchOther,location[Symbol.iterator],"
@@ -10926,7 +11143,7 @@ static void diag_page_cases(void) {
      * patch 0064, libdom's classic.c § THE INSTANCES), a read and a
      * question alike; a style declaration and a plain object are not, and
      * `then`, which a promise resolved with the navigator or a context asks
-     * of it, is no line (scripts.c's member_left_out). */
+     * of it, is no line (diag.h's yonder_diag_member_counted). */
     loop_page("<p id=out>x</p><script>var c=document.createElement('canvas').getContext('2d');"
         "var a=[c.zzInstCanvas,'zzInstAsked' in c,new URL('http://a.test/').zzInstUrl,new EventTarget().zzInstTarget,"
         "document.body.style.zzInstStyle,{}.zzInstPlain];Promise.resolve(navigator);Promise.resolve(c);"
@@ -12935,9 +13152,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(&s_web,0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -13579,7 +13796,7 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(&s_web,0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
             webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
@@ -24021,6 +24238,16 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"pointer: text released");
         check(live==0,"pointer: heap empty");
         printf("yonder pointer: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_ENTER_ONLY")) {
+        /* Enter's door and the forms and keys it reaches. */
+        input_forms(); input_enter_door(); input_enter_mutations(); input_ui_events(); input_script_buttons();
+        input_validation();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"enter: text released");
+        check(live==0,"enter: heap empty");
+        printf("yonder enter: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_CANVAS_ONLY")) {

@@ -64,6 +64,10 @@ idlharness.window.html	IntersectionObserver interface: observer must inherit pro
 idlharness.window.html	IntersectionObserver interface: observer must inherit property "thresholds" with the proper type
 idlharness.window.html	IntersectionObserver interface: observer must inherit property "trackVisibility" with the proper type
 idlharness.window.html	IntersectionObserver interface: observer must inherit property "unobserve(Element)" with the proper type
+idlharness.window.html	IntersectionObserver interface: operation disconnect()
+idlharness.window.html	IntersectionObserver interface: operation observe(Element)
+idlharness.window.html	IntersectionObserver interface: operation takeRecords()
+idlharness.window.html	IntersectionObserver interface: operation unobserve(Element)
 idlharness.window.html	IntersectionObserver must be primary interface of observer
 idlharness.window.html	IntersectionObserverEntry interface object length
 idlharness.window.html	IntersectionObserverEntry interface object name

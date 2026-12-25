@@ -553,7 +553,9 @@ static void focus_press_native(DomFixture *f, const char *id)
  * person's press on a label is trusted at its control too, with the
  * label's detail, place and pointerType (f8), and a labelled submit's navigation is the
  * person's; label.click()'s is untrusted at the control, and its
- * navigation the page's. */
+ * navigation the page's. The submit either makes is trusted (kit
+ * frames-f3/click, chrome_c1_submit.txt), which is why the navigation's
+ * activation is never read from the submit event's trust. */
 static void dom_focus_label_origin_case(void)
 {
     for (int person = 1; person >= 0; person--) {
@@ -565,7 +567,9 @@ static void dom_focus_label_origin_case(void)
             "<label id=lc>box <input id=cb type=checkbox></label>';"
             "globalThis.heard=[];const say=e=>e.isTrusted+' '+e.detail+' '+Math.round(e.clientX*3)+' '+e.button+' '+(e.pointerType||'none');"
             "for(const id of ['ls','sb','lc','cb'])document.getElementById(id).addEventListener('click',"
-            "e=>{if(e.target.id===id)heard.push(id+' '+say(e))})}", "p10: the page");
+            "e=>{if(e.target.id===id)heard.push(id+' '+say(e))});"
+            "globalThis.subs=[];document.addEventListener('submit',e=>subs.push(e.isTrusted+' '+e.composed))}",
+            "p10: the page");
         if (person) {
             focus_press_native(&f, "lc");
             focus_press_native(&f, "ls");
@@ -576,7 +580,8 @@ static void dom_focus_label_origin_case(void)
 #define P10_CHECK(want) STORAGE_ASSERT "const want='" want "';" \
             "assert(heard.join('|')===want,'p10 heard '+heard.join('|'));" \
             "assert(document.getElementById('cb').checked,'p10 the box checked');" \
-            "assert(document.activeElement===document.getElementById('sb'),'p10 the submit focused')"
+            "assert(document.activeElement===document.getElementById('sb'),'p10 the submit focused');" \
+            "assert(subs.join()==='true true','p10 the submission trusted and composed: '+subs)"
         if (person)
             dom_script(&f, P10_CHECK("lc true 1 10 0 mouse|cb true 1 10 0 mouse|ls true 1 10 0 mouse|sb true 1 10 0 mouse"),
                        "p10: a person's press on a label is the person's at its control");

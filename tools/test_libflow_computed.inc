@@ -560,6 +560,8 @@ static void computed_svg_cases(void)
         {GARB_VECTOR_EFFECT, "none"}, {GARB_X, "0px"}, {GARB_Y, "0px"},
         {GARB_CLIP_PATH, "none"}, {GARB_CLIP_RULE, "nonzero"},
         {GARB_STOP_COLOR, "rgb(0, 0, 0)"}, {GARB_STOP_OPACITY, "1"},
+        {GARB_TEXT_ANCHOR, "start"}, {GARB_DOMINANT_BASELINE, "auto"},
+        {GARB_ALIGNMENT_BASELINE, "auto"},
     };
     static const char html[] =
         "<!doctype html><style>html{font-size:10px}"
@@ -568,7 +570,7 @@ static void computed_svg_cases(void)
         "#c{font-size:30px;color:blue;stop-color:inherit;cx:inherit}"
         "#reset{fill:initial;stroke:initial;stroke-width:initial;stroke-dasharray:initial}"
         "#unset{fill:unset;cx:unset}#revert{fill:revert}"
-        "#hidden{display:none}"
+        "#hidden{display:none;text-anchor:end;dominant-baseline:central;alignment-baseline:middle}"
         "#units{font-size:20px;x:2em;y:3rem;cx:10vw;cy:10vh;rx:10%;ry:auto;"
         "stroke-width:calc(2em + 10%);stroke-dasharray:1em 2 3%;stroke-dashoffset:-2em}"
         "#paint{color:rgb(1,2,3);fill:url(g.svg#g) currentColor;stroke:rgba(4,5,6,.5);"
@@ -605,6 +607,8 @@ static void computed_svg_cases(void)
         }
         static const struct { const char *id; int32_t prop; const char *value; } cases[] = {
             {"c", GARB_FILL, "rgb(0, 0, 255)"}, {"c", GARB_STOP_COLOR, "rgb(0, 0, 255)"},
+            {"deep", GARB_TEXT_ANCHOR, "end"}, {"deep", GARB_DOMINANT_BASELINE, "central"},
+            {"deep", GARB_ALIGNMENT_BASELINE, "auto"},
             {"c", GARB_STROKE_WIDTH, "40px"}, {"c", GARB_CX, "40px"},
             {"c", GARB_STROKE, "url(\"http://host/dir/p.svg#p\")"},
             {"inline", GARB_FILL, "url(\"http://host/dir/i.svg#i\")"},
