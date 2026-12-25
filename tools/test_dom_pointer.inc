@@ -360,11 +360,130 @@ static void pointer_click2_cases(void)
     fixture_free(&f);
 }
 #undef POINTER_LOG
+/* Item 8 (kit frames-f3/click ITEM8_STATE.md, Chrome 159's two captures):
+ * InputDeviceCapabilities and sourceCapabilities, getCoalescedEvents and
+ * getPredictedEvents. The S rows are that file's. */
+#define CAPS_NAME "const cn=e=>e.sourceCapabilities===null?'null':" \
+    "(e.sourceCapabilities instanceof InputDeviceCapabilities?'idc':'other');"
+static void pointer_caps_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT
+        "function throws(n,f){let e;try{f()}catch(x){e=x}assert(e&&e.name===n,'wanted '+n+', got '+e)}"
+        /* The interface. */
+        "const I=InputDeviceCapabilities;assert(I.length===0&&typeof I==='function');"
+        "throws('TypeError',()=>I());"
+        "const d=new I();assert(d.firesTouchEvents===false&&new I({firesTouchEvents:1}).firesTouchEvents===true);"
+        "assert(new I(null).firesTouchEvents===false&&new I(undefined).firesTouchEvents===false);"
+        "throws('TypeError',()=>new I(5));"
+        "assert(Object.prototype.toString.call(d)==='[object InputDeviceCapabilities]'&&JSON.stringify(d)==='{}');"
+        "const g=Object.getOwnPropertyDescriptor(I.prototype,'firesTouchEvents');"
+        "assert(g.get&&!g.set&&g.enumerable&&g.configurable&&g.get.name==='get firesTouchEvents');"
+        "throws('TypeError',()=>g.get.call({}));throws('TypeError',()=>g.get.call(new Event('x')));"
+        "assert(I.prototype.constructor===I);"
+        "class J extends I{};assert(Object.getPrototypeOf(new J())===J.prototype&&new J().firesTouchEvents===false);"
+        /* The member, constructed (S9, S13, S17, S19, S20). */
+        "assert(new UIEvent('x').sourceCapabilities===null&&new MouseEvent('x').sourceCapabilities===null);"
+        "assert(!('sourceCapabilities' in new Event('x')));"
+        "const u=new MouseEvent('x',{sourceCapabilities:d});assert(u.sourceCapabilities===d);"
+        "throws('TypeError',()=>new UIEvent('x',{sourceCapabilities:{}}));"
+        "assert(new UIEvent('x',{sourceCapabilities:null}).sourceCapabilities===null);"
+        "u.initMouseEvent('y');assert(u.sourceCapabilities===null,'initMouseEvent resets');"
+        "const k=new KeyboardEvent('x',{sourceCapabilities:d});k.initKeyboardEvent('y');assert(k.sourceCapabilities===null);"
+        "const v=new UIEvent('x',{sourceCapabilities:d});v.initUIEvent('y');assert(v.sourceCapabilities===null);"
+        "const ui=Object.getOwnPropertyDescriptor(UIEvent.prototype,'sourceCapabilities');"
+        "assert(ui.get&&!ui.set&&ui.enumerable&&ui.get.name==='get sourceCapabilities');"
+        "throws('TypeError',()=>ui.get.call(new Event('x')));"
+        "const keys=Object.getOwnPropertyNames(UIEvent.prototype);"
+        "assert(keys.indexOf('sourceCapabilities')===keys.indexOf('detail')+1,'after detail: '+keys);"
+        "const sent=new MouseEvent('click',{sourceCapabilities:d});let at;document.body.addEventListener('click',"
+        "e=>{at=e.sourceCapabilities},{once:true});document.body.dispatchEvent(sent);assert(at===d,'kept dispatched');"
+        /* The init dictionary's reading order (S19). */
+        "const order=[];const spy=n=>({get(){order.push(n);return undefined}});"
+        "new PointerEvent('x',Object.defineProperties({},{azimuthAngle:spy('az'),coalescedEvents:spy('co'),"
+        "pointerId:spy('id'),pointerType:spy('ty'),predictedEvents:spy('pr'),sourceCapabilities:spy('sc'),"
+        "detail:spy('de'),view:spy('vi')}));"
+        "assert(order.join()==='de,sc,vi,az,co,id,ty,pr','order '+order);"
+        /* The lists, constructed (S12, S13, S19). */
+        "const p1=new PointerEvent('pointermove'),p2=new PointerEvent('pointermove');"
+        "const pe=new PointerEvent('pointermove',{coalescedEvents:[p1,p2],predictedEvents:[p2]});"
+        "const c1=pe.getCoalescedEvents(),c2=pe.getCoalescedEvents();"
+        "assert(Array.isArray(c1)&&c1!==c2&&c1.length===2&&c1[0]===p1&&c1[1]===p2,'kept');"
+        "c1.pop();assert(pe.getCoalescedEvents().length===2,'a fresh array each call');"
+        "assert(pe.getPredictedEvents().length===1&&pe.getPredictedEvents()[0]===p2);"
+        "assert(p1.getCoalescedEvents().length===0&&p1.getPredictedEvents().length===0,'untrusted: []');"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:[{}]}));"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:5}));"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:null}));"
+        "throws('TypeError',()=>new PointerEvent('x',{predictedEvents:[new MouseEvent('x')]}));"
+        "const m=Object.getOwnPropertyDescriptor(PointerEvent.prototype,'getCoalescedEvents');"
+        "assert(typeof m.value==='function'&&m.value.length===0&&m.enumerable&&m.writable);"
+        "throws('TypeError',()=>m.value.call(new MouseEvent('x')));"
+        "assert(!('getCoalescedEvents' in new MouseEvent('x'))&&!('sourceCapabilities' in new Event('x')));",
+        "caps: the interface, the member and the lists, constructed");
+    /* A person's input (S1-S4, S7, S8, S10, S11, S16, S18). */
+    dom_script(&f, POINTER_ASSERT CAPS_NAME
+        "document.body.innerHTML='<div id=a></div><div id=b></div>';globalThis.heard=[];globalThis.objs=new Set();"
+        "globalThis.moves=[];"
+        "for(const t of ['pointerover','pointerenter','pointerdown','pointermove','pointerup','pointerout',"
+        "'pointerleave','gotpointercapture','lostpointercapture','mouseover','mouseenter','mousedown','mousemove',"
+        "'mouseup','mouseout','mouseleave','click','auxclick','keydown','keyup','wheel'])"
+        "document.addEventListener(t,e=>{heard.push(t+' '+cn(e));if(e.sourceCapabilities)objs.add(e.sourceCapabilities);"
+        "if(t==='pointermove'||t==='pointerdown')moves.push(e)},true);"
+        "document.getElementById('a').onpointerdown=e=>{if(e.button===0)e.target.setPointerCapture(1)};",
+        "caps: listeners");
+    pointer_send(&f, "a", OS64_DOM_POINTER_MOVE, -1, 0);
+    pointer_send(&f, "a", OS64_DOM_POINTER_DOWN, 0, 1);
+    pointer_send(&f, "a", OS64_DOM_POINTER_UP, 0, 0);
+    pointer_send(&f, "a", OS64_DOM_POINTER_DOWN, 1, 4);
+    pointer_send(&f, "a", OS64_DOM_POINTER_UP, 1, 0);
+    dom_script(&f, POINTER_ASSERT
+        "const bad=heard.filter(s=>{const [t,c]=s.split(' ');return t.startsWith('pointer')||t.endsWith('capture')?"
+        "c!=='null':c!=='idc'});"
+        "assert(bad.length===0&&heard.includes('click idc')&&heard.includes('auxclick idc')&&"
+        "heard.includes('mousemove idc')&&heard.includes('gotpointercapture null')&&"
+        "heard.includes('lostpointercapture null'),'pointer family null, mouse family the object: '+heard.join());"
+        "assert(objs.size===1&&[...objs][0].firesTouchEvents===false,'one object a window (S8)');"
+        "assert(Object.getOwnPropertyNames([...objs][0]).length===0);heard=[];",
+        "caps: the mouse family and its clicks carry the window's object, the pointer family null");
+    dom_script(&f, POINTER_ASSERT
+        "const mv=moves[0],dn=moves[1];assert(mv.type==='pointermove'&&dn.type==='pointerdown');"
+        "const l1=mv.getCoalescedEvents(),l2=mv.getCoalescedEvents();"
+        "assert(l1.length===1&&l1!==l2&&l1[0]===l2[0],'one copy, the same each call (S10, S18)');"
+        "const c=l1[0];assert(c!==mv&&c instanceof PointerEvent&&c.type==='pointermove'&&c.isTrusted);"
+        "assert(!c.bubbles&&!c.cancelable&&!c.composed,'flags false');"
+        "assert(c.target===mv.target&&c.currentTarget===null&&c.eventPhase===0&&c.timeStamp===mv.timeStamp);"
+        "assert(c.clientX===mv.clientX&&c.clientY===mv.clientY&&c.screenX===mv.screenX&&c.pageX===mv.pageX);"
+        "assert(c.buttons===mv.buttons&&c.button===mv.button&&c.pointerId===mv.pointerId&&"
+        "c.pointerType===mv.pointerType&&c.isPrimary===mv.isPrimary&&c.pressure===mv.pressure);"
+        "assert(c.view===window&&c.relatedTarget===null&&c.detail===0&&c.sourceCapabilities===null);"
+        "assert(c.getCoalescedEvents().length===0&&c.getPredictedEvents().length===0);"
+        "assert(mv.getPredictedEvents().length===0,'predicted [] (S12)');"
+        "assert(dn.getCoalescedEvents().length===0,'a press: [] (S11)');",
+        "caps: a person's move coalesces to one copy of itself");
+    os64_dom_event_t keyed = {.type = "click", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_POINTER,
+                              .positionless = true, .button = 0, .pointer_id = -1, .pointer_type = ""};
+    os64_dom_event_t key = {.type = "keydown", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
+                            .key = "Enter", .key_code = 13};
+    bool prevented = false;
+    os64_js_outcome_t out;
+    check(os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &key, &prevented, &out) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &keyed, &prevented, &out) == OS64_JS_OK,
+          "caps: a key and its click dispatched");
+    dom_script(&f, POINTER_ASSERT
+        "assert(heard.join()==='keydown idc,click null','a key carries the object, its click null (S16): '+heard);"
+        "heard=[];document.getElementById('b').click();assert(heard.join()==='click null','click(): '+heard);",
+        "caps: a key carries the object; a key's click and click() carry null");
+    fixture_free(&f);
+}
+#undef CAPS_NAME
 static void dom_pointer_cases(void)
 {
     pointer_capture_callbacks();
     pointer_cancel_clock();
     pointer_click2_cases();
+    pointer_caps_cases();
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, POINTER_ASSERT

@@ -551,7 +551,8 @@ static void focus_press_native(DomFixture *f, const char *id)
 
 /* p10 (Chrome 159): a label's control hears the click the label heard. A
  * person's press on a label is trusted at its control too, with the
- * label's detail, place and pointerType (f8), and a labelled submit's navigation is the
+ * label's detail, place, pointerType (f8) and sourceCapabilities (S14,
+ * kit frames-f3/click ITEM8_STATE.md), and a labelled submit's navigation is the
  * person's; label.click()'s is untrusted at the control, and its
  * navigation the page's. The submit either makes is trusted (kit
  * frames-f3/click, chrome_c1_submit.txt), which is why the navigation's
@@ -565,7 +566,8 @@ static void dom_focus_label_origin_case(void)
             "{const box=document.createElement('div');document.body.appendChild(box);"
             "box.innerHTML='<form action=next.html><label id=ls for=sb>send</label><button id=sb>go</button></form>"
             "<label id=lc>box <input id=cb type=checkbox></label>';"
-            "globalThis.heard=[];const say=e=>e.isTrusted+' '+e.detail+' '+Math.round(e.clientX*3)+' '+e.button+' '+(e.pointerType||'none');"
+            "globalThis.heard=[];const say=e=>e.isTrusted+' '+e.detail+' '+Math.round(e.clientX*3)+' '+e.button+' '+"
+            "(e.pointerType||'none')+' '+(e.sourceCapabilities?'caps':'null');"
             "for(const id of ['ls','sb','lc','cb'])document.getElementById(id).addEventListener('click',"
             "e=>{if(e.target.id===id)heard.push(id+' '+say(e))});"
             "globalThis.subs=[];document.addEventListener('submit',e=>subs.push(e.isTrusted+' '+e.composed))}",
@@ -583,10 +585,12 @@ static void dom_focus_label_origin_case(void)
             "assert(document.activeElement===document.getElementById('sb'),'p10 the submit focused');" \
             "assert(subs.join()==='true true','p10 the submission trusted and composed: '+subs)"
         if (person)
-            dom_script(&f, P10_CHECK("lc true 1 10 0 mouse|cb true 1 10 0 mouse|ls true 1 10 0 mouse|sb true 1 10 0 mouse"),
+            dom_script(&f, P10_CHECK("lc true 1 10 0 mouse caps|cb true 1 10 0 mouse caps|ls true 1 10 0 mouse caps|"
+                                     "sb true 1 10 0 mouse caps"),
                        "p10: a person's press on a label is the person's at its control");
         else
-            dom_script(&f, P10_CHECK("lc false 0 0 0 none|cb false 0 0 0 none|ls false 0 0 0 none|sb false 0 0 0 none"),
+            dom_script(&f, P10_CHECK("lc false 0 0 0 none null|cb false 0 0 0 none null|ls false 0 0 0 none null|"
+                                     "sb false 0 0 0 none null"),
                        "p10: label.click() is the script's at its control");
 #undef P10_CHECK
         os64_dom_navigation_t ask;
@@ -601,6 +605,70 @@ static void dom_focus_label_origin_case(void)
         }
         fixture_free(&f);
     }
+}
+
+/* sourceCapabilities on focus events (kit frames-f3/click ITEM8_STATE.md,
+ * Chrome 159): a person's move carries the window's object (S5'); a
+ * script's focus() and blur(), a listener's focus() inside a person's
+ * move, and a label's activation carry null (S15); the window's own
+ * focus is a plain Event (S6), and the element focus it gives back
+ * carries null; a person's press on a label carries the object at the
+ * label and at its control (S14). */
+static void dom_focus_caps_case(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        "globalThis.caps=[];const cn=c=>c===null?'null':c===undefined?'undef':"
+        "(c instanceof InputDeviceCapabilities?'idc':'other');"
+        "globalThis.objs=new Set();"
+        "for(const t of ['focus','blur','focusin','focusout'])document.addEventListener(t,e=>{"
+        "caps.push(t+' '+name(e.target)+' '+cn(e.sourceCapabilities));if(e.sourceCapabilities)objs.add(e.sourceCapabilities)},true);"
+        "window.addEventListener('focus',e=>{if(!(e.target instanceof Node))caps.push('wfocus '+('sourceCapabilities' in e))});"
+        "window.addEventListener('blur',e=>{if(!(e.target instanceof Node))caps.push('wblur '+('sourceCapabilities' in e))});"
+        "globalThis.takec=()=>{const s=caps.join('|');caps.length=0;return s};",
+        "caps: the page");
+    const os64_html_node_t *a = native_id(f.document->document, "a");
+    const os64_html_node_t *b = native_id(f.document->document, "b");
+    bool ran = false;
+    os64_js_outcome_t out;
+    check(os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran,
+          "caps: a key's move focuses a");
+    check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK && ran,
+          "caps: a press moves to b");
+    dom_script(&f, STORAGE_ASSERT
+        "is(takec(),'focus a idc|focusin a idc|blur a idc|focusout a idc|focus b idc|focusin b idc','a person moves');"
+        "is(objs.size,1,'one object a window');"
+        "const c=[...objs][0];is(c.firesTouchEvents,false,'not touch');",
+        "caps: a person's move carries the window's object (S5')");
+    dom_script(&f, STORAGE_ASSERT
+        "$('a').focus();$('a').blur();"
+        "is(takec(),'blur b null|focusout b null|focus a null|focusin a null|blur a null|focusout a null','script');"
+        "$('b').addEventListener('focus',()=>$('a').focus(),{once:true});",
+        "caps: a script's focus() and blur() carry null (S15)");
+    check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran,
+          "caps: a key's move to b");
+    dom_script(&f, STORAGE_ASSERT
+        "is(takec(),'focus b idc|blur b null|focusout b null|focus a null|focusin a null',"
+        "'a listener focus() inside a person move');",
+        "caps: a listener's focus() inside a person's move carries null");
+    check(os64_dom_window_focus(f.binding, false, &ran, &out) == OS64_JS_OK, "caps: the window loses focus");
+    check(os64_dom_window_focus(f.binding, true, &ran, &out) == OS64_JS_OK, "caps: the window gains focus");
+    /* The window's own pair is the host's to send, at the window. */
+    for (int i = 0; i < 2; i++) {
+        os64_dom_event_t own = {.type = i ? "focus" : "blur", .kind = OS64_DOM_EVENT_FOCUS};
+        check(os64_dom_dispatch(f.binding, NULL, &own, NULL, &out) == OS64_JS_OK, "caps: the window's own event");
+    }
+    dom_script(&f, STORAGE_ASSERT
+        "const s=takec();assert(s.includes('wblur false')&&s.includes('wfocus false'),'window: '+s);"
+        "assert(!s.includes('idc'),'the window pair carries none: '+s);",
+        "caps: the window's own focus is a plain Event, its element pair null (S6)");
+    check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran,
+          "caps: a key's move to b again");
+    dom_script(&f, STORAGE_ASSERT "takec();$('lab').click();"
+        "is(takec(),'blur b null|focusout b null|focus a null|focusin a null','label.click()');",
+        "caps: a label's activation carries null (S15)");
+    fixture_free(&f);
 }
 
 /* f15 (Chrome 159): a person's press skips the rendered test for the
@@ -1179,6 +1247,7 @@ static void dom_focus_cases(void)
     dom_focus_detach_case();
     dom_focus_host_blur_case();
     dom_focus_label_origin_case();
+    dom_focus_caps_case();
     dom_focus_step_cases();
     dom_focus_reentry_cases();
     dom_focus_shape_cases();

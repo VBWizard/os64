@@ -1427,6 +1427,10 @@ struct os64_dom {
     /* 0f's P8: each UI event interface's prototype (event.c), indexed by
      * D_UI_*; all NULL with the switch off. */
     DValue *ui_prototypes[D_UI_KINDS];
+    /* The window's InputDeviceCapabilities (event.c), the one object a
+     * person's input events carry as sourceCapabilities; made at its first
+     * use, NULL before. */
+    DValue *input_caps;
     /* Custom elements (custom.c): the registry, its definitions, the
      * reactions waiting and their queues; NULL with the switch off. */
     struct DCustomState *custom;
@@ -1464,6 +1468,13 @@ struct os64_dom {
      * whether a change took the focused element, or the
      * FOCUS_WITHIN chain's foot, out of the tree, owing the fixup. */
     bool focus_window_away, focus_visible, focus_pointer, focus_removed;
+    /* Whether the focus steps running now are a person's move (a press or
+     * a key): their focus events carry the window's InputDeviceCapabilities,
+     * a script's focus() and a label's activation none. focus.c sets it
+     * around a person's move and clears it around the steps and events no
+     * person made, each putting back what it found, so a listener's
+     * focus() inside a person's move carries none. */
+    bool focus_person;
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
      * (the recorded chain's foot, below, held there, or NULL); the focused
      * element let go while the fixup was owed, whose blur that fixup sends

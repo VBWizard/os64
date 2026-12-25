@@ -5,7 +5,8 @@
 # This bounded gate covers constructor orientation. Native action tests use
 # testdriver, which this host cannot drive; tools/test_yonder_pointer.inc
 # drives the production window ingress for capture, cancellation and defaults.
-# Coalesced/predicted sample APIs and touch/pen hardware are outside PE1.
+# The coalesced and predicted lists answer as a mouse's (POINTER_EVENTS.md);
+# touch/pen hardware is outside PE1.
 [required]
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If one of the values in both sets is provided, the other value in the set is initialized with the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If only one of the values (tiltX, tiltY) or (azimuthAngle, altitudeAngle) is available the other one is set to the default value

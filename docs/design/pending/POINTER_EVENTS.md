@@ -22,8 +22,15 @@ buttons: hovering is not the same as a button-active gesture.
 
 Pen/touch hardware, gesture arbitration, pointer lock, raw updates and motion
 prediction are outside PE1. Do not advertise working raw/predicted input.
-PE1 does not expose `getCoalescedEvents` or `getPredictedEvents`;
-constructor compatibility and trusted hardware support are separate claims. `touch-action` does not control this mouse-only stream.
+yonder's mouse delivers one sample a move, so a trusted `pointermove` or
+`pointerrawupdate`'s `getCoalescedEvents()` is one trusted copy of the event
+(made at the first call, the same copy in a fresh array after), every other
+trusted event's is empty, and `getPredictedEvents()` is always empty, as
+Chrome 159 answers for a mouse (kit `frames-f3/click/ITEM8_STATE.md`, S10 to
+S12 and S18); a constructed event answers its init's lists. The pointer
+family's `sourceCapabilities` is null, the mouse family's the window's
+`InputDeviceCapabilities`. Constructor compatibility and trusted hardware
+support are separate claims. `touch-action` does not control this mouse-only stream.
 
 Normative reference: [Pointer Events Level 3](https://www.w3.org/TR/pointerevents3/),
 especially sections 4.1–4.2, 9 and 11. Use its constructor defaults, button
