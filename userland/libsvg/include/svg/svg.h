@@ -65,7 +65,8 @@ typedef enum {
     SVG_NODE_PATH,
     SVG_NODE_UNSUPPORTED,
     SVG_NODE_SHAPE,
-    SVG_NODE_USE
+    SVG_NODE_USE,
+    SVG_NODE_GLYPHS
 } svg_node_kind_t;
 typedef enum {
     SVG_SHAPE_RECT,
@@ -137,6 +138,39 @@ typedef struct {
     bool empty; /* No geometry; distinct from a point or a zero-width/height path. */
     double min_x, min_y, max_x, max_y;
 } svg_bounds_t;
+/* One glyph's contours in the provider's outline units, painted by the
+ * leaf's style as a path's are, but filled nonzero whatever the style's
+ * fill rule, as glyphs are filled. Equal identities promise equal commands
+ * for the life of the process: a raster key carries the identity, never the
+ * commands. Each outline begins a subpath of its own, at its origin when its
+ * first command draws; a command after CLOSE continues from the closed
+ * subpath's start. */
+typedef struct {
+    uint64_t identity;
+    const os64_geometry_command_t *commands;
+    size_t count;
+} svg_glyph_outline_t;
+typedef struct {
+    const svg_glyph_outline_t *outline;
+    double x, y; /* Where the outline's origin goes, in user units. */
+} svg_glyph_t;
+/* A leaf's glyphs paint as one path holding their outlines would, except
+ * that a list whose outlines need more than about an eighth of the
+ * geometry command limit (each glyph is charged twice its commands and one
+ * more against a quarter of it) is painted in batches, whose coverage adds
+ * where glyphs of two batches overlap. A glyph with no commands (a space)
+ * paints nothing. */
+typedef struct {
+    const svg_glyph_t *glyphs;
+    size_t count;
+    double scale; /* Outline units to user units: finite, nonnegative. */
+    /* The extent bounds take for the leaf, standing for its glyphs wherever
+     * bounds are taken (object bounds, objectBoundingBox units, a group's
+     * union): a text's box is its font's cells, not its ink, and a leaf of
+     * a text may stand for the whole text, whose box objectBoundingBox
+     * units name. What the leaf covers comes from its glyphs alone. */
+    svg_bounds_t box;
+} svg_glyphs_t;
 
 /* One silhouette in user space or normalized object-box coordinates. The provider
  * retains borrowed strings until the next callback. An active empty path defines
@@ -205,6 +239,11 @@ typedef struct {
      * Resource styling uses resource ancestry, not the referencing element's
      * inherited paint. Unsupported unions/units must be reported explicitly. */
     svg_status_t (*clip)(void *, void *snapshot, const svg_style_request_t *, svg_clip_source_t *);
+    /* Required for displayed GLYPHS nodes, which have no children. Called
+     * after the leaf's style; the list survives until the next provider
+     * callback and preparation copies it. The OUTLINES it names are not
+     * copied: the provider keeps each alive until the scene is released. */
+    svg_status_t (*glyphs)(void *, void *snapshot, const svg_style_request_t *, svg_glyphs_t *);
 } svg_provider_t;
 typedef struct {
     uint64_t source, instance;
@@ -215,6 +254,7 @@ typedef struct {
     const svg_path_t *path; /* Borrowed from scene, never release separately. */
     svg_parse_result_t path_result;
     svg_clip_t clip;
+    svg_glyphs_t glyphs; /* GLYPHS only: the list is the scene's, the outlines the provider's. */
 } svg_scene_item_t;
 
 typedef struct {
@@ -243,7 +283,8 @@ typedef struct {
 #pragma GCC visibility push(default)
 /* Owned, process-local value keys. Preparation must resolve fresh styles and
  * resources before key creation. Source identities, pointers and struct padding
- * are not serialized; signed zero is normalized. The immutable geometry backend
+ * are not serialized (a glyph outline is serialized as its identity, which
+ * stands for its commands); signed zero is normalized. The immutable geometry backend
  * is a separate cache domain and must outlive keys and entries made with it.
  * max_bytes bounds key storage, excluding the key descriptor/allocation headers.
  * Target storage is validated but not read. Keys can outlive their scene. */
@@ -330,7 +371,8 @@ svg_status_t svg_path_lower(svg_context_t *, const svg_path_t *, const os64_geom
                             double arc_error, svg_geometry_t **);
 const os64_geometry_command_t *svg_geometry_commands(const svg_geometry_t *, size_t *count);
 svg_status_t svg_geometry_release(svg_context_t *, svg_geometry_t *);
-/* Prepares groups, paths, basic shapes and bounded same-document use instances.
+/* Prepares groups, paths, basic shapes, glyph leaves and bounded same-document
+ * use instances.
  * The provider supplies resolved viewport frames/content maps and reference targets;
  * CSS layout negotiation and resource loading stay outside this API. Painting
  * uses svg_scene_render. Unsupported visible nodes fail explicitly. display:none
@@ -341,11 +383,12 @@ svg_status_t svg_scene_prepare(svg_context_t *, const svg_provider_t *, svg_mode
                                const os64_geometry_map_t *viewport, svg_scene_t **);
 const svg_scene_item_t *svg_scene_items(const svg_scene_t *, size_t *count);
 svg_status_t svg_scene_release(svg_context_t *, svg_scene_t *);
-/* Bounds of retained paths in a subtree, in that item's content user space.
- * Includes descendant transforms/viewports; excludes the item's placement and
- * own viewBox map. Paint, visibility, opacity and clips do not change bounds.
- * display:none and zero-sized viewports were omitted at preparation. Empty
- * paths/containers add nothing. This is not the DOM getBBox interface. */
+/* Bounds of retained paths and glyph leaves' boxes in a subtree, in that item's
+ * content user space. Includes descendant transforms/viewports; excludes the
+ * item's placement and own viewBox map. Paint, visibility, opacity and clips do
+ * not change bounds. display:none and zero-sized viewports were omitted at
+ * preparation. Empty paths/boxes/containers add nothing. A glyph box under a
+ * rotation adds its four corners. This is not the DOM getBBox interface. */
 svg_status_t svg_scene_object_bounds(svg_context_t *, const svg_scene_t *, size_t item,
                                      svg_bounds_t *out);
 svg_render_options_t svg_render_options_default(const os64_geometry_backend_t *);
