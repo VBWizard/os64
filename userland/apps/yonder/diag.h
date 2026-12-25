@@ -229,6 +229,36 @@ void yonder_diag_missing(yonder_diag_t *d, const char *kind, const char *name, u
 // elements in a tree, what one cascade passed over): it holds the most
 // any look has seen, so looking twice does not count twice.
 void yonder_diag_missing_seen(yonder_diag_t *d, const char *kind, const char *name, uint32_t count);
+// Whether the census writes a member line for `name`, whatever its object
+// and whichever realm heard it, a window's or a worker's. Two rules:
+// - the name is one the platform could have: a camelCase name (a member,
+//   `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`), of
+//   letters and digits, 64 characters at most, well past the platform's
+//   longest. What a page makes up for itself is the rest (`_cache`,
+//   `$data`, `my_flag`, `__zone_symbol__x`);
+// - it is not `then`, which the language asks of every value a promise is
+//   resolved with, so a platform object handed to a promise would make a
+//   line no page asked for.
+static inline bool yonder_diag_member_counted(const char *name)
+{
+    bool upper = name[0] >= 'A' && name[0] <= 'Z', lower = name[0] >= 'a' && name[0] <= 'z';
+    if (!upper && !lower)
+        return false;
+    size_t n = 0;
+    bool lower_seen = false, underscore = false;
+    for (; name[n] != '\0'; n++) {
+        char c = name[n];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (c >= 'a' && c <= 'z')
+            lower_seen = true;
+        if (c == '_')
+            underscore = true;
+        if (!letter && !(c >= '0' && c <= '9') && !(c == '_' && upper))
+            return false;
+    }
+    bool then = n == 4 && name[0] == 't' && name[1] == 'h' && name[2] == 'e' && name[3] == 'n';
+    return n <= 64 && !(upper && lower_seen && underscore) && !then;
+}
 // A FAILED line per `what` and `message`, counted.
 void yonder_diag_failed(yonder_diag_t *d, const char *what, const char *message);
 // The same line for a condition that holds rather than an event that
