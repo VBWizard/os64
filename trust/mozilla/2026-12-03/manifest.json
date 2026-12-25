@@ -571,6 +571,7 @@
       "policy": "ANCHOR"
     }
   ],
+  "history_since": "2026-08-13",
   "removed_upstream": [
     {
       "subject": "C = NO, O = Buypass AS-983163327, CN = Buypass Class 2 Root CA",

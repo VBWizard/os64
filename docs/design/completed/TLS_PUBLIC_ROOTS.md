@@ -100,12 +100,24 @@ decision with the production policy, loads the whole bundle with the real
 PEM loader, and refuses a bundle that still trusts a root recorded as
 removed upstream, by its certificate or by another certificate carrying its
 key (the loader makes an anchor of exactly a certificate's subject and key,
-and every certificate in the bundle is shown to load). `tools/host_suites.py`
-runs it beside the TLS host suites. The policy/PEM probe uses ASan/UBSan.
+and every certificate in the bundle is shown to load). A bundle's
+certificates are the ones the loader itself decoded: the probe reports each
+certificate `trust_pem.c` hands to `os64_tls_trust_add_der`, so CRLF and an
+unterminated last line read as os64 reads them, and a bundle the loader takes
+nothing from fails. `tools/host_suites.py` runs it beside the TLS host
+suites, with `test_tls_public_roots_host.py`, which proves those rules on
+copies of the snapshot. The policy/PEM probe uses ASan/UBSan.
 
 `--generate DIR --previous OLD_DIR` writes `manifest.json` and
 `install/roots.pem` from `DIR/cacert.pem` with the same probe, and records
-what changed upstream since `OLD_DIR`. Run over the 2026-08-13 source it
+what changed upstream since `OLD_DIR`. The manifest's verdicts are derived
+and written afresh; its history is not: `history_since`, `removed_upstream`
+(with each root's verdict then) and `added_upstream` record snapshots whose
+directories are gone. Regenerating a directory carries its manifest's
+history forward, `--previous` adds to it and never replaces it, and the
+judge refuses a manifest without all three (an empty list is written out).
+Regenerating the current snapshot after a policy change is therefore
+`--generate` on its own directory. Run over the 2026-08-13 source it
 reproduces that snapshot's files byte for byte once the four roots above are
 given back the verdict the loader gave in August, which is the evidence that
 it is the procedure the first snapshot was made by. `--removed-against

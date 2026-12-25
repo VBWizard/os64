@@ -146,6 +146,7 @@ PY_SUITES = [
     # The shipped root snapshot judged against its source by the production
     # loader: not a test_* file, so the tripwire would never ask for it.
     py('check_tls_public_roots'),
+    py('test_tls_public_roots_host'),
     py('test_tls13_engine_host', needs=('bin:openssl',)),
     py('test_tls13_vectors_host'),
     py('test_tls_engine_host'),

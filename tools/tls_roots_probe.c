@@ -1,3 +1,11 @@
+// tls_roots_probe FILE...: load each file through libtls's PEM loader and
+// say what it did, for tools/check_tls_public_roots.py.
+//
+// Per file: one `der <hex>` line for every certificate the loader decoded and
+// offered as an anchor, in order, then `FILE status reason line certificates`.
+// The DER lines come from the loader itself: the probe is linked with
+// --wrap=os64_tls_trust_add_der, so trust_pem.c's own call is seen on its way
+// in, and the tool never has to split a bundle with a parser of its own.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +16,16 @@ void *os64_memcpy(void *d, const void *s, size_t n) { return memcpy(d,s,n); }
 void *os64_memmove(void *d, const void *s, size_t n) { return memmove(d,s,n); }
 void *os64_memset(void *d, int c, size_t n) { return memset(d,c,n); }
 size_t os64_strlen(const char *s) { return strlen(s); }
+os64_tls_status_t __real_os64_tls_trust_add_der(os64_tls_trust *store, const void *der,
+                                                size_t length, os64_tls_policy_reason_t *reason);
+os64_tls_status_t __wrap_os64_tls_trust_add_der(os64_tls_trust *store, const void *der,
+                                                size_t length, os64_tls_policy_reason_t *reason)
+{
+    fputs("der ", stdout);
+    for (size_t i = 0; i < length; i++) printf("%02x", ((const unsigned char *)der)[i]);
+    putchar('\n');
+    return __real_os64_tls_trust_add_der(store, der, length, reason);
+}
 static int64_t reader(void *ctx, void *buf, size_t cap) {
     FILE *f=ctx; size_t n=fread(buf,1,cap,f); return ferror(f) ? -1 : (int64_t)n;
 }
