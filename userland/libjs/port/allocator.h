@@ -19,6 +19,10 @@ typedef struct {
     /* Allocations the ceiling refused since the runtime was made, each
      * counted (`failures` only says one happened since it was cleared). */
     uint64_t refused_by_limit;
+    /* What the engine still counted given out once it had freed everything
+     * (JS_SetMallocUsedAtTeardown, patch 0068), written only by a teardown
+     * that runs to its end: a leak's report stops before it. */
+    size_t engine_left_at_teardown;
     bool tracked;
 } JSPortAllocator;
 /* Fatal-profile allocations have no additional header. The tracked profile
