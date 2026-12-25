@@ -3769,9 +3769,10 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	// (TLB_BATCH.md § 5 tables every reader that resolves a task's entry and
 	// then touches the frame).
 	//
-	// PER PAGE, not around the loop: wrapping a large region in one
-	// irqsave hold would keep IF=0 across the whole walk. One uncontended
-	// spinlock round-trip per page is noise next to the release.
+	// PER PAGE, not around the loop: one hold around a large region would
+	// keep signal delivery and every fault of the task's other threads
+	// waiting for the whole walk. One uncontended spinlock round-trip per
+	// page is noise next to the clear itself.
 	//
 	// What this deliberately does NOT prevent: a free landing BETWEEN two
 	// deliveries, so a program that unmaps the stack it is about to be

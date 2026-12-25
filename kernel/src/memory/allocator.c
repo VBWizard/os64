@@ -667,7 +667,7 @@ static uint64_t frames_alloc_bytes(uint64_t length, bool fallible)
 }
 
 // `broadcast`: whether the other CPUs are told to drop the run's HHDM
-// entries now, or the caller sends that broadcast itself (free_memory_quiet).
+// entries now, or the caller sends that broadcast itself (the quiet free).
 static void frames_free_bytes(uint64_t address, bool broadcast)
 {
 	uint64_t frame = address / PAGE_SIZE;

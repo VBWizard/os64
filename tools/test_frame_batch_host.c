@@ -7,7 +7,10 @@
 // translation (the local invlpg); a quiet free drops CPU 0's HHDM
 // translation and nothing else. A broadcast marks each other CPU with the
 // broadcast's number, and that CPU drops everything at some later step of
-// its own, chosen at random, because nobody waits for it.
+// its own, chosen at random, because nobody waits for it. Meanwhile any
+// other CPU may come to hold an HHDM translation of a frame not yet freed
+// (the kernel touching it there), since the alias stays mapped until the
+// quiet free; a freed frame's alias is gone, so none is taken after.
 //
 // The rules checked (TLB_BATCH.md § 5, rows one and five, and § 6):
 //   - when a frame is released, every other CPU still holding a task
@@ -63,6 +66,7 @@ static uint64_t s_since_broadcast;          // frees since the last broadcast
 static uint64_t s_cleared_at[FRAMES];       // broadcasts sent before the frame's entry was cleared
 static uint64_t s_freed_at[FRAMES];         // broadcasts sent before its release
 static int s_added[FRAMES], s_freed[FRAMES];
+static unsigned s_pages;                    // the region's size
 static unsigned s_seed;
 
 static unsigned rnd(void)
@@ -71,16 +75,25 @@ static unsigned rnd(void)
 	return (s_seed >> 16) & 0x7FFF;
 }
 
-// Each other CPU with a broadcast outstanding takes it, now or later.
+// Each other CPU with a broadcast outstanding takes it, now or later, and
+// any other CPU may touch a frame not yet freed through its HHDM alias.
 static void cpus_wander(void)
 {
 	for (int c = 1; c < CPUS; c++)
+	{
 		if (s_cpu[c].pending != 0 && rnd() % 3 == 0)
 		{
 			memset(s_cpu[c].task, 0, sizeof(s_cpu[c].task));
 			memset(s_cpu[c].hhdm, 0, sizeof(s_cpu[c].hhdm));
 			s_cpu[c].pending = 0;
 		}
+		if (s_pages != 0 && rnd() % 4 == 0)
+		{
+			unsigned f = rnd() % s_pages;
+			if (s_freed[f] == 0)
+				s_cpu[c].hhdm[f] = true;
+		}
+	}
 }
 
 static void op_broadcast(void *ctx)
@@ -131,6 +144,7 @@ static void region(unsigned pages)
 	memset(s_added, 0, sizeof(s_added));
 	memset(s_freed, 0, sizeof(s_freed));
 	memset(&s_books, 0, sizeof(s_books));
+	s_pages = pages;
 	s_broadcasts = 0;
 	s_since_broadcast = 0;
 	for (unsigned f = 0; f < pages; f++)

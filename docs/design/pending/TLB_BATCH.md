@@ -115,6 +115,14 @@ the caller; the audit in § 7 holds that). A ledger extent shares its pages
 with live neighbours, so `free_memory_quiet` frees one as `free_memory` does,
 broadcast and all.
 
+The broadcast now has a caller with interrupts on (burial, from kworker),
+where every earlier one ran under an irqsave lock. An ICR send is a wait
+and two writes to one CPU's register, so `send_ipi` keeps interrupts off
+from the wait to the low write (a handler's own IPI between them would
+redirect ours or be overwritten while busy, and a move would send the low
+half through another CPU's ICR), and `mpSendInvTLB` keeps them off across
+its loop, so the CPU it skips is the CPU it runs on.
+
 ### The call sites (the class: a loop that frees a frame a page)
 
 | site | today | S1 |
@@ -198,7 +206,8 @@ What S1 does NOT fix, said in the code and in DEBTS: the hole in § 1 (2).
   released through batches, batches, the largest batch; since boot and since
   the last read, so `cat` before and after a workload measures it.
 - Host: `tools/test_frame_batch_host.sh` (model: per-CPU sets of
-  translations for the task's entries and the HHDM; checks § 5's first and
+  translations for the task's entries and the HHDM, with other CPUs taking
+  HHDM translations of frames not yet freed as the walk goes; checks § 5's first and
   fifth rows on random walks, and that every walk ends closed), mutants:
   no opening broadcast, release before the broadcast, no closing broadcast,
   closing broadcast when nothing was released, overflow, the last partial

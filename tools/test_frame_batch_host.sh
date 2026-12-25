@@ -25,9 +25,11 @@ cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
 
 "$work/test_frame_batch" "${1:-5000}"
 
-# The definition, the declaration and the one caller; anything else fails.
+# The definition, the declaration and the batch's verb; anything else fails,
+# a second caller inside allocator.c included.
 callers=$(grep -rn --include='*.c' --include='*.h' --include='*.S' 'free_memory_quiet' kernel |
-          grep -v -e '^kernel/src/memory/allocator\.c:' -e '^kernel/include/memory/allocator\.h:' \
+          grep -v -e '^kernel/src/memory/allocator\.c:[0-9]*:void free_memory_quiet(uint64_t address)$' \
+                  -e '^kernel/include/memory/allocator\.h:' \
                   -e '^kernel/src/memory/frame_batch_kernel\.c:' || true)
 if [ -n "$callers" ]; then
     echo "frame_batch: free_memory_quiet is called outside the batch's verbs:"

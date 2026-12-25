@@ -5,7 +5,9 @@
 // TLB_BATCH.md). Pure: no kernel headers. tools/test_frame_batch_host.sh
 // steps it beside a model of the CPUs' translations.
 //
-// A caller clears a page's entry in the task's tables, then ADDS the frame.
+// A caller ADDS a frame once no CPU can reach it through the task's tables:
+// its entry cleared, or the tables unreachable because no CPU will load
+// them again (a buried task).
 // The batch releases its frames together: first one broadcast, which tells
 // every other CPU to drop its translations, then each frame through
 // `free_quiet`, which clears the frame's HHDM alias on this CPU alone and
@@ -56,8 +58,9 @@ typedef struct
 
 void frame_batch_begin(frame_batch_t *b, const frame_batch_ops_t *ops);
 
-// A frame whose entry in the task's tables has ALREADY been cleared.
-// Releases the batch first when it is full.
+// A frame no CPU can reach through the task's tables any more: its entry
+// ALREADY cleared, or the tables never loaded again. Releases the batch
+// first when it is full.
 void frame_batch_add(frame_batch_t *b, uint64_t phys);
 
 // Releases the batch when it is full, so that the next add only stores: for
