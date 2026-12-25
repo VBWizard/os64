@@ -4205,7 +4205,8 @@ static bool door_geometry(void *opaque, const os64_html_node_t *node, os64_dom_g
  * kind, "[object X]", "ok", "throws <Name> <realm>") and compared with the
  * row's. A row the case cannot call fails it, as does an object or a
  * constructor of the generator's lists it did not take. Then the quiet-act
- * count: one more for each door answer and each retired registration. */
+ * count: one more for each door answer and each retired registration; and
+ * the page's microtask queued through the retired window. */
 static const char door_inert_take[] =
     "const w=frames[0],d=w.document,t=g=>{try{return g()}catch(e){return null}};"
     "const x={Error:w.Error,DOMException:w.DOMException};"
@@ -4358,11 +4359,54 @@ static void door_inert_cases(door_settled_fn settled)
         "frames door inert: a removal and a read that asks no door");
     door_check(os64_dom_cluster_quiet_acts(page.cluster) == before + 3,
         "frames door inert: neither is counted");
+    /* The page's callback queued through the retired window's
+     * queueMicrotask runs as the callback's window's, in its place among
+     * the page's own, and what it throws is the page's to hear (frames-f3
+     * kit chrome_f36w_mq.txt: MQ order, MQ throw). */
+    door_run(page.realm,
+        "globalThis.seen=[];inert.o.win.queueMicrotask(()=>seen.push('a'));queueMicrotask(()=>seen.push('b'));"
+        "Promise.resolve().then(()=>seen.push('c'));",
+        "frames door inert: a microtask through the retired window between the page's own");
+    door_run(page.realm, "assert(seen.join('')==='abc','in order: '+seen.join(''));",
+        "frames door inert: it ran, in its place");
+    door_run(page.realm,
+        "globalThis.heard='no';globalThis.onErr=e=>{heard=e.error instanceof Error?'page':"
+        "e.error instanceof inert.x.Error?'frame':'other';e.preventDefault()};addEventListener('error',onErr);"
+        "setTimeout(()=>inert.o.win.queueMicrotask(()=>{throw new Error('mq')}),0);",
+        "frames door inert: a task queues a microtask through the retired window that throws");
+    /* The page's task reports what its checkpoint threw, as a page's own
+     * microtask's throw is reported. */
+    door_check(os64_dom_timer_fire(page.binding, UINT64_MAX / 2, &out) && out.status == OS64_JS_EXCEPTION &&
+        strstr(out.message, "mq") != NULL, "frames door inert: the throw is the page's task's failure");
+    door_run(page.realm, "removeEventListener('error',onErr);assert(heard==='page','the page hears it: '+heard);",
+        "frames door inert: the page's error event, with the page's Error");
+    /* A second frame's code queues the page's callback and the frame is
+     * removed in the same task. Its realm retires at the host's discard,
+     * after the task, so the incumbent is live at the checkpoint and the
+     * callback runs, through the retired window's queueMicrotask and
+     * through a live one's: Firefox's answer, where Chrome 159 runs
+     * neither (kit chrome_f36w_mq.txt, MQ incumbent ran and MQ incumbent
+     * live target ran). DEBTS.md, "A frame removed by script stays a live
+     * realm until its task ends", is the row this pins. */
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    os64_dom_child_t second = door_child(&page, &page.a, "https://a.test/second");
+    os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two, "second",
+        &out).context;
+    door_check(c2 != NULL, "frames door inert: a second child");
+    door_run(page.realm,
+        "globalThis.ran=[];const el=document.getElementById('two'),o=el.contentWindow;"
+        "const call=o.Function('g','f','g.queueMicrotask(f)');"
+        "call(inert.o.win,()=>ran.push('retired'));call(window,()=>ran.push('live'));el.remove();",
+        "frames door inert: a frame queues the page's callbacks and is removed in the task");
+    door_run(page.realm, "assert(ran.join()==='retired,live','both ran: '+ran.join());",
+        "frames door inert: both run, the DEBTS row's answer and not Chrome's");
+    door_check(os64_dom_context_discard(c2, 1, true, &out) == OS64_JS_OK, "frames door inert: the second is discarded");
     free(take);
     free(call);
     free(rows);
     door_run(page.realm,
-        "delete globalThis.inert;delete globalThis.dead;",
+        "delete globalThis.inert;delete globalThis.dead;delete globalThis.seen;delete globalThis.heard;"
+        "delete globalThis.onErr;delete globalThis.ran;",
         "frames door inert: the page lets go");
     door_close(&page);
     door_ranges = false;

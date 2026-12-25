@@ -39,8 +39,9 @@ origin alone, each act's own gate, and the members a navigated-away window
 answers from its browsing context, and a live window's registration of a
 callback whose realm has retired, answered without running it at each
 door (report.c d_capture_retired); and the owner's door (internal.h), a
-retired window's member answering its inert row, counted. A mutant naming
-a probe of its own runs that probe instead of --frames-door.
+retired window's member answering its inert row, counted, and the page's
+microtask through it queued as the callback's window's. A mutant naming a
+probe of its own runs that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -650,8 +651,9 @@ mutants = [
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
      '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
     # The owner's door (internal.h § THE OWNER'S DOOR): a retired window's
-    # member answers its row and is counted, and a binding with anything
-    # else wrong throws.
+    # member answers its row and is counted, a binding with anything else
+    # wrong throws, and the page's microtask through a retired window is
+    # queued as the callback's window's.
     ('inert-answers-thrown', CORE,
      '        d_quiet_act(dom);\n        return (d_owner_t){D_OWNER_INERT};',
      '        d_error(ctx, "InvalidStateError", "refused");\n        return (d_owner_t){D_OWNER_THROWN};'),
@@ -661,6 +663,9 @@ mutants = [
     ('inert-refusal-undefined', INTERNAL,
      '    return owner.is == D_OWNER_INERT ? d_inert(ctx, row) : JS_EXCEPTION;',
      '    return owner.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;'),
+    ('inert-microtask-queued-retired', BROWSING,
+     '    os64_dom_t *queued = door.is == D_OWNER_INERT ? report : dom;',
+     '    os64_dom_t *queued = dom;'),
     ('inert-listener-uncounted', EVENT,
      '            d_quiet_act(dom);\n            goto done;',
      '            goto done;'),

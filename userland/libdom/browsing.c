@@ -146,9 +146,9 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if (!d_scheduled_capture(dom, ctx, function, &callback)) return JS_EXCEPTION;
     d_owner_t door = d_owner_live(dom, ctx);
-    if (door.is != D_OWNER_LIVE) {
+    if (door.is == D_OWNER_THROWN) {
         d_scheduled_clear(dom, &callback);
-        return d_owner_refusal(ctx, door, D_INERT_WINDOW_QUEUEMICROTASK);
+        return JS_EXCEPTION;
     }
     /* A callback that can never run (d_capture_retired) is not queued, a
      * quiet act. */
@@ -166,10 +166,19 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
         JS_FreeValue(ctx, JS_GetException(ctx));
         owner = ctx;
     }
-    JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
+    /* A retired window's microtask is queued as its callback's window's
+     * (`report`, the callback's own window): it runs when that window lives
+     * and, at the call, when its incumbent does, as Chrome 159 runs it
+     * (frames-f3 kit chrome_f36w_mq.txt). Queued as the retired window's,
+     * the engine's host-job row and the delivery check would both refuse
+     * it. The queue it joins is the same either way: the engine appends a
+     * job to the current group whatever its activity, so it keeps its place
+     * among the page's own microtasks. */
+    os64_dom_t *queued = door.is == D_OWNER_INERT ? report : dom;
+    JSContext *activity = os64_js_query_realm_context(&queued->query, queued->realm);
     JSContext *report_context = os64_js_query_realm_context(&report->query, report->realm);
     if (!activity || !report_context) goto fail;
-    ScheduledJob job = {dom, report, callback, script};
+    ScheduledJob job = {queued, report, callback, script};
     /* Enqueueing takes the capture; a refusal leaves it here. */
     if (JS_EnqueueJobPayload(report_context, owner, activity, &scheduled_job_class, &job, sizeof(job)) < 0)
         goto fail;
