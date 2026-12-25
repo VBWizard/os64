@@ -373,26 +373,40 @@ static void pointer_still_cases(void)
  * let go, nothing focused in its place. */
 static void pointer_disabled_press(void)
 {
-    probe_page("<!doctype html><style>body{margin:0}#t,#d{position:absolute;left:0;width:100px;height:30px}"
-        "#t{top:0}#d{top:100px}</style><input id=t><button id=d disabled>d</button>"
-        "<p id=out style='position:absolute;top:300px'>-</p><script>var log=[];"
-        "function note(s){log.push(s);document.getElementById('out').textContent=log.join('|')}"
-        "for(const t of ['pointerdown','mousedown','pointerup','mouseup','click'])"
-        "document.addEventListener(t,e=>note(t+':'+e.target.id));"
-        "document.getElementById('t').onblur=()=>note('blur:t');</script>", true);
-    script_turn();
-    pointer_page_js("document.getElementById('t').focus()");
-    inputs_run();
-    pointer_move(10, 110, 0);
-    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN, 10, 110, 0, 1);
-    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP, 10, 110, 0, 0);
-    inputs_run();
-    pointer_page_js("note('active:'+(document.activeElement&&document.activeElement.localName))");
-    if (!probe_text_is("out", "pointerdown:d|blur:t|pointerup:d|active:body"))
-        fprintf(stderr, "pointer: disabled press: %s\n", probe_text_of("out"));
-    check(probe_text_is("out", "pointerdown:d|blur:t|pointerup:d|active:body"),
-          "pointer: a disabled button's press is no mouse press, and lets the focused field go (B13)");
-    probe_drop();
+    /* The button disabled by its own attribute, by its fieldset (the
+     * c2 run's kind-dk4b), and a span inside a disabled button: each press
+     * is pointer events alone, and lets the focused field go. */
+    static const struct { const char *markup, *hit; } kinds[] = {
+        {"<button id=d disabled>d</button>", "d"},
+        {"<fieldset disabled style='margin:0;padding:0;border:0'><button id=d>d</button></fieldset>", "d"},
+        {"<button id=d disabled><span id=s style='display:block;width:100px;height:30px'>s</span></button>", "s"},
+    };
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        char html[1400], want[96];
+        snprintf(html, sizeof(html),
+            "<!doctype html><style>body{margin:0}#t,#d{position:absolute;left:0;width:100px;height:30px}"
+            "#t{top:0}#d{top:100px;padding:0}</style><input id=t>%s"
+            "<p id=out style='position:absolute;top:300px'>-</p><script>var log=[];"
+            "function note(s){log.push(s);document.getElementById('out').textContent=log.join('|')}"
+            "for(const t of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+            "document.addEventListener(t,e=>note(t+':'+e.target.id));"
+            "document.getElementById('t').onblur=()=>note('blur:t');</script>", kinds[k].markup);
+        snprintf(want, sizeof(want), "pointerdown:%s|blur:t|pointerup:%s|active:body", kinds[k].hit, kinds[k].hit);
+        probe_page(html, true);
+        script_turn();
+        pointer_page_js("document.getElementById('t').focus()");
+        inputs_run();
+        pointer_move(10, 110, 0);
+        pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN, 10, 110, 0, 1);
+        pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP, 10, 110, 0, 0);
+        inputs_run();
+        pointer_page_js("note('active:'+(document.activeElement&&document.activeElement.localName))");
+        if (!probe_text_is("out", want))
+            fprintf(stderr, "pointer: disabled press %zu: %s\n", k, probe_text_of("out"));
+        check(probe_text_is("out", want),
+              "pointer: a disabled control's press is no mouse press, and lets the focused field go (B13)");
+        probe_drop();
+    }
 }
 static void pointer_window_cases(void)
 {

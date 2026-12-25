@@ -194,8 +194,12 @@ static void pointer_click2_cases(void)
         "'raw first: '+log.join());log=[];document.getElementById('a').onpointerdown=e=>e.target.setPointerCapture(1);",
         "pointer c2: pointerrawupdate comes before the move's boundary events (B14)");
     pointer_send_ran(&f, "a", OS64_DOM_POINTER_DOWN, 0, 1, NULL);
+    dom_script(&f, "log=[];", "pointer c2: capture pending");
     pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 1, NULL);
-    dom_script(&f, "log=[];", "pointer c2: captured");
+    dom_script(&f, POINTER_ASSERT
+        "assert(log[0]==='raw:a -1 1 false true true'&&log.indexOf('move:a')>0,"
+        "'at the pending capture target, before capture changes hands: '+log.join());log=[];",
+        "pointer c2: the move after a capture is asked sends pointerrawupdate to its target (B14)");
     pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 1, NULL);
     dom_script(&f, POINTER_ASSERT
         "assert(log.join()==='raw:a -1 1 false true true,move:a','at the capture target: '+log.join());log=[];",

@@ -139,6 +139,10 @@ static bool disabled_press(const os64_dom_t *dom, const os64_html_node_t *node)
             return true;
     return false;
 }
+bool os64_dom_pointer_press_disabled(const os64_dom_t *dom, const os64_html_node_t *node)
+{
+    return dom && node && disabled_press(dom, node);
+}
 static bool emit(Packet *q, const char *type, const os64_html_node_t *node,
                   const os64_html_node_t *related, bool pointer, bool bubbles, bool cancelable,
                   bool native_default, bool *prevented)
@@ -413,11 +417,14 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
     /* last carries value fields; borrowed caller strings/nodes must not persist. */
     p->last.type = NULL; p->last.related = NULL; p->last.key = NULL; p->last.pointer_type = NULL;
     hold(dom, &p->physical, connected(dom, s->hit) ? s->hit : NULL);
-    /* A move's pointerrawupdate comes first, at the capture target or the
-     * hit, before capture changes hands and before the move's boundary
-     * events (Chrome 159, CLICK2_STATE.md § B14), when the page listens. */
+    /* A move's pointerrawupdate comes first, before capture changes hands
+     * and before the move's boundary events, when the page listens: at the
+     * capture target as the page last set or released it (pending, which
+     * capture_pending below makes the capture), else the hit (Chrome 159,
+     * CLICK2_STATE.md § B14: in the c2 capture's `capture` phase it
+     * reaches the target asked for ahead of gotpointercapture). */
     if (s->action == OS64_DOM_POINTER_MOVE && rawupdate_heard(dom)) {
-        const os64_html_node_t *raw = p->capture ? p->capture : p->physical;
+        const os64_html_node_t *raw = p->pending ? p->pending : p->physical;
         if (raw && !emit(&q, "pointerrawupdate", raw, NULL, true, true, false, false, NULL)) goto done;
     }
     if (!capture_pending(&q)) goto done;

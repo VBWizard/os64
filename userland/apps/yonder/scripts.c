@@ -4215,6 +4215,12 @@ bool yonder_scripts_pointer_active(const yonder_scripts_t *s)
 {
     return s && !s->dead && os64_dom_pointer_active(s->dom);
 }
+bool yonder_scripts_press_disabled(const yonder_scripts_t *s, const os64_html_node_t *node, bool *disabled)
+{
+    if (!s || s->dead || !s->dom) return false;
+    *disabled = os64_dom_pointer_press_disabled(s->dom, node);
+    return true;
+}
 
 // One event, dispatched within whatever task the caller is running, which
 // counts and judges it: true when the page listens for it somewhere, or for

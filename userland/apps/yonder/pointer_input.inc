@@ -72,6 +72,18 @@ static const FormWidget *frame_widget_held(const Page *c)
     return NULL;
 }
 
+// Whether a press at `node` of `p`'s document is at a disabled form control
+// or inside one (HTML § 4.10.18.5), as the document stands at the press: the
+// binding's answer, the one its dispatch withholds the mouse events by, which
+// counts a control its fieldset turns off and never the fieldset itself. A
+// page with no live binding has its own attribute to go by.
+static bool pointer_disabled_at(Page *p, const os64_html_node_t *node)
+{
+    bool disabled = false;
+    if (yonder_scripts_press_disabled(page_host(p), node, &disabled)) return disabled;
+    return os64_html_attr(node, "disabled") != NULL;
+}
+
 // The widget of frame `c`'s a primary press on `node` at window point (x,
 // y) lands on: the widget of the nearest control holding `node` (a span in
 // a button is the button's), when it is showing, its control enabled, and
@@ -89,7 +101,7 @@ static const FormWidget *frame_widget_pressed(Page *c, const os64_html_node_t *n
             const FormWidget *fw = g.fw[i];
             if (fw->node != n || fw->page != c)
                 continue;
-            if (fw->w->hidden || os64_html_attr(n, "disabled") || element_at_in(c, x, y) != node)
+            if (fw->w->hidden || pointer_disabled_at(c, n) || element_at_in(c, x, y) != node)
                 return NULL;
             return fw;
         }
@@ -190,10 +202,10 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
         // still lets the focus go (FOCUS.md m10).
         if (node != pointer_hit_in(&g.page, element_at(p->native.mouse.x, p->native.mouse.y, NULL), false))
             return true;
-        // A disabled control's widget takes no press, and the press still
-        // lets the focused element go, as other browsers do (libdom sends
-        // the press no mousedown but runs this default).
-        if (node && os64_html_attr(node, "disabled")) {
+        // A disabled control's widget takes no press, and a press at one or
+        // inside one still lets the focused element go, as other browsers do
+        // (libdom sends the press no mousedown but runs this default).
+        if (node && pointer_disabled_at(&g.page, node)) {
             if (!press_on_bar(p->native.mouse.x, p->native.mouse.y)) {
                 os64_ui_set_focus(&g.ui, &g.view);
                 focus_press(&g.page, node);
