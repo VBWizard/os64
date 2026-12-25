@@ -611,6 +611,13 @@ uint32_t os64_html_decode_windows_1252(uint8_t byte);
  * document while one is held, or releasing what is not held (a pin let go
  * already, or one taken on another document), ends the program
  * (OS64_HTML_FATAL_EXIT): the holder is about to read freed memory.
+ * A pin keeps what its document's tree held when it was taken: replaced
+ * strings and attribute records, and removed subtrees, stay until no pin
+ * that may be reading them is left. In a lifetime group a replaced block is
+ * held by the pins of the document it was retired from, and a removed
+ * subtree by the pins of the document that owns it when it is let go; both
+ * are also held by the pins of any member a node has left for another
+ * member since that pin was taken.
  * `os64_html_retired_bytes` counts individually owned blocks kept by pins,
  * including unheld retired subtrees. Permanent chunks remain charged.
  *
