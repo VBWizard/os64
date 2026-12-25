@@ -428,6 +428,32 @@ static void dom_custom_cases(void)
         "assert(document.adoptNode(a)===a&&a.ownerDocument===document);"
         "assert(L.join('|')==='adopted false false','detached, adopted back: '+L.join('|'));",
         "custom-adopt-node");
+    /* The parser takes back an element a script moved into another
+     * document: a made document's writer opens a div, the div goes into the
+     * page, and the writer's `</b>` makes the adoption agency put it in the
+     * made document's body again, adopted (Chrome 159 and Firefox give this
+     * order: disconnected, adopted, connected, then the agency's own move
+     * of the div's children). Moved within the made document instead, it
+     * is taken back with no adoption. */
+    custom_script(&f, CE_ASSERT
+        "L=[];class Tb extends HTMLElement{connectedCallback(){L.push('conn '+(this.ownerDocument===document?'page':'made'))}"
+        "disconnectedCallback(){L.push('disc')}"
+        "adoptedCallback(o,n){L.push('adopted '+(o===document?'page':'made')+'>'+(n===document?'page':'made'))}};"
+        "customElements.define('x-tb',Tb);"
+        "var d=document.implementation.createHTMLDocument('t');d.write('<b><div id=blk>');"
+        "var blk=d.getElementById('blk'),ce=document.createElement('x-tb');blk.appendChild(ce);"
+        "assert(L.join('|')==='adopted page>made|conn made','the fixture: '+L.join('|'));L=[];"
+        "document.body.appendChild(blk);L.push('/');d.write('</b>');"
+        "assert(blk.ownerDocument===d&&blk.parentNode===d.body&&ce.parentNode.localName==='b','taken back');"
+        "assert(L.join('|')==='disc|adopted made>page|conn page|/|disc|adopted page>made|conn made|disc|conn made',"
+        "L.join('|'));L=[];"
+        "var e=document.implementation.createHTMLDocument('u');e.write('<b><div id=blk2>');"
+        "var blk2=e.getElementById('blk2'),ce2=document.createElement('x-tb');"
+        "blk2.appendChild(ce2);var holder=e.createElement('div');e.body.appendChild(holder);"
+        "holder.appendChild(blk2);L=[];e.write('</b>');"
+        "assert(blk2.parentNode===e.body&&ce2.parentNode.localName==='b','taken back within the document');"
+        "assert(L.join('|')==='disc|conn made|disc|conn made','no adoption within one document: '+L.join('|'));",
+        "custom-parser-takes-back");
     /* importNode: a template's contents, which no definition reaches, come
      * back upgraded in the window's document and plain in one with no
      * registry. */

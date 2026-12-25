@@ -977,6 +977,13 @@ typedef struct {
     const os64_html_node_t *added, *removed;
     size_t nadded, nremoved;
     const os64_html_node_t *previous_sibling, *next_sibling;
+    /* CHILDREN: the document the added nodes belonged to before this
+     * insertion adopted them into the parent's (DOM § 4.2.3, insert adopts
+     * a node of another document), and NULL when they were the parent's
+     * document's already or nothing was added. A node a parser makes for
+     * the parent is the parent's document's from the start, as HTML makes
+     * it there. */
+    const os64_html_node_t *adopted_from;
     /* ATTR: the qualified name, the namespace URI (NULL for none), the
      * local name, and the value before the change: NULL when it was
      * absent, and not NUL-terminated. */

@@ -470,6 +470,15 @@ typedef struct {
     // Optional CSS-page coordinates captured with the event, before callbacks.
     bool page_coordinates;
     double page_x, page_y;
+    /* MOUSE and POINTER: a click no pointer placed (a key's), whose
+     * offsetX and offsetY read 0, as Chrome's do. Its client, screen and
+     * page coordinates are the host's to give: Chrome's are 0, 0 and the
+     * view's scroll. */
+    bool positionless;
+    /* KEY: the key is held and this down is its repeat. */
+    bool repeat;
+    /* INPUT: the edit's inputType (Input Events § 4.1); NULL reads "". */
+    const char *input_type;
     /* POINTER adds identity and pressure to the mouse coordinate record. */
     int32_t pointer_id;
     const char *pointer_type;
@@ -2312,8 +2321,16 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * importmap);
  * it reads attributes only and works without a binding. start marks a script
  * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
- * node not of its document. A script parsed by innerHTML, or copied from a started
- * one, is born started; a started script never runs again wherever it moves.
+ * node its document does not own. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
+ * the binding's lifetime group is for a parser of the binding's document
+ * handing over the script it stopped at, which a script had moved there:
+ * start marks it and answers 0 and does nothing else (no fetch, no run,
+ * no event, no sandbox question), as HTML's prepare steps end there. The
+ * mark is the node's, so that script never runs wherever it is moved
+ * next. One HTML's prepare leaves unmarked (no `src` and no text, not
+ * connected, or of no script type) is left unmarked and answers -1. A
+ * script parsed by innerHTML, or copied from a started one, is born
+ * started; a started script never runs again wherever it moves.
  * In a document whose sandbox refuses it scripts (options.sandbox has
  * WAY_SANDBOX_SCRIPTS) start marks the script, answers 0 and tells the
  * host's sandbox_refused once. A host MUST NOT run a script it was answered

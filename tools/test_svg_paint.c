@@ -65,6 +65,7 @@ typedef struct {
     svg_style_t style;
     const char *d;
     svg_clip_source_t clip;
+    const svg_glyphs_t *glyphs; /* Set: the node is a GLYPHS leaf. */
 } Node;
 typedef struct {
     Node nodes[32];
@@ -99,7 +100,9 @@ static svg_status_t node(void *opaque, void *snapshot, uint64_t id, svg_node_t *
     CHECK(snapshot == d && id && id <= d->count);
     ++d->reads;
     size_t i = (size_t)id - 1;
-    *out = (svg_node_t){.kind = d->nodes[i].d ? SVG_NODE_PATH : SVG_NODE_GROUP};
+    *out = (svg_node_t){.kind = d->nodes[i].glyphs ? SVG_NODE_GLYPHS
+                                : d->nodes[i].d    ? SVG_NODE_PATH
+                                                   : SVG_NODE_GROUP};
     for (size_t j = i + 1; j < d->count; ++j) {
         if (!out->first_child && d->nodes[j].parent == i)
             out->first_child = j + 1;
@@ -140,7 +143,7 @@ static svg_context_t *create(Ledger *l)
 }
 static svg_scene_t *prepare(svg_context_t *c, Document *d)
 {
-    svg_provider_t p = {d, acquire, unpin, node, style, NULL, NULL, clip_source};
+    svg_provider_t p = {d, acquire, unpin, node, style, NULL, NULL, clip_source, NULL};
     os64_geometry_map_t map = {1, 0, 0, 1, 0, 0};
     svg_scene_t *scene = NULL;
     CHECK(svg_scene_prepare(c, &p, SVG_MODE_INLINE, &map, &scene) == SVG_OK);
@@ -666,7 +669,7 @@ static void dash_contracts(void)
     size_t baseline = l.live;
     CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_LIMIT && l.live == baseline);
     CHECK(svg_scene_release(c, s) == SVG_OK);
-    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, NULL};
+    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, NULL, NULL};
     os64_geometry_map_t map = {1, 0, 0, 1, 0, 0};
     dash[0] = -1;
     CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &s) == SVG_PROVIDER_ERROR && !s);
@@ -798,7 +801,7 @@ static void viewport_contracts(void)
     CHECK(svg_scene_render(c, scene, &o, &t, NULL) == SVG_OK);
     CHECK(!pixels[20 * 68 + 20] && pixels[4 * 68 + 4] == 0xff008000);
     CHECK(svg_scene_release(c, scene) == SVG_OK);
-    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, NULL};
+    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, NULL, NULL};
     os64_geometry_map_t map = {1, 0, 0, 1, 0, 0};
     d.nodes[1].style.viewport.width = -1;
     CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &scene) == SVG_PROVIDER_ERROR &&
@@ -846,7 +849,7 @@ static void clip_contracts(bool object_bbox)
     svg_scene_t *scene = prepare(c, &d);
     size_t prep_cuts = l.allocations - before;
     CHECK(svg_scene_release(c, scene) == SVG_OK);
-    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, clip_source};
+    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, clip_source, NULL};
     os64_geometry_map_t map = {1, 0, 0, 1, 0, 0};
     for (size_t i = 1; i <= prep_cuts; ++i)
         for (int admission = 0; admission < 2; ++admission) {
@@ -979,7 +982,7 @@ static void gradient_scene_contracts(bool radial)
         d.nodes[1].style.fill = (svg_paint_t){.kind = SVG_PAINT_RADIAL, .radial = &rg};
     d.nodes[1].style.stroke = d.nodes[1].style.fill;
     d.nodes[1].style.stroke_style.width = 4;
-    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, clip_source};
+    svg_provider_t provider = {&d, acquire, unpin, node, style, NULL, NULL, clip_source, NULL};
     svg_scene_t *scene = NULL;
     size_t allocations = l.allocations, polls = l.polls;
     CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &scene) == SVG_OK);
@@ -1048,6 +1051,7 @@ static void gradient_scene_contracts(bool radial)
 
 
 #include "test_svg_cache.inc"
+#include "test_svg_glyphs.inc"
 
 static void radial_center_pixel_contract(void)
 {
@@ -1088,6 +1092,7 @@ int main(int argc, char **argv)
     CHECK(argc == 2);
     setvbuf(stdout, NULL, _IONBF, 0);
     raster_cache_contracts();
+    glyph_contracts();
     radial_sampler_contracts();
     radial_center_pixel_contract();
     gradient_scene_contracts(false);

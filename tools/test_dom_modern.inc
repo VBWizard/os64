@@ -368,7 +368,14 @@ static void dom_modern_cases(void)
         "assert(String(new MouseEvent('x'))==='[object MouseEvent]');"
         "var u=new UIEvent('u');assert(u.view===null&&u.detail===0&&u.which===0&&!u.bubbles,'UIEvent defaults');"
         "u=new UIEvent('u',{bubbles:true,view:window,detail:2**32+5,which:7});"
-        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===7,'UIEventInit');"
+        /* UIEventInit's which is never read: which is a mouse event's
+         * button plus one, a KeyboardEvent's keyCode, any other's 0 (Chrome
+         * 159: kit frames-f3/click T5_STATE.md § 1d). */
+        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===0,'UIEventInit');"
+        "assert(new KeyboardEvent('k',{which:7}).which===0&&new KeyboardEvent('k',{keyCode:9,which:7}).which===9&&"
+        "new KeyboardEvent('k',{charCode:5}).which===0&&new FocusEvent('f',{which:7}).which===0&&"
+        "new InputEvent('i',{which:7}).which===0&&new CompositionEvent('c',{which:7}).which===0,"
+        "'which: the keyCode, else 0');"
         "throws(()=>new UIEvent('u',{view:{}}),'a view is a window');throws(()=>new UIEvent('u',{view:document}));"
         "throws(()=>new UIEvent(),'a type');"
         "var m=new MouseEvent('m');"
@@ -391,7 +398,7 @@ static void dom_modern_cases(void)
         "var at=document.createAttribute('a');assert(new FocusEvent('f',{relatedTarget:at}).relatedTarget===at);"
         "var et=new EventTarget();assert(new FocusEvent('f',{relatedTarget:et}).relatedTarget===et,'a plain target');"
         "var order=[],init=new Proxy({},{get(t,k){if(typeof k==='string')order.push(k)}});new MouseEvent('m',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,altKey,ctrlKey,metaKey,modifierAltGraph,"
+        "assert(order.join()==='bubbles,cancelable,detail,view,altKey,ctrlKey,metaKey,modifierAltGraph,"
         "modifierCapsLock,modifierFn,modifierFnLock,modifierHyper,modifierNumLock,modifierScrollLock,modifierSuper,"
         "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,movementX,movementY,relatedTarget,"
         "screenX,screenY',"
@@ -400,7 +407,7 @@ static void dom_modern_cases(void)
         "assert(order.slice(order.indexOf('shiftKey')).join()==='shiftKey,charCode,code,isComposing,key,keyCode,location,"
         "repeat','KeyboardEventInit\\'s own, in order: '+order.join());"
         "order.length=0;new InputEvent('i',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,data,dataTransfer,inputType,isComposing,targetRanges',"
+        "assert(order.join()==='bubbles,cancelable,detail,view,data,dataTransfer,inputType,isComposing,targetRanges',"
         "'InputEventInit\\'s: '+order.join());"
         "var k=new KeyboardEvent('k',{key:'q',code:'KeyQ',location:3,repeat:true,isComposing:true,charCode:113,"
         "keyCode:81,which:81,shiftKey:true});"

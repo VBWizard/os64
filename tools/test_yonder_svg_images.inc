@@ -117,7 +117,7 @@ static void picture_svg_window_cases(void)
     px=stand_in_shot();
     check((px[64*800+250]&0xffffff)==0xff && (px[64*800+260]&0xffffff)==0xffffff,
           "SVG image rerasterizes at 400 percent");
-    os64_free(px);check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG image painting retains only the accounted cache");
+    os64_free(px);check(g.page.svg_bytes==svg_owned(&g.page),"SVG image painting retains only the accounted cache");
     yonder_svg_pixels_t refused;
     yonder_svg_cache_trim(g.page.svg_cache);
     size_t retained=g.page.svg_bytes;

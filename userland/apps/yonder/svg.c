@@ -18,7 +18,38 @@ typedef struct {
     uint32_t color;
     bool current_fill, current_stroke, vector, linear, clip_even_odd;
     int overflow[2]; // visible, hidden, scroll, auto, clip
+    // Text (§ Text). The family list as declared, borrowed from the cascade,
+    // or the inline root's as flow computed it; the size and the spacing in
+    // user units. `size_refused` and `spacing_refused`: a size or a spacing
+    // this reading cannot resolve, which omits a text that takes it. Two
+    // flags, since each inherits and is replaced on its own.
+    const garb_val_t *family_css;
+    const flow_family_list_t *family_box;
+    double font_size, letter_spacing;
+    uint16_t font_weight;
+    bool italic, preserve, size_refused, spacing_refused;
+    uint8_t anchor, dominant, alignment; // TEXT_ANCHOR_*, TEXT_BASELINE_*
+    // The product of the opacities of the shown tspans and links between a
+    // character and its text, which its glyph leaf draws with.
+    double text_opacity;
 } Computed;
+enum { TEXT_ANCHOR_START, TEXT_ANCHOR_MIDDLE, TEXT_ANCHOR_END };
+// A baseline value. AUTO is alphabetic as a dominant-baseline and "take the
+// dominant-baseline" as an alignment-baseline; ALPHABETIC is an alignment
+// that names it, so a shifted dominant does not move it; MIDDLE and CENTRAL
+// move the text down by half the x-height and by half of ascent less
+// descent; OTHER is a value the layout does not draw. AUTO_UNRESOLVED is a
+// dominant-baseline of auto until compute knows the element it is on.
+enum {
+    TEXT_BASELINE_AUTO,
+    TEXT_BASELINE_ALPHABETIC,
+    TEXT_BASELINE_MIDDLE,
+    TEXT_BASELINE_CENTRAL,
+    TEXT_BASELINE_OTHER,
+    TEXT_BASELINE_AUTO_UNRESOLVED
+};
+// font-size's initial value, `medium`, in user units.
+#define TEXT_MEDIUM 16.0
 typedef struct {
     const os64_html_node_t *source;
     uint64_t parent;
@@ -30,6 +61,32 @@ typedef struct {
 // How a measure refused an element (measure_refuses): it keeps an item that
 // holds no geometry, or it is left out of the scene with its subtree.
 enum { MEASURE_REFUSED_ITEM = 1, MEASURE_REFUSED_OMITTED = 2 };
+// One text element's layout for one instance (§ Text): its character-data
+// nodes in tree order, each the glyphs it places and the box they cover,
+// the glyph list they share, and the text's box, the union of the shown
+// nodes' boxes. `shown` is false for a node under a display:none tspan.
+typedef struct {
+    const os64_html_node_t *node;
+    bool shown;
+    size_t first, count;
+    double scale;
+    svg_bounds_t box;
+} TextSegment;
+typedef struct {
+    uint64_t instance;
+    bool omitted;
+    TextSegment *segments;
+    size_t nsegments, segments_capacity, cursor;
+    svg_glyph_t *glyphs;
+    size_t nglyphs, glyphs_capacity;
+    svg_bounds_t box;
+} TextLayout;
+// An outline made for one paint, freed with its adapter (§ The glyph cache).
+typedef struct Unkept {
+    struct Unkept *next;
+    svg_glyph_outline_t outline;
+    size_t bytes;
+} Unkept;
 typedef struct {
     const os64_html_document_t *doc;
     const garb_cascade_t *cascade;
@@ -55,6 +112,20 @@ typedef struct {
     svg_status_t stopped;
     void *cancel_context;
     bool (*cancelled)(void *);
+    // Text (§ Text): the fonts, the inline root's style as flow computed it
+    // (its font is the subtree's inheritance boundary, as its color is),
+    // the layouts made this preparation, the outlines made for it alone,
+    // and the outline collector's buffer. `serial` names this preparation
+    // to the glyph cache.
+    const yonder_svg_text_t *text;
+    const flow_style_t *root_style;
+    double root_font_px, root_spacing_px;
+    TextLayout *layouts;
+    size_t nlayouts, layouts_capacity;
+    Unkept *unkept;
+    os64_geometry_command_t *outline_buffer;
+    size_t outline_capacity, outline_count;
+    uint64_t serial;
 } Adapter;
 typedef struct {
     const char *p;
@@ -504,7 +575,8 @@ static uint32_t color(garb_color_t c, uint32_t current)
 }
 static Computed initial(uint32_t ink)
 {
-    return (Computed){.s = svg_initial_style(), .color = ink};
+    return (Computed){.s = svg_initial_style(), .color = ink, .font_size = TEXT_MEDIUM,
+                      .font_weight = 400, .text_opacity = 1};
 }
 static void copy_property(Computed *d, const Computed *s, garb_prop_t p)
 {
@@ -579,9 +651,99 @@ static void copy_property(Computed *d, const Computed *s, garb_prop_t p)
         d->s.transform = s->s.transform;
         d->transform_css = s->transform_css;
         break;
+    case GARB_FONT_FAMILY:
+        d->family_css = s->family_css;
+        d->family_box = s->family_box;
+        break;
+    case GARB_FONT_SIZE:
+        d->font_size = s->font_size;
+        d->size_refused = s->size_refused;
+        break;
+    case GARB_FONT_WEIGHT:
+        d->font_weight = s->font_weight;
+        break;
+    case GARB_FONT_STYLE:
+        d->italic = s->italic;
+        break;
+    case GARB_LETTER_SPACING:
+        d->letter_spacing = s->letter_spacing;
+        d->spacing_refused = s->spacing_refused;
+        break;
+    case GARB_WHITE_SPACE:
+        d->preserve = s->preserve;
+        break;
+    case GARB_TEXT_ANCHOR:
+        d->anchor = s->anchor;
+        break;
+    case GARB_DOMINANT_BASELINE:
+        d->dominant = s->dominant;
+        break;
+    case GARB_ALIGNMENT_BASELINE:
+        d->alignment = s->alignment;
+        break;
     default:
         break;
     }
+}
+// A length in user units for the text properties: px (a unitless number
+// is px in an attribute), an absolute unit, or an em of `em`. Anything
+// else (rem, ex, ch, the viewport units, calc()) this reading does not
+// resolve.
+static bool text_length(const garb_val_t *v, double em, double *out)
+{
+    if (v->kind == GARB_V_NUMBER) {
+        *out = v->number;
+        return isfinite(*out);
+    }
+    if (v->kind != GARB_V_LENGTH)
+        return false;
+    double factor;
+    switch (v->unit) {
+    case GARB_U_PX: factor = 1; break;
+    case GARB_U_EM: factor = em; break;
+    case GARB_U_IN: factor = 96; break;
+    case GARB_U_CM: factor = 96 / 2.54; break;
+    case GARB_U_MM: factor = 96 / 25.4; break;
+    case GARB_U_Q: factor = 96 / 101.6; break;
+    case GARB_U_PT: factor = 96 / 72.0; break;
+    case GARB_U_PC: factor = 16; break;
+    default: return false;
+    }
+    *out = v->number * factor;
+    return isfinite(*out);
+}
+// font-size in user units. SVG's sizes are user units, never whole CSS
+// pixels, so 0.5 stays 0.5: HTML text's computed size is a whole number of
+// pixels, which is why this is not libflow's reading.
+static void text_font_size(Computed *c, const Computed *parent, const garb_val_t *v)
+{
+    static const char *const words[] = {"xx-small", "x-small", "small", "medium",
+                                        "large", "x-large", "xx-large", "xxx-large"};
+    static const double ratio[] = {3 / 5.0, 3 / 4.0, 8 / 9.0, 1, 6 / 5.0, 3 / 2.0, 2, 3};
+    double base = parent->font_size, n;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+        if (keyword(v, words[i])) {
+            c->font_size = TEXT_MEDIUM * ratio[i];
+            c->size_refused = false;
+            return;
+        }
+    // CSS Fonts' suggested ratio between neighbouring sizes.
+    if (keyword(v, "larger") || keyword(v, "smaller")) {
+        c->font_size = keyword(v, "larger") ? base * 6 / 5 : base * 5 / 6;
+        return;
+    }
+    if (v->kind == GARB_V_PERCENTAGE) {
+        c->font_size = base * v->number / 100;
+        return;
+    }
+    bool relative = v->kind == GARB_V_LENGTH && v->unit == GARB_U_EM;
+    if (text_length(v, base, &n) && n >= 0) {
+        c->font_size = n;
+        if (!relative)
+            c->size_refused = false;
+        return;
+    }
+    c->size_refused = true;
 }
 static svg_status_t css_transform(const garb_val_t *v, Map *out)
 {
@@ -668,6 +830,10 @@ static svg_status_t apply(Adapter *a, Computed *c, const Computed *parent, garb_
         bool inherit = same_word(v->keyword, "inherit") ||
                        (!same_word(v->keyword, "initial") && garb_prop_inherited(prop));
         copy_property(c, inherit ? parent : &defaults, prop);
+        // dominant-baseline's initial value is auto, which depends on the
+        // element as a written auto does.
+        if (prop == GARB_DOMINANT_BASELINE && !inherit)
+            c->dominant = TEXT_BASELINE_AUTO_UNRESOLVED;
         return SVG_OK;
     }
     double n = 0;
@@ -763,6 +929,78 @@ static svg_status_t apply(Adapter *a, Computed *c, const Computed *parent, garb_
     case GARB_TRANSFORM:
         c->transform_css = v;
         break;
+    case GARB_FONT_FAMILY:
+        if (v->nitems > 0) {
+            c->family_css = v;
+            c->family_box = NULL;
+        }
+        break;
+    case GARB_FONT_SIZE:
+        text_font_size(c, parent, v);
+        break;
+    case GARB_FONT_WEIGHT: {
+        // Fonts 4 § 2.2: bolder and lighter step from the parent's weight.
+        uint16_t up = parent->font_weight;
+        if (keyword(v, "normal"))
+            c->font_weight = 400;
+        else if (keyword(v, "bold"))
+            c->font_weight = 700;
+        else if (keyword(v, "bolder"))
+            c->font_weight = up < 350 ? 400 : up < 550 ? 700 : up < 900 ? 900 : up;
+        else if (keyword(v, "lighter"))
+            c->font_weight = up < 100 ? up : up < 550 ? 100 : up < 750 ? 400 : 700;
+        else if (v->kind == GARB_V_NUMBER && isfinite(v->number))
+            c->font_weight = (uint16_t)fmin(1000, fmax(1, v->number + .5));
+        break;
+    }
+    case GARB_FONT_STYLE:
+        c->italic = keyword(v, "italic") || keyword(v, "oblique");
+        break;
+    case GARB_LETTER_SPACING:
+        // Its em is the element's own font size, which compute applies
+        // first; a refused size refuses an em spacing resolved against it.
+        // The computed length inherits, so an element's own spacing
+        // replaces whatever it inherited, refused or not.
+        if (keyword(v, "normal")) {
+            c->letter_spacing = 0;
+            c->spacing_refused = false;
+        } else if (text_length(v, c->font_size, &c->letter_spacing))
+            c->spacing_refused = c->size_refused && v->kind == GARB_V_LENGTH && v->unit == GARB_U_EM;
+        else
+            c->spacing_refused = true;
+        break;
+    case GARB_WHITE_SPACE:
+        c->preserve = keyword(v, "pre") || keyword(v, "pre-wrap") || keyword(v, "break-spaces");
+        break;
+    case GARB_TEXT_ANCHOR:
+        c->anchor = keyword(v, "middle") ? TEXT_ANCHOR_MIDDLE
+                    : keyword(v, "end")  ? TEXT_ANCHOR_END
+                                         : TEXT_ANCHOR_START;
+        break;
+    // Chrome's reading of each word (SVG_TEXT.md § 5). A dominant-baseline
+    // of no-change or reset-size keeps the parent's, and use-script is
+    // alphabetic for the scripts the layout shapes. An alignment-baseline of
+    // baseline takes the dominant-baseline as auto does, where alphabetic
+    // names the alphabetic baseline whatever the dominant one is.
+    case GARB_DOMINANT_BASELINE:
+        if (keyword(v, "auto"))
+            c->dominant = TEXT_BASELINE_AUTO_UNRESOLVED;
+        else if (keyword(v, "no-change") || keyword(v, "reset-size"))
+            c->dominant = parent->dominant;
+        else
+            c->dominant = keyword(v, "alphabetic") || keyword(v, "use-script")
+                              ? TEXT_BASELINE_AUTO
+                          : keyword(v, "middle")  ? TEXT_BASELINE_MIDDLE
+                          : keyword(v, "central") ? TEXT_BASELINE_CENTRAL
+                                                  : TEXT_BASELINE_OTHER;
+        break;
+    case GARB_ALIGNMENT_BASELINE:
+        c->alignment = keyword(v, "auto") || keyword(v, "baseline") ? TEXT_BASELINE_AUTO
+                       : keyword(v, "alphabetic")                   ? TEXT_BASELINE_ALPHABETIC
+                       : keyword(v, "middle")                       ? TEXT_BASELINE_MIDDLE
+                       : keyword(v, "central")                      ? TEXT_BASELINE_CENTRAL
+                                                                    : TEXT_BASELINE_OTHER;
+        break;
     default:
         break;
     }
@@ -826,11 +1064,33 @@ static svg_status_t remember(Adapter *a, const svg_style_request_t *r)
                                           same_word(parent.source->name, "use"))};
     return SVG_OK;
 }
-static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
+static bool svg_named(const os64_html_node_t *n, const char *name)
+{
+    return n && n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_SVG && same_word(n->name, name);
+}
+// The style of `below`, a text's character data, under the text's instance
+// (§ Text): its parent elements up to the text (tspans and links, which the
+// scene has no instance for) and from there the instance chain. A tspan's
+// display:none hides what is under it however deep, so those elements
+// keep a hidden parent hidden, as the scene's groups do for their subtrees,
+// and their opacities multiply into `text_opacity`.
+static svg_status_t compute_below(Adapter *a, const os64_html_node_t *below, uint64_t instance,
+                                  Computed *c)
 {
     const os64_html_node_t *chain[SVG_DEPTH_MAX];
-    size_t depth = 0;
+    size_t depth = 0, nbelow = 0;
     const os64_html_node_t *p = NULL;
+    const os64_html_node_t *top = instance ? a->instances[instance].source : NULL;
+    for (p = below ? below->parent : NULL; p && p != top && p->kind == OS64_HTML_ELEMENT;
+         p = p->parent) {
+        if (depth == SVG_DEPTH_MAX)
+            return SVG_LIMIT;
+        if (instance && a->instances[instance].instanced &&
+            garb_style_needs_substitution(a->cascade, p))
+            return SVG_UNSUPPORTED;
+        chain[depth++] = p;
+    }
+    nbelow = depth;
     while (instance) {
         Instance record = a->instances[instance];
         p = record.source;
@@ -861,6 +1121,7 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
         c->transform_css = NULL;
         c->s.display = true;
         c->vector = false;
+        c->alignment = TEXT_BASELINE_AUTO;
         // SVG's UA rule clips nested svg and symbol viewports by default.
         c->overflow[0] = c->overflow[1] =
             p->ns == OS64_HTML_NS_SVG && (same_word(p->name, "svg") || same_word(p->name, "symbol"))
@@ -875,11 +1136,15 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
             if (s != SVG_OK)
                 return s;
         }
+        // The font size next: letter-spacing's em is the element's own size.
+        const garb_val_t *fs = a->measuring || a->clip_style ? NULL : winner(a->cascade, p, GARB_FONT_SIZE);
+        if (fs)
+            (void)apply(a, c, &parent, GARB_FONT_SIZE, fs);
         for (int32_t j = 0; j < style.n; ++j) {
             if (!adapter_spend(a, 1))
                 return a->stopped;
             garb_prop_t prop = style.sets[j].prop;
-            if (prop == GARB_COLOR)
+            if (prop == GARB_COLOR || prop == GARB_FONT_SIZE)
                 continue;
             // Clip silhouettes have no fill, stroke, opacity or color-space
             // paint semantics; even unsupported paint values cannot alter them.
@@ -901,9 +1166,49 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
         }
         // The outer CSS box includes HTML presentation hints and the face
         // ink; its resolved color is the SVG subtree's inheritance boundary.
-        if (p == a->root && a->mode == SVG_MODE_INLINE)
+        // Its font and letter-spacing are the boundary too, as flow computed
+        // them (an em spacing against flow's size, not this reading's).
+        if (p == a->root && a->mode == SVG_MODE_INLINE) {
             c->color = a->root_color;
-        if (p->ns == OS64_HTML_NS_SVG && !winner(a->cascade, p, GARB_TRANSFORM)) {
+            if (a->root_style) {
+                c->font_size = a->root_font_px;
+                c->size_refused = false;
+                c->letter_spacing = a->root_spacing_px;
+                c->spacing_refused = false;
+                c->family_box = &a->root_style->family;
+                c->family_css = NULL;
+                c->font_weight = a->root_style->font_weight;
+                c->italic = a->root_style->font_style == FLOW_FONT_ITALIC;
+            }
+        }
+        // White space as Chrome's UA sheet gives it where no author rule
+        // sets white-space: xml:space on a text, tspan or textPath is pre
+        // (preserve) or nowrap (default), a text is otherwise nowrap and so
+        // inherits nothing, and a tspan, textPath or link inherits.
+        if (below && depth <= nbelow && !winner(a->cascade, p, GARB_WHITE_SPACE)) {
+            bool own = depth == nbelow || svg_named(p, "tspan") || svg_named(p, "textPath");
+            const char *space = own ? attr(p, "xml:space") : "";
+            if (same_word(space, "preserve"))
+                c->preserve = true;
+            else if (same_word(space, "default") || depth == nbelow)
+                c->preserve = false;
+        }
+        // A dominant-baseline of auto keeps the parent's on a tspan or link
+        // inside a text and is alphabetic on any other element, as Chrome
+        // draws it.
+        if (c->dominant == TEXT_BASELINE_AUTO_UNRESOLVED)
+            c->dominant = depth < nbelow ? parent.dominant : TEXT_BASELINE_AUTO;
+        if (depth < nbelow)
+            c->s.display = c->s.display && parent.s.display;
+        if (depth < nbelow && c->s.display && c->opacity_css) {
+            double opacity;
+            if (!value(c->opacity_css, 1, &opacity))
+                return SVG_UNSUPPORTED;
+            c->text_opacity *= fmax(0, fmin(1, opacity));
+        }
+        // Chrome applies no transform of a tspan or link, written or styled.
+        if (p->ns == OS64_HTML_NS_SVG && depth >= nbelow &&
+            !winner(a->cascade, p, GARB_TRANSFORM)) {
             Scanner scan;
             if (!scanner(attr(p, "transform"), &scan))
                 return SVG_LIMIT;
@@ -923,6 +1228,13 @@ static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
     if (c->current_stroke)
         c->s.stroke.argb = c->color;
     return SVG_OK;
+}
+static svg_status_t compute(Adapter *a, uint64_t instance, Computed *c)
+{
+    const os64_html_node_t *n = instance ? a->instances[instance].source : NULL;
+    if (n && n->kind != OS64_HTML_ELEMENT)
+        return compute_below(a, n, a->instances[instance].parent, c);
+    return compute_below(a, NULL, instance, c);
 }
 static svg_status_t acquire(void *ctx, svg_mode_t mode, void **snapshot, uint64_t *root)
 {
@@ -1176,6 +1488,52 @@ static svg_status_t shape(void *ctx, void *snapshot, const svg_style_request_t *
     }
     return status;
 }
+// What a text draws: its character data, and its tspans' and links' (a
+// link styles and places its characters as a tspan does). Every other
+// child is skipped with its subtree, as Chrome and Firefox skip it
+// (SVG_TEXT.md § 1).
+static bool text_container(const os64_html_node_t *n)
+{
+    return svg_named(n, "tspan") || svg_named(n, "a");
+}
+// The character data after `from` (NULL: the first) in `text`'s tree
+// order, through its tspans and links.
+static const os64_html_node_t *text_next(Adapter *a, const os64_html_node_t *text,
+                                         const os64_html_node_t *from)
+{
+    const os64_html_node_t *n = from ? from : text;
+    bool down = from == NULL;
+    for (;;) {
+        if (!adapter_spend(a, 1))
+            return NULL;
+        if (down && n->first_child && (n == text || text_container(n)))
+            n = n->first_child;
+        else {
+            while (n != text && !n->next)
+                n = n->parent;
+            if (n == text)
+                return NULL;
+            n = n->next;
+        }
+        down = true;
+        if (n->kind == OS64_HTML_TEXT)
+            return n;
+    }
+}
+// The text element a character-data node is drawn under.
+static const os64_html_node_t *text_of(const os64_html_node_t *n)
+{
+    for (n = n->parent; n && !svg_named(n, "text"); n = n->parent)
+        if (!text_container(n))
+            return NULL;
+    return n;
+}
+// Text is drawn when the adapter has fonts. A measure omits it: the
+// measure reads text in its own slice (SVG_TEXT.md).
+static bool text_drawn(const Adapter *a)
+{
+    return !a->measuring && a->text && a->text->fonts && a->text->text;
+}
 static svg_node_kind_t node_kind(const os64_html_node_t *n)
 {
     if (n->ns != OS64_HTML_NS_SVG)
@@ -1193,8 +1551,20 @@ static svg_status_t node(void *ctx, void *snapshot, uint64_t source, svg_node_t 
     Adapter *a = ctx;
     (void)snapshot;
     const os64_html_node_t *n = (const void *)(uintptr_t)source;
-    out->kind = node_kind(n);
-    out->first_child = out->kind == SVG_NODE_GROUP ? (uintptr_t)element(a, n->first_child) : 0;
+    if (n->kind != OS64_HTML_ELEMENT) {
+        // A text's character data: a glyph leaf, its siblings the text's
+        // next character data.
+        out->kind = SVG_NODE_GLYPHS;
+        out->first_child = 0;
+        const os64_html_node_t *text = text_of(n);
+        out->next_sibling = text ? (uintptr_t)text_next(a, text, n) : 0;
+        return a->stopped;
+    }
+    bool text = svg_named(n, "text") && text_drawn(a);
+    out->kind = text ? SVG_NODE_GROUP : node_kind(n);
+    out->first_child = text                        ? (uintptr_t)text_next(a, n, NULL)
+                       : out->kind == SVG_NODE_GROUP ? (uintptr_t)element(a, n->first_child)
+                                                     : 0;
     out->next_sibling = (uintptr_t)element(a, n->next);
     return a->stopped;
 }
@@ -1215,10 +1585,17 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
     // Inline roots leave their outer box effects to flow. Image roots own
     // these effects, including opacity of the complete image contents.
     bool inline_root = n == a->root && a->mode == SVG_MODE_INLINE;
-    if (inline_root) {
-        out->opacity = 1;
+    // A glyph leaf's transform and clip are its text's, which its group
+    // already applies. Its opacity is its tspans' and links' product: the
+    // leaf composites its own glyphs as one group, where Chrome composites
+    // each tspan as one (DEBTS § SVG text).
+    bool glyphs = n->kind != OS64_HTML_ELEMENT;
+    if (inline_root || glyphs) {
+        out->opacity = glyphs ? c.text_opacity : 1;
         out->transform = identity;
     }
+    if (glyphs)
+        c.opacity_css = c.transform_css = c.clip_css = NULL;
     if (!out->display)
         return SVG_OK;
     if (!inline_root && c.opacity_css) {
@@ -1258,7 +1635,7 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
     }
     a->instances[r->instance].clip_css = c.clip_css;
     bool path = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "path");
-    bool geometry = path || basic_shape(n);
+    bool geometry = path || basic_shape(n) || glyphs;
     if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE && !a->measuring) {
         if (c.vector)
             return SVG_UNSUPPORTED;
@@ -1329,6 +1706,950 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
     *d = (svg_string_t){data, len};
     return SVG_OK;
 }
+// ── Text ────────────────────────────────────────────────────────────────
+//
+// A text element is a GROUP; its children are its character-data nodes in
+// tree order, through its tspans and links, each a GLYPHS leaf whose style
+// is its parent elements' (compute_below). The text is laid out once per
+// instance when the scene first meets it (text_layout), at the reference
+// size svg.h describes, and each leaf answers its own glyphs and the
+// text's box from that layout. What the layout does not draw (textPath,
+// rotate, textLength, a baseline word it does not place, a tspan's
+// clip-path, mask or filter, a size or a spacing it cannot resolve, a
+// position list it cannot read, a face that will not open) omits the
+// whole text, which is counted as any omitted element is; under a
+// display:none tspan none of these is consulted.
+
+static svg_status_t text_alloc(const os64_geometry_memory_t *m, size_t bytes, void **out)
+{
+    *out = NULL;
+    os64_geometry_status_t status = m->alloc(m->context, bytes, out);
+    if (status == OS64_GEOMETRY_OK && *out)
+        return SVG_OK;
+    *out = NULL;
+    return status == OS64_GEOMETRY_LIMIT ? SVG_LIMIT : SVG_NO_MEMORY;
+}
+static void text_release(const os64_geometry_memory_t *m, void *p, size_t bytes)
+{
+    if (p)
+        m->free(m->context, p, bytes);
+}
+// `*array` of `*capacity` entries grown to hold `need`, doubling.
+static svg_status_t text_grow(const os64_geometry_memory_t *m, void **array, size_t *capacity,
+                              size_t need, size_t size)
+{
+    if (need <= *capacity)
+        return SVG_OK;
+    size_t capacity_now = *capacity ? *capacity : 8;
+    while (capacity_now < need) {
+        if (capacity_now > SIZE_MAX / 2 / size)
+            return SVG_LIMIT;
+        capacity_now *= 2;
+    }
+    void *p;
+    svg_status_t status = text_alloc(m, capacity_now * size, &p);
+    if (status != SVG_OK)
+        return status;
+    if (*array) {
+        os64_memcpy(p, *array, *capacity * size);
+        m->free(m->context, *array, *capacity * size);
+    }
+    *array = p;
+    *capacity = capacity_now;
+    return SVG_OK;
+}
+static svg_status_t text_font_status(os64_font_status_t status)
+{
+    return status == OS64_FONT_NO_MEMORY ? SVG_NO_MEMORY
+           : status == OS64_FONT_LIMIT   ? SVG_LIMIT
+                                         : SVG_UNSUPPORTED;
+}
+
+// ── The glyph cache (svg.h) ──
+//
+// Entries never move, so an outline's address holds while it is cached: a
+// scene keeps pointers to the outlines it names. A glyph is keyed by the
+// font identity the text context gave the face it came from (unique within
+// the context, and yonder has one) and its index; the text engine's
+// missing-glyph cell, which is the same cell whatever the face, is font 0.
+// `pin` is the serial of the preparation under way; an entry it has named
+// is never evicted while it runs.
+typedef struct {
+    uint64_t font, used, pin;
+    uint32_t glyph;
+    bool live;
+    svg_glyph_outline_t outline;
+    size_t bytes;
+} GlyphEntry;
+#define GLYPH_SLOTS (2 * YONDER_SVG_GLYPH_ENTRIES)
+struct yonder_svg_glyphs {
+    os64_geometry_memory_t memory;
+    // One block, made at the first glyph kept: the entries, the hash table
+    // (an entry's index + 1, 0 empty, linear probing) and the free entries.
+    GlyphEntry *entries;
+    uint32_t *slots, *free_entries;
+    size_t nfree, count, bytes;
+    uint64_t clock, pin;
+    bool busy;
+    yonder_svg_glyphs_stats_t stats;
+};
+#define GLYPH_BLOCK                                                                   \
+    ((size_t)YONDER_SVG_GLYPH_ENTRIES * (sizeof(GlyphEntry) + sizeof(uint32_t)) + \
+     (size_t)GLYPH_SLOTS * sizeof(uint32_t))
+// Outline identities: one a made outline, never reused in the process, so
+// a raster key naming one names exactly those contours.
+static uint64_t s_glyph_identity;
+// Preparations that lay text out, so the cache can tell this one's glyphs.
+static uint64_t s_text_serial;
+
+yonder_svg_glyphs_t *yonder_svg_glyphs_create(const os64_geometry_memory_t *memory)
+{
+    if (!memory || !memory->alloc || !memory->free)
+        return NULL;
+    void *p;
+    if (text_alloc(memory, sizeof(yonder_svg_glyphs_t), &p) != SVG_OK)
+        return NULL;
+    yonder_svg_glyphs_t *c = p;
+    *c = (yonder_svg_glyphs_t){.memory = *memory};
+    return c;
+}
+static size_t glyph_home(uint64_t font, uint32_t glyph)
+{
+    uint64_t h = (font * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)glyph * 0xC2B2AE3D27D4EB4Full);
+    h ^= h >> 31;
+    return (size_t)(h % GLYPH_SLOTS);
+}
+static int64_t glyph_find(const yonder_svg_glyphs_t *c, uint64_t font, uint32_t glyph)
+{
+    for (size_t i = glyph_home(font, glyph);; i = (i + 1) % GLYPH_SLOTS) {
+        uint32_t v = c->slots[i];
+        if (!v)
+            return -1;
+        const GlyphEntry *e = &c->entries[v - 1];
+        if (e->font == font && e->glyph == glyph)
+            return v - 1;
+    }
+}
+// Entry `at` off the table, closing the gap behind it so every probe
+// still reaches its entry.
+static void glyph_unslot(yonder_svg_glyphs_t *c, size_t at)
+{
+    size_t hole = glyph_home(c->entries[at].font, c->entries[at].glyph);
+    while (c->slots[hole] != at + 1)
+        hole = (hole + 1) % GLYPH_SLOTS;
+    for (size_t j = (hole + 1) % GLYPH_SLOTS; c->slots[j]; j = (j + 1) % GLYPH_SLOTS) {
+        const GlyphEntry *e = &c->entries[c->slots[j] - 1];
+        size_t home = glyph_home(e->font, e->glyph);
+        bool stays = hole <= j ? home > hole && home <= j : home > hole || home <= j;
+        if (!stays) {
+            c->slots[hole] = c->slots[j];
+            hole = j;
+        }
+    }
+    c->slots[hole] = 0;
+}
+static void glyph_evict(yonder_svg_glyphs_t *c, size_t at)
+{
+    GlyphEntry *e = &c->entries[at];
+    glyph_unslot(c, at);
+    text_release(&c->memory, (void *)e->outline.commands, e->bytes);
+    c->bytes -= e->bytes;
+    c->count--;
+    *e = (GlyphEntry){0};
+    c->free_entries[c->nfree++] = (uint32_t)at;
+    c->stats.evictions++;
+}
+void yonder_svg_glyphs_trim(yonder_svg_glyphs_t *c)
+{
+    if (!c || c->busy || !c->entries)
+        return;
+    for (size_t i = 0; i < YONDER_SVG_GLYPH_ENTRIES; ++i)
+        if (c->entries[i].live && (!c->pin || c->entries[i].pin != c->pin))
+            glyph_evict(c, i);
+}
+void yonder_svg_glyphs_free(yonder_svg_glyphs_t *c)
+{
+    if (!c)
+        return;
+    if (c->entries) {
+        for (size_t i = 0; i < YONDER_SVG_GLYPH_ENTRIES; ++i)
+            if (c->entries[i].live)
+                text_release(&c->memory, (void *)c->entries[i].outline.commands, c->entries[i].bytes);
+        text_release(&c->memory, c->entries, GLYPH_BLOCK);
+    }
+    os64_geometry_memory_t memory = c->memory;
+    text_release(&memory, c, sizeof(*c));
+}
+void yonder_svg_glyphs_ledger(yonder_svg_glyphs_t *c, const os64_geometry_memory_t *memory)
+{
+    if (c && memory)
+        c->memory = *memory;
+}
+yonder_svg_glyphs_stats_t yonder_svg_glyphs_stats(const yonder_svg_glyphs_t *c)
+{
+    if (!c)
+        return (yonder_svg_glyphs_stats_t){0};
+    yonder_svg_glyphs_stats_t s = c->stats;
+    s.entries = c->count;
+    s.bytes = c->bytes;
+    s.owned_bytes = sizeof(*c) + (c->entries ? GLYPH_BLOCK : 0) + c->bytes;
+    return s;
+}
+// Room for `bytes` more: the least lately used glyph this preparation has
+// not named goes, until the caps allow it. False when they cannot.
+static bool glyph_room(yonder_svg_glyphs_t *c, size_t bytes)
+{
+    if (bytes > YONDER_SVG_GLYPH_BYTES)
+        return false;
+    while (c->count == YONDER_SVG_GLYPH_ENTRIES || bytes > YONDER_SVG_GLYPH_BYTES - c->bytes) {
+        size_t lru = SIZE_MAX;
+        for (size_t i = 0; i < YONDER_SVG_GLYPH_ENTRIES; ++i) {
+            const GlyphEntry *e = &c->entries[i];
+            if (e->live && e->pin != c->pin && (lru == SIZE_MAX || e->used < c->entries[lru].used))
+                lru = i;
+        }
+        if (lru == SIZE_MAX)
+            return false;
+        glyph_evict(c, lru);
+    }
+    return true;
+}
+// The collected outline kept in the cache: `*out` is its entry's, or NULL
+// when the caps leave no room this preparation may take.
+static svg_status_t glyph_keep(yonder_svg_glyphs_t *c, const Adapter *a, uint64_t font,
+                               uint32_t glyph, const svg_glyph_outline_t **out)
+{
+    *out = NULL;
+    size_t bytes = a->outline_count * sizeof(os64_geometry_command_t);
+    if (!c->entries) {
+        void *block;
+        svg_status_t status = text_alloc(&c->memory, GLYPH_BLOCK, &block);
+        if (status != SVG_OK)
+            return status;
+        os64_memset(block, 0, GLYPH_BLOCK);
+        c->entries = block;
+        c->slots = (uint32_t *)(c->entries + YONDER_SVG_GLYPH_ENTRIES);
+        c->free_entries = c->slots + GLYPH_SLOTS;
+        for (size_t i = 0; i < YONDER_SVG_GLYPH_ENTRIES; ++i)
+            c->free_entries[i] = (uint32_t)(YONDER_SVG_GLYPH_ENTRIES - 1 - i);
+        c->nfree = YONDER_SVG_GLYPH_ENTRIES;
+    }
+    if (!glyph_room(c, bytes)) {
+        c->stats.unkept++;
+        return SVG_OK;
+    }
+    void *commands = NULL;
+    if (bytes) {
+        svg_status_t status = text_alloc(&c->memory, bytes, &commands);
+        if (status != SVG_OK)
+            return status;
+        os64_memcpy(commands, a->outline_buffer, bytes);
+    }
+    size_t at = c->free_entries[--c->nfree];
+    GlyphEntry *e = &c->entries[at];
+    *e = (GlyphEntry){.font = font, .glyph = glyph, .live = true, .used = ++c->clock, .pin = c->pin,
+                      .outline = {++s_glyph_identity, commands, a->outline_count}, .bytes = bytes};
+    size_t i = glyph_home(font, glyph);
+    while (c->slots[i])
+        i = (i + 1) % GLYPH_SLOTS;
+    c->slots[i] = (uint32_t)at + 1;
+    c->count++;
+    c->bytes += bytes;
+    *out = &e->outline;
+    return SVG_OK;
+}
+static os64_font_status_t glyph_collect(void *ctx, const os64_geometry_command_t *command)
+{
+    Adapter *a = ctx;
+    svg_status_t status = text_grow(&a->memory, (void **)&a->outline_buffer, &a->outline_capacity,
+                                    a->outline_count + 1, sizeof(*command));
+    if (status != SVG_OK)
+        return status == SVG_LIMIT ? OS64_FONT_LIMIT : OS64_FONT_NO_MEMORY;
+    a->outline_buffer[a->outline_count++] = *command;
+    return OS64_FONT_OK;
+}
+// Glyph `i` of `run`'s outline at its own origin: the cache's when it holds
+// it or can keep it (a hit allocates nothing), else made for this
+// preparation alone.
+static svg_status_t glyph_outline(Adapter *a, const os64_text_run_t *run, size_t i,
+                                  const os64_text_placement_t *g, const svg_glyph_outline_t **out)
+{
+    yonder_svg_glyphs_t *c = a->text->glyphs;
+    uint64_t font = g->font_identity;
+    uint32_t glyph = font ? g->glyph_index : 0;
+    if (c && c->entries) {
+        int64_t at = glyph_find(c, font, glyph);
+        if (at >= 0) {
+            GlyphEntry *e = &c->entries[at];
+            e->used = ++c->clock;
+            e->pin = c->pin;
+            c->stats.hits++;
+            *out = &e->outline;
+            return SVG_OK;
+        }
+    }
+    a->outline_count = 0;
+    os64_geometry_bounds_t bounds;
+    os64_font_status_t made =
+        os64_text_glyph_outline(run, i, OS64_GEOMETRY_COMMAND_MAX, glyph_collect, a, &bounds);
+    if (made != OS64_FONT_OK)
+        return text_font_status(made);
+    if (c) {
+        c->stats.made++;
+        c->busy = true;
+        svg_status_t status = glyph_keep(c, a, font, glyph, out);
+        c->busy = false;
+        if (status != SVG_OK || *out)
+            return status;
+    }
+    size_t bytes = a->outline_count * sizeof(os64_geometry_command_t);
+    void *p;
+    svg_status_t status = text_alloc(&a->memory, sizeof(Unkept) + bytes, &p);
+    if (status != SVG_OK)
+        return status;
+    Unkept *u = p;
+    os64_memcpy(u + 1, a->outline_buffer, bytes);
+    *u = (Unkept){a->unkept, {++s_glyph_identity, (const os64_geometry_command_t *)(u + 1), a->outline_count},
+                  bytes};
+    a->unkept = u;
+    *out = &u->outline;
+    return SVG_OK;
+}
+
+// ── The layout ──
+
+// A segment as the layout works on it: its node, its style, and its
+// characters after white space, as bytes and as a count of characters.
+typedef struct {
+    const os64_html_node_t *node;
+    Computed style;
+    size_t byte0, nbytes, char0, nchars;
+} TextWorkSegment;
+// A run of one segment's characters laid out from one pen position, and
+// the box it covers. `start` is that pen position and `reach` where the
+// run ends for its chunk's anchor (text_chunk_end).
+typedef struct {
+    size_t segment;
+    double x0, x1, y0, y1, start, reach;
+} TextPiece;
+typedef struct {
+    Adapter *a;
+    uint64_t instance;
+    TextWorkSegment *segs;
+    size_t nsegs, segs_capacity;
+    char *bytes;
+    size_t nbytes, bytes_capacity;
+    double *pos; // per character: x, y, dx, dy; NAN where none is given
+    size_t nchars;
+    TextPiece *pieces;
+    size_t npieces, pieces_capacity;
+    bool omitted;
+} TextWork;
+#define TEXT_BYTES_MAX ((size_t)1 << 20)
+static bool text_refuses(const os64_html_node_t *e)
+{
+    return *attr(e, "rotate") || *attr(e, "textLength");
+}
+// A tspan's or link's effects that Chrome applies to its characters and the
+// layout does not: a clip-path, a mask, a filter. Its opacity is drawn
+// (compute_below), and its transform is not one Chrome applies.
+static bool text_effect_refused(Adapter *a, const os64_html_node_t *e)
+{
+    const garb_prop_t props[] = {GARB_CLIP_PATH, GARB_FILTER, GARB_MASK_IMAGE};
+    for (size_t i = 0; i < sizeof(props) / sizeof(props[0]); ++i) {
+        const garb_val_t *v = winner(a->cascade, e, props[i]);
+        if (v && v->kind != GARB_V_WIDE && !keyword(v, "none"))
+            return true;
+    }
+    // The presentation attributes, which the cascade may not carry.
+    const char *names[] = {"mask", "filter"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        const char *v = attr(e, names[i]);
+        if (*v && !same_word(v, "none"))
+            return true;
+    }
+    return false;
+}
+static bool text_display_none(Adapter *a, const os64_html_node_t *e)
+{
+    const garb_val_t *v = winner(a->cascade, e, GARB_DISPLAY);
+    return v && v->kind != GARB_V_WIDE && keyword(v, "none");
+}
+// The text's character data in tree order, each a segment with its style,
+// and whether anything in it omits the text. Nothing under a display:none
+// element is laid out, so nothing there can omit the text: its character
+// data is a hidden segment whose style is never computed. Hidden by
+// visibility, a character is still laid out, and omits as a shown one does.
+static svg_status_t text_collect(TextWork *w, const os64_html_node_t *e, bool hidden,
+                                 size_t depth)
+{
+    if (depth > SVG_DEPTH_MAX)
+        return SVG_LIMIT;
+    for (const os64_html_node_t *n = e->first_child; n && !w->omitted; n = n->next) {
+        if (!adapter_spend(w->a, 1))
+            return w->a->stopped;
+        if (n->kind == OS64_HTML_TEXT) {
+            svg_status_t status = text_grow(&w->a->memory, (void **)&w->segs, &w->segs_capacity,
+                                            w->nsegs + 1, sizeof(*w->segs));
+            if (status != SVG_OK)
+                return status;
+            TextWorkSegment *s = &w->segs[w->nsegs++];
+            *s = (TextWorkSegment){.node = n};
+            if (hidden)
+                continue;
+            status = compute_below(w->a, n, w->instance, &s->style);
+            if (status == SVG_UNSUPPORTED || status == SVG_MALFORMED)
+                w->omitted = true;
+            else if (status != SVG_OK)
+                return status;
+            const Computed *c = &s->style;
+            if (c->s.display &&
+                (c->size_refused || c->spacing_refused || c->dominant == TEXT_BASELINE_OTHER ||
+                 c->alignment == TEXT_BASELINE_OTHER))
+                w->omitted = true;
+        } else if (svg_named(n, "textPath") || text_container(n)) {
+            bool none = hidden || text_display_none(w->a, n);
+            if (!none && (svg_named(n, "textPath") || text_refuses(n) ||
+                          text_effect_refused(w->a, n)))
+                w->omitted = true;
+            else if (text_container(n)) {
+                svg_status_t status = text_collect(w, n, none, depth + 1);
+                if (status != SVG_OK)
+                    return status;
+            }
+        }
+    }
+    return SVG_OK;
+}
+// SVG's white space: a newline or a tab is a space; by default runs of
+// spaces collapse to one across the whole text, whatever divides it, and
+// the text's ends are stripped; a character whose white-space is pre,
+// pre-wrap or break-spaces (xml:space="preserve" among the ways to say
+// pre, compute_below) keeps every space.
+static svg_status_t text_spaces(TextWork *w)
+{
+    bool last_space = true;
+    for (size_t k = 0; k < w->nsegs; ++k) {
+        TextWorkSegment *s = &w->segs[k];
+        s->byte0 = w->nbytes;
+        s->char0 = w->nchars;
+        if (!s->style.s.display)
+            continue;
+        bool preserve = s->style.preserve;
+        size_t len = s->node->text ? s->node->text_len : 0;
+        if (len > TEXT_BYTES_MAX - w->nbytes)
+            return SVG_LIMIT;
+        if (!adapter_spend(w->a, len))
+            return w->a->stopped;
+        svg_status_t status = text_grow(&w->a->memory, (void **)&w->bytes, &w->bytes_capacity,
+                                        w->nbytes + len + 1, 1);
+        if (status != SVG_OK)
+            return status;
+        for (size_t i = 0; i < len; ++i) {
+            char b = s->node->text[i];
+            if (b == '\n' || b == '\r' || b == '\t')
+                b = ' ';
+            if (b == ' ' && last_space && !preserve)
+                continue;
+            w->bytes[w->nbytes++] = b;
+            last_space = b == ' ';
+        }
+        s->nbytes = w->nbytes - s->byte0;
+        s->style.preserve = preserve;
+    }
+    // The end of the text: trailing collapsible spaces go.
+    for (size_t k = w->nsegs; k-- > 0;) {
+        TextWorkSegment *s = &w->segs[k];
+        if (!s->nbytes)
+            continue;
+        if (s->style.preserve)
+            break;
+        while (s->nbytes && w->bytes[s->byte0 + s->nbytes - 1] == ' ')
+            --s->nbytes, --w->nbytes;
+        if (s->nbytes)
+            break;
+    }
+    w->nchars = 0;
+    for (size_t k = 0; k < w->nsegs; ++k) {
+        TextWorkSegment *s = &w->segs[k];
+        s->char0 = w->nchars;
+        for (size_t i = 0; i < s->nbytes; ++i)
+            w->nchars += ((unsigned char)w->bytes[s->byte0 + i] & 0xC0) != 0x80;
+        s->nchars = w->nchars - s->char0;
+    }
+    return SVG_OK;
+}
+// One position list (x, y, dx or dy) of `e` onto its characters [start,
+// end): a value for each character in order, where no element inside `e`
+// gave one, since those are read first. Lengths are user units, a bare
+// number or px, or a percentage of the viewport's width (x, dx) or height
+// (y, dy); a list this reading cannot take, past the last character too,
+// omits the text. The whole list is read, spent against the work budget
+// byte by byte as every attribute is; a budget spent ends with `stopped`.
+static void text_list(TextWork *w, const os64_html_node_t *e, size_t which, size_t start,
+                      size_t end)
+{
+    static const char *const names[] = {"x", "y", "dx", "dy"};
+    const char *text = attr(e, names[which]);
+    if (!*text)
+        return;
+    Scanner s;
+    if (!scanner(text, &s)) {
+        w->omitted = true;
+        return;
+    }
+    if (!adapter_spend(w->a, s.left))
+        return;
+    double basis = which % 2 ? w->a->height : w->a->width;
+    // Values are parted by white space, a comma or both: the unit check
+    // below refuses anything else after a value.
+    for (size_t i = 0;; ++i) {
+        ws(&s);
+        if (!s.left)
+            return;
+        if (i && *s.p == ',') {
+            ++s.p;
+            --s.left;
+            ws(&s);
+        }
+        double v;
+        if (!number(&s, &v)) {
+            w->omitted = true;
+            return;
+        }
+        if (s.left >= 2 && s.p[0] == 'p' && s.p[1] == 'x') {
+            s.p += 2;
+            s.left -= 2;
+        } else if (s.left && *s.p == '%') {
+            v = v * basis / 100;
+            ++s.p;
+            --s.left;
+        } else if (s.left && !space(*s.p) && *s.p != ',') {
+            w->omitted = true;
+            return;
+        }
+        double *at = start + i < end ? &w->pos[(start + i) * 4 + which] : NULL;
+        if (at && isnan(*at))
+            *at = v;
+    }
+}
+static svg_status_t text_positions(TextWork *w, const os64_html_node_t *e, size_t *seg,
+                                   size_t depth)
+{
+    if (depth > SVG_DEPTH_MAX)
+        return SVG_LIMIT;
+    size_t start = *seg < w->nsegs ? w->segs[*seg].char0 : w->nchars;
+    for (const os64_html_node_t *n = e->first_child; n; n = n->next) {
+        if (!adapter_spend(w->a, 1))
+            return w->a->stopped;
+        if (n->kind == OS64_HTML_TEXT)
+            ++*seg;
+        else if (text_container(n)) {
+            svg_status_t status = text_positions(w, n, seg, depth + 1);
+            if (status != SVG_OK)
+                return status;
+        }
+    }
+    size_t end = *seg < w->nsegs ? w->segs[*seg].char0 : w->nchars;
+    for (size_t which = 0; which < 4 && start < end; ++which)
+        text_list(w, e, which, start, end);
+    return w->a->stopped;
+}
+static void text_work_free(TextWork *w)
+{
+    const os64_geometry_memory_t *m = &w->a->memory;
+    text_release(m, w->segs, w->segs_capacity * sizeof(*w->segs));
+    text_release(m, w->bytes, w->bytes_capacity);
+    text_release(m, w->pos, w->nchars * 4 * sizeof(double));
+    text_release(m, w->pieces, w->pieces_capacity * sizeof(*w->pieces));
+}
+static void text_layout_free(Adapter *a, TextLayout *l)
+{
+    text_release(&a->memory, l->segments, l->segments_capacity * sizeof(*l->segments));
+    text_release(&a->memory, l->glyphs, l->glyphs_capacity * sizeof(*l->glyphs));
+    *l = (TextLayout){0};
+}
+// A chunk ends: its glyphs and pieces move by its anchor, the one of its
+// first character, which puts the chunk's extent at its first character's
+// position x0: its left end for start, its middle for middle, its right
+// end for end. The extent runs from the leftmost piece's start to the
+// furthest piece's reach, as Chrome measures a chunk whose pen goes back
+// (SVG_TEXT.md § 5): a piece's reach is its start plus its advance, or
+// for a piece of more than one cluster whose advance is negative, its
+// start.
+static void text_chunk_end(TextWork *w, TextLayout *l, uint8_t anchor, double x0, size_t glyph0,
+                           size_t piece0)
+{
+    double lo = INFINITY, hi = -INFINITY;
+    for (size_t i = piece0; i < w->npieces; ++i) {
+        lo = fmin(lo, w->pieces[i].start);
+        hi = fmax(hi, w->pieces[i].reach);
+    }
+    if (piece0 == w->npieces)
+        return;
+    double shift = anchor == TEXT_ANCHOR_MIDDLE ? x0 - (lo + hi) / 2
+                   : anchor == TEXT_ANCHOR_END  ? x0 - hi
+                                                : x0 - lo;
+    if (!shift)
+        return;
+    for (size_t i = glyph0; i < l->nglyphs; ++i)
+        l->glyphs[i].x += shift;
+    for (size_t i = piece0; i < w->npieces; ++i) {
+        w->pieces[i].x0 += shift;
+        w->pieces[i].x1 += shift;
+    }
+}
+// The family list a style names: its declared value, the inline root's
+// from flow, or with neither the initial family, serif (as flow's
+// default_generic is for HTML).
+static svg_status_t text_fonts(Adapter *a, const Computed *c, os64_text_font_t *const **list,
+                               size_t *count, os64_font_face_info_t *primary)
+{
+    flow_family_list_t families = {NULL, 0, FLOW_GENERIC_SERIF, NULL, 0};
+    flow_family_name_t small_names[16];
+    flow_family_written_t small_written[16];
+    flow_family_name_t *names = small_names;
+    flow_family_written_t *written = small_written;
+    size_t n = c->family_css ? (size_t)c->family_css->nitems : 0, bytes = 0;
+    if (n > 16) {
+        bytes = n * (sizeof(*names) + sizeof(*written));
+        void *p;
+        svg_status_t status = text_alloc(&a->memory, bytes, &p);
+        if (status != SVG_OK)
+            return status;
+        names = p;
+        written = (flow_family_written_t *)(names + n);
+    }
+    if (c->family_css)
+        flow_family_from_value(c->family_css, names, written, &families);
+    else if (c->family_box)
+        families = *c->family_box;
+    os64_font_status_t status =
+        a->text->fonts(a->text->context, &families, c->font_weight >= 600, c->italic,
+                       YONDER_SVG_TEXT_PX, OS64_FONT_HINT_NONE, list, count, primary);
+    if (bytes)
+        text_release(&a->memory, names, bytes);
+    return status == OS64_FONT_OK ? SVG_OK : text_font_status(status);
+}
+// How far a segment's baseline moves down from the alphabetic one, in
+// reference pixels: half the x-height (the top of the unhinted "x") for
+// middle, half of ascent less descent for central.
+static svg_status_t text_baseline(Adapter *a, const Computed *c, os64_text_font_t *const *fonts,
+                                  size_t nfonts, const os64_font_face_info_t *primary,
+                                  double *shift)
+{
+    uint8_t b = c->alignment != TEXT_BASELINE_AUTO ? c->alignment : c->dominant;
+    *shift = 0;
+    if (b == TEXT_BASELINE_CENTRAL)
+        *shift = (primary->ascent - primary->descent) / 64.0 / 2;
+    if (b != TEXT_BASELINE_MIDDLE)
+        return SVG_OK;
+    os64_text_layout_t o = {.encoding = OS64_TEXT_UTF8_WESTERN_V1, .fonts = fonts,
+                            .font_count = nfonts, .tab_interval = 64};
+    os64_text_run_t *run = NULL;
+    os64_font_status_t status = os64_text_layout(a->text->text, (const uint8_t *)"x", 1, &o, &run);
+    os64_geometry_bounds_t bounds = {.empty = true};
+    if (status == OS64_FONT_OK)
+        status = os64_text_run_outline(run, OS64_GEOMETRY_COMMAND_MAX, NULL, NULL, &bounds);
+    os64_text_run_release(run);
+    if (status != OS64_FONT_OK)
+        return text_font_status(status);
+    if (!bounds.empty)
+        *shift = -bounds.y_min / 2;
+    return SVG_OK;
+}
+// One piece: `w->bytes[b0, b1)` of segment `k` laid out at the pen, its
+// glyphs appended, its box recorded and the pen advanced. The text engine
+// lays the run out without letter-spacing, whose caret never goes back;
+// the spacing is added here, after each cluster, so a negative spacing
+// moves the pen back as SVG's does.
+static svg_status_t text_piece(TextWork *w, TextLayout *l, size_t k, size_t b0, size_t b1,
+                               os64_text_font_t *const *fonts, size_t nfonts, double scale,
+                               double shift, double *pen_x, double pen_y)
+{
+    Adapter *a = w->a;
+    const Computed *c = &w->segs[k].style;
+    double advance = 0, ascent = 0, descent = 0, spacing = c->letter_spacing;
+    double x0 = *pen_x, x1 = *pen_x;
+    size_t clusters = 0;
+    if (!(fabs(spacing) < 1e9))
+        return SVG_LIMIT;
+    if (scale > 0) {
+        os64_text_layout_t o = {.encoding = OS64_TEXT_UTF8_WESTERN_V1, .fonts = fonts,
+                                .font_count = nfonts, .tab_interval = 64};
+        os64_text_run_t *run = NULL;
+        os64_font_status_t made =
+            os64_text_layout(a->text->text, (const uint8_t *)w->bytes + b0, b1 - b0, &o, &run);
+        os64_text_run_view_t v;
+        if (made == OS64_FONT_OK)
+            made = os64_text_run_view(run, &v);
+        if (made != OS64_FONT_OK) {
+            os64_text_run_release(run);
+            return text_font_status(made);
+        }
+        svg_status_t status = text_grow(&a->memory, (void **)&l->glyphs, &l->glyphs_capacity,
+                                        l->nglyphs + v.glyph_count, sizeof(*l->glyphs));
+        for (size_t i = 0; i < v.glyph_count && status == SVG_OK; ++i) {
+            if (!adapter_spend(a, 1)) {
+                status = a->stopped;
+                break;
+            }
+            // A glyph starting a new cluster has every earlier cluster's
+            // spacing behind it.
+            if (i && v.glyphs[i].byte_begin != v.glyphs[i - 1].byte_begin)
+                ++clusters;
+            const svg_glyph_outline_t *outline;
+            double gx = *pen_x + v.glyphs[i].x / 64.0 * scale + spacing * clusters;
+            status = glyph_outline(a, run, i, &v.glyphs[i], &outline);
+            if (status == SVG_OK)
+                l->glyphs[l->nglyphs++] =
+                    (svg_glyph_t){outline, gx, pen_y + (shift + v.glyphs[i].y / 64.0) * scale};
+            x0 = fmin(x0, gx);
+            x1 = fmax(x1, gx + v.glyphs[i].advance_x / 64.0 * scale);
+        }
+        clusters += v.glyph_count > 0;
+        advance = v.advance_x / 64.0 * scale + spacing * clusters;
+        ascent = v.ascent / 64.0 * scale;
+        descent = v.descent / 64.0 * scale;
+        os64_text_run_release(run);
+        if (status != SVG_OK)
+            return status;
+    }
+    svg_status_t status = text_grow(&a->memory, (void **)&w->pieces, &w->pieces_capacity,
+                                    w->npieces + 1, sizeof(*w->pieces));
+    if (status != SVG_OK)
+        return status;
+    // The box spans the glyphs' cells and the pen's travel; the reach is
+    // text_chunk_end's.
+    double y = pen_y + shift * scale;
+    x0 = fmin(x0, *pen_x + advance);
+    x1 = fmax(x1, *pen_x + advance);
+    double reach = clusters > 1 && advance < 0 ? *pen_x : *pen_x + advance;
+    w->pieces[w->npieces++] = (TextPiece){k, x0, x1, y - ascent, y + descent, *pen_x, reach};
+    *pen_x += advance;
+    return SVG_OK;
+}
+// The text's characters placed: each segment's faces asked for once, its
+// characters split into pieces wherever a character has a position of its
+// own, chunks begun at an absolute x or y and moved by their anchor.
+static svg_status_t text_place(TextWork *w, TextLayout *l)
+{
+    double pen_x = 0, pen_y = 0, chunk_x0 = NAN;
+    bool chunk = false;
+    uint8_t anchor = TEXT_ANCHOR_START;
+    size_t glyph0 = 0, piece0 = 0;
+    for (size_t k = 0; k < w->nsegs; ++k) {
+        TextWorkSegment *s = &w->segs[k];
+        l->segments[k].first = l->nglyphs;
+        if (!s->nchars)
+            continue;
+        os64_text_font_t *const *fonts;
+        size_t nfonts;
+        os64_font_face_info_t primary;
+        svg_status_t status = text_fonts(w->a, &s->style, &fonts, &nfonts, &primary);
+        double scale = s->style.font_size / YONDER_SVG_TEXT_PX, shift = 0;
+        if (!isfinite(scale) || scale < 0)
+            status = SVG_UNSUPPORTED;
+        if (status == SVG_OK && scale > 0)
+            status = text_baseline(w->a, &s->style, fonts, nfonts, &primary, &shift);
+        if (status == SVG_UNSUPPORTED) {
+            w->omitted = true;
+            return SVG_OK;
+        }
+        if (status != SVG_OK)
+            return status;
+        l->segments[k].scale = scale;
+        size_t b = s->byte0, end = s->byte0 + s->nbytes, piece = b, ci = s->char0;
+        for (; b <= end; ++b) {
+            bool at_char = b < end && ((unsigned char)w->bytes[b] & 0xC0) != 0x80;
+            const double *p = at_char ? &w->pos[ci * 4] : NULL;
+            bool positioned = p && (!isnan(p[0]) || !isnan(p[1]) || !isnan(p[2]) || !isnan(p[3]));
+            bool opens = at_char && (b == s->byte0 || positioned);
+            if ((opens || b == end) && b > piece) {
+                status = text_piece(w, l, k, piece, b, fonts, nfonts, scale, shift, &pen_x, pen_y);
+                if (status != SVG_OK)
+                    return status;
+                piece = b;
+            }
+            if (opens) {
+                if (!chunk || !isnan(p[0]) || !isnan(p[1])) {
+                    if (chunk)
+                        text_chunk_end(w, l, anchor, chunk_x0, glyph0, piece0);
+                    pen_x = isnan(p[0]) ? pen_x : p[0];
+                    pen_y = isnan(p[1]) ? pen_y : p[1];
+                    chunk = true;
+                    anchor = s->style.anchor;
+                    glyph0 = l->nglyphs;
+                    piece0 = w->npieces;
+                    chunk_x0 = NAN;
+                }
+                pen_x += isnan(p[2]) ? 0 : p[2];
+                pen_y += isnan(p[3]) ? 0 : p[3];
+                if (isnan(chunk_x0))
+                    chunk_x0 = pen_x;
+            }
+            ci += at_char;
+        }
+        l->segments[k].count = l->nglyphs - l->segments[k].first;
+    }
+    if (chunk)
+        text_chunk_end(w, l, anchor, chunk_x0, glyph0, piece0);
+    for (size_t i = 0; i < w->npieces; ++i) {
+        const TextPiece *p = &w->pieces[i];
+        svg_bounds_t *boxes[] = {&l->segments[p->segment].box, &l->box};
+        for (size_t b = 0; b < 2; ++b) {
+            svg_bounds_t *box = boxes[b];
+            if (box->empty)
+                *box = (svg_bounds_t){false, p->x0, p->y0, p->x1, p->y1};
+            else
+                *box = (svg_bounds_t){false, fmin(box->min_x, p->x0), fmin(box->min_y, p->y0),
+                                      fmax(box->max_x, p->x1), fmax(box->max_y, p->y1)};
+        }
+    }
+    return SVG_OK;
+}
+// `instance`'s text laid out and kept for this preparation, or `*omitted`.
+static svg_status_t text_layout(Adapter *a, uint64_t instance, bool *omitted)
+{
+    *omitted = false;
+    const os64_html_node_t *text = a->instances[instance].source;
+    a->width = a->instances[instance].width;
+    a->height = a->instances[instance].height;
+    TextWork w = {.a = a, .instance = instance, .omitted = text_refuses(text)};
+    TextLayout l = {.instance = instance, .box = {.empty = true}};
+    svg_status_t status = w.omitted ? SVG_OK : text_collect(&w, text, false, 0);
+    if (status == SVG_OK && !w.omitted)
+        status = text_spaces(&w);
+    if (status == SVG_OK && !w.omitted && w.nchars) {
+        if (w.nchars > SIZE_MAX / 4 / sizeof(double))
+            status = SVG_LIMIT;
+        else
+            status = text_alloc(&a->memory, w.nchars * 4 * sizeof(double), (void **)&w.pos);
+        for (size_t i = 0; status == SVG_OK && i < w.nchars * 4; ++i)
+            w.pos[i] = NAN;
+        size_t seg = 0;
+        if (status == SVG_OK)
+            status = text_positions(&w, text, &seg, 0);
+    }
+    if (status == SVG_OK && !w.omitted && w.nsegs) {
+        status = text_alloc(&a->memory, w.nsegs * sizeof(*l.segments), (void **)&l.segments);
+        if (status == SVG_OK) {
+            l.segments_capacity = l.nsegments = w.nsegs;
+            for (size_t k = 0; k < w.nsegs; ++k)
+                l.segments[k] = (TextSegment){.node = w.segs[k].node, .shown = w.segs[k].style.s.display,
+                                              .box = {.empty = true}};
+            status = text_place(&w, &l);
+        }
+    }
+    if (status == SVG_OK && !w.omitted)
+        status = text_grow(&a->memory, (void **)&a->layouts, &a->layouts_capacity, a->nlayouts + 1,
+                           sizeof(*a->layouts));
+    if (status != SVG_OK || w.omitted)
+        text_layout_free(a, &l);
+    else
+        a->layouts[a->nlayouts++] = l;
+    // A position list that could not be read omits the text however far
+    // the work had gone.
+    *omitted = status == SVG_OK && w.omitted;
+    text_work_free(&w);
+    return status;
+}
+// The segment of `node` in `instance`'s layout, and the layout.
+static const TextSegment *text_segment(Adapter *a, uint64_t instance, const os64_html_node_t *node,
+                                       const TextLayout **layout)
+{
+    for (size_t i = a->nlayouts; i-- > 0;) {
+        TextLayout *l = &a->layouts[i];
+        if (l->instance != instance)
+            continue;
+        *layout = l;
+        // The style call meets a segment, then the glyphs call the same one.
+        if (l->cursor < l->nsegments && l->segments[l->cursor].node == node)
+            return &l->segments[l->cursor++];
+        if (l->cursor && l->segments[l->cursor - 1].node == node)
+            return &l->segments[l->cursor - 1];
+        for (size_t k = 0; k < l->nsegments; ++k)
+            if (l->segments[k].node == node) {
+                l->cursor = k + 1;
+                return &l->segments[k];
+            }
+        return NULL;
+    }
+    return NULL;
+}
+static svg_status_t glyph_style(Adapter *a, const svg_style_request_t *r, svg_style_t *out,
+                                svg_string_t *d)
+{
+    const os64_html_node_t *n = (const void *)(uintptr_t)r->source;
+    const TextLayout *l;
+    const TextSegment *seg = text_segment(a, r->parent_instance, n, &l);
+    if (!seg)
+        return SVG_PROVIDER_ERROR;
+    if (!seg->shown) {
+        *out = svg_initial_style();
+        out->display = false;
+        return SVG_OK;
+    }
+    svg_status_t status = remember(a, r);
+    if (status == SVG_OK)
+        status = occurrence(a, r, false, out, d);
+    // A paint the scene does not draw leaves this segment out, as an
+    // element is left out, rather than refusing the whole drawing. The
+    // layout has placed the text by now, so the rest of it draws around a
+    // gap (DEBTS.md § SVG text).
+    if (status == SVG_UNSUPPORTED || status == SVG_MALFORMED) {
+        ++a->omitted_subtrees;
+        *out = svg_initial_style();
+        out->display = false;
+        return SVG_OK;
+    }
+    return status;
+}
+static svg_status_t glyphs(void *ctx, void *snapshot, const svg_style_request_t *r,
+                           svg_glyphs_t *out)
+{
+    Adapter *a = ctx;
+    (void)snapshot;
+    const TextLayout *l;
+    const TextSegment *seg = text_segment(a, r->parent_instance, (const void *)(uintptr_t)r->source, &l);
+    if (!seg)
+        return SVG_PROVIDER_ERROR;
+    // Every leaf stands for the whole text where bounds are taken: an
+    // objectBoundingBox paint resolves against the text element's box, as
+    // Chrome resolves it for a paint set on the text or on a tspan, and the
+    // text's own box, the union of its leaves', is the same box.
+    *out = (svg_glyphs_t){l->glyphs + seg->first, seg->count, seg->scale, l->box};
+    if (!seg->count)
+        out->glyphs = NULL;
+    return SVG_OK;
+}
+// The text's preparation begins: a serial the glyph cache pins by.
+static void text_begin(Adapter *a)
+{
+    a->serial = ++s_text_serial;
+    if (a->text && a->text->glyphs)
+        a->text->glyphs->pin = a->serial;
+}
+// And ends: its layouts, its own outlines and the collector go, and the
+// cache's glyphs are no longer pinned by it.
+static void text_end(Adapter *a)
+{
+    for (size_t i = 0; i < a->nlayouts; ++i)
+        text_layout_free(a, &a->layouts[i]);
+    text_release(&a->memory, a->layouts, a->layouts_capacity * sizeof(*a->layouts));
+    a->layouts = NULL;
+    a->nlayouts = a->layouts_capacity = 0;
+    while (a->unkept) {
+        Unkept *u = a->unkept;
+        a->unkept = u->next;
+        text_release(&a->memory, u, sizeof(*u) + u->bytes);
+    }
+    text_release(&a->memory, a->outline_buffer, a->outline_capacity * sizeof(*a->outline_buffer));
+    a->outline_buffer = NULL;
+    a->outline_capacity = a->outline_count = 0;
+    if (a->text && a->text->glyphs && a->text->glyphs->pin == a->serial)
+        a->text->glyphs->pin = 0;
+}
 static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *r, svg_style_t *out,
                           svg_string_t *d)
 {
@@ -1337,6 +2658,8 @@ static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *
     const os64_html_node_t *n = (const void *)(uintptr_t)r->source;
     const os64_html_node_t *parent =
         r->parent_instance ? a->instances[r->parent_instance].source : NULL;
+    if (n->kind != OS64_HTML_ELEMENT)
+        return glyph_style(a, r, out, d);
     bool symbol = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "symbol");
     if (image_inert(a, n) || ignored(n) ||
         (symbol && !(parent && parent->ns == OS64_HTML_NS_SVG && same_word(parent->name, "use")))) {
@@ -1344,7 +2667,8 @@ static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *
         out->display = false;
         return SVG_OK;
     }
-    if (node_kind(n) == SVG_NODE_UNSUPPORTED) {
+    bool text = svg_named(n, "text") && text_drawn(a);
+    if (!text && node_kind(n) == SVG_NODE_UNSUPPORTED) {
         // This is a drawing occurrence, not clip/paint resource resolution.
         // Omit it before reading its paints, transforms or descendants. Keep
         // libsvg's unsupported-style refusal for artwork we actually render.
@@ -1370,6 +2694,23 @@ static svg_status_t style(void *ctx, void *snapshot, const svg_style_request_t *
         *out = svg_initial_style();
         out->display = false;
         return SVG_OK;
+    }
+    // A text is laid out when the scene first meets it, before its glyph
+    // leaves; one it does not draw is omitted as an unsupported element is.
+    if (text && (status == SVG_UNSUPPORTED || status == SVG_MALFORMED)) {
+        ++a->omitted_subtrees;
+        *out = svg_initial_style();
+        out->display = false;
+        return SVG_OK;
+    }
+    if (status == SVG_OK && text && out->display) {
+        bool omitted = false;
+        status = text_layout(a, r->instance, &omitted);
+        if (status == SVG_OK && omitted) {
+            ++a->omitted_subtrees;
+            *out = svg_initial_style();
+            out->display = false;
+        }
     }
     return status;
 }
@@ -2080,7 +3421,8 @@ static svg_status_t render_adapter(Adapter *a, const Map *map, os64_gui_rect_t c
     svg_status_t status = svg_create(&options, &c);
     if (status != SVG_OK)
         return status;
-    svg_provider_t provider = {a, acquire, release, node, style, shape, reference, clip_source};
+    svg_provider_t provider = {a, acquire, release, node, style, shape, reference, clip_source, glyphs};
+    text_begin(a);
     status = svg_scene_prepare(c, &provider, a->mode, map, &scene);
     if (status == SVG_OK) {
         out->bytes = (size_t)(width * height * 4);
@@ -2105,6 +3447,7 @@ static svg_status_t render_adapter(Adapter *a, const Map *map, os64_gui_rect_t c
     if (scene)
         svg_scene_release(c, scene);
     svg_destroy(c);
+    text_end(a);
     if (status != SVG_OK)
         yonder_svg_pixels_free(&a->memory, out);
     else
@@ -2116,7 +3459,7 @@ svg_status_t yonder_svg_render(const os64_html_document_t *doc, const garb_casca
                                uint32_t zoom, uint32_t initial_color,
                                const os64_geometry_memory_t *memory,
                                const os64_geometry_backend_t *backend, yonder_svg_cache_t *cache,
-                               yonder_svg_pixels_t *out)
+                               const yonder_svg_text_t *text, yonder_svg_pixels_t *out)
 {
     if (!out)
         return SVG_BAD_ARGUMENT;
@@ -2141,7 +3484,13 @@ svg_status_t yonder_svg_render(const os64_html_document_t *doc, const garb_casca
                  .root = box->node,
                  .root_color = box->style->color ^ 0xff000000u,
                  .initial_color = initial_color,
-                 .memory = *memory};
+                 .memory = *memory,
+                 .text = text,
+                 .root_style = box->style,
+                 // flow's sizes are the zoomed page's; user units are not.
+                 .root_font_px = box->style->font_size / (double)FLOW_UNITS_PER_PX * 1000 / zoom,
+                 .root_spacing_px =
+                     box->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom};
     Map map;
     svg_status_t status = viewport(&a, content.w, content.h, zoom, &map);
     if (status == SVG_PENDING)
@@ -2194,7 +3543,8 @@ svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *doc,
         return SVG_OK;
     Adapter a = {.doc = doc, .cascade = cascade, .root = root, .initial_color = 0xff000000,
                  .memory = *memory, .mode = SVG_MODE_IMAGE,
-                 .cancel_context = view->cancel_context, .cancelled = view->cancelled};
+                 .cancel_context = view->cancel_context, .cancelled = view->cancelled,
+                 .text = view->text};
     double width = view->width, height = view->height;
     if (!*attr(root, "viewBox")) {
         // Without viewBox, fixed root dimensions define the image's drawing
@@ -2509,7 +3859,7 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
     if (status != SVG_OK)
         return status;
     // No clip callback: a box is the geometry's, whatever clips it.
-    svg_provider_t provider = {&a, acquire, release, node, style, shape, reference, NULL};
+    svg_provider_t provider = {&a, acquire, release, node, style, shape, reference, NULL, NULL};
     status = svg_scene_prepare(c, &provider, a.mode, &map, &scene);
     size_t count = 0, kept = 0;
     const svg_scene_item_t *items = status == SVG_OK ? svg_scene_items(scene, &count) : NULL;
