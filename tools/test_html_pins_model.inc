@@ -613,15 +613,16 @@ static void t_departure_cases(void)
           "departure: a shadow root is refused adoption");
     pc_close(&c);
 
-    // Linked once in C, adopted into A detached, put in B: a departure from
-    // A, though A's tree never held it (the over-hold LINKED buys: a node's
-    // past in another member is not told apart).
+    // A leaf linked once in C, adopted into A detached, put in B: a
+    // departure from A, though A's tree never held it (the over-hold LINKED
+    // buys: a node's past in another member is not told apart).
     c = pc_open();
     a = c.d[0], b = c.d[1], x = c.d[2];
-    p = x->body->first_child;
+    p = pc_text(x);
     os64_html_hold(x, p);
-    check(!os64_html_remove(x, p) && !os64_html_adopt(a, a->document, p) && pd_departs(b, p, "a node linked in C"),
-          "departure: a node once linked elsewhere, passed through A, is one");
+    check(!os64_html_remove(x, p) && !os64_html_adopt(a, a->document, p) && !p->first_child &&
+              pd_departs(b, p, "a leaf linked in C"),
+          "departure: a leaf once linked elsewhere, passed through A, is one");
     os64_html_release(b, p);
     pc_close(&c);
 
