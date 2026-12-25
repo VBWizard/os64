@@ -303,7 +303,7 @@ os64_js_status_t os64_dom_context_keep_commit(os64_dom_keep_t *keep, os64_html_p
         return outcome->status = OS64_JS_BAD_ARGUMENT;
     const os64_html_node_t *left = dom->document->document;
     /* A new document in the same window: its frames go as a navigation's do. */
-    context_discard_descendants(context, false);
+    context_discard_descendants(context, false, true);
     os64_html_document_promote(dom->document, arrival);
     keep_swap(keep);
     context->generation++;

@@ -13,7 +13,14 @@
  * whichever thread makes it. The lock guards the map and the totals, so
  * that a worker's thread can name and take entries beside the window's
  * (WORKERS.md § 9). A MediaSource's URL is not the store's: createObjectURL
- * hands it to mse.c's registry, and revokeObjectURL strikes it there too. */
+ * hands it to mse.c's registry, and revokeObjectURL strikes it there too.
+ *
+ * WHOSE AN ENTRY IS (BLOB_URLS.md § 6). One store serves a page's whole
+ * tree of frames and its workers, so an entry carries the origin its maker
+ * named it as and its maker's window: a take or a revoke is made AS an
+ * origin and finds only an entry of the same one (way_origin_same), and
+ * the window's end revokes the entries it named (os64_dom_blob_revoke_own).
+ * Both facts live in the entry's block, written once with the rest. */
 
 #include "internal.h"
 #include "os64/lock.h"
@@ -28,7 +35,14 @@ struct os64_dom_blob {
     const uint8_t *bytes;
     size_t length;
     size_t charge;              /* the whole block, what the store's bound counts */
+    way_origin_t origin;        /* the origin its maker named it as (os64_dom_blob_origin) */
+    uint64_t owner;             /* its maker's window (os64_dom_t.blob_owner) */
+    os64_dom_blob_t *gone;      /* revoke_owner's list, released past the lock */
 };
+
+/* The windows' owner ids, process-wide: one store holds a page's frames'
+ * and workers' entries, whose bindings may be made on different threads. */
+static uint64_t s_owners;
 
 struct os64_dom_blob_store {
     os64_lock_t lock;
@@ -143,9 +157,14 @@ void os64_dom_blob_store_free(os64_dom_blob_store_t *store)
     os64_free(store);
 }
 
-os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char *url)
+os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char *url, const way_origin_t *as,
+                                        os64_dom_blob_answer_t *answer)
 {
-    if (store == NULL || url == NULL)
+    os64_dom_blob_answer_t unused;
+    if (answer == NULL)
+        answer = &unused;
+    *answer = OS64_DOM_BLOB_NONE;
+    if (store == NULL || url == NULL || as == NULL)
         return NULL;
     size_t length = without_fragment(url);
     if (length < 5 || os64_memcmp(url, "blob:", 5) != 0)
@@ -155,8 +174,14 @@ os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char
     os64_lock_acquire(&store->lock);
     if (store->cap > 0) {
         found = store->slots[slot_of(store, hash, url, length)];
-        if (found != NULL)
+        if (found != NULL && !way_origin_same(&found->origin, as)) {
+            found = NULL;
+            *answer = OS64_DOM_BLOB_OTHER;
+        }
+        if (found != NULL) {
             __atomic_fetch_add(&found->refs, 1, __ATOMIC_RELAXED);
+            *answer = OS64_DOM_BLOB_FOUND;
+        }
     }
     os64_lock_release(&store->lock);
     return found;
@@ -190,18 +215,69 @@ os64_dom_blob_usage_t os64_dom_blob_store_usage(os64_dom_blob_store_t *store)
     return u;
 }
 
-os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url)
+bool os64_dom_blob_origin(os64_dom_t *dom, way_origin_t *out)
 {
-    return os64_dom_blob_url_take(dom->options.blobs, url);
+    if (dom == NULL || out == NULL)
+        return false;
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    if (!origin.opaque || origin.id != 0) {
+        *out = origin;
+        return true;
+    }
+    if (dom->blob_token.id == 0 && !os64_dom_host_opaque_origin(&dom->blob_token))
+        return false;
+    *out = dom->blob_token;
+    out->file = origin.file;
+    return true;
 }
 
-/* Names `bytes` in the store under "blob:<origin>/<uuid>": 0, the entry
- * made and its URL in *made (the entry's own text); -1 without memory; -2
- * past the store's bound. The bound counts each entry's whole block, its
- * URL and type with its bytes, so empty Blobs with long types are held to
- * it too. */
-static int name_entry(os64_dom_blob_store_t *s, const char *origin, const char *uuid, const uint8_t *bytes,
-                      size_t length, const char *type, const char **made)
+os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url)
+{
+    way_origin_t as;
+    return os64_dom_blob_origin(dom, &as) ? os64_dom_blob_url_take(dom->options.blobs, url, &as, NULL) : NULL;
+}
+
+/* Every entry of `owner` out of the store, as revokeObjectURL takes one. A
+ * removal shifts later entries back into the slot it emptied, so the slot is
+ * read again until it holds another's or none; an entry shifted into a slot
+ * already passed was read there and is not the owner's. What it takes out
+ * is released once the lock is let go, as revoke_url's is, so the takers
+ * waiting on it do not wait on the frees too. */
+static void revoke_owner(os64_dom_blob_store_t *s, uint64_t owner)
+{
+    os64_dom_blob_t *list = NULL;
+    os64_lock_acquire(&s->lock);
+    for (size_t i = 0; i < s->cap; i++)
+        while (s->slots[i] != NULL && s->slots[i]->owner == owner) {
+            os64_dom_blob_t *gone = s->slots[i];
+            s->bytes -= gone->charge;
+            remove_at(s, i);
+            gone->gone = list;
+            list = gone;
+        }
+    os64_lock_release(&s->lock);
+    while (list != NULL) {
+        os64_dom_blob_t *next = list->gone;
+        os64_dom_blob_release(list);
+        list = next;
+    }
+}
+
+void os64_dom_blob_revoke_own(os64_dom_t *dom)
+{
+    if (dom != NULL && dom->blob_owner != 0 && dom->options.blobs != NULL)
+        revoke_owner(dom->options.blobs, dom->blob_owner);
+}
+
+/* Names `bytes` in the store under "blob:<origin>/<uuid>", as the origin
+ * `as` and for the window `owner`: 0, the entry made and its URL in *made
+ * (the entry's own text); -1 without memory; -2 past the store's bound.
+ * The bound counts each entry's whole block, its header (where `as` and
+ * `owner` live), URL and type with its bytes, so empty Blobs with long
+ * types are held to it too. */
+static int name_entry(os64_dom_blob_store_t *s, const char *origin, const way_origin_t *as, uint64_t owner,
+                      const char *uuid, const uint8_t *bytes, size_t length, const char *type, const char **made)
 {
     size_t origin_length = os64_strlen(origin), type_length = os64_strlen(type);
     size_t url_length = 5 + origin_length + 1 + 36;
@@ -230,7 +306,7 @@ static int name_entry(os64_dom_blob_store_t *s, const char *origin, const char *
     uint8_t *copy = (uint8_t *)(kind + type_length + 1);
     if (length > 0)
         os64_memcpy(copy, bytes, length);
-    *b = (os64_dom_blob_t){1, url_hash(text, url_length), text, kind, copy, length, charge};
+    *b = (os64_dom_blob_t){1, url_hash(text, url_length), text, kind, copy, length, charge, *as, owner, NULL};
     os64_lock_acquire(&s->lock);
     /* Checked again under the lock that adds it: the bound is the store's,
      * whoever else named something meanwhile. */
@@ -251,6 +327,32 @@ static int name_entry(os64_dom_blob_store_t *s, const char *origin, const char *
     return 0;
 }
 
+/* A retired window's URL members name and strike nothing: its entries go
+ * when its window ends (os64_dom_blob_revoke_own, which a frame discarded
+ * without a removal never reaches: DEBTS.md, "A frame refused its next
+ * window keeps its old window's blob URLs"), and one named after that would
+ * stay until the page goes. Chrome 159's createObjectURL answers "" there
+ * (frames-f3 kit chrome_f36w.txt, R static URL.createObjectURL()). 1 for a
+ * retired window, a quiet act; -1 with the door's refusal thrown; 0 to go
+ * on. */
+static int retired_owner(os64_dom_t *dom, JSContext *ctx)
+{
+    if (!os64_js_realm_is_retired(dom->realm)) return 0;
+    d_owner_t door = d_owner_live(dom, ctx);
+    return door.is == D_OWNER_INERT ? 1 : door.is == D_OWNER_THROWN ? -1 : 0;
+}
+
+/* A URL's UUID, and the door asked again after it: the host asked for the
+ * UUID's entropy may retire this window before it answers, and the bytes
+ * then come from a live member (d_crypto_entropy), so a URL named after
+ * that would miss the window's revoke. retired_owner's answer, -1 too when
+ * the entropy was refused. */
+static int owner_uuid(os64_dom_t *dom, JSContext *ctx, char uuid[37])
+{
+    if (!d_uuid_text(dom, ctx, uuid)) return -1;
+    return retired_owner(dom, ctx);
+}
+
 static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     const uint8_t *bytes;
@@ -258,20 +360,36 @@ static JSValue create_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     const char *type;
     /* A MediaSource is named in MSE's own registry (mse.c): the page's
      * object, which only its media elements resolve, never the host's
-     * store of bytes. */
-    if (argc >= 1 && d_mse_is(dom, argv[0])) return d_mse_url_create(dom, ctx, argv[0]);
+     * store of bytes. A retired window names none, as it names no Blob
+     * (retired_owner): one named after its drain (d_mse_drain) would hold
+     * the source until its binding goes. */
+    if (argc >= 1 && d_mse_is(dom, argv[0])) {
+        char uuid[37];
+        int retired = retired_owner(dom, ctx);
+        if (retired == 0) retired = owner_uuid(dom, ctx, uuid);
+        if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
+        return d_mse_url_create(dom, ctx, argv[0], uuid);
+    }
     if (argc < 1 || !d_blob_get(argv[0], &bytes, &length, &type))
         return JS_ThrowTypeError(ctx,
                                  "Failed to execute 'createObjectURL' on 'URL': parameter 1 is not a Blob or MediaSource");
+    int retired = retired_owner(dom, ctx);
+    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
     if (dom->options.blobs == NULL)
         return JS_ThrowTypeError(ctx, "This page cannot name a Blob");
     char origin[WAY_ORIGIN_TEXT_MAX], uuid[37];
     if (!d_document_origin_text(dom, origin, sizeof(origin)))
         os64_strcopy(origin, sizeof(origin), "null");
-    if (!d_uuid_text(dom, ctx, uuid))
-        return JS_EXCEPTION;
+    way_origin_t as;
+    if (!os64_dom_blob_origin(dom, &as))
+        return JS_ThrowOutOfMemory(ctx);
+    retired = owner_uuid(dom, ctx, uuid);
+    if (retired != 0) return retired > 0 ? JS_NewString(ctx, "") : JS_EXCEPTION;
+    if (dom->blob_owner == 0)
+        dom->blob_owner = __atomic_add_fetch(&s_owners, 1, __ATOMIC_RELAXED);
     const char *made = NULL;
-    int status = name_entry(dom->options.blobs, origin, uuid, bytes, length, type != NULL ? type : "", &made);
+    int status = name_entry(dom->options.blobs, origin, &as, dom->blob_owner, uuid, bytes, length,
+                            type != NULL ? type : "", &made);
     if (status == -2)
         return d_error(ctx, "QuotaExceededError", "The page's Blob URLs would hold more than its bound");
     if (status != 0)
@@ -287,16 +405,28 @@ static JSValue revoke_url(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     const char *url = JS_ToCStringLen(ctx, &length, argv[0]);
     if (url == NULL)
         return JS_EXCEPTION;
+    int retired = retired_owner(dom, ctx);
+    if (retired != 0) {
+        JS_FreeCString(ctx, url);
+        return retired > 0 ? JS_UNDEFINED : JS_EXCEPTION;
+    }
     os64_dom_blob_store_t *s = dom->options.blobs;
     os64_dom_blob_t *gone = NULL;
     /* The text as named: a URL with a fragment, or of another page, names
-     * nothing here, and is ignored without a word, as the standard says. */
-    if (s != NULL && length >= 5 && os64_memcmp(url, "blob:", 5) == 0 && os64_strlen(url) == length) {
+     * nothing here, and is ignored without a word, as the standard says;
+     * so is an entry of another origin than the revoker's, as the File
+     * API's revokeObjectURL returns for one and Chrome refuses one
+     * (BLOB_URLS.md § 6). */
+    way_origin_t as;
+    if (s != NULL && length >= 5 && os64_memcmp(url, "blob:", 5) == 0 && os64_strlen(url) == length &&
+        os64_dom_blob_origin(dom, &as)) {
         uint64_t hash = url_hash(url, length);
         os64_lock_acquire(&s->lock);
         if (s->cap > 0) {
             size_t at = slot_of(s, hash, url, length);
             gone = s->slots[at];
+            if (gone != NULL && !way_origin_same(&gone->origin, &as))
+                gone = NULL;
             if (gone != NULL) {
                 s->bytes -= gone->charge;
                 remove_at(s, at);

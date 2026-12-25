@@ -3,7 +3,9 @@
  * the entry libdom takes where the standard parses a URL — fetch(), the
  * Request constructor, xhr.open() and a followed link — so a revocation
  * after it does not reach the request; a revocation before it, which
- * does; a fragment ignored; the store's bound, its refusals and its
+ * does; a fragment ignored; whose an entry is (a take and a revoke made as
+ * an origin, an opaque one found by its own identity, a window's end
+ * revoking what it named); the store's bound, its refusals and its
  * totals; an entry outliving the store; and two threads dropping
  * references at once. */
 
@@ -153,23 +155,35 @@ static void dom_blob_cases(void)
     check(asked && ask.kind == OS64_DOM_NAVIGATE_URL && ask.blob != NULL, "blob: an assigned URL's ask holds its entry");
     if (asked) os64_dom_blob_release(ask.blob);
 
-    /* The host's take, and an entry outliving its store. */
+    /* The host's take, made as an origin, and an entry outliving its
+     * store. */
+    way_origin_t page, other;
+    way_origin_of("https://example.test/dir/page.html", 0, &page);
+    way_origin_of("https://other.test/", 0, &other);
     os64_dom_blob_t *held = NULL;
     {
         dom_script(&f, "globalThis.k=URL.createObjectURL(new Blob(['kept']));fetch(k);", "blob: one to keep");
         const char *k = net.seen[net.count - 1].url;
-        held = os64_dom_blob_url_take(store, k);
-        check(held != NULL && os64_dom_blob_length(held) == 4, "blob: the host takes by the URL");
-        check(os64_dom_blob_url_take(store, "blob:https://example.test/nothing") == NULL &&
-              os64_dom_blob_url_take(store, "https://example.test/") == NULL && os64_dom_blob_url_take(NULL, k) == NULL,
-              "blob: a take of nothing is NULL");
+        os64_dom_blob_answer_t answer = OS64_DOM_BLOB_OTHER;
+        held = os64_dom_blob_url_take(store, k, &page, &answer);
+        check(held != NULL && os64_dom_blob_length(held) == 4 && answer == OS64_DOM_BLOB_FOUND,
+              "blob: the host takes by the URL, as the maker's origin");
+        way_origin_t mine;
+        check(os64_dom_blob_origin(f.binding, &mine) && way_origin_same(&mine, &page),
+              "blob: a binding of a tuple origin names its URLs as that origin");
+        check(os64_dom_blob_url_take(store, k, &other, &answer) == NULL && answer == OS64_DOM_BLOB_OTHER,
+              "blob: another origin's take finds nothing, and the answer says it was another's");
+        check(os64_dom_blob_url_take(store, "blob:https://example.test/nothing", &page, &answer) == NULL &&
+              answer == OS64_DOM_BLOB_NONE && os64_dom_blob_url_take(store, "https://example.test/", &page, NULL) == NULL &&
+              os64_dom_blob_url_take(NULL, k, &page, NULL) == NULL && os64_dom_blob_url_take(store, k, NULL, NULL) == NULL,
+              "blob: a take of nothing, or as no origin, is NULL");
     }
     /* A second holder (a worker's, WORKERS.md) keeps the store: the
      * maker's free lets go of one, and the store still names and takes. */
     check(os64_dom_blob_store_hold(store) == store, "blob: a hold answers the store");
     os64_dom_blob_store_free(store);
     {
-        os64_dom_blob_t *again = os64_dom_blob_url_take(store, net.seen[net.count - 1].url);
+        os64_dom_blob_t *again = os64_dom_blob_url_take(store, net.seen[net.count - 1].url, &page, NULL);
         check(again != NULL && os64_dom_blob_length(again) == 4, "blob: a store still held still takes");
         os64_dom_blob_release(again);
     }
@@ -180,12 +194,87 @@ static void dom_blob_cases(void)
     os64_dom_blob_release(held);
     fixture_free(&f);
 
-    /* An opaque origin names "null". */
+    /* An opaque origin names "null", and is found by its own identity
+     * alone: a binding whose opaque origin has none (a file: page's) is
+     * given a host token at its first need, the same one after, which a
+     * second such binding sharing the store does not have. */
     store = os64_dom_blob_store_new(0);
-    f = blob_fixture("file:///home/page.html", store, NULL);
+    BlobNet first_net = {0}, second_net = {0};
+    f = blob_fixture("file:///home/page.html", store, &first_net);
     dom_script(&f, STORAGE_ASSERT
-        "const u=URL.createObjectURL(new Blob(['x']));assert(u.startsWith('blob:null/'),u);", "blob: an opaque origin");
+        "const u=URL.createObjectURL(new Blob(['x']));assert(u.startsWith('blob:null/'),u);globalThis.u=u;fetch(u);",
+        "blob: an opaque origin");
+    {
+        way_origin_t one, again, address;
+        check(os64_dom_blob_origin(f.binding, &one) && os64_dom_blob_origin(f.binding, &again) && one.opaque &&
+              (one.id & OS64_DOM_HOST_TOKEN_BIT) && way_origin_same(&one, &again) && one.file,
+              "blob: an opaque origin with no identity is given one host token, kept, its file mark with it");
+        check(first_net.count == 1 && first_net.seen[0].blob, "blob: the opaque binding's fetch finds its own URL");
+        way_origin_of("file:///home/page.html", 0, &address);
+        os64_dom_blob_answer_t answer = OS64_DOM_BLOB_FOUND;
+        os64_dom_blob_t *b = first_net.count == 1 ? os64_dom_blob_url_take(store, first_net.seen[0].url, &one, NULL) : NULL;
+        check(b != NULL, "blob: the host finds it as the binding's identity");
+        os64_dom_blob_release(b);
+        check(first_net.count == 1 &&
+              os64_dom_blob_url_take(store, first_net.seen[0].url, &address, &answer) == NULL &&
+              answer == OS64_DOM_BLOB_OTHER, "blob: an opaque origin equal to nothing finds nothing");
+        DomFixture g = blob_fixture("file:///home/page.html", store, &second_net);
+        char script[640];   /* two URLs of up to 255 bytes and the text around them */
+        snprintf(script, sizeof(script), "fetch('%s');URL.revokeObjectURL('%s');",
+                 first_net.count == 1 ? first_net.seen[0].url : "", first_net.count == 1 ? first_net.seen[0].url : "");
+        dom_script(&g, script, "blob: a second opaque binding on the store");
+        way_origin_t two;
+        check(os64_dom_blob_origin(g.binding, &two) && !way_origin_same(&one, &two),
+              "blob: a second opaque binding has an identity of its own");
+        check(second_net.count == 1 && !second_net.seen[0].blob,
+              "blob: a second opaque binding's fetch of the first's URL takes nothing");
+        check(os64_dom_blob_store_usage(store).entries == 1, "blob: and its revoke of it is refused, silently");
+        storage_fixture_release(&g);    /* f lives on: blob_done's free counts every byte */
+    }
     blob_done(&f, store);
+
+    /* Two origins on one store (a page and its cross-origin frame): each
+     * takes and revokes only its own, and the window's end
+     * (os64_dom_blob_revoke_own) takes what that binding named and nothing
+     * of a same-origin neighbour's. */
+    store = os64_dom_blob_store_new(0);
+    {
+        BlobNet a_net = {0}, b_net = {0}, c_net = {0};
+        DomFixture a = blob_fixture("https://a.test/", store, &a_net);
+        DomFixture b = blob_fixture("https://b.test/", store, &b_net);
+        DomFixture c = blob_fixture("https://a.test/other.html", store, &c_net);
+        dom_script(&a, "globalThis.x=URL.createObjectURL(new Blob(['ax']));globalThis.y=URL.createObjectURL(new Blob(['ay']));"
+                       "fetch(x);fetch(y);", "blob: a names two");
+        dom_script(&c, "fetch(URL.createObjectURL(new Blob(['cz'])));", "blob: a same-origin neighbour names one");
+        const char *x = a_net.count == 2 ? a_net.seen[0].url : "";
+        char script[640];   /* as above */
+        snprintf(script, sizeof(script), "fetch('%s');URL.revokeObjectURL('%s');", x, x);
+        dom_script(&b, script, "blob: another origin fetches and revokes a's");
+        check(b_net.count == 1 && !b_net.seen[0].blob, "blob: another origin's fetch of a's URL takes nothing");
+        check(os64_dom_blob_store_usage(store).entries == 3, "blob: another origin's revoke is refused, silently");
+        snprintf(script, sizeof(script), "fetch('%s');", x);
+        dom_script(&c, script, "blob: the same origin fetches a's");
+        check(c_net.count == 2 && c_net.seen[1].blob && !strcmp(c_net.seen[1].bytes, "ax"),
+              "blob: a same-origin binding's fetch takes a's URL");
+        os64_dom_blob_revoke_own(b.binding);
+        check(os64_dom_blob_store_usage(store).entries == 3, "blob: a binding that named nothing revokes nothing");
+        os64_dom_blob_revoke_own(a.binding);
+        os64_dom_blob_usage_t left = os64_dom_blob_store_usage(store);
+        check(left.entries == 1 && left.bytes > 0, "blob: a's end revokes the two it named, and leaves its neighbour's");
+        way_origin_t at;
+        way_origin_of("https://a.test/", 0, &at);
+        os64_dom_blob_t *kept = c_net.count == 2 ? os64_dom_blob_url_take(store, c_net.seen[0].url, &at, NULL) : NULL;
+        check(kept != NULL, "blob: the neighbour's URL is still found");
+        os64_dom_blob_release(kept);
+        os64_dom_blob_revoke_own(c.binding);
+        check(os64_dom_blob_store_usage(store).entries == 0 && os64_dom_blob_store_usage(store).bytes == 0,
+              "blob: the last end leaves the store empty, every charge returned");
+        /* Two let go while another lives; the store before the last,
+         * whose free counts every byte. */
+        storage_fixture_release(&c);
+        storage_fixture_release(&b);
+        blob_done(&a, store);
+    }
 
     /* The bound: a Blob that would take the store past it is refused with
      * a QuotaExceededError, counted, and nothing is named. One entry's
@@ -221,7 +310,8 @@ static void dom_blob_cases(void)
     BlobNet seen = {0};
     f = blob_fixture("https://example.test/", store, &seen);
     dom_script(&f, "globalThis.t=URL.createObjectURL(new Blob(['threads']));fetch(t);", "blob: one to share");
-    os64_dom_blob_t *shared = seen.count == 1 ? os64_dom_blob_url_take(store, seen.seen[0].url) : NULL;
+    way_origin_of("https://example.test/", 0, &page);
+    os64_dom_blob_t *shared = seen.count == 1 ? os64_dom_blob_url_take(store, seen.seen[0].url, &page, NULL) : NULL;
     check(shared != NULL, "blob: taken for the threads");
     if (shared != NULL) {
         for (int i = 0; i < 10000; i++) os64_dom_blob_hold(shared);

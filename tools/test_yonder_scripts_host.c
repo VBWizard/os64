@@ -78,8 +78,20 @@ uint64_t yonder_now_ms(void);
  * false), for the provider's QuotaExceededError case. */
 static bool fake_fed_on;
 static int fake_fed_session, fake_fed_media, fake_fed_buffer, fake_fed_evicts;
+/* The last session asked for (fed or not): how many, what it fetches, the
+ * origin it asks as, whether mixed content is prohibited to it, and the
+ * address its Referer is made from ("" for none). */
+static int fake_media_opens;
+static char fake_media_url[256], fake_media_referrer[256];
+static way_origin_t fake_media_origin;
+static bool fake_media_prohibits_mixed;
 yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
 {
+    fake_media_opens++;
+    fake_media_prohibits_mixed = r->prohibits_mixed;
+    snprintf(fake_media_url, sizeof(fake_media_url), "%s", r->url);
+    snprintf(fake_media_referrer, sizeof(fake_media_referrer), "%s", r->referrer != NULL ? r->referrer : "");
+    fake_media_origin = r->origin;
     if (r->fed)
         return fake_fed_on ? (yonder_media_t *)&fake_fed_session : NULL;
     return fake_media_on ? (yonder_media_t *)&fake_media_session : NULL;
@@ -1318,6 +1330,7 @@ static os64_font_status_t probe_fonts(void *ctx, const flow_family_list_t *famil
     return OS64_FONT_OK;
 }
 static bool probe_modern_off;  /* the next probe_page's window: the modern switch off */
+static uint32_t probe_sandbox;  /* the next probe_page's word, as its response's (stream_take_word) */
 static size_t probe_script_memory;  /* the next probe_page's script heap, bytes; 0: libjs's own */
 static yonder_page_memory_t probe_page_memory;  /* the next probe_page's document ceilings; 0s: the libraries' own */
 /* The window's agent's preset lines: not NULL, so a job handed none is told
@@ -1341,6 +1354,11 @@ static void probe_page(const char *html, bool scripts) {
     os64_memset(&s_frames,0,sizeof(s_frames));
     g.scripts_on=scripts; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
     g.modern=g.page.modern=!probe_modern_off;
+    g.page.sandbox=probe_sandbox;
+    /* The opaque identity stream_take_word mints with a word that refuses
+     * an origin. */
+    g.page.sandbox_origin=(way_origin_t){.opaque=true};
+    if(probe_sandbox & WAY_SANDBOX_ORIGIN) (void)os64_dom_host_opaque_origin(&g.page.sandbox_origin);
     g.script_memory=probe_script_memory;
     page_memory_set(probe_page_memory);
     g.zoom=g.zoom_default=1000;
@@ -1378,7 +1396,7 @@ static void probe_page(const char *html, bool scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
         g.page.scripts=scripts_host(g.page.way.doc,g.page.state,
-            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox,g.page.sandbox_origin);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
@@ -3452,7 +3470,8 @@ static void bounded_resources(void) {
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     cut_arm(&engine_cut, attempts+1);
-    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true)==NULL,
+    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,0,
+                       (way_origin_t){.opaque=true})==NULL,
         "a script host the heap refuses publishes nothing");
     cut_disarm(&engine_cut);
     probe_drop();
@@ -4245,7 +4264,7 @@ static void javascript_page(const char *html, bool scripts) {
     if(!scripts) return;
     yonder_scripts_free(g.page.scripts);
     g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
-        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox,g.page.sandbox_origin);
     for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
         if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
             yonder_scripts_connected(g.page.scripts,n);
@@ -10903,7 +10922,7 @@ static void diag_page_cases(void) {
      * page's location is an object that forwards its lookups; either way
      * it is heard for itself and not for an object made over it, a symbol
      * or an index. `then`, which a promise resolved with navigator asks of
-     * it, is no line (scripts.c's member_left_out). */
+     * it, is no line (diag.h's yonder_diag_member_counted). */
     loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
         "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent,"
         "location.noSuchPlace,location['noSuchPlace'],Object.create(location).noSuchOther,location[Symbol.iterator],"
@@ -10951,7 +10970,7 @@ static void diag_page_cases(void) {
      * patch 0064, libdom's classic.c § THE INSTANCES), a read and a
      * question alike; a style declaration and a plain object are not, and
      * `then`, which a promise resolved with the navigator or a context asks
-     * of it, is no line (scripts.c's member_left_out). */
+     * of it, is no line (diag.h's yonder_diag_member_counted). */
     loop_page("<p id=out>x</p><script>var c=document.createElement('canvas').getContext('2d');"
         "var a=[c.zzInstCanvas,'zzInstAsked' in c,new URL('http://a.test/').zzInstUrl,new EventTarget().zzInstTarget,"
         "document.body.style.zzInstStyle,{}.zzInstPlain];Promise.resolve(navigator);Promise.resolve(c);"
@@ -14591,6 +14610,25 @@ static void timing_window_cases(void) {
         "timing: after its load, the page reads every milestone");
     loop_drop();
 }
+/* performance.memory reads the page's own runtime: its used and total no
+ * more than the heap yonder holds, and its limit the engine's, which is
+ * the heap yonder made less the runtime's own storage. */
+static void memory_window_case(void) {
+    fake_reset();
+    clock_us=10000000;
+    loop_page("<p id=out>start</p><script>var m=performance.memory;"
+        "document.getElementById('out').textContent=[m.usedJSHeapSize>0,m.usedJSHeapSize<=m.totalJSHeapSize,"
+        "m.totalJSHeapSize<=m.jsHeapSizeLimit,m.jsHeapSizeLimit].join();</script>");
+    check(loop_settle() && g.page.tree!=NULL,"memory: the page arrives");
+    os64_js_collector_t collector={0};
+    yonder_scripts_collector(g.page.scripts,&collector);
+    char want[96];
+    os64_snprintf(want,sizeof(want),"true,true,true,%lu",(unsigned long)collector.limit);
+    check(collector.limit>0 && collector.limit<yonder_scripts_memory_bytes(g.page.scripts) && probe_text_is("out",want),
+          "memory: a page's script reads its own heap, its limit the engine's");
+    if(!probe_text_is("out",want)) fprintf(stderr,"memory: %s, want %s\n",probe_text_of("out"),want);
+    loop_drop();
+}
 /* A page from disk: its navigation begins before the read, and its
  * response is the read. */
 static void timing_file_case(void) {
@@ -14654,6 +14692,7 @@ static void storage_cases(void) {
     storage_orphan_cases();
     cookie_file_cases();
     timing_window_cases();
+    memory_window_case();
     timing_redirect_case();
     timing_file_case();
     timing_fetch_case();
@@ -15475,14 +15514,18 @@ static void blob_download_case(void)
               "URL.createObjectURL(new Blob(['abc'],{type:'text/plain'}))</script>");
     bool settled = loop_settle();
     yonder_scripts_t *host = g.page.scripts != NULL ? g.page.scripts : g.stream.scripts;
-    os64_dom_blob_t *blob = os64_dom_blob_url_take(yonder_scripts_blobs(host), probe_text_of("u"));
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(host, probe_text_of("u"), NULL);
     check(settled && blob != NULL, "blob download: the page named an entry");
     os64_work_id_t (*was)(const os64_work_t *) = pool_submit_hook;
     pool_submit_hook = door_submit;
     door_download = NULL;
     int32_t row = s_ndownloads;
-    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), "/home/downloads/abc.txt",
-                   false, os64_dom_blob_hold(blob));
+    way_origin_t from;
+    way_origin_of("http://fixture.test/p", 0, &from);
+    way_metadata_t asked;
+    way_metadata_navigation(&asked, WAY_BY_PERSON, &from);
+    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), &asked,
+                   "/home/downloads/abc.txt", false, os64_dom_blob_hold(blob));
     check(s_ndownloads == row + 1 && door_download != NULL && door_download->blob == blob &&
           s_downloads[row].blob == NULL && s_downloads[row].state == DL_RUNNING,
           "blob download: the waiting row hands its entry to the job it starts");
@@ -15511,7 +15554,7 @@ static void blob_picture_sweep(void)
               "URL.createObjectURL(new Blob(['RASTER'],{type:'image/png'}))</script>");
     bool settled = loop_settle();
     yonder_scripts_t *host = g.page.scripts != NULL ? g.page.scripts : g.stream.scripts;
-    os64_dom_blob_t *blob = os64_dom_blob_url_take(yonder_scripts_blobs(host), probe_text_of("u"));
+    os64_dom_blob_t *blob = yonder_scripts_blob_take(host, probe_text_of("u"), NULL);
     check(settled && blob != NULL, "blob picture: the page named an entry");
     size_t allocations = 0;
     for (size_t cut = 0; blob != NULL && (cut == 0 || cut <= allocations); cut++) {
@@ -23811,6 +23854,9 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_fragment_doors.inc"
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
+#include "test_yonder_csp_sandbox.inc"
+#include "test_yonder_frames_blob.inc"
+#include "test_yonder_svg_measure.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23849,7 +23895,9 @@ int main(void)
          * frame's time origin and navigation timing, =written
          * a frame's document reopened and written, =srcdoc a frame's
          * srcdoc document, =blank an about:blank a script asks a frame
-         * for, =sandbox an iframe's sandbox, =events a frame's load and its
+         * for, =sandbox an iframe's sandbox and a response's, =csp a
+         * response's sandbox alone, =blob whose a blob URL is in a page's
+         * tree of frames, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -23880,6 +23928,13 @@ int main(void)
             frames_blank_cases();
         } else if (os64_streq(only,"sandbox")) {
             frames_sandbox_cases();
+            csp_sandbox_cases();
+        } else if (os64_streq(only,"csp")) {
+            csp_sandbox_cases();
+        } else if (os64_streq(only,"blob")) {
+            frames_blob_cases();
+        } else if (os64_streq(only,"svg")) {
+            frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
             frames_load_event_cases();
             frames_birth_cases();
@@ -23930,6 +23985,9 @@ int main(void)
             frames_srcdoc_cases();
             frames_blank_cases();
             frames_sandbox_cases();
+            csp_sandbox_cases();
+            frames_blob_cases();
+            frames_svg_measure_cases();
             frames_abort_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
@@ -23962,6 +24020,19 @@ int main(void)
         check(s_frames_abort_inside==0,"frames: no document was aborted under its own script (s_frames_abort_inside)");
         printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_SVG_ONLY")) {
+        /* The SVG queries alone (isPointInFill, getBBox); with
+         * YONDER_FRAMES=on, a frame's too. */
+        svg_fill_hit_cases();
+        svg_measure_cases();
+        svg_measure_refusal_cases();
+        svg_measure_stream_cases();
+        frames_svg_measure_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"SVG: released text context");
+        fprintf(stderr,"Yonder SVG: %u checks, %u failed\n",checks,failures);
+        return failures != 0;
     }
     if (getenv("YONDER_WEB_AUDIO_ONLY")) {
         web_audio_page_cases();
@@ -24279,6 +24350,9 @@ int main(void)
     hit_cases();
     range_rect_cases();
     svg_fill_hit_cases();
+    svg_measure_cases();
+    svg_measure_refusal_cases();
+    svg_measure_stream_cases();
     geometry_pseudo_cases();
     geometry_body_cases();
     geometry_shadow_cases();
@@ -24383,6 +24457,9 @@ int main(void)
     frames_srcdoc_cases();
     frames_blank_cases();
     frames_sandbox_cases();
+    csp_sandbox_cases();
+    frames_blob_cases();
+    frames_svg_measure_cases();
     frames_abort_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");

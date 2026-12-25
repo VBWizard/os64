@@ -327,6 +327,14 @@ does not isolate its parent from shared-runtime failures.
 runtime wrapper's storage and current allocator charge. It is an owner-thread
 snapshot, usable inside callbacks and after failure, with no allocation, GC
 or failure observation. A positive number does not certify runtime health.
+`os64_js_heap_used` reports what the engine's blocks hold now (each block
+given out and not freed, garbage not yet collected included), at most
+`os64_js_heap_bytes`, which also pays for what the engine holds beyond its
+live blocks (the room free in its arenas, its own bookkeeping);
+`os64_js_heap_limit` reports the engine's memory limit, the runtime's
+`memory_bytes` less its own storage. Neither enters the engine or
+allocates, and both are readable after failure (see "The engine's own
+count").
 `os64_js_realm_preflight` checks the ABI, runtime health, available slot and
 a positive caller-supplied headroom requirement. An insufficient allowance
 returns non-sticky `OS64_JS_ADMISSION_REFUSED`; a full table returns REALM_LIMIT.
@@ -761,8 +769,10 @@ only once all of it is made, so a refused allocation or a failed definition
 leaves no `Intl`. As the script's last step it redefines the built-ins
 ECMA-402 redefines (`Date.prototype.toLocaleString` and its date and time
 halves, `Number`'s and `BigInt`'s `toLocaleString`,
-`Array.prototype.toLocaleString`, `String.prototype.localeCompare`,
-`toLocaleUpperCase` and `toLocaleLowerCase`); every refusal that can come
+`String.prototype.localeCompare`, `toLocaleUpperCase` and
+`toLocaleLowerCase`). `Array.prototype.toLocaleString` and the typed
+arrays' stay the engine's, which hand each element the locales and the
+options (§ A join's cycle check); every refusal that can come
 before that step (a default locale the data does not hold among them)
 leaves them as they were, and any after it (an allocation refused, the
 setup deadline, a cancel) is the runtime's sticky failure. Its script captures the built-ins it calls
@@ -1750,6 +1760,35 @@ primitive without its `valueOf`. `JS_StringFunction`, `JS_ParseIntDecimal`,
 nothing they do; each runs what the builtin runs. `JS_IsUncatchableException`
 says the pending exception is one no script can catch (the engine's
 interrupt, or one a native marked with `JS_SetUncatchableException`).
+
+### A join's cycle check
+
+Patch 0067 gives each context the set of objects its joins are joining,
+as V8 keeps it, in every context and dialect: `Array.prototype.join`,
+`toLocaleString` and the typed arrays' two answer the empty string for a
+receiver their own realm is joining already (CHROME_LIKE.md § 5 CL.41).
+The two toLocaleStrings hand each element's `toLocaleString` the locales
+and the options, two arguments whatever the caller passed, as ECMA-402
+has them, so the Intl install leaves them in place and a realm with Intl
+runs these same functions; under the v8 dialect an element whose
+`toLocaleString` is no function throws in V8's words for a builtin's
+callee (`number 5 is not a function`). It adds no export. A context is
+freed with no join in progress, which `JS_FreeContext` asserts: the join's
+function object holds its realm for the whole call.
+
+### The engine's own count
+
+Patch 0068 counts the bytes the engine's blocks hold as they are given
+out and freed: a small block at its size class, a large one at the host's
+usable size. It exports `JS_GetMallocUsed` (the count, which
+`os64_js_heap_used` reads), `JS_WalkMallocSmallUsed` (the small blocks'
+count beside a walk of the arenas, for tests) and
+`JS_SetMallocUsedAtTeardown` (where `JS_FreeRuntime` reports what is still
+counted once everything is freed). libjs's runtime asks for that report
+on every runtime it makes; it is never an abort in a shipped program, and
+a build with `OS64_JS_TEARDOWN_CHECK` (libjs's and the DOM host's suites)
+stops with `jsport_fatal` on a nonzero remainder from a teardown that
+leaked nothing of its own.
 
 ### Named "not a function"
 

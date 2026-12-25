@@ -7,15 +7,16 @@
  * (the Modern Web's row) makes its interface object, a constructor that
  * throws Illegal constructor, its constants on both (enumerable, neither
  * writable nor configurable, as WebIDL puts a constant) and its window
- * property. No row has a member. A member arrives with the slice that
- * makes it work and goes on the prototype a row made (d_name_only_prototype
- * finds it), as SVGGeometryElement's isPointInFill does.
+ * property. The table gives no row a member. A member arrives with the
+ * slice that makes it work and goes on the prototype a row made
+ * (d_name_only_prototype finds it), as SVG's geometry members do
+ * (svg_geometry.c, SVGGeometryElement's isPointInFill for one).
  *
  * A name with nothing behind it is honest where a page can reach its
  * objects only through members that are not there. No object of SVG's
- * value interfaces (SVGLength, the lists, SVGAnimated*) exists, since
- * they come from members (`circle.cx`, `svg.createSVGPoint()`) no element
- * has, so no answer `instanceof` gives about one is wrong; the element
+ * other value interfaces (SVGLength, the lists, SVGAnimated*) exists,
+ * since they come from members (`circle.cx`, `svg.createSVGPoint()`) no
+ * element has, so no answer `instanceof` gives about one is wrong; the element
  * interfaces' objects are the elements, which lack the same members with
  * the names as without them, and the names say truly which element each
  * is. A family's rows join the table only when the same can be said of
@@ -222,6 +223,15 @@ int d_name_only_row(const char *name)
         else low = mid + 1;
     }
     return -1;
+}
+
+bool d_name_only_inherits(int row, const char *ancestor)
+{
+    for (unsigned depth = 0; row >= 0 && depth <= D_NAME_ONLY_ROWS; depth++) {
+        if (os64_streq(kRows[row].name, ancestor)) return true;
+        row = kRows[row].parent != NULL ? d_name_only_row(kRows[row].parent) : -1;
+    }
+    return false;
 }
 
 static int root_of(const char *name)

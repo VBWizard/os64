@@ -546,7 +546,14 @@ userland:
 # ext2-ROOT boot (see the "/QEMU Boot (ext2 root)" Limine entry) finds the
 # same programs a FAT boot does. Rebuilds when the generator OR any binary
 # that rides it changes.
-TLS_PUBLIC_ROOTS := trust/mozilla/2026-08-13/install/roots.pem
+# The public roots come from the one dated snapshot under trust/mozilla: an
+# update adds the next directory and deletes the previous one in the same
+# change (TLS_PUBLIC_ROOTS.md), so the directory is the only place the
+# snapshot is named, and two of them is a build error, never a choice.
+TLS_PUBLIC_ROOTS := $(wildcard trust/mozilla/*/install/roots.pem)
+ifneq ($(words $(TLS_PUBLIC_ROOTS)),1)
+$(error trust/mozilla must hold exactly one snapshot with install/roots.pem; it holds: $(TLS_PUBLIC_ROOTS))
+endif
 ICON_ASSET_DIR := assets/icons/default
 ICON_ASSETS := $(sort $(wildcard $(ICON_ASSET_DIR)/*.png))
 ICON_MANIFEST := $(ICON_ASSET_DIR)/theme.conf

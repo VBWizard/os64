@@ -249,6 +249,45 @@ static void dom_performance_cases(void)
         "assert(stamps.join()==='15000,0,7,21000','the carried instants: '+stamps.join());"
         "assert(stamps[2]===performance.getEntriesByType('navigation')[0].loadEventStart,'load at loadEventStart');",
         "clocks: carried instants on the page timeline");
+    /* performance.memory, each row Chrome 159's (kit perf_memory
+     * DESIGN_STATE.md § 1), its numbers this runtime's. Last of the
+     * fixture's cases that read the clock, since it moves it 50 ms. */
+    dom_script(&f, STORAGE_ASSERT
+        "var P=Performance.prototype,d=Object.getOwnPropertyDescriptor(P,'memory');"
+        "assert(d&&d.get.name==='get memory'&&d.get.length===0&&d.set===undefined&&d.enumerable&&d.configurable);"
+        "var k=Object.getOwnPropertyNames(P);assert(k.indexOf('memory')===k.indexOf('navigation')+1,'after navigation: '+k.join());"
+        "throws('TypeError',()=>P.memory);throws('TypeError',()=>d.get.call({}));"
+        "var m=performance.memory;assert(m!==performance.memory,'a new object each read');"
+        "assert(Object.prototype.toString.call(m)==='[object MemoryInfo]'&&typeof MemoryInfo==='undefined'&&!('MemoryInfo' in window));"
+        "var I=Object.getPrototypeOf(m),t=Object.getOwnPropertyDescriptor(I,Symbol.toStringTag);"
+        "assert(t&&t.value==='MemoryInfo'&&!t.writable&&!t.enumerable&&t.configurable);"
+        "assert(Object.getPrototypeOf(I)===Object.prototype&&!I.hasOwnProperty('constructor')&&m.constructor===Object);"
+        "assert(Object.getOwnPropertyNames(I).join()==='totalJSHeapSize,usedJSHeapSize,jsHeapSizeLimit');"
+        "assert(Object.keys(m).length===0&&Object.getOwnPropertyNames(m).length===0);"
+        "var f=[];for(var n in m)f.push(n);assert(f.join()==='totalJSHeapSize,usedJSHeapSize,jsHeapSizeLimit','for-in: '+f.join());"
+        "for(var n of f){var g=Object.getOwnPropertyDescriptor(I,n);"
+        "assert(g.get.name==='get '+n&&g.get.length===0&&g.set===undefined&&g.enumerable&&g.configurable);"
+        "throws('TypeError',()=>g.get.call({}));throws('TypeError',()=>g.get.call(performance))}"
+        "assert(JSON.stringify(m)==='{}'&&Object.isExtensible(m)&&!Object.isFrozen(m)&&m.toJSON===undefined);"
+        "var u=m.usedJSHeapSize;m.usedJSHeapSize=5;assert(m.usedJSHeapSize===u,'a sloppy assignment is ignored');"
+        "throws('TypeError',()=>{'use strict';m.usedJSHeapSize=5});"
+        "assert(Number.isInteger(m.usedJSHeapSize)&&Number.isInteger(m.totalJSHeapSize)&&Number.isInteger(m.jsHeapSizeLimit));"
+        "assert(m.usedJSHeapSize>0&&m.usedJSHeapSize<=m.totalJSHeapSize&&m.totalJSHeapSize<=m.jsHeapSizeLimit,"
+        "[m.usedJSHeapSize,m.totalJSHeapSize,m.jsHeapSizeLimit].join());"
+        "globalThis.m0=m;globalThis.held=[];for(var i=0;i<20000;i++)held.push({i:i,s:'x'+i});"
+        "var m1=performance.memory;assert(m1.usedJSHeapSize===m0.usedJSHeapSize&&m1.totalJSHeapSize===m0.totalJSHeapSize,"
+        "'a read within 50 ms repeats the sample');",
+        "performance: memory, its shape and its numbers");
+    view_us += 49999;
+    dom_script(&f, STORAGE_ASSERT
+        "var m=performance.memory;assert(m.usedJSHeapSize===m0.usedJSHeapSize,'49.999 ms later: the same sample');",
+        "performance: memory repeats its sample for 50 ms");
+    view_us += 1;
+    dom_script(&f, STORAGE_ASSERT
+        "var m=performance.memory;assert(m.usedJSHeapSize>m0.usedJSHeapSize+500000&&m.totalJSHeapSize>=m.usedJSHeapSize&&"
+        "m.jsHeapSizeLimit===m0.jsHeapSizeLimit,'50 ms later a new sample counts what script holds: '+[m0.usedJSHeapSize,m.usedJSHeapSize]);"
+        "assert(m0.usedJSHeapSize<m.usedJSHeapSize,'an old MemoryInfo keeps its own numbers');held=null;",
+        "performance: memory takes a new sample at 50 ms");
     dom_script(&f, STORAGE_ASSERT
         "var heard=0;performance.addEventListener('x',()=>heard++,{once:true});"
         "performance.dispatchEvent(new Event('x'));performance.dispatchEvent(new Event('x'));assert(heard===1);"
@@ -291,6 +330,7 @@ static void dom_performance_cases(void)
         "performance.getEntriesByType('navigation')[0].toJSON()",
         "JSON.stringify(performance.toJSON())",
         "new PerformanceMark('n').toJSON()",
+        "var m=performance.memory;m.usedJSHeapSize+m.totalJSHeapSize+m.jsHeapSizeLimit",
     };
     engine_sweep("performance", kEngine, sizeof(kEngine) / sizeof(kEngine[0]), &options);
 }

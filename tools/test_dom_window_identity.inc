@@ -133,6 +133,13 @@ static bool identity_nav_allow(void *opaque, const os64_dom_frame_nav_request_t 
  * which is then removed; B navigates to a document of the page's origin; D
  * and E are removed, E with G, a frame inside it. Jobs wait on the page's
  * pP; settled after it all. */
+/* A realm's performance.memory, kept as `mi` and its numbers as `mem`;
+ * `readMem` is its own code reading them again, which a realm keeps once
+ * it is retired. */
+#define MEMORY_READ "globalThis.readMem=()=>{const m=performance.memory;" \
+    "return [m.usedJSHeapSize,m.totalJSHeapSize,m.jsHeapSizeLimit].join()};" \
+    "globalThis.mi=performance.memory;globalThis.mem=readMem();"
+
 static void identity_retired_cases(void)
 {
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
@@ -143,6 +150,23 @@ static void identity_retired_cases(void)
             "globalThis.pQ=new Promise(r=>globalThis.settleQ=r);globalThis.pageCb=()=>log.push('pageCb');"
             "for(const g of [B,C,D,E]){g.log=log;g.pP=pP;g.pQ=pQ;g.pageCb=pageCb}",
             "retired: the page's promise and log");
+        /* performance.memory is the runtime's, and a page is one runtime
+         * (IFRAME.md § 2): every frame, the sandboxed one too, reads the
+         * page's sample, each through a MemoryInfo of its own realm. Each
+         * reads in its own realm (another origin's members are refused to
+         * the page) on a clock that stands still, so one sample serves
+         * all. */
+        for (unsigned i = 0; i < 5; i++)
+            realm_script(ce_realms[i], MEMORY_READ, "retired: a frame reads performance.memory");
+        realm_script(ce_realms[0],
+            "for(const g of [B,C,D,E]){assert(g.mem===mem,'every frame reads the page\\'s heap: '+g.mem+' '+mem);"
+            "assert(Object.getPrototypeOf(g.mi)!==Object.getPrototypeOf(mi),'its MemoryInfo is its realm\\'s')}"
+            /* Chrome makes it in the receiver's realm, whichever realm's
+             * getter is called (kit perf_memory pm_xrealm.html). */
+            "{const get=w=>Object.getOwnPropertyDescriptor(w.Performance.prototype,'memory').get;"
+            "assert(Object.getPrototypeOf(get(C).call(performance))===Object.getPrototypeOf(mi),'the frame\\'s getter on ours');"
+            "assert(Object.getPrototypeOf(get(window).call(C.performance))===Object.getPrototypeOf(C.mi),'ours on the frame\\'s')}",
+            "retired: every frame reads the page's memory");
         realm_script(ce_realms[2],
             "globalThis.keptDoc=document;"
             "globalThis.oldRead=()=>({w:window===PC,s:self===PC,g:globalThis===PC,d:document===keptDoc,"
@@ -190,11 +214,12 @@ static void identity_retired_cases(void)
          * proxy, which shows the NEW window: its document same origin, a
          * SecurityError across origins; its own document is the old one,
          * with no view. A bare setTimeout is held to the window shown
-         * (SecurityError across origins); same origin Chrome takes it and
-         * runs nothing, where the old window refuses it (DEBTS.md, a retired
-         * window's acts). Another window of its origin is the old code's to
-         * read, the page's document included (kit chrome_f36_retired.txt,
-         * `rt_a navigated doc t`). */
+         * (SecurityError across origins); same origin it is taken and runs
+         * nothing, in Chrome and here (kit chrome_f36_retired.txt,
+         * `rt_a navigated timer t`: libdom timer.c timer_set). Another
+         * window of its origin is the old code's to read, the page's
+         * document included (kit chrome_f36_retired.txt, `rt_a navigated
+         * doc t`). */
         realm_script(ce_realms[0],
             "{let r=C.oldRead();assert(r.w&&r.s&&r.g,'the old code\\'s window is the proxy');"
             "assert(r.d&&r.v===null,'its document is its own, with no view: '+r.d+' '+(r.v===PC?'PC':String(r.v)));"
@@ -206,7 +231,7 @@ static void identity_retired_cases(void)
              * live caller is refused, and given focus as one is (kit
              * chrome_f36_retired.txt, `rt_a navigated <act> X`). */
             "assert(B.oldX()==='SecurityError,SecurityError,SecurityError,SecurityError,ok','across origins: '+B.oldX());"
-            "assert(r.t==='InvalidStateError','same origin: a bare setTimeout acts on the old window: '+r.t);"
+            "assert(r.t==='set','same origin: a bare setTimeout is taken: '+r.t);"
             "assert(r.pd==='read','another window of its origin read: '+r.pd);}"
             "C.reg();PC.pP=pP;PC.log=log;",
             "retired: a navigated-away realm's code reads its window and document");
@@ -248,6 +273,7 @@ static void identity_retired_cases(void)
             "assert(got.length===2&&got[0][0]==='old'&&got[0][1]==='null'&&got[1][0]==='self'&&got[1][1]==='PA'&&"
             "got[0][2]===got[1][2],'the old code\\'s post: '+JSON.stringify(got));got.length=0;",
             "retired: a navigated-away poster's message has no source and keeps its origin");
+        realm_script(n2.binding->realm, MEMORY_READ, "retired: the new document reads performance.memory");
         realm_script(n2.binding->realm,
             "globalThis.keptN=document;globalThis.workN=async()=>{await pP;log.push('new')};"
             "globalThis.addNew=()=>log.push('newThen');"
@@ -278,6 +304,12 @@ static void identity_retired_cases(void)
               d_browsing_context_discard(c[3], c[3]->generation, &out) == OS64_JS_OK &&
               d_browsing_context_discard(c[4], c[4]->generation, &out) == OS64_JS_OK,
               "retired: C (now N2), D and E removed");
+        /* A removed frame's own code still reads performance.memory: the
+         * page's sample, timed by the page's clock. */
+        realm_script(ce_realms[0],
+            "{const now=readMem();for(const g of [D,E,keptW])"
+            "assert(g.readMem()===now,'a removed frame reads the page\\'s heap: '+g.readMem()+' '+now);}",
+            "retired: a removed frame's memory is the page's");
         /* Chrome's kept window after its removal: closed, no parent, top or
          * frame element, its document kept with no view, its address the
          * document's; its eval and its own code still answer. */

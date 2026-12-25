@@ -27,10 +27,11 @@ typedef struct os64_dom_context os64_dom_context_t;
 /* ORIGINS. A binding made through this header carries an immutable origin
  * that every cross-origin check reads. That origin is separate from the
  * document's URL and base. A tuple origin must be canonical (the one
- * way_origin_of makes). An opaque origin is a token this cluster issued:
- * equal tokens are one origin and distinct tokens are two. A token is this
- * cluster's alone and carries no mark that says so, so a token from another
- * cluster is a misuse the call cannot detect. Copying a token is how an
+ * way_origin_of makes). An opaque origin is a token this cluster issued, or
+ * a host token (os64_dom_host_opaque_origin, below): equal tokens are one
+ * origin and distinct tokens are two. A cluster's token is this cluster's
+ * alone and carries no mark that says so, so a token from another cluster
+ * is a misuse the call cannot detect. Copying a token is how an
  * inherited origin is spelled. False when the cluster is poisoned, drained or
  * out of tokens; *out is unchanged then. The token carries no file mark
  * (way_origin_t's `file`). */
@@ -41,6 +42,16 @@ bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *, way_origin_t *out);
  * other opaque origin's does not). `of` may be `out`. False as above, and
  * for a NULL `of`. */
 bool os64_dom_cluster_opaque_origin_for(os64_dom_cluster_t *, const way_origin_t *of, way_origin_t *out);
+/* A HOST TOKEN: an opaque origin for a document whose origin must be one
+ * identity before any cluster or binding exists for it, as a page its
+ * response sandboxes is, whose requests begin before its first script
+ * runs. Issued process-wide and atomically from the ids with
+ * OS64_DOM_HOST_TOKEN_BIT set, which no cluster issues (a cluster's own stop
+ * below it), so it equals no other document's origin; any cluster takes it
+ * as a binding's origin as it takes its own tokens. No file mark. False
+ * once the space is spent; *out is unchanged then. Any thread. */
+#define OS64_DOM_HOST_TOKEN_BIT ((uint64_t)1 << 63)
+bool os64_dom_host_opaque_origin(way_origin_t *out);
 
 /* os64_dom_create_in_realm with an origin: the ROOT document's binding. Same
  * ownership contract: refusal before `consumed` leaves document and state with
@@ -400,6 +411,16 @@ bool os64_dom_context_removed(const os64_dom_context_t *);
  * context to look for, and one that sees it rise asks
  * os64_dom_context_removed of the contexts it holds. */
 uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *);
+/* How many acts the cluster has answered quietly because a window had
+ * retired, ever: every quiet answer the owner's door gave (a removed or
+ * navigated window's member answering its inert row: 0, null, "", an
+ * object, or Chrome's own throw), and every callback made in a retired
+ * realm that a registration refused without a word (a listener's add
+ * included). A removal (removeEventListener and its kin, a handler set to
+ * null), a read that asks no door, and a member that goes on as a live
+ * window's (an observer made, a walk, a microtask queued for a live
+ * window) are not counted. A host's reading shows it when it is not 0. */
+uint64_t os64_dom_cluster_quiet_acts(const os64_dom_cluster_t *);
 /* The parent (NULL at a root). A discarded context keeps the parent it had. */
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *);
 os64_dom_context_t *os64_dom_context_top(const os64_dom_context_t *);

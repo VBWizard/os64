@@ -3886,32 +3886,6 @@ function collatorSlots(locales, options) {
     const make = () => slots(COLLATORS, new Collator(locales, options));
     return locales === undefined && options === undefined ? defaultSlots('collator', make) : make();
 }
-// Array.prototype.toLocaleString (§ 19.5.1): each element's own
-// toLocaleString, given the locales and options. An array already being
-// written (one that holds itself, at any depth) writes as nothing, as V8's
-// and SpiderMonkey's do ([1, a] is "1,"), where recursing would overflow
-// the stack.
-const LOCALE_JOINS = [];
-let localeJoinDepth = 0;
-function arrayToLocaleString(locales, options) {
-    const array = ToObject(this);
-    for (let i = 0; i < localeJoinDepth; i++) if (LOCALE_JOINS[i] === array) return '';
-    put(LOCALE_JOINS, localeJoinDepth++, array);
-    try {
-        const len = ToLength(array.length), out = [];
-        for (let k = 0; k < len; k++) {
-            const element = array[k];
-            if (element === undefined || element === null) { push(out, ''); continue; }
-            const f = element.toLocaleString;
-            if (typeof f !== 'function') throw new TypeError_('toLocaleString is not a function');
-            push(out, ToString(apply(f, element, [locales, options])));
-        }
-        return join(out, ',');
-    } finally {
-        put(LOCALE_JOINS, --localeJoinDepth, undefined);
-    }
-}
-
 // ── The Intl object ─────────────────────────────────────────────────────
 const Intl = {};     // script-visible: its properties are defined, below
 defineProperty(Intl, toStringTag, {__proto__: null, value: 'Intl', writable: false, enumerable: false, configurable: true});
@@ -3943,7 +3917,6 @@ method(StringProto, 'localeCompare', methodOf(function (that, locales, options) 
     const s = ToString(this), t = ToString(that);
     return compareStrings(collatorSlots(locales, options), s, t);
 }), 1);
-method(Array_.prototype, 'toLocaleString', methodOf(arrayToLocaleString), 0);
 // toLocaleUpperCase and toLocaleLowerCase (§ 19.1.2-3): the locales are
 // validated, and every locale the data holds cases as the engine's
 // locale-free mapping does (Turkish, Azeri and Lithuanian, which case

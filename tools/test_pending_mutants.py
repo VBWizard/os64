@@ -167,7 +167,7 @@ mutants = [
     ('scroll-reads-ask-for-boxes', GEOMETRY,
      '                                  : magic == G_SCROLL_LEFT || magic == G_SCROLL_TOP ? OS64_DOM_NEED_REACH',
      '                                  : magic == G_SCROLL_LEFT || magic == G_SCROLL_TOP ? OS64_DOM_NEED_BOXES', [DOM]),
-    ('the-need-not-passed', GEOMETRY, '    out->need = need;', '    (void)need;', [DOM, SCRIPTS]),
+    ('the-need-not-passed', GEOMETRY, '    out->need = need;\n    // Foreign', '    (void)need;\n    // Foreign', [DOM, SCRIPTS]),
     ('a-reach-read-kept-with-a-transform', YONDER,
      '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
      '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',

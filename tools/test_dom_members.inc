@@ -277,7 +277,9 @@ static void members_computed_departed_cases(void)
             "assert(got(()=>String(keptCs))==='[object CSSStyleDeclaration]','String(): '+got(()=>String(keptCs)));"
             "assert(got(()=>keptCs.mine)===7&&got(()=>keptCs.then)===undefined,'an expando and a then probe');"
             "var now=got(()=>typeof keptCs.color);"
-            "assert(before==='string'&&now==='throws InvalidStateError','a name asks the binding: '+before+' / '+now);",
+            /* The departed window has no style provider and is retired: its
+             * door answers the row, "" (libdom view.c no_style). */
+            "assert(before==='string'&&now==='string'&&got(()=>keptCs.color)==='','a name asks the binding: '+before+' / '+now);",
             "members: a departed frame's computed declaration");
     }
     child_install_close(&f, policy);

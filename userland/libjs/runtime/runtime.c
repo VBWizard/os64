@@ -276,6 +276,22 @@ static JSOwnerStatus owner_ticket_realm(const os64_js_runtime_t *runtime, JSOwne
     return JS_OWNER_OK;
 }
 
+/* What the engine still counted given out once it had freed everything
+ * (patch 0068's report), after a teardown whose leak report is clean. The
+ * suites build with OS64_JS_TEARDOWN_CHECK and stop on a remainder: a
+ * count gone wrong, or, where blocks are not tracked, a value or string
+ * the embedder never freed. A shipped program carries on, since those
+ * bytes are not worth a crash at a page's close. */
+static void teardown_checked(const JSPortAllocator *allocator)
+{
+#ifdef OS64_JS_TEARDOWN_CHECK
+    if (allocator->engine_left_at_teardown != 0)
+        jsport_fatal("engine blocks still counted at runtime teardown", __FILE__, __LINE__);
+#else
+    (void)allocator;
+#endif
+}
+
 static os64_js_realm_t *primary(os64_js_runtime_t *runtime)
 {
     return runtime != NULL ? &runtime->realms[0] : NULL;
@@ -1661,6 +1677,7 @@ static os64_js_status_t create_with_teardown(const os64_js_config_t *config,
             ? &jsport_tracked_malloc_functions : &jsport_malloc_functions, &runtime->allocator);
     if (runtime->engine != NULL) {
         JS_SetMemoryLimit(runtime->engine, runtime->allocator.allocation_limit);
+        JS_SetMallocUsedAtTeardown(runtime->engine, &runtime->allocator.engine_left_at_teardown);
         JS_SetMaxStackSize(runtime->engine, limits->stack_bytes);
         JS_SetRuntimeOpaque(runtime->engine, runtime);
         JS_SetCollectorClock(runtime->engine, os64_js_ledger_now);
@@ -1673,7 +1690,10 @@ static os64_js_status_t create_with_teardown(const os64_js_config_t *config,
             JS_FreeValue(realm->context, realm->promise_then);
             JS_FreeContext(realm->context);
         }
-        if (runtime->engine != NULL) JS_FreeRuntime(runtime->engine);
+        if (runtime->engine != NULL) {
+            JS_FreeRuntime(runtime->engine);
+            teardown_checked(&runtime->allocator);
+        }
         /* Construction owns no caller handles; leftovers here are an invariant
          * failure, not the binding-leak exception selected for normal destroy. */
         if (runtime->allocator.blocks != NULL)
@@ -4169,6 +4189,16 @@ JS_PUBLIC size_t os64_js_heap_bytes(const os64_js_runtime_t *runtime)
     return runtime != NULL ? runtime->allocator.charged_bytes : 0;
 }
 
+JS_PUBLIC size_t os64_js_heap_used(const os64_js_runtime_t *runtime)
+{
+    return runtime != NULL && runtime->engine != NULL ? JS_GetMallocUsed(runtime->engine) : 0;
+}
+
+JS_PUBLIC size_t os64_js_heap_limit(const os64_js_runtime_t *runtime)
+{
+    return runtime != NULL ? runtime->allocator.allocation_limit : 0;
+}
+
 JS_PUBLIC void os64_js_collector(const os64_js_runtime_t *runtime, os64_js_collector_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
@@ -5720,10 +5750,13 @@ JS_PUBLIC void os64_js_destroy_report(os64_js_runtime_t *runtime,
             report->reclaimed_bytes = runtime->allocator.live_bytes;
         }
         runtime->engine = NULL;
+        // A leak has its own report; a clean teardown counts nothing left.
+        if (!leaked) teardown_checked(&runtime->allocator);
 
         jsport_allocator_reclaim(&runtime->allocator);
     } else {
         JS_FreeRuntime(runtime->engine);
+        teardown_checked(&runtime->allocator);
     }
     /* Native metadata remains valid through engine finalizers and tracked
      * bailout. Its independent host allocation ends after that unwind. */

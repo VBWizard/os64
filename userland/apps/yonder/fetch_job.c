@@ -1118,7 +1118,7 @@ static int64_t blob_answer(const yonder_fetch_job_t *job, const way_request_t *r
                            uint64_t max_body, yonder_fetched_t *got)
 {
     if (job->blob == NULL)
-        return network_error(got, "a blob: URL that names nothing here (revoked, never made, or another page's)");
+        return network_error(got, "a blob: URL that names nothing here (revoked, never made, or another origin's)");
     if (!os64_streq(r->method, "GET"))
         return network_error(got, "a blob: URL fetched with a method other than GET");
     size_t len = os64_dom_blob_length(job->blob);

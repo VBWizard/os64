@@ -931,7 +931,7 @@ static JSValue node_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, c
         // 0 with no box, as for a detached image or one not rendered.
         os64_dom_geometry_t box;
         if (dom->geometry == NULL) return JS_NewInt32(ctx, 0);
-        if (!d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box)) return JS_EXCEPTION;
+        if (d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN) return JS_EXCEPTION;
         return JS_NewInt32(ctx, !box.boxed ? 0 : magic == N_IMAGE_X ? box.layout_x : box.layout_y);
     }
     case N_ZOOM: return JS_NewFloat64(ctx, 1);

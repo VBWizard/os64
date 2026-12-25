@@ -957,10 +957,10 @@ count for a frame's table), so a frame laid out between two of its root's
 layouts leaves the root's graft as it was. A table's character sets
 (`WebFontSets`, 340 KiB) are made when one of its faces first has a range
 to meet (`webfonts_sets_make`). A frame's source is asked for as its
-document: its origin (`request_origin`), its blob store (`page_blobs`,
-through its member, `page_host`, since a restage gives the frame's Page a
-serial its member does not have; a frame's pictures and sheets take theirs
-the same way), its own address as the referrer (`hooks_ask_from`).
+document: its origin (`request_origin`), its blob entries
+(`yonder_scripts_blob_take`, as the frame's document, through its member,
+`page_host`, since a restage gives the frame's Page a serial its member
+does not have; a frame's pictures and sheets take theirs the same way), its own address as the referrer (`hooks_ask_from`).
 `page_host` is the one door from a Page to its host: a sheet's and a
 preload's `load` and `error` are owed through it (`sheet_owe`,
 `preloads_tell`), and its adoptions are read through it (`sheets_adopted`,
@@ -1717,6 +1717,96 @@ frame-only steps once the head arrives:
   (`tools/test_yonder_frames_sandbox.inc`), the sandbox mutants of
   `tools/test_yonder_frame_scripts_mutants.py`, and
   `tools/pages/frames-sandbox.html` read by eye.
+
+  **As built, F3.19 (F.21.30 and F.21.31): the sandbox a response asks
+  for.** A document's response can sandbox it: `Content-Security-Policy:
+  sandbox <tokens>` refuses what the attribute's value would, through the
+  attribute's own parser. libway hears it on the leg (`load.c`
+  `leg_header`, `way_csp_sandbox_hear`, pure, in `sandbox.c`): only a
+  header named `Content-Security-Policy` counts, never the Report-Only one;
+  a header is split on `,` into policies and each policy on `;` into
+  directives, a directive's name is its first run of non-space matched
+  whole and without case (`sandboxed` and `sandbox-x` are not it), the
+  first `sandbox` directive of a policy is read and later ones in it are
+  not, and every policy's and every header line's refusals are unioned, as
+  Chrome 159 unions them (the kit's f319 captures). A header line past the
+  fetch layer's 8 KB arrives with no value, and a line that could not be
+  read sandboxes with no allowances (`WAY_SANDBOX_ALL`; DIVERGENCES.md). A
+  redirect's word is set aside at the hop (`hop_ask`, beside the opener
+  policy's lines) and the final head's is the head's
+  (`way_head_t.sandbox`); a load that stops at a redirect shows that
+  head's. A page load never asks the cache and sends no validators, so no
+  word is ever read from a stored head; a 304 sent to one anyway is shown
+  as the page it is, with its own word. THE MAKER is one function,
+  `way_sandbox_document(holder, attribute, response)` (`way/sandbox.h`):
+  what the holder passes down, ORed with the attribute's parse, ORed with
+  the response's word, so the stricter of the three wins flag by flag and
+  no header can lift what an attribute or a holder refuses. A frame's
+  snapshot is its first two (`frame_sandbox_word`) and its head ORs in the
+  third (`frame_load_step`), so every commit path after the head gives the
+  Page the whole word as F3.3b's path gave it the snapshot; the frames a
+  document holds take that whole word as their holder's. A page is held by
+  nothing and has no attribute: its word is its response's alone, taken at
+  its head before its parse begins, its first subresource is asked for or
+  its host is made (`stream_take_word`), and the next document's word is
+  that document's response's, so a navigation from a sandboxed page is not
+  sandboxed and a reload is again. A page from a file takes 0. A page's
+  word reads where a frame's does: its origin is opaque (`page_origin`),
+  its own requests ask as an opaque origin with no Referer
+  (`request_origin`, `request_referrer`), its scripts' too
+  (`yonder_scripts_requester`, which answers one equal to nothing for a
+  `src` script asked for before the binding is made), as do the
+  navigations it asks, a script's and a person's (`page_referrer_address`,
+  `page_navigation_from`), its own reload and a form's reply it sends
+  again (`reload_as`, `resend_form`; Chrome 159 asks that reload
+  cross-site, the kit's f319 t_rl3), a person's Save of a link on it
+  (`download_ask_page`), an attachment it navigates to (asked as the trip
+  that found it was, `g.stream.page.asked`, as Chrome 159's one request is:
+  the kit's f319 t_att_sa, cross-site with no Referer), and its media elements, each Range request
+  included (`media_origin`, through `script_requester`; yonder asks for no
+  favicon, and has no EventSource, WebSocket or beacon to ask with), its binding is given a fresh opaque origin of
+  its cluster (scripts.c `frames_origin`), its scripts, `<noscript>` and
+  `(scripting)` follow the word (`stream_runs_scripts`, `page_scripting`),
+  a `javascript:` address in it runs nothing without `allow-scripts`
+  (`yonder_scripts_address`, the door the page's `javascript:` link
+  reaches, as Chrome 159 runs none), its `<meta http-equiv=refresh>` is neither followed nor
+  offered without `allow-scripts` (`refresh_if_declared`, as Chrome 159
+  refuses the redirect), and `window.open`, forms (a person's submission
+  before its validation and its submit event) and the modals are refused
+  as in a frame. Its mixed content is judged by its address, as Blink
+  judges an opaque origin by the one it was made from: an https page whose
+  word refuses an origin prohibits the http requests of its scripts, its
+  sheets, its CORS pictures and its media (each Range request included),
+  its workers' and its frames' loads, as it did with no word
+  (`page_precursor_prohibits_mixed`, carried as
+  `way_request_t.prohibits_mixed`, `yonder_media_request_t.prohibits_mixed`
+  and `way_frame_load_t.prohibits_mixed` into `way_frame_mixed`'s
+  `prohibited`); a frame's opaque origin is not
+  judged so (DEBTS.md). Autofocus stays a frame's rule: Chrome 159
+  focuses an `autofocus` control in a page its response sandboxes and
+  refuses it in a sandboxed frame as a cross-origin subframe's. With
+  `frames = off` the standalone binding has no opaque origin to give, so a
+  page whose word refuses an origin parses with scripting off and gets no
+  host at all (`stream_wants_host`): closed, never run with the origin it
+  asked not to have. Every response whose word refuses something is said
+  on the page's record (`sandbox_said`: `sandbox <address>` and the tokens
+  it is without), and the frames-off closing of a page whose scripts
+  setting is on in one `FAILED sandbox` line beside it. Kept differences, each a DEBTS.md row: a worker's script
+  response is not read, the rest of CSP is not enforced, and
+  `allow-downloads` is read by nothing. Cases:
+  `tools/test_way_sandbox_host.sh` (the header's parse and the maker),
+  `tools/test_way_fetch_host.sh` (the leg, the redirect, the cache, the
+  304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`
+  (`tools/test_yonder_csp_sandbox.inc`, both frames modes: a page and a
+  frame its response sandboxes, the doors, the adversary's four pages,
+  Back to a sandboxed page, its mixed content and its data: worker, and
+  the origin of its `src` script, media, form, script navigation, reload
+  and a person's Save); `tools/test_yonder_media_threads_host.sh` (a media
+  session's fetch asks as its request's origin and Referer);
+  the `csp-*` mutants of `tools/test_way_sandbox_mutants.py` and
+  `tools/test_yonder_csp_sandbox_mutants.py`; and
+  `tools/pages/frames-csp-sandbox.html` (served by `tools/pages_serve.py`,
+  whose `?csp=` sends the line) read by eye.
 - **`srcdoc`** is a document from a string: a stream fed from memory, no
   request, with the parent's origin unless the sandbox makes it opaque,
   and the inherited base URL used for relative references. That mechanism
@@ -1737,7 +1827,9 @@ F.7.7 says whether it is wired). `way_frame_bounds` takes the
 frame's chain length and the frames with a Page in the tree, and answers
 `too-deep` past `WAY_FRAME_DEPTH_MAX` (8) before `too-many` at
 `WAY_FRAME_TREE_MAX` (64). `way_frame_mixed` runs before each hop, the
-first request and every redirect target, against the chain.
+first request and every redirect target, against the chain, and against
+the caller's `prohibited` for what the chain's origins cannot say (an
+opaque origin made for an https page).
 `way_frame_framing` reads the final head: every enforced
 `Content-Security-Policy` policy with `frame-ancestors` must match every
 document of the chain, and only when none has it does `X-Frame-Options`
@@ -2964,9 +3056,10 @@ document shown now, its entry held to that document (window.c
 the old document's address and navigates nothing (DIVERGENCES.md). After a
 navigation the old code's own names (`window`, `self`, `globalThis`)
 are the frame's proxy, which shows the new window, while its bare
-`document` is its own old document and a bare `setTimeout` acts on the
-old window (core.c `d_member_callback`; DIVERGENCES.md names the one call
-Chrome answers otherwise).
+`document` is its own old document and a bare `setTimeout` is the old
+window's, taken and never run as Chrome takes it (core.c
+`d_member_callback`, timer.c `timer_set`; DIVERGENCES.md names the one
+call Chrome answers otherwise).
 
 **Its jobs** (libjs runtime.c, the table above `job_eligible`). A promise
 job whose incumbent is retired runs either way; one whose owner or entry
@@ -2990,7 +3083,7 @@ runs after its page.
 | `postMessage` on a live window's own method (message.c) | posted; `source` its proxy while its context shows its document, null after; `origin` its own | `pm`, `reply` |
 | `window.open` called on a live window (window_open.inc) | the open asked as that window's own (the entry's popups and sandbox question); the handle readable by origin | `open` |
 | timers, rAF, idle callbacks, `queueMicrotask`, listeners, handlers, observers, a media session's action handler on a live window | taken with a live call's answer, and never run: a callback whose realm or incumbent has retired is not queued, and an observer or a handler keeps it to be refused at its call; a NodeFilter throws Chrome's Error, "The provided callback is no longer runnable." (`chrome_f36b_ce.txt`); `customElements.define` refuses (DEBTS.md) (report.c `d_capture_retired`; libjs runtime.c `realm_call` refuses one whose realm retired after it was registered) | `chrome_f36b.txt`, the `A` rows |
-| the same on its own window, a Worker | refused (InvalidStateError), where Chrome takes the call and never runs it: DEBTS.md, "A retired realm's code is refused what Chrome takes and never runs" | `timer`, `worker` |
+| the same on its own window | answered as Chrome answers and never run (F36B's second PR): a timer, a frame or an idle callback is 0 and queues nothing, a listener add stores nothing, a handler set sets nothing, an observer is made and never delivers, the window's own `queueMicrotask` queues none of its own callbacks (and runs a live window's: libdom browsing.c `queue_callback`). The timer, the frame, the idle callback and the handler set are the owner's door's INERT answers (internal.h § THE OWNER'S DOOR, the inert table `inert_rows.txt`); the observer is made through `d_owner_look`; a listener add and a microtask of the retired realm's own are taken and dropped without a throw for their callback's realm (report.c `d_capture_retired`); a timer or a microtask the retired realm's own code sets on its window, whose incumbent no capture holds, is taken and queues nothing (timer.c `timer_set`, browsing.c `queue_callback`) | `chrome_f36w.txt`, the `R` rows; `chrome_f36w_mq.txt`; `chrome_f36_k4.txt`, `gtimer` and `gmicro` |
 
 **Cases.** libjs: `removal.h` (the job table, kind by kind, the close)
 and `settings_bridge.h` (the origin query beside the settings query).

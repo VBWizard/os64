@@ -383,6 +383,19 @@ page's script can see them.
   `chrome_f315.txt`, `fi`), and for an address of a scheme it does not
   know aborts it and keeps it, as after a 204 (`ex`). yonder's other
   refusals before the start were not captured.
+- **A `Content-Security-Policy` line too long to read sandboxes with no
+  allowances.** libfetch reads a header line of `HTTP_LINE_MAX` (8256
+  bytes) at most and offers a longer one by name with no value; yonder
+  cannot tell what such a line allows, so a document whose response
+  carries one is sandboxed with every flag (`way_csp_sandbox_hear`,
+  IFRAME.md § Sandbox, as built in F3.19). Chrome 159 reads the line and
+  honours its allowances at 12 KB and at 68 KB (the frames-f3 kit's f319
+  captures; about 290 KB is a network error there), so a page sent a
+  sandbox line between the two sizes runs its scripts, or keeps its
+  origin, in Chrome and not in yonder. Failing closed was chosen over
+  raising the line limit for one header: a refusal a page did not ask for
+  breaks the page, while an allowance it did not ask for would be the
+  escape the sandbox exists to stop.
 - **The parser's iframe with no `src`, or `about:blank`, hears its `load`
   where the parse stops, not where the iframe is.** Other browsers fire
   that `load` at the insertion: inside the call for a script's, and, for
@@ -449,6 +462,15 @@ page's script can see them.
   frame, where Chrome reads the old document's address and navigates
   nothing (`kept Location href`, `kept Location hash set`).
 
+- **A removed frame's window keeps every interface object**, as Firefox's
+  does: `frames[0].XMLHttpRequest`, read after the frame was removed, is
+  the constructor it was. Chrome 159 answers `undefined` for an interface
+  object the page never read while the frame lived and the constructor for
+  one it did (Blink installs them on first read, frames-f3 kit
+  `chrome_f36b.txt`'s U rows), which is when the read happened, not
+  anything a page can rely on. What the kept constructor makes then
+  answers as Chrome's own kept constructors do, with the retired window's
+  inert rows (libdom `inert_rows.txt`, internal.h § the owner's door).
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The
   standard sets no number and other browsers allow more (Firefox 16 MiB).

@@ -644,6 +644,10 @@ idlharness.any.html	Performance interface: calling clearMarks(optional DOMString
 idlharness.any.html	Performance interface: calling clearMeasures(optional DOMString) on performance with too few arguments must throw TypeError
 idlharness.any.html	Performance interface: calling mark(DOMString, optional PerformanceMarkOptions) on performance with too few arguments must throw TypeError
 idlharness.any.html	Performance interface: calling measure(DOMString, optional (DOMString or PerformanceMeasureOptions), optional DOMString) on performance with too few arguments must throw TypeError
+idlharness.any.html	Performance interface: operation clearMarks(optional DOMString)
+idlharness.any.html	Performance interface: operation clearMeasures(optional DOMString)
+idlharness.any.html	Performance interface: operation mark(DOMString, optional PerformanceMarkOptions)
+idlharness.any.html	Performance interface: operation measure(DOMString, optional (DOMString or PerformanceMeasureOptions), optional DOMString)
 idlharness.any.html	Performance interface: performance must inherit property "clearMarks(optional DOMString)" with the proper type
 idlharness.any.html	Performance interface: performance must inherit property "clearMeasures(optional DOMString)" with the proper type
 idlharness.any.html	Performance interface: performance must inherit property "mark(DOMString, optional PerformanceMarkOptions)" with the proper type
@@ -670,6 +674,10 @@ idlharness.any.html	Stringification of mark
 idlharness.any.html	Stringification of measure
 idlharness.any.html	idl_test setup
 idlharness.any.html	idl_test validation
+idlharness.any.worker.html	Performance interface: operation clearMarks(optional DOMString)
+idlharness.any.worker.html	Performance interface: operation clearMeasures(optional DOMString)
+idlharness.any.worker.html	Performance interface: operation mark(DOMString, optional PerformanceMarkOptions)
+idlharness.any.worker.html	Performance interface: operation measure(DOMString, optional (DOMString or PerformanceMeasureOptions), optional DOMString)
 invoke_with_timing_attributes.html	performance.mark should throw if used with timing attribute connectEnd
 invoke_with_timing_attributes.html	performance.mark should throw if used with timing attribute connectStart
 invoke_with_timing_attributes.html	performance.mark should throw if used with timing attribute domComplete

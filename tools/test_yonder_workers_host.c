@@ -122,6 +122,7 @@ struct os64_dom {
     uint32_t waiting;               // the tokens whose answers are owed, a bit each
     uint32_t own;                   // a "port" worker's lane, given by its link
     uint32_t owed;                  // a lane whose close it owes, 0 for none
+    bool revoked;                   // its blob URLs revoked (os64_dom_blob_revoke_own)
 };
 
 static int s_runtimes, s_doms, s_stores, s_spinning;
@@ -387,11 +388,15 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *, const char 
     heard(opaque, "missingThing");
     heard(opaque, "missingThing");
 }
+// A member a platform object lacked, a constructor's, and two the window's
+// census leaves out: a name a page made up and `then`.
 void os64_dom_set_member_miss(os64_dom_t *dom, void (*heard)(void *, const char *, const char *, bool), void *opaque)
 {
     (void)dom;
-    (void)heard;
-    (void)opaque;
+    heard(opaque, "WorkerNavigator", "connection", false);
+    heard(opaque, "URL", "zzStatic", true);
+    heard(opaque, "WorkerNavigator", "_mine", false);
+    heard(opaque, "WorkerLocation", "then", false);
 }
 
 bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap)
@@ -538,6 +543,7 @@ void os64_dom_drain(os64_dom_t *dom) { (void)dom; }
 void os64_dom_free(os64_dom_t *dom)
 {
     check(dom->runtime == NULL, "a worker's binding is freed after its runtime");
+    check(dom->revoked, "a worker's blob URLs are revoked before its binding is freed");
     free(dom);
     __atomic_sub_fetch(&s_doms, 1, __ATOMIC_ACQ_REL);
 }
@@ -553,6 +559,21 @@ void os64_dom_blob_store_free(os64_dom_blob_store_t *store)
 {
     if (store != NULL)
         __atomic_sub_fetch(&s_stores, 1, __ATOMIC_ACQ_REL);
+}
+// A worker's binding names its blob URLs as its token (a stand-in for an
+// opaque identity: the window must pass on what the binding says), and
+// revokes them at its end while the record still holds the store.
+#define BLOB_AS_ID(token) (0x5000u + (uint64_t)(token))
+bool os64_dom_blob_origin(os64_dom_t *dom, way_origin_t *out)
+{
+    *out = (way_origin_t){.opaque = true, .id = BLOB_AS_ID(dom->token)};
+    return true;
+}
+void os64_dom_blob_revoke_own(os64_dom_t *dom)
+{
+    check(!dom->revoked && __atomic_load_n(&s_stores, __ATOMIC_ACQUIRE) > 0,
+          "a worker's blob URLs are revoked once, while the store is held");
+    dom->revoked = true;
 }
 
 // ── The window ──────────────────────────────────────────────────────────
@@ -731,6 +752,7 @@ typedef struct {
     os64_dom_link_t token;
     uint64_t relay, job;
     bool import;
+    uint64_t blob_as;               // an import's: the id it takes blob: entries as
     char url[64], referrer[64], worker_url[64], method[8], body[16], headers[16];
     yonder_fetch_pipe_t *pipe;
 } Asked;
@@ -759,14 +781,15 @@ static uint64_t env_request(void *opaque, os64_dom_t *owner, os64_dom_link_t tok
 }
 
 static uint64_t env_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
-                           const char *worker_url, const char *url)
+                           const char *worker_url, const way_origin_t *blob_as, const char *url)
 {
     (void)opaque;
     (void)owner;
     if (s_pool_gone || s_nasked == sizeof(s_asked) / sizeof(s_asked[0]))
         return 0;
     Asked *a = &s_asked[s_nasked++];
-    *a = (Asked){.token = token, .relay = relay, .job = ++s_jobs, .import = true};
+    *a = (Asked){.token = token, .relay = relay, .job = ++s_jobs, .import = true,
+                 .blob_as = blob_as != NULL && blob_as->opaque ? blob_as->id : 0};
     snprintf(a->url, sizeof(a->url), "%s", url);
     snprintf(a->worker_url, sizeof(a->worker_url), "%s", worker_url);
     return a->job;
@@ -974,7 +997,12 @@ static void case_echo(yonder_workers_t *w)
     free(late);   // a refused pack stays the poster's
     expect_end(w, t, false, "a terminated worker ends, not failed");
     check(said("fact worker http://test/echo.js: ran "), "its record line is said at its end");
-    check(said("missing global: missingThing x2"), "the names its script missed are said, with their times");
+    check(said("missing worker-global: missingThing x2"),
+          "the names its script missed are said, with their times, the worker's realm in their kind");
+    check(said("missing worker-member: WorkerNavigator.connection x1") &&
+              said("missing worker-member: URL::zzStatic x1"),
+          "a member its script missed is said as the window's are named, the worker's realm in its kind");
+    check(!said("_mine") && !said(".then"), "a member the window's census leaves out, a worker's leaves out too");
 }
 
 // An uncaught error is the owner's to hear, with where it was made and the
@@ -1227,6 +1255,8 @@ static void case_import(yonder_workers_t *w)
     check(wait_asked(w, 1), "an import reaches the window");
     check(s_asked[0].import && strcmp(s_asked[0].url, "http://test/i.js") == 0 &&
           strcmp(s_asked[0].worker_url, "http://test/w.js") == 0, "it names the script and the worker");
+    check(s_asked[0].blob_as == BLOB_AS_ID(t),
+          "it takes a blob: entry as the origin the worker's binding names its URLs as");
     yonder_workers_imported(w, t, s_asked[0].relay, true, strdup("x=1"), 3, "http://other/i.js", true);
     check(hear(w, kOwner, "I:1:x=1:http://other/i.js:1"), "the imported script reaches the worker, muted");
     yonder_workers_terminate(w, t);

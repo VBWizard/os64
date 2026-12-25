@@ -305,7 +305,8 @@ What is counted and what is not:
   instance too: `JSON.stringify` of a value holding a `URLSearchParams`
   or a `DOMException` makes a `toJSON` line for its interface when the
   interface has none, and no filter takes it out. `then` alone is left out
-  of member lines, read or asked (`member_left_out`): the language asks
+  of member lines, read or asked, a window's or a worker's
+  (`yonder_diag_member_counted`, diag.h): the language asks
   it of every value a promise is resolved with, so each platform object a
   page's promise carried would be a line nobody asked for.
 - Not counted: the four kinds of instance above (nodes and events, style
@@ -1076,7 +1077,10 @@ accounting. The test prints its verdict and exits.
   kilobytes of percent-encoded script on one line. The page's own
   `address:` line is written whole, since a replay loads the page from it.
 - **The kinds are** `global`, `member`, `asked-global` and `asked-member`
-  (a page's question, apart from a read: § As built, patch 0063), `script` (`module`), `element`,
+  (a page's question, apart from a read: § As built, patch 0063),
+  `worker-global` and `worker-member` (the same two lines heard in a
+  dedicated worker's realm, folded into its page's record when the worker
+  ends; a member line filtered as the window's is), `script` (`module`), `element`,
   `css-property`, `css-at-rule`, `css-function`, `css-value` and `font`,
   and for pictures `picture-scheme` and `image`.
   `css-value` (Fable's round-one P3, ruled in by Chris) is `<property>:

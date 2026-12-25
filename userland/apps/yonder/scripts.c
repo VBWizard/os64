@@ -123,6 +123,11 @@ struct yonder_scripts {
     // of its refusals at the bound the record has a line for.
     os64_dom_blob_store_t *blobs;
     size_t blob_refused_said;
+    // The origin its binding named and took blob URLs as
+    // (os64_dom_blob_origin), kept when the binding goes (blob_as_keep), so
+    // the doors that go on taking for the document ask as the same one.
+    way_origin_t blob_as;
+    bool blob_as_kept;
     // The layout counts a retired binding had, kept for the report that
     // asks after its task.
     const char *(*user_agent)(void *);
@@ -614,6 +619,14 @@ static void storage_listed_settle(yonder_scripts_t *s)
     }
 }
 
+// The binding's blob origin kept on the host before the host lets go of
+// the binding (yonder_scripts_blob_take asks as it from then on).
+static void blob_as_keep(yonder_scripts_t *s)
+{
+    if (s->dom != NULL && !s->blob_as_kept)
+        s->blob_as_kept = os64_dom_blob_origin(s->dom, &s->blob_as);
+}
+
 // A MEMBER ENDS: its items released (their fetches cancelled, their nodes
 // let go, an inner run's that libdom never closed among them), its owed
 // events' nodes released, its module map ended (its
@@ -629,6 +642,7 @@ static void member_end(yonder_scripts_t *m)
 {
     if (m == NULL || m->dead)
         return;
+    blob_as_keep(m);
     storage_unlist(m);
     m->dead = true;
     m->blocking = -1;
@@ -758,6 +772,7 @@ static void retire(yonder_scripts_t *s)
     if (s->options.retiring != NULL)
         s->options.retiring(s->options.opaque, s);
     children_end(s);
+    blob_as_keep(s);
     s->dead = true;
     s->blocking = -1;
     s->inside_top = -1;
@@ -1138,47 +1153,15 @@ static void global_asked(void *opaque, const char *name)
     yonder_diag_missing(s->options.diag, "asked-global", name, 1);
 }
 
-// Whether `name` is one the platform could have: a camelCase name (a
-// member, `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`),
-// of letters and digits, 64 characters at most, well past the platform's
-// longest. What a page makes up for itself is the rest (`_cache`, `$data`,
-// `my_flag`, `__zone_symbol__x`), and the census leaves it out.
-static bool member_named_as_platform(const char *name)
-{
-    bool upper = name[0] >= 'A' && name[0] <= 'Z', lower = name[0] >= 'a' && name[0] <= 'z';
-    if (!upper && !lower)
-        return false;
-    size_t n = 0;
-    bool lower_seen = false;
-    for (; name[n] != '\0'; n++) {
-        char c = name[n];
-        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if (c >= 'a' && c <= 'z')
-            lower_seen = true;
-        if (!letter && !(c >= '0' && c <= '9') && !(c == '_' && upper))
-            return false;
-    }
-    return n <= 64 && !(upper && lower_seen && os64_strchr(name, '_') != NULL);
-}
-
-// Whether a member line is left out for `name` whatever its object:
-// `then`, which the language asks of every value a promise is resolved
-// with, so a platform object handed to a promise would make a line no
-// page asked for.
-static bool member_left_out(const char *name)
-{
-    return os64_strcmp(name, "then") == 0;
-}
-
 // A member the platform's own object did not have: `member:` lines of
 // the census, written `Interface.name` for an instance or a prototype and
-// `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md).
-// The name is put together on the stack: a name heard before costs its
-// count and nothing allocated.
+// `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md),
+// for a name yonder_diag_member_counted counts. The name is put together
+// on the stack: a name heard before costs its count and nothing allocated.
 static void member_missed(void *opaque, const char *interface, const char *name, bool statics)
 {
     yonder_scripts_t *s = opaque;
-    if (!member_named_as_platform(name) || member_left_out(name))
+    if (!yonder_diag_member_counted(name))
         return;
     char line[160];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
@@ -1192,7 +1175,7 @@ static void member_missed(void *opaque, const char *interface, const char *name,
 static void member_asked(void *opaque, const char *interface, const char *name, bool statics)
 {
     yonder_scripts_t *s = opaque;
-    if (!member_named_as_platform(name) || member_left_out(name))
+    if (!yonder_diag_member_counted(name))
         return;
     char line[160];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
@@ -1465,9 +1448,21 @@ static size_t own_stack_bytes(void)
 // address, or an opaque token of this cluster for an address with no tuple
 // origin (file:, data:, about:blank), keeping a file: address's mark.
 // way_origin_of names no cluster's token, so its opaque answer is never
-// used as one.
+// used as one. A page whose sandbox refuses it an origin (WAY_SANDBOX_ORIGIN,
+// its response's Content-Security-Policy) is bound with its own opaque one
+// whatever its address: the host token its page minted
+// (options.sandbox_origin), which its requests carried before this, else a
+// fresh token of the cluster. A token refused leaves the origin zeroed,
+// which the binding's door refuses, so that page runs nothing.
 static void frames_origin(yonder_scripts_t *s, os64_dom_cluster_t *cluster, way_origin_t *origin)
 {
+    if (s->options.sandbox & WAY_SANDBOX_ORIGIN) {
+        if (s->options.sandbox_origin.opaque && s->options.sandbox_origin.id != 0)
+            *origin = s->options.sandbox_origin;
+        else if (!os64_dom_cluster_opaque_origin(cluster, origin))
+            os64_memset(origin, 0, sizeof(*origin));
+        return;
+    }
     way_origin_of(s->url, 0, origin);
     if (origin->opaque && !os64_dom_cluster_opaque_origin_for(cluster, origin, origin))
         os64_memset(origin, 0, sizeof(*origin));
@@ -1654,6 +1649,7 @@ static void binding_presenters(yonder_scripts_t *s)
     }
     os64_dom_set_geometry(s->dom, s->options.geometry, s->options.opaque);
     os64_dom_set_svg_hit(s->dom, s->options.svg_hit, s->options.opaque);
+    os64_dom_set_svg_measure(s->dom, s->options.svg_measure, s->options.opaque);
     os64_dom_set_hit(s->dom, s->options.hit, s->options.opaque);
     os64_dom_set_text_rects(s->dom, s->options.text_rects, s->options.opaque);
     os64_dom_set_intersections(s->dom, s->options.intersections, s->options.opaque);
@@ -2006,7 +2002,9 @@ void yonder_scripts_free(yonder_scripts_t *s)
     os64_free(s->referrer);
     // After the binding, whose finalizers release the entries its objects
     // held; a retired binding kept for a standing tree only ever releases
-    // entries, which outlive the store, and never names or takes one.
+    // entries, which outlive the store, and never names, takes or revokes
+    // one (its windows ended at the retire, and no context of its cluster
+    // changes after it).
     os64_dom_blob_store_free(s->blobs);
     // Its frames' hosts are their Pages' (retire left each DONE or DEAD, and
     // each member ended), so they are only let go of here.
@@ -2058,6 +2056,11 @@ os64_dom_t *yonder_scripts_binding(const yonder_scripts_t *s)
 uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *s)
 {
     return s != NULL && s->kept != NULL && !s->dead ? os64_dom_cluster_frames_removed(s->kept->cluster) : 0;
+}
+
+uint64_t yonder_scripts_quiet_acts(const yonder_scripts_t *s)
+{
+    return s != NULL && s->kept != NULL && !s->dead ? os64_dom_cluster_quiet_acts(s->kept->cluster) : 0;
 }
 
 bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
@@ -3097,6 +3100,25 @@ os64_dom_blob_store_t *yonder_scripts_blobs(const yonder_scripts_t *s)
     return s != NULL ? blobs_of(s) : NULL;
 }
 
+os64_dom_blob_t *yonder_scripts_blob_take(yonder_scripts_t *s, const char *url, os64_dom_blob_answer_t *answer)
+{
+    if (answer != NULL)
+        *answer = OS64_DOM_BLOB_NONE;
+    if (s == NULL)
+        return NULL;
+    way_origin_t as;
+    const char *address;
+    if (s->dom != NULL) {
+        if (!os64_dom_blob_origin(s->dom, &as))
+            return NULL;
+    } else if (s->blob_as_kept) {
+        as = s->blob_as;
+    } else if (!yonder_scripts_requester(s, &as, &address)) {
+        way_origin_of(s->url, 0, &as);
+    }
+    return os64_dom_blob_url_take(blobs_of(s), url, &as, answer);
+}
+
 // A copy of `text`, NULL for none or no memory: the address is for the
 // page's record, and a script runs the same without it.
 static char *keep(const char *text)
@@ -3257,7 +3279,7 @@ static uint64_t module_start(void *opaque, const char *url, uint32_t token)
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
     module_request(s, url, &q);
-    q.blob = os64_dom_blob_url_take(blobs_of(s), url);
+    q.blob = yonder_scripts_blob_take(s, url, NULL);
     uint64_t id = s->options.request != NULL ? s->options.request(s->options.opaque, s->options.serial, token, &q) : 0;
     os64_dom_blob_release(q.blob);
     return id;
@@ -3280,7 +3302,7 @@ static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *r
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
     module_request(s, url, &q);
-    q.blob = os64_dom_blob_url_take(blobs_of(s), url);
+    q.blob = yonder_scripts_blob_take(s, url, NULL);
     bool ran = s->options.run != NULL &&
                s->options.run(s->options.opaque, s->window_serial, &q, module_stop, s, response);
     os64_dom_blob_release(q.blob);
@@ -4059,6 +4081,13 @@ bool yonder_scripts_address(yonder_scripts_t *s, const char *url, const char *fr
 {
     if (s == NULL || s->dead || url == NULL)
         return false;
+    // A document whose sandbox refuses scripts runs none from an address
+    // either: its host can exist (a page's scripts setting makes one) while
+    // its word stops every script it holds.
+    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {
+        sandbox_refused(s, "a javascript: address (the sandbox has no allow-scripts)");
+        return true;
+    }
     const char *rest = os64_strchr(url, ':');
     rest = rest != NULL ? rest + 1 : url;
     size_t length = os64_strlen(rest), extra = fragment != NULL ? os64_strlen(fragment) + 1 : 0;
@@ -5211,9 +5240,17 @@ void yonder_scripts_record_key(const char *name, const char *address, const char
 
 bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, const char **address)
 {
-    if (s == NULL || s->frame == NULL)
+    // A root asks as its address says, unless its sandbox refuses it an
+    // origin: then as the opaque one its binding was given (frames_origin),
+    // or, before the binding is made (a parser-blocking src script is asked
+    // for before any script runs), as the one its page minted
+    // (options.sandbox_origin, the one the binding is then given), or with
+    // none minted as an opaque one equal to nothing.
+    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))
         return false;
-    if (origin != NULL)
+    if (origin != NULL && s->frame == NULL && s->kept == NULL)
+        *origin = s->options.sandbox_origin.opaque ? s->options.sandbox_origin : (way_origin_t){.opaque = true};
+    else if (origin != NULL)
         *origin = s->origin;
     *address = requester_address(s);
     return true;

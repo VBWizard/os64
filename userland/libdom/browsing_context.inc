@@ -387,13 +387,16 @@ static void context_change_ended(os64_dom_cluster_t *cluster)
 
 /* `top` and every context under it read as removed. The context tree has
  * at most the cluster's 65 records; the walk follows its own links. A
- * removed context that asked for a window has ended. */
+ * removed context that asked for a window has ended, and each window takes
+ * the blob URLs it named with it now, at the removal, as Chrome revokes a
+ * removed frame's (BLOB_URLS.md § 6). */
 static void frame_remove_subtree(DBrowsingContext *top)
 {
     DBrowsingContext *at = top;
     for (;;) {
         if (!at->frame_removed) at->cluster->frames_removed++;
         at->frame_removed = true;
+        os64_dom_blob_revoke_own(at->active);
         context_end_windows(at);
         if (at->first_child) { at = at->first_child; continue; }
         while (at != top && !at->next_sibling) at = at->parent;
@@ -596,12 +599,14 @@ static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t
 /* Each descendant of `context` is retired and discarded and lets go of its
  * frame element; one that asked for a window is marked ended_owed, which
  * the caller pays once its commit is whole (context_change_ended).
- * `removed` is context_retire's, the reason `context` itself goes with.
- * Allocation-free, no host callback, no engine entry. */
-static void context_discard_descendants(DBrowsingContext *context, bool removed)
+ * `removed` is context_retire's, the reason `context` itself goes with;
+ * `ends`, whether their windows end (context_window_ends). Allocation-free,
+ * no host callback, no engine entry. */
+static void context_discard_descendants(DBrowsingContext *context, bool removed, bool ends)
 {
     for (DBrowsingContext *at = context->cluster->contexts; at; at = at->registry_next) {
         if (at->discarded || !context_descendant(at, context)) continue;
+        if (ends) os64_dom_blob_revoke_own(at->active);
         context_retire(at->active, removed);
         context_release_frame(at);
         context_unlink(at);
@@ -613,14 +618,30 @@ static void context_discard_descendants(DBrowsingContext *context, bool removed)
     }
 }
 
+/* Whether a context change ends the windows it retires, which takes the
+ * blob URLs each named with it (os64_dom_blob_revoke_own, BLOB_URLS.md
+ * § 6): a replacement, whose next document has a window of its own, and a
+ * discard for the frame's removal. A discard for any other reason revokes
+ * nothing, as libdom cannot tell its reasons apart: one is the page's own
+ * teardown, whose departed page stays on screen until the next is laid out
+ * and whose store goes whole with its host; another is a host's discard of
+ * a frame's descendants ahead of that frame's next document, whose windows
+ * do end, so that host revokes them itself (os64_dom_blob_revoke_own). */
+static bool context_window_ends(bool discard, bool removed)
+{
+    return !discard || removed;
+}
+
 /* The commit: allocation-free, no host callback, no engine entry. The
  * descendants go (context_discard_descendants); a discarded context lets go
  * of its frame element too, a replaced one keeps it. `removed` (a discard's
  * only) is context_retire's. */
 static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard, bool removed)
 {
+    bool ends = context_window_ends(discard, removed);
+    if (ends) os64_dom_blob_revoke_own(context->active);
     context_retire(context->active, discard && removed);
-    context_discard_descendants(context, discard && removed);
+    context_discard_descendants(context, discard && removed, ends);
     context->active = discard ? NULL : candidate;
     context->generation++;
     context->initial = false;
@@ -986,6 +1007,11 @@ bool os64_dom_context_removed(const os64_dom_context_t *context)
 uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *cluster)
 {
     return cluster ? cluster->frames_removed : 0;
+}
+
+uint64_t os64_dom_cluster_quiet_acts(const os64_dom_cluster_t *cluster)
+{
+    return cluster ? cluster->quiet_acts : 0;
 }
 
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *context)

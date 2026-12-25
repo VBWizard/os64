@@ -205,6 +205,9 @@ typedef struct {
     // built, at the view's size. NULL: a script's measurement throws.
     os64_dom_geometry_provider_t geometry;
     os64_dom_svg_hit_provider_t svg_hit;
+    // getBBox's measure provider (dom.h), given `opaque`. NULL: getBBox
+    // throws InvalidStateError.
+    os64_dom_svg_measure_provider_t svg_measure;
     // elementFromPoint's hit provider (dom.h), given `opaque`. NULL: every
     // point answers null.
     os64_dom_hit_provider_t hit;
@@ -256,10 +259,20 @@ typedef struct {
     // The page arrived encrypted (way_head_t.encrypted): what its scripts
     // may do with Secure cookies.
     bool encrypted;
-    // The document's sandbox word (os64_dom_options_t.sandbox): 0 for a
-    // root, which nothing sandboxes; a frame's member takes its document's
+    // The document's sandbox word (os64_dom_options_t.sandbox): a root's is
+    // what its response's Content-Security-Policy refuses (0 when it sent
+    // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
+    // A root's own opaque origin when `sandbox` refuses it one: the host
+    // token its page minted with the word (dom/frames.h,
+    // os64_dom_host_opaque_origin), which its requests carry before its
+    // binding is made and its binding is made with, so the page is one
+    // origin throughout (frames_origin, yonder_scripts_requester). Id 0
+    // (none given) leaves the binding a fresh token of its cluster and the
+    // requests before it an opaque origin equal to nothing. Read for a root
+    // alone.
+    way_origin_t sandbox_origin;
     // The Modern Web arc's surface (os64_dom_options_t.modern), as the
     // page's navigation found the switch.
     bool modern;
@@ -688,6 +701,9 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
 // os64_dom_cluster_frames_removed); 0 with no runtime. A host that saw the
 // same number last time has no removed frame to look for.
 uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *scripts);
+// The root's cluster's count of acts answered quietly because a window had
+// retired (frames.h, os64_dom_cluster_quiet_acts); 0 with no runtime.
+uint64_t yonder_scripts_quiet_acts(const yonder_scripts_t *scripts);
 // A frame's finish said the runtime failed: the root is to be retired
 // (yonder_scripts_depart) at the window's next safe moment.
 bool yonder_scripts_frames_failed(const yonder_scripts_t *scripts);
@@ -802,7 +818,9 @@ void yonder_scripts_preload(yonder_scripts_t *scripts);
 // in its turn, named `javascript:#inline-<n>` on the page's record. A
 // string it evaluates to is not made the page (DECLINED.md). False, and
 // nothing queued, when the host is retired, the code is longer than a
-// script may be, the page has run out of scripts, or memory ran out.
+// script may be, the page has run out of scripts, or memory ran out. True
+// with nothing queued when the document's sandbox refuses scripts
+// (WAY_SANDBOX_SCRIPTS), which a FAILED "sandbox" line says.
 bool yonder_scripts_address(yonder_scripts_t *scripts, const char *url, const char *fragment);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
@@ -1012,6 +1030,17 @@ bool yonder_scripts_take_navigation(yonder_scripts_t *scripts, os64_dom_navigati
 // The page's blob URL store (BLOB_URLS.md): what its doors take a blob:
 // address's entry from; NULL for none (no scripts host, or no memory).
 os64_dom_blob_store_t *yonder_scripts_blobs(const yonder_scripts_t *scripts);
+// A blob: address's entry taken for `scripts`' DOCUMENT (BLOB_URLS.md § 6):
+// from its tree's store, as the document's origin, so it finds only an
+// entry of that origin (os64_dom_blob_url_take, whose `answer` this
+// passes on). As its binding's blob origin once it has one
+// (os64_dom_blob_origin), and as that same origin after the binding is
+// retired; else as the origin its requests are made from
+// (yonder_scripts_requester, or its address's): a document with no binding
+// yet has named no URL. NULL for no host, no store, no entry, another
+// origin's.
+os64_dom_blob_t *yonder_scripts_blob_take(yonder_scripts_t *scripts, const char *url,
+                                          os64_dom_blob_answer_t *answer);
 // A new task budget, from the next task on, and the budget tasks have.
 void yonder_scripts_set_execution_ms(yonder_scripts_t *scripts, uint64_t ms);
 uint64_t yonder_scripts_execution_ms(const yonder_scripts_t *scripts);
@@ -1141,8 +1170,11 @@ bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activa
 // bound (an about:blank or srcdoc document's the one it inherited) in
 // `origin` when that is not NULL, and in `address` the address its
 // document.cookie is of (its own, or an about:blank or srcdoc document's
-// the address of the document it inherits from). False, both untouched,
-// for any other host, which asks as its address says.
+// the address of the document it inherits from). A root whose sandbox
+// refuses it an origin (its response's) answers too: its binding's opaque
+// origin (one equal to nothing before its binding is made), and its own
+// address. False, both untouched, for any other host, which asks as its
+// address says.
 bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // With `frames`: the origin `scripts`' binding was made with, an opaque one
 // carrying its cluster's identity, so it is the same origin as the

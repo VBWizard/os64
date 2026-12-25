@@ -150,7 +150,9 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
 // request and each redirect's target alike: MIXED when `url` is not
 // potentially trustworthy (way_url_trustworthy) and a document of the
 // chain prohibits mixed content (§ 4.3: the embedding document or any of
-// its ancestors). A frame is blockable content (§ 3.2), so the answer is a
+// its ancestors), or `prohibited` says one does that its origin in the
+// chain cannot: an opaque origin made for an https document, which the
+// caller knows. A frame is blockable content (§ 3.2), so the answer is a
 // refusal, never an upgrade. An address that cannot be parsed, or whose
 // parse runs out of memory, is not trustworthy.
 //
@@ -158,7 +160,7 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
 // one a sub-resource gets too: an https document. § 4.3 also counts any
 // potentially trustworthy origin, a loopback http page among them; libway
 // does not, for frames and sub-resources alike.
-way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n);
+way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n, bool prohibited);
 
 // ── May it be framed ────────────────────────────────────────────────────
 

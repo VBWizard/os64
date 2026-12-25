@@ -69,6 +69,9 @@ COMPARE_C = 'userland/libdom/compare.c'
 INTERNAL_H = 'userland/libdom/internal.h'
 UI_CONTROLS_C = 'userland/libos64/ui_controls.c'
 DOM = 'tools/test_dom_host.sh'
+# The modern probe alone, for a mutant whose catching case is one of its
+# own: the whole DOM suite runs past a case's timeout, which is no verdict.
+DOM_MODERN = 'tools/test_dom_host.sh --modern'
 PAGE = 'tools/test_libpage_host.sh'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 HTML = 'tools/test_html_fragment_host.sh'
@@ -279,8 +282,8 @@ mutants = [
     ('range-text-mode-unchecked', SELECTION_C, '        if (mode < 0) {\n            JS_FreeCString(ctx, added);',
      '        if (mode < -1) {\n            JS_FreeCString(ctx, added);', (DOM,)),
     # P2: the select event
-    ('select-never-queued', SELECTION_C, '    return d_timer_add(dom, ctx, fired, 0) == 0 ? -1 : 0;\n}',
-     '    JS_FreeValue(ctx, fired);\n    return 0;\n}', (DOM,)),
+    ('select-never-queued', SELECTION_C, '    uint32_t timer;\n    return d_timer_add(dom, ctx, fired, 0, &timer).is == D_OWNER_THROWN ? -1 : 0;\n}',
+     '    JS_FreeValue(ctx, fired);\n    return 0;\n}', (DOM_MODERN,)),
     ('select-on-every-set', SELECTION_C,
      '        (now_start == start && now_end == end && now_direction == direction))\n        return 0;',
      '        (false && now_start == start && now_end == end && now_direction == direction))\n        return 0;', (DOM,)),
@@ -687,12 +690,12 @@ mutants = [
      (DOM,)),
     # P4a. yonder: a person's submission validated, the report, the refusal's sentence
     ('person-submit-unvalidated', YONDER_C,
-     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
-     '                if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n'
+     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
+     '                    (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated)))\n'
      '                    break;', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '            if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     '            if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n'
+     '                !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
+     '                (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)))\n'
      '                break;', (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'

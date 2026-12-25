@@ -30,6 +30,7 @@
 #include "os64/io.h"
 #include "os64/os64.h"
 #include "way/cache.h"
+#include "way/sandbox.h"
 #include "way/way.h"
 
 // ── The heap ────────────────────────────────────────────────────────────
@@ -1571,6 +1572,7 @@ static way_leg_t frame_leg(way_session_t *session, const char *parent)
     memset(&s_frame, 0xA5, sizeof(s_frame));    // way_open sets what it answers
     way_origin_of(parent, 0, &s_frame.chain[0]);
     s_frame.n = 1;
+    s_frame.prohibits_mixed = false;
     way_leg_t leg = way_leg(session);
     leg.frame = &s_frame;
     way_metadata_frame(&leg.metadata, &s_frame.chain[0]);
@@ -1610,6 +1612,30 @@ static void frames_judged(void)
            !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
                strcmp(s_frame.at, "http://b.test/f") == 0 && peer("b.test")->next == 0 &&
                strstr(leg.status, "encrypted page") != NULL, leg.status);
+
+    // An opaque parent made for an https page (a page its response
+    // sandboxes): the chain cannot say it prohibits, the caller does, at the
+    // first request and at a redirect; unsaid, the frame goes.
+    fresh();
+    leg = frame_leg(&session, "data:text/html,x");
+    s_frame.prohibits_mixed = true;
+    dials = s_dials;
+    expect("frame: an http frame under an opaque parent said to prohibit is mixed at once",
+           s_frame.chain[0].opaque && !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               s_dials == dials, leg.status);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "data:text/html,x");
+    s_frame.prohibits_mixed = true;
+    expect("frame: and its hop to http is mixed, and not followed",
+           !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               peer("b.test")->next == 0, leg.status);
+    fresh();
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "data:text/html,x");
+    expect("frame: unsaid, an opaque parent prohibits nothing",
+           frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_ALLOWED, leg.status);
 
     // The final head's framing.
     static const struct {
@@ -1821,6 +1847,149 @@ static void frames_redirects_and_guards(void)
                s_frame.omitted_len == strlen("X-Frame-Options\r\n"), leg.status);
 }
 
+// THE HEAD'S SANDBOX (way_head_t.sandbox): what the final response's
+// Content-Security-Policy lines refuse, or the redirect's own when the load
+// stops there and shows it, and never a followed redirect's. A line too
+// long to read is the whole word. A frame's leg reads it as a page's does,
+// a redirect it shows included.
+// A DOCUMENT IS NEVER MADE FROM THE CACHE: an entry the cache holds for
+// the page's address neither stops way_open from asking the network nor
+// lends it the stored head, and way_open asks with no validator, so a 304
+// stands in for no stored document: one a server sends anyway is shown as
+// itself (F3.19's design, Amendment 1 A).
+static uint32_t opened_sandbox(way_leg_t *leg, const char *url, bool *opened)
+{
+    way_opening_t o;
+    os64_fetch_status_t why;
+    *opened = way_open(leg, url, NULL, &o, &why);
+    if (!*opened)
+        return 0xffffffffu;
+    uint32_t word = o.head.sandbox;
+    os64_fetch_close(o.fetch);
+    return word;
+}
+
+static void sandbox_heads(void)
+{
+    const uint32_t sa = WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS | WAY_SANDBOX_AUTOMATIC);
+    const uint32_t sas = sa & ~WAY_SANDBOX_ORIGIN;
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_leg_t leg;
+    bool opened;
+
+    fresh();
+    script("sb.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    expect("sandbox: none without the header", opened_sandbox(&leg, "http://sb.test/", &opened) == 0 && opened,
+           leg.status);
+    fresh();
+    script("sb.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: the final head's", opened_sandbox(&leg, "http://sb.test/", &opened) == sa, leg.status);
+    fresh();
+    script("sb.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n"
+                                 "Content-Security-Policy-Report-Only: sandbox\r\n"
+                                 "Content-Security-Policy: img-src *; sandbox allow-scripts\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: every enforced line, Report-Only not", opened_sandbox(&leg, "http://sb.test/", &opened) == sa,
+           leg.status);
+
+    // A redirect's lines are not the page's, either way round.
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nLocation: http://sb2.test/\r\n"
+                      "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("sb2.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    expect("sandbox: a redirect followed is not read", opened_sandbox(&leg, "http://sb.test/", &opened) == 0 && opened,
+           leg.status);
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nLocation: http://sb2.test/\r\nContent-Length: 0\r\n\r\n");
+    script("sb2.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: the head after a redirect", opened_sandbox(&leg, "http://sb.test/", &opened) == sa, leg.status);
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nLocation: http://sb2.test/\r\n"
+                      "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("sb2.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: the redirect's word emptied, the final's taken",
+           opened_sandbox(&leg, "http://sb.test/", &opened) == sas, leg.status);
+
+    // A redirect with no Location is the page shown, and its lines are.
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: sandbox allow-scripts\r\nContent-Length: 2\r\n\r\nhi");
+    leg = way_leg(&session);
+    expect("sandbox: a redirect shown is read", opened_sandbox(&leg, "http://sb.test/", &opened) == sa, leg.status);
+
+    // The next load on the same leg starts empty.
+    fresh();
+    script("sb.test", PAGE_REPLY("Content-Security-Policy: sandbox\r\n"));
+    script("sb.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    (void)opened_sandbox(&leg, "http://sb.test/a", &opened);
+    expect("sandbox: the leg's next load starts with none",
+           opened_sandbox(&leg, "http://sb.test/b", &opened) == 0 && opened, leg.status);
+
+    // A line too long to read is the whole word.
+    static char long_csp[12000], value[9000];
+    memset(value, 'x', sizeof(value) - 1);
+    memcpy(value, "sandbox allow-scripts allow-same-origin ", 40);
+    value[sizeof(value) - 1] = '\0';
+    snprintf(long_csp, sizeof(long_csp), PAGE_REPLY("Content-Security-Policy: %s\r\n"), value);
+    fresh();
+    script("sb.test", long_csp);
+    leg = way_leg(&session);
+    expect("sandbox: a line too long to read is the whole word",
+           opened_sandbox(&leg, "http://sb.test/", &opened) == WAY_SANDBOX_ALL, leg.status);
+
+    // A frame's leg.
+    fresh();
+    script("b.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's head carries it", opened_sandbox(&leg, "http://b.test/f", &opened) == sa, leg.status);
+    // A frame shows a redirect with no Location as its final response, so
+    // that head's word is the frame's, and a followed redirect's is not.
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                     "Content-Security-Policy: sandbox allow-scripts\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's redirect shown is read", opened_sandbox(&leg, "http://b.test/f", &opened) == sa,
+           leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nLocation: http://b2.test/f\r\n"
+                     "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("b2.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's redirect followed lends the one it shows nothing",
+           opened_sandbox(&leg, "http://b.test/f", &opened) == 0 && opened, leg.status);
+
+    // The cache holds the page's address, stored with no policy: the page is
+    // asked for again and the network's word is the head's.
+    fresh();
+    script("doc.test", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\n"
+                       "ETag: \"d1\"\r\nLast-Modified: Wed, 23 Sep 2026 20:36:58 GMT\r\nContent-Length: 2\r\n\r\nhi");
+    script("doc.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    way_whole_t w;
+    bool kept = whole("http://doc.test/", &w, NULL);
+    free(w.bytes);
+    int dials = s_dials;
+    leg = way_leg(&session);
+    expect("sandbox: a page the cache holds is asked for again, the network's word taken",
+           kept && opened_sandbox(&leg, "http://doc.test/", &opened) == sa && s_dials == dials + 1, leg.status);
+    expect("sandbox: and asked with no validator, so no 304 stands in for its head",
+           strstr(s_last_request[0], "If-None-Match") == NULL &&
+               strstr(s_last_request[0], "If-Modified-Since") == NULL,
+           s_last_request[0]);
+    // A 304 the server sends anyway stands in for nothing stored: what is
+    // shown is that reply itself, its own head's word with it.
+    fresh();
+    script("doc.test", "HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: sandbox allow-scripts\r\n\r\n");
+    leg = way_leg(&session);
+    expect("sandbox: a 304 to a page's load is shown as itself, its own word with it",
+           opened_sandbox(&leg, "http://doc.test/", &opened) == sa && opened, leg.status);
+}
+
 // A REPLY WITH NO CONTENT (way_leg_t.no_content): a final 204 or 205 is no
 // page, for a page's leg and a frame's, reached directly or by a redirect,
 // its body never handed over, even one a server sends after it; no save is
@@ -1957,6 +2126,7 @@ int main(void)
     frames_judged();
     frames_redirects_and_guards();
     no_content_heads();
+    sandbox_heads();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);

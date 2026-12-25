@@ -15,7 +15,11 @@ were all of it (its length and its ranges are the cut file's), and
 seconds to arrive, the page before it still shown meanwhile). Three more
 set the body's delivery for one address, so one server can answer a page
 that compares them: `?rate=N` (as --rate), `?nolength=1` (as --no-length)
-and `?chunked=N` (as --chunked).
+and `?chunked=N` (as --chunked). `?csp=VALUE` adds a
+`Content-Security-Policy: VALUE` line to a file's answer, one line for each
+time it is asked, and `?cspro=VALUE` a `Content-Security-Policy-Report-Only`
+line, so one page can be served sandboxed by its response
+(`?csp=sandbox%20allow-scripts`) or not.
 
 A POST is answered as a GET of the same address would be, its request body
 read and dropped (its length is logged), as a media player's POST that asks
@@ -130,6 +134,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.close_connection = True
         self.send_response(status)
         self.send_header('Content-Type', self.guess_type(path))
+        for value in asks.get('csp', []):
+            self.send_header('Content-Security-Policy', value)
+        for value in asks.get('cspro', []):
+            self.send_header('Content-Security-Policy-Report-Only', value)
         if chunked:
             self.send_header('Transfer-Encoding', 'chunked')
             self.send_header('Connection', 'close')

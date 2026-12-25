@@ -107,6 +107,18 @@ size_t os64_js_heap_peak(const os64_js_runtime_t *runtime);
 /* What the heap holds now, in the same bytes. Readable from a runtime that
  * has failed. 0 for NULL. No engine entry. */
 size_t os64_js_heap_bytes(const os64_js_runtime_t *runtime);
+/* What the engine's blocks hold now, in bytes: each block given out and not
+ * freed, a small one at its size class and a large one at the host's
+ * usable size (libjs patch 0068). At most os64_js_heap_bytes, which also
+ * pays for what the engine holds beyond its live blocks: the room free in
+ * its arenas and its own bookkeeping; garbage not yet collected is
+ * counted. Readable from a runtime that has failed; 0 for NULL or a
+ * runtime whose engine is gone. No engine entry and no allocation. */
+size_t os64_js_heap_used(const os64_js_runtime_t *runtime);
+/* The most the heap may hold, in the same bytes: the engine's memory
+ * limit, which is the runtime's memory_bytes less the storage the runtime
+ * reserves for itself. 0 for NULL. No engine entry. */
+size_t os64_js_heap_limit(const os64_js_runtime_t *runtime);
 /* What the runtime's cycle collections have cost since it was made, counted
  * by the engine at every run whether or not the ledger runs: runs, and of
  * them those the allocation threshold asked for; the GC objects they walked

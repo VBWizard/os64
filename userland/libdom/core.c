@@ -307,11 +307,36 @@ bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, cons
     return layouts != 0 ? d_work_check(dom, ctx, message) : d_work(dom, ctx, D_WORK_ANSWERED, message);
 }
 
-bool d_require_active(os64_dom_t *dom, JSContext *ctx)
+void d_quiet_act(os64_dom_t *dom)
 {
-    if (d_delivery_active(dom)) return true;
+    if (dom && dom->cluster) dom->cluster->quiet_acts++;
+}
+
+/* The door's refusal, reached only when d_delivery_active said no: INERT
+ * for a retired realm whose binding is otherwise sound, THROWN for every
+ * other state (the lifecycle table: F36B's design state, PR (2)). An
+ * INERT answer is a quiet act when `counted`. */
+static d_owner_t owner_refused(os64_dom_t *dom, JSContext *ctx, bool counted)
+{
+    if (dom && !dom->closed && !dom->installing && os64_js_realm_is_retired(dom->realm) &&
+        !(dom->cluster && (dom->cluster->poisoned || dom->cluster->drained || dom->cluster->recovering))) {
+        if (counted) d_quiet_act(dom);
+        return (d_owner_t){D_OWNER_INERT};
+    }
     d_error(ctx, "InvalidStateError", "The document's host service is inactive");
-    return false;
+    return (d_owner_t){D_OWNER_THROWN};
+}
+
+d_owner_t d_owner_live(os64_dom_t *dom, JSContext *ctx)
+{
+    if (d_delivery_active(dom)) return (d_owner_t){D_OWNER_LIVE};
+    return owner_refused(dom, ctx, true);
+}
+
+d_owner_t d_owner_look(os64_dom_t *dom, JSContext *ctx)
+{
+    if (d_delivery_active(dom)) return (d_owner_t){D_OWNER_LIVE};
+    return owner_refused(dom, ctx, false);
 }
 
 void d_provider_hold(os64_dom_t *dom)
@@ -327,11 +352,32 @@ bool d_provider_enter(os64_dom_t *dom)
     return true;
 }
 
-bool d_provider_begin(os64_dom_t *dom, JSContext *ctx)
+d_owner_t d_owner_borrow(os64_dom_t *dom, JSContext *ctx)
 {
-    if (d_provider_enter(dom)) return true;
-    d_error(ctx, "InvalidStateError", "The document's host service is inactive");
-    return false;
+    if (d_provider_enter(dom)) return (d_owner_t){D_OWNER_LIVE};
+    return owner_refused(dom, ctx, true);
+}
+
+#include "inert.inc"
+
+JSValue d_inert(JSContext *ctx, unsigned row)
+{
+    switch (row < D_INERT_ROWS ? kInertAnswer[row] : D_INERT_IS_OBJECT) {
+    case D_INERT_IS_UNDEFINED: return JS_UNDEFINED;
+    case D_INERT_IS_NULL: return JS_NULL;
+    case D_INERT_IS_ZERO: return JS_NewInt32(ctx, 0);
+    case D_INERT_IS_FALSE: return JS_FALSE;
+    case D_INERT_IS_TRUE: return JS_TRUE;
+    case D_INERT_IS_EMPTY_STRING: return JS_NewStringLen(ctx, "", 0);
+    case D_INERT_IS_EMPTY_ARRAY: return JS_NewArray(ctx);
+    case D_INERT_IS_THROW_SECURITY: return d_error(ctx, "SecurityError", "The document is no longer active");
+    case D_INERT_IS_THROW_INVALID_STATE: return d_error(ctx, "InvalidStateError", "The document is no longer active");
+    case D_INERT_IS_THROW_NETWORK: return d_error(ctx, "NetworkError", "The document is no longer active");
+    }
+    /* A row whose answer is an object is the member's to make: asking for
+     * it here is the member's mistake, which the frames door's inert case
+     * names by its row. */
+    return JS_ThrowInternalError(ctx, "no primitive inert answer for row %u", row);
 }
 
 void d_provider_leave(os64_dom_t *dom)
@@ -469,7 +515,7 @@ static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin,
      * retired caller is the member's own gate: an act that names the
      * caller (a navigation's source, a message's source, a callback the
      * caller made) asks the caller's liveness there, and an act on a
-     * retired target asks the target's (d_require_active and its kin). */
+     * retired target asks the target's (the owner's door, d_owner_live). */
     os64_js_realm_t *realm = os64_js_query_origin_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     os64_dom_t *source = NULL;
     for (size_t i = 0; realm && i < target->cluster->count; ++i)
@@ -561,9 +607,8 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
      * (kit chrome_f36_nav.txt). A function called bare (`setTimeout(f)`,
      * receiver undefined) is first held to the window the owner's context
      * shows now, as Chrome holds it to the proxy: across origins it is a
-     * SecurityError; then it acts on the owner, whose own checks refuse it
-     * (Chrome takes it and runs nothing: DEBTS.md, "A retired realm's code
-     * is refused what Chrome takes and never runs").
+     * SecurityError; then it acts on the owner, whose door answers the
+     * retired window's row (Chrome takes it and runs nothing).
      * An attribute read bare (`document`) is handed the proxy as its
      * receiver by the engine (patch 0043) where Chrome hands the old Window,
      * so the proxy of the owner's own context is taken as the owner. A read
@@ -903,8 +948,9 @@ int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
     return d_method_held(dom, ctx, target, name, fn, argc, magic, JS_UNDEFINED);
 }
 
-int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
-                  int argc, int magic, JSValueConst held)
+/* One member function made, named and defined on `target` with `flags`. */
+static int method_define(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name,
+                         JSCFunctionData *fn, int argc, int magic, JSValueConst held, int flags)
 {
     magic = d_window_member_magic(dom, ctx, target, name, magic, 0);
     JSValueConst data[2] = {dom->anchor->value, held};
@@ -915,7 +961,19 @@ int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const ch
         JS_FreeValue(ctx, function);
         return -1;
     }
-    return JS_DefinePropertyValueStr(ctx, target, name, function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    return JS_DefinePropertyValueStr(ctx, target, name, function, flags);
+}
+
+int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
+                  int argc, int magic, JSValueConst held)
+{
+    return method_define(dom, ctx, target, name, fn, argc, magic, held, JS_PROP_C_W_E);
+}
+
+int d_language_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name,
+                           JSCFunctionData *fn, int argc, int magic, JSValueConst held)
+{
+    return method_define(dom, ctx, target, name, fn, argc, magic, held, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
 }
 
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
@@ -972,13 +1030,20 @@ static JSValue dialog(JSContext *ctx, JSValueConst self, int argc,
         d_string_free(dom, &initial);
     }
     /* HTML's simple dialogs return at once, showing nothing, in a document
-     * whose sandbox refuses it modals: confirm answers false, prompt null. */
+     * whose sandbox refuses it modals, and in one that is not fully active
+     * (a retired window's): confirm answers false, prompt null. */
     if (d_sandboxed(dom, WAY_SANDBOX_MODALS))
         d_sandbox_refused(dom, WAY_SANDBOX_MODALS, "a modal dialog (the sandbox has no allow-modals)");
     else if (magic == 0 && dom->options.alert != NULL) {
-        if (!d_provider_begin(dom, ctx)) { d_string_free(dom, &message); return JS_EXCEPTION; }
-        dom->options.alert(dom->options.alert_opaque, message.data != NULL ? message.data : "", message.length);
-        d_provider_leave(dom);
+        d_owner_t owner = d_owner_borrow(dom, ctx);
+        if (owner.is == D_OWNER_THROWN) {
+            d_string_free(dom, &message);
+            return JS_EXCEPTION;
+        }
+        if (owner.is == D_OWNER_LIVE) {
+            dom->options.alert(dom->options.alert_opaque, message.data != NULL ? message.data : "", message.length);
+            d_provider_leave(dom);
+        }
     }
     d_string_free(dom, &message);
     return magic == 1 ? JS_FALSE : magic == 2 ? JS_NULL : JS_UNDEFINED;
@@ -1231,13 +1296,38 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *cluster, os64_
     return admission;
 }
 
-/* Origin tokens belong to this cluster's namespace. A copied token supports
- * inherited origins; consuming a token does not reserve a binding or a realm. */
+/* Origin tokens belong to this cluster's namespace, below the host tokens'
+ * (OS64_DOM_HOST_TOKEN_BIT). A copied token supports inherited origins;
+ * consuming a token does not reserve a binding or a realm. */
 bool d_next_opaque_origin(uint64_t *serial, way_origin_t *out)
 {
-    if (!serial || !out || *serial == UINT64_MAX) return false;
+    if (!serial || !out || *serial >= OS64_DOM_HOST_TOKEN_BIT - 1) return false;
     *out = (way_origin_t){.opaque=true, .id=++*serial};
     return true;
+}
+
+/* The host tokens issued so far (frames.h, os64_dom_host_opaque_origin),
+ * counted without the bit; read by binding_origin_valid, so a binding is
+ * made only with one that was issued. */
+static uint64_t s_host_tokens;
+
+bool os64_dom_host_opaque_origin(way_origin_t *out)
+{
+    if (!out) return false;
+    uint64_t seen = __atomic_load_n(&s_host_tokens, __ATOMIC_RELAXED);
+    do {
+        if (seen >= OS64_DOM_HOST_TOKEN_BIT - 1) return false;
+    } while (!__atomic_compare_exchange_n(&s_host_tokens, &seen, seen + 1, true, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
+    *out = (way_origin_t){.opaque = true, .id = OS64_DOM_HOST_TOKEN_BIT | (seen + 1)};
+    return true;
+}
+
+static bool host_token_issued(uint64_t id)
+{
+    uint64_t serial = id & ~OS64_DOM_HOST_TOKEN_BIT;
+    return (id & OS64_DOM_HOST_TOKEN_BIT) && serial != 0 &&
+        serial <= __atomic_load_n(&s_host_tokens, __ATOMIC_RELAXED);
 }
 
 bool d_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
@@ -1260,13 +1350,14 @@ void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence)
 
 /* Whether `origin` may be a binding's, made with sandbox word `sandbox`. A
  * document whose word refuses it an origin (WAY_SANDBOX_ORIGIN) has an
- * opaque one, whichever path makes it (IFRAME.md § Sandbox, invariant 2). */
+ * opaque one, whichever path makes it (IFRAME.md § Sandbox, invariant 2). An
+ * opaque one is a token the cluster issued or a host token issued. */
 static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_origin_t *origin, uint32_t sandbox)
 {
     if (!origin) return false;
     if ((sandbox & WAY_SANDBOX_ORIGIN) && !origin->opaque) return false;
     if (origin->opaque)
-        return origin->id && origin->id <= cluster->opaque_origin_serial &&
+        return origin->id && (origin->id <= cluster->opaque_origin_serial || host_token_issued(origin->id)) &&
             !origin->scheme[0] && !origin->host[0] && !origin->port;
     if (origin->id || origin->file || !os64_memchr(origin->scheme, 0, sizeof(origin->scheme)) ||
         !os64_memchr(origin->host, 0, sizeof(origin->host))) return false;
@@ -1537,7 +1628,13 @@ os64_dom_cluster_t *os64_dom_cluster_create_with_browser_jobs(os64_js_runtime_t 
 static JSValue import_base(JSContext *ctx, void *opaque)
 {
     os64_dom_t *dom = opaque;
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    /* A retired window imports nothing: its import() is refused, as a
+     * live one's whose service has gone is. A refusal, so no quiet act
+     * (d_owner_look); a live window's base is read under the borrow. */
+    d_owner_t owner = d_owner_look(dom, ctx);
+    if (owner.is == D_OWNER_LIVE) owner = d_owner_borrow(dom, ctx);
+    if (owner.is == D_OWNER_INERT) return d_error(ctx, "InvalidStateError", "The document is no longer active");
+    if (owner.is != D_OWNER_LIVE) return JS_EXCEPTION;
     /* A worker's base URL is its own: it has no document to give a <base>. */
     JSValue result = d_is_worker(dom) ? JS_NewString(ctx, dom->url != NULL ? dom->url : "about:blank")
                                       : d_base_uri(dom, ctx, dom->document->document);
@@ -1907,9 +2004,10 @@ static void departure_detach(os64_dom_t *dom)
 {
     /* The arena may go before the binding does. A removed frame's realm
      * still runs its promise jobs until its cluster drains, but a writer
-     * opened again asks d_require_active, which a departed binding fails,
-     * and an observation is counted no more once frame_observing_released
-     * is set, so nothing reopens what this closes. */
+     * opened again asks the owner's door, which a departed binding never
+     * passes (implementation.c writer_admit), and an observation is
+     * counted no more once frame_observing_released is set, so nothing
+     * reopens what this closes. */
     d_writers_abandon(dom);
     d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host
@@ -1938,6 +2036,7 @@ static void departure_detach(os64_dom_t *dom)
     os64_memset(&dom->canvas_text, 0, sizeof(dom->canvas_text));
     dom->geometry = NULL; dom->geometry_opaque = NULL;
     dom->svg_hit = NULL; dom->svg_hit_opaque = NULL;
+    dom->svg_measure = NULL; dom->svg_measure_opaque = NULL;
     dom->hit = NULL; dom->hit_opaque = NULL;
     dom->text_rects = NULL; dom->text_rects_opaque = NULL;
     dom->user_agent = NULL; dom->user_agent_opaque = NULL;
