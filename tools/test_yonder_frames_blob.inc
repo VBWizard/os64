@@ -125,6 +125,22 @@ static void frames_blob_cases(void) {
           "frames blob: and each finds it still once its binding is gone");
     frames_load_drop();
 
+    /* A file: frame of a file: page, an opaque origin of its own: its door
+     * asks as the origin its binding named the URL as, still once its
+     * member has ended with the page. */
+    static const char fblob_file[] = FBLOB_MAKE;
+    fake_put("/fixture/f.html", fblob_file, sizeof(fblob_file) - 1);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>", "file:///fixture/page.html", true);
+    frames_scripts_settle();
+    a = frames_of(&g.page, "a");
+    snprintf(url_a, sizeof(url_a), "%s", a != NULL ? frames_text_in(a, "x") : "");
+    check(a != NULL && strncmp(url_a, "blob:", 5) == 0 && fblob_take(a, url_a) == OS64_DOM_BLOB_FOUND,
+          "frames blob: a file: page's file: frame finds the URL it named");
+    page_departs();
+    check(fblob_take(a, url_a) == OS64_DOM_BLOB_FOUND,
+          "frames blob: and finds it still once its member has ended with the page");
+    frames_load_drop();
+
     /* The born blank's window kept for its first document keeps the URL
      * it named (K6: inserted with a same-origin address, the URL named
      * before that document arrives). */

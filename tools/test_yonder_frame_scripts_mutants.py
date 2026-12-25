@@ -928,8 +928,12 @@ mutants = [
      '    } else if (s->blob_as_kept) {\n        as = s->blob_as;\n', '    } else if (false) {\n', BLOB),
     ('blob-as-unkept-at-retire', SCRIPTS,
      '    children_end(s);\n    blob_as_keep(s);\n', '    children_end(s);\n', BLOB),
-    ('blob-as-unkept-at-member-end', SCRIPTS,
-     '    blob_as_keep(m);\n    storage_unlist(m);', '    storage_unlist(m);', BLOB),
+    # No mutant takes the keep out of member_end: a member's door without
+    # it falls to the requester's origin, the one the member's binding was
+    # bound with (frame_origin gives an opaque one an identity), which is
+    # the origin that binding names its URLs as, so no case can tell the
+    # two apart (a file: page's srcdoc frame and its file: frame were
+    # tried).
     # A sandboxed root's one identity: minted with its word, and the one its
     # binding is given.
     ('root-sandbox-identity-unminted', YONDER,
