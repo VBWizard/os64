@@ -1498,6 +1498,24 @@ script is on it: the asking script's context of the three above, which
 such a forward must ask too, since the context it runs in is a builtin's
 when another window's builtin read.
 
+### A get no census hears (patch 0069)
+
+`JS_GetPropertyUnheard(ctx, obj, atom)` and
+`JS_GetPropertyStrUnheard(ctx, obj, name)` are `JS_GetProperty` and
+`JS_GetPropertyStr` whose own miss is told to no handler, global or
+member: for a host reading members of an object a caller handed it, a
+WebIDL dictionary, which is the page's object read for what it holds and
+no page's reach for a member. The answer is the engine's own and the same.
+Only that lookup is unheard: a getter or a proxy's trap it runs is page
+code, and every lookup that code makes is heard as any is; an exotic
+object's `get_property` hook is called with a lookup of its own too, so a
+host's forward (a window proxy's, `Location`'s) is heard as that forward
+would be. Underneath,
+`JS_GetPropertyInternal`'s last argument is flags:
+`JS_GET_PROPERTY_THROW_REF_ERROR` (upstream's `throw_ref_error`) and
+`JS_GET_PROPERTY_UNHEARD`. libdom's dictionary reads use it
+(`d_dictionary_get`).
+
 ### Explicit browser questions and listings
 
 Patch 0063 adds to the census of a script's lookups a census of its

@@ -753,7 +753,7 @@ static int read_options(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst 
     /* Which optional members were given at all, beside their values. */
     uint8_t given = 0;
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], kMembers[i].name);
+        JSValue value = d_dictionary_get(ctx, argv[1], kMembers[i].name);
         if (JS_IsException(value)) goto failed;
         if (JS_IsUndefined(value)) continue;
         given |= kMembers[i].bit;

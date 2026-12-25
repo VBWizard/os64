@@ -167,7 +167,7 @@ static int settings(JSContext *ctx, JSValueConst object)
     const char *names[] = {"alpha", "colorSpace", "colorType", "desynchronized", "willReadFrequently"};
     bool supported = true;
     for (unsigned i = 0; i < 5; ++i) {
-        JSValue v = JS_GetPropertyStr(ctx, object, names[i]);
+        JSValue v = d_dictionary_get(ctx, object, names[i]);
         if (JS_IsException(v)) return -1;
         if (!JS_IsUndefined(v)) {
             if (i == 1 || i == 2) {

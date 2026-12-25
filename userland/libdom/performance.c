@@ -772,9 +772,9 @@ static JSValue mark_make(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype
     double time = 0;
     int options = d_dictionary(ctx, argc, argv, 1);
     if (options > 0) {
-        detail = JS_GetPropertyStr(ctx, argv[1], "detail");
+        detail = d_dictionary_get(ctx, argv[1], "detail");
         if (JS_IsException(detail)) goto done;
-        start = JS_GetPropertyStr(ctx, argv[1], "startTime");
+        start = d_dictionary_get(ctx, argv[1], "startTime");
         if (JS_IsException(start)) goto done;
     }
     if (options < 0 || (!JS_IsUndefined(start) && timestamp(ctx, start, &time) < 0)) goto done;
@@ -830,7 +830,7 @@ static JSValue measure(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *
     JSValue result = JS_EXCEPTION;
     bool any = false;
     for (int i = 0; options && JS_IsObject(given) && i < 4; i++) {
-        member[i] = JS_GetPropertyStr(ctx, given, kMembers[i]);
+        member[i] = d_dictionary_get(ctx, given, kMembers[i]);
         if (JS_IsException(member[i])) goto done;
         any = any || !JS_IsUndefined(member[i]);
         /* start and end are (DOMString or DOMHighResTimeStamp). */
@@ -1578,17 +1578,17 @@ static int observe(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DObserver
     uint8_t list = 0;
     int type = -1;
     if (options > 0) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[0], "buffered");
+        JSValue value = d_dictionary_get(ctx, argv[0], "buffered");
         if (JS_IsException(value)) return -1;
         buffered = JS_ToBool(ctx, value) > 0;
         JS_FreeValue(ctx, value);
-        value = JS_GetPropertyStr(ctx, argv[0], "entryTypes");
+        value = d_dictionary_get(ctx, argv[0], "entryTypes");
         if (JS_IsException(value)) return -1;
         has_list = !JS_IsUndefined(value);
         int done = has_list ? d_sequence_each(dom, ctx, value, JS_UNDEFINED, entry_type_each, &list) : 0;
         JS_FreeValue(ctx, value);
         if (done < 0) return -1;
-        value = JS_GetPropertyStr(ctx, argv[0], "type");
+        value = d_dictionary_get(ctx, argv[0], "type");
         if (JS_IsException(value)) return -1;
         has_type = !JS_IsUndefined(value);
         JSValue text = has_type ? JS_ToString(ctx, value) : JS_UNDEFINED;

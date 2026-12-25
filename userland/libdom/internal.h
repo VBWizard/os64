@@ -1960,6 +1960,22 @@ JSValue d_error(JSContext *ctx, const char *name, const char *message);
  * missing is an empty one, any other value that is not an object a
  * TypeError. 1 an object, 0 empty, -1 with the exception pending. */
 int d_dictionary(JSContext *ctx, int argc, JSValueConst *argv, int at);
+/* A member of a dictionary a caller handed (WebIDL's [[Get]] of each
+ * member): the page's object read for what it holds, which is no page
+ * reaching for a member, so this lookup's own miss is told to no census
+ * (libjs patch 0069): an SVGPoint handed as a DOMPointInit is not heard
+ * lacking `w`. A getter or a proxy's trap it runs is the page's
+ * code, and that code's lookups are heard as any are; so is an exotic
+ * object's own forward (a window proxy handed as a dictionary is heard as
+ * its forward to the window would be). */
+static inline JSValue d_dictionary_get(JSContext *ctx, JSValueConst dict, const char *name)
+{
+    return JS_GetPropertyStrUnheard(ctx, dict, name);
+}
+static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, JSAtom name)
+{
+    return JS_GetPropertyUnheard(ctx, dict, name);
+}
 /* argv[1] as SetHTMLUnsafeOptions, the HTML family's and
  * Document.parseHTMLUnsafe's (content.c): 0, or -1 thrown. */
 int d_html_options(JSContext *ctx, int argc, JSValueConst *argv);

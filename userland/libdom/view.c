@@ -123,7 +123,7 @@ static int scroll_options(JSContext *ctx, JSValueConst options, bool *has_left, 
         JS_ThrowTypeError(ctx, "ScrollToOptions must be an object");
         return -1;
     }
-    JSValue behavior = JS_GetPropertyStr(ctx, options, "behavior");
+    JSValue behavior = d_dictionary_get(ctx, options, "behavior");
     if (JS_IsException(behavior)) return -1;
     if (!JS_IsUndefined(behavior)) {
         const char *word = JS_ToCString(ctx, behavior);
@@ -141,7 +141,7 @@ static int scroll_options(JSContext *ctx, JSValueConst options, bool *has_left, 
     bool *has[2] = {has_left, has_top};
     double *at[2] = {left, top};
     for (int i = 0; i < 2; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, options, names[i]);
+        JSValue value = d_dictionary_get(ctx, options, names[i]);
         if (JS_IsException(value)) return -1;
         if (!JS_IsUndefined(value)) {
             int read = finite_number(ctx, value, at[i]);
@@ -1338,7 +1338,7 @@ static const char *const kBehaviors[] = {"auto", "instant", "smooth"};
 static int enum_member(JSContext *ctx, JSValueConst options, const char *name, const char *const *words, int n,
                        int fallback)
 {
-    JSValue value = JS_GetPropertyStr(ctx, options, name);
+    JSValue value = d_dictionary_get(ctx, options, name);
     if (JS_IsException(value)) return -1;
     if (JS_IsUndefined(value)) return fallback;
     const char *word = JS_ToCString(ctx, value);
@@ -1933,12 +1933,12 @@ static JSValue media_event_construct(JSContext *ctx, JSValueConst new_target, in
     if (JS_IsException(event)) return event;
     JSValue matches = JS_FALSE, media = JS_UNDEFINED;
     if (argc > 1 && JS_IsObject(argv[1])) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], "matches");
+        JSValue value = d_dictionary_get(ctx, argv[1], "matches");
         int flag = JS_IsException(value) ? -1 : JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
         if (flag < 0) goto fail;
         matches = JS_NewBool(ctx, flag != 0);
-        value = JS_GetPropertyStr(ctx, argv[1], "media");
+        value = d_dictionary_get(ctx, argv[1], "media");
         if (JS_IsException(value)) goto fail;
         if (!JS_IsUndefined(value)) {
             media = JS_ToString(ctx, value);

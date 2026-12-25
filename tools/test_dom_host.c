@@ -830,6 +830,28 @@ static void dom_member_miss_cases(void)
               "h[t]=function(...a){traps.push(t);return Reflect[t](...a)};"
               "assert(new Proxy(c,h).noSuchG===undefined&&traps.join()==='get','the page\\'s own trap alone: '+traps);",
               "","member miss: the language's instances, a page's subclass and a page's Proxy are not heard");
+    /* A platform object handed as a dictionary is read for what it holds
+     * (libjs patch 0069, d_dictionary_get): the members it lacks are not
+     * heard, whoever reads it (DOMPointInit, DOMRectInit, DOMMatrixInit,
+     * DOMMatrix2DInit, an event's init), and the page's own lookups around
+     * it are heard as ever. */
+    miss_form(&f,&m,"var r=new DOMRect(1,2,3,4),q=new DOMPoint(5,6);"
+              "assert(DOMPoint.fromPoint(r).x===1&&DOMRect.fromRect(q).x===5);"
+              "assert(new DOMPoint(1,2).matrixTransform(r).x===1);"
+              "document.createElement('canvas').getContext('2d').setTransform(q);"
+              "assert(new CustomEvent('x',new URL('https://a.test/')).detail===null);"
+              "assert(r.noSuchH===undefined);",
+              "DOMRect.noSuchH|","member miss: a platform object handed as a dictionary is not heard for its members");
+    /* Only the dictionary's own lookup goes unheard: a getter on that object
+     * is the page's code, and its reach for another platform object's
+     * missing member is heard, as is a read after a getter that threw. */
+    miss_form(&f,&m,"var p=new DOMPoint(7,8);"
+              "Object.defineProperty(p,'x',{get(){return navigator.noSuchI===undefined?9:0;}});"
+              "assert(DOMRect.fromRect(p).x===9);"
+              "try{DOMRect.fromRect({get height(){throw Error('h')}});}catch(e){}"
+              "assert(screen.noSuchJ===undefined);",
+              "Navigator.noSuchI|Screen.noSuchJ|",
+              "member miss: a getter on a dictionary reaching for another object's missing member is heard");
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);

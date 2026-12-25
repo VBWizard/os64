@@ -322,7 +322,7 @@ static int text_of(JSContext *ctx, JSValueConst value, DText *out, bool parsed)
 /* A dictionary member: [[Get]], or for a parsed JWK the own property. */
 static JSValue jwk_member(JSContext *ctx, JSValueConst object, const char *name, bool parsed)
 {
-    if (!parsed) return JS_GetPropertyStr(ctx, object, name);
+    if (!parsed) return d_dictionary_get(ctx, object, name);
     JSAtom atom = JS_NewAtom(ctx, name);
     if (atom == JS_ATOM_NULL) return JS_EXCEPTION;
     JSPropertyDescriptor desc;
@@ -579,12 +579,12 @@ static void params_free(JSContext *ctx, SubtleParams *p)
  * is a dictionary with only its name). */
 static JSValue member(JSContext *ctx, JSValueConst object, const char *name)
 {
-    return JS_IsObject(object) ? JS_GetPropertyStr(ctx, object, name) : JS_UNDEFINED;
+    return JS_IsObject(object) ? d_dictionary_get(ctx, object, name) : JS_UNDEFINED;
 }
 
 static int name_of(JSContext *ctx, JSValueConst algorithm, char **text, size_t *length)
 {
-    JSValue name = JS_GetPropertyStr(ctx, algorithm, "name");
+    JSValue name = d_dictionary_get(ctx, algorithm, "name");
     if (JS_IsException(name)) return -1;
     if (JS_IsUndefined(name)) {
         JS_ThrowTypeError(ctx, "An algorithm needs a name");
