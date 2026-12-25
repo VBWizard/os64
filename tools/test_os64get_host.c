@@ -538,12 +538,16 @@ static void whole_lot_routing(void)
     conf_t shipped = {.path = "etc/os64get.conf"};
     FILE *config = fopen(shipped.path, "r"); assert(config);
     char line[1024], key[257], dir[128];
+    size_t said = output_used;
     while (fgets(line, sizeof(line), config)) {
         char *comment = strchr(line, '#'); if (comment) *comment = 0;
         if (sscanf(line, " %256s = %127s", key, dir) == 2)
             conf_line(key, dir, &shipped);
     }
     fclose(config);
+    // Every rule the shipped file writes is one os64get keeps: past a class's
+    // limit it ignores the rest, which once sent hosts and crontab to /bin.
+    assert(output_used == said);
     DIR *assets_dir = opendir("assets/icons/default"); assert(assets_dir);
     struct dirent *entry; unsigned routed = 0;
     while ((entry = readdir(assets_dir))) {
@@ -556,7 +560,19 @@ static void whole_lot_routing(void)
     // and never removed, so a floor stays true while an exact count broke
     // the day five more arrived (#415).
     assert(routed >= 133);
-    printf("PASS routing-whole-lot (%u shipped icon files routed)\n", routed);
+    // Files whose names no suffix rule knows are spelled out, or `* = /bin`
+    // takes them.
+    assert(!strcmp(conf_route(&shipped, "hosts", NULL), "/etc"));
+    assert(!strcmp(conf_route(&shipped, "crontab", NULL), "/etc"));
+    assert(!strcmp(conf_route(&shipped, "roots.pem", NULL), "/etc/certs"));
+    assert(!strcmp(conf_route(&shipped, "roots.pem", "install"), "/etc/certs"));
+    // The pages lot stays together, pictures and all, as on the image.
+    assert(!strcmp(conf_route(&shipped, "banner.png", "pages"), "/tests/pages"));
+    assert(!strcmp(conf_route(&shipped, "twinkle.gif", "pages"), "/tests/pages"));
+    assert(!strcmp(conf_route(&shipped, "garb.html", "pages"), "/tests/pages"));
+    assert(!strcmp(conf_route(&shipped, "banner.png", NULL), "/home/images"));
+    assert(!strcmp(conf_route(&shipped, "yonder", NULL), "/bin"));
+    printf("PASS routing-whole-lot (%u shipped icon files routed; the shipped file's rules all kept)\n", routed);
 }
 
 int main(int argc, char **argv)

@@ -195,8 +195,22 @@ Add this directory to the running Windows os64serve command's served roots
 \\wsl$\Ubuntu-big2\home\yogi\src\os64\trust\mozilla\2026-12-03\install
 ```
 
-Use an explicit destination for the one file, replacing BUILDHOST with the
-normal build-host name or Windows LAN address:
+The served `install` directory contains just the deployment bundle; source
+and audit files stay in its parent directory. `/etc/os64get.conf` routes
+the file by name (`roots.pem = /etc/certs`), so with the directory among the
+served roots an `os64get -a` run installs it as `/etc/certs/roots.pem`,
+keeping the replaced bundle under the archive like any other replaced file.
+`/etc/certs` must exist first: the ext2 root the build writes has it, and
+without it os64get refuses the destination and the whole run installs
+nothing.
+
+A conf without the rule sends the file to `/bin` instead (`* = /bin`). The
+conf ladder is first-hit-wins, so a `/home/os64get.conf` hides `/etc`'s
+whatever `/etc`'s says; and os64get routes a run by the conf it read when it
+started, so the run that delivers the new `/etc/os64get.conf` still routes
+`roots.pem` by the old one. There, or to fetch the one file alone, give the
+destination explicitly (and remove a `/bin/roots.pem` an earlier run left),
+replacing BUILDHOST with the normal build-host name or Windows LAN address:
 
 ```sh
 mkdir /etc/certs
@@ -211,10 +225,6 @@ fixture or another bundle, change that setting deliberately to
 file. Leave `https_proxy` unset for native HTTPS checkout. No fixture host
 mapping is needed for these public DNS names. Use `cat /home/example.html`
 and `head /home/rfc9112.txt` to inspect the results.
-
-The served `install` directory contains just the deployment bundle; source
-and audit files stay in its parent directory. Use the explicit destination
-above rather than filename routing.
 
 ## Update and removal policy
 
