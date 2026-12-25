@@ -11,8 +11,9 @@
  * owner's `blocks` list, it is the epoch the block was made at; on a retired
  * one, which sits on `retired`, the epoch of the change that replaced it.
  * A retired block stays on its ledger's (`owner`'s) list; `retired_by` is
- * the document whose tree held it when it was replaced, the one whose pins
- * it is judged against (d_retirement_held). The header keeps payloads
+ * the document whose tree held it when it was replaced. It is judged
+ * against that document's pins and every member's widened ones
+ * (d_retirement_held). The header keeps payloads
  * 16-byte aligned. */
 struct HBlock {
     HBlock *prev, *next;
@@ -421,9 +422,10 @@ int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *do
  *   it);
  * - the epoch to G+2, so whatever is retired from now on is above them too.
  * Every member's `left_at` is zero at its join: a node moves only between
- * members of one group, so a document alone has lost none, no pin of the
- * joiner holds another member's retirement, and no older member's pin holds
- * the joiner's until something leaves that member (d_retirement_held).
+ * members of one group, so a document alone has lost none, and no pin of the
+ * joiner holds another member's retirement. An older member's pin holds the
+ * joiner's retirements, those from before the join included, only while it
+ * is widened: below that member's `left_at` (d_retirement_held).
  * The retention is conservative. Each joiner pin holds every block the
  * joiner retired before the join, even one retired before that pin was
  * taken, until the pins go. Toward the rest of the group, the joiner's pins
@@ -1110,11 +1112,10 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
                         : (HNode *)os64_html_node_document(parent);
     bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) {
-        /* A node of another member reaches this tree only through
-         * os64_html_insert, which adopts it first and records the
-         * departure (d_left). A link that changes a node's member here
-         * would leave that member's pins holding none of it, so it ends
-         * the program. */
+        /* A node of another member reaches this tree through the verbs,
+         * which adopt it first and record the departure there (d_left). A
+         * link that changes a node's member here would leave that member's
+         * pins holding none of it, so it ends the program. */
         HDoc *left = d_node_document_owner(n);
         d_document_walk(n, document);
         if (left != d_node_document_owner(n))

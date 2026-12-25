@@ -103,8 +103,9 @@ timeout and arbitrary crash are not accepted as proof. It checks creation
 realm corruption, missing document migration, wrong physical free ledger,
 missing range migration, wrong template document, each part of the pin
 rule (own pins, widened pins, where a departure is recorded and when, which
-document a retired block or unit is judged by, and a unit freed before its
-round is judged), missing state migration, early snapshot-buffer free and ignored aggregate
+document a retired block or unit is judged by, a unit freed before its
+round is judged, and a document unit freed while a unit naming it waits or
+before that unit), missing state migration, early snapshot-buffer free and ignored aggregate
 state cap. Each child log is capped at 8 MiB and read back at most 64 KiB.
 
 ## Cost and bounded recovery

@@ -112,8 +112,8 @@ struct HDoc {
      * anything. Pins store the separate group epoch (the local revision for
      * an ungrouped arena); zero marks a free slot. `retired` holds this
      * arena's replaced blocks that a snapshot may still point at, each
-     * judged against the pins of the document it was retired from
-     * (d_retirement_held). */
+     * judged against the pins of the document it was retired from and
+     * every member's widened pins (d_retirement_held). */
     uint64_t version;
     /* The moves of `version` that a STATE change of the focus bits alone
      * made (os64_html_version_beyond_focus). */

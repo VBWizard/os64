@@ -6,10 +6,12 @@
  * its bytes, and every live snapshot is read back after every step: a freed
  * block is the sanitizer's report, a changed one a FAIL.
  * Precision: every retired block and every waiting unit the library keeps
- * must be held under the rule as this model keeps it, from its own record of
- * the departures it watched: by a pin of the document it was retired from
- * below its stamp, or by another member's pin below its stamp taken before
- * something last left that member.
+ * must be held under the rule, with the departures taken from the model's
+ * own record of what it watched and the judging document from the library
+ * (a block's `retired_by`, a unit's owner): by a pin of that document below
+ * its stamp, or by another member's pin below its stamp taken before
+ * something last left that member. A block judged by the wrong document is
+ * the safety check's to catch.
  * Accounting: with every pin gone, nothing is retired or waiting. */
 typedef struct {
     const HNode *node;
@@ -485,31 +487,37 @@ static void t_pins_cases(void)
     // An abandoned arrival's html element, removed by a verb while the
     // parser referred to it, waits under a pin at the epoch it was taken,
     // while its document node, detached fresh by the abandon, would not:
-    // the document node it is judged through waits with it. The arena's
-    // listener hears the arrival's links, which is how its html is found.
-    pa_arena = parse("<body>x");
-    pa_html = NULL;
-    os64_html_options_t opt = os64_html_options_default();
-    opt.charset = "utf-8";
-    int64_t status = 0;
-    parser = os64_html_parser_for_arrival(pa_arena, &opt, &status);
-    check(parser && !status, "arrival: it opens");
-    os64_html_observe(pa_arena, pa_listen, NULL);
-    char pad[1300];     // past the encoding sniff's window, then character data
-    memset(pad, ' ', sizeof pad);
-    memcpy(pad, "<!--", 4);
-    memcpy(pad + sizeof pad - 5, "-->", 3);
-    pad[sizeof pad - 2] = 'y';
-    pad[sizeof pad - 1] = 0;
-    os64_html_parser_feed(parser, pad, strlen(pad));
-    os64_html_parser_feed(parser, "<p>hello", 8);
-    os64_html_observe(pa_arena, NULL, NULL);
-    check(pa_html && !os64_html_remove(pa_arena, pa_html), "arrival: a verb removes the html it linked");
-    pin = os64_html_pin(pa_arena);
-    os64_html_parser_abandon(parser);
-    os64_html_unpin(pa_arena, pin);
-    check(!((HDoc *)pa_arena)->waiting_nodes && !os64_html_retired_bytes(pa_arena),
-          "arrival: the html element and its document go at the pin's release");
-    os64_html_document_free(pa_arena);
-    pa_arena = NULL;
+    // the document node it is judged through waits with it. At the release
+    // the html goes before its document node: an iframe or a form's input
+    // under it is counted on its document, found through that node. The
+    // arena's listener hears the arrival's links, which is how its html is
+    // found.
+    static const char *const arrivals[] = { "<p>hello", "<p>hello<iframe>", "<form><input>" };
+    for (size_t i = 0; i < sizeof arrivals / sizeof arrivals[0]; i++) {
+        pa_arena = parse("<body>x");
+        pa_html = NULL;
+        os64_html_options_t opt = os64_html_options_default();
+        opt.charset = "utf-8";
+        int64_t status = 0;
+        parser = os64_html_parser_for_arrival(pa_arena, &opt, &status);
+        check(parser && !status, "arrival: it opens");
+        os64_html_observe(pa_arena, pa_listen, NULL);
+        char pad[1300];     // past the encoding sniff's window, then character data
+        memset(pad, ' ', sizeof pad);
+        memcpy(pad, "<!--", 4);
+        memcpy(pad + sizeof pad - 5, "-->", 3);
+        pad[sizeof pad - 2] = 'y';
+        pad[sizeof pad - 1] = 0;
+        os64_html_parser_feed(parser, pad, strlen(pad));
+        os64_html_parser_feed(parser, arrivals[i], strlen(arrivals[i]));
+        os64_html_observe(pa_arena, NULL, NULL);
+        check(pa_html && !os64_html_remove(pa_arena, pa_html), "arrival: a verb removes the html it linked");
+        pin = os64_html_pin(pa_arena);
+        os64_html_parser_abandon(parser);
+        os64_html_unpin(pa_arena, pin);
+        check(!((HDoc *)pa_arena)->waiting_nodes && !os64_html_retired_bytes(pa_arena),
+              "arrival: the html element and its document go at the pin's release");
+        os64_html_document_free(pa_arena);
+        pa_arena = NULL;
+    }
 }

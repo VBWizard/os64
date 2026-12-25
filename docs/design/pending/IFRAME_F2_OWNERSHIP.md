@@ -160,9 +160,9 @@ Snapshot owners and release points at this baseline:
 Pins have a count bound (`H_PINS`, 16 per arena), not a wall-clock expiry.
 A retained layout/cascade can stall reclamation until its owner releases or
 refreshes it. Storage remains bounded by the local arena and aggregate caps;
-progress is not guaranteed under an indefinitely held pin. Prove pin A held,
-fragment churn B reaching B's cap, a nonsticky refusal, then release A and
-verify B reclaims and proceeds. Record the retained-byte peak and recovered
+progress is not guaranteed under an indefinitely held pin. Prove pin A held
+and widened by a node moved from A into B, fragment churn B reaching B's
+cap, a nonsticky refusal, then release A and verify B reclaims and proceeds. Record the retained-byte peak and recovered
 bytes in the as-built; F.8 must use that measured cross-document cost.
 
 The cluster adopts its first arena's existing singleton lifetime group,
