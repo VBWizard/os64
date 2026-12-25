@@ -301,6 +301,43 @@ static void text_measure_cost_cases(void)
     assert(!tables.live && !scratch.live && !cache.live);
     fixture_free(&f);
 }
+// A face that arrives is no part of a table's key: yonder lays the page out
+// again for it (shown_layout_owed, frame_owes), and the tree it gives then
+// comes with a new count (page_tree_given), even when it is the same tree
+// kept in place (page_show) or a new one at a freed one's address. The
+// table made before the face, which measured without it, answers no read
+// made with the new count; the next table measures with the face.
+static void text_measure_face_arrival_cases(void)
+{
+    Fixture f = fixture_make("<!doctype html><svg id=art width=200 height=100><text id=t x=10 y=50 "
+                             "font-size=20>HH</text></svg>");
+    SvgLedger tables = {.cap = 64 << 20}, scratch = {.cap = 64 << 20};
+    os64_geometry_memory_t tm = {&tables, svg_alloc_test, svg_free_test};
+    os64_geometry_memory_t sm = {&scratch, svg_alloc_test, svg_free_test};
+    yonder_svg_measures_t *m = yonder_svg_measures_create(&tm);
+    yonder_svg_text_t text = {text_fonts_test, NULL, s_svg_text, NULL};
+    double box[4], before = 9, kept = 0, laid = 0;
+    // Before the face: the drawing has no fonts, and the text answers zeros.
+    assert(yonder_svg_bbox(m, f.doc, f.cascade, f.tree, 1, 1000, named(f.doc->document, "t"), &sm, NULL, NULL,
+                           NULL, box, &before) == SVG_OK &&
+           before == 0 && yonder_svg_measures_stats(m).made == 1);
+    // The face arrives and the same tree is given again, as the second.
+    assert(yonder_svg_bbox(m, f.doc, f.cascade, f.tree, 2, 1000, named(f.doc->document, "t"), &sm, &text, NULL,
+                           NULL, box, &kept) == SVG_OK &&
+           kept > 0 && box[2] > 0 && yonder_svg_measures_stats(m).made == 2);
+    // Or it is laid out again, given as the third.
+    layout_fixture(&f, 256, 1000, true);
+    assert(yonder_svg_bbox(m, f.doc, f.cascade, f.tree, 3, 1000, named(f.doc->document, "t"), &sm, &text, NULL,
+                           NULL, box, &laid) == SVG_OK &&
+           laid == kept);
+    // Three tables; two reads answered from one, since the text with no
+    // fonts had no row and was laid out on its own (local_text).
+    yonder_svg_measures_stats_t s = yonder_svg_measures_stats(m);
+    assert(s.made == 3 && s.reads == 2);
+    yonder_svg_measures_free(m);
+    assert(!tables.live && !scratch.live);
+    fixture_free(&f);
+}
 // Every allocation the text measure makes, refused in turn, from either
 // ledger: a refusal is the read's, and nothing is left held.
 static void text_measure_allocation_cases(void)
@@ -346,5 +383,6 @@ static void text_measure_cases(void)
     text_measure_same_pen_cases();
     text_measure_box_cases(a);
     text_measure_cost_cases();
+    text_measure_face_arrival_cases();
     text_measure_allocation_cases();
 }
