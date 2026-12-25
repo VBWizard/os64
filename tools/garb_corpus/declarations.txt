@@ -1813,3 +1813,19 @@ IN: background: url(a.png) left left no-repeat
 OUT: invalid
 IN: mask: inherit
 OUT: mask-image: inherit; mask-repeat: inherit; mask-position-x: inherit; mask-position-y: inherit; mask-size: inherit; mask-origin: inherit; mask-clip: inherit; mask-composite: inherit; mask-mode: inherit
+
+# ── SVG text (SVG 2 § 11.10.1.1, Inline 3 §§ 4.1-4.2; Chrome 159's words) ──
+IN: text-anchor: MIDDLE
+OUT: text-anchor: middle
+IN: text-anchor: center
+OUT: invalid
+IN: dominant-baseline: central
+OUT: dominant-baseline: central
+IN: dominant-baseline: text-before-edge
+OUT: dominant-baseline: text-before-edge
+IN: dominant-baseline: baseline
+OUT: invalid
+IN: alignment-baseline: baseline
+OUT: alignment-baseline: baseline
+IN: alignment-baseline: middle central
+OUT: invalid
