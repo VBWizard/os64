@@ -3151,17 +3151,18 @@ address is unchanged (DECLINED.md).
   answered 204; anything else, a refusal included, fires the held load,
   before the page's own. A frame that kept its born document at a 204 has
   heard no load, so code its `src` then asks fires one too (Chrome;
-  Firefox none, row Sdvoid). With a sandbox the table is Chrome's: `""` and `allow-scripts` alone fire no
-  load, `allow-same-origin` alone fires the birth load and says the
-  sandbox refused the script, both tokens show the string.
+  Firefox none, row Sdvoid). With a sandbox the table is Chrome's: `""`
+  and `allow-scripts` alone fire no load, `allow-same-origin` alone fires
+  the birth load and says the sandbox refused the script, both tokens show
+  the string.
 - **Where yonder differs** (DEBTS.md): a string that reaches the frames'
   turn with a load in hand is dropped; a frame performs only the last
   `src` set of a task; an address asked by `location`, any address, as
   the page finishes parsing does not hold the page's load; and two
   kinds of frame that have heard no load hear none for code that leaves no
   string, as in Firefox, where Chrome fires one (rows Sevoid and
-  Sdlocvoid). One Chrome answer is not copied: when a string replaces a string's document,
-  or a written one, at about:blank, Chrome's `contentDocument` is null for
+  Sdlocvoid). One Chrome answer is not copied: when a string replaces a
+  string's document, or a written one, at about:blank, Chrome's `contentDocument` is null for
   the parent though the document says it is of the parent's origin (rows
   Mwrs, Ntwice and O); yonder and Firefox answer the document of a string
   over a string.
