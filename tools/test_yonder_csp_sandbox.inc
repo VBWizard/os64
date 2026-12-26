@@ -440,15 +440,19 @@ static void csp_frame_cases(void) {
     frames_load_drop();
 }
 
-/* EVERY WAY ENTER'S IMPLICIT SUBMISSION ENDS (yonder.c implicit_run), with
+/* THE WAYS ENTER'S IMPLICIT SUBMISSION ENDS (yonder.c implicit_run), with
  * allow-forms and without: what the document hears, Chrome 159's rows (kit
- * frames-f3/click c4_sbx.html, reports/chrome-c4sbx-20261226-173053). A
+ * frames-f3/click c4_sbx.html, reports/chrome-c4sbx-20261226-173053) but
+ * for the capture's two method=dialog ones. The two rows whose listener
+ * takes the button out of its form are HTML's rule, not captured. A
  * sandbox without allow-forms refuses the submission alone, before it is
  * validated, so the default button hears its click there and one its
  * listener made a reset button resets. In a page its response sandboxes
  * and, with frames on, in a frame its attribute does. The refusal is one
  * line on the record, said at the form's door too for a form that would not
- * have submitted (two fields, a disabled default button). */
+ * have submitted (two fields, a disabled default button), and not said of a
+ * field or a button in no form, which has no submission to refuse; a reset
+ * button in no form resets nothing. */
 #define CSP_ENTER_BUTTON "<input type=submit id=s>"
 #define CSP_ENTER_CLICK(js) "<script>document.getElementById('s').addEventListener('click',function(e){var s=e.target;" js "})</script>"
 typedef struct {
@@ -488,6 +492,11 @@ static const CspEnter csp_enter_rows[] = {
     {"an edited field, a button","value=v",CSP_ENTER_BUTTON,"","","change f|click s|submit F","change f|click s",
      true,true,NULL},
     {"an edited field, no button","value=v","","","","change f|submit F","change f",true,true,NULL},
+    {"a field in no form","form=none",CSP_ENTER_BUTTON,"","","","",false,false,NULL},
+    {"a click that takes it out of its form","value=v",CSP_ENTER_BUTTON,"",CSP_ENTER_CLICK("s.setAttribute('form','none')"),
+     "click s","click s",false,false,NULL},
+    {"a click that makes it a reset button in no form","value=v",CSP_ENTER_BUTTON,"",
+     CSP_ENTER_CLICK("s.type='reset';s.setAttribute('form','none')"),"click s","click s",false,false,NULL},
 };
 static const char *csp_enter_page(const CspEnter *row) {
     static char html[2048];

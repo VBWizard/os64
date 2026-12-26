@@ -1144,8 +1144,9 @@ mutants = [
     # it submits (insert at click, rmbutton at click).
     ('implicit-default-found-again', YONDER_C,
      '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
-     '                control = os64_page_control_for(page_model(p), in->node);\n            else\n'
-     '                control = -1;\n            activating_let_go(NULL);\n        }', (SCRIPTS,)),
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else {\n'
+     '                activating_let_go(NULL);\n                return;\n            }\n'
+     '            activating_let_go(NULL);\n        }', (SCRIPTS,)),
     # The clicked node held from the click to the end of its activation:
     # never taken, the let-go releases a node not held; never let go, the
     # page is freed with it held. libhtml's own guard ends the run at the
