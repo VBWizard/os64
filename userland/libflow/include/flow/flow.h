@@ -1182,10 +1182,16 @@ typedef struct {
     // from their starts when turned on again), and every transition
     // finishes at once, a new one born finished; the face that turns them
     // off clears `ticks` too. And
-    // `transitions_finish` finishes every running transition at once, at
-    // `now_ms` (a change of zoom, § 14 Q1).
+    // `transitions_finish` finishes every transition at once, at `now_ms`,
+    // one it starts with them (a change of zoom, § 14 Q1; a face that has
+    // stopped laying out for its animations, § 10). `ticks_stopped` is a
+    // face whose ticks alone have stopped: the transitions of an element
+    // whose motion would tick finish the same way, and the rest go on.
+    // Which would is judged by the longhands, before their values are
+    // known, so an element whose values keep it from ticking (a picture's
+    // size, a background cut to its text) finishes too.
     const struct flow_tree *transitions_from;
-    bool animations_off, transitions_finish;
+    bool animations_off, transitions_finish, ticks_stopped;
     // The page's script effects on `node` (garb_effect_t), in composite
     // order (the order their animations were made), as `*out` and how
     // many; NULL, or 0, for none. They are laid over its CSS animations whether or not a
@@ -2113,6 +2119,11 @@ bool flow_motion_pending(const flow_tree_t *tree);
 // tick to show (`ticks`; flow_motion_tick_due's) or for a layout
 // (flow_motion_due's).
 bool flow_motion_pending_in(const flow_tree_t *tree, bool ticks);
+// Whether an element of the tree shows a transition short of its end, one
+// whose clock has passed it since among them, or with `ticks` one of an
+// element whose motion ticks: what a layout that finishes them
+// (flow_env_t.transitions_finish, ticks_stopped) leaves none of.
+bool flow_transitions_shown(const flow_tree_t *tree, bool ticks);
 
 // The root box: the html element's. NULL for a page with nothing to lay out.
 const flow_box_t *flow_root(const flow_tree_t *tree);

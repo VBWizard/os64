@@ -1915,8 +1915,9 @@ thread busy all the time):
   took more than MOTION_COST_MS (200) lays out for no animation: its
   animations show what they were at the last layout made for another
   reason, but for those that tick, which are held to their own cost (§
-  Animations in place, What a tick may cost). One whose layout fails is its
-  last, as though it had cost too much. A frame over the limit is the
+  Animations in place, What a tick may cost). Its transitions are
+  finished, their ends shown (TRANSITIONS.md § 10). One whose layout fails
+  is its last, as though it had cost too much. A frame over the limit is the
   page's last too: nothing measures a cheaper one after it, so its
   animations stay still until the page is left. A page the cost rule
   stops is SAID, for a page whose animations stopped looks like a page

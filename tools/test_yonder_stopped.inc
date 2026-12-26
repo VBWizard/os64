@@ -1,0 +1,279 @@
+/* A PAGE TOO SLOW TO ANIMATE SHOWS ITS STYLE (TRANSITIONS.md § 10, When the
+ * cost rule has stopped it): a transition on a page or a frame whose motion
+ * the cost rule (MOTION_COST_MS) has stopped is over at once, its end
+ * value shown and its events sent, whether it would have started after the
+ * stop, was waiting for its frame, was in its delay, or was running. Each
+ * case is run in the page on screen and in a frame of it, a document told
+ * of the pointer by the Modern Web's input, the classic one and none. A
+ * pass is the window loop's (frames_tr_pass). */
+
+#define ST_OVER_MS (MOTION_COST_MS+50)
+#define ST_RED 0xc80000u
+#define ST_BLUE 0x0000c8u
+
+/* `#x` moves by ticks, `#w` by layouts, `#m` by layouts with a longhand of
+ * the tick set beside one that is not; `on` is each's change. */
+#define ST_STYLE "<!doctype html><style>html,body,p{margin:0}div{height:40px}" \
+    "#x{background-color:rgb(0,0,200);transition:background-color 300ms linear}" \
+    "#x:hover,#x.on{background-color:rgb(200,0,0)}#x.late{transition-delay:500ms}" \
+    "#w{width:50px;transition:width 300ms linear}#w.on{width:90px}" \
+    "#m{width:50px;opacity:1;transition:width 300ms linear,opacity 300ms linear}#m.on{width:90px;opacity:0}" \
+    "@keyframes go{from{margin-left:0}to{margin-left:100px}}#k{width:9px;animation:go 2s linear infinite}" \
+    "#k.still{animation:none}</style>"
+#define ST_BODY(k) "<div id=x>x</div><div id=w></div><div id=m></div><div id=k class=" k "></div><p id=log></p>"
+#define ST_SCRIPT "<script>var L=document.getElementById('log');for(const t of ['run','start','end','cancel'])" \
+    "for(const id of ['x','w'])document.getElementById(id).addEventListener('transition'+t," \
+    "e=>{L.textContent+=id+t+':'+e.elapsedTime+'|'});</script>"
+
+typedef struct { int way; bool framed; Page *p; uint64_t at; char where[64]; } StPage;
+
+static void st_open(StPage *t, int way, bool framed, const char *body) {
+    char html[2400];
+    snprintf(html,sizeof(html),"%s%s%s",ST_STYLE,body,way==HV_MODERN ? ST_SCRIPT : "");
+    *t=(StPage){.way=way,.framed=framed};
+    snprintf(t->where,sizeof(t->where),"%s, %s",kHvWays[way],framed ? "a frame" : "the page");
+    now_ms=20000; clock_step=0;
+    if (framed) {
+        t->p=hv_page("","https://fixture.test/f.html",html,way);
+    } else {
+        probe_modern_off=way==HV_CLASSIC;
+        frames_load_page(html,"https://fixture.test/page",way!=HV_OFF);
+        probe_modern_off=false;
+        fi_settle();
+        t->p=&g.page;
+    }
+    fi_view();
+    hv_move(500,400,0);
+    t->at=now_ms;
+    g.laid_ms=0;
+    frames_tr_pass(t->at+=16);
+}
+static void st_close(void) { frames_load_drop(); }
+static void st_check(const StPage *t, bool ok, const char *what) {
+    char name[300];
+    snprintf(name,sizeof(name),"stopped (%s): %s",t->where,what);
+    check(ok,name);
+}
+static const flow_style_t *st_style(const StPage *t, const char *id) {
+    return t->p!=NULL && t->p->tree!=NULL ? flow_style_for(t->p->tree,probe_id_in(page_doc(t->p),id)) : NULL;
+}
+static uint32_t st_back(const StPage *t) {
+    const flow_style_t *s=st_style(t,"x");
+    return s!=NULL ? s->background&0xffffffu : 0x1000000u;
+}
+static int32_t st_wide(const StPage *t, const char *id) {
+    const flow_box_t *b=t->p!=NULL && t->p->tree!=NULL ? flow_box_for(t->p->tree,probe_id_in(page_doc(t->p),id)) : NULL;
+    return b!=NULL ? b->rect.w : -1;
+}
+/* What `#log` holds since it was last asked, in a document whose events are
+ * heard. */
+static const char *st_log(const StPage *t) {
+    return t->way!=HV_MODERN ? "" : t->framed ? frames_text_in(t->p,"log") : probe_text_of("log");
+}
+static void st_heard(const StPage *t, const char *want, const char *what) {
+    const char *got=st_log(t);
+    bool ok=t->way!=HV_MODERN || os64_streq(got,want);
+    if (!ok) fprintf(stderr,"stopped (%s) %s: heard [%s] want [%s]\n",t->where,what,got,want);
+    st_check(t,ok,what);
+}
+/* A pass, a display frame on from the last, and what the page then says of
+ * its pause. */
+static void st_pass(StPage *t) {
+    frames_tr_pass(t->at+=16);
+    (void)motion_pause_said();
+}
+/* The change a script's write makes, laid out: the page on screen's by the
+ * layout alone, a frame's by the pass that lays it out. A frame without
+ * scripts is laid out by something of its own arriving (frame_owes), since
+ * nothing else writes its document. */
+static void st_class(StPage *t, const char *id, const char *cls) {
+    (void)os64_html_set_attr(t->p->way.doc,probe_id_in(t->p->way.doc,id),"class",cls,strlen(cls));
+    if (!t->framed) (void)script_rebuild();
+    else {
+        if (t->way==HV_OFF) frame_owes(t->p);
+        st_pass(t);
+    }
+}
+/* The rule's stop, as its last layout leaves it (before a motion frame) or
+ * as its last motion frame does: of the layouts, or of the ticks. */
+enum { ST_BY_LAYOUT, ST_BY_FRAME, ST_BY_TICK };
+static void st_stop(StPage *t, int by) {
+    MotionFrame over={.had=true,.began=t->at,.ended=t->at,.us=ST_OVER_MS*1000ull,.own=1};
+    if (by==ST_BY_TICK) t->p->motion.tick=over;
+    else if (by==ST_BY_FRAME) t->p->motion.layout=over;
+    else if (!t->framed) g.laid_ms=ST_OVER_MS;
+    else t->p->laid_ticks=ST_OVER_MS*counter_per_ms();
+}
+static void st_over(const StPage *t) { if (t->framed) hv_move(150,70,0); else hv_move(5,5,0); }
+static const char *st_said(const StPage *t) { return t->framed ? t->p->motion_pause : g.motion_pause; }
+
+/* The change made on a stopped page: hovered in and out, and a class. */
+static void stopped_before_case(int way, bool framed, int by) {
+    StPage t;
+    st_open(&t,way,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_stop(&t,by);
+    st_check(&t,st_back(&t)==ST_BLUE,"at rest");
+    st_over(&t);
+    st_pass(&t);
+    st_check(&t,st_back(&t)==ST_RED,"hovered, the hover's colour is shown");
+    st_pass(&t);
+    st_heard(&t,"xrun:0|xstart:0|xend:0.3|","hovered, it ran, started and ended");
+    if (by==ST_BY_LAYOUT) st_stop(&t,by);
+    hv_move(500,400,0);
+    st_pass(&t);
+    st_check(&t,st_back(&t)==ST_BLUE,"left, its own colour is shown");
+    st_pass(&t);
+    st_heard(&t,"xrun:0|xstart:0|xend:0.3|xrun:0|xstart:0|xend:0.3|","left, it ran, started and ended");
+    if (by==ST_BY_LAYOUT) st_stop(&t,by);
+    st_class(&t,"x","on");
+    st_check(&t,st_back(&t)==ST_RED,"a class's change is shown by the layout that made it");
+    if (by==ST_BY_LAYOUT) st_stop(&t,by);
+    st_class(&t,"w","on");
+    if (by!=ST_BY_TICK) {
+        st_check(&t,st_wide(&t,"w")==90,"and one of the layouts' half");
+    } else {
+        st_check(&t,st_wide(&t,"w")==50,"one of the layouts' half starts where it was");
+        for (int i=0;i<10;i++) st_pass(&t);
+        int32_t w=st_wide(&t,"w");
+        st_check(&t,w>50 && w<90,"and moves, the ticks alone stopped");
+        for (int i=0;i<20;i++) st_pass(&t);
+        st_check(&t,st_wide(&t,"w")==90,"to its end");
+    }
+    st_check(&t,st_said(&t)[0]=='\0',"nothing is said to be paused");
+    st_close();
+}
+
+/* The rule stopping a half while transitions run, a CSS animation beside
+ * them. */
+static void stopped_running_case(int way, bool framed, int by) {
+    StPage t;
+    st_open(&t,way,framed,ST_BODY("go"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_class(&t,"x","on"); st_class(&t,"w","on"); st_class(&t,"m","on");
+    for (int i=0;i<8;i++) st_pass(&t);
+    int32_t w=st_wide(&t,"w"), m=st_wide(&t,"m");
+    uint32_t x=st_back(&t);
+    st_check(&t,x!=ST_BLUE && x!=ST_RED && w>50 && w<90 && m>50 && m<90,"each is on its way");
+    st_stop(&t,by);
+    st_check(&t,frame_work_due()==0,"stopped, a frame is asked for at once");
+    st_pass(&t);
+    const flow_style_t *ms=st_style(&t,"m");
+    st_check(&t,st_back(&t)==ST_RED,"stopped, the one that ticks is at its end");
+    if (by==ST_BY_TICK) {
+        w=st_wide(&t,"w"); m=st_wide(&t,"m");
+        st_check(&t,w>50 && w<90 && m>50 && m<90 && ms!=NULL && ms->opacity>0,
+                 "those the layouts move are on their way still, one with a longhand of each half among them");
+    } else {
+        st_check(&t,st_wide(&t,"w")==90 && st_wide(&t,"m")==90 && ms!=NULL && ms->opacity==0,
+                 "and those the layouts moved");
+        st_check(&t,t.p->motion.layout.us==ST_OVER_MS*1000ull && !flow_transitions_shown(t.p->tree,false),
+                 "by a layout that is no frame of the rule's");
+    }
+    /* Any layout brings a paused animation to its time, and what the events'
+     * listener writes makes some: past those it stands still. */
+    for (int i=0;i<4;i++) st_pass(&t);
+    const flow_box_t *k=flow_box_for(t.p->tree,probe_id_in(page_doc(t.p),"k"));
+    int32_t kx=k!=NULL ? k->rect.x : -1;
+    for (int i=0;i<12;i++) st_pass(&t);
+    k=flow_box_for(t.p->tree,probe_id_in(page_doc(t.p),"k"));
+    st_check(&t,k!=NULL && (k->rect.x==kx)==(by!=ST_BY_TICK),
+             by==ST_BY_TICK ? "the CSS animation of the layouts' half goes on" : "the CSS animation stays where it stood");
+    st_check(&t,(strstr(st_said(&t),by==ST_BY_TICK ? "tick" : "layout's frame")!=NULL)==(by!=ST_BY_TICK),
+             "what is said to be paused is what is");
+    if (by!=ST_BY_TICK)
+        st_heard(&t,"xrun:0|xstart:0|wrun:0|wstart:0|xend:0.3|wend:0.3|","each ended once");
+    st_close();
+}
+
+/* The rule stopping the layouts while a transition waits in its delay, and
+ * while one waits for the frame that starts it. */
+static void stopped_waiting_case(int way, bool framed, bool delayed) {
+    StPage t;
+    st_open(&t,way,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_class(&t,"x",delayed ? "late on" : "on");
+    for (int i=0;delayed && i<6;i++) st_pass(&t);
+    st_check(&t,st_back(&t)==ST_BLUE,delayed ? "in its delay" : "not yet started");
+    st_stop(&t,ST_BY_FRAME);
+    /* A script's layout is painted before a layout for an animation. */
+    st_pass(&t); st_pass(&t);
+    st_check(&t,st_back(&t)==ST_RED,delayed ? "stopped in its delay, its end is shown"
+                                            : "stopped before its start, its end is shown");
+    st_pass(&t); st_pass(&t);
+    st_heard(&t,"xrun:0|xstart:0|xend:0.3|",delayed ? "stopped in its delay, it started and ended"
+                                                    : "stopped before its start, it ran, started and ended");
+    st_check(&t,st_said(&t)[0]=='\0',"nothing is said to be paused");
+    st_close();
+}
+
+/* A page whose layouts come to cost too much: its first frame for the
+ * transition is its last, and the display's next frame shows the end, with
+ * no word of a pause between. */
+static void stopped_by_cost_case(int way, bool framed) {
+    StPage t;
+    st_open(&t,way,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_class(&t,"w","on");
+    motion_rate_pin();
+    cost_doc=page_doc(t.p); cost_us=ST_OVER_MS*1000;
+    bool said=false;
+    int frames=0;
+    while (frames<4 && motion_stopped(t.p)==0) { st_pass(&t); said|=st_said(&t)[0]!='\0'; frames++; }
+    uint64_t cost=t.p->motion.layout.us;
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && cost>=ST_OVER_MS*1000ull && st_wide(&t,"w")<90,
+             "its layout's frame cost too much");
+    st_pass(&t); said|=st_said(&t)[0]!='\0';
+    st_check(&t,st_wide(&t,"w")==90 && t.p->motion.layout.us==cost,"the display's next frame shows the end");
+    st_pass(&t); st_pass(&t); said|=st_said(&t)[0]!='\0';    /* and what its events' listener wrote is laid out */
+    uint64_t trees=t.p->tree_given;
+    st_pass(&t); st_pass(&t); said|=st_said(&t)[0]!='\0';
+    st_check(&t,t.p->tree_given==trees && !said,"and no more is laid out for it, or said to be paused");
+    motion_rate_unpin();
+    st_close();
+}
+
+/* The layout that finishes them refused: it is asked for once, and the
+ * page keeps what it shows until its next layout, which finishes them. And
+ * a covered window waits until it can be seen. */
+static void stopped_refused_case(int way) {
+    StPage t;
+    st_open(&t,way,false,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_class(&t,"w","on");
+    for (int i=0;i<8;i++) st_pass(&t);
+    int32_t w=st_wide(&t,"w");
+    st_stop(&t,ST_BY_FRAME);
+    g.covered=true;
+    st_check(&t,!motion_finish_due(t.p),"covered, it waits");
+    g.covered=false;
+    st_check(&t,motion_finish_due(t.p) && frame_work_due()==0,"seen, it is due at once");
+    geometry_refuse_layout=true;
+    st_pass(&t);
+    geometry_refuse_layout=false;
+    st_check(&t,st_wide(&t,"w")==w && !motion_finish_due(t.p),"refused, it is not asked for again");
+    uint64_t trees=t.p->tree_given;
+    st_pass(&t);
+    st_check(&t,st_wide(&t,"w")==w && t.p->tree_given==trees,"and nothing is laid out for it");
+    st_class(&t,"x","on");
+    st_check(&t,st_wide(&t,"w")==90 && st_back(&t)==ST_RED,"the page's next layout finishes it");
+    st_close();
+}
+
+static void stopped_cases(void) {
+    bool was_animations=s_animations;
+    s_animations=true;
+    frames_budget(false);
+    for (int way=0;way<HV_WAYS;way++)
+        for (int framed=0;framed<(s_frames_switch ? 2 : 1);framed++) {
+            for (int by=ST_BY_LAYOUT;by<=ST_BY_TICK;by++)
+                stopped_before_case(way,framed!=0,by);
+            stopped_running_case(way,framed!=0,ST_BY_FRAME);
+            stopped_running_case(way,framed!=0,ST_BY_TICK);
+            stopped_waiting_case(way,framed!=0,true);
+            stopped_waiting_case(way,framed!=0,false);
+            stopped_by_cost_case(way,framed!=0);
+            if (!framed) stopped_refused_case(way);
+        }
+    s_animations=was_animations;
+}
