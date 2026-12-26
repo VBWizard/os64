@@ -508,6 +508,22 @@ static void frames_javascript_cases(void) {
     fjs_check(fake_cookie_set[0] == '\0' && frames_js("log=[];note('['+frames[0].document.cookie+']')") &&
               os64_streq(load_log(), "[]") && fake_cookie_url[0] == '\0',
               "frames javascript Nbirth: it has no cookies, and its script sets none");
+    /* Rows T: a frame inserted with an address has no referrer until a
+     * navigation gives it one, and neither has a string that replaces what
+     * it was born with; a frame inserted with none has the page's. */
+    fjs_check(frames_js("var ref=function(f){note('['+f.contentDocument.referrer+']')};log=[];"
+                        "ref(document.getElementById('j'));var t=document.createElement('iframe');"
+                        "t.src='javascript:parent.S';document.body.appendChild(t);ref(t);"
+                        "var u=document.createElement('iframe');document.body.appendChild(u);ref(u)") &&
+              os64_streq(load_log(), "[],[],[http://fixture.test/final]"),
+              "frames javascript Tbirth: born with code, no referrer, before the code runs and after");
+    fload_settle();
+    fjs_check(frames_js("log=[];ref(t);t.src='javascript:parent.S+1';u.src='javascript:parent.S'"),
+              "frames javascript Tbirth again: code asked of both");
+    fload_settle();
+    fjs_check(frames_js("ref(t);ref(u);t.remove();u.remove()") &&
+              os64_streq(load_log(), "[],[],[http://fixture.test/final]"),
+              "frames javascript Tbirth again: a string over a string keeps none, a blank's string has the page's");
     load_root()->encrypted = true;
     fjs_check(frames_js("frames[1].location.href='javascript:parent.S'"),
               "frames javascript Nsrcdocbase: a srcdoc frame with a base of its own, the page encrypted");

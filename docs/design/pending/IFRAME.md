@@ -3130,9 +3130,11 @@ address is unchanged (DECLINED.md).
   frame's current address (about:blank on a born blank), the current
   document's origin GIVEN and not derived from the address, the frame's
   sandbox as it stands, a new window, and the replaced document's referrer
-  (Chrome's), encryption and fallback base, the last a copy as it was then,
-  when that was not the document's own address (rows N: a born blank's
-  string resolves against the base its page had). Its cookies are its
+  (Chrome's; none where that is the about:blank a frame inserted with an
+  address was born with, which has none itself, rows T), encryption and
+  fallback base, the last a copy as it was then, when that was not the
+  document's own address (rows N: a born blank's string resolves against
+  the base its page had). Its cookies are its
   address's, so an about:blank's string has none, as in Chrome (Firefox
   gives it the page's); a srcdoc document's string keeps the page's (both).
   A string over a document the code itself reopened navigates too, though
@@ -3158,10 +3160,9 @@ address is unchanged (DECLINED.md).
   its `src` was set before its turn or it was born at `about:blank#x`,
   which has no birth load (`os64_html_iframe_birth_loaded`; row Sevoid for
   the first, Firefox none; the second not captured). With a sandbox the
-  table is Chrome's: `""` and
-  `allow-scripts` alone fire no load, `allow-same-origin` alone fires the
-  birth load and says the sandbox refused the script, both tokens show the
-  string.
+  table is Chrome's: `""` and `allow-scripts` alone fire no load,
+  `allow-same-origin` alone fires the birth load and says the sandbox
+  refused the script, both tokens show the string.
 - **Where yonder differs** (DEBTS.md): a string that reaches the frames'
   turn with a load in hand is dropped; a frame performs only the last
   `src` set of a task; an address asked by `location`, any address, as

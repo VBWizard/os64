@@ -5874,8 +5874,9 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 // inherit; none from a document refused an origin, page_referrer_address;
 // a srcdoc, data: or blob: document's judged against its own address; a
 // javascript: address's document's the one it was given,
-// Page.frame_given_referrer), and
-// the fallback base of a document that takes one, an inheriting one's
+// Page.frame_given_referrer; and none for the about:blank a frame inserted
+// with an address was born with, until a commit, as in Chrome), and the
+// fallback base of a document that takes one, an inheriting one's
 // creator's document base as page_base_address reads it now, an asked
 // about:blank's the asker's at its ask, a javascript: address's document's
 // the one it was given (Page.frame_base) (none when that cannot be read:
@@ -5894,6 +5895,8 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
                       : c->frame_memory ? c->way.url : NULL;
     if (c->frame_given_referrer != NULL)
         os64_strcopy(referrer, sizeof(text->referrer), c->frame_given_referrer);
+    else if (!c->frame_navigated && os64_html_iframe_addressed(c->frame))
+        referrer[0] = '\0';
     else
         frame_referrer(from, c->way.url, c->frame_inherits, about, referrer, sizeof(text->referrer));
     document->serial = c->serial;
