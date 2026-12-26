@@ -352,8 +352,7 @@ answered from the same tables (`svg.h` § `yonder_svg_chars`):
   placed though nothing is painted, as Chrome 159 answers it.
 - `selectSubString` checks its arguments as Chrome does and selects
   nothing; `SVGSVGElement.createSVGPoint` makes an SVGPoint of zeros,
-  whose `matrixTransform` refuses every argument, since yonder has no
-  SVGMatrix (DEBTS.md § SVG text).
+  which `matrixTransform` carries through an SVGMatrix (§ 11).
 
 | Chrome 159, the kit's `svgt_chars.html` (DejaVu Sans, 20 px) | Chrome | yonder |
 |---|---|---|
@@ -366,3 +365,67 @@ answered from the same tables (`svg.h` § `yonder_svg_chars`):
 | `letter-spacing=-20` over "HHH": `getSubStringLength(0, 3)`, at-position | 0; -1 for each | 0; each character found (DEBTS.md) |
 
 A is yonder's advance of "H" at 20 user units.
+
+## 11. The matrices
+
+**SVGMatrix and SVGTransform** (libdom `svg_geometry.c`) are Chrome 159's
+(the kit's `svg_text/chrome_slice3.txt`, rows `kind.`, `m.`, `tf.`, `pt.`
+and `prec.`): SVGMatrix is an interface of its own, no DOMMatrix, whose
+six members are writable doubles and whose methods take floats and answer
+a new matrix; SVGTransform keeps its type, angle and six doubles, and its
+`matrix` is a TEAR-OFF, the same object at every read, that reads and
+writes the transform's doubles (a write makes the transform a matrix
+transform, angle 0). `createSVGMatrix`, `createSVGTransform` and
+`createSVGTransformFromMatrix` (which copies) make them, and
+`SVGPoint.matrixTransform` takes an SVGMatrix and nothing else.
+
+| Object | Owns | Freed |
+|---|---|---|
+| an SVGMatrix of its own (a factory's, a method's answer, getCTM's) | six doubles | its finalizer |
+| an SVGTransform | type, angle, six doubles, and its tear-off once read | its finalizer |
+| a tear-off SVGMatrix | nothing: it holds its transform | its finalizer |
+
+The tear-off and its transform hold each other, and each class marks the
+other, so QuickJS's cycle collector frees a pair neither half of which is
+held. Nothing here reaches the document, so a retired window changes
+nothing for them.
+
+**getCTM and getScreenCTM** (SVG 2 § 5.4.1) are answered from the measure
+tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
+
+- getCTM is the product of the transforms from the element's own up to
+  its nearest svg, which counts its own viewport (its x and y, and its
+  viewBox mapping); the outermost svg counts its viewBox mapping alone,
+  and a symbol not instanced makes no viewport, so its contents start at
+  identity. A use's x and y place its instance and count in neither
+  matrix. A tspan or link inside a text answers its text's matrices
+  (Chrome applies no transform of theirs).
+- A row of the table carries its element's getCTM and its CHAIN, the
+  product down to it from the root's content box, made forward from the
+  transforms the scene composed (`item_ctm`), so no answer goes through an
+  inverse: 96 bytes a row on the same ledger and under the same cap. An
+  element the drawn scene leaves out (in `<defs>`, a `<clipPath>`, a
+  symbol not instanced, `display: none` or under it) is composed down its
+  chain with each element's placement as the drawing makes it
+  (`local_ctm`, `placement`): its own `display: none` leaves its own
+  transform out, an svg above it that is `display: none` makes both
+  matrices identity, and so does being detached.
+- getScreenCTM is the chain placed at the root's content box where the
+  page paints it, through every transform drawn on the root's HTML
+  ancestors and moved by every scroll (libflow's `flow_box_doc_map`, one
+  matrix for the rect's corners `flow_box_doc_rect_of` takes through), in
+  CSS pixels of the document's viewport: a frame's is its own viewport. It
+  is read at each read, since a scroll makes no new table.
+- What the measure refuses, getCTM refuses (DEBTS.md, the getBBox refusal
+  row): a CSS `transform-origin`, a root viewBox yonder cannot read.
+
+| Chrome 159, the kit's `svgt_slice3.html` | Chrome | yonder |
+|---|---|---|
+| a rect inside a nested svg, getCTM | 5,0,0,5,75,10: the nested svg's | the same |
+| inside a symbol not instanced, translate(1 1) | 1,0,0,1,1,1 | the same |
+| `display: none` on itself, translate(3 4) | 2,0,0,2,0,0 | the same |
+| the view scrolled to 100 | f 50 → -50 | the same |
+| a fixed svg, the view scrolled | unmoved | the same |
+| CSS `rotate(90deg)` with `transform-origin: center` | 0,2,-2,0,260,160 | InvalidStateError (DEBTS.md) |
+| a root viewBox of negative width | 1,0,0,1,0,0 | InvalidStateError (DEBTS.md) |
+| an HTML ancestor with CSS `zoom: 2` | 2,0,0,2,1700,1400 | the page without zoom, a property yonder does not know |
