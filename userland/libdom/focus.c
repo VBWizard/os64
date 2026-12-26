@@ -624,6 +624,19 @@ static int steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target
     return result;
 }
 
+/* The steps for a script's focus() or blur(), or a label's activation,
+ * which no person's input made: their focus events carry no
+ * sourceCapabilities, even inside a person's move (a listener's focus()),
+ * as Chrome 159's carry none (kit frames-f3/click ITEM8_STATE.md, S15). */
+static int steps_unprompted(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target, bool visible)
+{
+    bool person = dom->focus_person;
+    dom->focus_person = false;
+    int result = steps(dom, ctx, target, visible, NULL);
+    dom->focus_person = person;
+    return result;
+}
+
 /* What focus() on `node` focuses: the node, or the element its shadow root
  * delegates to, or NULL for nothing. A focus already inside a delegating
  * host's shadow tree stays where it is. `person` is d_focusable's, for
@@ -652,7 +665,7 @@ int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
     if (target == NULL) return 0;
     bool shown = visible == D_FOCUS_SHOWN || (visible == D_FOCUS_LABEL && takes_typing(target)) ||
                  ((visible == D_FOCUS_SCRIPT || visible == D_FOCUS_LABEL) && !dom->focus_pointer);
-    return steps(dom, ctx, target, shown, NULL);
+    return steps_unprompted(dom, ctx, target, shown);
 }
 
 /* blur() lets the focus go when it stands at `node` or inside its shadow
@@ -664,7 +677,7 @@ int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node
     dom = d_owner(dom, node);
     const os64_html_node_t *now = d_focus_now(dom);
     if (!d_delivery_active(dom) || now == NULL || os64_html_retarget(now, node) != node) return 0;
-    return steps(dom, ctx, NULL, false, NULL);
+    return steps_unprompted(dom, ctx, NULL, false);
 }
 
 const os64_html_node_t *os64_dom_focused(os64_dom_t *dom)
@@ -725,7 +738,11 @@ typedef struct {
 static int person_move(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_outcome_t *outcome)
 {
     const PersonMove *m = arg;
-    return steps(dom, ctx, m->target, m->visible, outcome);
+    bool person = dom->focus_person;
+    dom->focus_person = true;
+    int result = steps(dom, ctx, m->target, m->visible, outcome);
+    dom->focus_person = person;
+    return result;
 }
 
 /* A press that focuses an element marks the document's press flag and a
@@ -1035,8 +1052,12 @@ void d_focus_fixup(os64_dom_t *dom, JSContext *ctx)
     bool threw = JS_HasException(ctx);
     if (!threw || d_exception_catchable(ctx)) {
         JSValue pending = threw ? JS_GetException(ctx) : JS_UNDEFINED;
+        /* No person's input lets this focus go, whatever task runs it. */
+        bool person = dom->focus_person;
+        dom->focus_person = false;
         int result = fire_focus(dom, ctx, gone, "blur", false, NULL, NULL);
         if (result == 0) (void)fire_focus(dom, ctx, gone, "focusout", true, NULL, NULL);
+        dom->focus_person = person;
         if (dom->focused == NULL) ask(dom, gone, OS64_DOM_ACTIVATE_BLUR);
         if (threw) {
             if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
