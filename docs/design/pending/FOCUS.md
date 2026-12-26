@@ -611,9 +611,11 @@ binding's first word on the focus (`os64_dom_focus_adopt`, given at every
 birth, with no element for a binding made by a focus move) clears them,
 so a binding starts from its own.
 
-libgarb's `P_USER_ACTION` splits: `:focus`, `:focus-within` and
-`:focus-visible` read their bits (nothing after a pseudo-element), `:hover`
-and `:active` keep answering false (DEBTS's row narrows to those two).
+libgarb's `P_USER_ACTION` reads each pseudo-class's own bit, `:focus`,
+`:focus-within` and `:focus-visible` here and `:hover` and `:active` from
+the pointer (HOVER.md); after a pseudo-element each matches nothing. The
+chain and its record are one piece of code for `:focus-within` and those
+two (libdom `state_chain.c`).
 
 **A state change restyles only where a rule reads that state.** A STATE
 change carries `state_moved`, the bits it moved, and the selectors'
@@ -970,7 +972,7 @@ leaves it out.
 - **A script's `focus()` into another document**: completed after the
   task rather than inside the call, its order kept, and the `change` it
   loses (§ 10 Frames in F1); F3 pays both.
-- **`:hover` and `:active`**: the existing row narrows to them.
+- **`:hover` and `:active`**: built since (HOVER.md).
 - **A `:focus-within` rule left of a combinator** restyles the whole reach
   of the compound that reads it where its filters pass, the page's when it
   sits on the root (§ 6's honest cost).

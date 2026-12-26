@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hover and press: styles that follow the pointer</title>
+<!--
+  :hover and :active, judged by eye with a real mouse (HOVER.md). Each part
+  says what to do and what to see. Nothing here is checked by a script:
+  the page has none, so what is seen is the styles alone, and parts 1 to 5
+  read the same with scripts off.
+-->
+<style>
+body{margin:0 0 60px 40px;font:16px sans-serif;color:#222;background:#fff;max-width:900px}
+h1{font-size:24px;margin:18px 0 4px}
+h2{font-size:18px;margin:26px 0 4px}
+p{margin:0 0 10px}
+.do{font-weight:bold}
+.menus{display:flex;gap:10px;height:120px}
+.menu{width:150px}
+.menu b{display:block;background:#ddd;padding:6px 10px}
+.menu ul{display:none;margin:0;padding:0;list-style:none;border:1px solid #999}
+.menu:hover b{background:#ffd54a}
+.menu:hover ul{display:block}
+.menu li{padding:4px 10px}
+.menu li:hover{background:#cfe8ff}
+.cards{display:flex;gap:20px}
+.card{width:150px;height:60px;line-height:60px;text-align:center;background:#ddd;border:2px solid #999}
+.card:hover{background:#ffd54a}
+.card:active{background:#5fbf6a}
+label{background:#eee;padding:6px 10px}
+#tick:hover{outline:4px solid #e08000}
+.fade{width:300px;height:36px;line-height:36px;text-align:center;background:#dde;transition:background-color 1s linear}
+.fade:hover{background:#e04040}
+.list{width:320px;height:110px;overflow:auto;border:2px solid #999}
+.list div{height:26px;line-height:26px;padding:0 10px}
+.list div:hover{background:#ffd54a}
+.track{position:relative;width:400px;height:50px;background:#eee}
+.box{position:absolute;top:5px;left:0;width:100px;height:40px;background:#9ab;animation:slide 6s linear infinite alternate}
+.box:hover{background:#e04040}
+@keyframes slide{to{left:300px}}
+iframe{width:320px;height:90px;border:6px solid #999}
+iframe:hover{border-color:#ffd54a}
+iframe:active{border-color:#5fbf6a}
+</style>
+<h1>Styles that follow the pointer</h1>
+<p>Each part says what to do, then what you should see. Yellow means the
+pointer is over it, green means it is pressed.</p>
+
+<h2>1. A menu that opens</h2>
+<p><span class="do">Rest the pointer on Fruit, move down its list, then
+over to Tools.</span> The list opens under the word, stays open while you
+are in it with the row under the pointer blue, and closes when you leave;
+the other menu opens in its turn.</p>
+<div class="menus">
+<div class="menu"><b>Fruit</b><ul><li>Apple</li><li>Pear</li><li>Plum</li></ul></div>
+<div class="menu"><b>Tools</b><ul><li>Hammer</li><li>Saw</li><li>Plane</li></ul></div>
+</div>
+
+<h2>2. Press, hold, and drag off</h2>
+<p><span class="do">Press the mouse button on A and hold it. Still holding,
+drag to B. Let go.</span> A turns green when you press and stays green
+while you hold, even with the pointer over B, which turns yellow. When you
+let go, A is grey again and B stays yellow.</p>
+<div class="cards"><div class="card">A</div><div class="card">B</div></div>
+
+<h2>3. Words that belong to a tick box</h2>
+<p><span class="do">Rest the pointer on the grey words.</span> The tick
+box at the far right gets an orange ring, as if the pointer were on it.</p>
+<p><label for="tick">these words belong to the box</label>
+<span style="display:inline-block;width:260px"></span><input type="checkbox" id="tick"></p>
+
+<h2>4. A colour that fades</h2>
+<p><span class="do">Move onto the bar, wait a second, move off.</span> It
+fades to red over a second, and back.</p>
+<div class="fade">fades</div>
+
+<h2>5. A list under the wheel</h2>
+<p><span class="do">Rest the pointer on a row, keep the mouse still, and
+turn the wheel.</span> The yellow row is the one under the pointer when the
+list stops.</p>
+<div class="list"><div>one</div><div>two</div><div>three</div><div>four</div><div>five</div><div>six</div>
+<div>seven</div><div>eight</div><div>nine</div><div>ten</div><div>eleven</div><div>twelve</div></div>
+
+<h2>6. A box that comes to you</h2>
+<p><span class="do">Put the pointer in the middle of the grey strip and
+keep the mouse still.</span> The box turns red each time it passes under
+the pointer, and blue again when it has gone by. (This one wants
+<code>scripts = on</code>.)</p>
+<div class="track"><div class="box"></div></div>
+
+<h2>7. A frame</h2>
+<p><span class="do">Move into the frame, then press on "inside", hold, drag
+out of the frame, and let go.</span> The frame's edge turns yellow as you
+enter, and "inside" is yellow while you are on it. Pressed, both turn
+green, and both stay green while you hold, wherever you drag. When you let
+go, and move, both are plain. (This one wants <code>frames = on</code>.)</p>
+<iframe srcdoc="<!doctype html><style>body{margin:14px;font:16px sans-serif}div{width:150px;height:50px;line-height:50px;text-align:center;background:#ddd}div:hover{background:#ffd54a}div:active{background:#5fbf6a}</style><div>inside</div>"></iframe>
