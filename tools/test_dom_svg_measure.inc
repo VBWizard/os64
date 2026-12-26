@@ -46,7 +46,8 @@ static os64_geometry_status_t dom_measure_provider(void *opaque, const os64_html
     if (box->none) return OS64_GEOMETRY_OK;
     if (query->ask == OS64_DOM_SVG_CHAR) {
         double x = 10.0 * query->index;
-        *box = (os64_dom_svg_answer_t){x, 5, 10, 20, 0, {x, 20}, {x + 10, 20}, box->chars, false, -1};
+        *box = (os64_dom_svg_answer_t){x, 5, 10, 20, 0, {x, 20}, {x + 10, 20}, box->chars, false, -1,
+                                       {1, 0, 0, 1, 0, 0}};
     } else if (query->ask == OS64_DOM_SVG_SUBSTRING) {
         uint32_t left = box->chars - query->index;
         box->length = 10.0 * (query->count < left ? query->count : left);
@@ -330,8 +331,8 @@ static void dom_svg_matrix_cases(void)
         "assert(c instanceof SVGMatrix&&mx(c)==='2,0,0,2,10,20','the provider\\'s CTM');"
         "assert(mx(s)==='1,0.5,-0.5,1,3.25,4','the provider\\'s screen CTM');"
         "assert(c!==r.getCTM(),'a new matrix each read');"
-        "c.e=99;assert(r.getCTM().e===20,'a write does not reach the element');"
-        "assert(mx(c.multiply(s))===mx(root.createSVGMatrix().translate(10,20).scale(2).multiply(s)),'an SVGMatrix like any');"
+        "c.e=99;assert(r.getCTM().e===10,'a write does not reach the element');"
+        "assert(mx(c.multiply(s))===mx(root.createSVGMatrix().translate(99,20).scale(2).multiply(s)),'an SVGMatrix like any, its write kept');"
         "var G=SVGGraphicsElement.prototype;"
         "assert(G.getCTM.length===0&&G.getScreenCTM.length===0,'lengths');"
         "assert('getCTM' in root&&'getCTM' in document.createElementNS(NS,'g')&&!('getCTM' in document.createElementNS(NS,'linearGradient')),'graphics elements');"

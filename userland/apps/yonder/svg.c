@@ -4409,12 +4409,12 @@ static svg_status_t left_out(const os64_html_document_t *doc, const garb_cascade
     local_free(&l, scratch);
     return status;
 }
-// Whether `n` places nothing it holds: what other browsers give no
-// transform of its own, an element that is no graphics element.
+// Whether `n` places nothing it holds: a container whose transform Chrome
+// leaves out of what it holds (a clipPath's transform counts, as it does
+// in the drawing).
 static bool unplacing(const os64_html_node_t *n)
 {
-    return svg_named(n, "clipPath") || svg_named(n, "mask") || svg_named(n, "marker") ||
-           svg_named(n, "pattern");
+    return svg_named(n, "mask") || svg_named(n, "marker") || svg_named(n, "pattern");
 }
 // getCTM and its chain for an element the drawn scene leaves out, composed
 // down its chain as item_ctm composes the scene's (yonder_svg_ctm_t says
@@ -4436,6 +4436,7 @@ static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascad
     uint64_t last;
     svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, true, &l, &last);
     Adapter *a = &l.a;
+    a->measuring = true; // A measure's reading: paint and overflow are not read.
     Map base = identity, along = identity, own = identity;
     bool hidden = false, below = false;
     for (uint64_t i = 1; status == SVG_OK && i <= last && !hidden; ++i) {
@@ -4462,13 +4463,16 @@ static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascad
             a->width = a->instances[i - 1].width;
             a->height = a->instances[i - 1].height;
             status = compute(a, i, &c);
+            if (status != SVG_OK)
+                break;
             svg_style_t s = c.s;
             svg_style_request_t r = {.source = (uintptr_t)n, .instance = i, .parent_instance = i - 1};
-            if (status == SVG_OK)
-                status = placement(a, &r, false, &c, &s);
+            status = placement(a, &r, false, &c, &s);
             Map back = identity;
             if (status == SVG_OK && i == last && svg_named(n, "use"))
                 status = use_unplaced(a, i, &back);
+            if (status != SVG_OK)
+                break;
             placed = multiply(placed_by(&s), back);
         }
         own = multiply(base, placed);

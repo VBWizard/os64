@@ -394,12 +394,14 @@ nothing for them.
 tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
 
 - getCTM is the product of the transforms from the element's own up to
-  its nearest svg, which counts its own viewport (its x and y, and its
-  viewBox mapping); the outermost svg counts its viewBox mapping alone,
-  and a symbol not instanced makes no viewport, so its contents start at
-  identity. A use's x and y place its instance and count in neither
-  matrix. A tspan or link inside a text answers its text's matrices
-  (Chrome applies no transform of theirs).
+  its nearest svg, which counts its own placement (its transform, its x
+  and y, and its viewBox mapping); the outermost svg counts its viewBox
+  mapping alone, and a symbol not instanced makes no viewport, so its
+  contents start at identity. A clipPath's transform counts for what it
+  holds, a mask's, a marker's or a pattern's does not. A use's x and y
+  place its instance and count in neither matrix. A tspan or link inside
+  a text answers its text's matrices (Chrome applies no transform of
+  theirs).
 - A row of the table carries its element's getCTM and its CHAIN, the
   product down to it from the root's content box, made forward from the
   transforms the scene composed (`item_ctm`), so no answer goes through an
@@ -411,15 +413,17 @@ tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
   transform out, an svg above it that is `display: none` makes both
   matrices identity, and so does being detached.
 - getScreenCTM is the chain placed at the root's content box where the
-  page paints it, through every transform drawn on the root's HTML
-  ancestors and moved by every scroll (libflow's `flow_box_doc_map`, one
-  matrix for the rect's corners `flow_box_doc_rect_of` takes through), in
+  page paints it, through the root's own CSS transform and every
+  transform drawn on its HTML ancestors, and moved by every scroll
+  (libflow's `flow_box_doc_map`, one matrix for the rect's corners
+  `flow_box_doc_rect_of` takes through), in
   CSS pixels of the document's viewport: a frame's is its own viewport. It
   is read at each read, since a scroll makes no new table.
 - What the measure refuses, getCTM refuses (DEBTS.md, the getBBox refusal
-  row): a CSS `transform-origin`, a root viewBox yonder cannot read.
+  row): a CSS `transform-origin`, a root viewBox yonder cannot read, a
+  viewBox of zero width or height.
 
-| Chrome 159, the kit's `svgt_slice3.html` | Chrome | yonder |
+| Chrome 159, the kit's `svgt_slice3.html` and `svgt_ctm4.html` | Chrome | yonder |
 |---|---|---|
 | a rect inside a nested svg, getCTM | 5,0,0,5,75,10: the nested svg's | the same |
 | inside a symbol not instanced, translate(1 1) | 1,0,0,1,1,1 | the same |
@@ -428,4 +432,7 @@ tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
 | a fixed svg, the view scrolled | unmoved | the same |
 | CSS `rotate(90deg)` with `transform-origin: center` | 0,2,-2,0,260,160 | InvalidStateError (DEBTS.md) |
 | a root viewBox of negative width | 1,0,0,1,0,0 | InvalidStateError (DEBTS.md) |
+| a rect translate(1 1) in a clipPath translate(5 6) | 2,0,0,2,12,14 | the same |
+| a nested svg x 1 y 2, scale(2), viewBox 0 0 10 10 at 20, under translate(7 8) | 8,0,0,8,18,24 | the same |
+| a root viewBox of zero width | identity | InvalidStateError (DEBTS.md) |
 | an HTML ancestor with CSS `zoom: 2` | 2,0,0,2,1700,1400 | the page without zoom, a property yonder does not know |

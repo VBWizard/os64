@@ -1313,11 +1313,13 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * an `index` at or past `chars` is answered `none`, and nothing else; the
  * binding throws IndexSizeError for it. getCTM and getScreenCTM (SVG 2
  * § 5.4.1) are `matrix`, a, b, c, d, e, f, as Chrome composes them: CTM the
- * transforms from the element's own up to its nearest svg or symbol, which
- * counts its own viewport, the outermost svg its viewBox mapping alone;
- * SCREEN the same taken through every svg to the outermost one's content
- * box and placed in the document's viewport, CSS pixels, its HTML
- * ancestors' transforms and every scroll in. A use's x and y count in
+ * transforms from the element's own up to its nearest svg, which counts
+ * its own placement (transform, x and y, viewBox mapping), the outermost
+ * svg its viewBox mapping alone, or up to a symbol not instanced, which
+ * counts nothing; SCREEN the same taken through every svg to the
+ * outermost one's content box and placed in the document's viewport, CSS
+ * pixels, the outermost svg's own CSS transform, its HTML ancestors' and
+ * every scroll in. A use's x and y count in
  * neither, a tspan or link inside a text answers its text's, an element
  * display: none answers its parent's place (not its own transform), and
  * what is detached, under a display: none svg or under no laid-out svg is

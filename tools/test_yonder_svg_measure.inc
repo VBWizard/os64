@@ -262,11 +262,13 @@ static void svg_measure_limit_cases(void)
 
 /* getCTM and getScreenCTM FROM THE LAYOUT (svg.h, yonder_svg_ctm): the
  * kit's svgt_slice3.html, Chrome 159's answers in chrome_slice3.txt (the
- * ctm. and sctm. rows), each row "id:getCTM/getScreenCTM" rounded to four
- * places as the capture is. Two rows are yonder's refusals where Chrome
- * answers, booked with getBBox's (DEBTS, "getBBox refuses an element whose
- * geometry yonder cannot resolve"): css2's transform-origin, and vbbad's
- * root viewBox of negative width, which refuses every element of its root.
+ * ctm. and sctm. rows), and from cptr on svgt_ctm4.html's (chrome_ctm4.txt),
+ * each row "id:getCTM/getScreenCTM" rounded to four places as the capture
+ * is. Four rows are yonder's refusals where Chrome answers, booked with
+ * getBBox's (DEBTS, "getBBox refuses an element whose geometry yonder
+ * cannot resolve"): css2's transform-origin, vbbad's root viewBox of
+ * negative width, which refuses every element of its root, and zr's and
+ * znr's viewBox of zero width, which Chrome reads as no viewBox.
  * CSS zoom is a property yonder does not know (sctm.zoom is not asked). */
 #define SVG_CTM_PAGE \
     "<!doctype html><style>body{margin:0;height:3000px}#root{position:absolute;left:30px;top:50px}" \
@@ -291,7 +293,17 @@ static void svg_measure_limit_cases(void)
     "<a id=a1 href='#' transform='translate(4 4)'><rect id=ar width=3 height=3 /></a>" \
     "<path id=pl d='M0 0 L30 40' fill=none stroke=black />" \
     "<path id=ptr d='M0 0 L30 40' transform='scale(3)' fill=none />" \
+    "<clipPath id=cpt transform='translate(5 6)'><rect id=cptr transform='translate(1 1)' width=10 height=10 /></clipPath>" \
+    "<mask id=mk transform='translate(5 6)'><rect id=mkr width=10 height=10 /></mask>" \
+    "<svg id=ns x=10 y=20 transform='translate(3 4)'><rect id=nsr width=10 height=10 /></svg>" \
+    "<g transform='translate(7 8)'><svg id=ns2 x=1 y=2 transform='scale(2)' viewBox='0 0 10 10' width=20 height=20>" \
+    "<rect id=ns2r width=1 height=1 /></svg></g>" \
+    "<defs><rect id=dbad transform='translate(1 1) bogus(3)' width=1 height=1 /></defs>" \
     "</svg>" \
+    "<svg id=zero width=100 height=100 viewBox='0 0 0 50' style='position:absolute;left:300px;top:400px'>" \
+    "<rect id=zr transform='translate(2 3)' width=1 height=1 /></svg>" \
+    "<svg id=zero2 width=100 height=100 style='position:absolute;left:300px;top:600px'>" \
+    "<svg id=zn viewBox='0 0 0 10' width=50 height=50><rect id=znr transform='translate(2 3)' width=1 height=1 /></svg></svg>" \
     "<svg id=boxed width=100 height=100><rect id=bx width=5 height=5 /></svg>" \
     "<svg id=hidsvg width=100 height=100><rect id=inhid width=5 height=5 transform='translate(1 1)' /></svg>" \
     "<div style='position:absolute;left:700px;top:300px;width:100px;height:100px;transform:rotate(90deg);transform-origin:0 0'>" \
@@ -310,7 +322,10 @@ static void svg_measure_limit_cases(void)
     "cpr:2,0,0,2,4,4/2,0,0,2,34,54 t1:2,0,0,2,2,4/2,0,0,2,32,54 ts1:2,0,0,2,2,4/2,0,0,2,32,54 " \
     "a1:2,0,0,2,8,8/2,0,0,2,38,58 ar:2,0,0,2,8,8/2,0,0,2,38,58 bx:1,0,0,1,0,0/1,0,0,1,512,72 " \
     "boxed:1,0,0,1,0,0/1,0,0,1,512,72 inhid:1,0,0,1,0,0/1,0,0,1,0,0 hidsvg:1,0,0,1,0,0/1,0,0,1,0,0 " \
-    "pl:2,0,0,2,0,0/2,0,0,2,30,50 ptr:6,0,0,6,0,0/6,0,0,6,30,50"
+    "pl:2,0,0,2,0,0/2,0,0,2,30,50 ptr:6,0,0,6,0,0/6,0,0,6,30,50 " \
+    "cptr:2,0,0,2,12,14/2,0,0,2,42,64 mkr:2,0,0,2,0,0/2,0,0,2,30,50 ns:2,0,0,2,26,48/2,0,0,2,56,98 " \
+    "nsr:1,0,0,1,13,24/2,0,0,2,56,98 ns2:8,0,0,8,18,24/8,0,0,8,48,74 ns2r:4,0,0,4,2,4/8,0,0,8,48,74 " \
+    "dbad:2,0,0,2,0,0/2,0,0,2,30,50 zr:InvalidStateError/InvalidStateError znr:InvalidStateError/InvalidStateError"
 static void svg_ctm_cases(void)
 {
     probe_page(SVG_CTM_PAGE
@@ -352,10 +367,10 @@ static void svg_ctm_cases(void)
     for (unsigned i = 0; i < 20; i++)
         if (!script_turn())
             break;
-    // 28 elements asked both ways, then the 14 rows after them.
-    if (!probe_text_is("result", "passed 70"))
+    // 37 elements asked both ways, then the 14 rows after them.
+    if (!probe_text_is("result", "passed 88"))
         fprintf(stderr, "SVG CTM: %s console %s\n", probe_text_of("result"), yonder_host_console);
-    check(probe_text_is("result", "passed 70"),
+    check(probe_text_is("result", "passed 88"),
           "SVG getCTM and getScreenCTM: Chrome's answers for the capture's elements, scrolls and states");
     probe_drop();
 }
