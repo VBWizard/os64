@@ -724,27 +724,35 @@ static void shadow_host_sibling(void)
 // slot's fallback. `bits` set at `turn`, then cleared, through
 // os64_html_set_state, and the winners after each update equal a fresh
 // cascade's. `marked`, when not -1, is how many elements the bits' change
-// marks, which pins what a rule of the shape costs.
-static void shadow_focus_case(const char *tree, uint8_t bits, const char *turn, const char *check,
-                              const char *want, int marked, const char *what)
+// marks, which pins what a rule of the shape costs. `shadow` is the host's
+// tree (shadow_focus_case's when NULL).
+static garb_cascade_t *sh_focus_open(ShadowFixture *f, const char *shadow, const char *tree)
 {
-    size_t baseline = live;
-    char said[200];
     os64_html_document_t *doc = update_doc("<!doctype html><body><aside>" SHADOW_PAD SHADOW_PAD SHADOW_PAD
                                            "</aside><div id=h><span id=lt></span></div>");
     os64_html_node_t *root =
-        doc ? sh_attach(doc, "h", "<p id=in class=x></p><slot id=sl><b id=fb></b></slot>") : NULL;
-    ShadowFixture f = {.doc = doc, .root = root};
+        doc ? sh_attach(doc, "h", shadow ? shadow : "<p id=in class=x></p><slot id=sl><b id=fb></b></slot>")
+            : NULL;
+    *f = (ShadowFixture){.doc = doc, .root = root};
     const char *page = "p{z-index:1}";
-    garb_parse_sheet_text(page, strlen(page), &f.sheets[0]);
-    garb_parse_sheet_text(tree, strlen(tree), &f.sheets[1]);
-    f.in[0] = (garb_sheet_in_t){.sheet = &f.sheets[0], .parent = -1};
-    f.in[1] = (garb_sheet_in_t){.sheet = &f.sheets[1], .parent = -1};
-    f.page_list[0] = 0;
-    f.tree_list[0] = 1;
-    f.scopes[0] = (garb_scope_in_t){doc ? doc->document : NULL, f.page_list, 1};
-    f.scopes[1] = (garb_scope_in_t){root, f.tree_list, 1};
-    garb_cascade_t *c = root ? sh_cascade(&f) : NULL;
+    garb_parse_sheet_text(page, strlen(page), &f->sheets[0]);
+    garb_parse_sheet_text(tree, strlen(tree), &f->sheets[1]);
+    f->in[0] = (garb_sheet_in_t){.sheet = &f->sheets[0], .parent = -1};
+    f->in[1] = (garb_sheet_in_t){.sheet = &f->sheets[1], .parent = -1};
+    f->page_list[0] = 0;
+    f->tree_list[0] = 1;
+    f->scopes[0] = (garb_scope_in_t){doc ? doc->document : NULL, f->page_list, 1};
+    f->scopes[1] = (garb_scope_in_t){root, f->tree_list, 1};
+    return root ? sh_cascade(f) : NULL;
+}
+static void shadow_focus_case_in(const char *shadow, const char *tree, uint8_t bits, const char *turn,
+                                 const char *check, const char *want, int marked, const char *what)
+{
+    size_t baseline = live;
+    char said[200];
+    ShadowFixture f;
+    garb_cascade_t *c = sh_focus_open(&f, shadow, tree);
+    os64_html_document_t *doc = f.doc;
     snprintf(said, sizeof(said), "%s: the fixture cascades", what);
     shadow_check(c != NULL, said);
     if (c) {
@@ -775,9 +783,97 @@ static void shadow_focus_case(const char *tree, uint8_t bits, const char *turn, 
     snprintf(said, sizeof(said), "%s: the fixture releases what it holds", what);
     shadow_check(live == baseline, said);
 }
+static void shadow_focus_case(const char *tree, uint8_t bits, const char *turn, const char *check,
+                              const char *want, int marked, const char *what)
+{
+    shadow_focus_case_in(NULL, tree, bits, turn, check, want, marked, what);
+}
+
+// A STATE BIT READ LEFT OF A COMBINATOR ACROSS THE BOUNDARY (cascade.c
+// mark_state, H0): a compound inside :host()'s argument, or holding :host,
+// passes at a shadow host alone, and marks the host with its shadow tree; a
+// compound left of a `::slotted()` rule's subject reaches what is assigned
+// to the slot under it.
+static void shadow_state_left(void)
+{
+    const uint8_t within = OS64_HTML_STATE_FOCUS_WITHIN;
+    // Row 10: :host()'s argument filtered by its own id and the host test.
+    shadow_focus_case(":host(#h:focus-within) .x{flex-grow:5}", within, "h", "in", "5", 5,
+                      ":host(#h:focus-within) .x marks the host's trees");
+    shadow_focus_case(":host(#h:focus-within) .x{flex-grow:5}", within, "in", "in", "", 0,
+                      ":host(#h:focus-within) .x: an element inside marks nothing");
+    // Row 10b: a bare argument, filtered by the host test alone.
+    shadow_focus_case(":host(:focus-within) .x{flex-grow:5}", within, "h", "in", "5", 5,
+                      ":host(:focus-within) .x marks the host's trees");
+    shadow_focus_case(":host(:focus-within) .x{flex-grow:5}", within, "in", "in", "", 0,
+                      ":host(:focus-within) .x: an element that hosts nothing marks nothing");
+    // Row f: a state beside :host never matches the featureless host (as
+    // Chrome 159), and its reader passes at a host alone: a superset there.
+    shadow_focus_case(":host:focus-within .x{flex-grow:5}", within, "h", "in", "", 5,
+                      ":host:focus-within .x matches nothing and marks the host's trees");
+    shadow_focus_case(":host:focus-within .x{flex-grow:5}", within, "in", "in", "", 0,
+                      ":host:focus-within .x: an element that hosts nothing marks nothing");
+    // Row 9: a left compound of a `::slotted()` rule reaches the slot's
+    // assigned elements.
+    const char *wrapped = "<div id=wrap class=wrap><slot id=sl></slot></div><p id=in class=x></p>";
+    shadow_focus_case_in(wrapped, ".wrap:focus-within ::slotted(span){flex-grow:5}", within, "wrap", "lt", "5", 3,
+                         ".wrap:focus-within ::slotted() reaches the assigned element");
+    shadow_focus_case_in(wrapped, ".wrap:focus-within ::slotted(span){flex-grow:5}", within, "in", "lt", "", 0,
+                         ".wrap:focus-within ::slotted(): an element the filter turns away marks nothing");
+}
+
+// THE DIFFERENTIAL ACROSS THE BOUNDARY (H0): each sheet, the bits moved on
+// and off at every element of the page and of the host's tree in turn, the
+// winners after each update against a fresh cascade's (a broad refusal
+// cascades again, as the caller does).
+static void shadow_state_left_every(void)
+{
+    size_t baseline = live;
+    static const char *const sheets[] = {
+        ":host(#h:focus-within) .x{flex-grow:5}", ":host(:focus-within) .x{flex-grow:5}",
+        ":host:focus-within .x{flex-grow:5}", ".wrap:focus-within ::slotted(span){flex-grow:5}",
+        ":host(:not(:focus-within)) .x{flex-grow:5}", ".wrap:focus-within .x{flex-grow:5}",
+        ":host(:is(#h:focus-within)) .x{flex-grow:5}", ":host:not(.a:focus-within) .x{flex-grow:5}",
+        ":not(:host:focus-within) .x{flex-grow:5}",
+    };
+    const char *shadow = "<div id=wrap class=wrap><slot id=sl><b id=fb></b></slot></div><p id=in class=x></p>";
+    for (size_t s = 0; s < sizeof(sheets) / sizeof(sheets[0]); s++) {
+        ShadowFixture f;
+        garb_cascade_t *c = sh_focus_open(&f, shadow, sheets[s]);
+        char said[200];
+        snprintf(said, sizeof(said), "left state differential: %s: the fixture cascades", sheets[s]);
+        shadow_check(c != NULL, said);
+        for (const os64_html_node_t *x = c ? f.doc->document : NULL; x && c;
+             x = os64_html_shadow_including_next(f.doc->document, x)) {
+            if (x->kind != OS64_HTML_ELEMENT) continue;
+            for (int turn = 0; turn < 2; turn++) {
+                os64_html_set_state(f.doc, (os64_html_node_t *)x,
+                                    turn == 0 ? OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN : 0);
+                if (!garb_cascade_update(c)) {
+                    bool broad = garb_cascade_update_refusal(c) == GARB_UPDATE_BROAD;
+                    snprintf(said, sizeof(said), "left state differential: %s: refused only as broad", sheets[s]);
+                    shadow_check(broad, said);
+                    garb_cascade_free(c);
+                    c = sh_cascade(&f);
+                    snprintf(said, sizeof(said), "left state differential: %s: cascades again", sheets[s]);
+                    shadow_check(c != NULL, said);
+                    if (!c) break;
+                    continue;
+                }
+                snprintf(said, sizeof(said), "left state differential: %s", sheets[s]);
+                sh_same_as_fresh(c, &f, said);
+            }
+        }
+        garb_cascade_free(c);
+        sh_close(&f);
+    }
+    shadow_check(live == baseline, "left state differential: the fixtures release what they hold");
+}
 
 static int cascade_shadow(void)
 {
+    shadow_state_left();
+    shadow_state_left_every();
     const uint8_t focused = OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN;
     const uint8_t within = OS64_HTML_STATE_FOCUS_WITHIN;
     shadow_focus_case(":host(:focus){flex-grow:5}", focused, "h", "h", "5", -1, ":host(:focus)");

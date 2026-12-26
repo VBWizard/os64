@@ -1774,7 +1774,8 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                                 : s->pseudo == P_FOCUS_VISIBLE ? OS64_HTML_STATE_FOCUS_VISIBLE
                                                                : OS64_HTML_STATE_FOCUS_WITHIN;
                     if (in_has) out->state_has |= bit;
-                    else if (left || counted) out->state_left |= bit;
+                    else if (counted) out->state_counted |= bit;
+                    else if (left) out->state_left |= bit;
                     else if (at_slot) out->state_slotted |= bit;
                     else out->state_subject |= bit;
                     break;
@@ -2050,8 +2051,31 @@ static int32_t key_add(garb_key_t *out, int32_t cap, int32_t n, uint8_t kind, co
     if (n < cap) out[n] = (garb_key_t){kind, up, name, len};
     return n + 1;
 }
+// The state bits a selector reads, each by the name its key carries: one
+// table, so a reader's key and a change's key are spelled alike.
+static const struct {
+    uint8_t bit;
+    PKind pseudo;
+    const char *name;
+} kStateKeys[] = {
+    {OS64_HTML_STATE_FOCUS, P_FOCUS, "focus"},
+    {OS64_HTML_STATE_FOCUS_VISIBLE, P_FOCUS_VISIBLE, "focus-visible"},
+    {OS64_HTML_STATE_FOCUS_WITHIN, P_FOCUS_WITHIN, "focus-within"},
+};
+int32_t garb_state_keys(uint8_t bits, garb_key_t *out, int32_t cap)
+{
+    int32_t n = 0;
+    for (size_t i = 0; i < sizeof(kStateKeys) / sizeof(kStateKeys[0]); i++)
+        if (bits & kStateKeys[i].bit)
+            n = key_add(out, cap, n, GARB_KEY_STATE, kStateKeys[i].name, os64_strlen(kStateKeys[i].name), false);
+    return n;
+}
 static int32_t pseudo_keys(const Simple *s, garb_key_t *out, int32_t cap, int32_t n)
 {
+    for (size_t i = 0; i < sizeof(kStateKeys) / sizeof(kStateKeys[0]); i++)
+        if (s->pseudo == kStateKeys[i].pseudo)
+            return key_add(out, cap, n, GARB_KEY_STATE, kStateKeys[i].name, os64_strlen(kStateKeys[i].name),
+                           false);
     switch (s->pseudo) {
     case P_LINK: case P_ANY_LINK: return key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
     case P_CHECKED:
@@ -2101,9 +2125,11 @@ int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t c
 // / `inherit_untested` what they read, which an :is() or :where()
 // alternative carries as its own. `holders[0..nholders)`: the enclosing
 // compounds, filters or none, whose keys a subject of `list` reads too
-// (keys_from).
-static void readers(const garb_selectors_t *sel, const List *list, Reach around, bool foreign, bool negated,
-                    const Compound *const *outer, int32_t nouter, const Compound *const *holders, int32_t nholders,
+// (keys_from). `hosted`: a subject of `list` is matched at a shadow host
+// alone (the list is :host()'s argument, or an :is(), :where() or :not()
+// held by a compound that is matched there alone: select.h's `host`).
+static void readers(const garb_selectors_t *sel, const List *list, Reach around, bool foreign, bool hosted,
+                    bool negated, const Compound *const *outer, int32_t nouter, const Compound *const *holders, int32_t nholders,
                     uint16_t inherit, uint16_t inherit_untested, garb_reader_t *out, int32_t cap, int32_t *n)
 {
     for (int32_t i = 0; i < list->n; ++i) {
@@ -2125,7 +2151,11 @@ static void readers(const garb_selectors_t *sel, const List *list, Reach around,
             // so whatever reaches the slot reaches its subtree.
             reach.down |= slotted;
             uint16_t reads = 0;
-            for (int32_t k = 0; k < c->n; ++k) reads |= simple_reads(&c->s[k]);
+            bool at_host = hosted && subject;
+            for (int32_t k = 0; k < c->n; ++k) {
+                reads |= simple_reads(&c->s[k]);
+                at_host |= c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_HOST;
+            }
             uint16_t untested = own ? 0 : reads;
             if (subject) { reads |= inherit; untested |= inherit_untested; }
             // What the lists this compound holds are given: its filters and
@@ -2150,7 +2180,8 @@ static void readers(const garb_selectors_t *sel, const List *list, Reach around,
                 bool alt = s->pseudo == P_IS || s->pseudo == P_WHERE, negate = s->pseudo == P_NOT;
                 bool host = s->pseudo == P_HOST || s->pseudo == P_SLOTTED;
                 alternatives |= alt;
-                readers(sel, s->list, reach, foreign || host, negated || negate, inner, alt || negate ? ninner : 0,
+                readers(sel, s->list, reach, foreign || host, s->pseudo == P_HOST || ((alt || negate) && at_host),
+                        negated || negate, inner, alt || negate ? ninner : 0,
                         held, alt || negate ? (nheld < GARB_ANCHOR_FILTERS + 1 ? nheld : GARB_ANCHOR_FILTERS + 1) : 0,
                         alt ? reads : 0, alt ? untested : 0, out, cap, n);
             }
@@ -2164,10 +2195,10 @@ static void readers(const garb_selectors_t *sel, const List *list, Reach around,
             if (*n < cap) {
                 garb_reader_t *r = &out[*n];
                 *r = (garb_reader_t){sel, c, .reads = reads, .untested = untested, .reach = reach.reach,
-                                     .own = own, .down = reach.down, .keys_any = keys_any};
+                                     .own = own, .down = reach.down, .keys_any = keys_any, .host = at_host};
                 for (int32_t o = 0; subject && o < nouter; o++) r->outer[r->nouter++] = outer[o];
                 for (int32_t h = 0; h < nheld && h < GARB_ANCHOR_FILTERS + 1; h++) r->keys_from[r->nkeys_from++] = held[h];
-                r->bare = !(own && has_filter(c)) && r->nouter == 0;
+                r->bare = !(own && has_filter(c)) && r->nouter == 0 && !at_host;
             }
             ++*n;
         }
@@ -2177,7 +2208,8 @@ int32_t garb_selectors_readers(const garb_selectors_t *list, garb_reader_t *out,
 {
     int32_t n = 0;
     if (list)
-        readers(list, &list->list, (Reach){GARB_REACH_SELF, false}, false, false, NULL, 0, NULL, 0, 0, 0, out, cap, &n);
+        readers(list, &list->list, (Reach){GARB_REACH_SELF, false}, false, false, false, NULL, 0, NULL, 0, 0, 0, out,
+                cap, &n);
     return n;
 }
 // Whether simple `s` tests one of the keys `changed[0..n)` names: a class
@@ -2206,7 +2238,7 @@ bool garb_reader_filters_pass_except(const garb_reader_t *reader, const os64_htm
                                      const garb_key_t *changed, int32_t n)
 {
     if (reader->bare) return true;
-    if (!is_el(element)) return false;
+    if (!is_el(element) || (reader->host && element->shadow_root == NULL)) return false;
     for (int32_t o = 0; o < reader->nouter; o++)
         if (!filters_pass_except(reader->list, reader->outer[o], element, changed, n)) return false;
     return !reader->own || filters_pass_except(reader->list, reader->compound, element, changed, n);
@@ -2243,7 +2275,7 @@ bool garb_has_subject_reads_key(const garb_anchor_t *anchor, const garb_key_t *k
 bool garb_reader_filters_pass(const garb_reader_t *reader, const os64_html_node_t *element)
 {
     if (reader->bare) return true;
-    if (!is_el(element)) return false;
+    if (!is_el(element) || (reader->host && element->shadow_root == NULL)) return false;
     for (int32_t o = 0; o < reader->nouter; o++)
         if (!filters_pass(reader->list, reader->outer[o], element)) return false;
     return !reader->own || filters_pass(reader->list, reader->compound, element);

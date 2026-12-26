@@ -620,8 +620,10 @@ change carries `state_moved`, the bits it moved, and the selectors'
 dependency summary says where each bit is read. A moved bit no rule reads
 marks nothing; one read only in subject compounds (`input:focus`,
 `.box:focus-within`) marks the element alone; one read left of a
-combinator or in an `of S` takes the attribute path's subtree and sibling
-walk; one read inside `:has()` climbs to the anchors. One read in a
+combinator is a key of the selector readers, and marks the reach of each
+reader whose filters pass at the element (the attribute path's ask); one
+read in an `of S` takes the attribute path's subtree and sibling walk;
+one read inside `:has()` climbs to the anchors. One read in a
 slot's compound of a `::slotted()` rule (`slot:focus-within::slotted(x)`)
 matches at the slot but styles what is assigned to it, so it marks the
 assigned elements, and a `:has()` there does the same when it turns at
@@ -694,8 +696,10 @@ hosts pin for a hundred `focus()` calls alternating between two fields
   as it is when a class does it. At any other element it is paint.
 
 A rule reading a focus bit left of a combinator costs no layout, but
-restyles the subtrees of the elements whose bit moved, the page's when the
-bit is the root's (the DEBTS row for a state read left of a combinator).
+restyles the whole reach of each element whose bit moved and that its
+compound's filters pass (`.row:focus-within label`: a row's subtree), the
+page's when the compound passes at the root (the DEBTS row for a state
+read left of a combinator names what stays broad).
 
 ## 7. Frames
 
@@ -965,8 +969,9 @@ leaves it out.
   task rather than inside the call, its order kept, and the `change` it
   loses (§ 10 Frames in F1); F3 pays both.
 - **`:hover` and `:active`**: the existing row narrows to them.
-- **A `:focus-within` rule left of a combinator** restyles subtrees, the
-  page's when it sits on the root (§ 6's honest cost).
+- **A `:focus-within` rule left of a combinator** restyles the whole reach
+  of the compound that reads it where its filters pass, the page's when it
+  sits on the root (§ 6's honest cost).
 - **Focus from a frame of another origin** with no gate (§ 12 Q4), saying
   what Chrome does, from F3's capture.
 - **Enter and Space on a widgetless link or button** (§ 8), booked in
