@@ -500,34 +500,103 @@ static void pointer_caps_cases(void)
         "caps: a key and its release carry the object; a key's click and click() carry null");
     fixture_free(&f);
 
-    /* The coalesced copy's target is the event's at each call: inside a
-     * closed shadow tree the inner node, at the document and after the
-     * dispatch the host, which DOM's clearTargets leaves showing as it is
-     * in no shadow tree (Pointer Events § 4.1.3.1). */
-    os64_dom_options_t options = os64_dom_default_options();
-    options.shadow_trees = true;
-    DomFixture s = fixture_new(&options);
-    if (!fixture_ready(&s)) return;
-    dom_script(&s, POINTER_ASSERT
-        "document.body.innerHTML='<div id=h></div>';const r=document.getElementById('h').attachShadow({mode:'closed'});"
-        "r.innerHTML='<div id=in></div>';const inner=r.firstChild,h=document.getElementById('h');globalThis.seen=[];"
-        "inner.addEventListener('pointermove',e=>seen.push(e.getCoalescedEvents()[0].target===inner&&e.target===inner));"
-        "document.addEventListener('pointermove',e=>{seen.push(e.getCoalescedEvents()[0].target===h&&e.target===h);"
-        "globalThis.kept=e});",
-        "caps: a shadow tree's listeners");
-    os64_html_node_t *host = native_id(s.document->document, "h");
-    os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_MOVE,
-        .hit = host != NULL && host->shadow_root != NULL ? native_id(host->shadow_root->first_child, "in") : NULL,
-        .event = {.page_coordinates = true, .button = -1}};
-    check(sample.hit != NULL, "caps: the shadow tree's inner node");
-    check(sample.hit != NULL && os64_dom_pointer_dispatch(s.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
-          "caps: a move inside a closed shadow tree");
-    dom_script(&s, POINTER_ASSERT
-        "assert(seen.join()==='true,true','the copy retargeted as the event: '+seen.join());"
-        "const ht=document.getElementById('h');"
-        "assert(kept.target===ht&&kept.getCoalescedEvents()[0].target===ht,'after the dispatch: the host');",
-        "caps: the coalesced copy's target follows the event's");
-    fixture_free(&s);
+    /* A move into a shadow tree, row by row as Chrome 159 answers (kit
+     * frames-f3/click c3_r1.html's capture, an open tree; a closed one is
+     * retargeted the same): one sample per target the event is asked
+     * under, each keeping its target. The sample kept at the document's
+     * capture names the host throughout, inside the tree and after the
+     * dispatch; inside, the call answers another sample, naming the inner
+     * node; outside again, the first. */
+    for (int closed = 0; closed < 2; closed++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        options.shadow_trees = true;
+        DomFixture s = fixture_new(&options);
+        if (!fixture_ready(&s)) return;
+        char setup[2048];
+        snprintf(setup, sizeof(setup), POINTER_ASSERT
+            "document.body.innerHTML='<div id=h></div>';const h=document.getElementById('h');"
+            "const r=h.attachShadow({mode:'%s'});r.innerHTML='<div id=in></div>';const inner=r.firstChild;"
+            "globalThis.rows=[];globalThis.kept=null;globalThis.ev=null;globalThis.innerSample=null;"
+            "const n=t=>t===null?'null':t===h?'host':t===inner?'inner':t===document?'doc':'other';"
+            "const k=e=>n(kept.target)+' '+n(kept.currentTarget)+' '+kept.eventPhase;"
+            "document.addEventListener('pointermove',e=>{ev=e;kept=e.getCoalescedEvents()[0];"
+            "rows.push('doc capture: event '+n(e.target)+', kept '+k(e))},true);"
+            "h.addEventListener('pointermove',e=>rows.push('host capture: event '+n(e.target)+' '+e.eventPhase+"
+            "', kept '+k(e)+', again kept '+(e.getCoalescedEvents()[0]===kept)),true);"
+            "inner.addEventListener('pointermove',e=>{rows.push('inner before: event '+n(e.target)+', kept '+k(e));"
+            "const a=e.getCoalescedEvents()[0],b=e.getCoalescedEvents()[0];innerSample=a;"
+            "rows.push('inner asking: again kept '+(a===kept)+', it '+n(a.target)+' '+n(a.currentTarget)+' '+"
+            "a.eventPhase+', twice the same '+(a===b)+', kept '+k(e))});"
+            "h.addEventListener('pointermove',e=>rows.push('host bubble: again kept '+(e.getCoalescedEvents()[0]===kept)+"
+            "', kept '+k(e)));"
+            "document.addEventListener('pointermove',e=>rows.push('doc bubble: event '+n(e.target)+', kept '+k(e)));"
+            "globalThis.after=()=>'after: event '+n(ev.target)+' '+ev.eventPhase+', kept '+k(ev)+', again kept '+"
+            "(ev.getCoalescedEvents()[0]===kept)+', inner sample '+n(innerSample.target);",
+            closed ? "closed" : "open");
+        dom_script(&s, setup, "caps: a shadow tree's listeners");
+        os64_html_node_t *host = native_id(s.document->document, "h");
+        os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_MOVE,
+            .hit = host != NULL && host->shadow_root != NULL ? native_id(host->shadow_root->first_child, "in") : NULL,
+            .event = {.page_coordinates = true, .button = -1}};
+        check(sample.hit != NULL, "caps: the shadow tree's inner node");
+        check(sample.hit != NULL && os64_dom_pointer_dispatch(s.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
+              "caps: a move inside a shadow tree");
+        dom_script(&s, POINTER_ASSERT
+            "rows.push(after());const want=['doc capture: event host, kept host null 0',"
+            "'host capture: event host 2, kept host null 0, again kept true',"
+            "'inner before: event inner, kept host null 0',"
+            "'inner asking: again kept false, it inner null 0, twice the same true, kept host null 0',"
+            "'host bubble: again kept true, kept host null 0',"
+            "'doc bubble: event host, kept host null 0',"
+            "'after: event host 0, kept host null 0, again kept true, inner sample inner'];"
+            "for(let i=0;i<want.length;i++)assert(rows[i]===want[i],'row '+i+': '+rows[i]);"
+            "assert(rows.length===want.length,rows.join(' | '));",
+            closed ? "caps: a closed shadow tree's samples, one per target, each keeping its target"
+                   : "caps: an open shadow tree's samples, one per target, each keeping its target (c3_r1)");
+        fixture_free(&s);
+    }
+}
+/* Item 8's names in a secure context and an insecure one, one row a name
+ * (kit frames-f3/click c3_r1.html's capture, Chrome 159 on https and on
+ * plain http): getCoalescedEvents is [SecureContext], the rest are not, and
+ * the init dictionaries' members are read on both. */
+static void pointer_caps_secure_cases(void)
+{
+    static const struct { const char *name, *expression, *secure, *insecure; } kNames[] = {
+        {"PointerEvent.prototype.getCoalescedEvents", "'getCoalescedEvents' in PointerEvent.prototype", "true", "false"},
+        {"PointerEvent.prototype.getPredictedEvents", "'getPredictedEvents' in PointerEvent.prototype", "true", "true"},
+        {"InputDeviceCapabilities", "typeof InputDeviceCapabilities", "function", "function"},
+        {"InputDeviceCapabilities.prototype.firesTouchEvents", "'firesTouchEvents' in InputDeviceCapabilities.prototype",
+         "true", "true"},
+        {"UIEvent.prototype.sourceCapabilities", "'sourceCapabilities' in UIEvent.prototype", "true", "true"},
+        {"PointerEventInit's coalescedEvents and predictedEvents",
+         "(()=>{const s=[];new PointerEvent('x',Object.defineProperties({},{coalescedEvents:{get(){s.push('co')}},"
+         "predictedEvents:{get(){s.push('pr')}}}));return s.join()})()", "co,pr", "co,pr"},
+        {"UIEventInit's sourceCapabilities",
+         "(()=>{let s='';new UIEvent('x',{get sourceCapabilities(){s='read'}});return s})()", "read", "read"},
+        {"InputDeviceCapabilitiesInit's firesTouchEvents",
+         "(()=>{let s='';new InputDeviceCapabilities({get firesTouchEvents(){s='read'}});return s})()", "read", "read"},
+        {"getPredictedEvents on a PointerEvent made with predictedEvents [a]",
+         "String(new PointerEvent('x',{predictedEvents:[new PointerEvent('y')]}).getPredictedEvents().length)", "1",
+         "1"},
+    };
+    for (int insecure = 0; insecure < 2; insecure++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        if (insecure) options.url = "http://example.test/pointer";
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        dom_script(&f, POINTER_ASSERT, "caps secure: setup");
+        for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+            char script[1024], label[256];
+            const char *want = insecure ? kNames[i].insecure : kNames[i].secure;
+            snprintf(script, sizeof(script),
+                     "{const got=String(%s);assert(got==='%s',\"%s: \"+got)}", kNames[i].expression, want,
+                     kNames[i].name);
+            snprintf(label, sizeof(label), "caps %s: %s is %s", insecure ? "insecure" : "secure", kNames[i].name, want);
+            dom_script(&f, script, label);
+        }
+        fixture_free(&f);
+    }
 }
 #undef CAPS_NAME
 static void dom_pointer_cases(void)
@@ -536,6 +605,7 @@ static void dom_pointer_cases(void)
     pointer_cancel_clock();
     pointer_click2_cases();
     pointer_caps_cases();
+    pointer_caps_secure_cases();
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, POINTER_ASSERT

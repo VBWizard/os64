@@ -248,6 +248,7 @@ pointerevent_constructor.html	event.currentTarget
 pointerevent_constructor.html	event.eventPhase
 pointerevent_constructor.html	event.pointerType
 pointerevent_constructor.html	event.target
+pointerevent_constructor.html	getCoalescedEvents in event
 pointerevent_constructor.html	getPredictedEvents().length
 pointerevent_constructor.html	getPredictedEvents()[0].bubbles
 pointerevent_constructor.html	getPredictedEvents()[0].cancelable

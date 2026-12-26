@@ -25,11 +25,16 @@ are outside PE1. A move's `pointerrawupdate` carries the same one sample as
 its `pointermove`; there is no higher-rate raw stream and no
 prediction to advertise. yonder's mouse delivers one sample a move, so a
 host `pointermove` or `pointerrawupdate`'s `getCoalescedEvents()` is one
-trusted copy of the event (made at the first call, the same copy in a fresh
-array after, its target the event's own at each call), every other trusted
-event's is empty, and `getPredictedEvents()` is always empty, as Chrome 159
-answers for a mouse (kit `frames-f3/click/ITEM8_STATE.md`, S10 to S12 and
-S18); a constructed event answers its init's lists. The pointer
+trusted copy of the event in a fresh array: one copy per target the event
+is asked under (inside a shadow tree a copy targeting the inner node,
+outside it the one targeting the host), each made at the first call under
+its target and keeping that target, so a copy a listener kept never
+changes. Every other trusted event's is empty, and `getPredictedEvents()`
+is always empty, as Chrome 159 answers for a mouse (kit
+`frames-f3/click/ITEM8_STATE.md`, S10 to S12 and S18, and `c3_r1.html`'s
+capture for the shadow tree); a constructed event answers its init's lists.
+`getCoalescedEvents` exists only in a secure context, as in Chrome 159;
+item 8's other names exist in both. The pointer
 family's `sourceCapabilities` is null, the mouse family's the window's
 `InputDeviceCapabilities`. Constructor compatibility and trusted hardware
 support are separate claims. `touch-action` does not control this mouse-only stream.

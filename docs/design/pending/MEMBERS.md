@@ -440,8 +440,9 @@ tree, the parser, or state yonder already keeps, in one function. The 53:
 - `getCoalescedEvents`, `getPredictedEvents`: the init's lists, a fresh
   array each call, and an empty list without one, which both browsers
   answer for a constructed event. Since item 8 a person's `pointermove` and
-  `pointerrawupdate` coalesce to one trusted copy of themselves, made when
-  a page first asks (POINTER_EVENTS.md).
+  `pointerrawupdate` coalesce to one trusted copy of themselves for each
+  target they are asked under, made when a page first asks there
+  (POINTER_EVENTS.md). `getCoalescedEvents` is a secure context's only.
 - `Selection.getComposedRanges` (yonder's ranges).
 - `ShadowRoot.getAnimations` (Web Animations' walk, scoped).
 - `hasStorageAccess` and `requestStorageAccess`: yonder has no storage

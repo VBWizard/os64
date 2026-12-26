@@ -214,11 +214,12 @@ typedef struct {
     uint32_t delta_mode;
     /* A PointerEvent's coalesced and predicted lists (Pointer Events
      * § 4.1.3, 4.1.4): an array of PointerEvents, its dictionary's or, for a
-     * move the host made, the one copy getCoalescedEvents made at its first
-     * call (an empty array on that copy itself); undefined for none. Each
-     * call answers a new array of the same elements, and no page holds
+     * move the host made, the samples getCoalescedEvents made, one per
+     * target it was asked under (an empty array on a sample itself);
+     * undefined for none. Each call answers a new array, and no page holds
      * these. Traced with the event. `coalesce_owed`: the host made this
-     * event a move, so getCoalescedEvents answers the copy (ui_host_event). */
+     * event a move, so getCoalescedEvents answers the sample for the
+     * event's target (pointer_coalesced, ui_host_event). */
     JSValue coalesced, predicted;
     bool coalesce_owed;
 } DEvent;
@@ -4879,29 +4880,36 @@ static JSValue pointer_list(JSContext *ctx, JSValueConst list)
     return copy;
 }
 
-/* A host pointermove's or pointerrawupdate's coalesced list, made at the
- * first call: one trusted event copied from it, as Chrome 159 answers for
- * a mouse (ITEM8_STATE.md, S10 and S18). The copy has the event's type,
- * time, view, coordinates, movement, buttons, modifiers and pointer fields
- * (its target is pointer_coalesced's); it neither bubbles nor can be
- * canceled, is not composed, was never dispatched, its detail is 0, its
- * relatedTarget and sourceCapabilities null, and its own lists empty (so a
- * call on it makes no copy of its own). 0, or -1 with an exception
- * pending. */
-static int pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
+/* A host pointermove's or pointerrawupdate's coalesced sample for the
+ * event's target now, made at the first call under that target and added
+ * to event->coalesced: one trusted event copied from it, as Chrome 159
+ * answers for a mouse (ITEM8_STATE.md, S10 and S18). The copy has the
+ * event's type, time, view, coordinates, movement, buttons, modifiers and
+ * pointer fields, and the event's target, which it keeps; it neither
+ * bubbles nor can be canceled, is not composed, was never dispatched, its
+ * detail is 0, its relatedTarget and sourceCapabilities null, and its own
+ * lists empty (so a call on it makes no copy of its own). The sample, or
+ * JS_EXCEPTION. */
+static JSValue pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
 {
+    JSValue list = JS_IsUndefined(event->coalesced) ? JS_NewArray(ctx) : JS_DupValue(ctx, event->coalesced);
+    if (JS_IsException(list)) return list;
     JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_POINTER]->value, event->type, false, false,
                                        true);
-    if (JS_IsException(object)) return -1;
-    DEvent *copy = JS_GetOpaque(object, dom->event_class);
-    JSValue list = ui_defaults(dom, ctx, copy, D_UI_POINTER) < 0 ? JS_EXCEPTION : JS_NewArray(ctx);
-    JSValue empty = JS_IsException(list) ? JS_EXCEPTION : JS_NewArray(ctx);
-    if (JS_IsException(empty) || JS_DefinePropertyValueUint32(ctx, list, 0, JS_DupValue(ctx, object), JS_PROP_C_W_E) < 0) {
+    DEvent *copy = JS_IsException(object) ? NULL : JS_GetOpaque(object, dom->event_class);
+    JSValue empty = copy == NULL || ui_defaults(dom, ctx, copy, D_UI_POINTER) < 0 ? JS_EXCEPTION : JS_NewArray(ctx);
+    uint32_t at = 0;
+    JSValue count = JS_IsException(empty) ? JS_EXCEPTION : JS_GetPropertyStr(ctx, list, "length");
+    int read = JS_IsException(count) ? -1 : JS_ToUint32(ctx, &at, count);
+    JS_FreeValue(ctx, count);
+    if (read < 0 || JS_DefinePropertyValueUint32(ctx, list, at, JS_DupValue(ctx, object), JS_PROP_C_W_E) < 0) {
         JS_FreeValue(ctx, empty);
         JS_FreeValue(ctx, list);
         JS_FreeValue(ctx, object);
-        return -1;
+        return JS_EXCEPTION;
     }
+    JS_FreeValue(ctx, copy->target);
+    copy->target = JS_DupValue(ctx, event->target);
     copy->time = event->time;
     ui_set(ctx, copy, U_VIEW, JS_DupValue(ctx, event->detail[U_VIEW]));
     ui_set(ctx, copy, U_TEXT, JS_DupValue(ctx, event->detail[U_TEXT]));
@@ -4929,29 +4937,46 @@ static int pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
     copy->altitude = event->altitude;
     copy->azimuth = event->azimuth;
     copy->coalesced = empty;
-    JS_FreeValue(ctx, object);
+    JS_FreeValue(ctx, event->coalesced);
     event->coalesced = list;
-    return 0;
+    return object;
 }
 
-/* getCoalescedEvents (Pointer Events § 4.1.3): the dictionary's list, or a
- * host move's one copy, or none. The copy's target is the event's own at
- * each call, so it follows the event's retargeting as dispatch moves on
- * (into and out of a shadow tree, and the null DOM's clearTargets leaves
- * after a dispatch), as Pointer Events § 4.1.3.1 asks. */
+/* getCoalescedEvents (Pointer Events § 4.1.3): the dictionary's list, or
+ * for a host move a list of one sample, or none. A host move keeps one
+ * sample per target it is asked under, and a sample's target never
+ * changes: inside a shadow tree the call answers a sample targeting the
+ * inner node, outside it and after the dispatch the one targeting the
+ * host, so a sample a listener kept still names the target it was made
+ * for (Chrome 159, kit frames-f3/click c3_r1.html's capture). */
 static JSValue pointer_coalesced(os64_dom_t *dom, JSContext *ctx, DEvent *event)
 {
-    if (event->coalesce_owed) {
-        if (JS_IsUndefined(event->coalesced) && pointer_coalesce(dom, ctx, event) < 0) return JS_EXCEPTION;
-        JSValue item = JS_GetPropertyUint32(ctx, event->coalesced, 0);
-        DEvent *copy = JS_GetOpaque(item, dom->event_class);
-        if (copy != NULL) {
-            JS_FreeValue(ctx, copy->target);
-            copy->target = JS_DupValue(ctx, event->target);
-        }
-        JS_FreeValue(ctx, item);
+    if (!event->coalesce_owed) return pointer_list(ctx, event->coalesced);
+    JSValue sample = JS_UNDEFINED;
+    uint32_t length = 0;
+    if (!JS_IsUndefined(event->coalesced)) {
+        JSValue count = JS_GetPropertyStr(ctx, event->coalesced, "length");
+        int read = JS_IsException(count) ? -1 : JS_ToUint32(ctx, &length, count);
+        JS_FreeValue(ctx, count);
+        if (read < 0) return JS_EXCEPTION;
     }
-    return pointer_list(ctx, event->coalesced);
+    for (uint32_t i = 0; i < length && JS_IsUndefined(sample); i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, event->coalesced, i);
+        DEvent *copy = JS_GetOpaque(item, dom->event_class);
+        if (copy != NULL && JS_StrictEq(ctx, copy->target, event->target))
+            sample = item;
+        else
+            JS_FreeValue(ctx, item);
+    }
+    if (JS_IsUndefined(sample)) sample = pointer_coalesce(dom, ctx, event);
+    if (JS_IsException(sample)) return sample;
+    JSValue list = JS_NewArray(ctx);
+    if (JS_IsException(list) || JS_DefinePropertyValueUint32(ctx, list, 0, sample, JS_PROP_C_W_E) < 0) {
+        if (JS_IsException(list)) JS_FreeValue(ctx, sample);
+        JS_FreeValue(ctx, list);
+        return JS_EXCEPTION;
+    }
+    return list;
 }
 
 static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
@@ -5061,7 +5086,7 @@ static bool ui_host_caps(const os64_dom_t *dom, const os64_dom_event_t *ev, int 
 /* A host event as the UI event its kind names, trusted: its view the
  * window (a SubmitEvent has none), its other node its relatedTarget or
  * submitter (`which` is ui_member's to answer), its sourceCapabilities as
- * ui_host_caps says, and a pointermove or pointerrawupdate owing the copy
+ * ui_host_caps says, and a pointermove or pointerrawupdate owing the samples
  * getCoalescedEvents answers (pointer_coalesced). An InputEvent's inputType
  * is the host's, "" when it names none, its dataTransfer null (that slot is
  * no node's: no drag or paste reaches a page), and its data null: the host does
@@ -5279,7 +5304,17 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         }
     }
     JS_FreeValue(ctx, event_prototype);
+    /* The members marked [SecureContext] in their IDL, absent from an
+     * insecure page's prototypes as in Chrome 159 (kit frames-f3/click
+     * c3_r1.html's capture: getCoalescedEvents is, getPredictedEvents and
+     * sourceCapabilities are not). */
+    static const int kSecureOnly[] = {UM_COALESCED};
+    bool secure = d_secure_context(dom);
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
+        bool absent = false;
+        for (size_t s = 0; !secure && s < sizeof(kSecureOnly) / sizeof(kSecureOnly[0]); s++)
+            absent = absent || kMembers[i].member == kSecureOnly[s];
+        if (absent) continue;
         JSValueConst prototype = dom->ui_prototypes[kMembers[i].kind]->value;
         int magic = kMembers[i].kind << 8 | kMembers[i].member;
         int result = kMembers[i].argc < 0
