@@ -109,7 +109,9 @@ is left out of the count:
 - Day one's report gives two numbers for the passes: those on pages whose
   sidecar or `<meta>` sends a policy, and the rest. A pass on a page with
   a policy, while nothing is enforced, is a pass TT-2 must keep for the
-  right reason, so it is counted where it can be seen.
+  right reason, so it is counted where it can be seen. The expectation
+  file's header says so: only the passes on pages with no policy are
+  TT-1's claim, and TT-2 takes the pages with a policy again from nothing.
 
 ### 1.3 Where Chrome 159 and the specification differ
 
@@ -283,7 +285,7 @@ that hands its value to a shared function.
 | 9 | document.write, writeln | H, `Document write` | `window.c` `window_member`, then one of three writers (a live document's, a made document's, a retired window's) | `d_trusted_text` H, per argument, in `window_member` | once in `window_member`, on the joined text |
 | 10 | execCommand('insertHTML') | H, `Document execCommand` | absent: libdom has no execCommand | nothing | its entry, the day it is built |
 | 11 | iframe.srcdoc | H, `HTMLIFrameElement srcdoc` | `frames.c` `frame_member`, then `d_reflection_set` (`d_string`), which serves every string reflection | `d_trusted_text` H, at `frame_member`'s srcdoc row | the same row; never in `d_reflection_set` |
-| 12 | setAttribute, setAttributeNS, toggleAttribute, setAttributeNode, Attr.value, for an attribute the type table names | the type table's kind; `Element onclick`, `HTMLIFrameElement srcdoc`, `HTMLScriptElement src`, and so on | `node.c` attribute; `attr.c` `set_attribute_ns`, `set_attribute_node`, `attr_member`, then `attr_value_set`; all store through `attr.c` `door` | `d_trusted_text` with the kind the type table answers for (element, namespace, name); no kind, today's conversion | one function every entry calls before its conversion. setAttributeNode and an attached Attr.value pass the Attr's string, which is why Chrome refuses a TrustedScript there |
+| 12 | setAttribute, setAttributeNS, toggleAttribute, setAttributeNode, Attr.value, for an attribute the type table names | the type table's kind; `Element onclick`, `HTMLIFrameElement srcdoc`, `HTMLScriptElement src`, and so on | `node.c` attribute; `attr.c` `set_attribute_ns`; `set_attribute_node`, which also serves NamedNodeMap's setNamedItem and setNamedItemNS; `attr_member`, then `attr_value_set`, for Attr.value, nodeValue and textContent; all store through `attr.c` `door` | `d_trusted_text` with the kind the type table answers for (element, namespace, name); no kind, today's conversion | one function every entry calls before its conversion. setAttributeNode and an attached Attr.value pass the Attr's string, which is why Chrome refuses a TrustedScript there |
 | 13 | script.text | S, `HTMLScriptElement text` | `elements.c` `element_member` (`JS_ToString`), then `d_content_set` | `d_trusted_text` S, at the entry | the entry |
 | 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set` | `d_trusted_text` S in `d_content_set`, when the node is a script | the same place |
 | 15 | script.innerText, outerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, for a script element | the entry |
@@ -305,6 +307,14 @@ that hands its value to a shared function.
 - A sink libdom does not have needs no check. Each gets its check the day it
   is built, and that is a line in its design.
 - Rows 1 and 12 depend on the type table (§ 3.2).
+- Row 12's entries that reach the attribute store include NamedNodeMap's
+  setNamedItem and setNamedItemNS and an attached Attr's nodeValue and
+  textContent. Whether Chrome treats each as a sink is a capture owed
+  (§ 4); TT-2's design gives each its answer.
+- Row 28 changes with a frame's `javascript:` src: once a `javascript:`
+  URL's string result counts in a frame, a frame is a second place one
+  runs. Whichever of that change and TT-2 lands second updates row 28 and
+  D4's case.
 
 ### 3.2 One type table
 
@@ -469,5 +479,7 @@ most one entry per policy made. No new cap is proposed.
     sinks;
   - a default policy that throws, or answers null, at a sink;
   - a name refused in a worker;
+  - whether NamedNodeMap.setNamedItem and setNamedItemNS, and an attached
+    Attr's nodeValue and textContent, are sinks, and with which names;
   - document.write with several arguments;
   - parseFromString with a type other than text/html.
