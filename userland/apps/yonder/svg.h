@@ -227,6 +227,30 @@ svg_status_t yonder_svg_chars(yonder_svg_measures_t *, const os64_html_document_
     const os64_html_node_t *, const os64_geometry_memory_t *scratch,
     const yonder_svg_text_t *text, bool (*cancelled)(void *), void *,
     const yonder_svg_chars_query_t *, yonder_svg_chars_t *);
+// getCTM's (SVG 2 § 5.4.1), as Chrome composes it: `ctm`, the transforms
+// from `node`'s own up to its nearest svg or symbol above, which counts its
+// own viewport (its x and y, and its viewBox mapping), the outermost svg
+// counting only its viewBox mapping; and `chain`, the same product taken
+// past every viewport element to the root's content box, in CSS pixels
+// with the zoom divided out, which getScreenCTM places on the page from
+// `root`. An svg's own viewport counts in both of its own, and a use's x
+// and y in neither (they are its instance's); a tspan or link inside a
+// text answers its text's. From the same tables and the transforms the
+// drawing composes for an element the scene holds, and composed from its
+// chain for one it leaves out (in defs, a clipPath, a symbol not
+// instanced, display: none or under it): that element's own display: none
+// leaves its own transform out, and an svg above it that is display: none
+// makes both identity. Identity, with `root` NULL, for what is not
+// rendered: under no svg root with a box, detached. Refusals as
+// yonder_svg_bbox's.
+typedef struct {
+    double ctm[6], chain[6];
+    const os64_html_node_t *root;
+} yonder_svg_ctm_t;
+svg_status_t yonder_svg_ctm(yonder_svg_measures_t *, const os64_html_document_t *,
+    const garb_cascade_t *, const flow_tree_t *, uint64_t generation, uint32_t zoom,
+    const os64_html_node_t *, const os64_geometry_memory_t *scratch,
+    const yonder_svg_text_t *text, bool (*cancelled)(void *), void *, yonder_svg_ctm_t *);
 // Local geometry only; resolves the live cascade without rendering a scene.
 svg_status_t yonder_svg_contains(const os64_html_document_t *, const garb_cascade_t *,
     const flow_tree_t *, const os64_html_node_t *, uint32_t zoom,

@@ -99,7 +99,9 @@ typedef struct {
     size_t nglyphs, glyphs_capacity;
     TextChar *chars;
     size_t nchars, chars_capacity;
-    size_t base; // A measure table's: where its characters start in the table.
+    // A measure table's: where its characters start in the table, and its
+    // text's row there before the rows are sorted (SIZE_MAX: none).
+    size_t base, row;
     svg_bounds_t box;
     double length;
 } TextLayout;
@@ -1604,6 +1606,45 @@ static svg_status_t node(void *ctx, void *snapshot, uint64_t source, svg_node_t 
 }
 static svg_status_t gradient_paint(Adapter *, const garb_val_t *, uint32_t, unsigned,
                                    svg_paint_t *);
+// Where an element is placed, into `out`, whose transform holds its
+// attribute's: a CSS transform in its place (none for an inline root or a
+// glyph leaf, whose `c` has none), the standalone root's origin, a use's x
+// and y, and a nested svg's or an instanced symbol's viewport. What the
+// drawing composes, and what getCTM composes for an element it leaves out.
+static svg_status_t placement(Adapter *a, const svg_style_request_t *r, bool symbol, const Computed *c,
+                              svg_style_t *out)
+{
+    const os64_html_node_t *n = (const void *)(uintptr_t)r->source;
+    bool inline_root = n == a->root && a->mode == SVG_MODE_INLINE;
+    svg_status_t status = SVG_OK;
+    if (!inline_root && c->transform_css) {
+        status = css_transform(c->transform_css, &out->transform);
+        if (status != SVG_OK)
+            return status;
+    }
+    if (n == a->root && a->mode == SVG_MODE_IMAGE) {
+        // The standalone root's default transform origin is its viewport
+        // center, outside viewBox. Explicit origins require a separate resolver.
+        double x = a->image_viewport.width / 2, y = a->image_viewport.height / 2;
+        out->transform = multiply((Map){1, 0, 0, 1, x, y},
+                                  multiply(out->transform, (Map){1, 0, 0, 1, -x, -y}));
+        out->viewport = a->image_viewport;
+    }
+    if (n->ns == OS64_HTML_NS_SVG && same_word(n->name, "use")) {
+        double x, y;
+        status = geometry_value(a, r->instance, GARB_X, a->width, 0, &x);
+        if (status == SVG_OK)
+            status = geometry_value(a, r->instance, GARB_Y, a->height, 0, &y);
+        if (status != SVG_OK)
+            return status;
+        out->transform = multiply(out->transform, (Map){1, 0, 0, 1, x, y});
+        if (!finite_map(out->transform))
+            return SVG_LIMIT;
+    }
+    if (n != a->root && n->ns == OS64_HTML_NS_SVG && (symbol || same_word(n->name, "svg")))
+        status = nested_viewport(a, r, c, out);
+    return status;
+}
 // The style of an element the scene draws, once its instance is remembered.
 static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool symbol, svg_style_t *out,
                                svg_string_t *d)
@@ -1638,36 +1679,9 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
             return SVG_UNSUPPORTED;
         out->opacity = fmax(0, fmin(1, opacity));
     }
-    if (!inline_root && c.transform_css) {
-        status = css_transform(c.transform_css, &out->transform);
-        if (status != SVG_OK)
-            return status;
-    }
-    if (n == a->root && a->mode == SVG_MODE_IMAGE) {
-        // The standalone root's default transform origin is its viewport
-        // center, outside viewBox. Explicit origins require a separate resolver.
-        double x = a->image_viewport.width / 2, y = a->image_viewport.height / 2;
-        out->transform = multiply((Map){1, 0, 0, 1, x, y},
-                                  multiply(out->transform, (Map){1, 0, 0, 1, -x, -y}));
-        out->viewport = a->image_viewport;
-    }
-    if (n->ns == OS64_HTML_NS_SVG && same_word(n->name, "use")) {
-        double x, y;
-        status = geometry_value(a, r->instance, GARB_X, a->width, 0, &x);
-        if (status == SVG_OK)
-            status = geometry_value(a, r->instance, GARB_Y, a->height, 0, &y);
-        if (status != SVG_OK)
-            return status;
-        out->transform = multiply(out->transform, (Map){1, 0, 0, 1, x, y});
-        if (!finite_map(out->transform))
-            return SVG_LIMIT;
-    }
-    if (n != a->root && n->ns == OS64_HTML_NS_SVG && (symbol || same_word(n->name, "svg"))) {
-        status = nested_viewport(a, r, &c, out);
-        if (status != SVG_OK || !out->display)
-            return status;
-    }
-    a->instances[r->instance].clip_css = c.clip_css;
+    status = placement(a, r, symbol, &c, out);
+    if (status != SVG_OK || !out->display)
+        return status;
     bool path = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "path");
     bool geometry = path || basic_shape(n) || glyphs;
     if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE) {
@@ -3687,12 +3701,16 @@ svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *doc,
  * are the caller's to release with local_free, which also takes the
  * adapter's instances and a text's layouts; a basic shape's resolved
  * values ride along, since an empty shape's box is still where it was
- * resolved. */
+ * resolved. getCTM's chain for an element the drawn scene leaves out is
+ * composed from the same chain (local_ctm), from the root's viewBox
+ * mapping, which `root_map` keeps when the chain's viewports are resolved.
+ */
 typedef struct {
     Adapter a;
     svg_context_t *ctx;
     svg_path_t *path;
     svg_shape_t shape;
+    Map root_map;
     bool shaped, even_odd;
 } Local;
 static void local_free(Local *l, const os64_geometry_memory_t *memory)
@@ -3704,11 +3722,12 @@ static void local_free(Local *l, const os64_geometry_memory_t *memory)
     l->path=NULL;l->ctx=NULL;l->a.instances=NULL;
 }
 // The chain's half: the adapter's instances for `node` and its ancestors,
-// their viewports resolved, `node` the last (`*last`).
+// their viewports resolved when `sizes` asks (a path's own geometry needs
+// none), `node` the last (`*last`).
 static svg_status_t local_chain(const os64_html_document_t *doc,const garb_cascade_t *cascade,
     const flow_tree_t *tree,const os64_html_node_t *node,uint32_t zoom,
-    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,Local *l,
-    uint64_t *last)
+    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,bool sizes,
+    Local *l,uint64_t *last)
 {
     *l=(Local){0};
     *last=0;
@@ -3741,8 +3760,7 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
         if(rule) {Computed parent=computed;status=apply(a,&computed,&parent,GARB_FILL_RULE,rule);}
         /* Only viewport dimensions affect geometry. Display, paint, clipping,
          * opacity and transforms must not alter a local fill membership query. */
-        if(status==SVG_OK && node_kind(node)!=SVG_NODE_PATH &&
-           n->ns==OS64_HTML_NS_SVG && same_word(n->name,"svg")) {
+        if(status==SVG_OK && sizes && n->ns==OS64_HTML_NS_SVG && same_word(n->name,"svg")) {
             double w=a->width,h=a->height;
             const flow_box_t *box=tree?flow_box_for(tree,n):NULL;
             if(!a->root && box) {
@@ -3751,9 +3769,11 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
                 status=geometry_value(a,instance,GARB_WIDTH,a->width,a->width,&w);
                 if(status==SVG_OK)status=geometry_value(a,instance,GARB_HEIGHT,a->height,a->height,&h);
             }
-            if(!a->root)a->root=n;
-            Map ignored;
-            if(status==SVG_OK)status=viewport_map(n,w,h,&a->width,&a->height,&ignored);
+            bool root=!a->root;
+            if(root)a->root=n;
+            Map map;
+            if(status==SVG_OK)status=viewport_map(n,w,h,&a->width,&a->height,&map);
+            if(status==SVG_OK && root)l->root_map=map;
             if(status==SVG_PENDING)status=SVG_UNSUPPORTED;
             a->instances[instance].width=a->width;a->instances[instance].height=a->height;
         }
@@ -3767,7 +3787,8 @@ static svg_status_t local_geometry(const os64_html_document_t *doc,const garb_ca
     const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,Local *l)
 {
     uint64_t instance;
-    svg_status_t status=local_chain(doc,cascade,tree,node,zoom,memory,cancelled,cancel_context,l,&instance);
+    svg_status_t status=local_chain(doc,cascade,tree,node,zoom,memory,cancelled,cancel_context,
+                                    node_kind(node)!=SVG_NODE_PATH,l,&instance);
     Adapter *a=&l->a;
     svg_options_t options={.memory=*memory,.cancelled=cancelled,.cancel_context=cancel_context,
                            .limits=svg_default_limits()};
@@ -3817,10 +3838,14 @@ svg_status_t yonder_svg_contains(const os64_html_document_t *doc,const garb_casc
  * and links inside it, no items of the scene, have rows made from its
  * layout (text_spans). The table's characters follow its rows in its one
  * allocation, each laid-out text's in turn (TextChar), and a text's row
- * and its tspans' and links' name theirs, [first, first + nchars). */
+ * and its tspans' and links' name theirs, [first, first + nchars). A row
+ * carries its element's getCTM and chain (yonder_svg_ctm_t), products
+ * made forward from the scene's transforms (item_ctm), so no answer goes
+ * through an inverse. */
 typedef struct {
     const os64_html_node_t *node;
     double box[4], length;
+    double ctm[6], chain[6];
     size_t first, nchars;
     bool refused;
 } MeasureEntry;
@@ -3965,8 +3990,75 @@ static svg_status_t item_box(Adapter *a, svg_context_t *c, const svg_scene_t *sc
     }
     return status;
 }
+static void map_store(Map m, double out[6])
+{
+    out[0] = m.a, out[1] = m.b, out[2] = m.c, out[3] = m.d, out[4] = m.tx, out[5] = m.ty;
+}
+// Whether `n` is the viewport its descendants' getCTM starts from.
+static bool viewport_element(const os64_html_node_t *n)
+{
+    return svg_named(n, "svg") || svg_named(n, "symbol");
+}
+// What an element's own transform and viewport place it by: its style's
+// transform, then its viewport's mapping when it makes one.
+static Map placed_by(const svg_style_t *s)
+{
+    return s->viewport.active ? multiply(s->transform, s->viewport.content_transform) : s->transform;
+}
+// The translation by a use's x and y, taken back out of what places it:
+// they place its instance, which getCTM does not count.
+static svg_status_t use_unplaced(Adapter *a, uint64_t instance, Map *out)
+{
+    double x, y;
+    svg_status_t status = geometry_value(a, instance, GARB_X, a->width, 0, &x);
+    if (status == SVG_OK)
+        status = geometry_value(a, instance, GARB_Y, a->height, 0, &y);
+    if (status == SVG_OK)
+        *out = (Map){1, 0, 0, 1, -x, -y};
+    return status;
+}
+// `items[i]`'s getCTM and chain (yonder_svg_ctm_t) from the transforms the
+// scene composed: getCTM its own placement and those of its ancestors up
+// to the nearest viewport element, which counts its own alone, the root
+// counting its viewBox mapping (the scene's viewport, the zoom divided
+// out); the chain the scene's own composition down to it.
+static svg_status_t item_ctm(Adapter *a, const svg_scene_item_t *items, size_t i, uint32_t zoom, double ctm[6],
+                             double chain[6])
+{
+    const svg_scene_item_t *item = &items[i];
+    Map unzoom = {1000.0 / zoom, 0, 0, 1000.0 / zoom, 0, 0};
+    Map along = multiply(unzoom, multiply(item->user_to_viewport, item->style.viewport.active
+                                                                     ? item->style.viewport.content_transform
+                                                                     : identity));
+    Map own = item->parent == SIZE_MAX ? along : placed_by(&item->style);
+    for (size_t p = item->parent; item->parent != SIZE_MAX && p != SIZE_MAX; p = items[p].parent) {
+        const svg_scene_item_t *up = &items[p];
+        if (up->parent == SIZE_MAX) {
+            own = multiply(multiply(unzoom, up->user_to_viewport), own);
+            break;
+        }
+        own = multiply(placed_by(&up->style), own);
+        if (viewport_element((const void *)(uintptr_t)up->source))
+            break;
+    }
+    if (svg_named((const void *)(uintptr_t)item->source, "use")) {
+        a->width = a->instances[item->instance].width;
+        a->height = a->instances[item->instance].height;
+        Map back;
+        svg_status_t status = use_unplaced(a, item->instance, &back);
+        if (status != SVG_OK)
+            return status;
+        own = multiply(own, back);
+        along = multiply(along, back);
+    }
+    if (!finite_map(own) || !finite_map(along))
+        return SVG_LIMIT;
+    map_store(own, ctm);
+    map_store(along, chain);
+    return SVG_OK;
+}
 // The layout of `instance`'s text, if the scene laid it out.
-static const TextLayout *text_laid(const Adapter *a, uint64_t instance)
+static TextLayout *text_laid(Adapter *a, uint64_t instance)
 {
     for (size_t i = 0; i < a->nlayouts; ++i)
         if (a->layouts[i].instance == instance)
@@ -4083,6 +4175,7 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
             continue;
         kept += text_spans(l, a.instances[l->instance].source, &k, 0, NULL, &ignored, &length, &first, &chars);
         l->base = nchars;
+        l->row = SIZE_MAX;
         nchars += l->nchars;
     }
     size_t bytes = kept * sizeof(MeasureEntry) + nchars * sizeof(TextChar);
@@ -4113,9 +4206,13 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
         entries[made] = (MeasureEntry){.node = (const void *)(uintptr_t)items[i].source, .refused = refused};
         if (!refused)
             status = item_box(&a, c, scene, i, &items[i], entries[made].box);
+        if (!refused && status == SVG_OK)
+            status = item_ctm(&a, items, i, zoom, entries[made].ctm, entries[made].chain);
         // A text's length and characters are its layout's; one left unlaid
         // (omitted, not displayed) has none.
-        const TextLayout *l = text_laid(&a, items[i].instance);
+        TextLayout *l = text_laid(&a, items[i].instance);
+        if (l)
+            l->row = made;
         if (l && !refused) {
             entries[made].length = l->length;
             entries[made].first = l->base;
@@ -4133,8 +4230,15 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
         size_t k = 0, first = 0, count = 0;
         if (a.instances[l->instance].instanced)
             continue;
-        made += text_spans(l, a.instances[l->instance].source, &k, l->base, entries + made, &ignored, &length,
-                           &first, &count);
+        size_t spans = text_spans(l, a.instances[l->instance].source, &k, l->base, entries + made, &ignored,
+                                  &length, &first, &count);
+        // A tspan's and a link's transforms are not applied (Chrome's
+        // rule): each answers its text's matrices.
+        for (size_t j = made; l->row != SIZE_MAX && j < made + spans; ++j) {
+            os64_memcpy(entries[j].ctm, entries[l->row].ctm, sizeof(entries[j].ctm));
+            os64_memcpy(entries[j].chain, entries[l->row].chain, sizeof(entries[j].chain));
+        }
+        made += spans;
         if (l->nchars)
             os64_memcpy(chars + l->base, l->chars, l->nchars * sizeof(*chars));
     }
@@ -4217,7 +4321,7 @@ static svg_status_t local_text(const os64_html_document_t *doc, const garb_casca
         return SVG_OK;
     Local l;
     uint64_t instance;
-    svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, &l, &instance);
+    svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, true, &l, &instance);
     yonder_svg_text_t fonts = *text;
     fonts.glyphs = NULL;
     Adapter *a = &l.a;
@@ -4304,14 +4408,92 @@ static svg_status_t left_out(const os64_html_document_t *doc, const garb_cascade
     local_free(&l, scratch);
     return status;
 }
+// Whether `n` places nothing it holds: what other browsers give no
+// transform of its own, an element that is no graphics element.
+static bool unplacing(const os64_html_node_t *n)
+{
+    return svg_named(n, "clipPath") || svg_named(n, "mask") || svg_named(n, "marker") ||
+           svg_named(n, "pattern");
+}
+// getCTM and its chain for an element the drawn scene leaves out, composed
+// down its chain as item_ctm composes the scene's (yonder_svg_ctm_t says
+// what each state answers): each element's placement as the drawing makes
+// it (placement), from the root's viewBox mapping; a symbol not instanced
+// makes no viewport, and starts its descendants' getCTM at identity.
+static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascade_t *cascade,
+                              const flow_tree_t *tree, const os64_html_node_t *node, uint32_t zoom,
+                              const os64_geometry_memory_t *scratch, bool (*cancelled)(void *), void *cctx,
+                              yonder_svg_ctm_t *out)
+{
+    const os64_html_node_t *t = node;
+    for (const os64_html_node_t *up = node; text_container(up); up = up->parent)
+        if (svg_named(up->parent, "text")) {
+            t = up->parent;
+            break;
+        }
+    Local l;
+    uint64_t last;
+    svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, true, &l, &last);
+    Adapter *a = &l.a;
+    Map base = identity, along = identity, own = identity;
+    bool hidden = false, below = false;
+    for (uint64_t i = 1; status == SVG_OK && i <= last && !hidden; ++i) {
+        const os64_html_node_t *n = a->instances[i].source;
+        if (n == a->root) {
+            below = true;
+            base = along = own = l.root_map;
+            continue;
+        }
+        if (!below)
+            continue;
+        bool none = keyword(winner(cascade, n, GARB_DISPLAY), "none");
+        if (none && i == last) {
+            own = base; // Its own display: none leaves its placement out.
+            break;
+        }
+        if (none && svg_named(n, "svg")) {
+            hidden = true; // No box, so no viewport.
+            break;
+        }
+        Map placed = identity;
+        if (!unplacing(n) && !svg_named(n, "symbol")) {
+            Computed c;
+            a->width = a->instances[i - 1].width;
+            a->height = a->instances[i - 1].height;
+            status = compute(a, i, &c);
+            svg_style_t s = c.s;
+            svg_style_request_t r = {.source = (uintptr_t)n, .instance = i, .parent_instance = i - 1};
+            if (status == SVG_OK)
+                status = placement(a, &r, false, &c, &s);
+            Map back = identity;
+            if (status == SVG_OK && i == last && svg_named(n, "use"))
+                status = use_unplaced(a, i, &back);
+            placed = multiply(placed_by(&s), back);
+        }
+        own = multiply(base, placed);
+        along = multiply(along, placed);
+        base = svg_named(n, "svg") ? placed : svg_named(n, "symbol") ? identity : own;
+    }
+    if (status == SVG_OK && (!finite_map(own) || !finite_map(along)))
+        status = SVG_LIMIT;
+    if (status == SVG_OK && below && !hidden) {
+        map_store(own, out->ctm);
+        map_store(along, out->chain);
+    } else if (status == SVG_OK) {
+        out->root = NULL;
+    }
+    local_free(&l, scratch);
+    return status;
+}
 // A measuring read: `node`'s box and length, or with a query `q` its
-// characters' answer, from its root's table, made first when it has none.
+// characters' answer, or with `ctm` its matrices, from its root's table,
+// made first when it has none.
 static svg_status_t measure_read(yonder_svg_measures_t *m, const os64_html_document_t *doc,
                                  const garb_cascade_t *cascade, const flow_tree_t *tree, uint64_t generation,
                                  uint32_t zoom, const os64_html_node_t *node, const os64_geometry_memory_t *scratch,
                                  const yonder_svg_text_t *text, bool (*cancelled)(void *), void *cctx,
                                  double box[4], double *length, const yonder_svg_chars_query_t *q,
-                                 yonder_svg_chars_t *chars)
+                                 yonder_svg_chars_t *chars, yonder_svg_ctm_t *ctm)
 {
     if (!m || !doc || !cascade || !node || !scratch || !scratch->alloc || !scratch->free || !zoom ||
         !os64_html_owns_node(doc, node))
@@ -4382,6 +4564,14 @@ static svg_status_t measure_read(yonder_svg_measures_t *m, const os64_html_docum
                 *length = e->length;
             if (q)
                 chars_answer(e->nchars ? s->chars + e->first : NULL, e->nchars, q, chars);
+            if (ctm) {
+                os64_memcpy(ctm->ctm, e->ctm, sizeof(e->ctm));
+                os64_memcpy(ctm->chain, e->chain, sizeof(e->chain));
+                ctm->root = root;
+            }
+        } else if (ctm) {
+            ctm->root = root;
+            status = local_ctm(doc, cascade, tree, node, zoom, scratch, cancelled, cctx, ctm);
         } else {
             status = left_out(doc, cascade, tree, node, root, zoom, scratch, text, cancelled, cctx, box, length,
                               q, chars);
@@ -4402,7 +4592,7 @@ svg_status_t yonder_svg_bbox(yonder_svg_measures_t *m, const os64_html_document_
     if (length)
         *length = 0;
     return measure_read(m, doc, cascade, tree, generation, zoom, node, scratch, text, cancelled, cctx, box, length,
-                        NULL, NULL);
+                        NULL, NULL, NULL);
 }
 svg_status_t yonder_svg_chars(yonder_svg_measures_t *m, const os64_html_document_t *doc,
                               const garb_cascade_t *cascade, const flow_tree_t *tree, uint64_t generation,
@@ -4418,5 +4608,18 @@ svg_status_t yonder_svg_chars(yonder_svg_measures_t *m, const os64_html_document
     chars_answer(NULL, 0, q, out);
     double box[4] = {0, 0, 0, 0};
     return measure_read(m, doc, cascade, tree, generation, zoom, node, scratch, text, cancelled, cctx, box, NULL, q,
-                        out);
+                        out, NULL);
+}
+svg_status_t yonder_svg_ctm(yonder_svg_measures_t *m, const os64_html_document_t *doc,
+                            const garb_cascade_t *cascade, const flow_tree_t *tree, uint64_t generation,
+                            uint32_t zoom, const os64_html_node_t *node, const os64_geometry_memory_t *scratch,
+                            const yonder_svg_text_t *text, bool (*cancelled)(void *), void *cctx,
+                            yonder_svg_ctm_t *out)
+{
+    if (!out)
+        return SVG_BAD_ARGUMENT;
+    *out = (yonder_svg_ctm_t){{1, 0, 0, 1, 0, 0}, {1, 0, 0, 1, 0, 0}, NULL};
+    double box[4] = {0, 0, 0, 0};
+    return measure_read(m, doc, cascade, tree, generation, zoom, node, scratch, text, cancelled, cctx, box, NULL,
+                        NULL, NULL, out);
 }

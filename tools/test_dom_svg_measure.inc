@@ -3,9 +3,13 @@
 // element's box is its data-box attribute ("x y w h"), its length
 // data-length, and its characters data-chars of them, character i at
 // (10i, 20) with an advance of 10 and the extent (10i, 5, 10, 20);
-// data-box="refuse" answers the reason in data-why. What a real layout
+// data-box="refuse" answers the reason in data-why; getCTM's matrix is
+// data-ctm ("a b c d e f") and getScreenCTM's data-sctm, all zeros where
+// the attribute is absent (where the binding's own identity does not
+// reach). What a real layout
 // answers is the scripted host's (test_yonder_svg_measure.inc) and the SVG
 // host's (test_yonder_svg_text_measure.inc).
+#include "../userland/libdom/internal.h"
 static os64_geometry_status_t dom_measure_provider(void *opaque, const os64_html_node_t *node,
     const os64_dom_svg_query_t *query, const os64_geometry_memory_t *memory, bool (*cancelled)(void *),
     void *cancel_context, os64_dom_svg_answer_t *box, os64_dom_geometry_stats_t *cost)
@@ -21,6 +25,14 @@ static os64_geometry_status_t dom_measure_provider(void *opaque, const os64_html
                                                                     : OS64_GEOMETRY_ENGINE_ERROR;
     }
     *box = (os64_dom_svg_answer_t){.none = true, .at = -1};
+    if (query->ask == OS64_DOM_SVG_CTM || query->ask == OS64_DOM_SVG_SCREEN) {
+        const os64_html_attr_t *m = os64_html_attr(node, query->ask == OS64_DOM_SVG_CTM ? "data-ctm" : "data-sctm");
+        if (m && m->value) {
+            double *v = box->matrix;
+            sscanf(m->value, "%lf %lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+        }
+        return OS64_GEOMETRY_OK;
+    }
     if (query->ask == OS64_DOM_SVG_BOX) {
         if (a && a->value) sscanf(a->value, "%lf %lf %lf %lf", &box->x, &box->y, &box->width, &box->height);
         const os64_html_attr_t *length = os64_html_attr(node, "data-length");
@@ -167,6 +179,167 @@ static void dom_svg_measure_cases(void)
         "throws('TypeError',()=>m.call({},{}));"
         "try{p.matrixTransform()}catch(e){assert(e.message===\"Failed to execute 'matrixTransform' on 'SVGPoint': 1 argument required, but only 0 present.\",e.message)}"
         "try{p.matrixTransform({})}catch(e){assert(e.message===\"Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.\",e.message)}",
-        "SVGPoint and createSVGPoint: members, floats, and matrixTransform refused");
+        "SVGPoint and createSVGPoint: members, floats, and matrixTransform refusing what is not an SVGMatrix");
+    fixture_free(&f);
+}
+
+// SVGMatrix, SVGTransform and the SVGSVGElement factories against Chrome
+// 159's answers (chrome_slice3.txt in the frames-f3 kit: the m., tf., pt.
+// and prec. rows, each assert naming its row). mx() rounds as the probe's
+// did, to four places.
+#define SVG_MATRIX_PRELUDE STORAGE_ASSERT \
+    "var NS='http://www.w3.org/2000/svg';var root=document.createElementNS(NS,'svg');" \
+    "function r4(v){return String(Math.round(v*10000)/10000)}" \
+    "function mx(m){return [m.a,m.b,m.c,m.d,m.e,m.f].map(r4).join()}" \
+    "function msg(f){try{f()}catch(e){return e.name+': '+e.message}return 'no throw'}"
+static void dom_svg_matrix_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, SVG_MATRIX_PRELUDE
+        "assert(typeof SVGMatrix==='function'&&typeof SVGTransform==='function','kind');"
+        "assert(Object.getOwnPropertyNames(SVGMatrix.prototype).filter(n=>n!=='constructor').sort().join(' ')==="
+        "'a b c d e f flipX flipY inverse multiply rotate rotateFromVector scale scaleNonUniform skewX skewY translate',"
+        "'kind.SVGMatrix.own');"
+        "assert(Object.getOwnPropertyNames(SVGTransform.prototype).filter(n=>n!=='constructor').sort().join(' ')==="
+        "'SVG_TRANSFORM_MATRIX SVG_TRANSFORM_ROTATE SVG_TRANSFORM_SCALE SVG_TRANSFORM_SKEWX SVG_TRANSFORM_SKEWY "
+        "SVG_TRANSFORM_TRANSLATE SVG_TRANSFORM_UNKNOWN angle matrix setMatrix setRotate setScale setSkewX setSkewY "
+        "setTranslate type','kind.SVGTransform.own');"
+        "assert(['UNKNOWN','MATRIX','TRANSLATE','SCALE','ROTATE','SKEWX','SKEWY'].map(k=>SVGTransform['SVG_TRANSFORM_'+k]).join()"
+        "==='0,1,2,3,4,5,6','kind.SVGTransform.consts');"
+        /* The construct prefix is the V8 dialect's (chrome.c); this host's
+           engine speaks the plain one. */
+        "assert(/^TypeError: (Failed to construct 'SVGMatrix': )?Illegal constructor$/.test(msg(()=>new SVGMatrix())),'kind.new');"
+        "var m=root.createSVGMatrix();"
+        "assert(String(m)==='[object SVGMatrix]'&&mx(m)==='1,0,0,1,0,0','m.tag, m.init');"
+        "assert(!(typeof DOMMatrix==='function'&&m instanceof DOMMatrix)&&m instanceof SVGMatrix,'m.isDOMMatrix, m.isSVGMatrix');"
+        "assert(JSON.stringify(m)==='{}'&&root.createSVGMatrix()!==m,'m.json, m.again');"
+        "m.a=2;m.e=7.5;assert(mx(m)==='2,0,0,1,7.5,0','m.write');m.a=1;m.e=0;"
+        "m.b='3';assert(mx(m)==='1,3,0,1,0,0','m.write.str');m.b=0;"
+        "assert(msg(()=>{m.b=NaN})===\"TypeError: Failed to set the 'b' property on 'SVGMatrix': The provided double value is non-finite.\",'m.write.nan');"
+        "assert(msg(()=>{m.b=Infinity})===\"TypeError: Failed to set the 'b' property on 'SVGMatrix': The provided double value is non-finite.\",'m.write.inf');"
+        "m.b=1e300;assert(mx(m)==='1,1e+300,0,1,0,0','m.write.big');"
+        "m=root.createSVGMatrix();var t=m.translate(10,20),s=m.scale(2);"
+        "assert(mx(t)==='1,0,0,1,10,20'&&mx(m)==='1,0,0,1,0,0'&&t!==m,'m.translate');"
+        "assert(mx(s)==='2,0,0,2,0,0','m.scale');"
+        "assert(mx(m.scaleNonUniform(2,3))==='2,0,0,3,0,0','m.scaleNonUniform');"
+        "assert(mx(m.rotate(30))==='0.866,0.5,-0.5,0.866,0,0','m.rotate');"
+        "assert(mx(m.rotateFromVector(1,1))==='0.7071,0.7071,-0.7071,0.7071,0,0','m.rotateFromVector');"
+        "[[0,1],[0,0]].forEach(a=>assert(msg(()=>m.rotateFromVector(a[0],a[1]))==="
+        "\"InvalidAccessError: Failed to execute 'rotateFromVector' on 'SVGMatrix': Arguments cannot be zero.\",'m.rotateFromVector0 '+a));"
+        "assert(mx(m.flipX())==='-1,0,0,1,0,0'&&mx(m.flipY())==='1,0,0,-1,0,0','m.flipX, m.flipY');"
+        "assert(mx(m.skewX(30))==='1,0,0.5774,1,0,0'&&mx(m.skewY(30))==='1,0.5774,0,1,0,0','m.skewX, m.skewY');"
+        "assert(mx(m.skewX(90))==='1,0,16331239353195370,1,0,0',mx(m.skewX(90))+' m.skewX90');"
+        "assert(mx(t.multiply(s))==='2,0,0,2,10,20'&&mx(s.multiply(t))==='2,0,0,2,20,40','m.multiply, m.multiply.order');"
+        "var notm=\"TypeError: Failed to execute 'multiply' on 'SVGMatrix': parameter 1 is not of type 'SVGMatrix'.\";"
+        "assert(msg(()=>t.multiply({a:2,d:2}))===notm,'m.multiply.dict');"
+        "if(typeof DOMMatrix==='function')assert(msg(()=>t.multiply(new DOMMatrix([2,0,0,2,0,0])))===notm,'m.multiply.dom');"
+        "assert(msg(()=>t.multiply())===\"TypeError: Failed to execute 'multiply' on 'SVGMatrix': 1 argument required, but only 0 present.\",'m.multiply.none');"
+        "assert(mx(t.multiply(s).inverse())==='0.5,0,0,0.5,-5,-10','m.inverse');"
+        "var z=root.createSVGMatrix();z.a=0;z.d=0;"
+        "assert(msg(()=>z.inverse())===\"InvalidStateError: Failed to execute 'inverse' on 'SVGMatrix': The matrix is not invertible.\",'m.inverse.singular');"
+        "assert(msg(()=>m.translate(NaN,1))===\"TypeError: Failed to execute 'translate' on 'SVGMatrix': The provided float value is non-finite.\",'m.translate.nan');"
+        "assert(msg(()=>m.translate())===\"TypeError: Failed to execute 'translate' on 'SVGMatrix': 2 arguments required, but only 0 present.\",'m.translate.none');"
+        "assert(mx(m.translate(10,0).rotate(90).scale(2))==='0,2,-2,0,10,0','m.chain');"
+        "assert(['transformPoint','toFloat32Array','is2D','isIdentity','m11','preMultiplySelf','invertSelf','setMatrixValue','toJSON']"
+        ".every(k=>!(k in m)),'m.domMethods');"
+        "var m0=root.createSVGMatrix();"
+        "assert(String(m0.translate(0.1,0).e)==='0.10000000149011612','prec.translate');"
+        "var q=root.createSVGMatrix();q.a=0.1;assert(String(q.a)==='0.1','prec.a');"
+        "assert(String(m0.rotate(30).a)+' '+String(m0.rotate(30).b)==='0.8660254037844387 0.49999999999999994','prec.rotate');"
+        "assert(String(q.multiply(q).a)==='0.010000000000000002','prec.multiply');"
+        "var P=SVGMatrix.prototype,lengths={translate:2,scale:1,scaleNonUniform:2,rotate:1,rotateFromVector:2,flipX:0,flipY:0,"
+        "skewX:1,skewY:1,multiply:1,inverse:0};for(var n in lengths)assert(P[n].length===lengths[n],n+' length');"
+        "throws('TypeError',()=>P.inverse.call({}));throws('TypeError',()=>Object.getOwnPropertyDescriptor(P,'a').get.call({}));",
+        "SVGMatrix: Chrome 159's m. and prec. rows");
+    dom_script(&f, SVG_MATRIX_PRELUDE
+        "var m=root.createSVGMatrix();var p=root.createSVGPoint();p.x=1;p.y=2;"
+        "var q=p.matrixTransform(m.translate(10,20).scale(2));"
+        "assert(String(q)==='[object SVGPoint]'&&q.x===12&&q.y===24&&p.x===1&&p.y===2,'pt.svgm');"
+        "var o=root.createSVGPoint();o.x=1;var r=o.matrixTransform(m.rotate(30));"
+        "assert(String(r.x)+','+String(r.y)==='0.8660253882408142,0.5','pt.transform.prec');"
+        "var nm=\"TypeError: Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.\";"
+        "assert(msg(()=>p.matrixTransform({a:1,b:0,c:0,d:1,e:0,f:0}))===nm,'pt.dict');"
+        "if(typeof DOMMatrix==='function')assert(msg(()=>p.matrixTransform(new DOMMatrix()))===nm,'pt.dom');"
+        "var x=root.createSVGTransform();"
+        "assert(String(x)==='[object SVGTransform]'&&x.type===1&&x.angle===0&&mx(x.matrix)==='1,0,0,1,0,0','tf.new');"
+        "x.setTranslate(3,4);assert(x.type===2&&x.angle===0&&mx(x.matrix)==='1,0,0,1,3,4','tf.translate');"
+        "x=root.createSVGTransform();x.setScale(2,3);assert(x.type===3&&mx(x.matrix)==='2,0,0,3,0,0','tf.scale');"
+        "x=root.createSVGTransform();x.setRotate(30,10,10);"
+        "assert(x.type===4&&x.angle===30&&mx(x.matrix)==='0.866,0.5,-0.5,0.866,6.3397,-3.6603',mx(x.matrix)+' tf.rotate');"
+        "x=root.createSVGTransform();x.setSkewX(30);assert(x.type===5&&x.angle===30&&mx(x.matrix)==='1,0,0.5774,1,0,0','tf.skewX');"
+        "x=root.createSVGTransform();x.setSkewY(30);assert(x.type===6&&x.angle===30&&mx(x.matrix)==='1,0.5774,0,1,0,0','tf.skewY');"
+        "x=root.createSVGTransform();x.setMatrix(m.translate(1,2));assert(x.type===1&&mx(x.matrix)==='1,0,0,1,1,2','tf.setMatrix');"
+        "var ns=\"TypeError: Failed to execute 'setMatrix' on 'SVGTransform': parameter 1 is not of type 'SVGMatrix'.\";"
+        "assert(msg(()=>x.setMatrix({e:5}))===ns,'tf.setMatrix.dict');"
+        "if(typeof DOMMatrix==='function')assert(msg(()=>x.setMatrix(new DOMMatrix([1,0,0,1,6,7])))===ns,'tf.setMatrix.dom');"
+        "x=root.createSVGTransform();var mm=x.matrix;mm.e=9;"
+        "assert(x.type===1&&mx(x.matrix)==='1,0,0,1,9,0'&&mm===x.matrix,'tf.matrix.live');"
+        "x=root.createSVGTransform();mm=x.matrix;x.setTranslate(4,4);assert(mx(mm)==='1,0,0,1,4,4','tf.matrix.afterSet');"
+        "x=root.createSVGTransformFromMatrix(m.rotate(90));"
+        "assert(x.type===1&&x.angle===0&&mx(x.matrix)==='0,1,-1,0,0,0','tf.fromMatrix');"
+        "var src=m.translate(1,1);x=root.createSVGTransformFromMatrix(src);src.e=50;"
+        "assert(mx(x.matrix)==='1,0,0,1,1,1','tf.fromMatrix.copy');"
+        "var nf=\"TypeError: Failed to execute 'createSVGTransformFromMatrix' on 'SVGSVGElement': parameter 1 is not of type 'SVGMatrix'.\";"
+        "assert(msg(()=>root.createSVGTransformFromMatrix({a:3}))===nf,'tf.fromMatrix.dict');"
+        "if(typeof DOMMatrix==='function')assert(msg(()=>root.createSVGTransformFromMatrix(new DOMMatrix([1,0,0,1,2,3])))===nf,'tf.fromMatrix.dom');"
+        "assert(msg(()=>root.createSVGTransformFromMatrix())===\"TypeError: Failed to execute 'createSVGTransformFromMatrix' on "
+        "'SVGSVGElement': 1 argument required, but only 0 present.\",'tf.fromMatrix.none');"
+        "x=root.createSVGTransform();x.setTranslate(0.1,0);assert(String(x.matrix.e)==='0.10000000149011612','prec.tf');"
+        "x=root.createSVGTransform();x.setTranslate(3,4);x.matrix.a=2;"
+        "assert(x.type+' '+x.angle+' '+mx(x.matrix)==='1 0 2,0,0,1,3,4','tf.type.afterWrite');"
+        "x=root.createSVGTransform();x.setRotate(30,0,0);x.matrix.e=1;assert(x.type+' '+x.angle==='1 0','tf.rotate.thenWrite');"
+        "var T=SVGTransform.prototype,tl={setMatrix:1,setTranslate:2,setScale:2,setRotate:3,setSkewX:1,setSkewY:1};"
+        "for(var n in tl)assert(T[n].length===tl[n],n+' length');"
+        "['type','angle','matrix'].forEach(n=>{var d=Object.getOwnPropertyDescriptor(T,n);assert(d.get&&!d.set,n+' read-only');"
+        "throws('TypeError',()=>d.get.call({}))});"
+        "var S=SVGSVGElement.prototype;"
+        "assert(S.createSVGMatrix.length===0&&S.createSVGTransform.length===0&&S.createSVGTransformFromMatrix.length===1,'factory lengths');"
+        "throws('TypeError',()=>S.createSVGMatrix.call(document.createElementNS(NS,'g')));"
+        "assert(!('createSVGTransform' in document.createElementNS(NS,'rect')),'the factories are the svg element\\'s');",
+        "SVGTransform, matrixTransform and the factories: Chrome 159's tf., pt. and prec. rows");
+    // A tear-off and its transform outlive each other in either order, and
+    // go together (SVG_MEASURE slice 3 § 10c), under ASan.
+    dom_script(&f, SVG_MATRIX_PRELUDE
+        "var a=root.createSVGTransform();a.setTranslate(1,2);window.keptMatrix=a.matrix;"
+        "var b=root.createSVGTransform();b.matrix.e=3;window.keptTransform=b;"
+        "var c=root.createSVGTransform();var cm=c.matrix;c.self=c;cm.self=cm;",
+        "tear-offs made: a matrix kept alone, a transform kept alone, a pair dropped");
+    JS_RunGC(f.binding->engine);
+    d_safe_point(f.binding);
+    dom_script(&f, SVG_MATRIX_PRELUDE
+        "assert(mx(keptMatrix)==='1,0,0,1,1,2','the matrix held across a collection reads its transform');"
+        "keptMatrix.e=7;assert(keptMatrix.e===7,'and writes it');"
+        "assert(keptTransform.matrix.e===3&&keptTransform.matrix===keptTransform.matrix,'the transform kept alone keeps its tear-off');"
+        "keptTransform.setScale(2,2);assert(keptTransform.matrix.a===2,'and its tear-off follows it');"
+        "window.keptMatrix=null;window.keptTransform=null;",
+        "tear-offs after a collection");
+    JS_RunGC(f.binding->engine);
+    d_safe_point(f.binding);
+    // getCTM and getScreenCTM: the provider's matrix, a new SVGMatrix each
+    // read, one call a read, brands and refusals before the provider.
+    dom_script(&f, SVG_MATRIX_PRELUDE
+        "throws('InvalidStateError',()=>root.getCTM());",
+        "getCTM with no provider throws InvalidStateError");
+    int calls = 0;
+    os64_dom_set_svg_measure(f.binding, dom_measure_provider, &calls);
+    dom_script(&f, SVG_MATRIX_PRELUDE
+        "var r=document.createElementNS(NS,'rect');r.setAttribute('data-ctm','2 0 0 2 10 20');"
+        "r.setAttribute('data-sctm','1 0.5 -0.5 1 3.25 4');"
+        "var c=r.getCTM(),s=r.getScreenCTM();"
+        "assert(c instanceof SVGMatrix&&mx(c)==='2,0,0,2,10,20','the provider\\'s CTM');"
+        "assert(mx(s)==='1,0.5,-0.5,1,3.25,4','the provider\\'s screen CTM');"
+        "assert(c!==r.getCTM(),'a new matrix each read');"
+        "c.e=99;assert(r.getCTM().e===20,'a write does not reach the element');"
+        "assert(mx(c.multiply(s))===mx(root.createSVGMatrix().translate(10,20).scale(2).multiply(s)),'an SVGMatrix like any');"
+        "var G=SVGGraphicsElement.prototype;"
+        "assert(G.getCTM.length===0&&G.getScreenCTM.length===0,'lengths');"
+        "assert('getCTM' in root&&'getCTM' in document.createElementNS(NS,'g')&&!('getCTM' in document.createElementNS(NS,'linearGradient')),'graphics elements');"
+        "throws('TypeError',()=>G.getCTM.call(document.body));throws('TypeError',()=>G.getScreenCTM.call({}));"
+        "r.setAttribute('data-box','refuse');throws('InvalidStateError',()=>r.getCTM());"
+        "r.setAttribute('data-why','limit');throws('QuotaExceededError',()=>r.getScreenCTM());",
+        "getCTM and getScreenCTM: the provider's matrices, fresh, brands and refusals");
+    // Six reads reach the provider; the two wrong receivers do not.
+    check(calls == 6,"svg measure: getCTM and getScreenCTM ask the provider once a read");
     fixture_free(&f);
 }
