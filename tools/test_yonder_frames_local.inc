@@ -33,7 +33,7 @@
 #define LOCAL_DATA_ANSWER "null|data:|true||https://fixture.test/|fa|!SecurityError|!SecurityError|!SecurityError|false"
 #define LOCAL_BLOB_ANSWER "https://fixture.test|blob:|true|fixture.test|https://fixture.test/page|fb|obj|obj|[]|true"
 /* A page script's maker of a blob: URL of `s`, typed text/html. */
-#define LOCAL_MK "<script>var L={};function mk(s,t){return URL.createObjectURL(new Blob([s],{type:t===undefined?" \
+#define LOCAL_MK "<script>function mk(s,t){return URL.createObjectURL(new Blob([s],{type:t===undefined?" \
     "'text/html':t}))}</script>"
 #define LOCAL_GIF "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 
@@ -49,14 +49,23 @@ static bool local_has_tag(const os64_html_document_t *doc, const char *tag) {
         if (n->kind==OS64_HTML_ELEMENT && os64_streq(n->name,tag)) return true;
     return false;
 }
-/* The `load` events each iframe heard, as the page's `L` counted them. */
+/* The `load` events each iframe heard, as LOCAL_COUNT counted them in the
+ * page's `L`. The handler makes `L` itself: this host parses a page whole
+ * before its scripts run (probe_page), so a markup iframe's load can come
+ * before the page's first script. */
 static const char *local_loads(void) {
     frames_scripts_settle();
-    (void)frames_js("document.getElementById('out').textContent=Object.keys(L).sort().map(function(k){"
-                    "return k+L[k]}).join(' ')");
+    (void)frames_js("var L=window.L||{};document.getElementById('out').textContent=Object.keys(L).sort().map("
+                    "function(k){return k+L[k]}).join(' ')");
     return frames_text_in(&g.page,"out");
 }
-#define LOCAL_COUNT(id) "onload=\"L." id "=(L." id "||0)+1\""
+#define LOCAL_COUNT(id) "onload=\"var C=window.L||(window.L={});C." id "=(C." id "||0)+1\""
+/* The fake jar's answer by the address as libway's script door gives it:
+ * the page's cookies to an http or https address, none to any other. */
+static const char *local_web_cookies(const char *page_url, bool encrypted) {
+    (void)encrypted;
+    return strncmp(page_url,"http://",7)==0 || strncmp(page_url,"https://",8)==0 ? fake_cookie_read : "";
+}
 
 static void frames_local_cases(void) {
     if (!s_frames_switch) {
@@ -70,6 +79,7 @@ static void frames_local_cases(void) {
     }
     const char *html_type="Content-Type: text/html\r\n";
     char html[24576], code[2048], url[256];
+    fake_cookie_answer=local_web_cookies;
 
     /* D1p: a data: frame in the page's markup. Twice, the heap counted
      * after the first. Read from memory with no trip, of an opaque origin,
@@ -98,8 +108,7 @@ static void frames_local_cases(void) {
 
     /* D2: set later on a born blank; D4: the page through its location;
      * D3: its own location, by its own script. */
-    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=a name=fa " LOCAL_COUNT("a") "></iframe>",
-                     "https://fixture.test/page",true);
+    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=a name=fa></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
     check(frames_js("document.getElementById('a').src='data:text/html," LOCAL_READER "'"),
           "frames local: the page sets a born blank's src to a data: address");
@@ -141,7 +150,7 @@ static void frames_local_cases(void) {
                      "https://fixture.test/page",true);
     frames_scripts_settle();
     check(frames_doc_text_has(frames_of(&g.page,"t")->way.doc,"plain words") &&
-          local_has_tag(frames_of(&g.page,"t")->way.doc,"pre"),
+          local_has_tag(frames_of(&g.page,"t")->way.doc,"plaintext"),
           "frames local: a data: text/plain address is a text document");
     check(local_has_tag(frames_of(&g.page,"g")->way.doc,"img"),"frames local: a data: image/gif address is an image document");
     Page *bad=frames_of(&g.page,"b");
@@ -188,7 +197,7 @@ static void frames_local_cases(void) {
      * page's, its cookie "" (chrome_f316b.txt C1). */
     for (int pass=0;pass<2;pass++) {
         size_t before=live;
-        frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=b name=fb " LOCAL_COUNT("b") "></iframe>"
+        frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=b name=fb></iframe>"
                          "<script>var u=mk('" LOCAL_READER_JS "');document.getElementById('b').src=u;"
                          "URL.revokeObjectURL(u)</script>","https://fixture.test/page",true);
         frames_scripts_settle();
@@ -200,21 +209,24 @@ static void frames_local_cases(void) {
         check(b!=NULL && b->frame_memory && way_origin_same(&b->frame_origin,&page) &&
               strncmp(b->way.url,"blob:https://fixture.test/",26)==0 && nframe_jobs==0,
               "frames local: at its address, of its entry's origin, nothing requested");
-        check(local_is(local_loads(),"b2","B2same loads"),"frames local: its iframe heard its birth's load and its own");
         frames_load_drop();
         if (pass==1) check(live==before,"frames local: the blob: page's drop returns the heap");
     }
 
     /* C1: a blob: document's cookie reads "" and a write is dropped, the
-     * page's own untouched. */
+     * page's own untouched: its door names the blob: address, which
+     * libway's script door serves nothing and takes nothing for
+     * (test_way_fetch_host.c, "a blob: document's script"), as the fake
+     * jar here answers by local_web_cookies. */
     fake_cookie_set[0]='\0';
     frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=b></iframe><script>var u=mk('<p id=x>-</p><script>"
                      "var r=[document.cookie];document.cookie=\"w=blob\";r.push(document.cookie);"
                      "document.getElementById(\"x\").textContent=\"[\"+r.join(\"][\")+\"]\"<\\/script>');"
                      "document.getElementById('b').src=u</script>","https://fixture.test/page",true);
     frames_scripts_settle();
-    check(local_is(frames_text_in(frames_of(&g.page,"b"),"x"),"[][]","C1") && strstr(fake_cookie_set,"w=blob")==NULL,
-          "frames local: a blob: document's cookie reads \"\", and its write reaches no jar");
+    check(local_is(frames_text_in(frames_of(&g.page,"b"),"x"),"[][]","C1") && os64_streq(fake_cookie_set,"w=blob") &&
+          strncmp(fake_cookie_url,"blob:https://fixture.test/",26)==0,
+          "frames local: a blob: document's cookie is its blob: address's, which reads \"\" and takes no write");
     check(frames_js("document.getElementById('out').textContent=document.cookie") &&
           probe_text_is("out","session=abc; theme=dark"),
           "frames local: the page's own cookie is the page's");
@@ -223,8 +235,7 @@ static void frames_local_cases(void) {
     /* B2before: revoked before the src was set: the frame fails. B2after:
      * loaded, revoked, then reloaded by its own location: the reload
      * fails. B2turn: revoked a turn after the src was set: loaded. */
-    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=p " LOCAL_COUNT("p") "></iframe>"
-                     "<iframe id=q " LOCAL_COUNT("q") "></iframe><iframe id=t></iframe>"
+    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=p></iframe><iframe id=q></iframe><iframe id=t></iframe>"
                      "<script>var u=mk('<p id=x>before</p>');URL.revokeObjectURL(u);document.getElementById('p').src=u;"
                      "var v=mk('<p id=x>after</p>');document.getElementById('q').src=v;"
                      "var w=mk('<p id=x>turn</p>');document.getElementById('t').src=w;"
@@ -243,8 +254,29 @@ static void frames_local_cases(void) {
     q=frames_of(&g.page,"q");
     check(q!=NULL && q->frame_failed && !os64_streq(frames_text_in(q,"x"),"after"),
           "frames local: the reload takes the address again, and fails");
-    check(local_is(local_loads(),"p2 q3","B2 loads"),"frames local: each failure heard its load");
     frames_load_drop();
+
+    /* The loads a born blank's iframe hears (chrome_f316.txt's loads
+     * rows): its birth's, then the blob: document's (B2same), the failure's
+     * (B2before), the failed reload's after the blob's (B2after), and none
+     * for a body that is no page (B6octet). On a page that streams in, since
+     * a born blank's load is heard at the parser's stop. */
+    load_open(LOCAL_MK "<p id=out>-</p><iframe id=b " LOCAL_COUNT("b") "></iframe><iframe id=p " LOCAL_COUNT("p")
+              "></iframe><iframe id=q " LOCAL_COUNT("q") "></iframe><iframe id=o " LOCAL_COUNT("o") "></iframe>"
+              "<script>var e=function(i){return document.getElementById(i)};"
+              "var u=mk('<p>same</p>');e('b').src=u;URL.revokeObjectURL(u);"
+              "var v=mk('<p>before</p>');URL.revokeObjectURL(v);e('p').src=v;"
+              "var w=mk('<p>after</p>');e('q').src=w;e('o').src=mk('zz','application/octet-stream');"
+              "addEventListener('load',function(){URL.revokeObjectURL(w);e('q').contentWindow.location.reload();"
+              "setTimeout(function(){var L=window.L||{};e('out').textContent=Object.keys(L).sort().map("
+              "function(k){return k+L[k]}).join(' ')},50)})</script>");
+    fload_settle();
+    now_ms+=100;
+    fload_settle();
+    check(local_is(load_log(),"b2 o1 p2 q3","born loads"),
+          "frames local: a born blank's iframe hears its birth's load, then its blob: document's or failure's, "
+          "and nothing for a body that is no page");
+    load_drop();
 
     /* A blob: address by the page's location, revoked in the same script:
      * the request carries the entry taken at its ask. */
@@ -289,7 +321,7 @@ static void frames_local_cases(void) {
     fake_answer(NULL,"https://other.test/maker.html",200,html_type,
                 "<p id=x>-</p><script>document.getElementById('x').textContent="
                 "URL.createObjectURL(new Blob(['<p id=y>four</p>'],{type:'text/html'}))</script>");
-    frames_load_page("<script>var L={}</script><p id=out>-</p><iframe id=m src=https://other.test/maker.html></iframe>"
+    frames_load_page("<p id=out>-</p><iframe id=m src=https://other.test/maker.html></iframe>"
                      "<iframe id=s sandbox=allow-scripts srcdoc=\"<p id=x>-</p><script>"
                      "document.getElementById('x').textContent=URL.createObjectURL(new Blob(['<p id=y>five</p>'],"
                      "{type:'text/html'}))</script>\"></iframe>"
@@ -319,6 +351,8 @@ static void frames_local_cases(void) {
     Page *b=frames_of(&g.page,"b");
     check(b!=NULL && !b->frame_failed && b->load==NULL && os64_streq(frames_text_in(b,"y"),"shown"),
           "frames local: the frame keeps the document it showed");
+    check(local_is(local_loads(),"b2","B4 loads"),
+          "frames local: its iframe heard its srcdoc's two loads and nothing for either other origin's blob");
     frames_load_drop();
 
     /* B5nestsb: an opaque maker's blob framed by that maker: loaded, of a
@@ -349,7 +383,7 @@ static void frames_local_cases(void) {
      * XML too (kept: no viewer, no XML document), a picture an image
      * document, octet-stream nothing at all. B7: 8 MB, read in place. */
     frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=t></iframe><iframe id=n></iframe><iframe id=j></iframe>"
-                     "<iframe id=x></iframe><iframe id=g></iframe><iframe id=o " LOCAL_COUNT("o") "></iframe>"
+                     "<iframe id=x></iframe><iframe id=g></iframe><iframe id=o></iframe>"
                      "<iframe id=big></iframe><script>var e=function(i){return document.getElementById(i)};"
                      "e('t').src=mk('plain words','text/plain');"
                      "e('n').src=URL.createObjectURL(new Blob(['untyped words']));"
@@ -364,14 +398,13 @@ static void frames_local_cases(void) {
           frames_doc_text_has(frames_of(&g.page,"n")->way.doc,"untyped words") &&
           frames_doc_text_has(frames_of(&g.page,"j")->way.doc,"{\"json\":1}") &&
           frames_doc_text_has(frames_of(&g.page,"x")->way.doc,"<a>xml</a>") &&
-          local_has_tag(frames_of(&g.page,"t")->way.doc,"pre"),
+          local_has_tag(frames_of(&g.page,"t")->way.doc,"plaintext"),
           "frames local: text/plain, no type, application/json and text/xml are text documents");
     check(local_has_tag(frames_of(&g.page,"g")->way.doc,"img"),"frames local: image/gif is an image document");
     Page *o=frames_of(&g.page,"o");
     check(o!=NULL && os64_streq(o->way.url,"about:blank") && o->load==NULL &&
-          frames_record_has(" is application/octet-stream, not a page, and a frame saves nothing") &&
-          local_is(local_loads(),"o1","B6octet loads"),
-          "frames local: an octet-stream blob navigates nothing, its iframe hearing its birth's load alone");
+          frames_record_has(" is application/octet-stream, not a page, and a frame saves nothing"),
+          "frames local: an octet-stream blob navigates nothing");
     check(os64_streq(frames_text_in(frames_of(&g.page,"big"),"y"),"big"),"frames local: an 8 MB blob loads");
     frames_load_drop();
 
@@ -398,10 +431,17 @@ static void frames_local_cases(void) {
     /* W0 to W5 (chrome_f316b.txt): an iframe written while the page parses,
      * into a reopened frame document, by innerHTML, insertAdjacentHTML, a
      * plain insertion, and a detached tree appended, each revoked in the
-     * same script: every one loads. */
-    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=h srcdoc='<p>host</p>'></iframe><div id=d></div>"
-                     "<script>var u0=mk('<p id=y>w0</p>');document.write('<iframe id=w0 src='+u0+'></iframe>');"
-                     "URL.revokeObjectURL(u0)</script>","https://fixture.test/page",true);
+     * same script: every one loads. W0 on a page that streams in, since
+     * this host's other pages are parsed whole before their scripts run
+     * (probe_page), where a write is no write at the insertion point. */
+    load_open(LOCAL_MK "<p id=out>-</p><script>var u0=mk('<p id=y>w0</p>');"
+              "document.write('<iframe id=w0 src='+u0+'></iframe>');URL.revokeObjectURL(u0)</script>");
+    fload_settle();
+    check(os64_streq(frames_text_in(frames_of(load_root(),"w0"),"y"),"w0"),
+          "frames local: the iframe w0 (chrome_f316b.txt W0), written while the page parses, loads");
+    load_drop();
+    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=h srcdoc='<p>host</p>'></iframe><div id=d></div>",
+                     "https://fixture.test/page",true);
     frames_scripts_settle();
     check(frames_js("var e=function(i){return document.getElementById(i)};"
                     "var u1=mk('<p id=y>w1</p>'),c=e('h').contentDocument;c.open();"
@@ -415,7 +455,7 @@ static void frames_local_cases(void) {
                     "document.body.appendChild(g);URL.revokeObjectURL(u5)"),
           "frames local: iframes written by every door, each revoked in the same script");
     frames_scripts_settle();
-    static const char *const written[]={"w0","w2","w3","w4","w5"};
+    static const char *const written[]={"w2","w3","w4","w5"};
     for (size_t i=0;i<sizeof(written)/sizeof(written[0]);i++) {
         snprintf(code,sizeof(code),"frames local: the iframe %s (chrome_f316b.txt W%c) loads",written[i],written[i][1]);
         check(os64_streq(frames_text_in(frames_of(&g.page,written[i]),"y"),written[i]),code);
@@ -423,4 +463,5 @@ static void frames_local_cases(void) {
     check(os64_streq(frames_text_in(frames_of(frames_of(&g.page,"h"),"w1"),"y"),"w1"),
           "frames local: the iframe w1 (chrome_f316b.txt W1), written into a reopened frame document, loads");
     frames_load_drop();
+    fake_cookie_answer=NULL;
 }
