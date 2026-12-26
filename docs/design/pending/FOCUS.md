@@ -34,7 +34,7 @@ and `focusin` never does (`reports/yonder-names-20261221-002742.json`).
 | `focus()`, `blur()`, `activeElement`, `hasFocus()`, `ShadowRoot.activeElement` | `libdom/window.c` (A_FOCUS, A_BLUR call the steps), `document.c` (`active_element`, `focus_read` read libdom's state) |
 | The removal check | `libdom/focus.c`'s mutation consumer, acted on at the [CEReactions] pop (`custom.c`) and at the focus step |
 | The rendering update's check, THE FOCUS STEP | `libdom/focus.c` (`os64_dom_focus_step`, new), which yonder calls in its rendering step after the animation frame callbacks, beside the resize and intersection steps |
-| `:focus`, `:focus-within`, `:focus-visible` | libhtml's state bits (`html.h` § ELEMENT STATE), libgarb `select.c` (P_USER_ACTION split), `cascade.c` (a state change marks only where a rule reads that state) |
+| `:focus`, `:focus-within`, `:focus-visible` | libhtml's state bits (`html.h` § ELEMENT STATE), libgarb `select.c` (`kUserActions`), `cascade.c` (a state change marks only where a rule reads that state) |
 | The host following, and a person's click and Tab | yonder.c (`asks_perform_with_fallback`'s focus ask, `focus_follow`), `frames_input.inc` (`focus_page_move`, `focus_chain_answer`) |
 
 ## 1. The lifecycle
@@ -611,9 +611,9 @@ binding's first word on the focus (`os64_dom_focus_adopt`, given at every
 birth, with no element for a binding made by a focus move) clears them,
 so a binding starts from its own.
 
-libgarb's `P_USER_ACTION` reads each pseudo-class's own bit, `:focus`,
-`:focus-within` and `:focus-visible` here and `:hover` and `:active` from
-the pointer (HOVER.md); after a pseudo-element each matches nothing. The
+libgarb reads each pseudo-class's own bit (`kUserActions`): `:focus`,
+`:focus-within` and `:focus-visible` here, `:hover` and `:active` from the
+pointer (HOVER.md); after a pseudo-element each matches nothing. The
 chain and its record are one piece of code for `:focus-within` and those
 two (libdom `state_chain.c`).
 

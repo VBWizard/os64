@@ -21,7 +21,7 @@
 // nothing there: the pseudo-element has no state of its own.
 //
 // WHAT NEVER MATCHES, and why. :target and :indeterminate parse and match
-// nothing (DEBTS.md). :checked reads the tree's `checked` attribute, so a
+// nothing (GARB.md § Booked). :checked reads the tree's `checked` attribute, so a
 // person's own tick, which lives in libpage's model, restyles nothing.
 // :visited matches nothing by design, as in every browser: a page must not
 // learn where you have been from the colour of its own links.
