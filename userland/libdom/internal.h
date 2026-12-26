@@ -3759,11 +3759,6 @@ JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, co
 /* The same, then converted by d_string: false with an exception pending. */
 bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
                       DString *out);
-/* The kind the type table gives an attribute of `element` (namespace
- * `attr_ns`, NULL or "" for none, and local `name` as stored: folded by an
- * HTML element's setAttribute, never by setAttributeNS), or -1 for none
- * (TRUSTED_TYPES.md § 3.1, row 12). */
-int d_trusted_attribute_kind(const os64_html_node_t *element, const char *attr_ns, const char *name);
 /* An attribute's value from setAttribute or setAttributeNS: a trusted
  * value of any kind gives its kept text, anything else a new reference to
  * itself (the value is (TrustedType or DOMString)). */

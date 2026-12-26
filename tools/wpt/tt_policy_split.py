@@ -13,7 +13,7 @@ or Content-Security-Policy-Report-Only header, or a `<meta http-equiv>`
 of either, that names `trusted-types` or `require-trusted-types-for`.
 
 Prints, for each kind, its pages, its tests and its passes, counting the
-runner's PASS, FAIL, TIMEOUT, NOTRUN and PRECONDITION lines (a NEW line
+runner's PASS, FAIL, TIMEOUT, NOTRUN and PRECONDITION_FAILED lines (a NEW line
 repeats a PASS against the expectations and is not counted again).
 """
 import os
@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 DIRECTORY = 'trusted-types'
-RESULTS = ('PASS', 'FAIL', 'TIMEOUT', 'NOTRUN', 'PRECONDITION')
+RESULTS = ('PASS', 'FAIL', 'TIMEOUT', 'NOTRUN', 'PRECONDITION_FAILED')
 NAMES_TT = re.compile(r'(?i)\b(trusted-types|require-trusted-types-for)\b')
 CSP = re.compile(r'(?i)content-security-policy')
 

@@ -520,28 +520,11 @@ static JSValue get_attribute_type(JSContext *ctx, int argc, JSValueConst *argv)
     return kind < 0 ? JS_NULL : kind_name(ctx, (DTrustedKind)kind);
 }
 
-int d_trusted_attribute_kind(const os64_html_node_t *element, const char *attr_ns, const char *name)
-{
-    if (element->kind != OS64_HTML_ELEMENT || element->name == NULL || name == NULL) return -1;
-    /* The attribute's name as it is stored: an HTML element's caller has
-     * folded it as setAttribute does, and setAttributeNS and every other
-     * element's name keep their case, so "ONCLICK" on an SVG element is no
-     * handler. The tag folds for an HTML element alone. */
-    char tag[48], stored[48];
-    if (!table_name(element->name, os64_strlen(element->name), element->ns == OS64_HTML_NS_HTML, tag, sizeof(tag)) ||
-        !table_name(name, os64_strlen(name), false, stored, sizeof(stored)))
-        return -1;
-    int ns = element->ns == OS64_HTML_NS_HTML ? NS_HTML : element->ns == OS64_HTML_NS_SVG ? NS_SVG
-           : element->ns == OS64_HTML_NS_MATHML ? NS_MATHML : NS_OTHER;
-    return attribute_kind(tag, ns, attr_ns != NULL && attr_ns[0] != '\0' ? attr_ns : NULL, stored);
-}
-
 /* setAttribute's and setAttributeNS's value is (TrustedType or DOMString),
  * so a trusted value of any kind is its kept text, whatever the attribute,
  * and its toString is never called (Chrome 159: the strings page of
- * tools/tt_captures). Which kind the attribute requires is
- * d_trusted_attribute_kind's answer, for the enforcement DEBTS.md's row
- * waits for. */
+ * tools/tt_captures). The element, the attribute and the sink's name are
+ * for the enforcement DEBTS.md's row waits for. */
 JSValue d_trusted_attribute_text(JSContext *ctx, const os64_html_node_t *element, const char *attr_ns,
                                  const char *name, JSValueConst value, const char *sink)
 {

@@ -10,6 +10,18 @@
 # runs here without it, and its passes are not a claim: enforcement takes
 # those pages again from nothing. The passes on pages that send no policy
 # are the claim. TRUSTED_TYPES.md § 1.2 says how both are taken.
+#
+# A page whose harness ends before any test has a result is in neither count
+# (tools/wpt/tt_policy_split.py). Why, by group:
+#   - it makes a SharedWorker, which yonder does not have: the ReferenceError
+#     ends the page;
+#   - it registers a service worker, and yonder's navigator has no
+#     serviceWorker: reading getRegistration rejects before the first test;
+#   - TrustedTypePolicyFactory-getAttributeType-namespace.html parses
+#     application/xhtml+xml, and yonder's DOMParser parses HTML only;
+#   - Element-setAttribute-...-after-adoption-from-TT-realm.html makes its
+#     tests in a frame's load event, and the runner leaves yonder's frames
+#     switch off, so the page has made no test when its time runs out.
 [excluded]
 [passing]
 DOMParser-parseFromString.html	document.innerText = null.
@@ -386,6 +398,96 @@ TrustedTypePolicyFactory-createPolicy-unenforced.html	Duplicate policy names sho
 TrustedTypePolicyFactory-defaultPolicy.html	defaultPolicy is a read-only property
 TrustedTypePolicyFactory-defaultPolicy.html	defaultPolicy returns the correct default policy
 TrustedTypePolicyFactory-defaultPolicy.html	defaultPolicy with no default created is not an error
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onabort", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onafterprint", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onauxclick", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onbeforeinput", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onbeforematch", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onbeforeprint", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onbeforetoggle", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onbeforeunload", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onblur", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncancel", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncanplay", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncanplaythrough", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onchange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onclick", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onclose", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncommand", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncontextlost", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncontextmenu", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncontextrestored", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncopy", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncuechange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oncut", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondblclick", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondrag", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondragend", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondragenter", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondragleave", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondragover", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondragstart", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondrop", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ondurationchange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onemptied", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onencrypted", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onended", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onerror", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onfocus", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onformdata", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onhashchange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oninput", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "oninvalid", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onkeydown", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onkeypress", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onkeyup", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onlanguagechange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onload", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onloadeddata", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onloadedmetadata", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onloadstart", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmessage", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmessageerror", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmousedown", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmouseenter", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmouseleave", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmousemove", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmouseout", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmouseover", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onmouseup", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onoffline", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ononline", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onpagehide", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onpageshow", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onpaste", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onpause", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onplay", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onplaying", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onpopstate", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onprogress", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onratechange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onrejectionhandled", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onreset", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onresize", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onscroll", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onscrollend", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onsecuritypolicyviolation", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onseeked", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onseeking", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onselect", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onslotchange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onstalled", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onstorage", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onsubmit", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onsuspend", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ontimeupdate", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "ontoggle", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onunhandledrejection", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onunload", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onvolumechange", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onwaiting", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onwaitingforkey", "dummyNs", attrNs)
+TrustedTypePolicyFactory-getAttributeType-event-handler-content-attributes.tentative.html	getAttributeType("dummy", "onwheel", "dummyNs", attrNs)
 TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType html script[href]
 TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType svg script[href]
 TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType svg script[href] other href
@@ -1286,6 +1388,20 @@ set-attributes-require-trusted-types-no-default-policy.html	Node.textContent wor
 set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
 set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
 set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("ondevicelight", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("ondevicemotion", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("ondeviceorientation", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("ondeviceorientationabsolute", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("ondoesnotexist", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onopen", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onreadystatechange", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onuserproximity", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onvisibilitychange", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onvrdisplayactivate", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onvrdisplayconnect", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onvrdisplaydeactivate", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onvrdisplaydisconnect", "unsafe_handler()") does not call default policy
+set-event-handlers-content-attributes.tentative.html	DIV.setAttribute("onvrdisplaypresentchange", "unsafe_handler()") does not call default policy
 trusted-types-createHTMLDocument.html	Install default policy.
 trusted-types-createHTMLDocument.html	Trusted Type assignment is blocked. (XHR)
 trusted-types-duplicate-names-list-report-only.html	TrustedTypePolicyFactory and policy list in CSP.
