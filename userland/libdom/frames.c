@@ -1,7 +1,8 @@
 #include "internal.h"
 
 /* HTML § 4.8's embedded content: the frames row, then the embedded content
- * row (object and embed, at the end of the file).
+ * row (object and embed), then the frameset row (HTML § 16.3's frame and
+ * frameset, at the end of the file).
  *
  * THE FRAMES ROW (IFRAME.md § The cluster and the window proxy, whose
  * HTMLIFrameElement this is): the interface over the binding's iframe
@@ -182,6 +183,78 @@ int d_embedded_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (JS_IsException(parent)) return -1;
     const struct { const char *name; JSValueConst prototype; } kInterfaces[] = {
         {"HTMLObjectElement", object}, {"HTMLEmbedElement", embed},
+    };
+    for (size_t i = 0; i < sizeof(kInterfaces) / sizeof(kInterfaces[0]); i++) {
+        JSValue f = d_interface_new(ctx, kInterfaces[i].name, 0, NULL, kInterfaces[i].prototype, parent);
+        if (JS_IsException(f) ||
+            JS_DefinePropertyValueStr(ctx, global, kInterfaces[i].name, f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+            JS_FreeValue(ctx, parent);
+            return -1;
+        }
+    }
+    JS_FreeValue(ctx, parent);
+    return 0;
+}
+
+/* THE FRAMESET ROW (HTML § 16.3, obsolete but conforming to implement):
+ * HTMLFrameElement and HTMLFrameSetElement over D_PROTO_FRAME's and
+ * D_PROTO_FRAMESET's prototypes, a modern row as the rows above are. Their
+ * members reflect their attributes by controls.c's rules, marginHeight and
+ * marginWidth taking null as "" (LegacyNullToEmptyString). No host makes a
+ * context for a frame, so a frame's contentDocument and contentWindow are
+ * null wherever it stands (DEBTS.md: Chrome 159 loads one, in a frameset
+ * and in a body alike). A frameset's handlers are a body's, window's
+ * reflected: event.c installs them with the body's. */
+#define FRAME_ROW(property, attribute, kind) \
+    {property, attribute, kind, D_KIND(D_PROTO_FRAME), NULL, NULL, NULL, 0}
+#define FRAMESET_ROW(property, attribute) \
+    {property, attribute, K_STRING, D_KIND(D_PROTO_FRAMESET), NULL, NULL, NULL, 0}
+static const DReflection kFramesetRows[] = {
+    FRAME_ROW("name", "name", K_STRING), FRAME_ROW("scrolling", "scrolling", K_STRING),
+    FRAME_ROW("src", "src", K_URL), FRAME_ROW("frameBorder", "frameborder", K_STRING),
+    FRAME_ROW("longDesc", "longdesc", K_URL), FRAME_ROW("noResize", "noresize", K_BOOLEAN),
+    FRAME_ROW("marginHeight", "marginheight", K_STRING_NULL_EMPTY),
+    FRAME_ROW("marginWidth", "marginwidth", K_STRING_NULL_EMPTY),
+    FRAMESET_ROW("cols", "cols"), FRAMESET_ROW("rows", "rows"),
+};
+/* The two margin rows, from F_FRAME_MARGINS, follow contentDocument and
+ * contentWindow on a frame's prototype, as HTML's IDL lists them. */
+enum { F_FRAME_MARGINS = 6, F_FRAME_CONTENT_DOCUMENT = 64, F_FRAME_CONTENT_WINDOW };
+_Static_assert(sizeof(kFramesetRows) / sizeof(kFramesetRows[0]) < F_FRAME_CONTENT_DOCUMENT,
+               "the rows are numbered below the members");
+
+static JSValue frameset_member(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv, int magic,
+                               JSValue *data)
+{
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    const os64_html_node_t *node = d_node(dom, ctx, this_value);
+    if (node == NULL) return JS_EXCEPTION;
+    bool set = (magic & D_SET) != 0;
+    magic &= ~D_SET;
+    d_kinds_t on = magic < F_FRAME_CONTENT_DOCUMENT ? kFramesetRows[magic].on : D_KIND(D_PROTO_FRAME);
+    if ((on & D_KIND(d_node_kind(node))) == 0) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    if (magic >= F_FRAME_CONTENT_DOCUMENT) return JS_NULL;
+    os64_dom_t *owner = d_owner(dom, node);
+    return set ? d_reflection_set(owner, ctx, node, &kFramesetRows[magic], argc > 0 ? argv[0] : JS_UNDEFINED)
+               : d_reflection_get(owner, ctx, node, &kFramesetRows[magic]);
+}
+
+int d_frameset_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSValueConst frame = dom->prototypes[D_PROTO_FRAME]->value, frameset = dom->prototypes[D_PROTO_FRAMESET]->value;
+    for (size_t i = 0; i < sizeof(kFramesetRows) / sizeof(kFramesetRows[0]); i++) {
+        if (i == F_FRAME_MARGINS &&
+            (d_accessor(dom, ctx, frame, "contentDocument", frameset_member, F_FRAME_CONTENT_DOCUMENT, false) < 0 ||
+             d_accessor(dom, ctx, frame, "contentWindow", frameset_member, F_FRAME_CONTENT_WINDOW, false) < 0))
+            return -1;
+        JSValueConst prototype = kFramesetRows[i].on == D_KIND(D_PROTO_FRAME) ? frame : frameset;
+        if (d_accessor(dom, ctx, prototype, kFramesetRows[i].property, frameset_member, (int)i, true) < 0) return -1;
+    }
+    JSValue parent = JS_GetPropertyStr(ctx, global, "HTMLElement");
+    if (JS_IsException(parent)) return -1;
+    const struct { const char *name; JSValueConst prototype; } kInterfaces[] = {
+        {"HTMLFrameElement", frame}, {"HTMLFrameSetElement", frameset},
     };
     for (size_t i = 0; i < sizeof(kInterfaces) / sizeof(kInterfaces[0]); i++) {
         JSValue f = d_interface_new(ctx, kInterfaces[i].name, 0, NULL, kInterfaces[i].prototype, parent);

@@ -176,7 +176,8 @@ typedef struct {
     JSValue custom_detail;
     /* A UI event's (UI Events; HTML § 4.10.21.3's SubmitEvent): which
      * interface it is (D_UI_*), and its attributes. Its view, its
-     * relatedTarget (a SubmitEvent's submitter) and two strings (a
+     * relatedTarget (a SubmitEvent's submitter, an InputEvent's
+     * dataTransfer, null or a DataTransfer) and two strings (a
      * KeyboardEvent's key and code, an InputEvent's data, null or a string,
      * and inputType, a CompositionEvent's data) are detail[0] to [3]
      * (U_VIEW on), traced with the event; the rest are here. `which` is
@@ -340,7 +341,8 @@ static bool handler_element(const os64_html_node_t *node)
  * design state). GlobalEventHandlers' names are on HTMLElement's,
  * SVGElement's and MathMLElement's prototypes, Document's and window,
  * DocumentAndElementEventHandlers' on the same but window,
- * WindowEventHandlers' on window and HTMLBodyElement's prototype, and each
+ * WindowEventHandlers' on window and the prototypes of HTMLBodyElement and
+ * HTMLFrameSetElement, and each
  * holder's own beside them: an accessor pair on each holder, installed in
  * the order Chrome 159 lists that holder's names (the runs below). A
  * handler accessor's magic carries its kind in the low eight bits and its
@@ -356,6 +358,7 @@ static const struct { int kind; const char *miss; } kHolderKinds[] = {
     {D_PROTO_ELEMENT, "Expected an Element"}, {D_PROTO_HTML_ELEMENT, "Expected an HTMLElement"},
     {D_PROTO_SVG, "Expected an SVGElement"}, {D_PROTO_MATHML, "Expected a MathMLElement"},
     {D_PROTO_DOCUMENT, "Expected a Document"}, {D_PROTO_BODY, "Expected an HTMLBodyElement"},
+    {D_PROTO_FRAMESET, "Expected an HTMLFrameSetElement"},
     {D_PROTO_MEDIA, "Expected an HTMLMediaElement"}, {D_PROTO_VIDEO, "Expected an HTMLVideoElement"},
 };
 #define HANDLER_KIND_MASK 0xff
@@ -398,7 +401,7 @@ static const int kGlobalHandlers[] = {
 static const int kClipboardHandlers[] = {T_COPY, T_CUT, T_PASTE};
 /* The GlobalEventHandlers name each holder lists later than the rest. */
 static const int kGlobalLate[] = {D_EVENT_POINTERRAWUPDATE};
-/* WindowEventHandlers' names, window's and a body's. */
+/* WindowEventHandlers' names, window's, a body's and a frameset's. */
 static const int kWindowHandlers[] = {
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,
     D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, T_PAGEHIDE, T_PAGESHOW, D_EVENT_POPSTATE,
@@ -409,8 +412,8 @@ static const int kGamepadHandlers[] = {T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED
 static const int kWindowFirst[] = {T_PAGEREVEAL};
 static const int kWindowDevice[] = {T_DEVICEMOTION, T_DEVICEORIENTATION};
 static const int kWindowLate[] = {T_PAGESWAP};
-/* HTMLBodyElement's GlobalEventHandlers names, redeclared as its own and
- * window's (window_reflecting). */
+/* HTMLBodyElement's and HTMLFrameSetElement's GlobalEventHandlers names,
+ * redeclared as each one's own and window's (window_reflecting). */
 static const int kBodyHandlers[] = {
     D_EVENT_BLUR, D_EVENT_ERROR, D_EVENT_FOCUS, D_EVENT_LOAD, D_EVENT_RESIZE, D_EVENT_SCROLL,
 };
@@ -1694,8 +1697,8 @@ static bool activates(const Dispatch *d)
         ui_is_mouse(d->event->ui) && os64_strcmp(d->event->type, "click") == 0;
 }
 
-/* The events whose detail[U_RELATED] is a relatedTarget, which retargets
- * (a SubmitEvent's submitter there does not). */
+/* The events whose detail[U_RELATED] is a relatedTarget, which retargets:
+ * a mouse or focus event's. Another kind's value there never does. */
 static bool has_related(const DEvent *event)
 {
     return ui_is_mouse(event->ui) || event->ui == D_UI_FOCUS;
@@ -3049,12 +3052,13 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * d_event_document_install's. */
     JSValueConst elements[] = {dom->prototypes[D_PROTO_HTML_ELEMENT]->value, dom->prototypes[D_PROTO_SVG]->value,
                                dom->prototypes[D_PROTO_MATHML]->value};
-    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value, media = dom->prototypes[D_PROTO_MEDIA]->value,
-                 video = dom->prototypes[D_PROTO_VIDEO]->value;
+    JSValueConst bodies[] = {dom->prototypes[D_PROTO_BODY]->value, dom->prototypes[D_PROTO_FRAMESET]->value};
+    JSValueConst media = dom->prototypes[D_PROTO_MEDIA]->value, video = dom->prototypes[D_PROTO_VIDEO]->value;
     if (handler_set(dom, ctx, kElementRuns, sizeof(kElementRuns) / sizeof(kElementRuns[0]), elements,
                     sizeof(elements) / sizeof(elements[0])) < 0 ||
         handler_set(dom, ctx, kWindowRuns, sizeof(kWindowRuns) / sizeof(kWindowRuns[0]), &global, 1) < 0 ||
-        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), &body, 1) < 0 ||
+        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), bodies,
+                    sizeof(bodies) / sizeof(bodies[0])) < 0 ||
         handler_set(dom, ctx, kMediaRuns, sizeof(kMediaRuns) / sizeof(kMediaRuns[0]), &media, 1) < 0 ||
         handler_set(dom, ctx, kVideoRuns, sizeof(kVideoRuns) / sizeof(kVideoRuns[0]), &video, 1) < 0)
         return -1;
@@ -4400,9 +4404,12 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
         return 0;
     }
     case F_DATA_TRANSFER:
-        if (JS_IsNull(value)) return 0;
-        JS_ThrowTypeError(ctx, "An InputEvent's dataTransfer is a DataTransfer, which this browser does not have");
-        return -1;
+        if (!JS_IsNull(value) && !d_data_transfer_is(value)) {
+            JS_ThrowTypeError(ctx, "An InputEvent's dataTransfer is a DataTransfer or null");
+            return -1;
+        }
+        ui_set(ctx, event, U_RELATED, JS_DupValue(ctx, value));
+        return 0;
     case F_TARGET_RANGES: {
         JSValue *items;
         size_t count;
@@ -4751,7 +4758,7 @@ static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case UM_COMPOSING: return JS_NewBool(ctx, event->composing);
     case UM_CHAR_CODE: return JS_NewUint32(ctx, event->char_code);
     case UM_KEY_CODE: return JS_NewUint32(ctx, event->key_code);
-    case UM_DATA_TRANSFER: return JS_NULL;
+    case UM_DATA_TRANSFER: return JS_DupValue(ctx, event->detail[U_RELATED]);
     case UM_TARGET_RANGES: return JS_NewArray(ctx);
     case UM_INIT_UI: case UM_INIT_MOUSE: case UM_INIT_KEYBOARD: case UM_INIT_COMPOSITION:
         return ui_init(dom, ctx, event, argc, argv, member);
@@ -4775,7 +4782,8 @@ static int ui_kind_of(os64_dom_event_kind_t kind)
 /* A host event as the UI event its kind names, trusted: its view the
  * window (a SubmitEvent has none), its other node its relatedTarget or
  * submitter (`which` is ui_member's to answer). An InputEvent's inputType
- * is the host's, "" when it names none, and its data null: the host does
+ * is the host's, "" when it names none, its dataTransfer null (that slot is
+ * no node's: no drag or paste reaches a page), and its data null: the host does
  * not say what an edit inserted (DEBTS.md), and a KeyboardEvent's code is
  * "" for the same reason. */
 static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_event_t *ev, int kind)
@@ -4786,7 +4794,7 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
     DEvent *event = JS_GetOpaque(object, dom->event_class);
     JSValue related = JS_NULL, key = JS_UNDEFINED, input_type = JS_UNDEFINED;
     bool failed = ui_defaults(dom, ctx, event, kind) < 0;
-    if (!failed && ev->related != NULL) related = d_wrap(dom, ctx, ev->related);
+    if (!failed && ev->related != NULL && kind != D_UI_INPUT) related = d_wrap(dom, ctx, ev->related);
     if (!failed && kind == D_UI_KEYBOARD) key = JS_NewString(ctx, ev->key != NULL ? ev->key : "");
     if (!failed && kind == D_UI_INPUT && ev->input_type != NULL) input_type = JS_NewString(ctx, ev->input_type);
     if (failed || JS_IsException(related) || JS_IsException(key) || JS_IsException(input_type)) {

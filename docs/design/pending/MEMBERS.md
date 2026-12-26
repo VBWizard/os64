@@ -1219,7 +1219,7 @@ This ends difference 5's first half for the handlers.
 counts in `hplace-chrome159.txt`, yonder's in `hplace-yonder-members.txt`,
 all in the kit's `members/` folder):
 
-| Holder | Chrome 159 `on…` | yonder today |
+| Holder | Chrome 159 `on…` | yonder on 2026-12-21 |
 |---|---:|---:|
 | Element.prototype | 8 (`onbeforecopy`, `onbeforecut`, `onbeforepaste`, `onfullscreenchange`, `onfullscreenerror`, `onsearch`, `onwebkitfullscreenchange`, `onwebkitfullscreenerror`) | 68 |
 | HTMLElement.prototype | 103 | 0 |
@@ -1517,8 +1517,9 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   Chrome lists them, and reflect window's as HTML says
   (`document.body.onload = f` sets window's), beside the WindowEventHandlers
   run and the gamepad pair. That ends the body's part of difference 5.
-  yonder has no HTMLFrameSetElement interface, so a frameset's names are
-  not built; its content attributes reflect window's, as a body's do.
+  `HTMLFrameSetElement.prototype` has the body's names (Modern Web M2a-2a,
+  `frames.c` § THE FRAMESET ROW), each its own accessor and branded to a
+  frameset, reflecting window's as a body's do.
 - **A window-only name's content attribute is a handler on a body-like
   element alone** (`window_handler`, `attribute_holder`), counted or not:
   `<div onpageshow>` or `<div onpopstate>` is an ordinary attribute, as a
