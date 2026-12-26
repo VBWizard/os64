@@ -164,6 +164,30 @@ static void tt_html_unfinished(void)
     }
 }
 
+/* An empty script the page's parser made and passed by: text appended after
+ * the parse runs it once, a `src` set after the parse fetches and runs it
+ * once, and neither happens to one the fragment parser made. The parse ends
+ * without waiting for the empty ones, and the record has no line for them. */
+static void tt_html_passed_by(void)
+{
+    load_open("<p id=out>-</p><script id=a></script><script id=b></script><div id=h></div>"
+              "<script>self.log=[];var h=document.getElementById('h');h.innerHTML='<script id=c><\\/script><script id=d><\\/script>';"
+              "function get(i){return document.getElementById(i)}"
+              "function say(){get('out').textContent=log.join()}"
+              "function fill(){for(var i=0;i<2;i++){get('a').append('log.push(\"a\");');get('b').src='late.js?b';"
+              "get('c').append('log.push(\"c\");');get('d').src='late.js?d'}say()}</script>");
+    fload_settle();
+    check(nscript_jobs == 0 && g.page.tree != NULL, "tt html: a page with empty scripts is read to its end, nothing asked for");
+    check(frames_js("fill()") && probe_text_is("out", "a"), "tt html: text put into a parsed empty script runs it once, at once");
+    check(nscript_jobs == 1, "tt html: a src given a parsed empty script is asked for once, and a fragment's not at all");
+    check(script_land("late.js?b", "log.push('b');"), "tt html: the src that is asked for is the parsed one's");
+    fload_settle();
+    check(frames_js("fill()") && probe_text_is("out", "a,b") && nscript_jobs == 0,
+          "tt html: the src ran once, and filling them all again runs and asks for nothing");
+    if (!probe_text_is("out", "a,b")) fprintf(stderr, "  %s\n", probe_text_of("out"));
+    load_drop();
+}
+
 static void tt_html_cases(void)
 {
     bool had_ranges = s_ranges, had_shadow = s_shadow_dom;
@@ -172,6 +196,7 @@ static void tt_html_cases(void)
     tt_html_page("runscripts");
     tt_html_page("prepare");
     tt_html_unfinished();
+    tt_html_passed_by();
     s_ranges = had_ranges;
     s_shadow_dom = had_shadow;
 }

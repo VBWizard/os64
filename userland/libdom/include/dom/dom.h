@@ -279,11 +279,12 @@ typedef struct {
     /* Notices, each on the owner thread from inside a script's task. The
      * host records them and acts after the task; it must not enter JS here.
      * script_connected: a verb connected a script element of a kind that
-     * runs (os64_dom_script_kind: classic, module or import map) that had
-     * not started and has a `src` or text, which the binding has now marked
+     * runs (os64_dom_script_kind: classic, module or import map), or filled
+     * a connected one (a child put into it, a `src` given it), that had not
+     * started and has a `src` or text, which the binding has now marked
      * started (NULL: nothing is marked and nothing is told). HTML returns
-     * before that mark for a script with neither, which waits unmarked for
-     * a later connection. The answer is RUN for a classic script with no
+     * before that mark for a script with neither, which waits unmarked to
+     * be filled or connected again. The answer is RUN for a classic script with no
      * `src` the host wants run: the binding runs its text in the realm of
      * the document it was connected to, inside the verb, under the open
      * turn's budget, with document.currentScript set to it, and reports
