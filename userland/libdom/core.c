@@ -2376,6 +2376,7 @@ static void binding_drain(os64_dom_t *dom)
     d_walkers_drain(dom);
     d_ranges_drain(dom);
     d_performance_drain(dom);
+    d_families_drain(dom);
     /* The media sessions are closed with the host, as the requests below. */
     d_audio_contexts_close(dom);
     d_media_elements_drain(dom);

@@ -1516,6 +1516,77 @@ for any read. Underneath,
 `JS_GET_PROPERTY_UNHEARD`. libdom's dictionary reads use it
 (`d_dictionary_get`).
 
+### Host autoinits (patch 0070)
+
+`JS_DefineAutoInitHostProperty(ctx, obj, atom, host, flags)` defines a
+property whose value the host makes the first time something asks for it.
+Until then it costs its property slot and no allocation. `host` is a
+`JSAutoInitHost` the host owns, whose first member is the init; the engine
+never frees it, and every such property points at it until the property is
+made or freed. It must therefore outlive every context in which a property
+points at it. libdom's records live in the binding, which is freed after
+the engine.
+
+`obj` must be an ordinary extensible object: an exotic object answers for
+its properties through its own hooks, which would not see this one. Any
+other object, or a property already on `obj`, is refused (TypeError, -1).
+`flags` are its writable, enumerable and configurable bits, and they stay
+exactly those while it is unmade: `JS_DefineProperty` makes an autoinit
+before it redefines one.
+
+The init runs in the realm that defined the property, whichever realm
+touched it. It is given the object and the name, and must not change the
+object's properties. What it returns becomes the value. On the global
+object the value becomes a global variable, and its reference is allocated
+before the init runs. An exception leaves the property an autoinit that
+asks again at its next touch.
+
+The init has failed when it answers JS_EXCEPTION, and also when it answers
+a value while an exception is pending that was not pending when it was
+called: the engine's function constructors return a function whose
+`length` or `name` could not be defined and leave the exception pending,
+so an init that misses the check fails rather than making a half-made
+value permanent. The value it answered is freed, the property stays an
+autoinit, and the pending exception is the one the reader sees. An
+exception already pending when the init was called is the caller's, and
+the init is judged by its answer alone, so what cannot be told apart is
+an init that failed silently while the caller's exception was pending: its
+value is kept.
+
+| pending when called | pending after | the init answered | the property |
+|---|---|---|---|
+| no | no | a value | made with it |
+| no | yes | a value | still an autoinit; the value freed, the exception the reader's |
+| yes | yes | a value | made with it (a silent failure cannot be told apart) |
+| yes | no | a value | made with it |
+| either | either | JS_EXCEPTION | still an autoinit |
+
+What asks:
+- a get, including Object.values, Object.entries, a spread and
+  Object.assign, which get each enumerable value;
+- a define;
+- a read of its descriptor, including Object.getOwnPropertyDescriptors,
+  which must make every one;
+- on the global object, a script that NAMES it. A script binds the global
+  names it uses when it starts, before any of its code runs, so a name in
+  a branch never taken is made, and a refused init fails the whole script,
+  outside any `try` it holds.
+
+What does not ask:
+- `in`;
+- the name listings (getOwnPropertyNames, Reflect.ownKeys);
+- for-in, and a spread or Object.assign of a non-enumerable one, which
+  filter on its enumerable flag first;
+- Object.keys and JSON.stringify. They read the flag from the property's
+  shape where upstream reads a descriptor, so an enumerable one is listed
+  unmade.
+
+An exotic object whose own-property hook forwards to the object holding
+one (a window proxy) is upstream's: its listings read each name's
+descriptor through the hook, and so make it.
+
+A delete removes it unasked.
+
 ### Explicit browser questions and listings
 
 Patch 0063 adds to the census of a script's lookups a census of its

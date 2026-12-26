@@ -1,0 +1,102 @@
+# detached.html (file://, Chrome 159 headless --disable-gpu): a frame attached, and a removed frame read through its saved window
+attached typeof WebGLContextEvent	function
+attached in WebGLContextEvent	true
+attached desc WebGLContextEvent	function,true,false,true
+attached same WebGLContextEvent	true
+attached proto WebGLContextEvent	object
+attached typeof WebGLRenderingContext	function
+attached in WebGLRenderingContext	true
+attached desc WebGLRenderingContext	function,true,false,true
+attached same WebGLRenderingContext	true
+attached proto WebGLRenderingContext	object
+attached typeof WebGLBuffer	function
+attached in WebGLBuffer	true
+attached desc WebGLBuffer	function,true,false,true
+attached same WebGLBuffer	true
+attached proto WebGLBuffer	object
+attached typeof GPUAdapter	function
+attached in GPUAdapter	true
+attached desc GPUAdapter	function,true,false,true
+attached same GPUAdapter	true
+attached proto GPUAdapter	object
+attached typeof Event	function
+attached in Event	true
+attached desc Event	function,true,false,true
+attached same Event	true
+attached proto Event	object
+attached typeof Array	function
+attached in Array	true
+attached desc Array	function,true,false,true
+attached same Array	true
+attached proto Array	object
+attached typeof Node	function
+attached in Node	true
+attached desc Node	function,true,false,true
+attached same Node	true
+attached proto Node	object
+attached typeof ResizeObserver	function
+attached in ResizeObserver	true
+attached desc ResizeObserver	function,true,false,true
+attached same ResizeObserver	true
+attached proto ResizeObserver	object
+attached typeof AudioContext	function
+attached in AudioContext	true
+attached desc AudioContext	function,true,false,true
+attached same AudioContext	true
+attached proto AudioContext	object
+attached new Event	x true
+attached new WebGLContextEvent	webglcontextlost s true
+attached navigator.gpu	object
+attached parent sees same Event	true
+detached typeof WebGLContextEvent	undefined
+detached in WebGLContextEvent	true
+detached desc WebGLContextEvent	undefined,true,false,true
+detached same WebGLContextEvent	true
+detached proto WebGLContextEvent	undefined
+detached typeof WebGLRenderingContext	undefined
+detached in WebGLRenderingContext	true
+detached desc WebGLRenderingContext	undefined,true,false,true
+detached same WebGLRenderingContext	true
+detached proto WebGLRenderingContext	undefined
+detached typeof WebGLBuffer	undefined
+detached in WebGLBuffer	true
+detached desc WebGLBuffer	undefined,true,false,true
+detached same WebGLBuffer	true
+detached proto WebGLBuffer	undefined
+detached typeof GPUAdapter	undefined
+detached in GPUAdapter	true
+detached desc GPUAdapter	undefined,true,false,true
+detached same GPUAdapter	true
+detached proto GPUAdapter	undefined
+detached typeof Event	function
+detached in Event	true
+detached desc Event	function,true,false,true
+detached same Event	true
+detached proto Event	object
+detached typeof Array	function
+detached in Array	true
+detached desc Array	function,true,false,true
+detached same Array	true
+detached proto Array	object
+detached typeof Node	undefined
+detached in Node	true
+detached desc Node	undefined,true,false,true
+detached same Node	true
+detached proto Node	undefined
+detached typeof ResizeObserver	undefined
+detached in ResizeObserver	true
+detached desc ResizeObserver	undefined,true,false,true
+detached same ResizeObserver	true
+detached proto ResizeObserver	undefined
+detached typeof AudioContext	undefined
+detached in AudioContext	true
+detached desc AudioContext	undefined,true,false,true
+detached same AudioContext	true
+detached proto AudioContext	undefined
+detached new Event	x true
+detached new WebGLContextEvent	THROW TypeError: w.WebGLContextEvent is not a constructor
+detached navigator.gpu	undefined
+detached parent sees same Event	true
+# detached_nav.html (file://, --allow-file-access-from-files): an old realm's function after its frame navigated away, and another after its frame was removed
+navigated-away WebGLContextEvent=undefined GPUAdapter=undefined Event=function Node=undefined ResizeObserver=undefined
+removed WebGLContextEvent=undefined GPUAdapter=undefined Event=undefined Node=undefined ResizeObserver=undefined
