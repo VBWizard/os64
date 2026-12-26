@@ -2602,9 +2602,10 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
  * no parser still reading its text (an open one prepares it at its end).
  * What prepares it is a child put into it or a `src` given it, never a
  * removal or a change of a child's data, which is Chrome's rule
- * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is that, for a door that put the child in without
- * d_tree_change, or set the `src`: nothing for a node that is no such
- * script, -1 as d_script_connected. */
+ * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is
+ * that, for a door that put the child in without d_tree_change, or set the
+ * `src`: nothing for a node that is no such script, -1 as
+ * d_script_connected. */
 bool d_script_waiting(const os64_html_node_t *node);
 int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node);
 size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
@@ -3769,9 +3770,10 @@ JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, co
 /* The same, then converted by d_string: false with an exception pending. */
 bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
                       DString *out);
-/* Whether `value` is a TrustedHTMLParserOptions of any realm. Such an
- * object converts to no options: what its dictionary held was read when a
- * policy made it (trusted_types.c, createParserOptions). */
+/* Whether `value` is a TrustedHTMLParserOptions of any realm, and in `*run`
+ * (NULL: not wanted) the `runScripts` it holds. No property of it is read:
+ * its dictionary was, when a policy made it (trusted_types.c,
+ * createParserOptions). */
 bool d_trusted_parser_options(JSValueConst value, bool *run);
 /* A TypeError from member `op` of `interface`: under the V8 dialect with
  * Blink's prefix, otherwise the reason alone. */

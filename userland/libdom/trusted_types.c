@@ -307,7 +307,7 @@ static JSValue policy_create(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *po
  * handed a new dictionary with it, and its answer's, taken once, is all a
  * TrustedHTMLParserOptions keeps, as one of two marks. Given
  * or answered, an options object a policy made is a plain dictionary here,
- * its `sanitizer` read like any object's. A value that is no dictionary is
+ * its members read like any object's. A value that is no dictionary is
  * refused in createParserOptions' words (the one-off pages' capture). */
 static int parser_options_value(JSContext *ctx, JSValueConst value, bool *run)
 {
