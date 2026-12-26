@@ -328,6 +328,10 @@ mutants = [
     ('state-left-lowest-bit-only', CASCADE,
      '            marked = mark_reached(c, el, state_readers(c, el, left));\n',
      '            marked = mark_reached(c, el, state_readers(c, el, left & (uint8_t)-left));\n', UPDATES),
+    ('attr-value-list-not-asked', SELECT,
+     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = false;\n', UPDATES),
+    ('attr-value-every-name-folds', SELECT,
+     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = true;\n', UPDATES),
     # The readers of a bit found by token, and the bound on what an ask
     # scans (cascade.c state_readers, select.h § ITS TOKEN).
     ('token-from-a-negated-subject', SELECT,

@@ -37,7 +37,8 @@ typedef struct {
     AOp op;
     const char *value;          // ATTR
     size_t vlen;
-    int8_t ci;                  // ATTR: -1 as HTML says, 0 `s`, 1 `i`
+    int8_t ci;                  // ATTR: -1 as HTML says (`ci_html`), 0 `s`, 1 `i`
+    bool ci_html;               // ATTR: ci_valued(name), asked once
     PKind pseudo;
     int32_t a, b;               // the nth- pseudo-classes
     // :not, :is, :where, :has, nth-child(… of S); :host()'s and
@@ -399,6 +400,24 @@ static bool pseudo_class_named(const char *s, size_t n, Simple *out)
     return true;
 }
 
+// HTML's list of attributes whose values a selector compares without
+// regard to ASCII case on an HTML element in an HTML document.
+static bool ci_valued(const char *name, size_t len)
+{
+    static const char *const kCi[] = {
+        "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked",
+        "clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction",
+        "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language",
+        "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap",
+        "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target",
+        "text", "type", "valign", "valuetype", "vlink",
+    };
+    for (size_t k = 0; k < sizeof(kCi) / sizeof(kCi[0]); k++)
+        if (ascii_ieq(name, len, kCi[k]))
+            return true;
+    return false;
+}
+
 // `[ … ]`, its contents.
 static bool parse_attr(Cur *outer, const garb_value_t *v, int32_t n, Simple *s)
 {
@@ -426,6 +445,7 @@ static bool parse_attr(Cur *outer, const garb_value_t *v, int32_t n, Simple *s)
         return false;
     s->name = t->text;
     s->len = t->len;
+    s->ci_html = ci_valued(s->name, s->len);
     c.i++;
     skip_ws(&c);
     t = peek(&c, 0);
@@ -1087,24 +1107,6 @@ bool garb_element_same_type(const os64_html_node_t *a, const os64_html_node_t *b
     return namespace_equal && a->name != NULL && b->name != NULL && os64_streq(a->name, b->name);
 }
 
-// HTML's list of attributes whose values a selector compares without
-// regard to ASCII case on an HTML element in an HTML document.
-static bool ci_valued(const char *name, size_t len)
-{
-    static const char *const kCi[] = {
-        "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked",
-        "clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction",
-        "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language",
-        "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap",
-        "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target",
-        "text", "type", "valign", "valuetype", "vlink",
-    };
-    for (size_t k = 0; k < sizeof(kCi) / sizeof(kCi[0]); k++)
-        if (ascii_ieq(name, len, kCi[k]))
-            return true;
-    return false;
-}
-
 // ── Matching ────────────────────────────────────────────────────────────
 
 typedef enum { MATCHED, NOT_SIBLING, NOT_DESCENDANT, NOT_GLOBALLY } Result;
@@ -1131,7 +1133,7 @@ static bool value_matches(const Simple *s, const os64_html_node_t *el, const cha
     if (s->op == A_EXISTS)
         return true;
     bool ci =
-        s->ci == 1 || (s->ci == -1 && html(el) && !el->xml_document && ci_valued(s->name, s->len));
+        s->ci == 1 || (s->ci == -1 && s->ci_html && html(el) && !el->xml_document);
     size_t n = os64_strlen(v), m = s->vlen;
     const char *w = s->value;
     #define SAME(p, q, len) same_bytes((p), (q), (len), ci)

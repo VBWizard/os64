@@ -4961,12 +4961,13 @@ static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool
 // superset. An element with more classes than that takes the bit's whole
 // run as one.
 //
-// THE 16: on the host (3900X, 60 elements moved a move, readers filtered by
-// an attribute's value) one reader's filter costs about 0.21 us, and
-// marking and restyling an element no rule matches about 0.22 us. So a scan
-// of N readers is cheaper than the mark it may save where the reach holds
-// more than about N elements: a large container's does, a link's does not.
-// 16 keeps the scan for the first at 3.4 us an element for the second.
+// THE 16 bounds what an ask may add where its mark would have been cheap, a
+// link's or an empty box's; it is not where scanning stops paying. By
+// /tests/hovercost on the host (3900X), a reader's filter on an attribute's
+// value costs about 0.035 us, marking and restyling an element no rule
+// matches about 0.25 us, and the most an ask does (its `ask most`: 32
+// classes looked for among 1,000 readers, and 16 readers scanned) about
+// 2 us an element, 1.3 us over the mark of its subtree.
 #define READERS_SCANNED 16
 #define TOKEN_CLASSES 32
 typedef struct {

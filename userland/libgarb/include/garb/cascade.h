@@ -419,8 +419,8 @@ garb_build_cost_t garb_cascade_build_cost(const garb_cascade_t *c);
 // element for `+`/`~`, all of them for an `of S`; those the readers of an
 // :empty that turned reach), every child of a parent whose children
 // changed under an `of S`, or with more types of children than an index
-// walk's table keeps (the children's siblings), a :has() asked again (its anchors and their reach), the parent's own state
-// (:empty where its answer turned, a <details> or <fieldset>'s first
+// walk's table keeps (the children's siblings), a :has() asked again (its
+// anchors and their reach), the parent's own state (:empty where its answer turned, a <details> or <fieldset>'s first
 // child), a shadow tree's assignments; restyling itself marks nothing (an
 // element restyled alone whose custom property map came out different has
 // what inherits from it recomputed, THE RECOMPUTE), so `inherited` counts
