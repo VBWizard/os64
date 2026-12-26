@@ -1,4 +1,4 @@
-#include <draw2d/paint.h>
+#include "paint_internal.h"
 #include <math.h>
 
 static size_t pixel_size(draw2d_format_t format)
@@ -167,14 +167,18 @@ draw2d_pixel_t draw2d_blend_pixel(draw2d_pixel_t s,draw2d_pixel_t d,draw2d_opera
     draw2d_pixel_t r=composite_pixel(s,d,op);
     return clip==65535?r:sum(draw2d_scale(r,clip),draw2d_scale(d,65535-clip));
 }
+static draw2d_pixel_t read_texel(const uint8_t *row, uint32_t x, draw2d_format_t format)
+{
+    if (format == DRAW2D_ARGB16_PREMULTIPLIED) return ((const draw2d_pixel_t *)row)[x];
+    uint32_t p = ((const uint32_t *)row)[x];
+    return format == DRAW2D_ARGB8_STRAIGHT ? draw2d_color(p, 65535, 65535) : draw2d_unpack(p);
+}
 static draw2d_pixel_t image_pixel(const draw2d_surface_t *s, double x, double y)
 {
     uint32_t px=x<0?0:x>=s->width?s->width-1:(uint32_t)x;
     uint32_t py=y<0?0:y>=s->height?s->height-1:(uint32_t)y;
     const unsigned char *row=(const unsigned char *)s->pixels+(size_t)py*s->stride;
-    if(s->format==DRAW2D_ARGB16_PREMULTIPLIED)return ((const draw2d_pixel_t *)row)[px];
-    uint32_t p=((const uint32_t *)row)[px];
-    return s->format==DRAW2D_ARGB8_STRAIGHT?draw2d_color(p,65535,65535):draw2d_unpack(p);
+    return read_texel(row, px, s->format);
 }
 static draw2d_pixel_t interpolate(draw2d_pixel_t a,draw2d_pixel_t b,double t)
 {
@@ -338,27 +342,128 @@ static void paint_scaled_over(const draw2d_surface_t *dest, const uint8_t *cover
     if (damage && touched.x1)
         *damage = touched;
 }
-static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *coverage,
-    const uint8_t *clip,size_t length,draw2d_solid_t source,draw2d_composite_t op,
-    uint64_t max_pixels,draw2d_damage_t *damage,const draw2d_image_t *image,const draw2d_shader_t *shader,
-    uint32_t origin_x,uint32_t origin_y,bool row_coverage)
+draw2d_image_route_t draw2d_image_route(draw2d_format_t dest, const draw2d_image_t *image,
+                                        draw2d_composite_t op, bool clipped)
 {
-    if(damage)*damage=(draw2d_damage_t){0};
-    draw2d_status_t status=draw2d_surface_validate(s);
-    if(status!=DRAW2D_OK)return status;
-    if(s->format==DRAW2D_ARGB8_STRAIGHT || op.operation<DRAW2D_SOURCE_OVER || op.operation>DRAW2D_LIGHTER)
-        return DRAW2D_UNSUPPORTED;
-    uint64_t count=(uint64_t)s->width*s->height;
-    uint64_t mask_bytes = row_coverage && count ? s->height : count;
-    if(mask_bytes>length || count>max_pixels)return DRAW2D_LIMIT;
-    if(count && !coverage)return DRAW2D_BAD_ARGUMENT;
-    if (count && image && image->smoothing && !clip &&
-        image->surface.format == DRAW2D_ARGB8_STRAIGHT && s->format == DRAW2D_ARGB8_PREMULTIPLIED &&
-        image->device_to_source.b == 0 && image->device_to_source.c == 0 &&
-        op.operation == DRAW2D_SOURCE_OVER && op.opacity == 65535) {
-        paint_scaled_over(s, coverage, image, origin_x, origin_y, row_coverage, damage);
-        return DRAW2D_OK;
+    const os64_geometry_map_t *m = &image->device_to_source;
+    if (m->b != 0 || m->c != 0)
+        return DRAW2D_IMAGE_GENERAL;
+    bool over = !clipped && dest == DRAW2D_ARGB8_PREMULTIPLIED &&
+                op.operation == DRAW2D_SOURCE_OVER && op.opacity == 65535;
+    /* Within this translation range the device center (two uint32_t
+     * coordinates added in double, plus .5) keeps its exact half pixel.
+     * Both bilinear fractions are zero, even at the clamped edges. */
+    if (!image->smoothing ||
+        (m->a == 1 && m->d == 1 && fabs(m->tx) <= 0x1p31 && fabs(m->ty) <= 0x1p31 &&
+         floor(m->tx) == m->tx && floor(m->ty) == m->ty)) {
+        if (over && image->surface.format != DRAW2D_ARGB16_PREMULTIPLIED)
+            return DRAW2D_IMAGE_TEXEL_STORE;
+        return DRAW2D_IMAGE_TEXEL_BLEND;
     }
+    return over && image->surface.format == DRAW2D_ARGB8_STRAIGHT
+        ? DRAW2D_IMAGE_SCALED : DRAW2D_IMAGE_GENERAL;
+}
+
+/* Nearest and aligned bilinear sampling agree here. Clamp before the
+ * unsigned conversion, which floors the remaining nonnegative centers. */
+static uint32_t texel_index(double center, uint32_t extent)
+{
+    if (center <= 0) return 0;
+    if (center >= extent) return extent - 1;
+    return (uint32_t)center;
+}
+
+static void store_texels(uint32_t *dst, const uint32_t *src, const uint32_t *columns,
+                         uint32_t count, bool straight, const uint8_t *mask, uint8_t repeated)
+{
+    for (uint32_t i = 0; i < count; ++i) {
+        uint8_t cv = mask ? mask[i] : repeated;
+        if (!cv) continue;
+        uint32_t p = src[columns[i]];
+        if (cv == 255 && (p >> 24) == 255) {
+            dst[i] = p;
+            continue;
+        }
+        /* Premultiplied pixels with stray color at zero alpha still
+         * contribute those channels in the general loop. */
+        if (!p || (straight && !(p >> 24))) continue;
+        draw2d_pixel_t color = straight ? draw2d_color(p, 65535, 65535) : draw2d_unpack(p);
+        dst[i] = draw2d_pack(draw2d_over(draw2d_scale(color, cv * 257), draw2d_unpack(dst[i])));
+    }
+}
+
+static void paint_texels(const draw2d_surface_t *dest, const uint8_t *coverage, const uint8_t *clip,
+                         const draw2d_image_t *image, uint32_t origin_x, uint32_t origin_y,
+                         draw2d_composite_t op, bool row_coverage, bool store, draw2d_damage_t *damage)
+{
+    const draw2d_surface_t *src = &image->surface;
+    const os64_geometry_map_t *map = &image->device_to_source;
+    bool bounded = draw2d_zero_coverage_preserves_destination(op.operation);
+    draw2d_damage_t touched = {dest->width, dest->height, 0, 0};
+    enum { SPAN = 256 };
+    for (uint32_t x = 0; x < dest->width;) {
+        uint32_t count = dest->width - x < SPAN ? dest->width - x : SPAN;
+        uint32_t columns[SPAN];
+        for (uint32_t i = 0; i < count; ++i)
+            columns[i] = texel_index(map->a * ((double)origin_x + x + i + .5) + map->tx, src->width);
+        for (uint32_t y = 0; y < dest->height; ++y) {
+            size_t at = (size_t)y * dest->width + x;
+            const uint8_t *mask = row_coverage ? NULL : coverage + at;
+            uint8_t repeated = row_coverage ? coverage[y] : 0;
+            if (row_coverage && bounded && !repeated) continue;
+            uint32_t sy = texel_index(map->d * ((double)origin_y + y + .5) + map->ty, src->height);
+            const uint8_t *source = (const uint8_t *)src->pixels + (size_t)sy * src->stride;
+            uint8_t *row = (uint8_t *)dest->pixels + (size_t)y * dest->stride;
+            uint32_t first = 0, end = count;
+            if (store) {
+                if (mask) {
+                    while (first < end && !mask[first]) ++first;
+                    if (first == end) continue;
+                    while (!mask[end - 1]) --end;
+                }
+                store_texels((uint32_t *)row + x + first, (const uint32_t *)source,
+                             columns + first, end - first, src->format == DRAW2D_ARGB8_STRAIGHT,
+                             mask ? mask + first : NULL, repeated);
+            } else {
+                first = count;
+                end = 0;
+                for (uint32_t i = 0; i < count; ++i) {
+                    uint16_t cv = (mask ? mask[i] : repeated) * 257;
+                    uint16_t cl = clip ? clip[at + i] * 257 : 65535;
+                    if (!cl || (bounded && !cv)) continue;
+                    if (!end) first = i;
+                    end = i + 1;
+                    uint32_t px = x + i;
+                    bool wide = dest->format == DRAW2D_ARGB16_PREMULTIPLIED;
+                    draw2d_pixel_t d = wide ? ((draw2d_pixel_t *)row)[px] : draw2d_unpack(((uint32_t *)row)[px]);
+                    draw2d_pixel_t r;
+                    if (op.operation == DRAW2D_CLEAR) {
+                        r = draw2d_scale(d, 65535 - cv);
+                        if (cl != 65535) r = sum(draw2d_scale(r, cl), draw2d_scale(d, 65535 - cl));
+                    } else {
+                        draw2d_pixel_t p = read_texel(source, columns[i], src->format);
+                        r = draw2d_blend_pixel(draw2d_scale(draw2d_scale(p, op.opacity), cv), d, op.operation, cl);
+                    }
+                    if (wide) ((draw2d_pixel_t *)row)[px] = r;
+                    else ((uint32_t *)row)[px] = draw2d_pack(r);
+                }
+                if (!end) continue;
+            }
+            /* Damage follows coverage and clip, including transparent skips. */
+            if (x + first < touched.x0) touched.x0 = x + first;
+            if (x + end > touched.x1) touched.x1 = x + end;
+            if (y < touched.y0) touched.y0 = y;
+            if (y + 1 > touched.y1) touched.y1 = y + 1;
+        }
+        x += count;
+    }
+    if (damage && touched.x1) *damage = touched;
+}
+
+draw2d_damage_t draw2d_paint_general(const draw2d_surface_t *s, const uint8_t *coverage,
+    const uint8_t *clip, draw2d_solid_t source, draw2d_composite_t op, const draw2d_image_t *image,
+    const draw2d_shader_t *shader, uint32_t origin_x, uint32_t origin_y, bool row_coverage)
+{
     /* With these operators zero shape coverage preserves the destination.
      * Other operators must still clear pixels outside the shape, within the
      * clip. Avoid both shading and writing the sparse path's empty coverage. */
@@ -383,7 +488,89 @@ static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *cover
             else ((uint32_t *)row)[x]=draw2d_pack(r);
         }
     }
-    if(damage && touched.x1)*damage=touched;
+    return touched.x1 ? touched : (draw2d_damage_t){0};
+}
+
+/* Solid source-over without a clip. The first and last covered samples
+ * determine each row's damage, even for transparent paint. Interior holes
+ * stay untouched. Partial coverage must precede premultiplication. */
+static draw2d_damage_t paint_solid_over(const draw2d_surface_t *s, const uint8_t *coverage,
+                                        uint32_t argb, uint16_t opacity)
+{
+    draw2d_pixel_t solid = draw2d_color(argb, opacity, 65535);
+    /* A translucent layer over a flat background, or a horizontal
+     * antialiased edge, can repeat both inputs to the same blend. */
+    uint8_t last_coverage = 0;
+    uint32_t last_dest = 0, last_result = 0;
+    draw2d_damage_t touched = {s->width, s->height, 0, 0};
+    for (uint32_t y = 0; y < s->height; ++y) {
+        const uint8_t *mask = coverage + (size_t)y * s->width;
+        uint32_t first = 0, end = s->width;
+        while (first < end && !mask[first]) ++first;
+        if (first == end) continue;
+        while (!mask[end - 1]) --end;
+        if (first < touched.x0) touched.x0 = first;
+        if (end > touched.x1) touched.x1 = end;
+        if (y < touched.y0) touched.y0 = y;
+        touched.y1 = y + 1;
+        if (!solid.a) continue;
+        uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->stride);
+        for (uint32_t x = first; x < end; ++x) {
+            uint8_t cv = mask[x];
+            if (!cv) continue;
+            if (cv == 255 && solid.a == 65535) {
+                row[x] = argb;
+                continue;
+            }
+            uint32_t dest = row[x];
+            if (cv != last_coverage || dest != last_dest) {
+                draw2d_pixel_t color = cv == 255 ? solid : draw2d_color(argb, opacity, cv * 257);
+                last_result = draw2d_pack(draw2d_over(color, draw2d_unpack(dest)));
+                last_dest = dest;
+                last_coverage = cv;
+            }
+            row[x] = last_result;
+        }
+    }
+    return touched.x1 ? touched : (draw2d_damage_t){0};
+}
+
+static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *coverage,
+    const uint8_t *clip,size_t length,draw2d_solid_t source,draw2d_composite_t op,
+    uint64_t max_pixels,draw2d_damage_t *damage,const draw2d_image_t *image,const draw2d_shader_t *shader,
+    uint32_t origin_x,uint32_t origin_y,bool row_coverage)
+{
+    if(damage)*damage=(draw2d_damage_t){0};
+    draw2d_status_t status=draw2d_surface_validate(s);
+    if(status!=DRAW2D_OK)return status;
+    if(s->format==DRAW2D_ARGB8_STRAIGHT || op.operation<DRAW2D_SOURCE_OVER || op.operation>DRAW2D_LIGHTER)
+        return DRAW2D_UNSUPPORTED;
+    uint64_t count=(uint64_t)s->width*s->height;
+    uint64_t mask_bytes = row_coverage && count ? s->height : count;
+    if(mask_bytes>length || count>max_pixels)return DRAW2D_LIMIT;
+    if(count && !coverage)return DRAW2D_BAD_ARGUMENT;
+    if (!count) return DRAW2D_OK;
+    if (!image && !shader && !clip && op.operation == DRAW2D_SOURCE_OVER &&
+        s->format == DRAW2D_ARGB8_PREMULTIPLIED) {
+        draw2d_damage_t touched = paint_solid_over(s, coverage, source.argb, op.opacity);
+        if (damage) *damage = touched;
+        return DRAW2D_OK;
+    }
+    if (image) {
+        draw2d_image_route_t route = draw2d_image_route(s->format, image, op, clip != NULL);
+        if (route == DRAW2D_IMAGE_TEXEL_STORE || route == DRAW2D_IMAGE_TEXEL_BLEND) {
+            paint_texels(s, coverage, clip, image, origin_x, origin_y, op, row_coverage,
+                         route == DRAW2D_IMAGE_TEXEL_STORE, damage);
+            return DRAW2D_OK;
+        }
+        if (route == DRAW2D_IMAGE_SCALED) {
+            paint_scaled_over(s, coverage, image, origin_x, origin_y, row_coverage, damage);
+            return DRAW2D_OK;
+        }
+    }
+    draw2d_damage_t touched = draw2d_paint_general(s, coverage, clip, source, op, image, shader,
+                                                   origin_x, origin_y, row_coverage);
+    if (damage) *damage = touched;
     return DRAW2D_OK;
 }
 

@@ -2,8 +2,9 @@
 """One deliberate break at a time to the scaler's columns and rows
 (userland/apps/yonder/scale.c § THE COLUMNS AND THE ROWS: a column's and a
 row's source position worked out once, the runs of columns, the paired
-halves of a premultiplied mix, the tile's wrap), against
-tools/test_yonder_host.sh, whose scale_reference_cases hold it to the
+halves of a premultiplied mix, the tile's wrap, and the enlarged canvas
+rows and their SSE2 arithmetic), against
+tools/test_yonder_host.sh, whose reference comparisons hold it to the
 scaler as it was, to the bit: a mutant is CAUGHT when the suite fails,
 MISSED when it passes, which means a test is missing and gets written. A
 build failure is neither.
@@ -48,6 +49,18 @@ mutants = [
      '            if (++u == (uint32_t)tile.w + 1)\n                u = 0;\n'),
     ('the-nearest-column-not-its-middle', 'at[k] = (uint32_t)(((int64_t)u * 2 + 1) * sw',
      'at[k] = (uint32_t)(((int64_t)u * 2) * sw'),
+    ('canvas-horizontal-weight', 'uint16_t a = taps[k].f, b = taps[k + 1].f;',
+     'uint16_t a = taps[k].f, b = taps[k].f;'),
+    ('canvas-vertical-weight', 'short fy = r.f, inv = 256 - fy;', 'short fy = 255 - r.f, inv = 256 - fy;'),
+    ('canvas-rounding', 'pmaddwd128(lo, weights) + 0x808000', 'pmaddwd128(lo, weights) + 0x807fff'),
+    ('canvas-row-slot', 'filter_row(&rows[r.next & 1]', 'filter_row(&rows[r.i & 1]'),
+    ('canvas-first-row', 'tap_at(first_y + y, sh, bh)', 'tap_at(first_y + y + 1, sh, bh)'),
+    ('canvas-stale-repeat', 'if (repeat && reuse)', 'if (reuse && (repeat || y > 0))'),
+    ('canvas-repeat-through-alpha', 'different | (~opaque >> 24)', 'different | ((~opaque >> 24) & 0x80)'),
+    ('canvas-repeat-tail', 'if (a[i] != b[i] || (a[i] >> 24) != 255)', 'if ((a[i] >> 24) != 255)'),
+    ('canvas-store-partial', '((p >> 24) == 255)', '((p >> 24) >= 128)'),
+    ('canvas-lost-tail', 'for (int32_t k = full; k < n; ++k)\n            put(out + k,',
+     'for (int32_t k = full; k + 1 < n; ++k)\n            put(out + k,'),
 ]
 
 caught, missed, unbuilt = [], [], []

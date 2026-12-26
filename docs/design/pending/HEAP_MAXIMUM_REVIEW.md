@@ -2,6 +2,11 @@
 
 Prepared by Quinn for Fable, 2026-11-01.
 
+This review records the original single-pointer design and its measurements.
+The [current allocator](../completed/MALLOC.md#exact-maximum-without-repeated-intermediate-scans--2026-11-01)
+also retains a runner-up when the bound is known to be attained. The
+64 KiB / 60 KiB example below describes the earlier implementation.
+
 The proposed change removes repeated free-list scans used to maintain
 `largest_free` in the **userland allocator**,
 [`userland/libos64/heap.c`](../../../userland/libos64/heap.c). Those scans caused
