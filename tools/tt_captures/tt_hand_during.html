@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a default policy's own doings capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// What a default policy may do while a sink waits for its answer, and what
+// the sink does after (mode req). Each case has a frame of its own, whose
+// default policy logs its call, runs the case's `act` and answers its input
+// with "!" or `answer`. Then whose policies, factory and names a window has
+// that is kept across its frame's first navigation ("kept").
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], n = 0;
+    var P = trustedTypes.createPolicy('page', {createScript: function (s) { return s; }, createScriptURL: function (s) { return s; }});
+    var HEAD = "var S=parent.TTS,act=function(){},answer,depth=0,calls=0;" +
+        "function ans(k){return function(s){calls++;if(calls<6)S.log(k+'('+s+')');act(s);return answer===undefined?s+(k==='html'?'!':''):answer;};}" +
+        "trustedTypes.createPolicy('default',{createHTML:ans('html'),createScript:ans('script'),createScriptURL:ans('url')});" +
+        "document.addEventListener('securitypolicyviolation',function(e){S.log('heard '+e.sample);});" +
+        "function probe(){S.log('typeof hidden '+typeof hidden);}" +
+        "function put(t){return document.body.appendChild(document.createElement(t));}" +
+        "function get(f){try{return S.str(f());}catch(e){return 'throws '+e.name+': '+e.message;}}" +
+        "function script(t){var s=document.createElement('script');s.appendChild(document.createTextNode(t));return s;}";
+    function during(name, code, at) {
+        S.step('during', name, function () {
+            var f = document.createElement('iframe');
+            f.src = at || 'tt_hand_empty.html';
+            f.onload = function () {
+                f.onload = null;
+                var w = f.contentWindow;
+                w.eval(w.trustedTypes.createPolicy('case', {createScript: function (s) { return s; }}).createScript(HEAD + 'S.log("answer: "+get(function(){' + code + '}))'));
+            };
+            document.body.appendChild(f);
+        });
+    }
+    var REMOVE = 'act=function(){d.remove();};', GONE = 'act=function(){frameElement.remove();};';
+    during('innerHTML: the element removed', 'var d=put("div");' + REMOVE + 'd.innerHTML="x";return d.innerHTML+" connected="+d.isConnected;');
+    during('outerHTML: the element removed', 'var d=put("div");' + REMOVE + 'd.outerHTML="<p>x</p>";return document.body.innerHTML;');
+    during('insertAdjacentHTML beforebegin: the element removed', 'var d=put("div");' + REMOVE + 'd.insertAdjacentHTML("beforebegin","<p>x</p>");return document.body.innerHTML;');
+    during('outerHTML: moved to another parent', 'var d=put("div"),q=put("section");act=function(){q.appendChild(d);};d.outerHTML="<p>x</p>";return document.body.innerHTML;');
+    during('createContextualFragment: the range\'s node removed', 'var d=put("div"),r=document.createRange();r.selectNodeContents(d);' + REMOVE + 'return r.createContextualFragment("<p>x</p>").childNodes.length;');
+    during('setAttribute: the attribute set inside', 'var d=put("div");act=function(){d.setAttribute("title","t");if(!depth++)d.setAttribute("onclick","in");};d.setAttribute("onclick","out");return d.outerHTML;');
+    during('setAttributeNode: the Attr given to another element', 'var d=put("div"),o=put("p"),a=document.createAttribute("onclick");a.value="1";act=function(){if(!depth++)o.setAttributeNode(a);};d.setAttributeNode(a);return d.outerHTML+o.outerHTML;');
+    during('Attr.value: the Attr removed', 'var d=put("div");act=function(){};d.setAttribute("onclick","1");var a=d.getAttributeNode("onclick");act=function(){d.removeAttribute("onclick");};a.value="2";return d.outerHTML+" value="+a.value;');
+    during('a script at prepare: removed', 'var s=script("parent.TTS.log(\'ran\')");act=function(){s.remove();};document.body.appendChild(s);act=function(){};document.body.appendChild(s);return "connected "+s.isConnected;');
+    during('a script at prepare: its text changed', 'var s=script("parent.TTS.log(\'ran 1\')");act=function(){s.firstChild.data="parent.TTS.log(\'ran 2\')";};document.body.appendChild(s);return s.text;');
+    during('a script at prepare: connected again inside', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(!depth++)document.body.appendChild(s);};document.body.appendChild(s);return calls;');
+    during('innerHTML: its own iframe removed', 'var d=put("div");' + GONE + 'd.innerHTML="x";return d.innerHTML;');
+    during('innerHTML: its own iframe removed, null answered', 'var d=put("div");answer=null;' + GONE + 'd.innerHTML="x";return d.innerHTML;');
+    during('eval: its own iframe removed', GONE + 'return eval("1+1");');
+    during('Function: its own iframe removed', GONE + 'return Function("return 5")();');
+    during('setTimeout: its own iframe removed', GONE + 'return typeof setTimeout("parent.TTS.log(1)",0);');
+    during('a script at prepare: its own iframe removed', 'var s=script("top.TTS.log(\'ran\')");' + GONE + 'document.body.appendChild(s);return "appended";');
+    during('document.write: its own iframe removed', GONE + 'document.write("<p>x</p>");return document.documentElement&&document.documentElement.outerHTML;');
+    during('innerHTML: document.open()', 'var d=put("div");act=function(){document.open();};d.innerHTML="x";return d.innerHTML+" connected="+d.isConnected+" root="+document.documentElement;');
+    during('document.write: document.open()', 'act=function(){if(!depth++)document.open();};document.write("<p>x</p>");document.close();return document.documentElement.outerHTML;');
+    during('document.write: document.write()', 'act=function(){if(!depth++)document.write("<b>in</b>");};document.write("<p>out</p>");document.close();return document.documentElement.outerHTML;');
+    during('innerHTML: the element adopted by the parent', 'var d=put("div");act=function(){parent.document.adoptNode(d);};d.innerHTML="x";return d.innerHTML+" ours="+(d.ownerDocument===document);');
+    during('innerHTML: adopted, null answered', 'var d=put("div");answer=null;act=function(){parent.document.adoptNode(d);};d.innerHTML="x";return d.innerHTML;');
+    during('a script at prepare: adopted and connected in the parent', 'var s=script("top.TTS.log(\'ran in \'+(self===top?\'the parent\':\'the frame\'))");act=function(){if(!depth++)parent.document.body.appendChild(s);};document.body.appendChild(s);return "ours="+(s.ownerDocument===document);');
+    during('innerHTML: the same sink, three deep', 'var d=put("div");act=function(s){if(depth++<3)d.innerHTML=s+depth;};d.innerHTML="x";return d.innerHTML;');
+    during('innerHTML: the same sink, without end', 'var d=put("div");act=function(s){d.innerHTML=s;};try{d.innerHTML="x";}finally{S.log("many calls "+(calls>100));}return d.innerHTML;');
+    during('eval: eval inside, without end', 'act=function(){eval("1");};try{return eval("1");}finally{S.log("many calls "+(calls>100));}');
+    during('eval: eval and Function inside, once', 'act=function(){if(!depth++)S.log("inside "+eval("2")+" "+Function("return 3")());};return eval("1");');
+    during('eval: a local the callback cannot see', 'var hidden="mine",r;act=probe;r=eval("hidden");return r;');
+    during('eval: the argument variable changed', 'var text="1";act=function(){text="2";};return eval(text)+" then "+text;');
+    during('createPolicy inside', 'act=function(){S.log(get(function(){return trustedTypes.createPolicy("inside",{}).name;}));S.log(get(function(){return trustedTypes.createPolicy("default",{}).name;}));};var d=put("div");d.innerHTML="x";return d.innerHTML;');
+    var META = 'act=function(){if(depth++)return;var m=document.createElement("meta");m.httpEquiv="Content-Security-Policy";m.content="require-trusted-types-for \'script\'";document.head.appendChild(m);};';
+    during('a meta policy added inside', META + 'var d=put("div");d.innerHTML="x";return d.innerHTML;');
+    during('a meta policy added inside, null answered', 'answer=null;' + META + 'var d=put("div");d.innerHTML="x";return d.innerHTML;');
+    during('a meta policy added inside, null answered, report-only document', 'answer=null;' + META + 'var d=put("div");d.innerHTML="x";return d.innerHTML;', '/req_ro/tt_hand_empty.html');
+    ['importScripts', 'setTimeout', 'eval'].forEach(function (what) {
+        S.step('during', 'worker ' + what + ': self.close()', function () {
+            var k = new Worker(P.createScriptURL('tt_hand_during_w.js?' + what));
+            k.onmessage = function (e) { S.log(e.data); };
+            k.onerror = function (e) { S.log('error ' + e.message); };
+        });
+    });
+    // The window's life: its frame's first navigation keeps it, a second
+    // makes another.
+    function look(w, factory, tag) {
+        var t = w.trustedTypes, d = w.document;
+        S.log(tag + ': mark=' + w.mark + ' factory ' + (t === factory ? 'kept' : 'new') + ' default=' + (t.defaultPolicy && t.defaultPolicy.name));
+        try { var e = d.createElement('div'); e.innerHTML = 'q'; S.log('innerHTML ' + e.innerHTML); } catch (e) { S.log('innerHTML ' + e.name); }
+        ['one', 'two'].forEach(function (x) { try { t.createPolicy(x, {}); S.log(x + ' made'); } catch (e) { S.log(x + ' ' + e.message); } });
+    }
+    function kept(to) {
+        S.step('kept', 'about:blank, then ' + to, function () {
+            var f = document.createElement('iframe'); f.src = '/' + to + '/tt_hand_empty.html';
+            document.body.appendChild(f);
+            var w = f.contentWindow, t = w.trustedTypes;
+            w.mark = 'set';
+            t.createPolicy('default', {createHTML: function (s) { return s + '!'; }}); t.createPolicy('one', {});
+            f.onload = function () {
+                look(f.contentWindow, t, 'first');
+                f.onload = function () { look(f.contentWindow, t, 'second'); };
+                f.src = '/' + to + '/tt_hand_empty.html?2';
+            };
+        });
+    }
+    ['none', 'req', 'list', 'list_req'].forEach(kept);
+    setTimeout(function () { S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }); }, 300);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

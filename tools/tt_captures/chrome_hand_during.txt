@@ -1,0 +1,82 @@
+req|window|during|innerHTML: the element removed|result|ok undefined undefined
+req|window|during|innerHTML: the element removed|calls|later html(x) ; later answer: string x! connected=false
+req|window|during|outerHTML: the element removed|result|ok undefined undefined
+req|window|during|outerHTML: the element removed|calls|later html(<p>x</p>) ; later answer: string \n
+req|window|during|insertAdjacentHTML beforebegin: the element removed|result|ok undefined undefined
+req|window|during|insertAdjacentHTML beforebegin: the element removed|calls|later html(<p>x</p>) ; later answer: throws NoModificationAllowedError: Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.
+req|window|during|outerHTML: moved to another parent|result|ok undefined undefined
+req|window|during|outerHTML: moved to another parent|calls|later html(<p>x</p>) ; later answer: string \n<section><p>x</p>!</section>
+req|window|during|createContextualFragment: the range's node removed|result|ok undefined undefined
+req|window|during|createContextualFragment: the range's node removed|calls|later html(<p>x</p>) ; later answer: number 2
+req|window|during|setAttribute: the attribute set inside|result|ok undefined undefined
+req|window|during|setAttribute: the attribute set inside|calls|later script(out) ; later script(in) ; later answer: string <div title="t" onclick="out"></div>
+req|window|during|setAttributeNode: the Attr given to another element|result|ok undefined undefined
+req|window|during|setAttributeNode: the Attr given to another element|calls|later script(1) ; later script(1) ; later answer: throws InUseAttributeError: Failed to execute 'setAttributeNode' on 'Element': The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.
+req|window|during|Attr.value: the Attr removed|result|ok undefined undefined
+req|window|during|Attr.value: the Attr removed|calls|later script(1) ; later script(2) ; later answer: string <div></div> value=2
+req|window|during|a script at prepare: removed|result|ok undefined undefined
+req|window|during|a script at prepare: removed|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later answer: string connected true
+req|window|during|a script at prepare: its text changed|result|ok undefined undefined
+req|window|during|a script at prepare: its text changed|calls|later script(parent.TTS.log('ran 1')) ; later ran 1 ; later answer: string parent.TTS.log('ran 2')
+req|window|during|a script at prepare: connected again inside|result|ok undefined undefined
+req|window|during|a script at prepare: connected again inside|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later ran ; later answer: number 2
+req|window|during|innerHTML: its own iframe removed|result|ok undefined undefined
+req|window|during|innerHTML: its own iframe removed|calls|later html(x) ; later answer: string x!
+req|window|during|innerHTML: its own iframe removed, null answered|result|ok undefined undefined
+req|window|during|innerHTML: its own iframe removed, null answered|calls|later html(x) ; later answer: throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute.
+req|window|during|eval: its own iframe removed|result|ok undefined undefined
+req|window|during|eval: its own iframe removed|calls|later script(1+1) ; later answer: number 2
+req|window|during|Function: its own iframe removed|result|ok undefined undefined
+req|window|during|Function: its own iframe removed|calls|later script((function anonymous(\n) {\nreturn 5\n})) ; later answer: number 5
+req|window|during|setTimeout: its own iframe removed|result|ok undefined undefined
+req|window|during|setTimeout: its own iframe removed|calls|later script(parent.TTS.log(1)) ; later answer: string number
+req|window|during|a script at prepare: its own iframe removed|result|ok undefined undefined
+req|window|during|a script at prepare: its own iframe removed|calls|later script(top.TTS.log('ran')) ; later answer: string appended
+req|window|during|document.write: its own iframe removed|result|ok undefined undefined
+req|window|during|document.write: its own iframe removed|calls|later html(<p>x</p>) ; later answer: string <html><head></head><body><p>x</p>!</body></html>
+req|window|during|innerHTML: document.open()|result|ok undefined undefined
+req|window|during|innerHTML: document.open()|calls|later html(x) ; later answer: string x! connected=false root=null
+req|window|during|document.write: document.open()|result|ok undefined undefined
+req|window|during|document.write: document.open()|calls|later html(<p>x</p>) ; later answer: string <html><head></head><body><p>x</p>!</body></html>
+req|window|during|document.write: document.write()|result|ok undefined undefined
+req|window|during|document.write: document.write()|calls|later html(<p>out</p>) ; later html(<b>in</b>) ; later answer: string <html><head></head><body><b>in</b>!<p>out</p>!</body></html>
+req|window|during|innerHTML: the element adopted by the parent|result|ok undefined undefined
+req|window|during|innerHTML: the element adopted by the parent|calls|later html(x) ; later answer: string x! ours=false
+req|window|during|innerHTML: adopted, null answered|result|ok undefined undefined
+req|window|during|innerHTML: adopted, null answered|calls|later html(x) ; later answer: throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px
+req|window|during|a script at prepare: adopted and connected in the parent|result|ok undefined undefined
+req|window|during|a script at prepare: adopted and connected in the parent|calls|later script(top.TTS.log('ran in '+(self===top?'the parent':'the frame'))) ; later ran in the parent ; later answer: string ours=false
+req|window|during|innerHTML: the same sink, three deep|result|ok undefined undefined
+req|window|during|innerHTML: the same sink, three deep|calls|later html(x) ; later html(x1) ; later html(x12) ; later html(x123) ; later answer: string x!
+req|window|during|innerHTML: the same sink, without end|result|ok undefined undefined
+req|window|during|innerHTML: the same sink, without end|calls|later html(x) ; later html(x) ; later html(x) ; later html(x) ; later html(x) ; later many calls false ; later answer: throws RangeError: Maximum call stack size exceeded.
+req|window|during|eval: eval inside, without end|result|ok undefined undefined
+req|window|during|eval: eval inside, without end|calls|later script(1) ; later script(1) ; later script(1) ; later script(1) ; later script(1) ; later many calls false ; later answer: throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|window|during|eval: eval and Function inside, once|result|ok undefined undefined
+req|window|during|eval: eval and Function inside, once|calls|later script(1) ; later script(2) ; later script((function anonymous(\n) {\nreturn 3\n})) ; later inside 2 3 ; later answer: number 1
+req|window|during|eval: a local the callback cannot see|result|ok undefined undefined
+req|window|during|eval: a local the callback cannot see|calls|later script(hidden) ; later typeof hidden undefined ; later answer: string mine
+req|window|during|eval: the argument variable changed|result|ok undefined undefined
+req|window|during|eval: the argument variable changed|calls|later script(1) ; later answer: string 1 then 2
+req|window|during|createPolicy inside|result|ok undefined undefined
+req|window|during|createPolicy inside|calls|later html(x) ; later string inside ; later throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists. ; later answer: string x!
+req|window|during|a meta policy added inside|result|ok undefined undefined
+req|window|during|a meta policy added inside|calls|later html(x) ; later answer: string x!
+req|window|during|a meta policy added inside, null answered|result|ok undefined undefined
+req|window|during|a meta policy added inside, null answered|calls|later html(x) ; later answer: throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px ; later heard Element innerHTML\px
+req|window|during|a meta policy added inside, null answered, report-only document|result|ok undefined undefined
+req|window|during|a meta policy added inside, null answered, report-only document|calls|later html(x) ; later answer: throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px ; later heard Element innerHTML\px
+req|window|during|worker importScripts: self.close()|result|ok undefined undefined
+req|window|during|worker importScripts: self.close()|calls|later url(tt_hand_mark.js) ; later after: loaded closed=true
+req|window|during|worker setTimeout: self.close()|result|ok undefined undefined
+req|window|during|worker setTimeout: self.close()|calls|later script(postMessage("the timer ran")) ; later after: number closed=true
+req|window|during|worker eval: self.close()|result|ok undefined undefined
+req|window|during|worker eval: self.close()|calls|later script(1+1) ; later after: 2 closed=true
+req|window|kept|about:blank, then none|result|ok undefined undefined
+req|window|kept|about:blank, then none|calls|later first: mark=set factory kept default=default ; later innerHTML q! ; later one made ; later two made ; later second: mark=undefined factory new default=null ; later innerHTML q ; later one made ; later two made
+req|window|kept|about:blank, then req|result|ok undefined undefined
+req|window|kept|about:blank, then req|calls|later first: mark=set factory kept default=default ; later innerHTML q! ; later one made ; later two made ; later second: mark=undefined factory new default=null ; later innerHTML TypeError ; later one made ; later two made
+req|window|kept|about:blank, then list|result|ok undefined undefined
+req|window|kept|about:blank, then list|calls|later first: mark=set factory kept default=default ; later innerHTML q! ; later one Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "one" already exists. ; later two made ; later second: mark=undefined factory new default=null ; later innerHTML q ; later one made ; l...(313)
+req|window|kept|about:blank, then list_req|result|ok undefined undefined
+req|window|kept|about:blank, then list_req|calls|later first: mark=set factory kept default=default ; later innerHTML q! ; later one Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "one" already exists. ; later two made ; later second: mark=undefined factory new default=null ; later innerHTML TypeError ; later one ...(321)
