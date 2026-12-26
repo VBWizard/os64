@@ -1040,6 +1040,11 @@ struct os64_dom {
     DValue *languages, *plugins, *mime_types;
     const char *(*user_agent)(void *opaque);
     void *user_agent_opaque;
+    /* navigator.userActivation (window.c): the host's provider, asked at
+     * each read, and the window's one UserActivation object, NULL in a
+     * worker and before the row installs it. */
+    os64_dom_user_activation_t user_activation;
+    DValue *user_activation_object;
     /* The binding's agent (CHROME_LIKE.md § 4): the text the provider gave
      * when the host last set it (d_agent_changed), copied, which every
      * member that says the agent reads; NULL for yonder's own. */
@@ -2136,7 +2141,8 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * its steps make is the receiver's, rejection and all (d_object_realm). */
 typedef enum {
     D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES,
-    D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO, D_RECEIVER_SUBTLE
+    D_RECEIVER_HISTORY, D_RECEIVER_SELECTION, D_RECEIVER_CRYPTO, D_RECEIVER_SUBTLE,
+    D_RECEIVER_USER_ACTIVATION
 } DReceiver;
 os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
 os64_dom_t *d_receiver_admit(os64_dom_t *dom, JSContext *ctx, os64_dom_t *owner, const char *expected);
@@ -2911,6 +2917,10 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* Location, History and Navigator as interfaces, over the objects the
  * classic install made (window.c, 0f's P7). */
 int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* The UserActivation row (window.c): the interface in every realm, and in
+ * a window navigator.userActivation on Navigator.prototype, which the row
+ * above makes. */
+int d_user_activation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The view's records freed, after the engine (os64_dom_free). */
 void d_view_free(os64_dom_t *dom);
 void d_snapshot_forget(os64_dom_t *dom);
