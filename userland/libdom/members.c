@@ -994,7 +994,7 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 
 void d_members_made(const os64_html_node_t *made)
 {
-    for (const os64_html_node_t *at = made; at != NULL; at = d_clone_walk_next(made, at))
+    for (const os64_html_node_t *at = made; at != NULL; at = d_made_walk_next(made, at))
         if (html_is(at, OS64_HTML_TAG_SCRIPT))
             os64_html_set_binding(at, (uint8_t)(at->binding | D_BINDING_FORCE_ASYNC));
 }

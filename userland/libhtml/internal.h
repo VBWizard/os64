@@ -428,7 +428,7 @@ struct os64_html_parser {
     /* `made`: os64_html_parser_for_document's, and always `second`. Its
      * input is script-written text appended at the end, it never stops, and
      * `created_binding` is ORed onto each HTML `script` element it makes
-     * (the host's bits). */
+     * outside a template's contents (the host's bits). */
     bool made;
     /* `reopen`: os64_html_parser_for_reopen's, and always `second`. It
      * builds the arena's CURRENT document again, in place (its root is

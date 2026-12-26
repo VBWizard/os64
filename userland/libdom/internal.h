@@ -2588,7 +2588,15 @@ void d_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
 os64_js_status_t d_task_finish(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
-int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
+/* The scripts a parse made under `root` marked started, those in its shadow
+ * roots and, with `templates`, in its templates' contents too: a fragment's
+ * parse takes both (innerHTML's scripts never run), and DOMParser's leaves
+ * the contents, as Chrome does (tools/tt_captures, the runscripts page). */
+int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates);
+/* The node after `at` among everything a parse or a clone made under
+ * `root`: tree order, a shadow root's or a template's contents before the
+ * owner's children. */
+const os64_html_node_t *d_made_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The node after `at` among everything a deep clone of `root` copies: tree
  * order, entering a clonable shadow root or a template's contents before
@@ -3977,8 +3985,9 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * prototypes. The hooks its slots need: d_members_attr_changed, from
  * libdom's one door for attributes (attr.c) after an attribute in no
  * namespace, `name`, is set or removed, which returns a nonce, an async
- * attribute or an aria element
- * reflection to following its attribute; d_members_made, for an element
+ * attribute or an aria element reflection to following its attribute, and
+ * prepares a waiting script given a `src` (d_script_filled: the host is
+ * told, and no script runs inside); d_members_made, for an element
  * or subtree libdom makes at a script's asking, since HTML gives every
  * script so made FORCE ASYNC, where the parser makes its own without;
  * d_members_cloned, after a clone, which carries each nonce slot a script

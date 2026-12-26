@@ -1,9 +1,11 @@
-/* The three pages of tools/tt_captures that ask what a page's markup and
+/* The pages of tools/tt_captures that ask what a page's markup and
  * scripts do without any Trusted Types policy, each run whole in the page
  * loop (its parser, its script fetches, its timers) and its rows held to
  * Chrome 159's: tt_html_outer.html (outerHTML's setter),
- * tt_html_runscripts.html (the HTMLUnsafe family's `runScripts`) and
- * tt_html_prepare.html (a connected script filled later). A row that is not
+ * tt_html_runscripts.html (the HTMLUnsafe family's `runScripts`),
+ * tt_html_prepare.html (a connected script filled later) and
+ * tt_html_first.html (the page's first scripts, changed before they run). A
+ * row that is not
  * Chrome's is named below, with the row yonder gives. */
 
 typedef struct {
@@ -62,7 +64,8 @@ static void tt_html_page(const char *name)
     char *want = classic_source("tools/tt_captures", path);
     char *steps = classic_source("tools/tt_captures", "tt_hand_steps.js");
     char *mark_js = classic_source("tools/tt_captures", "tt_hand_mark.js");
-    if (html == NULL || want == NULL || steps == NULL || mark_js == NULL) goto done;
+    char *first_js = classic_source("tools/tt_captures", "tt_hand_first.js");
+    if (html == NULL || want == NULL || steps == NULL || mark_js == NULL || first_js == NULL) goto done;
     size_t room = strlen(steps) + 256;
     char *inlined = malloc(room);
     snprintf(inlined, room, "<script>%s\nself.fetch=function(u,o){var p=document.createElement('pre');p.id='report';"
@@ -80,7 +83,9 @@ static void tt_html_page(const char *name)
     for (int i = 0; i < 6000 && probe_id("report") == NULL; i++) {
         fload_settle();
         while (script_land("tt_hand_mark.js", mark_js) || script_land("tt_hand_mark.js?2", mark_js) ||
-               script_land("tt_hand_mark.js?3", mark_js) || request_land("tt_hand_mark.js"))
+               script_land("tt_hand_mark.js?3", mark_js) || request_land("tt_hand_mark.js") ||
+               script_land("tt_hand_first.js?1", first_js) || script_land("tt_hand_first.js?2", first_js) ||
+               script_land("tt_hand_first.js?3", first_js) || script_land("tt_hand_first.js?again", first_js))
             fload_settle();
         now_ms += 5;
         script_turn();
@@ -141,6 +146,7 @@ done:
     free(want);
     free(steps);
     free(mark_js);
+    free(first_js);
 }
 
 /* A script the page's parser is still reading is the parser's: what a
@@ -195,6 +201,7 @@ static void tt_html_cases(void)
     tt_html_page("outer");
     tt_html_page("runscripts");
     tt_html_page("prepare");
+    tt_html_page("first");
     tt_html_unfinished();
     tt_html_passed_by();
     s_ranges = had_ranges;

@@ -1596,9 +1596,9 @@ what follows is what the code does.
   `<template shadowrootmode>` becomes its parent's shadow root; with the
   switch off a page has no ShadowRoot and gets innerHTML's parse, the
   template kept. Scripts in the markup are marked as innerHTML marks them,
-  roots included, and never run, unless the options say `runScripts`
-  (below). The partials hand the parsed fragment to
-  the ChildNode and ParentNode verbs, so their records are those verbs'.
+  roots and templates' contents included, and never run, unless the
+  options say `runScripts` (below). The partials hand the parsed fragment
+  to the ChildNode and ParentNode verbs, so their records are those verbs'.
 - **The second argument.** `undefined`, `null`, or an options object with
   no `sanitizer` (or `sanitizer: undefined`) proceeds; any other sanitizer
   throws NotSupportedError before parsing. yonder has no Sanitizer, and

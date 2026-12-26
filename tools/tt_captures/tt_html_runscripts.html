@@ -65,6 +65,24 @@
     step('later', 'false on a template, its content then connected', function () { var t = el('template'); t.setHTMLUnsafe(mark('t')); stage.appendChild(t.content); return self.__ran; });
     step('later', 'true run once, then cloned', function () { stage.setHTMLUnsafe(mark('r'), RUN); stage.appendChild(stage.firstChild.cloneNode(true)); return self.__ran; });
     step('later', 'true into a made document', function () { var d = document.implementation.createHTMLDocument('x'); d.body.setHTMLUnsafe(mark('m'), RUN); var a = self.__ran; stage.appendChild(d.body.firstChild); return 'there ' + a + ' here ' + self.__ran; });
+    var NEST = '<template>' + mark('n') + '</template>';
+    function taken(name, f) {
+        step('nested', name + ', cloned in', function () { var t = f(NEST); stage.append(t.content.cloneNode(true)); return self.__ran; });
+        step('nested', name + ', moved in', function () { var t = f(NEST); stage.append(t.content); return self.__ran; });
+    }
+    taken('innerHTML', function (h) { stage.innerHTML = h; return stage.firstChild; });
+    taken('insertAdjacentHTML', function (h) { stage.insertAdjacentHTML('beforeend', h); return stage.lastChild; });
+    taken('setHTMLUnsafe, absent', function (h) { stage.setHTMLUnsafe(h); return stage.firstChild; });
+    taken('setHTMLUnsafe, true', function (h) { stage.setHTMLUnsafe(h, RUN); return stage.firstChild; });
+    taken('DOMParser', function (h) { return new DOMParser().parseFromString('<body>' + h, 'text/html').body.firstChild; });
+    taken('parseHTMLUnsafe', function (h) { return Document.parseHTMLUnsafe('<body>' + h).body.firstChild; });
+    taken('a made document, written', function (h) { var d = document.implementation.createHTMLDocument('x'); d.open(); d.write('<body>' + h); d.close(); return d.body.firstChild; });
+    taken('createContextualFragment', function (h) { var r = document.createRange(); r.selectNodeContents(stage); return r.createContextualFragment(h).firstChild; });
+    taken('a template in a template, innerHTML', function (h) { stage.innerHTML = '<template>' + h + '</template>'; return stage.firstChild.content.firstChild; });
+    step('nested', 'async in a template, true', function () { stage.setHTMLUnsafe(NEST, RUN); return stage.firstChild.content.firstChild.async; });
+    step('nested', 'async in a template, absent', function () { stage.setHTMLUnsafe(NEST); return stage.firstChild.content.firstChild.async; });
+    step('nested', 'async in a declarative root, true', function () { stage.setHTMLUnsafe('<div><template shadowrootmode=open>' + mark('d') + '</template></div>', RUN); return stage.firstChild.shadowRoot.firstChild.async; });
+    step('nested', 'async in a clonable declarative root, true', function () { stage.setHTMLUnsafe('<div><template shadowrootmode=open shadowrootclonable>' + mark('d') + '</template></div>', RUN); return stage.firstChild.shadowRoot.firstChild.async; });
     step('order', 'the getters read', function () { var log = []; stage.setHTMLUnsafe('x', {get sanitizer() { log.push('sanitizer'); }, get runScripts() { log.push('runScripts'); return true; }, get other() { log.push('other'); }}); return log.join(','); });
     step('order', 'parseHTMLUnsafe\'s getters read', function () { var log = []; Document.parseHTMLUnsafe('x', {get sanitizer() { log.push('sanitizer'); }, get runScripts() { log.push('runScripts'); return true; }}); return log.join(','); });
     step('order', 'a getter that throws', function () { return tried(function () { stage.setHTMLUnsafe(mark('x'), {get runScripts() { throw new RangeError('mine'); }}); }) + stage.childNodes.length; });

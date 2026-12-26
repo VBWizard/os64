@@ -257,7 +257,7 @@ static JSValue adjacent_steps(os64_dom_t *dom, JSContext *ctx, const os64_html_n
         if (fragment == NULL) return d_html_error(ctx, status);
         os64_html_hold(dom->document, fragment);
         /* A script insertAdjacentHTML inserts never runs: it is born started. */
-        int placed = d_script_mark_tree(dom, fragment) < 0
+        int placed = d_script_mark_tree(dom, fragment, true) < 0
             ? (d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded"), -1)
             : d_tree_change(dom, ctx, D_INSERT, parent, fragment, before);
         os64_html_release(dom->document, fragment);

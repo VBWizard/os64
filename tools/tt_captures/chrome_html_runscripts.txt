@@ -200,6 +200,40 @@ none|window|later|false on a template, its content then connected|result|ok stri
 none|window|later|true run once, then cloned|result|ok string r,
 none|window|later|true run once, then cloned|ran|r,
 none|window|later|true into a made document|result|ok string there  here 
+none|window|nested|innerHTML, cloned in|result|ok string 
+none|window|nested|innerHTML, moved in|result|ok string 
+none|window|nested|insertAdjacentHTML, cloned in|result|ok string 
+none|window|nested|insertAdjacentHTML, moved in|result|ok string 
+none|window|nested|setHTMLUnsafe, absent, cloned in|result|ok string 
+none|window|nested|setHTMLUnsafe, absent, moved in|result|ok string 
+none|window|nested|setHTMLUnsafe, true, cloned in|result|ok string n,
+none|window|nested|setHTMLUnsafe, true, cloned in|ran|n,
+none|window|nested|setHTMLUnsafe, true, moved in|result|ok string n,
+none|window|nested|setHTMLUnsafe, true, moved in|ran|n,
+none|window|nested|DOMParser, cloned in|result|ok string n,
+none|window|nested|DOMParser, cloned in|ran|n,
+none|window|nested|DOMParser, moved in|result|ok string n,
+none|window|nested|DOMParser, moved in|ran|n,
+none|window|nested|parseHTMLUnsafe, cloned in|result|ok string n,
+none|window|nested|parseHTMLUnsafe, cloned in|ran|n,
+none|window|nested|parseHTMLUnsafe, moved in|result|ok string n,
+none|window|nested|parseHTMLUnsafe, moved in|ran|n,
+none|window|nested|a made document, written, cloned in|result|ok string n,
+none|window|nested|a made document, written, cloned in|ran|n,
+none|window|nested|a made document, written, moved in|result|ok string n,
+none|window|nested|a made document, written, moved in|ran|n,
+none|window|nested|createContextualFragment, cloned in|result|ok string n,
+none|window|nested|createContextualFragment, cloned in|ran|n,
+none|window|nested|createContextualFragment, moved in|result|ok string n,
+none|window|nested|createContextualFragment, moved in|ran|n,
+none|window|nested|a template in a template, innerHTML, cloned in|result|ok string 
+none|window|nested|a template in a template, innerHTML, moved in|result|ok string 
+none|window|nested|async in a template, true|result|ok boolean true
+none|window|nested|async in a template, absent|result|ok boolean false
+none|window|nested|async in a declarative root, true|result|ok boolean true
+none|window|nested|async in a declarative root, true|ran|d,
+none|window|nested|async in a clonable declarative root, true|result|ok boolean true
+none|window|nested|async in a clonable declarative root, true|ran|d,
 none|window|order|the getters read|result|ok string runScripts,sanitizer
 none|window|order|parseHTMLUnsafe's getters read|result|ok string sanitizer
 none|window|order|a getter that throws|result|ok string throws RangeError: mine sync -0

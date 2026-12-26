@@ -19,6 +19,8 @@
  "DEBTS.md, \"A custom element a fragment parse makes is upgraded only once it is connected\""},
 {"outer", "after|an iframe loads|result", true, "ok string [<iframe>]null", "frames are off"},
 {"outer", "after|an iframe loads|calls", true, NULL, "frames are off"},
+{"outer", "after|an iframe's load moves the parent into another frame|result", true,
+ "ok string [#text:onex, <iframe>, #text:ytwo] true", "frames are off"},
 {"runscripts", "what|in an iframe srcdoc|ran", true, NULL, "frames are off"},
 {"runscripts", "what|document.write inside|result", false, "ok string sync w, answered string null",
  "DEBTS.md, \"`open()` on the root's document after its parse has ended is refused\""},

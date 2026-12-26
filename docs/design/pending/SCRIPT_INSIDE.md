@@ -85,7 +85,8 @@ where that is asked:
 A prepared script is then as any other: of no script type or with nothing
 in it, it goes on waiting; otherwise it is started for good. A script
 `innerHTML`, `outerHTML` or `insertAdjacentHTML` parsed is started when it
-is made, so filling it runs nothing. A range's `insertNode` that splits a
+is made, one inside a template of the markup too, so neither filling it nor
+moving it runs anything. A range's `insertNode` that splits a
 Text child of a waiting script prepares it once, at the insertion.
 
 **The page's parser** passes by a script it has read to its end with
@@ -94,6 +95,12 @@ nothing to run (`os64_dom_script_parsed`, asked by yonder's `stream_stop`,
 made for it, nothing waits, and it is left unmarked, to be filled. The same
 call gives a parsed script with no `async` attribute an `async` that reads
 true, as other browsers do.
+
+A script the parser does hand over is started there, whether or not the
+page has a binding yet (`os64_dom_script_start` with none makes the mark
+alone): a page's first `async` or `defer` script waits in the queue while
+the scripts after it may change its `src` or add to it, which must not
+prepare it again (`tools/tt_captures/tt_html_first.html`).
 
 **Where Chrome and the standard differ, this is Chrome's** (the prepare
 page, `tools/tt_captures/tt_html_prepare.html`). HTML runs a script's

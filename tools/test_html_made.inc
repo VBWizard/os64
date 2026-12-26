@@ -153,6 +153,10 @@ static void t_made_input(void)
     HNode *script = by_id(made, "after") ? by_id(made, "after")->prev : NULL;
     check(script && script->tag == OS64_HTML_TAG_SCRIPT && script->binding == 0x40 && by_id(made, "after"),
           "the script carries the host's bits and the parse went past it");
+    check(made_append(p, "<template id=tm><script>1</script></template>") == OS64_HTML_OK && by_id(made, "tm") &&
+          by_id(made, "tm")->template_contents->first_child->tag == OS64_HTML_TAG_SCRIPT &&
+          by_id(made, "tm")->template_contents->first_child->binding == 0,
+          "a script in a template's contents carries none of them");
     check(!os64_html_parser_script(p), "a made parser is never stopped at a script");
     // noscript is markup with scripting off.
     check(made_append(p, "<noscript><b id=ns>x</b></noscript>") == OS64_HTML_OK && by_id(made, "ns") &&

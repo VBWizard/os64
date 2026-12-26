@@ -2382,8 +2382,11 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * rules (type, else language, the sixteen JavaScript MIME essences, module,
  * importmap);
  * it reads attributes only and works without a binding. start marks a script
- * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
- * node its document does not own. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
+ * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for a node its
+ * document does not own. With no binding made yet (NULL) it is the mark
+ * alone, for a script element of the page's own: whether a sandbox refuses
+ * it is then the host's to ask. A host starts each script as it takes it, so
+ * nothing a script does to it before it runs prepares it again. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
  * the binding's lifetime group is for a parser of the binding's document
  * handing over the script it stopped at, which a script had moved there:
  * start marks it and answers 0 and does nothing else (no fetch, no run,

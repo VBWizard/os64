@@ -358,8 +358,9 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * tokenizer's state carries a tag or a character reference split between
  * two appends. There is no encoding to sniff and a `<meta charset>` changes
  * nothing. Scripting is off: it never stops at a script, a `noscript` is
- * markup, and every HTML `script` element it makes is born with
- * `created_binding` ORed into its binding bits, which libhtml never reads.
+ * markup, and every HTML `script` element it makes outside a template's
+ * contents is born with `created_binding` ORed into its binding bits, which
+ * libhtml never reads.
  *
  * Its status is its own, not the document's: `os64_html_parser_status`
  * answers its refusal, work, errors, input bytes and `quirks` (no-quirks

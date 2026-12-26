@@ -2502,7 +2502,8 @@ int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node)
 static bool script_empty(const os64_html_node_t *script, bool src);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    if (dom == NULL || node == NULL) return -1;
+    if (node == NULL) return -1;
+    if (dom == NULL) return html_element(node, OS64_HTML_TAG_SCRIPT) ? d_script_mark(NULL, node) : -1;
     bool owned = os64_html_owns_node(dom->document, node);
     /* A script element a parser of this document stopped at after a script
      * moved it into another document of the group. HTML's prepare steps
@@ -2526,23 +2527,24 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
     return 0;
 }
 
-/* Shadow-including preorder over `root`'s subtree, a script in a shadow
- * tree being one a verb connects with its host. With `clone_walk` it
- * visits what a deep clone copies, the shadow roots a clone copies and a
- * template's contents included, so it walks an original and its clone in
- * step. A fragment it enters comes before its owner's children, and the
- * walk climbs back out of one through its owner. */
-static const os64_html_node_t *subtree_next(const os64_html_node_t *root, const os64_html_node_t *at,
-                                            bool clone_walk)
+/* Preorder over `root`'s subtree and, as `walk` says, what hangs off it.
+ * WALK_CONNECTS: every shadow root, a script in one being one a verb
+ * connects with its host. WALK_CLONES: what a deep clone copies, clonable
+ * shadow roots and templates' contents, so it walks an original and its
+ * clone in step. WALK_ALL: every node a parse made. A fragment it enters
+ * comes before its owner's children, and the walk climbs back out of one
+ * through its owner. */
+typedef enum { WALK_CONNECTS, WALK_CLONES, WALK_ALL } DWalk;
+static const os64_html_node_t *subtree_next(const os64_html_node_t *root, const os64_html_node_t *at, DWalk walk)
 {
-    if (at->shadow_root != NULL && (!clone_walk || (at->shadow_root->shadow & OS64_HTML_SHADOW_CLONABLE)))
+    if (at->shadow_root != NULL && (walk != WALK_CLONES || (at->shadow_root->shadow & OS64_HTML_SHADOW_CLONABLE)))
         return at->shadow_root;
-    if (clone_walk && at->template_contents != NULL) return at->template_contents;
+    if (walk != WALK_CONNECTS && at->template_contents != NULL) return at->template_contents;
     if (at->first_child != NULL) return at->first_child;
     while (at != root) {
         if (at->next != NULL) return at->next;
         const os64_html_node_t *owner = os64_html_shadow_host(at);
-        if (owner == NULL && clone_walk) owner = os64_html_template_host(at);
+        if (owner == NULL && walk != WALK_CONNECTS) owner = os64_html_template_host(at);
         if (owner != NULL && owner->first_child != NULL) return owner->first_child;
         at = owner != NULL ? owner : at->parent;
     }
@@ -2551,13 +2553,17 @@ static const os64_html_node_t *subtree_next(const os64_html_node_t *root, const 
 
 const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os64_html_node_t *at)
 {
-    return subtree_next(root, at, true);
+    return subtree_next(root, at, WALK_CLONES);
 }
 
-/* A script parsed for innerHTML never runs: it is born started. */
-int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root)
+const os64_html_node_t *d_made_walk_next(const os64_html_node_t *root, const os64_html_node_t *at)
 {
-    for (const os64_html_node_t *at = root; at != NULL; at = subtree_next(root, at, false))
+    return subtree_next(root, at, WALK_ALL);
+}
+
+int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates)
+{
+    for (const os64_html_node_t *at = root; at != NULL; at = subtree_next(root, at, templates ? WALK_ALL : WALK_CONNECTS))
         if (html_element(at, OS64_HTML_TAG_SCRIPT) && d_script_mark(dom, at) < 0) return -1;
     return 0;
 }
@@ -2570,8 +2576,8 @@ int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os6
     while (a != NULL && b != NULL) {
         if (html_element(a, OS64_HTML_TAG_SCRIPT) && script_marked(a) && d_script_mark(dom, b) < 0)
             return -1;
-        const os64_html_node_t *next_a = subtree_next(from, a, true);
-        const os64_html_node_t *next_b = subtree_next(to, b, true);
+        const os64_html_node_t *next_a = subtree_next(from, a, WALK_CLONES);
+        const os64_html_node_t *next_b = subtree_next(to, b, WALK_CLONES);
         if ((next_a == NULL) != (next_b == NULL)) break;
         a = next_a;
         b = next_b;
@@ -2593,7 +2599,7 @@ size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframe
     const os64_html_node_t *first = node->kind == OS64_HTML_FRAGMENT ? node->first_child : node;
     for (const os64_html_node_t *top = first; top != NULL;
          top = node->kind == OS64_HTML_FRAGMENT ? top->next : NULL)
-        for (const os64_html_node_t *at = top; at != NULL; at = subtree_next(top, at, false))
+        for (const os64_html_node_t *at = top; at != NULL; at = subtree_next(top, at, WALK_CONNECTS))
             if ((scripts && os64_dom_script_kind(at) != OS64_DOM_SCRIPT_NONE) || (iframes && d_birth_iframe(at))) {
                 if (count < cap) out[count] = at;
                 count++;

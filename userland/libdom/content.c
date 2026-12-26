@@ -215,7 +215,7 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         /* A script innerHTML inserts never runs: it is born started. An
          * iframe it connects hears its birth load before the setter
          * returns. */
-        if (fragment != NULL && d_script_mark_tree(dom, fragment) < 0) status = OS64_HTML_NO_MEMORY;
+        if (fragment != NULL && d_script_mark_tree(dom, fragment, true) < 0) status = OS64_HTML_NO_MEMORY;
         else if (fragment != NULL) status = d_replace_content(dom, node->template_contents != NULL ?
                                           node->template_contents : (os64_html_node_t *)node, fragment);
         if (status >= 0 && fragment != NULL && node->template_contents == NULL && d_births_under(dom, node) < 0) {
@@ -453,7 +453,7 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
      * ASYNC and all, and waits if the tree it goes into is not the
      * window's. */
     if (run) d_members_made(fragment);
-    if (!run && d_script_mark_tree(dom, fragment) < 0)
+    if (!run && d_script_mark_tree(dom, fragment, true) < 0)
         d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");
     else
         switch (magic) {
@@ -637,6 +637,7 @@ static int merge_next_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node
     if (node == NULL || node->kind != OS64_HTML_TEXT) return 0;
     const os64_html_node_t *next = node->next;
     if (next == NULL || next->kind != OS64_HTML_TEXT) return 0;
+    dom = d_owner(dom, node);
     int64_t status = os64_page_node_replace_data(dom->state, (os64_html_node_t *)node, os64_html_node_length(node), 0,
                                                  next->text, next->text_len);
     if (status < 0) { d_html_error(ctx, status); return -1; }
@@ -698,7 +699,7 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
     d_string_free(converted_by, &markup);
     if (fragment == NULL) return d_html_error(ctx, status);
     os64_html_hold(dom->document, fragment);
-    int placed = d_script_mark_tree(dom, fragment) < 0
+    int placed = d_script_mark_tree(dom, fragment, true) < 0
         ? (d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded"), -1)
         : replace_joined(dom, ctx, parent, fragment, node);
     os64_html_release(dom->document, fragment);

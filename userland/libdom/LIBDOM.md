@@ -332,7 +332,8 @@ it like any other value: a page that asks in a loop holds only what it keeps.
 
 Template contents are a separate fragment:
 ordinary children/textContent follow actual children, while innerHTML uses
-that contents fragment. outerHTML is read-only in this slice.
+that contents fragment. outerHTML writes the element's own markup and, set,
+puts what it parses in the element's place (MEMBERS.md § The HTML family, as built).
 
 Strings cross the native boundary as UTF-8. NUL and lone UTF-16 surrogates
 become U+FFFD, while valid surrogate pairs retain their character; web

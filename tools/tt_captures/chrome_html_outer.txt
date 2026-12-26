@@ -37,6 +37,8 @@ none|window|value|TrustedHTML|result|ok string [<i>[#text:t]]
 none|window|value|its toString removes the element|result|ok string [<i>]
 none|window|value|its toString moves the element|result|ok string [<i>][<p>]
 none|window|after|scripts|result|ok string [<script>[#text:self.__ran+="s,"]]
+none|window|after|a script in a template, its content cloned in|result|ok string [<template>, <script>[#text:self.__ran+="t,"]]
+none|window|after|a script in a template, its content moved in|result|ok string [<template>, <script>[#text:self.__ran+="t,"]]
 none|window|after|an event handler attribute|result|ok string [<p>]
 none|window|after|an event handler attribute|ran|c,
 none|window|after|the mutation records|result|ok string childList target=DIV +#text,I -B prev=#text next=#text ; characterData target=#text + - prev=null next=null ; childList target=DIV + -#text prev=#text next=I
@@ -48,6 +50,7 @@ none|window|after|a range inside|calls|disconnected
 none|window|after|a declarative shadow root|result|ok string [<div>[<template>]] root=null
 none|window|after|an iframe loads|result|ok string [<iframe>][object Window]
 none|window|after|an iframe loads|calls|frame loaded
+none|window|after|an iframe's load moves the parent into another frame|result|ok string [#text:onex, <iframe>, #text:ytwo] false
 none|window|after|the focused element|result|ok string body
 none|window|shape|the descriptor|result|ok string function set outerHTML 1 e=true c=true
 none|window|shape|on another receiver|result|throws TypeError: Illegal invocation

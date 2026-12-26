@@ -63,6 +63,8 @@
     step('value', 'its toString moves the element', function () { var d = made('<b></b><i></i>'), o = el('div'), b = d.firstChild; return set(b, {toString: function () { o.appendChild(b); return '<p></p>'; }}) + nodes(d) + nodes(o); });
     // what follows
     step('after', 'scripts', function () { var e = kid(stage); set(e, '<script>self.__ran+="s,"<\/script>'); return nodes(stage); });
+    step('after', 'a script in a template, its content cloned in', function () { var e = kid(stage); set(e, '<template><script>self.__ran+="t,"<\/script></template>'); stage.append(stage.firstChild.content.cloneNode(true)); return nodes(stage); });
+    step('after', 'a script in a template, its content moved in', function () { var e = kid(stage); set(e, '<template><script>self.__ran+="t,"<\/script></template>'); stage.append(stage.firstChild.content); return nodes(stage); });
     step('after', 'an event handler attribute', function () { var e = kid(stage); set(e, '<p onclick="self.__ran+=\'c,\'"></p>'); stage.firstChild.click(); return nodes(stage); });
     step('after', 'the mutation records', function () {
         var d = made('one<b></b>two'), o = new MutationObserver(function () {}); o.observe(d, {childList: true, subtree: true, characterData: true});
@@ -81,6 +83,11 @@
     step('after', 'a range inside', function () { var d = made('<i></i><b>text</b><u></u>'), r = document.createRange(); r.setStart(d.children[1].firstChild, 2); r.setEnd(d, 3); set(d.children[1], '<p></p>'); return r.startContainer.nodeName + ' ' + r.startOffset + ' ' + r.endContainer.nodeName + ' ' + r.endOffset; });
     step('after', 'a declarative shadow root', function () { var e = kid(stage); set(e, '<div><template shadowrootmode=open>x</template></div>'); return nodes(stage) + ' root=' + stage.firstChild.shadowRoot; });
     step('after', 'an iframe loads', function () { var e = kid(stage); set(e, '<iframe onload="TTS.log(\'frame loaded\')"></iframe>'); return nodes(stage) + stage.firstChild.contentWindow; });
+    step('after', 'an iframe\'s load moves the parent into another frame', function () {
+        var d = stage.appendChild(made('one<b></b>two')), f = stage.appendChild(el('iframe'));
+        self.away = function () { f.contentDocument.body.append(d); };
+        return set(d.children[0], 'x<iframe onload="away()"></iframe>y') + nodes(d) + ' ' + (d.ownerDocument === document);
+    });
     step('after', 'the focused element', function () { var e = kid(stage, 'input'); e.focus(); set(e, '<input>'); return document.activeElement.localName; });
     // shape
     step('shape', 'the descriptor', function () { var d = Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML'); return typeof d.get + ' ' + d.set.name + ' ' + d.set.length + ' e=' + d.enumerable + ' c=' + d.configurable; });
