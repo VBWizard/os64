@@ -6,8 +6,9 @@
  * for that document and not the next. Each word with refusals is said on
  * the page's record. With frames off a page refused an origin parses with
  * scripts off and gets no host. Values are Chrome 159's (the frames-f3
- * kit's f319 captures). Included by test_yonder_scripts_host.c after the
- * frames sandbox cases, whose helpers it uses. */
+ * kit's f319 captures and its click/c3_sbx.html). Included by
+ * test_yonder_scripts_host.c after the frames sandbox cases, whose
+ * helpers it uses. */
 
 #define CSP_READ "<p id=out>-</p><noscript><p id=n>ns</p></noscript>" \
     "<script>var r;try{r=String(self.origin)+'|'+typeof localStorage.length}catch(e){r=String(self.origin)+'|'+e.name}" \
@@ -331,6 +332,34 @@ static void csp_root_door_cases(const char *mode) {
                            g.stream.active);
                 loop_drop();
             }
+
+    /* Enter in a form with no submit button, its one field required and
+     * empty, without allow-forms: the submission stops before validation,
+     * so no invalid and no submit fire (Chrome 159, kit frames-f3/click
+     * c3_sbx.html, form A), and it says one line. */
+    for (int classic=0;classic<2;classic++) {
+        csp_classic=classic;
+        csp_page(WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC|WAY_SANDBOX_ORIGIN),
+                 "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}</style>"
+                 "<p id=out style=position:absolute;left:300px;top:0>-</p>"
+                 "<form action=/send><input id=f name=q required></form>"
+                 "<script>for(const t of ['invalid','submit'])document.addEventListener(t,function(e){"
+                 "document.getElementById('out').textContent=t;e.preventDefault()},true)</script>");
+        csp_classic=false;
+        bool settled=csp_settled();
+        fi_view();
+        fi_ui_click(50,12);
+        fi_key('\r');
+        (void)csp_settled();
+        unsigned long said=frames_record_times(forms_line);
+        snprintf(what,sizeof(what),"csp sandbox (%s, %s): Enter in a buttonless form's empty required field without "
+                 "allow-forms fires no invalid and no submit, and says one line",mode,classic ? "classic" : "modern");
+        bool ok=settled && said==1 && probe_text_is("out","-") && !g.stream.active;
+        check(ok,what);
+        if (!ok)
+            printf("csp sandbox: %s: said %lu, out [%s], stream %d\n",what,said,probe_text_of("out"),g.stream.active);
+        loop_drop();
+    }
 
     /* A form a person sends from a page whose word refuses it an origin
      * (allow-forms alone) is asked with no Referer, as no origin

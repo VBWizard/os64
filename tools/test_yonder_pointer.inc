@@ -162,7 +162,8 @@ static void pointer_chrome_motion(void)
 {
     for (int capture=0;capture<2;capture++) {
         char html[1000];snprintf(html,sizeof(html),"<!doctype html><style>body{margin:0}#pad{width:100px;height:80px}</style>"
-            "<div id=pad></div><p id=out></p><script>var p=document.getElementById('pad'),log=[];"
+            "<div id=pad></div><p id=out></p><p id=left>-</p><script>var p=document.getElementById('pad'),log=[];"
+            "document.documentElement.onpointerleave=()=>document.getElementById('left').textContent='left';"
             "function note(e){log.push(e.type+':'+(e.target===window?'window':e.target.id||e.target.nodeName));"
             "document.getElementById('out').textContent=log.join('|')}"
             "window.onpointermove=window.onmousemove=note;"
@@ -176,6 +177,9 @@ static void pointer_chrome_motion(void)
         pointer_move(40,610,0);
         check(probe_text_is("out","pointermove:pad|mousemove:pad|pointerout:pad|pointerleave:pad|mouseout:pad|mouseleave:pad"),
               "pointer: idle chrome motion emits viewport exit boundaries without window move events");
+        /* Leaving the view leaves <html> too (kit frames-f3/click
+         * CLICK2_STATE.md § B2): the sample from outside hits nothing. */
+        check(probe_text_is("left","left"),"pointer: idle motion past the view's edge leaves <html>");
         pointer_move(10,10,0);
         check(strstr(probe_text_of("out"),"mouseleave:pad|pointermove:pad|mousemove:pad")!=NULL,
               "pointer: viewport reentry resumes movement");
@@ -298,7 +302,7 @@ static void pointer_clock_classic_cases(void)
  * pointer over none of a page's elements is heard at <html>, never the
  * window, and a press there still lets the focus go (FOCUS.md m10); a
  * Space's click on a checkbox counts no click (T4: detail 0, pointerId -1,
- * pointerType ""), as Chrome 159's does. */
+ * pointerType ""), as Chrome 159's does, and a mouse's click on it one. */
 static void pointer_chrome_targets(void)
 {
     probe_page("<!doctype html><style>body{margin:0;height:100px}</style><input id=t><input id=c type=checkbox>"
@@ -332,6 +336,14 @@ static void pointer_chrome_targets(void)
     inputs_run();
     check(strstr(probe_text_of("out"),"box 0 -1 \"\" true")!=NULL,"pointer targets: a Space's click counts no click");
     if(strstr(probe_text_of("out"),"box 0 -1 \"\" true")==NULL) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    /* The person's click on the same box with the mouse counts one click. */
+    pointer_page_js("log=[];");
+    ui_click_on("c");
+    inputs_run();
+    const char *box=strstr(probe_text_of("out"),"box ");
+    bool one=box!=NULL && strncmp(box,"box 1 ",6)==0 && strstr(box+4,"box ")==NULL;
+    check(one,"pointer targets: a mouse's click on a box counts one click");
+    if(!one) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
     probe_drop();
 }
 /* A page that changes under a still pointer (kit frames-f3/click
