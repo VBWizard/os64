@@ -3593,6 +3593,13 @@ int d_data_transfer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
 bool d_data_transfer_is(JSValueConst value);
 uint32_t d_data_transfer_file_count(JSValueConst owner);
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);
+/* The index'th item of `owner`'s store as the store holds it, for the DOM
+ * host: its kind, its type as kept (`type_length` bytes, the store's own)
+ * and a new reference to its string or File, or undefined past the end.
+ * No script getter reads an item's string as it is kept: getData
+ * normalizes the format it is given, and getAsString answers in a task. */
+JSValue d_data_transfer_entry(JSContext *ctx, JSValueConst owner, uint32_t index, bool *file, const char **type,
+                              size_t *type_length);
 /* A FormData as multipart/form-data (HTML § 4.10.21.8), its type naming
  * the boundary. -1 with an exception pending. */
 int d_form_data_encode(os64_dom_t *dom, JSContext *ctx, JSValueConst form, DBytes *out);

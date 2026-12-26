@@ -652,6 +652,18 @@ JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index)
     return JS_NULL;
 }
 
+JSValue d_data_transfer_entry(JSContext *ctx, JSValueConst owner, uint32_t index, bool *file, const char **type,
+                              size_t *type_length)
+{
+    const DTStore *s = store_of(owner);
+    if (s == NULL || index >= s->count) return JS_UNDEFINED;
+    const DTItem *item = item_of(s->items[index]);
+    *file = item->file;
+    *type = item->type;
+    *type_length = item->type_length;
+    return JS_DupValue(ctx, item->data);
+}
+
 int d_data_transfer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     static const JSClassDef list_class = {.class_name = "DataTransferItemList", .finalizer = list_finalize,

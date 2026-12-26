@@ -4,6 +4,8 @@
  * getContextAttributes, HTMLFrameElement and HTMLFrameSetElement, and
  * DataTransfer as a store a script makes. A worker has none of them
  * (test_dom_worker.inc). */
+JSValue d_data_transfer_entry(JSContext *ctx, JSValueConst owner, uint32_t index, bool *file, const char **type,
+                              size_t *type_length);
 static void dom_shapes_store_refusals(void);
 static void dom_shapes_store_bound(void);
 static void dom_shapes_cases(void)
@@ -229,30 +231,55 @@ static void dom_shapes_cases(void)
  * (data_transfer.c § A CHANGE IS MADE, THEN COMMITTED). An engine refusal
  * is sticky (the runtime's: the page's script is over), so each refusal
  * has a fixture of its own, the verb is called from C with its arguments
- * made beforehand, and the store is read back from C through its own
- * getters and methods, which run no bytecode. A verb that throws leaves
- * the store, its `types` (the same array) and its `files` as before; one
- * that returns leaves them as before or as the same verb leaves a twin
- * store, never a part of either. `uncached` drops `types` first, so the
- * read makes it. */
+ * made beforehand, and the store is read back from C: each item's kind,
+ * type and string or File from the store's own record, and `types` and
+ * `files` through their getters, which run no bytecode. A verb that throws
+ * leaves the store, its `types` (the same array) and its `files` as
+ * before; one that returns leaves them as before or as the same verb
+ * leaves a twin store, never a part of either. The twin's store must read
+ * as the row's `expect`, written out by hand, so a verb that commits the
+ * wrong thing fails even where the twin commits the same wrong thing.
+ * `uncached` drops `types` first, so the read makes it. */
 enum { SV_SET_DATA, SV_ADD_STRING, SV_ADD_FILE, SV_REMOVE, SV_CLEAR, SV_CLEAR_DATA, SV_TYPES, SV_GET_DATA };
 static const struct {
     const char *name;
     int verb, argc;
     const char *a, *b;
     bool uncached, binding;
+    /* The twin's store after the verb (shapes_snap's reading), and the
+     * verb's answer (shapes_put_answer's), NULL for none to compare. The
+     * fixture's store is a text/plain item, a text/uri-list item and a
+     * File item. */
+    const char *expect, *answer;
 } kStoreVerbs[] = {
-    {"setData, a new format", SV_SET_DATA, 2, "t-new", "fresh", false, false},
-    {"setData, a format held", SV_SET_DATA, 2, "Text", "replaced", false, false},
-    {"items.add, a string", SV_ADD_STRING, 2, "s", "T2", false, false},
-    {"items.add, a File", SV_ADD_FILE, 1, NULL, NULL, false, false},
-    {"items.remove", SV_REMOVE, 1, NULL, NULL, false, false},
-    {"items.clear", SV_CLEAR, 0, NULL, NULL, false, false},
-    {"clearData()", SV_CLEAR_DATA, 0, NULL, NULL, false, false},
-    {"clearData(format)", SV_CLEAR_DATA, 1, "text/plain", NULL, false, false},
-    {"types, made again after a change", SV_TYPES, 0, NULL, NULL, true, false},
-    {"getData('url')", SV_GET_DATA, 1, "url", NULL, false, false},
-    {"getData('url'), the binding's allocations", SV_GET_DATA, 1, "url", NULL, false, true},
+    {"setData, a new format", SV_SET_DATA, 2, "t-new", "fresh", false, false,
+     "s text/plain=old|s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|s t-new=fresh|"
+     "types 4|text/plain|text/uri-list|t-new|Files|files 1|f.txt|", "undefined|"},
+    {"setData, a format held", SV_SET_DATA, 2, "Text", "replaced", false, false,
+     "s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|s text/plain=replaced|"
+     "types 3|text/uri-list|text/plain|Files|files 1|f.txt|", "undefined|"},
+    {"items.add, a string", SV_ADD_STRING, 2, "s", "T2", false, false,
+     "s text/plain=old|s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|s T2=s|"
+     "types 4|text/plain|text/uri-list|T2|Files|files 1|f.txt|", "[object DataTransferItem]|"},
+    {"items.add, a File", SV_ADD_FILE, 1, NULL, NULL, false, false,
+     "s text/plain=old|s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|f text/y=g.txt|"
+     "types 3|text/plain|text/uri-list|Files|files 2|f.txt|g.txt|", "[object DataTransferItem]|"},
+    {"items.remove", SV_REMOVE, 1, NULL, NULL, false, false,
+     "s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|types 2|text/uri-list|Files|files 1|f.txt|", "undefined|"},
+    {"items.clear", SV_CLEAR, 0, NULL, NULL, false, false, "types 0|files 0|", "undefined|"},
+    {"clearData()", SV_CLEAR_DATA, 0, NULL, NULL, false, false, "f text/x=f.txt|types 1|Files|files 1|f.txt|",
+     "undefined|"},
+    {"clearData(format)", SV_CLEAR_DATA, 1, "text/plain", NULL, false, false,
+     "s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|types 2|text/uri-list|Files|files 1|f.txt|", "undefined|"},
+    {"types, made again after a change", SV_TYPES, 0, NULL, NULL, true, false,
+     "s text/plain=old|s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|"
+     "types 3|text/plain|text/uri-list|Files|files 1|f.txt|", "text/plain|text/uri-list|Files|"},
+    {"getData('url')", SV_GET_DATA, 1, "url", NULL, false, false,
+     "s text/plain=old|s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|"
+     "types 3|text/plain|text/uri-list|Files|files 1|f.txt|", "https://a.test/x|"},
+    {"getData('url'), the binding's allocations", SV_GET_DATA, 1, "url", NULL, false, true,
+     "s text/plain=old|s text/uri-list=#c\nhttps://a.test/x|f text/x=f.txt|"
+     "types 3|text/plain|text/uri-list|Files|files 1|f.txt|", "https://a.test/x|"},
 };
 
 /* `value` as a string appended to `out` (cap bytes), "?" when it is none. */
@@ -284,44 +311,36 @@ static void shapes_put_answer(JSContext *ctx, char *out, size_t cap, JSValueCons
     }
 }
 
-/* A store read from C: its items' kinds, types, strings and Files, then
- * `types` and `files`, into `out`. */
+/* A store read from C into `out`: each item from the store's own record as
+ * "s <type>=<string>|" or "f <type>=<File's name>|" (a File item's type is
+ * its File's), then `types` as "types <length>|" and its elements, then
+ * `files` as "files <length>|" and each File's name. */
 static void shapes_snap(JSContext *ctx, JSValueConst dt, char *out, size_t cap)
 {
     out[0] = '\0';
-    JSValue items = JS_GetPropertyStr(ctx, dt, "items"), get = JS_GetPropertyStr(ctx, dt, "getData");
-    uint32_t n = 0;
-    JSValue length = JS_GetPropertyStr(ctx, items, "length");
-    JS_ToUint32(ctx, &n, length);
-    JS_FreeValue(ctx, length);
-    for (uint32_t i = 0; i < n; i++) {
-        JSValue item = JS_GetPropertyUint32(ctx, items, i);
-        JSValue kind = JS_GetPropertyStr(ctx, item, "kind"), type = JS_GetPropertyStr(ctx, item, "type");
-        shapes_put(ctx, out, cap, kind);
-        shapes_put(ctx, out, cap, type);
-        const char *k = JS_ToCString(ctx, kind);
-        if (k != NULL && strcmp(k, "file") == 0) {
-            JSValue as = JS_GetPropertyStr(ctx, item, "getAsFile");
-            JSValue file = JS_Call(ctx, as, item, 0, NULL);
-            JSValue name = JS_GetPropertyStr(ctx, file, "name");
+    for (uint32_t i = 0;; i++) {
+        bool file = false;
+        const char *type = NULL;
+        size_t type_length = 0;
+        JSValue data = d_data_transfer_entry(ctx, dt, i, &file, &type, &type_length);
+        if (JS_IsUndefined(data)) break;
+        size_t used = strlen(out);
+        snprintf(out + used, cap - used, "%s %.*s=", file ? "f" : "s", (int)type_length, type);
+        if (file) {
+            JSValue name = JS_GetPropertyStr(ctx, data, "name");
             shapes_put(ctx, out, cap, name);
             JS_FreeValue(ctx, name);
-            JS_FreeValue(ctx, file);
-            JS_FreeValue(ctx, as);
         } else {
-            JSValue data = JS_Call(ctx, get, dt, 1, (JSValueConst *)&type);
             shapes_put(ctx, out, cap, data);
-            JS_FreeValue(ctx, data);
         }
-        if (k != NULL) JS_FreeCString(ctx, k);
-        JS_FreeValue(ctx, kind);
-        JS_FreeValue(ctx, type);
-        JS_FreeValue(ctx, item);
+        JS_FreeValue(ctx, data);
     }
     JSValue types = JS_GetPropertyStr(ctx, dt, "types");
     JSValue count_types = JS_GetPropertyStr(ctx, types, "length");
     uint32_t t = 0;
     JS_ToUint32(ctx, &t, count_types);
+    size_t used = strlen(out);
+    snprintf(out + used, cap - used, "types ");
     shapes_put(ctx, out, cap, count_types);
     JS_FreeValue(ctx, count_types);
     for (uint32_t i = 0; i < t; i++) {
@@ -333,6 +352,8 @@ static void shapes_snap(JSContext *ctx, JSValueConst dt, char *out, size_t cap)
     uint32_t m = 0;
     JSValue count = JS_GetPropertyStr(ctx, files, "length");
     JS_ToUint32(ctx, &m, count);
+    used = strlen(out);
+    snprintf(out + used, cap - used, "files ");
     shapes_put(ctx, out, cap, count);
     JS_FreeValue(ctx, count);
     for (uint32_t i = 0; i < m; i++) {
@@ -344,8 +365,6 @@ static void shapes_snap(JSContext *ctx, JSValueConst dt, char *out, size_t cap)
     }
     JS_FreeValue(ctx, files);
     JS_FreeValue(ctx, types);
-    JS_FreeValue(ctx, get);
-    JS_FreeValue(ctx, items);
 }
 
 /* The store's `types` dropped, its items as they were: an item added and
@@ -455,6 +474,9 @@ static bool shapes_refuse(size_t row, size_t at, bool *whole)
         char a[256] = "", b[256] = "";
         if (!threw) shapes_put_answer(ctx, a, sizeof(a), got);
         shapes_put_answer(ctx, b, sizeof(b), want);
+        /* The twin, which nothing refused, did what the row says. */
+        bool as_written = strcmp(after, kStoreVerbs[row].expect) == 0 &&
+            (kStoreVerbs[row].answer == NULL || strcmp(b, kStoreVerbs[row].answer) == 0);
         if (met) {
             /* A refusal the verb met throws and leaves everything as it was;
              * one that fell on an allocation the call survives (the
@@ -463,12 +485,12 @@ static bool shapes_refuse(size_t row, size_t at, bool *whole)
             bool kept = strcmp(now, before) == 0 && (same_types || kStoreVerbs[row].uncached);
             bool finished = strcmp(now, after) == 0 &&
                 (strcmp(a, b) == 0 || (kStoreVerbs[row].verb == SV_GET_DATA && strcmp(a, "|") == 0));
-            *whole = same_files && (threw ? kept : (kept || finished));
+            *whole = as_written && same_files && (threw ? kept : (kept || finished));
         } else {
-            *whole = !threw && strcmp(now, after) == 0 && strcmp(a, b) == 0 && same_files;
+            *whole = as_written && !threw && strcmp(now, after) == 0 && strcmp(a, b) == 0 && same_files;
         }
-        if (!*whole) fprintf(stderr, "shapes refusal %s at %zu: before %s\n  after %s\n  now %s\n",
-                             kStoreVerbs[row].name, at, before, after, now);
+        if (!*whole) fprintf(stderr, "shapes refusal %s at %zu: before %s\n  after %s\n  now %s\n  answer %s\n",
+                             kStoreVerbs[row].name, at, before, after, now, b);
         JS_FreeValue(ctx, types);
         JS_FreeValue(ctx, files);
         JS_FreeValue(ctx, got);
