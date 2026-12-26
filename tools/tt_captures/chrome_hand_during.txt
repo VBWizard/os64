@@ -20,6 +20,10 @@ req|window|during|a script at prepare: its text changed|result|ok undefined unde
 req|window|during|a script at prepare: its text changed|calls|later script(parent.TTS.log('ran 1')) ; later ran 1 ; later answer: string parent.TTS.log('ran 2')
 req|window|during|a script at prepare: connected again inside|result|ok undefined undefined
 req|window|during|a script at prepare: connected again inside|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later ran ; later answer: number 2
+req|window|during|a script at prepare: connected again inside, two deep|result|ok undefined undefined
+req|window|during|a script at prepare: connected again inside, two deep|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later ran ; later ran ; later answer: number 3
+req|window|during|a script at prepare: connected again inside, refused outside|result|ok undefined undefined
+req|window|during|a script at prepare: connected again inside, refused outside|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later answer: number 2 ; later heard HTMLScriptElement text\pparent.TTS.log('ran')
 req|window|during|innerHTML: its own iframe removed|result|ok undefined undefined
 req|window|during|innerHTML: its own iframe removed|calls|later html(x) ; later answer: string x!
 req|window|during|innerHTML: its own iframe removed, null answered|result|ok undefined undefined
@@ -44,6 +48,8 @@ req|window|during|innerHTML: the element adopted by the parent|result|ok undefin
 req|window|during|innerHTML: the element adopted by the parent|calls|later html(x) ; later answer: string x! ours=false
 req|window|during|innerHTML: adopted, null answered|result|ok undefined undefined
 req|window|during|innerHTML: adopted, null answered|calls|later html(x) ; later answer: throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px
+req|window|during|innerHTML: adopted by a document with no policy, null answered|result|ok undefined undefined
+req|window|during|innerHTML: adopted by a document with no policy, null answered|calls|later html(x) ; later answer: throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px
 req|window|during|a script at prepare: adopted and connected in the parent|result|ok undefined undefined
 req|window|during|a script at prepare: adopted and connected in the parent|calls|later script(top.TTS.log('ran in '+(self===top?'the parent':'the frame'))) ; later ran in the parent ; later answer: string ours=false
 req|window|during|innerHTML: the same sink, three deep|result|ok undefined undefined

@@ -995,7 +995,7 @@ static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JS
     /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 6). */
     if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Document parseHTMLUnsafe", &text))
         return JS_EXCEPTION;
-    if (d_html_options(ctx, argc, argv) < 0) {
+    if (d_html_options(ctx, "parseHTMLUnsafe", "Document", argc, argv) < 0) {
         d_string_free(dom, &text);
         return JS_EXCEPTION;
     }

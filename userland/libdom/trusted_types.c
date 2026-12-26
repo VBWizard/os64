@@ -176,6 +176,13 @@ static JSValue value_new(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSV
     return object;
 }
 
+/* The brand alone: no property of the object is read, so nothing a page
+ * put on it or on its prototype is heard. */
+bool d_trusted_parser_options(JSValueConst value)
+{
+    return JS_IsObject(value) && JS_GetClassID(value) == os64_js_class_id(&options_slot);
+}
+
 /* ── What a sink and the engine read ───────────────────────────────── */
 
 JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink)
@@ -211,7 +218,7 @@ static JSValue host_code(JSContext *ctx, JSValueConst object, void *opaque)
 
 /* A TypeError from member `op` of `interface`: under the V8 dialect with
  * Blink's prefix, otherwise the reason alone. */
-static JSValue failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason)
+JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason)
 {
     if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) return JS_ThrowTypeError(ctx, "%s", reason);
     return JS_ThrowTypeError(ctx, "Failed to execute '%s' on '%s': %s", op, interface, reason);
@@ -222,7 +229,7 @@ static JSValue too_few(JSContext *ctx, const char *op, const char *interface, in
     char reason[96];
     os64_snprintf(reason, sizeof(reason), "%d argument%s required, but only %d present.", needed,
                   needed == 1 ? "" : "s", argc);
-    return failed_to(ctx, op, interface, reason);
+    return d_failed_to(ctx, op, interface, reason);
 }
 
 /* ── The policy ────────────────────────────────────────────────────── */
@@ -246,7 +253,7 @@ static JSValue policy_call(JSContext *ctx, DTrustedPolicy *policy, int callback,
         os64_snprintf(reason, sizeof(reason), "Policy %s's TrustedTypePolicyOptions did not specify a '%s' member.",
                       name, op);
         JS_FreeCString(ctx, name);
-        return failed_to(ctx, op, "TrustedTypePolicy", reason);
+        return d_failed_to(ctx, op, "TrustedTypePolicy", reason);
     }
     int count = argc > 1 ? argc : 1;
     JSValueConst *args = js_malloc(ctx, sizeof(JSValueConst) * (size_t)count);
@@ -289,19 +296,20 @@ static JSValue policy_create(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *po
     return value_new(dom, ctx, kind, text);
 }
 
-/* createParserOptions(options), Window only: SetHTMLUnsafeOptions in and
- * out. That dictionary's one member is a sanitizer, which yonder refuses
- * (d_html_options_value, DEBTS.md), so a dictionary that converts holds
- * nothing: the callback is handed a new empty one, as Chrome hands it a
- * new dictionary (tools/tt_captures/README, the one-off pages), and its
- * answer, once that converts, is a TrustedHTMLParserOptions with no
- * record. A value that is no dictionary is refused in createParserOptions'
- * words (the one-off pages' capture). */
+/* createParserOptions(options, ...), Window only: SetHTMLUnsafeOptions in
+ * and out, the other arguments handed on as given. Of that dictionary's
+ * members yonder refuses `sanitizer` (d_html_options_value) and does not
+ * read `runScripts` (DEBTS.md has both), so one that converts holds
+ * nothing: the callback is handed a new empty dictionary, and its answer,
+ * once that converts, is a TrustedHTMLParserOptions with no record. Given
+ * or answered, an options object a policy made is a plain dictionary here,
+ * its `sanitizer` read like any object's. A value that is no dictionary is
+ * refused in createParserOptions' words (the one-off pages' capture). */
 static int parser_options_value(JSContext *ctx, JSValueConst value)
 {
     if (!JS_IsUndefined(value) && !JS_IsNull(value) && !JS_IsObject(value)) {
-        failed_to(ctx, "createParserOptions", "TrustedTypePolicy",
-                  "The provided value is not of type 'SetHTMLUnsafeOptions'.");
+        d_failed_to(ctx, "createParserOptions", "TrustedTypePolicy",
+                    "The provided value is not of type 'SetHTMLUnsafeOptions'.");
         return -1;
     }
     return d_html_options_value(ctx, value);
@@ -313,7 +321,7 @@ static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPo
     if (parser_options_value(ctx, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
     JSValue given = JS_NewObject(ctx);
     if (JS_IsException(given)) return given;
-    JSValue answer = policy_call(ctx, policy, CB_PARSER_OPTIONS, given, 1, NULL);
+    JSValue answer = policy_call(ctx, policy, CB_PARSER_OPTIONS, given, argc, argv);
     JS_FreeValue(ctx, given);
     if (JS_IsException(answer)) return answer;
     int converted = parser_options_value(ctx, answer);
@@ -348,7 +356,7 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
     bool failed = JS_IsException(policy->name);
     JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
     if (!failed && !JS_IsUndefined(options) && !JS_IsNull(options) && !JS_IsObject(options)) {
-        failed_to(ctx, op, interface, "The provided value is not of type 'TrustedTypePolicyOptions'.");
+        d_failed_to(ctx, op, interface, "The provided value is not of type 'TrustedTypePolicyOptions'.");
         failed = true;
     }
     for (int i = 0; !failed && JS_IsObject(options) && i < CB_COUNT; i++) {
@@ -361,7 +369,7 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
             os64_snprintf(reason, sizeof(reason),
                           "Failed to read the '%s' property from 'TrustedTypePolicyOptions': The given value is "
                           "not a function.", kCallbackNames[i]);
-            failed_to(ctx, op, interface, reason);
+            d_failed_to(ctx, op, interface, reason);
             failed = true;
         } else {
             policy->callbacks[i] = callback;
@@ -378,7 +386,7 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
         if (name != NULL) JS_FreeCString(ctx, name);
     }
     if (!failed && is_default && !JS_IsNull(factory->default_policy)) {
-        failed_to(ctx, op, interface, "Policy with name \"default\" already exists.");
+        d_failed_to(ctx, op, interface, "Policy with name \"default\" already exists.");
         failed = true;
     }
     JSValue object = failed ? JS_EXCEPTION : object_new(dom, ctx, "TrustedTypePolicy", &policy_slot, policy);
@@ -407,24 +415,43 @@ static const char kHtmlNs[] = "http://www.w3.org/1999/xhtml", kSvgNs[] = "http:/
 /* An element namespace as the table tells them apart. */
 enum { NS_HTML, NS_SVG, NS_MATHML, NS_OTHER };
 
-/* A name the table could hold: `text` lowercased into `out` when asked,
- * false when it is longer than any name the table has or holds a NUL. */
-static bool table_name(const char *text, size_t length, bool lower, char *out, size_t size)
+/* A name as a caller gave it, a string of any length and any bytes, and
+ * whether ASCII upper case in it counts as lower. It is compared where it
+ * lies, whole: a name longer than a row's, or one with a NUL in it, is
+ * another name, and so matches no row for a name of its own, while the rows
+ * for every element (`*`, and the handler attributes) never look at it. */
+typedef struct {
+    const char *text;
+    size_t length;
+    bool fold;
+} DTypeName;
+
+/* `name` against a table's string: below 0, 0 or above it, as os64_strcmp
+ * orders them. */
+static int name_order(DTypeName name, const char *row)
 {
-    if (length >= size || os64_strlen(text) != length) return false;
-    for (size_t i = 0; i <= length; i++)
-        out[i] = lower && text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + 32) : text[i];
-    return true;
+    for (size_t i = 0; i < name.length; i++) {
+        unsigned char c = (unsigned char)name.text[i], r = (unsigned char)row[i];
+        if (r == 0) return 1;
+        if (name.fold && c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        if (c != r) return c < r ? -1 : 1;
+    }
+    return row[name.length] == 0 ? 0 : -1;
+}
+
+static bool name_is(DTypeName name, const char *row)
+{
+    return name_order(name, row) == 0;
 }
 
 /* Whether `name` is one of the event-handler attributes Chrome knows (D5),
  * by halving the generated list, which is sorted. */
-static bool is_handler(const char *name)
+static bool is_handler(DTypeName name)
 {
     size_t low = 0, high = sizeof(kTrustedHandlers) / sizeof(kTrustedHandlers[0]);
     while (low < high) {
         size_t middle = low + (high - low) / 2;
-        int order = os64_strcmp(name, kTrustedHandlers[middle]);
+        int order = name_order(name, kTrustedHandlers[middle]);
         if (order == 0) return true;
         if (order < 0) high = middle;
         else low = middle + 1;
@@ -466,11 +493,17 @@ static int type_args(JSContext *ctx, int argc, JSValueConst *argv, int count, DT
     return 0;
 }
 
-static int element_ns(const char *ns)
+/* Argument `i` as a name; `text` is NULL for a namespace not given. */
+static DTypeName type_arg(const DTypeArgs *args, int i, bool fold)
 {
-    if (ns == NULL || os64_streq(ns, kHtmlNs)) return NS_HTML;
-    if (os64_streq(ns, kSvgNs)) return NS_SVG;
-    return os64_streq(ns, kMathNs) ? NS_MATHML : NS_OTHER;
+    return (DTypeName){args->text[i], args->length[i], fold};
+}
+
+static int element_ns(DTypeName ns)
+{
+    if (ns.text == NULL || name_is(ns, kHtmlNs)) return NS_HTML;
+    if (name_is(ns, kSvgNs)) return NS_SVG;
+    return name_is(ns, kMathNs) ? NS_MATHML : NS_OTHER;
 }
 
 static bool row_ns(DTrustedNs row, int ns)
@@ -485,19 +518,20 @@ static JSValue kind_name(JSContext *ctx, DTrustedKind kind)
 }
 
 /* The kind an attribute takes (§ 2.3.2's "get Trusted Type data for
- * attribute"), or -1: `tag` and `name` lowercased, `attr_ns` NULL for no
- * namespace. With no attribute namespace an event-handler attribute of an
- * HTML, SVG or MathML element is a TrustedScript: the capture answers it
- * for an element in no namespace given (the HTML namespace) and null for
- * one in another namespace, whose element has no event handlers. Then the
- * table's rows; an SVG script's `href` also in XLink's namespace. */
-static int attribute_kind(const char *tag, int ns, const char *attr_ns, const char *name)
+ * attribute"), or -1: `tag` and `name` folded as their caller folds them,
+ * `attr_ns` with no text for no namespace. With no attribute namespace an
+ * event-handler attribute of an HTML, SVG or MathML element is a
+ * TrustedScript: the capture answers it for an element in no namespace
+ * given (the HTML namespace) and null for one in another namespace, whose
+ * element has no event handlers. Then the table's rows; an SVG script's
+ * `href` also in XLink's namespace. */
+static int attribute_kind(DTypeName tag, int ns, DTypeName attr_ns, DTypeName name)
 {
-    if (attr_ns == NULL && ns != NS_OTHER && is_handler(name)) return D_TRUSTED_SCRIPT;
+    if (attr_ns.text == NULL && ns != NS_OTHER && is_handler(name)) return D_TRUSTED_SCRIPT;
     for (size_t i = 0; i < sizeof(kTrustedAttributes) / sizeof(kTrustedAttributes[0]); i++) {
         const DTrustedRow *row = &kTrustedAttributes[i];
-        if (os64_streq(row->element, tag) && row_ns(row->ns, ns) && os64_streq(row->name, name) &&
-            (attr_ns == NULL || (row->ns == D_TRUSTED_NS_SVG && os64_streq(attr_ns, kXlinkNs))))
+        if (name_is(tag, row->element) && row_ns(row->ns, ns) && name_is(name, row->name) &&
+            (attr_ns.text == NULL || (row->ns == D_TRUSTED_NS_SVG && name_is(attr_ns, kXlinkNs))))
             return row->kind;
     }
     return -1;
@@ -511,11 +545,8 @@ static JSValue get_attribute_type(JSContext *ctx, int argc, JSValueConst *argv)
     if (argc < 2) return too_few(ctx, "getAttributeType", "TrustedTypePolicyFactory", 2, argc);
     DTypeArgs args;
     if (type_args(ctx, argc, argv, 4, &args) < 0) return JS_EXCEPTION;
-    char tag[48], name[48];
-    int kind = -1;
-    if (table_name(args.text[0], args.length[0], true, tag, sizeof(tag)) &&
-        table_name(args.text[1], args.length[1], true, name, sizeof(name)))
-        kind = attribute_kind(tag, element_ns(args.text[2]), args.text[3], name);
+    int kind = attribute_kind(type_arg(&args, 0, true), element_ns(type_arg(&args, 2, false)),
+                              type_arg(&args, 3, false), type_arg(&args, 1, true));
     type_args_free(ctx, &args);
     return kind < 0 ? JS_NULL : kind_name(ctx, (DTrustedKind)kind);
 }
@@ -541,17 +572,14 @@ static JSValue get_property_type(JSContext *ctx, int argc, JSValueConst *argv)
     if (argc < 2) return too_few(ctx, "getPropertyType", "TrustedTypePolicyFactory", 2, argc);
     DTypeArgs args;
     if (type_args(ctx, argc, argv, 3, &args) < 0) return JS_EXCEPTION;
-    char tag[48], name[48];
+    DTypeName tag = type_arg(&args, 0, true), name = type_arg(&args, 1, false);
+    int ns = element_ns(type_arg(&args, 2, false));
     JSValue answer = JS_NULL;
-    if (table_name(args.text[0], args.length[0], true, tag, sizeof(tag)) &&
-        table_name(args.text[1], args.length[1], false, name, sizeof(name))) {
-        int ns = element_ns(args.text[2]);
-        for (size_t i = 0; JS_IsNull(answer) && i < sizeof(kTrustedProperties) / sizeof(kTrustedProperties[0]); i++) {
-            const DTrustedRow *row = &kTrustedProperties[i];
-            if ((os64_streq(row->element, "*") || os64_streq(row->element, tag)) && row_ns(row->ns, ns) &&
-                os64_streq(row->name, name))
-                answer = kind_name(ctx, row->kind);
-        }
+    for (size_t i = 0; JS_IsNull(answer) && i < sizeof(kTrustedProperties) / sizeof(kTrustedProperties[0]); i++) {
+        const DTrustedRow *row = &kTrustedProperties[i];
+        if ((os64_streq(row->element, "*") || name_is(tag, row->element)) && row_ns(row->ns, ns) &&
+            name_is(name, row->name))
+            answer = kind_name(ctx, row->kind);
     }
     type_args_free(ctx, &args);
     return answer;

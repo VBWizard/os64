@@ -84,6 +84,22 @@
             ev('tostring', 'String(value) with toString replaced', function () { return String(t); });
             B.TrustedScript.prototype.toString = keep; B.TrustedHTML.prototype.toString = keepH;
         })();
+        (function () {
+            // Parser options made by A's policy, given to the window's methods:
+            // known by their brand, no property of theirs read.
+            var qa = A.trustedTypes.createPolicy('options', {createParserOptions: function () { return {}; }}), read = [], hB = pb.createHTML('<i>o</i>');
+            function thrower(o) { Object.defineProperty(o, 'sanitizer', {get: function () { read.push('sanitizer'); throw new RangeError('read'); }}); return o; }
+            function used(f) { read = []; try { return f() + ' / read: ' + (read.join(', ') || '(none)'); } catch (e) { return 'threw ' + e.name + ' / read: ' + read.join(', '); } }
+            [['Element.setHTMLUnsafe', function (o) { var e = B.document.createElement('div'); e.setHTMLUnsafe(hB, o); return e.innerHTML; }],
+             ['ShadowRoot.setHTMLUnsafe', function (o) { var r = B.document.createElement('div').attachShadow({mode: 'open'}); r.setHTMLUnsafe(hB, o); return r.innerHTML; }],
+             ['Document.parseHTMLUnsafe', function (o) { return B.Document.parseHTMLUnsafe(hB, o).body.innerHTML; }],
+             ['Element.appendHTMLUnsafe', function (o) { var e = B.document.createElement('div'); e.appendHTMLUnsafe(hB, o); return e.innerHTML; }],
+             ['Text.beforeHTMLUnsafe', function (o) { var e = B.document.createElement('div'), t = e.appendChild(B.document.createTextNode('t')); t.beforeHTMLUnsafe(hB, o); return e.innerHTML; }]
+            ].forEach(function (m) {
+                ev('options', m[0] + '(A trusted options, sanitizer getter throws)', function () { return used(function () { return m[1](thrower(qa.createParserOptions())); }); });
+                ev('options', m[0] + '(A plain dictionary, sanitizer getter throws)', function () { return used(function () { return m[1](thrower(new A.Object())); }); });
+            });
+        })();
         ev('spve', 'control: new Event bubbles,cancelable,composed given false', function () { var e = new Event('x', {bubbles: false, cancelable: false, composed: false}); return [e.bubbles, e.cancelable, e.composed].join(','); });
         ev('spve', 'control: new Event bubbles,cancelable,composed given true', function () { var e = new Event('x', {bubbles: true, cancelable: true, composed: true}); return [e.bubbles, e.cancelable, e.composed].join(','); });
         ['bubbles', 'cancelable', 'composed'].forEach(function (m) {

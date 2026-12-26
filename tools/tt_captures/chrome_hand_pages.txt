@@ -20,3 +20,340 @@ strings|div innerHTML TrustedHTML = kept-html
 strings|createPolicy default NUL x = "default\u0000x" defaultPolicy null
 strings|createPolicy default after it = default default
 strings|SecurityPolicyViolationEvent disposition enforce NUL x throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'enforce\0x' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
+lookups|property x-45 innerHTML = TrustedHTML
+lookups|property x-45 outerHTML = TrustedHTML
+lookups|property X-45 upper case innerHTML = TrustedHTML
+lookups|attribute x-45 onclick = TrustedScript
+lookups|attribute x-45 src = null
+lookups|property x-46 innerHTML = TrustedHTML
+lookups|property x-46 outerHTML = TrustedHTML
+lookups|property X-46 upper case innerHTML = TrustedHTML
+lookups|attribute x-46 onclick = TrustedScript
+lookups|attribute x-46 src = null
+lookups|property x-47 innerHTML = TrustedHTML
+lookups|property x-47 outerHTML = TrustedHTML
+lookups|property X-47 upper case innerHTML = TrustedHTML
+lookups|attribute x-47 onclick = TrustedScript
+lookups|attribute x-47 src = null
+lookups|property x-200 innerHTML = TrustedHTML
+lookups|property x-200 outerHTML = TrustedHTML
+lookups|property X-200 upper case innerHTML = TrustedHTML
+lookups|attribute x-200 onclick = TrustedScript
+lookups|attribute x-200 src = null
+lookups|property x-5000 innerHTML = TrustedHTML
+lookups|property x-5000 outerHTML = TrustedHTML
+lookups|property X-5000 upper case innerHTML = TrustedHTML
+lookups|attribute x-5000 onclick = TrustedScript
+lookups|attribute x-5000 src = null
+lookups|property script then 60 letters, src = null
+lookups|attribute script then 60 letters, src = null
+lookups|attribute iframe then 60 letters, srcdoc = null
+lookups|property x-60 innerHTML, svg = TrustedHTML
+lookups|property x-60 innerHTML, other namespace = TrustedHTML
+lookups|attribute x-60 onclick, svg = TrustedScript
+lookups|attribute x-60 onclick, mathml = TrustedScript
+lookups|attribute x-60 onclick, other namespace = null
+lookups|property empty tag innerHTML = TrustedHTML
+lookups|attribute empty tag onclick = TrustedScript
+lookups|property tag x NUL y innerHTML = TrustedHTML
+lookups|attribute tag x NUL y onclick = TrustedScript
+lookups|property tag script NUL src = null
+lookups|attribute tag script NUL src = null
+lookups|property tag beyond ASCII innerHTML = TrustedHTML
+lookups|property tag SCRİPT src = null
+lookups|attribute on then 60 letters = null
+lookups|attribute onclick then 60 letters = null
+lookups|attribute onclick NUL = null
+lookups|attribute onclick NUL more = null
+lookups|attribute ONCLICK = TrustedScript
+lookups|attribute ONCLICK, svg = TrustedScript
+lookups|attribute src NUL of script = null
+lookups|attribute src then 60 letters of script = null
+lookups|attribute on = null
+lookups|attribute empty attribute = null
+lookups|attribute the longest handler of the table = TrustedScript
+lookups|attribute the longest handler and one letter = null
+lookups|property innerHTML NUL = null
+lookups|property innerHTML then 60 letters = null
+lookups|property INNERHTML = null
+lookups|property empty property = null
+lookups|attribute script src, html namespace = TrustedScriptURL
+lookups|attribute script src, html namespace NUL = null
+lookups|attribute script src, html namespace NUL more = null
+lookups|attribute script src, html namespace upper case = null
+lookups|attribute script src, html namespace then 5000 = null
+lookups|attribute script href, svg namespace NUL = null
+lookups|attribute script href, svg namespace then 5000 = null
+lookups|attribute div onclick, mathml namespace NUL = null
+lookups|attribute script href, svg, xlink = TrustedScriptURL
+lookups|attribute script href, svg, xlink NUL = null
+lookups|attribute script href, svg, xlink then 5000 = null
+lookups|attribute script href, svg, xlink upper case = null
+lookups|attribute div onclick, html, 5000 letters = null
+lookups|attribute div onclick, html, NUL = null
+lookups|property script src, html namespace NUL = null
+lookups|property div innerHTML, html namespace NUL = TrustedHTML
+lookups|property script src, namespace of NUL = null
+lookups|mapping, namespace of NUL = null
+lookups|mapping, 5000 letters = null
+arguments|createHTML() throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+arguments|createHTML(one) = string text
+arguments|createHTML(one) saw createHTML this undefined args 1: string one
+arguments|createHTML(one, two) = string text
+arguments|createHTML(one, two) saw createHTML this undefined args 2: string one, number 2
+arguments|createHTML(one, two, three) = string text
+arguments|createHTML(one, two, three) saw createHTML this undefined args 3: string one, [object Object]{mine}, null
+arguments|createHTML(one, undefined) = string text
+arguments|createHTML(one, undefined) saw createHTML this undefined args 2: string one, undefined
+arguments|createHTML(five) = string text
+arguments|createHTML(five) saw createHTML this undefined args 5: string one, symbol Symbol(Symbol.iterator), [object Array]{0,1,length}, function function f() {}, number 5
+arguments|createHTML(objects) = string text
+arguments|createHTML(objects) saw first converted ; createHTML this undefined args 2: string first, [object Object]{toString}
+arguments|createHTML.length = number 1
+arguments|createScript() throws TypeError: Failed to execute 'createScript' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+arguments|createScript(one) = string text
+arguments|createScript(one) saw createScript this undefined args 1: string one
+arguments|createScript(one, two) = string text
+arguments|createScript(one, two) saw createScript this undefined args 2: string one, number 2
+arguments|createScript(one, two, three) = string text
+arguments|createScript(one, two, three) saw createScript this undefined args 3: string one, [object Object]{mine}, null
+arguments|createScript(one, undefined) = string text
+arguments|createScript(one, undefined) saw createScript this undefined args 2: string one, undefined
+arguments|createScript(five) = string text
+arguments|createScript(five) saw createScript this undefined args 5: string one, symbol Symbol(Symbol.iterator), [object Array]{0,1,length}, function function f() {}, number 5
+arguments|createScript(objects) = string text
+arguments|createScript(objects) saw first converted ; createScript this undefined args 2: string first, [object Object]{toString}
+arguments|createScript.length = number 1
+arguments|createScriptURL() throws TypeError: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+arguments|createScriptURL(one) = string text
+arguments|createScriptURL(one) saw createScriptURL this undefined args 1: string one
+arguments|createScriptURL(one, two) = string text
+arguments|createScriptURL(one, two) saw createScriptURL this undefined args 2: string one, number 2
+arguments|createScriptURL(one, two, three) = string text
+arguments|createScriptURL(one, two, three) saw createScriptURL this undefined args 3: string one, [object Object]{mine}, null
+arguments|createScriptURL(one, undefined) = string text
+arguments|createScriptURL(one, undefined) saw createScriptURL this undefined args 2: string one, undefined
+arguments|createScriptURL(five) = string text
+arguments|createScriptURL(five) saw createScriptURL this undefined args 5: string one, symbol Symbol(Symbol.iterator), [object Array]{0,1,length}, function function f() {}, number 5
+arguments|createScriptURL(objects) = string text
+arguments|createScriptURL(objects) saw first converted ; createScriptURL this undefined args 2: string first, [object Object]{toString}
+arguments|createScriptURL.length = number 1
+arguments|createParserOptions() = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions() saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions(undefined) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions(undefined) saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions({}) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions({}) saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions({mine}, two) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions({mine}, two) saw createParserOptions this undefined args 2: [object Object]{runScripts}, number 2
+arguments|createParserOptions({}, two, three) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions({}, two, three) saw createParserOptions this undefined args 3: [object Object]{runScripts}, [object Object]{mine}, null
+arguments|createParserOptions({}, undefined) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions({}, undefined) saw createParserOptions this undefined args 2: [object Object]{runScripts}, undefined
+arguments|createParserOptions(null, five) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions(null, five) saw createParserOptions this undefined args 5: [object Object]{runScripts}, symbol Symbol(Symbol.iterator), [object Array]{0,1,length}, function function f() {}, number 5
+arguments|createParserOptions(undefined, two) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions(undefined, two) saw createParserOptions this undefined args 2: [object Object]{runScripts}, number 2
+arguments|createParserOptions(5, two) throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+arguments|createParserOptions({}, object) = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions({}, object) saw createParserOptions this undefined args 2: [object Object]{runScripts}, [object Object]{toString}
+arguments|createParserOptions.length = number 0
+arguments|createParserOptions, its answer has other members = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions, its answer has other members saw createParserOptions this undefined args 1: [object Object]{runScripts} ; read sanitizer
+arguments|createParserOptions, its input has other members = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions, its input has other members saw read sanitizer ; createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions answering null = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions answering null saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions answering a string throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+arguments|createParserOptions answering a string saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions answering a function = [object TrustedHTMLParserOptions]{}
+arguments|createParserOptions answering a function saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createParserOptions throwing throws RangeError: mine
+arguments|createParserOptions throwing saw createParserOptions this undefined args 1: [object Object]{runScripts}
+arguments|createHTML answering an array = string 1,2
+arguments|createHTML answering an array saw createHTML this undefined args 1: string one
+arguments|createHTML answering an object = string [object TrustedTypePolicy]
+arguments|createHTML answering an object saw createHTML this undefined args 1: string one
+arguments|createHTML answering a symbol throws TypeError: Failed to execute 'invoke' on 'CreateHTMLCallback': Failed to execute 'createHTML' on 'TrustedTypePolicy': Cannot convert a Symbol value to a string
+arguments|createHTML answering a symbol saw createHTML this undefined args 1: string one
+arguments|the runScripts handed on, none given = boolean false
+arguments|the runScripts handed on, runScripts true = boolean true
+arguments|the runScripts handed on, runScripts 0 = boolean false
+arguments|the runScripts handed on, runScripts "x" = boolean true
+options|methods of Element = afterHTMLUnsafe,appendHTMLUnsafe,beforeHTMLUnsafe,prependHTMLUnsafe,replaceWithHTMLUnsafe,setHTMLUnsafe,streamAfterHTMLUnsafe,streamAppendHTMLUnsafe,streamBeforeHTMLUnsafe,streamHTMLUnsafe,streamPrependHTMLUnsafe,streamReplaceWithHTMLUnsafe
+options|methods of CharacterData = afterHTMLUnsafe,beforeHTMLUnsafe,replaceWithHTMLUnsafe,streamAfterHTMLUnsafe,streamBeforeHTMLUnsafe,streamReplaceWithHTMLUnsafe
+options|methods of ShadowRoot = appendHTMLUnsafe,prependHTMLUnsafe,setHTMLUnsafe,streamAppendHTMLUnsafe,streamHTMLUnsafe,streamPrependHTMLUnsafe
+options|methods of Document = parseHTMLUnsafe
+options|methods of DocumentFragment = 
+options|methods of Range = 
+options|Element.setHTMLUnsafe plain empty dictionary = <b>x</b>
+options|Element.setHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.setHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.setHTMLUnsafe trusted options = <b>x</b>
+options|Element.setHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b>
+options|Element.setHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b>
+options|Element.setHTMLUnsafe trusted options with no prototype = <b>x</b>
+options|Element.setHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.setHTMLUnsafe a Proxy of trusted options = <b>x</b> ; read proxy runScripts,proxy sanitizer
+options|Element.setHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.setHTMLUnsafe null options = <b>x</b>
+options|Element.setHTMLUnsafe 5 as options throws TypeError: Failed to execute 'setHTMLUnsafe' on 'Element': Overload resolution failed.
+options|ShadowRoot.setHTMLUnsafe plain empty dictionary = <b>x</b>
+options|ShadowRoot.setHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.setHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.setHTMLUnsafe trusted options = <b>x</b>
+options|ShadowRoot.setHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b>
+options|ShadowRoot.setHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b>
+options|ShadowRoot.setHTMLUnsafe trusted options with no prototype = <b>x</b>
+options|ShadowRoot.setHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.setHTMLUnsafe a Proxy of trusted options = <b>x</b> ; read proxy runScripts,proxy sanitizer
+options|ShadowRoot.setHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.setHTMLUnsafe null options = <b>x</b>
+options|ShadowRoot.setHTMLUnsafe 5 as options throws TypeError: Failed to execute 'setHTMLUnsafe' on 'ShadowRoot': Overload resolution failed.
+options|Document.parseHTMLUnsafe plain empty dictionary = <b>x</b>
+options|Document.parseHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Document.parseHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Document.parseHTMLUnsafe trusted options = <b>x</b>
+options|Document.parseHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b>
+options|Document.parseHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b>
+options|Document.parseHTMLUnsafe trusted options with no prototype = <b>x</b>
+options|Document.parseHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Document.parseHTMLUnsafe a Proxy of trusted options = <b>x</b> ; read proxy sanitizer
+options|Document.parseHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Document.parseHTMLUnsafe null options = <b>x</b>
+options|Document.parseHTMLUnsafe 5 as options throws TypeError: Failed to execute 'parseHTMLUnsafe' on 'Document': Overload resolution failed.
+options|Element.appendHTMLUnsafe plain empty dictionary = <i></i><b>x</b>
+options|Element.appendHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.appendHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.appendHTMLUnsafe trusted options = <i></i><b>x</b>
+options|Element.appendHTMLUnsafe trusted options, own sanitizer getter throws = <i></i><b>x</b>
+options|Element.appendHTMLUnsafe trusted options, prototype's sanitizer getter throws = <i></i><b>x</b>
+options|Element.appendHTMLUnsafe trusted options with no prototype = <i></i><b>x</b>
+options|Element.appendHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.appendHTMLUnsafe a Proxy of trusted options = <i></i><b>x</b> ; read proxy runScripts,proxy sanitizer
+options|Element.appendHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.appendHTMLUnsafe null options = <i></i><b>x</b>
+options|Element.appendHTMLUnsafe 5 as options throws TypeError: Failed to execute 'appendHTMLUnsafe' on 'Element': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Element.prependHTMLUnsafe plain empty dictionary = <b>x</b><i></i>
+options|Element.prependHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.prependHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.prependHTMLUnsafe trusted options = <b>x</b><i></i>
+options|Element.prependHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b><i></i>
+options|Element.prependHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b><i></i>
+options|Element.prependHTMLUnsafe trusted options with no prototype = <b>x</b><i></i>
+options|Element.prependHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.prependHTMLUnsafe a Proxy of trusted options = <b>x</b><i></i> ; read proxy runScripts,proxy sanitizer
+options|Element.prependHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.prependHTMLUnsafe null options = <b>x</b><i></i>
+options|Element.prependHTMLUnsafe 5 as options throws TypeError: Failed to execute 'prependHTMLUnsafe' on 'Element': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Element.beforeHTMLUnsafe plain empty dictionary = <b>x</b><i></i>
+options|Element.beforeHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.beforeHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.beforeHTMLUnsafe trusted options = <b>x</b><i></i>
+options|Element.beforeHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b><i></i>
+options|Element.beforeHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b><i></i>
+options|Element.beforeHTMLUnsafe trusted options with no prototype = <b>x</b><i></i>
+options|Element.beforeHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.beforeHTMLUnsafe a Proxy of trusted options = <b>x</b><i></i> ; read proxy runScripts,proxy sanitizer
+options|Element.beforeHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.beforeHTMLUnsafe null options = <b>x</b><i></i>
+options|Element.beforeHTMLUnsafe 5 as options throws TypeError: Failed to execute 'beforeHTMLUnsafe' on 'Element': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Element.afterHTMLUnsafe plain empty dictionary = <i></i><b>x</b>
+options|Element.afterHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.afterHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.afterHTMLUnsafe trusted options = <i></i><b>x</b>
+options|Element.afterHTMLUnsafe trusted options, own sanitizer getter throws = <i></i><b>x</b>
+options|Element.afterHTMLUnsafe trusted options, prototype's sanitizer getter throws = <i></i><b>x</b>
+options|Element.afterHTMLUnsafe trusted options with no prototype = <i></i><b>x</b>
+options|Element.afterHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.afterHTMLUnsafe a Proxy of trusted options = <i></i><b>x</b> ; read proxy runScripts,proxy sanitizer
+options|Element.afterHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.afterHTMLUnsafe null options = <i></i><b>x</b>
+options|Element.afterHTMLUnsafe 5 as options throws TypeError: Failed to execute 'afterHTMLUnsafe' on 'Element': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Element.replaceWithHTMLUnsafe plain empty dictionary = <b>x</b>
+options|Element.replaceWithHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.replaceWithHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.replaceWithHTMLUnsafe trusted options = <b>x</b>
+options|Element.replaceWithHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b>
+options|Element.replaceWithHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b>
+options|Element.replaceWithHTMLUnsafe trusted options with no prototype = <b>x</b>
+options|Element.replaceWithHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.replaceWithHTMLUnsafe a Proxy of trusted options = <b>x</b> ; read proxy runScripts,proxy sanitizer
+options|Element.replaceWithHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.replaceWithHTMLUnsafe null options = <b>x</b>
+options|Element.replaceWithHTMLUnsafe 5 as options throws TypeError: Failed to execute 'replaceWithHTMLUnsafe' on 'Element': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|ShadowRoot.appendHTMLUnsafe plain empty dictionary = <b>x</b>
+options|ShadowRoot.appendHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.appendHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.appendHTMLUnsafe trusted options = <b>x</b>
+options|ShadowRoot.appendHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b>
+options|ShadowRoot.appendHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b>
+options|ShadowRoot.appendHTMLUnsafe trusted options with no prototype = <b>x</b>
+options|ShadowRoot.appendHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.appendHTMLUnsafe a Proxy of trusted options = <b>x</b> ; read proxy runScripts,proxy sanitizer
+options|ShadowRoot.appendHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.appendHTMLUnsafe null options = <b>x</b>
+options|ShadowRoot.appendHTMLUnsafe 5 as options throws TypeError: Failed to execute 'appendHTMLUnsafe' on 'ShadowRoot': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|ShadowRoot.prependHTMLUnsafe plain empty dictionary = <b>x</b>
+options|ShadowRoot.prependHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.prependHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.prependHTMLUnsafe trusted options = <b>x</b>
+options|ShadowRoot.prependHTMLUnsafe trusted options, own sanitizer getter throws = <b>x</b>
+options|ShadowRoot.prependHTMLUnsafe trusted options, prototype's sanitizer getter throws = <b>x</b>
+options|ShadowRoot.prependHTMLUnsafe trusted options with no prototype = <b>x</b>
+options|ShadowRoot.prependHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.prependHTMLUnsafe a Proxy of trusted options = <b>x</b> ; read proxy runScripts,proxy sanitizer
+options|ShadowRoot.prependHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|ShadowRoot.prependHTMLUnsafe null options = <b>x</b>
+options|ShadowRoot.prependHTMLUnsafe 5 as options throws TypeError: Failed to execute 'prependHTMLUnsafe' on 'ShadowRoot': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Text.beforeHTMLUnsafe plain empty dictionary = <i></i><b>x</b>t
+options|Text.beforeHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.beforeHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.beforeHTMLUnsafe trusted options = <i></i><b>x</b>t
+options|Text.beforeHTMLUnsafe trusted options, own sanitizer getter throws = <i></i><b>x</b>t
+options|Text.beforeHTMLUnsafe trusted options, prototype's sanitizer getter throws = <i></i><b>x</b>t
+options|Text.beforeHTMLUnsafe trusted options with no prototype = <i></i><b>x</b>t
+options|Text.beforeHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.beforeHTMLUnsafe a Proxy of trusted options = <i></i><b>x</b>t ; read proxy runScripts,proxy sanitizer
+options|Text.beforeHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.beforeHTMLUnsafe null options = <i></i><b>x</b>t
+options|Text.beforeHTMLUnsafe 5 as options throws TypeError: Failed to execute 'beforeHTMLUnsafe' on 'CharacterData': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Text.afterHTMLUnsafe plain empty dictionary = <i></i>t<b>x</b>
+options|Text.afterHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.afterHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.afterHTMLUnsafe trusted options = <i></i>t<b>x</b>
+options|Text.afterHTMLUnsafe trusted options, own sanitizer getter throws = <i></i>t<b>x</b>
+options|Text.afterHTMLUnsafe trusted options, prototype's sanitizer getter throws = <i></i>t<b>x</b>
+options|Text.afterHTMLUnsafe trusted options with no prototype = <i></i>t<b>x</b>
+options|Text.afterHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.afterHTMLUnsafe a Proxy of trusted options = <i></i>t<b>x</b> ; read proxy runScripts,proxy sanitizer
+options|Text.afterHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.afterHTMLUnsafe null options = <i></i>t<b>x</b>
+options|Text.afterHTMLUnsafe 5 as options throws TypeError: Failed to execute 'afterHTMLUnsafe' on 'CharacterData': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|Text.replaceWithHTMLUnsafe plain empty dictionary = <i></i><b>x</b>
+options|Text.replaceWithHTMLUnsafe plain dictionary, own sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.replaceWithHTMLUnsafe plain dictionary, its prototype's sanitizer getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.replaceWithHTMLUnsafe trusted options = <i></i><b>x</b>
+options|Text.replaceWithHTMLUnsafe trusted options, own sanitizer getter throws = <i></i><b>x</b>
+options|Text.replaceWithHTMLUnsafe trusted options, prototype's sanitizer getter throws = <i></i><b>x</b>
+options|Text.replaceWithHTMLUnsafe trusted options with no prototype = <i></i><b>x</b>
+options|Text.replaceWithHTMLUnsafe an object made from the prototype, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.replaceWithHTMLUnsafe a Proxy of trusted options = <i></i><b>x</b> ; read proxy runScripts,proxy sanitizer
+options|Text.replaceWithHTMLUnsafe a TrustedHTML as options, getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Text.replaceWithHTMLUnsafe null options = <i></i><b>x</b>
+options|Text.replaceWithHTMLUnsafe 5 as options throws TypeError: Failed to execute 'replaceWithHTMLUnsafe' on 'CharacterData': The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.
+options|createParserOptions of trusted options, own getter throws throws RangeError: sanitizer read ; read sanitizer
+options|createParserOptions answering trusted options, own getter throws throws RangeError: sanitizer read ; read sanitizer
+options|Element.setHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b>
+options|ShadowRoot.setHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b>
+options|Document.parseHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b>
+options|Element.appendHTMLUnsafe of a TrustedHTML, toString replaced = <i></i><b>kept</b>
+options|Element.prependHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b><i></i>
+options|Element.beforeHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b><i></i>
+options|Element.afterHTMLUnsafe of a TrustedHTML, toString replaced = <i></i><b>kept</b>
+options|Element.replaceWithHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b>
+options|ShadowRoot.appendHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b>
+options|ShadowRoot.prependHTMLUnsafe of a TrustedHTML, toString replaced = <b>kept</b>
+options|Text.beforeHTMLUnsafe of a TrustedHTML, toString replaced = <i></i><b>kept</b>t
+options|Text.afterHTMLUnsafe of a TrustedHTML, toString replaced = <i></i>t<b>kept</b>
+options|Text.replaceWithHTMLUnsafe of a TrustedHTML, toString replaced = <i></i><b>kept</b>

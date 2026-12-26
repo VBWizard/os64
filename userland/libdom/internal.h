@@ -2054,10 +2054,10 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
 {
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
-/* argv[1] as SetHTMLUnsafeOptions, the HTML family's and
- * Document.parseHTMLUnsafe's (content.c): 0, or -1 thrown. The value
- * form serves createParserOptions (trusted_types.c). */
-int d_html_options(JSContext *ctx, int argc, JSValueConst *argv);
+/* argv[1] as (SetHTMLUnsafeOptions or TrustedHTMLParserOptions), for
+ * member `op` of `interface` (content.c): 0, or -1 thrown. */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv);
+/* The dictionary alone, `options` an object, undefined or null. */
 int d_html_options_value(JSContext *ctx, JSValueConst options);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
@@ -3759,6 +3759,13 @@ JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, co
 /* The same, then converted by d_string: false with an exception pending. */
 bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
                       DString *out);
+/* Whether `value` is a TrustedHTMLParserOptions of any realm. Such an
+ * object converts to no options: what its dictionary held was read when a
+ * policy made it (trusted_types.c, createParserOptions). */
+bool d_trusted_parser_options(JSValueConst value);
+/* A TypeError from member `op` of `interface`: under the V8 dialect with
+ * Blink's prefix, otherwise the reason alone. */
+JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);
 /* An attribute's value from setAttribute or setAttributeNS: a trusted
  * value of any kind gives its kept text, anything else a new reference to
  * itself (the value is (TrustedType or DOMString)). */

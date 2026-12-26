@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>tt a default policy's own doings capture</title></head>
 <body>
+<iframe id="free" src="/none/tt_hand_empty.html"></iframe>
 <script src="tt_hand_steps.js"></script>
 <script>
 // What a default policy may do while a sink waits for its answer, and what
@@ -43,6 +44,8 @@
     during('a script at prepare: removed', 'var s=script("parent.TTS.log(\'ran\')");act=function(){s.remove();};document.body.appendChild(s);act=function(){};document.body.appendChild(s);return "connected "+s.isConnected;');
     during('a script at prepare: its text changed', 'var s=script("parent.TTS.log(\'ran 1\')");act=function(){s.firstChild.data="parent.TTS.log(\'ran 2\')";};document.body.appendChild(s);return s.text;');
     during('a script at prepare: connected again inside', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(!depth++)document.body.appendChild(s);};document.body.appendChild(s);return calls;');
+    during('a script at prepare: connected again inside, two deep', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(depth++<2)document.body.appendChild(s);};document.body.appendChild(s);return calls;');
+    during('a script at prepare: connected again inside, refused outside', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(!depth++){document.body.appendChild(s);answer=null;}};document.body.appendChild(s);act=function(){};answer=undefined;document.body.appendChild(s);return calls;');
     during('innerHTML: its own iframe removed', 'var d=put("div");' + GONE + 'd.innerHTML="x";return d.innerHTML;');
     during('innerHTML: its own iframe removed, null answered', 'var d=put("div");answer=null;' + GONE + 'd.innerHTML="x";return d.innerHTML;');
     during('eval: its own iframe removed', GONE + 'return eval("1+1");');
@@ -55,6 +58,7 @@
     during('document.write: document.write()', 'act=function(){if(!depth++)document.write("<b>in</b>");};document.write("<p>out</p>");document.close();return document.documentElement.outerHTML;');
     during('innerHTML: the element adopted by the parent', 'var d=put("div");act=function(){parent.document.adoptNode(d);};d.innerHTML="x";return d.innerHTML+" ours="+(d.ownerDocument===document);');
     during('innerHTML: adopted, null answered', 'var d=put("div");answer=null;act=function(){parent.document.adoptNode(d);};d.innerHTML="x";return d.innerHTML;');
+    during('innerHTML: adopted by a document with no policy, null answered', 'var d=put("div");answer=null;act=function(){parent.document.getElementById("free").contentDocument.adoptNode(d);};d.innerHTML="x";return d.innerHTML;');
     during('a script at prepare: adopted and connected in the parent', 'var s=script("top.TTS.log(\'ran in \'+(self===top?\'the parent\':\'the frame\'))");act=function(){if(!depth++)parent.document.body.appendChild(s);};document.body.appendChild(s);return "ours="+(s.ownerDocument===document);');
     during('innerHTML: the same sink, three deep', 'var d=put("div");act=function(s){if(depth++<3)d.innerHTML=s+depth;};d.innerHTML="x";return d.innerHTML;');
     during('innerHTML: the same sink, without end', 'var d=put("div");act=function(s){d.innerHTML=s;};try{d.innerHTML="x";}finally{S.log("many calls "+(calls>100));}return d.innerHTML;');
