@@ -656,13 +656,52 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- With `ledger = profile`, **`frame pacing reading N`** reports intervals
+  between display answers when Yonder asked for another frame as the last
+  one closed. It counts intervals with skipped refreshes, the most skips
+  in one interval, and how many gaps had a late request. A request counts
+  as late when the clock just before the call already reads at least one
+  reported period past the previous blank. This is an estimate of timing.
+  Even an earlier call can miss the compositor's deadline.
+
+  A rolling window keeps the first span of 30 consecutive intervals with
+  the most skips. If such a span contains skips, the line gives its counts,
+  its blank times in milliseconds from the reading's start when available,
+  and the loop's total time in animation steps, painting and waiting
+  between those answers. Other loop work can also occupy that span.
+  The mean time from blank to request includes the delay before Yonder
+  gets the frame event. The compositor can take its requests for a pass
+  before the blank, so a request within one period can still miss it.
+  When a worst span is reported, the first 30 consecutive intervals
+  without skips in the reading accompany it if available.
+
+  Each span also gives the shown page runtime's ledger breakdown between
+  the answers, including any input or timer tasks. The ten most expensive
+  host calls are ranked by their own time, with forced layout counted
+  separately. The snapshots keep up to 64 distinct callees per endpoint.
+  If the ledger exceeds that bound, the span gives totals and flags the
+  omitted breakdown. A missing, open or restarted ledger at a boundary
+  leaves the timing comparison available without the script breakdown.
+
+  A pause in requests breaks the run. A new reading starts fresh, so an
+  interval across a reset can contribute to the paint line's skipped
+  refreshes without entering this line. With no complete chained interval
+  the line is omitted. To catch a brief hitch, take a reading before play
+  and another afterwards.
+
 - With `ledger = profile`, **`canvas drawImage reading N`** groups the
   visible document's calls by the area of the destination paint box in bitmap
   pixels, after transform and clipping, including any retained raster fringe.
   A mask shared across a row still counts the painted width.
   Each group gives calls, summed box pixels and milliseconds for source
   acquisition, outline creation, coverage-mask allocation/clear/rasterization,
-  and pixel sampling/compositing. The remaining time includes bounds, clip
+  and pixel sampling/compositing. Groups that reach foreground painting
+  give call counts by [image route](CANVAS.md#single-texel-image-painting).
+  `texel stored` includes mixed spans that need blending, `texel blended`
+  uses general composition with one sample, `scaled` uses the straight-image
+  bilinear path and `general` uses the full sampler. Calls that stop before
+  painting or use the shadow renderer contribute no route count.
+  The remaining time includes bounds, clip
   preparation, cleanup and source release. Shadow draws use their own path
   and group. Unavailable sources and draws with no coverage box are counted
   separately. Timing starts after argument validation and conversion. The

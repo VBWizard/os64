@@ -25,6 +25,9 @@ void yonder_draw_picture(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os
 // Same sampling, with explicit source stride/capacity and alpha convention.
 // Supports ARGB8 straight and premultiplied sources; rejects invalid views
 // before writing. Destination/clip retain the opaque surface contract above.
+// The source stays immutable and separate from the destination. Smoothed
+// premultiplied enlargement can reuse source rows and opaque output within
+// a draw, retaining the four-tap sum's single rounding step.
 bool yonder_draw_surface(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os64_gui_rect_t box,
                           bool smooth, const draw2d_surface_t *source);
 
