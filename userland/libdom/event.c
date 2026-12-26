@@ -2427,7 +2427,7 @@ static int listener_options(JSContext *ctx, int argc, JSValueConst *argv, bool *
     const char *names[] = {"capture", "once"};
     bool *flags[] = {capture, once};
     for (int i = 0; i < 2; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[2], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[2], names[i]);
         if (JS_IsException(value)) return -1;
         int flag = JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
@@ -2751,7 +2751,7 @@ JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     int members = dom->options.shadow_trees ? 3 : 2;
     for (int i = 0; init > 0 && i < members; i++) {
         static const char *const names[] = {"bubbles", "cancelable", "composed"};
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[1], names[i]);
         int flag = JS_IsException(value) ? -1 : JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
         if (flag < 0) init = -1;
@@ -3076,7 +3076,7 @@ static JSValue custom_constructor(JSContext *ctx, JSValueConst new_target, int a
                                        JS_IsObject(prototype) ? (JSValueConst)prototype : dom->custom_prototype->value);
     JS_FreeValue(ctx, prototype);
     if (JS_IsException(object)) return object;
-    JSValue detail = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "detail") : JS_UNDEFINED;
+    JSValue detail = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "detail") : JS_UNDEFINED;
     if (JS_IsException(detail)) {
         JS_FreeValue(ctx, object);
         return detail;
@@ -3459,7 +3459,7 @@ static JSValue progress_constructor(JSContext *ctx, JSValueConst new_target, int
     if (JS_IsObject(init)) {
         static const char *const names[] = {"bubbles", "cancelable", "composed", "lengthComputable", "loaded", "total"};
         for (int i = 0; i < 6; i++) {
-            JSValue value = JS_GetPropertyStr(ctx, init, names[i]);
+            JSValue value = d_dictionary_get(ctx, init, names[i]);
             double n = 0;
             int got = JS_IsException(value) ? -1
                     : i < 4 ? JS_ToBool(ctx, value)
@@ -3666,7 +3666,7 @@ static JSValue error_event_constructor(JSContext *ctx, JSValueConst new_target, 
     bool failed = JS_IsException(event->detail[1]) || JS_IsException(event->detail[2]);
     static const char *const names[] = {"colno", "error", "filename", "lineno", "message"};
     for (int i = 0; !failed && argc > 1 && JS_IsObject(argv[1]) && i < 5; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[1], names[i]);
         if (JS_IsException(value)) { failed = true; break; }
         if (JS_IsUndefined(value)) continue;
         if (i == 0 || i == 3) {
@@ -3715,12 +3715,12 @@ static JSValue rejection_event_constructor(JSContext *ctx, JSValueConst new_targ
     if (argc < 2) return JS_ThrowTypeError(ctx, "PromiseRejectionEvent needs a type and a dictionary");
     JSValue object = constructed_event(dom, ctx, new_target, argc, argv, dom->rejection_event_prototype->value);
     if (JS_IsException(object)) return object;
-    JSValue promise = JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "promise") : JS_UNDEFINED;
+    JSValue promise = JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "promise") : JS_UNDEFINED;
     if (!JS_IsException(promise) && !JS_IsObject(promise)) {
         JS_FreeValue(ctx, promise);
         promise = JS_ThrowTypeError(ctx, "PromiseRejectionEventInit's promise is a required object");
     }
-    JSValue reason = JS_IsException(promise) ? JS_EXCEPTION : JS_GetPropertyStr(ctx, argv[1], "reason");
+    JSValue reason = JS_IsException(promise) ? JS_EXCEPTION : d_dictionary_get(ctx, argv[1], "reason");
     if (JS_IsException(reason)) {
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, object);
@@ -3962,7 +3962,7 @@ static JSValue message_event_constructor(JSContext *ctx, JSValueConst new_target
     JSValue got[5] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
     bool failed = false;
     for (int i = 0; !failed && i < 5; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         if (JS_IsException(value)) { failed = true; break; }
         got[i] = i == 0 ? (JS_IsUndefined(value) ? JS_NULL : JS_DupValue(ctx, value))
                : i == 1 ? message_text(dom, ctx, value, false)
@@ -4103,7 +4103,7 @@ static JSValue storage_event_constructor(JSContext *ctx, JSValueConst new_target
     JSValue fields[D_EVENT_DETAILS] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
     /* Each member is read and converted before the next is read. */
     for (int i = 0; i < D_EVENT_DETAILS; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         JSValue got = JS_IsException(value) ? JS_EXCEPTION : storage_member_value(dom, ctx, members[i], value);
         JS_FreeValue(ctx, value);
         if (JS_IsException(got)) {
@@ -4430,7 +4430,7 @@ static int ui_read(os64_dom_t *dom, JSContext *ctx, DEvent *event, JSValueConst 
                    size_t count)
 {
     for (size_t i = 0; i < count; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, init, members[i].name);
+        JSValue value = d_dictionary_get(ctx, init, members[i].name);
         if (JS_IsException(value)) return -1;
         int result = JS_IsUndefined(value) ? 0 : ui_field(dom, ctx, event, members[i].field, members[i].bit, value);
         JS_FreeValue(ctx, value);

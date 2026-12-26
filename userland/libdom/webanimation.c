@@ -1163,11 +1163,11 @@ static int read_keyframe(JSContext *ctx, JSValueConst obj, WaFrames *out)
     }
     if (frames_add(ctx, out) == NULL) return -1;
     if (empty) return 0;
-    JSValue v = JS_GetPropertyStr(ctx, obj, "composite");
+    JSValue v = d_dictionary_get(ctx, obj, "composite");
     int r = JS_IsException(v) ? -1 : composite_read(ctx, v, &out->v[out->n - 1].composite);
     JS_FreeValue(ctx, v);
     if (r < 0) return -1;
-    v = JS_GetPropertyStr(ctx, obj, "easing");
+    v = d_dictionary_get(ctx, obj, "easing");
     if (JS_IsException(v)) r = -1;
     else if (!JS_IsUndefined(v)) {
         garb_easing_t e;
@@ -1179,7 +1179,7 @@ static int read_keyframe(JSContext *ctx, JSValueConst obj, WaFrames *out)
     }
     JS_FreeValue(ctx, v);
     if (r < 0) return -1;
-    v = JS_GetPropertyStr(ctx, obj, "offset");
+    v = d_dictionary_get(ctx, obj, "offset");
     if (JS_IsException(v)) return -1;
     double offset;
     r = offset_of(ctx, v, &offset);
@@ -1190,7 +1190,7 @@ static int read_keyframe(JSContext *ctx, JSValueConst obj, WaFrames *out)
     uint32_t nprops;
     if (animation_props(ctx, obj, &props, &nprops) < 0) return -1;
     for (uint32_t i = 0; r == 0 && i < nprops; i++) {
-        JSValue pv = JS_GetProperty(ctx, obj, props[i].atom);
+        JSValue pv = d_dictionary_get_atom(ctx, obj, props[i].atom);
         size_t len;
         const char *text = JS_IsException(pv) ? NULL : JS_ToCStringLen(ctx, &len, pv);
         if (text == NULL) r = -1;
@@ -1246,7 +1246,7 @@ static int read_indexed(os64_dom_t *dom, JSContext *ctx, JSValueConst obj, WaFra
     double *offsets = NULL;
     int r = 0;
     for (int m = 0; r == 0 && m < 3; m++) {
-        JSValue mv = JS_GetPropertyStr(ctx, obj, kMembers[m]);
+        JSValue mv = d_dictionary_get(ctx, obj, kMembers[m]);
         if (JS_IsException(mv)) r = -1;
         else if (!JS_IsUndefined(mv)) r = as_list(dom, ctx, mv, &items[m], &n[m]);
         JS_FreeValue(ctx, mv);
@@ -1272,7 +1272,7 @@ static int read_indexed(os64_dom_t *dom, JSContext *ctx, JSValueConst obj, WaFra
     uint32_t nprops = 0;
     if (r == 0) r = animation_props(ctx, obj, &props, &nprops);
     for (uint32_t i = 0; r == 0 && i < nprops; i++) {
-        JSValue pv = JS_GetProperty(ctx, obj, props[i].atom);
+        JSValue pv = d_dictionary_get_atom(ctx, obj, props[i].atom);
         JSValue *values = NULL;
         size_t nv = 0;
         r = JS_IsException(pv) ? -1 : as_list(dom, ctx, pv, &values, &nv);
@@ -1681,7 +1681,7 @@ static int timing_of(JSContext *ctx, JSValueConst options, garb_timing_t *t, WaS
                                            "pseudoElement", "id"};
     int members = what == WA_TIMING_UPDATE ? 8 : what == WA_TIMING_EFFECT ? 11 : 12;
     for (int m = 0; m < members; m++) {
-        JSValue v = JS_GetPropertyStr(ctx, options, kMembers[m]);
+        JSValue v = d_dictionary_get(ctx, options, kMembers[m]);
         if (JS_IsException(v)) {
             js_free(ctx, ns.id);
             return -1;
@@ -2645,7 +2645,7 @@ static JSValue animate_method(JSContext *ctx, JSValueConst self, int argc, JSVal
     timing_default(&timing, &spec);
     if (timing_of(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, &timing, &spec, WA_TIMING_ANIMATE) < 0)
         return JS_EXCEPTION;
-    JSValue timeline = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "timeline") : JS_UNDEFINED;
+    JSValue timeline = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "timeline") : JS_UNDEFINED;
     if (JS_IsException(timeline)) { js_free(ctx, spec.id); return JS_EXCEPTION; }
     bool none = JS_IsNull(timeline), default_timeline = JS_IsUndefined(timeline);
     os64_dom_t *activity = none || default_timeline ? NULL : timeline_owner(dom, ctx, timeline);
@@ -3695,7 +3695,7 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
     bool subtree = false;
     if (magic == 0) {
         if (argc > 0 && JS_IsObject(argv[0])) {
-            JSValue v = JS_GetPropertyStr(ctx, argv[0], "subtree");
+            JSValue v = d_dictionary_get(ctx, argv[0], "subtree");
             if (JS_IsException(v)) return v;
             int b = JS_ToBool(ctx, v);
             JS_FreeValue(ctx, v);
@@ -3830,7 +3830,7 @@ static JSValue playback_construct(JSContext *ctx, JSValueConst new_target, int a
     JSValue times[2] = {JS_NULL, JS_NULL};
     static const char *const kNames[] = {"currentTime", "timelineTime"};
     for (int i = 0; i < 2; i++) {
-        JSValue v = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], kNames[i]) : JS_UNDEFINED;
+        JSValue v = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], kNames[i]) : JS_UNDEFINED;
         double t;
         if (JS_IsException(v) || (!JS_IsUndefined(v) && !JS_IsNull(v) && JS_ToFloat64(ctx, &t, v) < 0)) {
             JS_FreeValue(ctx, v);
@@ -3855,7 +3855,7 @@ static int css_init_string(JSContext *ctx, JSValueConst init, const char *key, c
     *out = NULL;
     *len = 0;
     if (JS_IsUndefined(init)) return 0;
-    JSValue value = JS_GetPropertyStr(ctx, init, key);
+    JSValue value = d_dictionary_get(ctx, init, key);
     if (JS_IsException(value)) return -1;
     if (!JS_IsUndefined(value)) *out = JS_ToCStringLen(ctx, len, value);
     bool failed = !JS_IsUndefined(value) && *out == NULL;
@@ -3869,7 +3869,7 @@ static int css_init_elapsed(JSContext *ctx, JSValueConst init, double *out)
 {
     *out = 0;
     if (JS_IsUndefined(init)) return 0;
-    JSValue value = JS_GetPropertyStr(ctx, init, "elapsedTime");
+    JSValue value = d_dictionary_get(ctx, init, "elapsedTime");
     if (JS_IsException(value)) return -1;
     int got = JS_IsUndefined(value) ? 0 : JS_ToFloat64(ctx, out, value);
     JS_FreeValue(ctx, value);

@@ -571,7 +571,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
         return -1;
     }
     if (JS_IsObject(options)) {
-        JSValue endings = JS_GetPropertyStr(ctx, options, "endings");
+        JSValue endings = d_dictionary_get(ctx, options, "endings");
         if (JS_IsException(endings)) return -1;
         if (!JS_IsUndefined(endings)) {
             const char *text = JS_ToCString(ctx, endings);
@@ -585,7 +585,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
                 return -1;
             }
         }
-        JSValue value = JS_GetPropertyStr(ctx, options, "type");
+        JSValue value = d_dictionary_get(ctx, options, "type");
         if (JS_IsException(value)) return -1;
         if (!JS_IsUndefined(value)) {
             char *text;
@@ -598,7 +598,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
             if (*type == NULL) return -1;
         }
         if (file) {
-            JSValue modified = JS_GetPropertyStr(ctx, options, "lastModified");
+            JSValue modified = d_dictionary_get(ctx, options, "lastModified");
             if (JS_IsException(modified)) return -1;
             if (!JS_IsUndefined(modified)) {
                 int64_t ms;

@@ -1245,7 +1245,7 @@ static JSValue define(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     int options = d_dictionary(ctx, argc, argv, 2);
     if (options < 0) goto done;
     if (options > 0) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[2], "extends");
+        JSValue value = d_dictionary_get(ctx, argv[2], "extends");
         if (JS_IsException(value)) goto done;
         if (!JS_IsUndefined(value)) {
             DString text = {0};
