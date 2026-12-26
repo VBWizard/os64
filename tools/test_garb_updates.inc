@@ -1472,11 +1472,11 @@ static os64_html_node_t *rd_el(os64_html_document_t *doc, const char *tag, const
     return e;
 }
 static os64_html_node_t *rd_id(RdCase *r, const char *id) { return (os64_html_node_t *)by_id(r->doc->document,id); }
-static void rd_begin(RdCase *r, const char *css, const char *body)
+static void rd_begin_in(RdCase *r, const char *doctype, const char *css, const char *body)
 {
     size_t cap=strlen(body)+512;
     char *html=malloc(cap);
-    strcpy(html,"<!doctype html><aside>");
+    snprintf(html,cap,"%s<aside>",doctype);
     for(int i=0;i<30;++i) strcat(html,"<i></i>");
     strcat(html,"</aside>");
     strcat(html,body);
@@ -1486,6 +1486,10 @@ static void rd_begin(RdCase *r, const char *css, const char *body)
     r->in=(garb_sheet_in_t){.sheet=&r->sheet};
     r->c=garb_cascade(&r->in,1,r->doc,(garb_env_t){.width=800,.height=600});
     r->prior=garb_cascade_updates(r->c);
+}
+static void rd_begin(RdCase *r, const char *css, const char *body)
+{
+    rd_begin_in(r,"<!doctype html>",css,body);
 }
 static void rd_end(RdCase *r, const char *what, int marked, const char *yes, int adjacent)
 {
@@ -2245,6 +2249,68 @@ static void h0_bits(os64_html_document_t *doc, os64_html_node_t *x, int mode, bo
         for(os64_html_node_t *u=x->parent;u && u->kind==OS64_HTML_ELEMENT;u=u->parent)
             os64_html_set_state(doc,u,on?H0_W:0);
 }
+static void h0_every(const char *doctype, const char *sheet, const char *body, int mode, const char *what)
+{
+    RdCase r;
+    rd_begin_in(&r,doctype,sheet,body);
+    int at=0,bad=0;
+    for(os64_html_node_t *x=r.doc->document;x;at++) {
+        if(x->kind==OS64_HTML_ELEMENT) {
+            char was_class[256]={0};
+            const os64_html_attr_t *wc=os64_html_attr(x,"class");
+            bool had_class=wc && wc->value, had_open=os64_html_attr(x,"data-open")!=NULL;
+            if(had_class) snprintf(was_class,sizeof(was_class),"%s",wc->value);
+            for(int turn=0;turn<2;turn++) {
+                h0_bits(r.doc,x,mode,turn==0);
+                if(mode==2) {
+                    const char *to=turn==0?"menu a item":was_class;
+                    os64_html_set_attr(r.doc,x,"class","zzz",3);
+                    if(turn==0 || had_class) os64_html_set_attr(r.doc,x,"class",to,strlen(to));
+                    else os64_html_remove_attr(r.doc,x,"class");
+                    if(had_open==(turn==0)) os64_html_remove_attr(r.doc,x,"data-open");
+                    else os64_html_set_attr(r.doc,x,"data-open","",0);
+                }
+                // A mark of more than half the elements is refused as
+                // broad (the root's subtree is), and the updates' growth
+                // reaches the retained budget in time; the caller
+                // cascades again for either: so does this.
+                if(!garb_cascade_update(r.c)) {
+                    garb_update_refusal_t why=garb_cascade_update_refusal(r.c);
+                    bool owed=why==GARB_UPDATE_BROAD || why==GARB_UPDATE_RETAINED;
+                    if(!owed && !bad)
+                        fprintf(stderr,"  differential: %s, mode %d, element %d refused: %s\n",what,mode,at,
+                                garb_update_refusal_name(why));
+                    bad+=!owed;
+                    garb_cascade_free(r.c);
+                    r.c=garb_cascade(&r.in,1,r.doc,(garb_env_t){.width=800,.height=600});
+                    if(!r.c) { bad++; break; }
+                    continue;
+                }
+                garb_cascade_t *whole=garb_cascade(&r.in,1,r.doc,garb_cascade_env(r.c));
+                static char a[65536],b[65536];
+                bool same=whole!=NULL;
+                if(same) {
+                    size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
+                    same=na<sizeof(a) && na==nb && !strcmp(a,b);
+                }
+                if(!same) {
+                    if(!bad) fprintf(stderr,"  differential: %s, mode %d, element %d %s\n",what,mode,at,turn?"off":"on");
+                    bad++;
+                }
+                garb_cascade_free(whole);
+            }
+            if(!r.c) break;
+        }
+        if(x->first_child) x=x->first_child;
+        else {
+            while(x && !x->next) x=x->parent;
+            if(x) x=x->next;
+        }
+    }
+    char said[200];snprintf(said,sizeof(said),"left state differential, mode %d: %s",mode,what);
+    update_check(bad==0,said);
+    garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
+}
 static void update_state_left_every(void)
 {
     size_t baseline=live;
@@ -2262,68 +2328,145 @@ static void update_state_left_every(void)
         ".menu:focus-within .item{color:red}.a:focus + p{opacity:.5}",
     };
     const char *body=H0_MENU H0_SIB;
-    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++) for(int mode=0;mode<3;mode++) {
-        RdCase r;
-        rd_begin(&r,sheets[s],body);
-        int at=0,bad=0;
-        for(os64_html_node_t *x=r.doc->document;x;at++) {
-            if(x->kind==OS64_HTML_ELEMENT) {
-                char was_class[64]={0};
-                const os64_html_attr_t *wc=os64_html_attr(x,"class");
-                bool had_class=wc && wc->value, had_open=os64_html_attr(x,"data-open")!=NULL;
-                if(had_class) snprintf(was_class,sizeof(was_class),"%s",wc->value);
-                for(int turn=0;turn<2;turn++) {
-                    h0_bits(r.doc,x,mode,turn==0);
-                    if(mode==2) {
-                        const char *to=turn==0?"menu a item":was_class;
-                        os64_html_set_attr(r.doc,x,"class","zzz",3);
-                        if(turn==0 || had_class) os64_html_set_attr(r.doc,x,"class",to,strlen(to));
-                        else os64_html_remove_attr(r.doc,x,"class");
-                        if(had_open==(turn==0)) os64_html_remove_attr(r.doc,x,"data-open");
-                        else os64_html_set_attr(r.doc,x,"data-open","",0);
-                    }
-                    // A mark of more than half the elements is refused as
-                    // broad (the root's subtree is), and the updates' growth
-                    // reaches the retained budget in time; the caller
-                    // cascades again for either: so does this.
-                    if(!garb_cascade_update(r.c)) {
-                        garb_update_refusal_t why=garb_cascade_update_refusal(r.c);
-                        bool owed=why==GARB_UPDATE_BROAD || why==GARB_UPDATE_RETAINED;
-                        if(!owed && !bad)
-                            fprintf(stderr,"  differential: %s, mode %d, element %d refused: %s\n",sheets[s],mode,at,
-                                    garb_update_refusal_name(why));
-                        bad+=!owed;
-                        garb_cascade_free(r.c);
-                        r.c=garb_cascade(&r.in,1,r.doc,(garb_env_t){.width=800,.height=600});
-                        if(!r.c) { bad++; break; }
-                        continue;
-                    }
-                    garb_cascade_t *whole=garb_cascade(&r.in,1,r.doc,garb_cascade_env(r.c));
-                    static char a[65536],b[65536];
-                    bool same=whole!=NULL;
-                    if(same) {
-                        size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
-                        same=na<sizeof(a) && na==nb && !strcmp(a,b);
-                    }
-                    if(!same) {
-                        if(!bad) fprintf(stderr,"  differential: %s, mode %d, element %d %s\n",sheets[s],mode,at,turn?"off":"on");
-                        bad++;
-                    }
-                    garb_cascade_free(whole);
-                }
-                if(!r.c) break;
-            }
-            if(x->first_child) x=x->first_child;
-            else {
-                while(x && !x->next) x=x->parent;
-                if(x) x=x->next;
-            }
-        }
-        char said[200];snprintf(said,sizeof(said),"left state differential, mode %d: %s",mode,sheets[s]);
-        update_check(bad==0,said);
-        garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
-    }
+    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++)
+        for(int mode=0;mode<3;mode++) h0_every("<!doctype html>",sheets[s],body,mode,sheets[s]);
     update_check(live==baseline,"left state differential: the fixtures release what they hold");
+}
+
+// THE READERS FOUND BY TOKEN (cascade.c state_readers): which readers an
+// ask scans, and that what it marks is a superset of what turned whatever
+// the sheet's size. `asked` is the scans of the case's own move, `marked`
+// what it marked; each case's sheet is then swept over every element
+// against a fresh cascade (h0_every).
+static void tk_case(const char *doctype, const char *css, const char *body, const char *turn, int asked, int marked,
+                    const char *what)
+{
+    RdCase r;
+    rd_begin_in(&r,doctype,css,body);
+    st_set(&r,turn,H0_W);
+    bool ok=garb_cascade_update(r.c);
+    garb_reader_work_t w=garb_cascade_reader_work(r.c);
+    garb_update_marks_t m=garb_cascade_update_marks(r.c);
+    bool good=ok && (int)w.asked[GARB_ASKED_STATE]==asked && (int)m.marked==marked;
+    if(!good) fprintf(stderr,"  %s: updated %d, asked %llu (wanted %d), marked %llu (wanted %d)\n",what,ok,
+                      (unsigned long long)w.asked[GARB_ASKED_STATE],asked,(unsigned long long)m.marked,marked);
+    char said[200];snprintf(said,sizeof(said),"reader tokens: %s",what);
+    update_check(good,said);
+    update_equal(r.c,r.doc,&r.in);
+    garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
+    for(int mode=0;mode<3;mode++) h0_every(doctype,css,body,mode,what);
+}
+// `n` rules: `before`, the rule's number, `after`.
+static const char *tk_rules(char *css, size_t cap, const char *before, int n, const char *after)
+{
+    size_t at=strlen(css);
+    for(int i=0;i<n;i++) at+=(size_t)snprintf(css+at,cap-at,"%s%d%s{opacity:.%d}",before,i,after,i%9+1);
+    update_check(at<cap,"reader tokens: the sheet fits");
+    return css;
+}
+// A menu of `n` classes, c0 and up, over an item.
+static const char *tk_classes(char *html, size_t cap, int n)
+{
+    size_t at=(size_t)snprintf(html,cap,"<main id=m><div id=menu class='");
+    for(int i=0;i<n;i++) at+=(size_t)snprintf(html+at,cap-at,"c%d ",i);
+    snprintf(html+at,cap-at,"'><p id=item class=item></p></div><p id=o1 class=item></p></main>");
+    return html;
+}
+static void update_state_tokens(void)
+{
+    size_t baseline=live;
+    const char *std="<!doctype html>", *quirks="";
+    char css[8192],html[1024];
+    #define TK_MENU "<main id=m><div id=menu class=menu data-q0><p id=item class=item></p><p id=i2></p></div>" \
+                    "<div id=other class=other><p id=o1 class=item></p></div></main>"
+    // Each kind of token: of forty readers beside it, none is asked.
+    css[0]=0;tk_rules(css,sizeof(css),".k",40,":focus-within .item");
+    strcat(css,".menu:focus-within .item{color:red}");
+    tk_case(std,css,TK_MENU,"menu",1,3,"a class: the one reader of the element's class is asked");
+    tk_case(std,css,TK_MENU,"other",0,0,"a class: an element no reader names asks none");
+    css[0]=0;tk_rules(css,sizeof(css),"#k",40,":focus-within .item");
+    strcat(css,"#menu.zzz:focus-within .item{color:red}");
+    tk_case(std,css,TK_MENU,"menu",1,0,"an id is taken before a class, and the class still tested");
+    tk_case(std,"[data-q0]:focus-within .item{color:red}.k:focus-within .item{color:blue}",TK_MENU,"menu",1,3,
+            "an attribute is no token: its reader is asked wherever the bit moves");
+    tk_case(std,"[data-q0]:focus-within .item{color:red}.k:focus-within .item{color:blue}",TK_MENU,"other",1,0,
+            "an attribute's reader still filters");
+    tk_case(std,"DIV:focus-within .item{color:red}ul:focus-within .item{color:blue}",TK_MENU,"menu",1,3,
+            "a type folds case");
+    // A subject's own filter inside :not() is not one an element must pass.
+    // The holder is one reader and the nested subject another, whose keys
+    // are its own and its holder's: the bit is among them twice.
+    tk_case(std,".menu:not(.zzz:focus-within) .item{color:red}",TK_MENU,"menu",3,3,
+            "the filter inside a :not() is no token, its holder's is");
+    tk_case(std,".menu:not(.zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
+            "a reader inside a :not() is found by its holder's token");
+    tk_case(std,":is(.menu:focus-within, #zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
+            "each alternative of an :is() is found by its own token");
+    // The two sides of the bound, by readers with no token, by readers
+    // sharing a class, and by readers sharing a type.
+    static const struct { const char *before, *passing, *what; } shared[]={
+        {"[data-k","[data-q","no token"},
+        {".menu[data-k",".menu[data-q","one class"},
+        {"div[data-k","div[data-q","one type"},
+    };
+    for(size_t s=0;s<sizeof(shared)/sizeof(shared[0]);s++) {
+        char what[120];
+        css[0]=0;tk_rules(css,sizeof(css),shared[s].before,16,"]:focus-within .item");
+        snprintf(what,sizeof(what),"16 readers of %s are asked",shared[s].what);
+        tk_case(std,css,TK_MENU,"menu",16,0,what);
+        css[0]=0;tk_rules(css,sizeof(css),shared[s].before,17,"]:focus-within .item");
+        snprintf(what,sizeof(what),"17 readers of %s are marked unasked",shared[s].what);
+        tk_case(std,css,TK_MENU,"menu",0,3,what);
+        // The menu holds data-q0, so one of these passes.
+        css[0]=0;tk_rules(css,sizeof(css),shared[s].passing,17,"]:focus-within .item");
+        snprintf(what,sizeof(what),"17 readers of %s, one passing",shared[s].what);
+        tk_case(std,css,TK_MENU,"menu",0,3,what);
+    }
+    css[0]=0;tk_rules(css,sizeof(css),"div[data-k",17,"]:focus-within .item");
+    tk_case(std,css,TK_MENU,"item",0,0,"17 readers of one type: an element of another type marks nothing");
+    // What is marked unasked is what those readers reach, no more.
+    css[0]=0;tk_rules(css,sizeof(css),"[data-k",17,"]:focus-within + p");
+    tk_case(std,css,H0_SIB,"a",0,1,"17 readers that reach the next sibling mark it alone");
+    css[0]=0;tk_rules(css,sizeof(css),"[data-k",16,"]:focus-within + p");
+    strcat(css,"[data-z]:focus-within ~ p{color:red}");
+    tk_case(std,css,H0_SIB,"a",0,2,"readers that reach differently are marked with all they reach");
+    // The scans are counted over the whole ask, not each token's.
+    css[0]=0;tk_rules(css,sizeof(css),".menu[data-k",10,"]:focus-within .item");
+    tk_rules(css,sizeof(css),"[data-k",6,"]:focus-within .item");
+    tk_case(std,css,TK_MENU,"menu",16,0,"10 readers of a class and 6 of none are asked");
+    css[0]=0;tk_rules(css,sizeof(css),".menu[data-k",10,"]:focus-within .item");
+    tk_rules(css,sizeof(css),"[data-k",7,"]:focus-within .item");
+    tk_case(std,css,TK_MENU,"menu",10,3,"10 readers of a class and 7 of none pass the bound together");
+    // The room for an element's classes: 32 are searched for; 33 take the
+    // bit's whole run, asked while it is within the bound.
+    const char *few=".c0:focus-within .item{color:red}.zzz:focus-within .item{color:blue}";
+    tk_case(std,few,tk_classes(html,sizeof(html),32),"menu",1,2,"32 classes are searched for");
+    tk_case(std,few,tk_classes(html,sizeof(html),33),"menu",2,2,"33 classes ask every reader of the bit");
+    tk_case(std,".c31:focus-within .item{color:red}",tk_classes(html,sizeof(html),32),"menu",1,2,
+            "the 32nd class is searched for");
+    tk_case(std,".c32:focus-within .item{color:red}",tk_classes(html,sizeof(html),33),"menu",1,2,
+            "a 33rd class's reader is asked");
+    tk_case(std,".zzz:focus-within .item{color:red}",tk_classes(html,sizeof(html),33),"menu",1,0,
+            "33 classes: a reader that fails marks nothing");
+    css[0]=0;tk_rules(css,sizeof(css),".k",17,":focus-within .item");
+    tk_case(std,css,tk_classes(html,sizeof(html),32),"menu",0,0,"32 classes and 17 readers of others: nothing");
+    tk_case(std,css,tk_classes(html,sizeof(html),33),"menu",0,2,"33 classes and 17 readers: marked unasked");
+    // Two names of one folded hash: found together, told apart by the test.
+    tk_case(std,".glbvs:focus-within .item{color:red}",
+            "<div id=x class=yacxa><p id=item class=item></p></div><div class=glbvs><p class=item></p></div>",
+            "x",1,0,"a token whose hash another name shares is asked and turned away");
+    tk_case(std,".glbvs:focus-within .item{color:red}.yacxa:focus-within .item{color:blue}",
+            "<div id=x class=yacxa><p id=item class=item></p></div><div class=glbvs><p class=item></p></div>",
+            "x",2,2,"two readers whose tokens share a hash are both asked");
+    // Class and id case: folded in a quirks document, exact in another.
+    #define TK_CASE "<div id=MENU class=Menu><p id=item class=item></p></div><div class=menu><p class=item></p></div>"
+    tk_case(quirks,".menu:focus-within .item{color:red}",TK_CASE,"MENU",1,2,"a quirks document folds a class's case");
+    tk_case(quirks,"#menu:focus-within .item{color:red}",TK_CASE,"MENU",1,2,"a quirks document folds an id's case");
+    tk_case(std,".menu:focus-within .item{color:red}",TK_CASE,"MENU",1,0,"another document tells a class's case");
+    tk_case(std,"#menu:focus-within .item{color:red}",TK_CASE,"MENU",1,0,"another document tells an id's case");
+    #undef TK_CASE
+    #undef TK_MENU
+    update_check(live==baseline,"reader tokens: the fixtures release what they hold");
 }
 
 static int cascade_updates(void)
@@ -2331,6 +2474,7 @@ static int cascade_updates(void)
     update_state_gate();
     update_state_left();
     update_state_left_every();
+    update_state_tokens();
     update_has_subjects();
     update_readers();
     update_attribute_readers();

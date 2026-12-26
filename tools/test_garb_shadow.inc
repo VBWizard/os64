@@ -813,6 +813,21 @@ static void shadow_state_left(void)
                       ":host:focus-within .x matches nothing and marks the host's trees");
     shadow_focus_case(":host:focus-within .x{flex-grow:5}", within, "in", "in", "", 0,
                       ":host:focus-within .x: an element that hosts nothing marks nothing");
+    // Being a shadow host is a token (select.h § ITS TOKEN): readers with
+    // no other lie together, are asked at a host while there are 16 or
+    // fewer, and are not looked at for an element that hosts nothing.
+    char css[2048];
+    for (int n = 16; n <= 17; n++) {
+        size_t at = 0;
+        for (int i = 0; i < n; i++)
+            at += (size_t)snprintf(css + at, sizeof(css) - at, ":host([data-k%d]:focus-within) .x{flex-grow:%d}", i, i + 1);
+        shadow_check(at < sizeof(css), "readers of a host: the sheet fits");
+        shadow_focus_case(css, within, "h", "in", "", n == 16 ? 0 : 5,
+                          n == 16 ? "16 readers of a host are asked" : "17 readers of a host are marked unasked");
+        shadow_focus_case(css, within, "in", "in", "", 0,
+                          n == 16 ? "16 readers of a host: an element that hosts nothing"
+                                  : "17 readers of a host: an element that hosts nothing");
+    }
     // Row 9: a left compound of a `::slotted()` rule reaches the slot's
     // assigned elements.
     const char *wrapped = "<div id=wrap class=wrap><slot id=sl></slot></div><p id=in class=x></p>";

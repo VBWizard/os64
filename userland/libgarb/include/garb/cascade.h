@@ -379,7 +379,8 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 // § A READER's keys), and a change of the state bits a selector reads left
 // of a combinator (`state`). For each, the readers asked, those
 // whose filters passed, and the asks that marked a reach (one reader or
-// more passed). With the bounded front indexes counted again as
+// more passed, or for a state bit, more readers than are worth asking
+// were marked unasked). With the bounded front indexes counted again as
 // garb_cascade_back_work counts the back ones (`front_walks`,
 // `front_walked`, `front_turned`), the unbounded walks made and the
 // siblings they passed over; and, of the rules, the readers and the bare
@@ -411,14 +412,14 @@ typedef struct {
 garb_build_cost_t garb_cascade_build_cost(const garb_cascade_t *c);
 // Which mark an update made the elements it marked by: for a change, the
 // changed element's own mark and what its readers reach for a change of an
-// attribute other than `class` and `style`, its subtree for a change of a
-// state (and of an attribute whose keys are past naming or read at an
-// ancestor), an added subtree, the siblings a changed or turned element moves (those
-// after a changed element for `+`/`~`, all of them for an `of S`; those
-// the readers of an :empty that turned reach), every child of a parent
-// whose children changed under an `of S`, or with more types of children
-// than an index walk's table keeps (the children's siblings), a
-// :has() asked again (its anchors and their reach), the parent's own state
+// attribute other than `class` and `style` or of a state bit a selector
+// reads, its subtree for any other change of a state (and of an attribute
+// whose keys are past naming or read at an ancestor), an added subtree,
+// the siblings a changed or turned element moves (those after a changed
+// element for `+`/`~`, all of them for an `of S`; those the readers of an
+// :empty that turned reach), every child of a parent whose children
+// changed under an `of S`, or with more types of children than an index
+// walk's table keeps (the children's siblings), a :has() asked again (its anchors and their reach), the parent's own state
 // (:empty where its answer turned, a <details> or <fieldset>'s first
 // child), a shadow tree's assignments; restyling itself marks nothing (an
 // element restyled alone whose custom property map came out different has

@@ -256,8 +256,7 @@ typedef struct {
     int32_t parent;
 } CascadeInput;
 
-// The most keys one change of an attribute names (attribute_keys), and
-// room for those of the state bits (mark_state).
+// The most keys one change of an attribute names (attribute_keys).
 #define CHANGE_KEYS 64
 // The most custom property names one update's recompute keeps (THE
 // RECOMPUTE): past it, none is known, and no element prunes it.
@@ -266,14 +265,30 @@ static const char *attr_value(const os64_html_node_t *el, const char *name);
 // A reader's key in the index (reader_keys): sorted by kind, then the
 // folded name's hash, then the folded name, so a change finds the readers
 // of its key by a search. A reader that reads every key is under the kind
-// GARB_KEYS_ANY.
+// GARB_KEYS_ANY. The readers of one key are sorted by their token
+// (garb_reader_token) and its folded hash, so those that can pass at an
+// element are found by a search too (state_readers). `reach` is what this
+// reader and those after it with the same key and token reach (REACH_BIT,
+// REACH_BIT_DOWN).
 typedef struct {
     uint32_t hash;
-    uint8_t kind;
+    uint8_t kind, token, reach;
     const char *name;
     size_t len;
     int32_t reader;
+    uint32_t token_hash;
 } ReaderKey;
+#define REACH_BIT(reach) (1u << (reach))
+#define REACH_BIT_DOWN (1u << 7)
+// Entries [from, to) of the index and what their readers reach together.
+typedef struct {
+    int32_t from, to;
+    uint8_t reach;
+} ReaderRun;
+// The bits of an element's state, a run of readers each (state_runs), and
+// after them the run of the readers of every key.
+#define STATE_BITS 8
+#define ANY_RUN STATE_BITS
 #define GARB_KEYS_ANY (GARB_KEY_STATE + 1)
 // The keys read at an ancestor too (garb_key_t.up), a bit each.
 enum { UP_DISABLED = 1, UP_LANG = 2, UP_DIR = 4 };
@@ -340,6 +355,7 @@ typedef struct garb_read {
     bool readers_short;
     ReaderKey *reader_keys;
     int32_t nreader_keys;
+    ReaderRun state_runs[STATE_BITS + 1];
     uint8_t up_keys;
     garb_selector_dependencies_t dependencies;
     garb_update_refusal_t untrackable;
@@ -478,10 +494,12 @@ struct garb_cascade {
     uint16_t reads_any;
     bool readers_short;
     // The readers' keys, for a change of an attribute or of a state bit
-    // (reader_keys), and
-    // the keys some reader reads at an ancestor too (UP_*).
+    // (reader_keys); where in it each state bit's readers lie, and those
+    // that read every key, so an ask of a bit searches for neither; and the
+    // keys some reader reads at an ancestor too (UP_*).
     ReaderKey *reader_keys;
     int32_t nreader_keys;
+    ReaderRun state_runs[STATE_BITS + 1];
     uint8_t up_keys;
     // THE BATCH, as an update reads it before it marks (batch_take): the
     // nodes its changes of children took out and put in, and the elements
@@ -500,7 +518,7 @@ struct garb_cascade {
     uint32_t subject_width;
     // The keys of the change being marked: an attribute's (attribute_keys),
     // with `change_unknown` where they cannot be named and `change_up` where
-    // one is read at an ancestor too; or the state bits' (mark_state).
+    // one is read at an ancestor too.
     garb_key_t change_keys[CHANGE_KEYS];
     int32_t nchange_keys;
     bool change_unknown, change_up;
@@ -3538,6 +3556,7 @@ static void read_install(garb_cascade_t *c, const Read *r)
     c->nplace_readers = r->nplace_readers;
     c->reads_any = r->reads_any; c->readers_short = r->readers_short;
     c->reader_keys = r->reader_keys; c->nreader_keys = r->nreader_keys; c->up_keys = r->up_keys;
+    os64_memcpy(c->state_runs, r->state_runs, sizeof(c->state_runs));
     c->dependencies = r->dependencies;
     c->untrackable = r->untrackable;
     c->incomplete = r->incomplete;
@@ -3564,6 +3583,7 @@ static void read_save(Read *r, const garb_cascade_t *c)
     r->nplace_readers = c->nplace_readers;
     r->reads_any = c->reads_any; r->readers_short = c->readers_short;
     r->reader_keys = c->reader_keys; r->nreader_keys = c->nreader_keys; r->up_keys = c->up_keys;
+    os64_memcpy(r->state_runs, c->state_runs, sizeof(r->state_runs));
     r->dependencies = c->dependencies;
     r->untrackable = c->untrackable;
 }
@@ -3630,6 +3650,7 @@ static uint64_t read_digest(const Read *r)
     h = fnv(h, r->style_readers, (size_t)r->nstyle_readers * sizeof(*r->style_readers));
     h = fnv(h, r->readers, (size_t)r->nreaders * sizeof(*r->readers));
     h = fnv(h, r->reader_keys, (size_t)r->nreader_keys * sizeof(*r->reader_keys));
+    h = fnv(h, r->state_runs, sizeof(r->state_runs));
     h = fnv(h, &r->up_keys, sizeof(r->up_keys));
     h = fnv(h, &r->reads_any, sizeof(r->reads_any));
     h = fnv(h, &r->readers_short, sizeof(r->readers_short));
@@ -3727,6 +3748,11 @@ static uint64_t read_content(const Read *r)
 // too many, never one too few. A reader past its keys' room reads every
 // key, under GARB_KEYS_ANY. No room for the index makes every reader
 // short (readers_short), which passes every reader everywhere.
+//
+// The readers of one key are sorted by token (token_order), which an ask of
+// a state bit searches on (state_readers). A token is kept as its folded
+// hash alone: two tokens of one hash lie together, and the reader's own
+// filters, asked of the readers found, tell them apart.
 static uint32_t key_hash(const char *name, size_t len)
 {
     uint32_t h = 2166136261u;
@@ -3753,6 +3779,44 @@ static int key_order(const void *pa, const void *pb)
     if (a->hash != b->hash) return a->hash < b->hash ? -1 : 1;
     return key_folded_cmp(a->name, a->len, b->name, b->len);
 }
+static int token_order(const void *pa, const void *pb)
+{
+    const ReaderKey *a = pa, *b = pb;
+    if (a->token != b->token) return a->token < b->token ? -1 : 1;
+    return a->token_hash < b->token_hash ? -1 : a->token_hash > b->token_hash;
+}
+static int entry_order(const void *a, const void *b)
+{
+    int order = key_order(a, b);
+    return order != 0 ? order : token_order(a, b);
+}
+// The run of the entries `probe` equals by `order` in [from, to), which
+// `order` sorts; its reach is what the readers in it reach together, where
+// they share a token.
+static ReaderRun reader_run(const garb_cascade_t *c, int32_t from, int32_t to, const ReaderKey *probe,
+                            int (*order)(const void *, const void *))
+{
+    int32_t lo = from, hi = to;
+    while (lo < hi) {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (order(&c->reader_keys[mid], probe) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == to || order(&c->reader_keys[lo], probe) != 0) return (ReaderRun){lo, lo, 0};
+    from = lo++;
+    hi = to;
+    while (lo < hi) {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (order(&c->reader_keys[mid], probe) <= 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return (ReaderRun){from, lo, c->reader_keys[from].reach};
+}
+static ReaderRun key_run(const garb_cascade_t *c, uint8_t kind, const char *name, size_t len)
+{
+    ReaderKey probe = {.hash = kind == GARB_KEYS_ANY ? 0 : key_hash(name, len), .kind = kind, .name = name, .len = len};
+    return reader_run(c, 0, c->nreader_keys, &probe, key_order);
+}
 static void reader_keys_build(garb_cascade_t *c)
 {
     int32_t total = 0;
@@ -3773,20 +3837,41 @@ static void reader_keys_build(garb_cascade_t *c)
     for (int32_t r = 0; r < c->nreaders; r++) {
         const garb_reader_t *rd = &c->readers[r];
         if (!(rd->reads & GARB_READS_KEYS)) continue;
+        const char *token;
+        size_t token_len;
+        uint8_t token_kind = (uint8_t)garb_reader_token(rd, &token, &token_len);
+        ReaderKey entry = {.token = token_kind, .reader = r, .token_hash = key_hash(token, token_len)};
         int32_t m = rd->keys_any ? 65 : garb_reader_keys(rd, one, 64);
         if (m > 64) {
             // Past the room for one reader's keys: it reads every key.
-            keys[n++] = (ReaderKey){0, GARB_KEYS_ANY, "", 0, r};
+            entry.kind = GARB_KEYS_ANY, entry.name = "";
+            keys[n++] = entry;
             continue;
         }
-        for (int32_t k = 0; k < m && n < total; k++)
-            keys[n++] = (ReaderKey){key_hash(one[k].name, one[k].len), one[k].kind, one[k].name, one[k].len, r};
+        for (int32_t k = 0; k < m && n < total; k++) {
+            entry.kind = one[k].kind, entry.name = one[k].name, entry.len = one[k].len;
+            entry.hash = key_hash(entry.name, entry.len);
+            keys[n++] = entry;
+        }
     }
-    merge_sort(keys, tmp, n, sizeof(*keys), key_order);
+    merge_sort(keys, tmp, n, sizeof(*keys), entry_order);
     os64_free(tmp);
     os64_free(one);
     c->reader_keys = keys;
     c->nreader_keys = n;
+    for (int32_t i = n - 1; i >= 0; i--) {
+        const garb_reader_t *rd = &c->readers[keys[i].reader];
+        keys[i].reach = (uint8_t)(REACH_BIT(rd->reach) | (rd->down ? REACH_BIT_DOWN : 0));
+        if (i + 1 < n && entry_order(&keys[i], &keys[i + 1]) == 0) keys[i].reach |= keys[i + 1].reach;
+    }
+    for (int32_t b = 0; b <= STATE_BITS; b++) {
+        garb_key_t key = {.kind = GARB_KEYS_ANY, .name = ""};
+        if (b != ANY_RUN && garb_state_keys((uint8_t)(1u << b), &key, 1) != 1) continue;
+        ReaderRun run = key_run(c, key.kind, key.name, key.len);
+        // Its readers hold different tokens, so their reach is gathered.
+        for (int32_t i = run.from; i < run.to; i++) run.reach |= keys[i].reach;
+        c->state_runs[b] = run;
+    }
 }
 
 // THE READ made: the sheets read into a Read of this cascade's own, its
@@ -4833,38 +4918,18 @@ static void attribute_keys(garb_cascade_t *c, const os64_html_change_entry_t *e,
                    (c->up_keys & UP_DIR && os64_streq(name, "dir"));
     c->nchange_keys = n > CHANGE_KEYS ? CHANGE_KEYS : n;
 }
-// The readers of key `k`: the run of the index under it, and every reader
-// under GARB_KEYS_ANY.
-static void key_run(const garb_cascade_t *c, uint8_t kind, uint32_t hash, const char *name, size_t len,
-                    int32_t *from, int32_t *to)
-{
-    ReaderKey probe = {hash, kind, name, len, 0};
-    int32_t lo = 0, hi = c->nreader_keys;
-    while (lo < hi) {
-        int32_t mid = lo + (hi - lo) / 2;
-        if (key_order(&c->reader_keys[mid], &probe) < 0) lo = mid + 1;
-        else hi = mid;
-    }
-    *from = lo;
-    while (lo < c->nreader_keys && key_order(&c->reader_keys[lo], &probe) == 0) lo++;
-    *to = lo;
-}
-// The reach of every reader of a key in c->change_keys whose tests other
-// than the changed keys' pass at `el` (every one, `all`), gathered.
+// The reach of every reader of a key in c->change_keys, or of every key,
+// whose tests other than the changed keys' pass at `el` (every one,
+// `all`), gathered.
 static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool all, garb_asker_t asker)
 {
     garb_reader_work_t *w = &c->reader_work;
     Reached got = {0};
     bool any = false;
     for (int32_t i = 0; i <= c->nchange_keys; i++) {
-        int32_t from, to;
-        if (i < c->nchange_keys) {
-            const garb_key_t *k = &c->change_keys[i];
-            key_run(c, k->kind, key_hash(k->name, k->len), k->name, k->len, &from, &to);
-        } else {
-            key_run(c, GARB_KEYS_ANY, 0, "", 0, &from, &to);
-        }
-        for (int32_t j = from; j < to; j++) {
+        const garb_key_t *k = &c->change_keys[i];
+        ReaderRun run = i < c->nchange_keys ? key_run(c, k->kind, k->name, k->len) : c->state_runs[ANY_RUN];
+        for (int32_t j = run.from; j < run.to; j++) {
             const garb_reader_t *r = &c->readers[c->reader_keys[j].reader];
             w->asked[asker]++;
             if (!all && !garb_reader_filters_pass_except(r, el, c->change_keys, c->nchange_keys)) continue;
@@ -4878,6 +4943,99 @@ static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool
     }
     if (any) w->reached[asker]++;
     return got;
+}
+
+// A STATE BIT'S READERS AT AN ELEMENT (state_readers): the bit's readers lie
+// by token, so what is asked is the runs of the tokens `el` has: its id,
+// its classes, its type, being a shadow host, and the readers with no token,
+// which any element may pass. A change of an attribute asks its keys' whole
+// runs instead (keyed_readers): it leaves the changed key's own test out,
+// and with it the token that test would name.
+//
+// WHAT AN ASK MAY COST: a pointer move turns a bit on every element it
+// enters and leaves, so an ask adds a bounded amount whatever the sheet
+// holds: at most READERS_SCANNED readers' filters, and a search for each of
+// at most TOKEN_CLASSES classes and four tokens more in each moved bit's
+// run. A run longer than the scans left is not asked at all: what its
+// readers reach together is marked, as if each had passed, which is a
+// superset. An element with more classes than that takes the bit's whole
+// run as one.
+//
+// THE 16: on the host (3900X, 60 elements moved a move, readers filtered by
+// an attribute's value) one reader's filter costs about 0.21 us, and
+// marking and restyling an element no rule matches about 0.22 us. So a scan
+// of N readers is cheaper than the mark it may save where the reach holds
+// more than about N elements: a large container's does, a link's does not.
+// 16 keeps the scan for the first at 3.4 us an element for the second.
+#define READERS_SCANNED 16
+#define TOKEN_CLASSES 32
+typedef struct {
+    ReaderKey at[TOKEN_CLASSES + 4];
+    int32_t n;
+} ElementTokens;
+static void token_add(ElementTokens *t, garb_token_t kind, const char *name, size_t len)
+{
+    t->at[t->n++] = (ReaderKey){.token = (uint8_t)kind, .token_hash = key_hash(name, len)};
+}
+// The tokens `el` has; false for more classes than there is room for.
+static bool element_tokens(const os64_html_node_t *el, ElementTokens *t)
+{
+    const char *id = attr_value(el, "id"), *classes = attr_value(el, "class");
+    int32_t nclasses = 0;
+    t->n = 0;
+    if (id != NULL) token_add(t, GARB_TOKEN_ID, id, os64_strlen(id));
+    for (size_t i = 0, n = classes ? os64_strlen(classes) : 0; i < n;) {
+        while (i < n && space_byte(classes[i])) i++;
+        size_t start = i;
+        while (i < n && !space_byte(classes[i])) i++;
+        if (i == start) continue;
+        if (nclasses++ == TOKEN_CLASSES) return false;
+        token_add(t, GARB_TOKEN_CLASS, classes + start, i - start);
+    }
+    if (el->name != NULL) token_add(t, GARB_TOKEN_TYPE, el->name, os64_strlen(el->name));
+    if (el->shadow_root != NULL) token_add(t, GARB_TOKEN_HOST, "", 0);
+    token_add(t, GARB_TOKEN_NONE, "", 0);
+    return true;
+}
+// What `run` reaches at `el`: the readers whose filters pass, or all of
+// them where they are more than `room`, the scans the ask has left.
+static uint8_t run_reach(garb_cascade_t *c, const os64_html_node_t *el, ReaderRun run, int32_t *room)
+{
+    garb_reader_work_t *w = &c->reader_work;
+    if (run.to - run.from > *room) return run.reach;
+    *room -= run.to - run.from;
+    uint8_t reach = 0;
+    for (int32_t i = run.from; i < run.to; i++) {
+        const garb_reader_t *r = &c->readers[c->reader_keys[i].reader];
+        w->asked[GARB_ASKED_STATE]++;
+        if (!garb_reader_filters_pass(r, el)) continue;
+        w->passed[GARB_ASKED_STATE]++;
+        reach |= (uint8_t)(REACH_BIT(r->reach) | (r->down ? REACH_BIT_DOWN : 0));
+    }
+    return reach;
+}
+// The reach at `el` of the readers of the state bits `bits`, gathered.
+static Reached state_readers(garb_cascade_t *c, const os64_html_node_t *el, uint8_t bits)
+{
+    ElementTokens tokens;
+    bool held = element_tokens(el, &tokens);
+    int32_t room = READERS_SCANNED;
+    uint8_t reach = 0;
+    for (int32_t b = 0; b <= STATE_BITS; b++) {
+        ReaderRun all = c->state_runs[b];
+        if ((b != ANY_RUN && !(bits >> b & 1)) || all.from == all.to) continue;
+        if (!held) {
+            reach |= run_reach(c, el, all, &room);
+            continue;
+        }
+        for (int32_t t = 0; t < tokens.n; t++)
+            reach |= run_reach(c, el, reader_run(c, all.from, all.to, &tokens.at[t], token_order), &room);
+    }
+    if (reach != 0) c->reader_work.reached[GARB_ASKED_STATE]++;
+    return (Reached){.self = (reach & REACH_BIT(GARB_REACH_SELF)) != 0,
+                     .next = (reach & REACH_BIT(GARB_REACH_NEXT)) != 0,
+                     .on = (reach & (REACH_BIT(GARB_REACH_FOLLOWING) | REACH_BIT(GARB_REACH_CHAIN))) != 0,
+                     .down = (reach & REACH_BIT_DOWN) != 0};
 }
 static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e, const os64_html_node_t *el,
                            garb_mark_t kind)
@@ -5144,19 +5302,19 @@ static bool mark_has(garb_cascade_t *c, const os64_html_node_t *from, bool child
 
 // A gated state change at `el` (state_gated): nothing when no rule reads
 // a bit that moved; the element itself when one is read in a subject
-// compound; the reach of every reader of a moved bit's key whose filters
-// pass at `el` when one is read left of a combinator (keyed_readers, the
-// attribute path's ask, a bit being a key), all the bits' readers gathered
-// into one mark. The filters are asked as the batch left them: where they
-// fail, the reader matches nothing at `el` after the batch, so its match
-// turned only if it matched before, and then the batch changed an
-// attribute a filter tests, whose own change marks the reach
-// (mark_attribute); its subtree and the siblings its change can move
-// (mark_changed) when one is read in an `of S`, or when the readers were
-// not kept (readers_short); and the climb to the :has() anchors above it
-// when one is read inside a :has(). Each read marks what it can turn
-// whatever the others mark, so a bit read both left and in a subject marks
-// both, and an element reached twice is marked once.
+// compound; the reach of every reader of a moved bit whose filters pass at
+// `el`, or of more than are worth asking, when one is read left of a
+// combinator (state_readers), all the bits' readers gathered into one mark.
+// The filters are asked as the batch left them: where they fail, the
+// reader matches nothing at `el` after the batch, so its match turned only
+// if it matched before, and then the batch changed an attribute a filter
+// tests, whose own change marks the reach (mark_attribute); its subtree
+// and the siblings its change can move (mark_changed) when one is read in
+// an `of S`, or when the readers were not kept (readers_short); and the
+// climb to the :has() anchors above it when one is read inside a :has().
+// Each read marks what it can turn whatever the others mark, so a bit read
+// both left and in a subject marks both, and an element reached twice is
+// marked once.
 // A bit read in a slot's compound of a `::slotted()` rule turns the match
 // of what is assigned to the slot and not of the slot itself, so a slot
 // whose bit moved marks its assigned elements, each with what inherits
@@ -5178,9 +5336,8 @@ static bool mark_state(garb_cascade_t *c, const os64_html_change_entry_t *e, con
         marked = mark_changed(c, el, GARB_MARK_CHANGED);
     } else {
         if (left) {
-            c->nchange_keys = garb_state_keys(left, c->change_keys, CHANGE_KEYS);
             c->mark_now = GARB_MARK_CHANGED;
-            marked = mark_reached(c, el, keyed_readers(c, el, false, GARB_ASKED_STATE));
+            marked = mark_reached(c, el, state_readers(c, el, left));
         }
         if (marked && (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT))) {
             c->mark_now = GARB_MARK_CHANGED;

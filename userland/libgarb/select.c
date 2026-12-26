@@ -2117,6 +2117,29 @@ int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t c
         n = compound_keys(reader->keys_from[h], true, out, cap, n);
     return n;
 }
+// The compounds read are the ones garb_reader_filters_pass tests, and no
+// others: a filter it does not ask is no filter an element must pass.
+garb_token_t garb_reader_token(const garb_reader_t *reader, const char **name, size_t *len)
+{
+    garb_token_t best = reader->host ? GARB_TOKEN_HOST : GARB_TOKEN_NONE;
+    *name = "";
+    *len = 0;
+    for (int32_t o = 0; o < reader->nouter + reader->own; o++) {
+        const Compound *c = o < reader->nouter ? reader->outer[o] : reader->compound;
+        for (int32_t k = 0; k < c->n; ++k) {
+            const Simple *s = &c->s[k];
+            garb_token_t t = s->kind == S_ID ? GARB_TOKEN_ID
+                           : s->kind == S_CLASS ? GARB_TOKEN_CLASS
+                           : s->kind == S_TYPE ? GARB_TOKEN_TYPE
+                           : GARB_TOKEN_NONE;
+            if (t >= best) continue;
+            best = t;
+            *name = s->name;
+            *len = s->len;
+        }
+    }
+    return best;
+}
 
 // `around`: the reach of the compound `list` is nested in. `foreign`: the
 // list is :host()'s or ::slotted()'s, naming the host or the slotted

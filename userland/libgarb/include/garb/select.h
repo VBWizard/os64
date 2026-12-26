@@ -306,6 +306,16 @@ int32_t garb_state_keys(uint8_t bits, garb_key_t *out, int32_t cap);
 // Writes the reader's keys to out[0..cap) and answers how many it has;
 // more than `cap` means the rest were not written.
 int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t cap);
+// ITS TOKEN: one thing an element must have for the reader's filters to
+// pass, so the readers that can pass at an element are found by what the
+// element has. The narrowest kind the filters test: an id, else a class, else
+// a type, by the selector's own text (`name`, valid while the list is);
+// else being a shadow host (`host`); else none (a bare reader, or one
+// filtered by attributes alone), which any element may pass. An element
+// without the token passes no filter of the reader; one with it may still
+// fail another.
+typedef enum { GARB_TOKEN_ID, GARB_TOKEN_CLASS, GARB_TOKEN_TYPE, GARB_TOKEN_HOST, GARB_TOKEN_NONE } garb_token_t;
+garb_token_t garb_reader_token(const garb_reader_t *reader, const char **name, size_t *len);
 // Whether the reader's filters pass at `element` with every test of a key
 // in `changed[0..n)` left out (a class among them, any id when an id is
 // among them, an attribute by name): a change of those keys can have
