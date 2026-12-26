@@ -5,8 +5,9 @@
  * the capture's own page writes them (mp_m2a2.js beside it, whose
  * interfaceRows this runs), in a window, a frame of another origin, one of
  * the page's origin, an opaque one as a sandboxed frame is, and a worker.
- * Then when a family is made: never by the install or by a listing, once
- * for all its names by a touch; a touch whose allocations are refused
+ * Then when a family is made: never by the install or by a listing of the
+ * global itself, but by a listing of a window proxy (a debt, pinned both
+ * ways), and once for all its names by a touch; a touch whose allocations are refused
  * leaves it unmade and the next touch makes it; a retired realm's untouched
  * names read undefined (tools/gpu_captures/detached_chrome159.txt) and a
  * touched one keeps its interface; a drained binding's names read
@@ -117,13 +118,16 @@ static const char kGpuEvent[] = GPU_ASSERT
 /* Every listing of the window a page makes, none of which makes a family:
  * the ones that take enumerable names alone read a host autoinit's flag
  * from its shape (libjs CONTRACT.md § Host autoinits). */
-/* Each listing on its own: a getter it runs (a document's cookie in this
- * fixture) may throw, which ends that listing and no other. */
+/* Each listing on its own: a getter it runs (this fixture's window has
+ * one that refuses an opaque document) may throw, which ends that listing
+ * and no other. The ones that run no getter must finish; the ones that
+ * get values are held to the end by the runtime suite's listings. */
 static const char kGpuListings[] = GPU_ASSERT
     "[function(){Object.keys(window)},function(){Object.values(window)},function(){Object.entries(window)},"
     "function(){JSON.stringify(window)},function(){({...window})},function(){Object.assign({},window)},"
     "function(){for(var k in window);},function(){Object.getOwnPropertyNames(window)},"
-    "function(){Reflect.ownKeys(window)}].forEach(function(f){try{f()}catch(x){}});"
+    "function(){Reflect.ownKeys(window)}].forEach(function(f,i){try{f()}catch(x){"
+    "assert([0,6,7,8].indexOf(i)<0,'listing '+i+' threw: '+x)}});"
     "assert('WebGLBuffer' in window&&'WebGLContextEvent' in self,'named');"
     "assert(Object.getOwnPropertyNames(window).indexOf('WebGLShader')>=0,'listed');"
     "assert(Object.keys(window).indexOf('WebGLBuffer')<0,'not enumerable');";
@@ -142,6 +146,13 @@ static void gpu_window_cases(const char *capture, size_t capture_length, const c
         }
         uint64_t before = d_families_made;
         JSRuntime *engine = JS_GetRuntime(gpu_context(&f));
+        JS_RunGC(engine);
+        size_t window_bytes = JS_GetMallocUsed(engine);
+        dom_script(&f, "Object.keys(window)", "gpu: Object.keys of the window");
+        JS_RunGC(engine);
+        if (!exact)
+            printf("gpu saving: frames off, a window's engine bytes %zu; Object.keys(window) leaves %ld\n",
+                   window_bytes, (long)JS_GetMallocUsed(engine) - (long)window_bytes);
         dom_script(&f, kGpuListings, "gpu: every listing of the window");
         check(d_families_made == before, "gpu: no listing makes a family");
         JS_RunGC(engine);
@@ -219,10 +230,10 @@ static void gpu_worker_cases(const char *capture, size_t capture_length, const c
     os64_dom_worker_settings_t settings = {&options, "w\0gpu", 5, OS64_DOM_NO_LINK};
     os64_js_outcome_t out;
     DomFixture f = {.runtime = create_fixture(&config)};
+    uint64_t before = d_families_made;
     f.binding = os64_dom_create_worker(f.runtime, &settings, &out);
     check(f.binding != NULL, "gpu: a worker's binding");
     if (f.binding != NULL) {
-        uint64_t before = d_families_made;
         check(gpu_hand(gpu_context(&f), capture, capture_length), "gpu: the capture handed to the worker");
         check(d_families_made == before, "gpu: a worker's install makes no family");
         dom_script(&f, check_script, "gpu: a worker is the capture's");
@@ -272,6 +283,52 @@ static void gpu_frame_cases(const char *capture, size_t capture_length, const ch
     }
 }
 
+/* A window with a browsing context, reached through its window proxy
+ * (identity_open): a listing of the proxy reads each name's descriptor
+ * through it, which makes every family, and a listing of the raw global
+ * makes none (DEBTS.md, "A window proxy's listings make every family";
+ * these pins flip when the proxy answers flags alone). One fresh page a
+ * row; A's globalThis is its proxy, PC a same-origin frame's proxy, C
+ * that frame's raw global, whose JSON walks on into its own `window`, a
+ * proxy, and so makes C's family. Printed: what one Object.keys leaves behind in
+ * the engine, after a collection. */
+static void gpu_proxy_cases(void)
+{
+    static const struct { const char *source; unsigned makes; } kRows[] = {
+        {"Object.keys(globalThis)", 1}, {"for(var k in globalThis);", 1}, {"({...globalThis})", 1},
+        {"Object.assign({},globalThis)", 1}, {"JSON.stringify(globalThis)", 1}, {"Object.keys(PC)", 1},
+        {"Object.getOwnPropertyNames(globalThis)", 0}, {"Reflect.ownKeys(globalThis)", 0},
+        {"Object.keys(C)", 0}, {"for(var k in C);", 0}, {"({...C})", 0}, {"Object.assign({},C)", 0},
+        {"JSON.stringify(C)", 1},
+    };
+    for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
+        CeFixture f;
+        DBrowsingContext *contexts[5];
+        if (!identity_open(&f, OS64_JS_TEARDOWN_FATAL, contexts)) {
+            check(false, "gpu proxy: fixture");
+            ce_close(&f);
+            continue;
+        }
+        char source[160];
+        snprintf(source, sizeof(source), "try{%s}catch(x){}", kRows[i].source);
+        JSRuntime *engine = JS_GetRuntime(ce_contexts[0]);
+        JS_RunGC(engine);
+        size_t bytes = JS_GetMallocUsed(engine);
+        uint64_t before = d_families_made;
+        os64_js_outcome_t out;
+        char label[200];
+        snprintf(label, sizeof(label), "gpu proxy: %s makes %s", kRows[i].source,
+                 kRows[i].makes ? "the family" : "none");
+        check(os64_js_realm_run(ce_realms[0], source, strlen(source), "gpu proxy", &out) == OS64_JS_OK &&
+              d_families_made - before == kRows[i].makes, label);
+        JS_RunGC(engine);
+        if (i == 0 || i == 8)
+            printf("gpu saving: frames on, %s leaves %ld engine bytes (window and frames %zu before)\n",
+                   kRows[i].source, (long)JS_GetMallocUsed(engine) - (long)bytes, bytes);
+        ce_close(&f);
+    }
+}
+
 /* A drained binding's values are released, so a name still untouched
  * reads undefined from the engine that outlives it, and nothing is made;
  * the names nobody touched then die with the engine, their records freed
@@ -303,6 +360,7 @@ static void dom_gpu_cases(void)
         gpu_worker_cases(capture, length, script);
         gpu_frame_cases(capture, length, script);
         gpu_drained_cases();
+        gpu_proxy_cases();
         gpu_sweep_cases();
     }
     free(script);

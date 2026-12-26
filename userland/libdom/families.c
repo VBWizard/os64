@@ -152,13 +152,13 @@ static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, in
     return JS_DefinePropertyValueUint32(ctx, made, (uint32_t)(2 * row + 1), prototype, 0) < 0 ? -1 : 0;
 }
 
-/* Makes every interface of `family`, each after its parent, into one object
- * the binding holds. Nothing is published until all of it is made, so a
- * refusal leaves the family UNMADE. 0, or -1 with an exception pending. */
 /* Families made, by every binding of the process: the DOM host counts a
  * listing's or a touch's by the difference. */
 uint64_t d_families_made;
 
+/* Makes every interface of `family`, each after its parent, into one object
+ * the binding holds. Nothing is published until all of it is made, so a
+ * refusal leaves the family UNMADE. 0, or -1 with an exception pending. */
 static int family_make(os64_dom_t *dom, JSContext *ctx, DFamily *family)
 {
     /* No prototype, so no read of a row can reach what a page put on one. */

@@ -1689,8 +1689,11 @@ thirteen are the first (the WebGLObject tree and WebGLContextEvent).
   touched one keeps its interface. families.c's head has the table.
 - **What makes one.** A get, a descriptor read
   (`Object.getOwnPropertyDescriptors(window)` makes them all), and a
-  script naming one of its names, at that script's start. Listings do
-  not, `Object.keys` and `JSON.stringify` included. libdom's own sweeps
+  script naming one of its names, at that script's start. Listings of
+  the global itself do not, `Object.keys` and `JSON.stringify` included;
+  listings of a window PROXY do, every family at once, since the proxy
+  answers each name with the raw global's descriptor (DEBTS.md, "A window
+  proxy's listings make every family"). libdom's own sweeps
   over window do: the targets row reads every global's value, so the
   families' row comes after it and a family's parents come from its own
   table, never from that row's adoption; and the member census under

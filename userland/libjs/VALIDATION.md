@@ -1684,8 +1684,9 @@ failures) holds the doors one by one:
 - Object.keys, values, entries and JSON.stringify of thirteen
   non-enumerable host autoinits make none; getOwnPropertyDescriptors makes
   all thirteen;
-- an enumerable one is listed by the keys unmade, and values and entries
-  make it;
+- an enumerable one is listed by the keys and by for-in unmade, and values,
+  entries, a spread and Object.assign make it;
+- an object that is not extensible, a Proxy and an array are refused;
 - in one Object.values walk, a name an earlier getter deleted is skipped
   and one it made is a value;
 - a define that changes a flag makes it first, and the keys then read the
@@ -1717,10 +1718,19 @@ origin's and an opaque one). It also checks that:
   refused in turn, leaves the family unmade and the next touch makes it;
 - a retired window's untouched names read undefined while touched ones
   keep their interfaces;
-- a drained binding's names read undefined.
+- a drained binding's names read undefined;
+- through a window proxy (a window with a browsing context), Object.keys,
+  for-in, a spread, Object.assign and JSON.stringify make the family, and
+  getOwnPropertyNames and Reflect.ownKeys do not; over a frame's raw
+  global the first four make none. The proxy rows are a debt (DEBTS.md, "A
+  window proxy's listings make every family") and flip when it is paid.
 
 A family made costs 4,584 engine bytes and 6 host allocations in the target
-profile; before it is made, each name costs only a property slot. yonder's
+profile; before it is made, each name costs only a property slot. Measured
+there with diagnostics off: a window without a browsing context holds
+1,664,520 engine bytes, and an Object.keys(window) leaves 176 more; through
+a window proxy (five windows, 7,525,944 bytes) an Object.keys(globalThis)
+leaves 8,392, the family among them. yonder's
 scripted-page host passes with frames off (30,557 checks) and on (57,090). The
 engine identity (`OS64_JS_ENGINE_ID`) follows the prepared sources, so a
 bytecode blob cached before this patch is refused once.
