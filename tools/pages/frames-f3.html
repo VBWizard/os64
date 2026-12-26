@@ -61,6 +61,14 @@ addresses, read from the address or from this page's own bytes instead of
 a server. After about three seconds it shows ten lines. As a local file
 it shows two of them and two lines saying what was not checked; with
 <code>frames = off</code> one line says nothing was checked.</li>
+<li><a href="frames-javascript.html">frames-javascript.html</a>
+(<i>served</i>): three frames given <code>javascript:</code> addresses.
+The first shows the green line its code's text made, the second (code
+ending with a number) and the third (sandboxed, no scripts) stay empty.
+After about two seconds it shows five lines; then press <b>Change the
+first frame</b> and its text counts your presses. As a local file the
+first two lines say they were not checked; with <code>frames = off</code>
+one line says nothing was checked.</li>
 <li><a href="frames-born-load.html">frames-born-load.html</a>: an
 iframe with no address (none, empty, spaces or <code>about:blank</code>)
 hears its blank document's load where it is inserted, one inserted with an

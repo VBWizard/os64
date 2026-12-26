@@ -60,7 +60,7 @@ typedef enum {
     WAY_FRAME_UNREADABLE,       // a framing line too long to read, or a block not walkable to its end
     WAY_FRAME_BLANK,            // no fetch: the frame's document is about:blank
     WAY_FRAME_SRCDOC,           // no fetch: an about:srcdoc address, a srcdoc document of no bytes
-    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch and no script, the document stays
+    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch; the code is the frame's document's to run
     WAY_FRAME_LOCAL,            // a file: address no web page frames: the local reader's, no fetch
     WAY_FRAME_LOCAL_REFUSED,    // a file: address under a web page (an http or https document of the chain)
     WAY_FRAME_RECURSION,        // the address, fragment apart, is that of a document of the chain

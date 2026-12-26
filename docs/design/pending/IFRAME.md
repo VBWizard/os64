@@ -2703,7 +2703,8 @@ only when an `onload` attribute could hear one, and otherwise drops the
 debts. The frame a born blank makes owes its iframe no load of its own
 (`frame_navigate_to`'s `born`), whether the frames' turn or a touch makes
 it first, and a birth the bounds refuse fails without owing one; a
-`javascript:` `src` at the birth still owes one, as before. A frame no
+`javascript:` `src` at the birth owes one once its code has run (§ A
+frame's javascript: address). A frame no
 script admitted holds its own iframes' births until something admits it
 (DEBTS.md).
 
@@ -2932,7 +2933,8 @@ it shows is ABORTED, as HTML's navigate aborts it and as Chrome 159 does
 design state is `F315_DESIGN_STATE.md` with Amendment 1). One door does
 it, `frame_abort` (yonder.c), reached from `frame_navigate_to` once the
 navigation is judged to take the load's place, so a `javascript:`
-address aborts nothing:
+address aborts nothing until the string it leaves is committed
+(`frame_js_commit`):
 
 1. The parse, if one is going on, is abandoned where it stands
    (`os64_html_parser_abandon`): what had been fed and not parsed is
@@ -3091,6 +3093,55 @@ Chrome puts on its text and image documents; a frame's Back. Cases:
 the navigation request), libway's verdict and body tables
 (`tools/test_frame_policy_host.c`, `tools/test_way_host.c`). Page read by
 eye, served: `tools/pages/frames-data-blob.html`.
+
+## A frame's javascript: address
+
+**As built, F.12.5.** A frame sent to a `javascript:` address, by its
+`src` or its `location`, runs the code in its document, and a string the
+code leaves becomes the frame's next document, as Chrome 159 and Firefox
+do; the frames-f3 kit's `F37_JS_DESIGN_STATE.md` is the design (rules R1
+to R6, the rulings in its § 7) and `chrome_f37j.txt` and `chrome_f37k.txt`
+(rows J and K, Firefox beside them) the record. A top-level `javascript:`
+address is unchanged (DECLINED.md).
+
+- **Who may ask.** The code runs only when the asker's origin is the
+  frame's current document's. A `location.href` or `location.replace()`
+  from another origin throws a SecurityError in the setter, before anything
+  is queued (libdom `context_navigate`); a `src` set from another origin
+  runs nothing and says nothing. A frame whose sandbox lacks
+  `allow-scripts` runs nothing and says so on the record; one whose page has
+  scripts off runs nothing silently; one whose page's scripts have stopped
+  says `not run: this page's scripts have stopped`.
+- **When it runs.** The ask queues the code as a task of the frame's
+  document (`yonder_scripts_address_string`), one at a time: a second ask
+  while one waits is dropped. A navigation of the frame that begins while
+  the code waits cancels it (`frame_js_cancel`), and the code never runs.
+- **What it leaves.** Only a string primitive navigates: `undefined`, a
+  number, an object, a `String` object and a throw leave the frame as it
+  is, and fire nothing. The string, up to `SCRIPT_SOURCE_MAX` bytes, is
+  handed to the frames' turn (`address_string`, then `frame_js_turn`), which
+  feeds it from memory as `text/html` in UTF-8 (`frame_js_commit`): the
+  frame's current address (about:blank on a born blank), the current
+  document's origin GIVEN and not derived from the address, the frame's
+  sandbox as it stands, a new window, and the replaced document's referrer
+  (Chrome's). A longer string, or one there is no memory to keep or to
+  load, navigates nothing and says so on the record.
+- **At the birth.** An iframe born with a `javascript:` `src` holds its
+  birth load until the code has run. A string's document takes the load's
+  place; anything else, a refusal included, fires the held load. With a
+  sandbox the table is Chrome's: `""` and `allow-scripts` alone fire no
+  load, `allow-same-origin` alone fires the birth load and says the
+  sandbox refused the script, both tokens show the string.
+- **Where yonder differs** (DEBTS.md): a string that reaches the frames'
+  turn with a load in hand is dropped, and a frame performs only the last
+  `src` set of a task.
+
+Cases: `YONDER_FRAMES_ONLY=javascript tools/test_yonder_scripts_host.sh`
+(`tools/test_yonder_frames_javascript.inc`, with frames off too), the DOM
+host's navigation authority part (the SecurityError and the same-origin
+asks), and `tools/test_js_runtime_host.sh --string-results` (the engine's
+side: each kind, and every allocation of a string run refused). Page read
+by eye, served: `tools/pages/frames-javascript.html`.
 
 ## A retired realm
 

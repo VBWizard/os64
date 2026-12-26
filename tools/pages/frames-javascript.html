@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - javascript: addresses</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+iframe{width:260px;height:90px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top;background:#fff}
+button{font:17px sans-serif;padding:4px 14px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / JAVASCRIPT: ADDRESSES</p>
+<h1>Frames given javascript: addresses</h1>
+<p>A frame's address can be code: <code>javascript:</code> followed by a
+script. The script runs in the frame, and if what it ends with is a piece
+of text, that text becomes the frame's new page. If it ends with anything
+else, a number for instance, the frame keeps the page it has. The three
+frames below were each given one when this page loaded:</p>
+<ol>
+<li>code that ends with text: the frame shows that text, a green line
+reading <b>this page is the text a javascript: address gave</b>, and
+under it the frame's address, <code>about:blank</code>.</li>
+<li>code that ends with a number (42): the frame stays empty and
+white.</li>
+<li>a frame sandboxed without <code>allow-scripts</code>, given the same
+code as the first: it may run no script, so it stays empty and white.</li>
+</ol>
+<p><b>What to do.</b> With <code>frames = on</code> and
+<code>scripts = on</code> in <code>yonder.conf</code>, open the page and
+wait about two seconds. Look at the three frames: only the first shows
+anything, the green line. Below them five lines appear, each reading
+<code>pass</code>, and the title counts them. Then press <b>Change the
+first frame</b>: the first frame's text changes to say how many times you
+pressed, and the count goes up by one at each press, while the other two
+frames stay empty. Served by <code>tools/pages_serve.py</code> every line
+is checked; opened as a local file the text's page has an origin of its
+own in other browsers, which this page may not read, so the first two
+lines say they were not checked and the title counts the rest (the frame
+itself still shows the green line). With <code>frames = off</code> no frame has a page of its own, and one
+line says nothing was checked.</p>
+<iframe id="s" src="javascript:'<p id=mark style=&quot;color:#2f6b3a;font:bold 16px sans-serif&quot;>this page is the text a javascript: address gave</p><p id=who></p><script>document.getElementById(&quot;who&quot;).textContent=location.href<\/script>'"></iframe>
+<iframe id="n" src="javascript:parent.numberRan=true;42"></iframe>
+<iframe id="x" sandbox="allow-same-origin" src="javascript:'<p id=mark>this must not show</p>'"></iframe>
+<p><button id="change" type="button">Change the first frame</button> <span id="presses"></span></p>
+<ol id="out"></ol>
+</main>
+<script>
+var results = [], presses = 0, numberRan = false;
+var framesOn = document.getElementById('s').contentWindow !== null;
+function el(id) { return document.getElementById(id); }
+function line(what, ok) { results.push([what, ok]); }
+function readText(id, sel) {
+    try {
+        var doc = el(id).contentDocument, node = doc && doc.querySelector(sel);
+        return node ? node.textContent : '(none)';
+    } catch (e) { return e.name; }
+}
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] === null ? 'note' : r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] === null ? '----  ' : r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    el('out').appendChild(item);
+    console.log(item.textContent);
+}
+function finish() {
+    if (!framesOn) {
+        line('not checked: these frames have no page of their own here (frames = off?)', null);
+    } else {
+        if (location.protocol === 'file:') {
+            line('the first frame\'s text: not checked from a local file (look at the frame: the green line)', null);
+        } else {
+            var got = readText('s', '#mark');
+            line('the first frame shows the text its code gave (it shows: ' + got + ')',
+                 got === 'this page is the text a javascript: address gave');
+            var at = readText('s', '#who');
+            line('and that page is at about:blank, the address the frame had (it says ' + at + ')', at === 'about:blank');
+        }
+        line('the second frame\'s code ran (it set a mark on this page: ' + numberRan + ')', numberRan === true);
+        var number = readText('n', 'body');
+        line('and, ending with a number, left the frame empty (it shows: [' + number + '])', number === '');
+        var sandboxed = readText('x', 'body');
+        line('the sandboxed frame ran nothing and stays empty (it shows: [' + sandboxed + '])', sandboxed === '');
+    }
+    var passed = 0, checked = 0;
+    for (var i = 0; i < results.length; i++) {
+        show(results[i]);
+        if (results[i][1] !== null) { checked++; if (results[i][1]) passed++; }
+    }
+    document.title = 'frames javascript ' + passed + '/' + checked;
+    console.log('RESULT ' + document.title);
+}
+el('change').addEventListener('click', function () {
+    presses++;
+    el('presses').textContent = 'pressed ' + presses + (presses === 1 ? ' time' : ' times');
+    el('s').contentWindow.location.href = 'javascript:\'<p id=mark style="color:#2f6b3a;font:bold 16px sans-serif">' +
+        'you pressed the button ' + presses + (presses === 1 ? ' time' : ' times') + '</p>\'';
+});
+setTimeout(finish, 2000);
+</script>

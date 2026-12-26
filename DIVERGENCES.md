@@ -427,13 +427,6 @@ page's script can see them.
   spare (yonder.c `page_navigate`, IFRAME.md F.7.22 as built; DEBTS.md,
   "Back does not step a frame's navigation"). At the top page the two
   stay apart.
-- **A frame sent to a `javascript:` address runs nothing.** A script that
-  sets a frame's `location` to `javascript:...` is refused at the frame's
-  turn with a FAILED line on the page's record, and the frame's load and
-  parse go on as if nothing had been asked (yonder.c `frame_navigate_to`,
-  IFRAME.md F.7.22 as built). Other browsers run the address's script in
-  the frame's document when the asker is of its origin, as they do for a
-  frame's `src` set to one, which in yonder does nothing either.
 - **A frame's own fragment navigation moves after its task.** A frame's
   script that writes `location.hash` reads the old fragment back until the
   frames' turn performs the ask, after the task; HTML moves it inside the
