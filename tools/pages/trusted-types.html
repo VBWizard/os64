@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Trusted Types</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}h2{font-size:22px;margin:26px 0 8px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+button{font:17px sans-serif;padding:6px 18px}
+input{font:17px monospace;width:420px;padding:4px}
+#box{min-height:40px;border:2px solid #b9ae98;background:#fff;padding:8px;margin-top:10px}
+#said{font-family:monospace;color:#7a6f5c}
+</style>
+<main>
+<p class="eyebrow">YONDER / SCRIPTS / TRUSTED TYPES</p>
+<h1>Trusted Types</h1>
+<p>Trusted Types lets a page say that markup and script reach the places
+that run them (<code>innerHTML</code>, <code>eval</code>, a script's
+<code>src</code> and the rest) only after passing through a function the
+page chose, a <em>policy</em>. A policy turns a string into a trusted value,
+and those places take the value's text.</p>
+
+<h2>1. Make a policy and use its value</h2>
+<p>Type some markup in the box below, or leave what is there, and press
+<b>Make it trusted</b>. The page makes a policy named <code>page</code>
+whose job is to put <code>&lt;b&gt;</code> around what it is given, turns
+your text into a trusted value with it, and puts that value into the white
+box with <code>innerHTML</code>. The white box should show your markup in
+bold, and the grey line under the button should say
+<code>isHTML: true</code>. Press it again with other markup to see it
+change; the policy is made once.</p>
+<p><input id="text" value="<i>made by the page's policy</i>">
+<button id="make">Make it trusted</button></p>
+<p id="said"></p>
+<div id="box"></div>
+
+<h2>2. What the page checked by itself</h2>
+<p>These lines ran when the page opened. Every line should read
+<code>pass</code>, as it does in other browsers; the title says how many
+passed. A <code>FAIL</code> line says what it found in brackets. This page
+is sent with no policy of its own, so its last line shows a plain string
+taken by <code>innerHTML</code>, as it is in other browsers when a page
+asks for nothing. Each line goes to the console too.</p>
+<ol id="out"></ol>
+
+<script>
+var out = document.getElementById('out');
+var passed = 0, counted = 0;
+function show(what, ok, found) {
+    var li = document.createElement('li');
+    li.className = ok ? 'pass' : 'fail';
+    li.textContent = (ok ? 'pass ' : 'FAIL ') + what + (ok ? '' : ' [' + String(found).slice(0, 120) + ']');
+    out.appendChild(li);
+    counted++;
+    if (ok) passed++;
+    console.log(li.textContent);
+}
+function check(what, f, want) {
+    var got;
+    try { got = f(); } catch (e) { got = 'threw ' + e.name + ': ' + e.message; }
+    show(what, got === want, got);
+}
+
+var policy = null;
+document.getElementById('make').onclick = function () {
+    try {
+        if (!policy) policy = trustedTypes.createPolicy('page', {createHTML: function (s) { return '<b>' + s + '</b>'; }});
+        var value = policy.createHTML(document.getElementById('text').value);
+        document.getElementById('box').innerHTML = value;
+        document.getElementById('said').textContent = 'isHTML: ' + trustedTypes.isHTML(value) + ', its text: ' + value;
+    } catch (e) {
+        document.getElementById('said').textContent = 'threw ' + e.name + ': ' + e.message;
+    }
+};
+
+check('the page has trustedTypes, the same object at every read',
+      function () { return typeof trustedTypes === 'object' && trustedTypes === window.trustedTypes; }, true);
+check('a policy keeps the name it was given',
+      function () { return trustedTypes.createPolicy('one', {}).name; }, 'one');
+check('a value from a policy is TrustedHTML, and a string is not',
+      function () {
+          var p = trustedTypes.createPolicy('two', {createHTML: function (s) { return s; }});
+          return trustedTypes.isHTML(p.createHTML('x')) + ' ' + trustedTypes.isHTML('x');
+      }, 'true false');
+check('a policy with no createScript refuses to make a script',
+      function () {
+          try { trustedTypes.createPolicy('three', {}).createScript('1'); return 'made'; }
+          catch (e) { return e.name; }
+      }, 'TypeError');
+check('only one policy may be named "default"',
+      function () {
+          trustedTypes.createPolicy('default', {});
+          try { trustedTypes.createPolicy('default', {}); return 'made twice'; }
+          catch (e) { return e.name + (trustedTypes.defaultPolicy.name === 'default' ? ', the first kept' : ''); }
+      }, 'TypeError, the first kept');
+check('emptyHTML is a value with no text, the same at every read',
+      function () { return String(trustedTypes.emptyHTML) === '' && trustedTypes.emptyHTML === trustedTypes.emptyHTML; },
+      true);
+check('a script\'s src wants a TrustedScriptURL',
+      function () { return trustedTypes.getAttributeType('script', 'src'); }, 'TrustedScriptURL');
+check('an onclick attribute wants a TrustedScript',
+      function () { return trustedTypes.getAttributeType('div', 'onclick'); }, 'TrustedScript');
+check('innerHTML wants TrustedHTML',
+      function () { return trustedTypes.getPropertyType('div', 'innerHTML'); }, 'TrustedHTML');
+check('a trusted value does not cross to another window or a worker by copying',
+      function () {
+          var p = trustedTypes.createPolicy('four', {createHTML: function (s) { return s; }});
+          try { structuredClone(p.createHTML('x')); return 'copied'; } catch (e) { return e.name; }
+      }, 'DataCloneError');
+check('eval runs a trusted script\'s text',
+      function () {
+          var p = trustedTypes.createPolicy('five', {createScript: function (s) { return s; }});
+          return eval(p.createScript('6 * 7'));
+      }, 42);
+check('with no policy sent, innerHTML takes a plain string',
+      function () { var d = document.createElement('div'); d.innerHTML = '<u>plain</u>'; return d.innerHTML; },
+      '<u>plain</u>');
+
+document.title = 'Trusted Types ' + passed + '/' + counted;
+console.log('RESULT ' + document.title);
+</script>
+</main>

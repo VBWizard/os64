@@ -86,6 +86,9 @@ them again:
 3. The pages are the ones the manifest lists, which is more than 234 files:
    one `.any.js` file is one page per global it names. The tests are the
    subtests the run printed. The day-one passes are the lines of `[passing]`.
+4. `python3 -I tools/wpt/tt_policy_split.py .vendor/wpt <the run's
+   output>` splits the tests and the passes into the pages that send a
+   policy and the rest (below).
 
 A later run without `--update` holds the branch to that file.
 
@@ -322,7 +325,8 @@ that hands its value to a shared function.
 table generated from `chrome_type_mapping.json`, and TT-2's attribute check
 reads the same table. So the answer a script reads and the check yonder
 makes cannot disagree. A test fails if the table and the capture disagree,
-as `tools/test_gpu_tables.py` does for the WebGL family.
+as `tools/test_family_tables.py` does for the families: `tools/test_tt_types.py`
+holds `tt_types.inc`, which `tools/gen_tt_types.py` writes.
 
 The table is Chrome's constant, taken whole: it holds all 364 event-handler
 attributes Chrome knows (D5), including handlers for events yonder never
@@ -414,8 +418,8 @@ reviewed then.
 | factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
 | policy | createPolicy, after every option is read and every check has passed | its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
-| TrustedHTMLParserOptions | createParserOptions | the converted dictionary (marked) | garbage | its finalizer |
-| the eval hook's registration | yonder's and the workers' runtime setup, once per runtime, before any realm is made (`JS_SetHostCodeForEval`) | the callback; no state of its own | the runtime | the runtime's teardown: nothing to free |
+| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: the dictionary's one member is a sanitizer, which yonder refuses (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
+| the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |
 | TT-2: a document's policy list | the response's commit, and each meta the parser meets | the parsed directives and the original text | the document | the document's teardown |
 
 A value holds a string, never a node or a document, so a value kept across

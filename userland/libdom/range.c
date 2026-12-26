@@ -1110,7 +1110,9 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (magic == M_CONTEXTUAL) {
         if (argc < 1) return JS_ThrowTypeError(ctx, "Missing markup argument");
         DString markup = {0};
-        if (!d_string(dom, ctx, argv[0], &markup)) return JS_EXCEPTION;
+        /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 8). */
+        if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Range createContextualFragment", &markup))
+            return JS_EXCEPTION;
         JSValue result = contextual_fragment(dom, ctx, r, &markup);
         d_string_free(dom, &markup);
         return result;

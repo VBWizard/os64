@@ -1,0 +1,1825 @@
+none|window|meta|mode||none
+none|window|meta|isSecureContext||true
+none|window|shape|list||SecurityPolicyViolationEvent,TrustedHTML,TrustedHTMLParserOptions,TrustedScript,TrustedScriptURL,TrustedTypePolicy,TrustedTypePolicyFactory,trustedTypes
+none|window|shape|SecurityPolicyViolationEvent|own|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|window|shape|SecurityPolicyViolationEvent|name-length|name="SecurityPolicyViolationEvent" length=1
+none|window|shape|SecurityPolicyViolationEvent|new|throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': 1 argument required, but only 0 present.
+none|window|shape|SecurityPolicyViolationEvent|call|throws TypeError
+none|window|shape|SecurityPolicyViolationEvent|parent|function name="Event" length=1
+none|window|shape|SecurityPolicyViolationEvent|proto (parent)|Event
+none|window|shape|SecurityPolicyViolationEvent|proto documentURI|accessor get="get documentURI" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto referrer|accessor get="get referrer" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto blockedURI|accessor get="get blockedURI" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto violatedDirective|accessor get="get violatedDirective" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto effectiveDirective|accessor get="get effectiveDirective" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto originalPolicy|accessor get="get originalPolicy" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto disposition|accessor get="get disposition" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto sourceFile|accessor get="get sourceFile" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto statusCode|accessor get="get statusCode" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto lineNumber|accessor get="get lineNumber" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto columnNumber|accessor get="get columnNumber" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto sample|accessor get="get sample" set=n e=y c=y
+none|window|shape|SecurityPolicyViolationEvent|proto constructor|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|window|shape|SecurityPolicyViolationEvent|proto @@toStringTag|data w=n e=n c=y string SecurityPolicyViolationEvent
+none|window|shape|TrustedHTML|own|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|window|shape|TrustedHTML|name-length|name="TrustedHTML" length=0
+none|window|shape|TrustedHTML|new|throws TypeError: Failed to construct 'TrustedHTML': Illegal constructor
+none|window|shape|TrustedHTML|call|throws TypeError
+none|window|shape|TrustedHTML|parent|Function.prototype
+none|window|shape|TrustedHTML|proto (parent)|Object.prototype
+none|window|shape|TrustedHTML|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|window|shape|TrustedHTML|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|window|shape|TrustedHTML|proto constructor|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|window|shape|TrustedHTML|proto @@toStringTag|data w=n e=n c=y string TrustedHTML
+none|window|shape|TrustedHTMLParserOptions|own|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|window|shape|TrustedHTMLParserOptions|name-length|name="TrustedHTMLParserOptions" length=0
+none|window|shape|TrustedHTMLParserOptions|new|throws TypeError: Failed to construct 'TrustedHTMLParserOptions': Illegal constructor
+none|window|shape|TrustedHTMLParserOptions|call|throws TypeError
+none|window|shape|TrustedHTMLParserOptions|parent|Function.prototype
+none|window|shape|TrustedHTMLParserOptions|proto (parent)|Object.prototype
+none|window|shape|TrustedHTMLParserOptions|proto constructor|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|window|shape|TrustedHTMLParserOptions|proto @@toStringTag|data w=n e=n c=y string TrustedHTMLParserOptions
+none|window|shape|TrustedScript|own|data w=y e=n c=y fn name="TrustedScript" length=0
+none|window|shape|TrustedScript|name-length|name="TrustedScript" length=0
+none|window|shape|TrustedScript|new|throws TypeError: Failed to construct 'TrustedScript': Illegal constructor
+none|window|shape|TrustedScript|call|throws TypeError
+none|window|shape|TrustedScript|parent|Function.prototype
+none|window|shape|TrustedScript|proto (parent)|Object.prototype
+none|window|shape|TrustedScript|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|window|shape|TrustedScript|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|window|shape|TrustedScript|proto constructor|data w=y e=n c=y fn name="TrustedScript" length=0
+none|window|shape|TrustedScript|proto @@toStringTag|data w=n e=n c=y string TrustedScript
+none|window|shape|TrustedScriptURL|own|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|window|shape|TrustedScriptURL|name-length|name="TrustedScriptURL" length=0
+none|window|shape|TrustedScriptURL|new|throws TypeError: Failed to construct 'TrustedScriptURL': Illegal constructor
+none|window|shape|TrustedScriptURL|call|throws TypeError
+none|window|shape|TrustedScriptURL|parent|Function.prototype
+none|window|shape|TrustedScriptURL|proto (parent)|Object.prototype
+none|window|shape|TrustedScriptURL|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|window|shape|TrustedScriptURL|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|window|shape|TrustedScriptURL|proto constructor|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|window|shape|TrustedScriptURL|proto @@toStringTag|data w=n e=n c=y string TrustedScriptURL
+none|window|shape|TrustedTypePolicy|own|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|window|shape|TrustedTypePolicy|name-length|name="TrustedTypePolicy" length=0
+none|window|shape|TrustedTypePolicy|new|throws TypeError: Failed to construct 'TrustedTypePolicy': Illegal constructor
+none|window|shape|TrustedTypePolicy|call|throws TypeError
+none|window|shape|TrustedTypePolicy|parent|Function.prototype
+none|window|shape|TrustedTypePolicy|proto (parent)|Object.prototype
+none|window|shape|TrustedTypePolicy|proto name|accessor get="get name" set=n e=y c=y
+none|window|shape|TrustedTypePolicy|proto createHTML|data w=y e=y c=y fn name="createHTML" length=1
+none|window|shape|TrustedTypePolicy|proto createScript|data w=y e=y c=y fn name="createScript" length=1
+none|window|shape|TrustedTypePolicy|proto createScriptURL|data w=y e=y c=y fn name="createScriptURL" length=1
+none|window|shape|TrustedTypePolicy|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|window|shape|TrustedTypePolicy|proto createParserOptions|data w=y e=y c=y fn name="createParserOptions" length=0
+none|window|shape|TrustedTypePolicy|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicy
+none|window|shape|TrustedTypePolicyFactory|own|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|window|shape|TrustedTypePolicyFactory|name-length|name="TrustedTypePolicyFactory" length=0
+none|window|shape|TrustedTypePolicyFactory|new|throws TypeError: Failed to construct 'TrustedTypePolicyFactory': Illegal constructor
+none|window|shape|TrustedTypePolicyFactory|call|throws TypeError
+none|window|shape|TrustedTypePolicyFactory|parent|Function.prototype
+none|window|shape|TrustedTypePolicyFactory|proto (parent)|Object.prototype
+none|window|shape|TrustedTypePolicyFactory|proto emptyHTML|accessor get="get emptyHTML" set=n e=y c=y
+none|window|shape|TrustedTypePolicyFactory|proto emptyScript|accessor get="get emptyScript" set=n e=y c=y
+none|window|shape|TrustedTypePolicyFactory|proto defaultPolicy|accessor get="get defaultPolicy" set=n e=y c=y
+none|window|shape|TrustedTypePolicyFactory|proto createPolicy|data w=y e=y c=y fn name="createPolicy" length=1
+none|window|shape|TrustedTypePolicyFactory|proto getAttributeType|data w=y e=y c=y fn name="getAttributeType" length=2
+none|window|shape|TrustedTypePolicyFactory|proto getPropertyType|data w=y e=y c=y fn name="getPropertyType" length=2
+none|window|shape|TrustedTypePolicyFactory|proto getTypeMapping|data w=y e=y c=y fn name="getTypeMapping" length=0
+none|window|shape|TrustedTypePolicyFactory|proto isHTML|data w=y e=y c=y fn name="isHTML" length=1
+none|window|shape|TrustedTypePolicyFactory|proto isScript|data w=y e=y c=y fn name="isScript" length=1
+none|window|shape|TrustedTypePolicyFactory|proto isScriptURL|data w=y e=y c=y fn name="isScriptURL" length=1
+none|window|shape|TrustedTypePolicyFactory|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|window|shape|TrustedTypePolicyFactory|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicyFactory
+none|window|shape|trustedTypes|own|accessor get="get trustedTypes" set=n e=y c=y
+none|window|shape|trustedTypes|tag|[object TrustedTypePolicyFactory]
+none|window|shape|trustedTypes|proto|TrustedTypePolicyFactory
+none|window|shape|Window|onsecuritypolicyviolation|absent / document accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y / element accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y
+none|window|api|typeof trustedTypes||string object
+none|window|api|trustedTypes === trustedTypes||boolean true
+none|window|api|trustedTypes||[object TrustedTypePolicyFactory] "[object TrustedTypePolicyFactory]"
+none|window|api|emptyHTML||[object TrustedHTML] ""
+none|window|api|emptyHTML same||boolean true
+none|window|api|emptyScript||[object TrustedScript] ""
+none|window|api|defaultPolicy before||null
+none|window|api|onbeforecreatepolicy in||boolean false
+none|window|api|createPolicy(one, all three)||[object TrustedTypePolicy] "[object TrustedTypePolicy]" name=one reads=createHTML,createScript,createScriptURL
+none|window|api|policy own keys||string (none)
+none|window|api|policy frozen||boolean false
+none|window|api|policy proto||boolean true
+none|window|api|createHTML extra args||string one.createHTML args=3 this=global
+none|window|api|TrustedHTML value||[object TrustedHTML] "<b>x</b>"
+none|window|api|TrustedHTML toString||string <b>x</b>
+none|window|api|TrustedHTML toJSON||string <b>x</b>
+none|window|api|TrustedHTML JSON.stringify||string {"h":"<b>x</b>"}
+none|window|api|TrustedHTML String()||string <b>x</b>
+none|window|api|TrustedHTML +||string <b>x</b>!
+none|window|api|TrustedHTML own keys||string (none)
+none|window|api|TrustedHTML frozen||boolean false
+none|window|api|same input, same object||boolean false
+none|window|api|isHTML(trusted)||boolean true
+none|window|api|isHTML(string)||boolean false
+none|window|api|isHTML(fake)||boolean false
+none|window|api|isScript(html)||boolean false
+none|window|api|isScript(script)||boolean true
+none|window|api|isScriptURL(url)||boolean true
+none|window|api|isHTML(emptyHTML)||boolean true
+none|window|api|fake toString||throws TypeError: Illegal invocation
+none|window|api|createScript value||[object TrustedScript] "1+1"
+none|window|api|createScriptURL value||[object TrustedScriptURL] "a.js"
+none|window|api|createScriptURL relative||string a b.js
+none|window|api|createHTML(no arg)||throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+none|window|api|createHTML(5)||[object TrustedHTML] "5"
+none|window|api|createHTML(obj)||[object TrustedHTML] "T"
+none|window|api|calls so far||string one.createHTML args=3 this=global ; one.createHTML args=1 this=global ; one.createHTML args=1 this=global ; one.createScript args=1 this=global ; one.createScri...
+none|window|api|createPolicy(two, throwing options)||throws RangeError: options
+none|window|api|createPolicy(one again)||made name=one
+none|window|api|createPolicy(two)||made name=two
+none|window|api|createPolicy(three)||made name=three
+none|window|api|createPolicy(empty name)||made name=
+none|window|api|createPolicy(space name)||made name=a b
+none|window|api|createPolicy(star name)||made name=*
+none|window|api|createPolicy(quoted none)||made name='none'
+none|window|api|createPolicy(long name)||made name=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...
+none|window|api|createPolicy() no name||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+none|window|api|createPolicy(x) no options||string x html=throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy x's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+none|window|api|createPolicy(y, {createHTML: 5})||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+none|window|api|createHTML returning null||[object TrustedHTML] ""
+none|window|api|createScript returning undefined||[object TrustedScript] ""
+none|window|api|createScriptURL throwing||throws RangeError: mine
+none|window|api|createScript absent option||throws TypeError: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy s's TrustedTypePolicyOptions did not specify a 'createScript' member.
+none|window|api|getTypeMapping||string {"embed":{"attributes":{"src":"TrustedScriptURL"},"properties":{"src":"TrustedScriptURL"}},"iframe":{"attributes":{"srcdoc":"TrustedHTML"},"properties":{"srcdoc...
+none|window|api|getTypeMapping(svg ns)||string null
+none|window|api|getTypeMapping same object||boolean false
+none|window|api|createParserOptions()||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|window|api|createParserOptions({})||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|window|api|createParserOptions length||number 0
+none|window|api|getAttributeType()||throws TypeError: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|window|api|getPropertyType()||throws TypeError: Failed to execute 'getPropertyType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|window|types|attr script src||string TrustedScriptURL
+none|window|types|attr script href||null
+none|window|types|attr script text||null
+none|window|types|attr iframe srcdoc||string TrustedHTML
+none|window|types|attr iframe src||null
+none|window|types|attr embed src||string TrustedScriptURL
+none|window|types|attr object data||string TrustedScriptURL
+none|window|types|attr object codebase||string TrustedScriptURL
+none|window|types|attr div onclick||string TrustedScript
+none|window|types|attr div onerror||string TrustedScript
+none|window|types|attr div ONCLICK||string TrustedScript
+none|window|types|attr a href||null
+none|window|types|attr base href||null
+none|window|types|attr link href||null
+none|window|types|attr form action||null
+none|window|types|attr div innerHTML||null
+none|window|types|attr SCRIPT SRC||string TrustedScriptURL
+none|window|types|attr frame src||null
+none|window|types|attr svg script href (svg ns)||string TrustedScriptURL
+none|window|types|attr svg script xlink:href||string TrustedScriptURL
+none|window|types|attr div onclick (svg ns)||string TrustedScript
+none|window|types|attr div onclick (null ns)||string TrustedScript
+none|window|types|attr div onclick (other ns)||null
+none|window|types|prop script src||string TrustedScriptURL
+none|window|types|prop script text||string TrustedScript
+none|window|types|prop script textContent||string TrustedScript
+none|window|types|prop script innerText||string TrustedScript
+none|window|types|prop script innerHTML||string TrustedHTML
+none|window|types|prop div innerHTML||string TrustedHTML
+none|window|types|prop div outerHTML||string TrustedHTML
+none|window|types|prop div textContent||null
+none|window|types|prop iframe srcdoc||string TrustedHTML
+none|window|types|prop iframe src||null
+none|window|types|prop embed src||string TrustedScriptURL
+none|window|types|prop object data||string TrustedScriptURL
+none|window|types|prop object codebase||null
+none|window|types|prop div onclick||null
+none|window|types|prop SCRIPT src||string TrustedScriptURL
+none|window|types|prop script SRC||null
+none|window|sink|Element.innerHTML|plain string p1|ok string <b>p1</b>
+none|window|sink|Element.innerHTML|plain TrustedHTML p2|ok string <b>p2</b>
+none|window|sink|Element.innerHTML|plain TrustedScript p3|ok string <b>p3</b>
+none|window|sink|Element.innerHTML|plain TrustedScriptURL p4|ok string <b>p4</b>
+none|window|sink|Element.outerHTML|plain string p5|ok string <b>p5</b>
+none|window|sink|Element.outerHTML|plain TrustedHTML p6|ok string <b>p6</b>
+none|window|sink|Element.outerHTML|plain TrustedScript p7|ok string <b>p7</b>
+none|window|sink|Element.outerHTML|plain TrustedScriptURL p8|ok string <b>p8</b>
+none|window|sink|Element.insertAdjacentHTML|plain string p9|ok string <b>p9</b>
+none|window|sink|Element.insertAdjacentHTML|plain TrustedHTML p10|ok string <b>p10</b>
+none|window|sink|Element.insertAdjacentHTML|plain TrustedScript p11|ok string <b>p11</b>
+none|window|sink|Element.insertAdjacentHTML|plain TrustedScriptURL p12|ok string <b>p12</b>
+none|window|sink|ShadowRoot.innerHTML|plain string p13|ok string <b>p13</b>
+none|window|sink|ShadowRoot.innerHTML|plain TrustedHTML p14|ok string <b>p14</b>
+none|window|sink|ShadowRoot.innerHTML|plain TrustedScript p15|ok string <b>p15</b>
+none|window|sink|ShadowRoot.innerHTML|plain TrustedScriptURL p16|ok string <b>p16</b>
+none|window|sink|Element.setHTMLUnsafe|plain string p17|ok string <b>p17</b>
+none|window|sink|Element.setHTMLUnsafe|plain TrustedHTML p18|ok string <b>p18</b>
+none|window|sink|Element.setHTMLUnsafe|plain TrustedScript p19|ok string <b>p19</b>
+none|window|sink|Element.setHTMLUnsafe|plain TrustedScriptURL p20|ok string <b>p20</b>
+none|window|sink|ShadowRoot.setHTMLUnsafe|plain string p21|ok string <b>p21</b>
+none|window|sink|ShadowRoot.setHTMLUnsafe|plain TrustedHTML p22|ok string <b>p22</b>
+none|window|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScript p23|ok string <b>p23</b>
+none|window|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScriptURL p24|ok string <b>p24</b>
+none|window|sink|Document.parseHTMLUnsafe|plain string p25|ok string <b>p25</b>
+none|window|sink|Document.parseHTMLUnsafe|plain TrustedHTML p26|ok string <b>p26</b>
+none|window|sink|Document.parseHTMLUnsafe|plain TrustedScript p27|ok string <b>p27</b>
+none|window|sink|Document.parseHTMLUnsafe|plain TrustedScriptURL p28|ok string <b>p28</b>
+none|window|sink|DOMParser.parseFromString|plain string p29|ok string <b>p29</b>
+none|window|sink|DOMParser.parseFromString|plain TrustedHTML p30|ok string <b>p30</b>
+none|window|sink|DOMParser.parseFromString|plain TrustedScript p31|ok string <b>p31</b>
+none|window|sink|DOMParser.parseFromString|plain TrustedScriptURL p32|ok string <b>p32</b>
+none|window|sink|Range.createContextualFragment|plain string p33|ok string 1 nodes
+none|window|sink|Range.createContextualFragment|plain TrustedHTML p34|ok string 1 nodes
+none|window|sink|Range.createContextualFragment|plain TrustedScript p35|ok string 1 nodes
+none|window|sink|Range.createContextualFragment|plain TrustedScriptURL p36|ok string 1 nodes
+none|window|sink|document.write (a frame)|plain string p37|ok string <b>p37</b>
+none|window|sink|document.write (a frame)|plain TrustedHTML p38|ok string <b>p38</b>
+none|window|sink|document.write (a frame)|plain TrustedScript p39|ok string <b>p39</b>
+none|window|sink|document.write (a frame)|plain TrustedScriptURL p40|ok string <b>p40</b>
+none|window|sink|document.writeln (a frame)|plain string p41|ok string <b>p41</b> 
+none|window|sink|document.writeln (a frame)|plain TrustedHTML p42|ok string <b>p42</b> 
+none|window|sink|document.writeln (a frame)|plain TrustedScript p43|ok string <b>p43</b> 
+none|window|sink|document.writeln (a frame)|plain TrustedScriptURL p44|ok string <b>p44</b> 
+none|window|sink|document.write (own doc, made)|plain string p45|ok string <b>p45</b>
+none|window|sink|document.write (own doc, made)|plain TrustedHTML p46|ok string <b>p46</b>
+none|window|sink|document.write (own doc, made)|plain TrustedScript p47|ok string <b>p47</b>
+none|window|sink|document.write (own doc, made)|plain TrustedScriptURL p48|ok string <b>p48</b>
+none|window|sink|execCommand insertHTML|plain string p49|ok string returned true <b>p49</b>
+none|window|sink|execCommand insertHTML|plain TrustedHTML p50|ok string returned true <b>p50</b>
+none|window|sink|execCommand insertHTML|plain TrustedScript p51|ok string returned true <b>p51</b>
+none|window|sink|execCommand insertHTML|plain TrustedScriptURL p52|ok string returned true <b>p52</b>
+none|window|sink|iframe.srcdoc|plain string p53|ok string <b>p53</b>
+none|window|sink|iframe.srcdoc|plain TrustedHTML p54|ok string <b>p54</b>
+none|window|sink|iframe.srcdoc|plain TrustedScript p55|ok string <b>p55</b>
+none|window|sink|iframe.srcdoc|plain TrustedScriptURL p56|ok string <b>p56</b>
+none|window|sink|iframe setAttribute srcdoc|plain string p57|ok string <b>p57</b>
+none|window|sink|iframe setAttribute srcdoc|plain TrustedHTML p58|ok string <b>p58</b>
+none|window|sink|iframe setAttribute srcdoc|plain TrustedScript p59|ok string <b>p59</b>
+none|window|sink|iframe setAttribute srcdoc|plain TrustedScriptURL p60|ok string <b>p60</b>
+none|window|sink|script.text|plain string p61|ok string self.__ran=(self.__ran  '')+'p61,'
+none|window|sink|script.text|plain TrustedHTML p62|ok string self.__ran=(self.__ran  '')+'p62,'
+none|window|sink|script.text|plain TrustedScript p63|ok string self.__ran=(self.__ran  '')+'p63,'
+none|window|sink|script.text|plain TrustedScriptURL p64|ok string self.__ran=(self.__ran  '')+'p64,'
+none|window|sink|script.textContent|plain string p65|ok string self.__ran=(self.__ran  '')+'p65,'
+none|window|sink|script.textContent|plain TrustedHTML p66|ok string self.__ran=(self.__ran  '')+'p66,'
+none|window|sink|script.textContent|plain TrustedScript p67|ok string self.__ran=(self.__ran  '')+'p67,'
+none|window|sink|script.textContent|plain TrustedScriptURL p68|ok string self.__ran=(self.__ran  '')+'p68,'
+none|window|sink|script.innerText|plain string p69|ok string self.__ran=(self.__ran  '')+'p69,'
+none|window|sink|script.innerText|plain TrustedHTML p70|ok string self.__ran=(self.__ran  '')+'p70,'
+none|window|sink|script.innerText|plain TrustedScript p71|ok string self.__ran=(self.__ran  '')+'p71,'
+none|window|sink|script.innerText|plain TrustedScriptURL p72|ok string self.__ran=(self.__ran  '')+'p72,'
+none|window|sink|script child text, then inserted|plain string p73|ok string self.__ran=(self.__ran  '')+'p73,'
+none|window|sink|script child text, then inserted|plain TrustedHTML p74|ok string self.__ran=(self.__ran  '')+'p74,'
+none|window|sink|script child text, then inserted|plain TrustedScript p75|ok string self.__ran=(self.__ran  '')+'p75,'
+none|window|sink|script child text, then inserted|plain TrustedScriptURL p76|ok string self.__ran=(self.__ran  '')+'p76,'
+none|window|sink|script.src|plain string p77|ok string tt_noop.js?p77
+none|window|sink|script.src|plain TrustedHTML p78|ok string tt_noop.js?p78
+none|window|sink|script.src|plain TrustedScript p79|ok string tt_noop.js?p79
+none|window|sink|script.src|plain TrustedScriptURL p80|ok string tt_noop.js?p80
+none|window|sink|script setAttribute src|plain string p81|ok string tt_noop.js?p81
+none|window|sink|script setAttribute src|plain TrustedHTML p82|ok string tt_noop.js?p82
+none|window|sink|script setAttribute src|plain TrustedScript p83|ok string tt_noop.js?p83
+none|window|sink|script setAttribute src|plain TrustedScriptURL p84|ok string tt_noop.js?p84
+none|window|sink|svg script setAttributeNS xlink:href|plain string p85|ok string tt_noop.js?p85
+none|window|sink|svg script setAttributeNS xlink:href|plain TrustedHTML p86|ok string tt_noop.js?p86
+none|window|sink|svg script setAttributeNS xlink:href|plain TrustedScript p87|ok string tt_noop.js?p87
+none|window|sink|svg script setAttributeNS xlink:href|plain TrustedScriptURL p88|ok string tt_noop.js?p88
+none|window|sink|svg script setAttribute href|plain string p89|ok string tt_noop.js?p89
+none|window|sink|svg script setAttribute href|plain TrustedHTML p90|ok string tt_noop.js?p90
+none|window|sink|svg script setAttribute href|plain TrustedScript p91|ok string tt_noop.js?p91
+none|window|sink|svg script setAttribute href|plain TrustedScriptURL p92|ok string tt_noop.js?p92
+none|window|sink|embed.src|plain string p93|ok string tt_noop.js?p93
+none|window|sink|embed.src|plain TrustedHTML p94|ok string tt_noop.js?p94
+none|window|sink|embed.src|plain TrustedScript p95|ok string tt_noop.js?p95
+none|window|sink|embed.src|plain TrustedScriptURL p96|ok string tt_noop.js?p96
+none|window|sink|object.data|plain string p97|ok string tt_noop.js?p97
+none|window|sink|object.data|plain TrustedHTML p98|ok string tt_noop.js?p98
+none|window|sink|object.data|plain TrustedScript p99|ok string tt_noop.js?p99
+none|window|sink|object.data|plain TrustedScriptURL p100|ok string tt_noop.js?p100
+none|window|sink|div setAttribute onclick|plain string p101|ok string self.__ran=(self.__ran  '')+'p101,'
+none|window|sink|div setAttribute onclick|plain TrustedHTML p102|ok string self.__ran=(self.__ran  '')+'p102,'
+none|window|sink|div setAttribute onclick|plain TrustedScript p103|ok string self.__ran=(self.__ran  '')+'p103,'
+none|window|sink|div setAttribute onclick|plain TrustedScriptURL p104|ok string self.__ran=(self.__ran  '')+'p104,'
+none|window|sink|div setAttributeNS onclick|plain string p105|ok string self.__ran=(self.__ran  '')+'p105,'
+none|window|sink|div setAttributeNS onclick|plain TrustedHTML p106|ok string self.__ran=(self.__ran  '')+'p106,'
+none|window|sink|div setAttributeNS onclick|plain TrustedScript p107|ok string self.__ran=(self.__ran  '')+'p107,'
+none|window|sink|div setAttributeNS onclick|plain TrustedScriptURL p108|ok string self.__ran=(self.__ran  '')+'p108,'
+none|window|sink|div attr node onclick|plain string p109|ok string self.__ran=(self.__ran  '')+'p109,'
+none|window|sink|div attr node onclick|plain TrustedHTML p110|ok string self.__ran=(self.__ran  '')+'p110,'
+none|window|sink|div attr node onclick|plain TrustedScript p111|ok string self.__ran=(self.__ran  '')+'p111,'
+none|window|sink|div attr node onclick|plain TrustedScriptURL p112|ok string self.__ran=(self.__ran  '')+'p112,'
+none|window|sink|div onclick attr value change|plain string p113|ok string self.__ran=(self.__ran  '')+'p113,'
+none|window|sink|div onclick attr value change|plain string p113 policy calls|one.createScript args=1 this=global
+none|window|sink|div onclick attr value change|plain TrustedHTML p114|ok string self.__ran=(self.__ran  '')+'p114,'
+none|window|sink|div onclick attr value change|plain TrustedHTML p114 policy calls|one.createScript args=1 this=global
+none|window|sink|div onclick attr value change|plain TrustedScript p115|ok string self.__ran=(self.__ran  '')+'p115,'
+none|window|sink|div onclick attr value change|plain TrustedScript p115 policy calls|one.createScript args=1 this=global
+none|window|sink|div onclick attr value change|plain TrustedScriptURL p116|ok string self.__ran=(self.__ran  '')+'p116,'
+none|window|sink|div onclick attr value change|plain TrustedScriptURL p116 policy calls|one.createScript args=1 this=global
+none|window|sink|div.textContent (control)|plain string p117|ok string <b>p117</b>
+none|window|sink|div.textContent (control)|plain TrustedHTML p118|ok string <b>p118</b>
+none|window|sink|div.textContent (control)|plain TrustedScript p119|ok string <b>p119</b>
+none|window|sink|div.textContent (control)|plain TrustedScriptURL p120|ok string <b>p120</b>
+none|window|sink|iframe.src javascript:|plain string p121|ok string navigating
+none|window|sink|iframe.src javascript:|plain TrustedHTML p122|ok string navigating
+none|window|sink|iframe.src javascript:|plain TrustedScript p123|ok string navigating
+none|window|sink|iframe.src javascript:|plain TrustedScriptURL p124|ok string navigating
+none|window|sink|eval|plain string p125|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,
+none|window|sink|eval|plain TrustedHTML p126|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p126,'"
+none|window|sink|eval|plain TrustedScript p127|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,
+none|window|sink|eval|plain TrustedScriptURL p128|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p128,'"
+none|window|sink|indirect eval|plain string p129|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,
+none|window|sink|indirect eval|plain TrustedHTML p130|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p130,'"
+none|window|sink|indirect eval|plain TrustedScript p131|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,
+none|window|sink|indirect eval|plain TrustedScriptURL p132|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p132,'"
+none|window|sink|Function|plain string p133|ok string function
+none|window|sink|Function|plain TrustedHTML p134|ok string function
+none|window|sink|Function|plain TrustedScript p135|ok string function
+none|window|sink|Function|plain TrustedScriptURL p136|ok string function
+none|window|sink|setTimeout(string)|plain string p137|ok string number
+none|window|sink|setTimeout(string)|plain TrustedHTML p138|ok string number
+none|window|sink|setTimeout(string)|plain TrustedScript p139|ok string number
+none|window|sink|setTimeout(string)|plain TrustedScriptURL p140|ok string number
+none|window|sink|setInterval(string)|plain string p141|ok string number
+none|window|sink|setInterval(string)|plain TrustedHTML p142|ok string number
+none|window|sink|setInterval(string)|plain TrustedScript p143|ok string number
+none|window|sink|setInterval(string)|plain TrustedScriptURL p144|ok string number
+none|window|sink|new Worker|plain string p145|ok string made
+none|window|sink|new Worker|plain TrustedHTML p146|ok string made
+none|window|sink|new Worker|plain TrustedScript p147|ok string made
+none|window|sink|new Worker|plain TrustedScriptURL p148|ok string made
+none|window|api|createPolicy(default)||made name=default
+none|window|api|defaultPolicy after||string the default
+none|window|api|createPolicy(default) again||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+none|window|sink|Element.innerHTML|default string d149|ok string <b>d149</b>
+none|window|sink|Element.outerHTML|default string d150|ok string <b>d150</b>
+none|window|sink|Element.insertAdjacentHTML|default string d151|ok string <b>d151</b>
+none|window|sink|ShadowRoot.innerHTML|default string d152|ok string <b>d152</b>
+none|window|sink|Element.setHTMLUnsafe|default string d153|ok string <b>d153</b>
+none|window|sink|ShadowRoot.setHTMLUnsafe|default string d154|ok string <b>d154</b>
+none|window|sink|Document.parseHTMLUnsafe|default string d155|ok string <b>d155</b>
+none|window|sink|DOMParser.parseFromString|default string d156|ok string <b>d156</b>
+none|window|sink|Range.createContextualFragment|default string d157|ok string 1 nodes
+none|window|sink|document.write (a frame)|default string d158|ok string <b>d158</b>
+none|window|sink|document.writeln (a frame)|default string d159|ok string <b>d159</b> 
+none|window|sink|document.write (own doc, made)|default string d160|ok string <b>d160</b>
+none|window|sink|execCommand insertHTML|default string d161|ok string returned true <b>d161</b>
+none|window|sink|iframe.srcdoc|default string d162|ok string <b>d162</b>
+none|window|sink|iframe setAttribute srcdoc|default string d163|ok string <b>d163</b>
+none|window|sink|script.text|default string d164|ok string self.__ran=(self.__ran  '')+'d164,'
+none|window|sink|script.textContent|default string d165|ok string self.__ran=(self.__ran  '')+'d165,'
+none|window|sink|script.innerText|default string d166|ok string self.__ran=(self.__ran  '')+'d166,'
+none|window|sink|script child text, then inserted|default string d167|ok string self.__ran=(self.__ran  '')+'d167,'
+none|window|sink|script.src|default string d168|ok string tt_noop.js?d168
+none|window|sink|script setAttribute src|default string d169|ok string tt_noop.js?d169
+none|window|sink|svg script setAttributeNS xlink:href|default string d170|ok string tt_noop.js?d170
+none|window|sink|svg script setAttribute href|default string d171|ok string tt_noop.js?d171
+none|window|sink|embed.src|default string d172|ok string tt_noop.js?d172
+none|window|sink|object.data|default string d173|ok string tt_noop.js?d173
+none|window|sink|div setAttribute onclick|default string d174|ok string self.__ran=(self.__ran  '')+'d174,'
+none|window|sink|div setAttributeNS onclick|default string d175|ok string self.__ran=(self.__ran  '')+'d175,'
+none|window|sink|div attr node onclick|default string d176|ok string self.__ran=(self.__ran  '')+'d176,'
+none|window|sink|div onclick attr value change|default string d177|ok string self.__ran=(self.__ran  '')+'d177,'
+none|window|sink|div onclick attr value change|default string d177 policy calls|one.createScript args=1 this=global
+none|window|sink|div.textContent (control)|default string d178|ok string <b>d178</b>
+none|window|sink|iframe.src javascript:|default string d179|ok string navigating
+none|window|sink|eval|default string d180|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,
+none|window|sink|indirect eval|default string d181|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,
+none|window|sink|Function|default string d182|ok string function
+none|window|sink|setTimeout(string)|default string d183|ok string number
+none|window|sink|setInterval(string)|default string d184|ok string number
+none|window|sink|new Worker|default string d185|ok string made
+none|window|modify|eval|m186|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,
+none|window|modify|eval|m186 policy calls|
+none|window|modify|Function|m187|ok string function
+none|window|modify|Function|m187 policy calls|
+none|window|modify|setTimeout(string)|m188|ok string number
+none|window|modify|setTimeout(string)|m188 policy calls|
+none|window|modify|script.text|m189|ok string self.__ran=(self.__ran  '')+'m189,'//MOD
+none|window|modify|script.text|m189 policy calls|
+none|window|ran|scripts that ran||p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,m189,p121,p122,p123,p124,p137,p138,p139,p140,d179,d183,m188,p141,p142,p143,p144,d184,
+none|window|violation|count||0
+none|frame|meta|mode||none
+none|frame|meta|isSecureContext||true
+none|frame|shape|list||SecurityPolicyViolationEvent,TrustedHTML,TrustedHTMLParserOptions,TrustedScript,TrustedScriptURL,TrustedTypePolicy,TrustedTypePolicyFactory,trustedTypes
+none|frame|shape|SecurityPolicyViolationEvent|own|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|frame|shape|SecurityPolicyViolationEvent|name-length|name="SecurityPolicyViolationEvent" length=1
+none|frame|shape|SecurityPolicyViolationEvent|new|throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': 1 argument required, but only 0 present.
+none|frame|shape|SecurityPolicyViolationEvent|call|throws TypeError
+none|frame|shape|SecurityPolicyViolationEvent|parent|function name="Event" length=1
+none|frame|shape|SecurityPolicyViolationEvent|proto (parent)|Event
+none|frame|shape|SecurityPolicyViolationEvent|proto documentURI|accessor get="get documentURI" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto referrer|accessor get="get referrer" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto blockedURI|accessor get="get blockedURI" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto violatedDirective|accessor get="get violatedDirective" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto effectiveDirective|accessor get="get effectiveDirective" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto originalPolicy|accessor get="get originalPolicy" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto disposition|accessor get="get disposition" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto sourceFile|accessor get="get sourceFile" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto statusCode|accessor get="get statusCode" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto lineNumber|accessor get="get lineNumber" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto columnNumber|accessor get="get columnNumber" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto sample|accessor get="get sample" set=n e=y c=y
+none|frame|shape|SecurityPolicyViolationEvent|proto constructor|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|frame|shape|SecurityPolicyViolationEvent|proto @@toStringTag|data w=n e=n c=y string SecurityPolicyViolationEvent
+none|frame|shape|TrustedHTML|own|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|frame|shape|TrustedHTML|name-length|name="TrustedHTML" length=0
+none|frame|shape|TrustedHTML|new|throws TypeError: Failed to construct 'TrustedHTML': Illegal constructor
+none|frame|shape|TrustedHTML|call|throws TypeError
+none|frame|shape|TrustedHTML|parent|Function.prototype
+none|frame|shape|TrustedHTML|proto (parent)|Object.prototype
+none|frame|shape|TrustedHTML|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|frame|shape|TrustedHTML|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|frame|shape|TrustedHTML|proto constructor|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|frame|shape|TrustedHTML|proto @@toStringTag|data w=n e=n c=y string TrustedHTML
+none|frame|shape|TrustedHTMLParserOptions|own|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|frame|shape|TrustedHTMLParserOptions|name-length|name="TrustedHTMLParserOptions" length=0
+none|frame|shape|TrustedHTMLParserOptions|new|throws TypeError: Failed to construct 'TrustedHTMLParserOptions': Illegal constructor
+none|frame|shape|TrustedHTMLParserOptions|call|throws TypeError
+none|frame|shape|TrustedHTMLParserOptions|parent|Function.prototype
+none|frame|shape|TrustedHTMLParserOptions|proto (parent)|Object.prototype
+none|frame|shape|TrustedHTMLParserOptions|proto constructor|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|frame|shape|TrustedHTMLParserOptions|proto @@toStringTag|data w=n e=n c=y string TrustedHTMLParserOptions
+none|frame|shape|TrustedScript|own|data w=y e=n c=y fn name="TrustedScript" length=0
+none|frame|shape|TrustedScript|name-length|name="TrustedScript" length=0
+none|frame|shape|TrustedScript|new|throws TypeError: Failed to construct 'TrustedScript': Illegal constructor
+none|frame|shape|TrustedScript|call|throws TypeError
+none|frame|shape|TrustedScript|parent|Function.prototype
+none|frame|shape|TrustedScript|proto (parent)|Object.prototype
+none|frame|shape|TrustedScript|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|frame|shape|TrustedScript|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|frame|shape|TrustedScript|proto constructor|data w=y e=n c=y fn name="TrustedScript" length=0
+none|frame|shape|TrustedScript|proto @@toStringTag|data w=n e=n c=y string TrustedScript
+none|frame|shape|TrustedScriptURL|own|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|frame|shape|TrustedScriptURL|name-length|name="TrustedScriptURL" length=0
+none|frame|shape|TrustedScriptURL|new|throws TypeError: Failed to construct 'TrustedScriptURL': Illegal constructor
+none|frame|shape|TrustedScriptURL|call|throws TypeError
+none|frame|shape|TrustedScriptURL|parent|Function.prototype
+none|frame|shape|TrustedScriptURL|proto (parent)|Object.prototype
+none|frame|shape|TrustedScriptURL|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|frame|shape|TrustedScriptURL|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|frame|shape|TrustedScriptURL|proto constructor|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|frame|shape|TrustedScriptURL|proto @@toStringTag|data w=n e=n c=y string TrustedScriptURL
+none|frame|shape|TrustedTypePolicy|own|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|frame|shape|TrustedTypePolicy|name-length|name="TrustedTypePolicy" length=0
+none|frame|shape|TrustedTypePolicy|new|throws TypeError: Failed to construct 'TrustedTypePolicy': Illegal constructor
+none|frame|shape|TrustedTypePolicy|call|throws TypeError
+none|frame|shape|TrustedTypePolicy|parent|Function.prototype
+none|frame|shape|TrustedTypePolicy|proto (parent)|Object.prototype
+none|frame|shape|TrustedTypePolicy|proto name|accessor get="get name" set=n e=y c=y
+none|frame|shape|TrustedTypePolicy|proto createHTML|data w=y e=y c=y fn name="createHTML" length=1
+none|frame|shape|TrustedTypePolicy|proto createScript|data w=y e=y c=y fn name="createScript" length=1
+none|frame|shape|TrustedTypePolicy|proto createScriptURL|data w=y e=y c=y fn name="createScriptURL" length=1
+none|frame|shape|TrustedTypePolicy|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|frame|shape|TrustedTypePolicy|proto createParserOptions|data w=y e=y c=y fn name="createParserOptions" length=0
+none|frame|shape|TrustedTypePolicy|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicy
+none|frame|shape|TrustedTypePolicyFactory|own|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|frame|shape|TrustedTypePolicyFactory|name-length|name="TrustedTypePolicyFactory" length=0
+none|frame|shape|TrustedTypePolicyFactory|new|throws TypeError: Failed to construct 'TrustedTypePolicyFactory': Illegal constructor
+none|frame|shape|TrustedTypePolicyFactory|call|throws TypeError
+none|frame|shape|TrustedTypePolicyFactory|parent|Function.prototype
+none|frame|shape|TrustedTypePolicyFactory|proto (parent)|Object.prototype
+none|frame|shape|TrustedTypePolicyFactory|proto emptyHTML|accessor get="get emptyHTML" set=n e=y c=y
+none|frame|shape|TrustedTypePolicyFactory|proto emptyScript|accessor get="get emptyScript" set=n e=y c=y
+none|frame|shape|TrustedTypePolicyFactory|proto defaultPolicy|accessor get="get defaultPolicy" set=n e=y c=y
+none|frame|shape|TrustedTypePolicyFactory|proto createPolicy|data w=y e=y c=y fn name="createPolicy" length=1
+none|frame|shape|TrustedTypePolicyFactory|proto getAttributeType|data w=y e=y c=y fn name="getAttributeType" length=2
+none|frame|shape|TrustedTypePolicyFactory|proto getPropertyType|data w=y e=y c=y fn name="getPropertyType" length=2
+none|frame|shape|TrustedTypePolicyFactory|proto getTypeMapping|data w=y e=y c=y fn name="getTypeMapping" length=0
+none|frame|shape|TrustedTypePolicyFactory|proto isHTML|data w=y e=y c=y fn name="isHTML" length=1
+none|frame|shape|TrustedTypePolicyFactory|proto isScript|data w=y e=y c=y fn name="isScript" length=1
+none|frame|shape|TrustedTypePolicyFactory|proto isScriptURL|data w=y e=y c=y fn name="isScriptURL" length=1
+none|frame|shape|TrustedTypePolicyFactory|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|frame|shape|TrustedTypePolicyFactory|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicyFactory
+none|frame|shape|trustedTypes|own|accessor get="get trustedTypes" set=n e=y c=y
+none|frame|shape|trustedTypes|tag|[object TrustedTypePolicyFactory]
+none|frame|shape|trustedTypes|proto|TrustedTypePolicyFactory
+none|frame|shape|Window|onsecuritypolicyviolation|absent / document accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y / element accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y
+none|frame|api|typeof trustedTypes||string object
+none|frame|api|trustedTypes === trustedTypes||boolean true
+none|frame|api|trustedTypes||[object TrustedTypePolicyFactory] "[object TrustedTypePolicyFactory]"
+none|frame|api|emptyHTML||[object TrustedHTML] ""
+none|frame|api|emptyHTML same||boolean true
+none|frame|api|emptyScript||[object TrustedScript] ""
+none|frame|api|defaultPolicy before||null
+none|frame|api|onbeforecreatepolicy in||boolean false
+none|frame|api|createPolicy(one, all three)||[object TrustedTypePolicy] "[object TrustedTypePolicy]" name=one reads=createHTML,createScript,createScriptURL
+none|frame|api|policy own keys||string (none)
+none|frame|api|policy frozen||boolean false
+none|frame|api|policy proto||boolean true
+none|frame|api|createHTML extra args||string one.createHTML args=3 this=global
+none|frame|api|TrustedHTML value||[object TrustedHTML] "<b>x</b>"
+none|frame|api|TrustedHTML toString||string <b>x</b>
+none|frame|api|TrustedHTML toJSON||string <b>x</b>
+none|frame|api|TrustedHTML JSON.stringify||string {"h":"<b>x</b>"}
+none|frame|api|TrustedHTML String()||string <b>x</b>
+none|frame|api|TrustedHTML +||string <b>x</b>!
+none|frame|api|TrustedHTML own keys||string (none)
+none|frame|api|TrustedHTML frozen||boolean false
+none|frame|api|same input, same object||boolean false
+none|frame|api|isHTML(trusted)||boolean true
+none|frame|api|isHTML(string)||boolean false
+none|frame|api|isHTML(fake)||boolean false
+none|frame|api|isScript(html)||boolean false
+none|frame|api|isScript(script)||boolean true
+none|frame|api|isScriptURL(url)||boolean true
+none|frame|api|isHTML(emptyHTML)||boolean true
+none|frame|api|fake toString||throws TypeError: Illegal invocation
+none|frame|api|createScript value||[object TrustedScript] "1+1"
+none|frame|api|createScriptURL value||[object TrustedScriptURL] "a.js"
+none|frame|api|createScriptURL relative||string a b.js
+none|frame|api|createHTML(no arg)||throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+none|frame|api|createHTML(5)||[object TrustedHTML] "5"
+none|frame|api|createHTML(obj)||[object TrustedHTML] "T"
+none|frame|api|calls so far||string one.createHTML args=3 this=global ; one.createHTML args=1 this=global ; one.createHTML args=1 this=global ; one.createScript args=1 this=global ; one.createScri...
+none|frame|api|createPolicy(two, throwing options)||throws RangeError: options
+none|frame|api|createPolicy(one again)||made name=one
+none|frame|api|createPolicy(two)||made name=two
+none|frame|api|createPolicy(three)||made name=three
+none|frame|api|createPolicy(empty name)||made name=
+none|frame|api|createPolicy(space name)||made name=a b
+none|frame|api|createPolicy(star name)||made name=*
+none|frame|api|createPolicy(quoted none)||made name='none'
+none|frame|api|createPolicy(long name)||made name=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...
+none|frame|api|createPolicy() no name||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+none|frame|api|createPolicy(x) no options||string x html=throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy x's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+none|frame|api|createPolicy(y, {createHTML: 5})||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+none|frame|api|createHTML returning null||[object TrustedHTML] ""
+none|frame|api|createScript returning undefined||[object TrustedScript] ""
+none|frame|api|createScriptURL throwing||throws RangeError: mine
+none|frame|api|createScript absent option||throws TypeError: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy s's TrustedTypePolicyOptions did not specify a 'createScript' member.
+none|frame|api|getTypeMapping||string {"embed":{"attributes":{"src":"TrustedScriptURL"},"properties":{"src":"TrustedScriptURL"}},"iframe":{"attributes":{"srcdoc":"TrustedHTML"},"properties":{"srcdoc...
+none|frame|api|getTypeMapping(svg ns)||string null
+none|frame|api|getTypeMapping same object||boolean false
+none|frame|api|createParserOptions()||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|frame|api|createParserOptions({})||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|frame|api|createParserOptions length||number 0
+none|frame|api|getAttributeType()||throws TypeError: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|frame|api|getPropertyType()||throws TypeError: Failed to execute 'getPropertyType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|frame|types|attr script src||string TrustedScriptURL
+none|frame|types|attr script href||null
+none|frame|types|attr script text||null
+none|frame|types|attr iframe srcdoc||string TrustedHTML
+none|frame|types|attr iframe src||null
+none|frame|types|attr embed src||string TrustedScriptURL
+none|frame|types|attr object data||string TrustedScriptURL
+none|frame|types|attr object codebase||string TrustedScriptURL
+none|frame|types|attr div onclick||string TrustedScript
+none|frame|types|attr div onerror||string TrustedScript
+none|frame|types|attr div ONCLICK||string TrustedScript
+none|frame|types|attr a href||null
+none|frame|types|attr base href||null
+none|frame|types|attr link href||null
+none|frame|types|attr form action||null
+none|frame|types|attr div innerHTML||null
+none|frame|types|attr SCRIPT SRC||string TrustedScriptURL
+none|frame|types|attr frame src||null
+none|frame|types|attr svg script href (svg ns)||string TrustedScriptURL
+none|frame|types|attr svg script xlink:href||string TrustedScriptURL
+none|frame|types|attr div onclick (svg ns)||string TrustedScript
+none|frame|types|attr div onclick (null ns)||string TrustedScript
+none|frame|types|attr div onclick (other ns)||null
+none|frame|types|prop script src||string TrustedScriptURL
+none|frame|types|prop script text||string TrustedScript
+none|frame|types|prop script textContent||string TrustedScript
+none|frame|types|prop script innerText||string TrustedScript
+none|frame|types|prop script innerHTML||string TrustedHTML
+none|frame|types|prop div innerHTML||string TrustedHTML
+none|frame|types|prop div outerHTML||string TrustedHTML
+none|frame|types|prop div textContent||null
+none|frame|types|prop iframe srcdoc||string TrustedHTML
+none|frame|types|prop iframe src||null
+none|frame|types|prop embed src||string TrustedScriptURL
+none|frame|types|prop object data||string TrustedScriptURL
+none|frame|types|prop object codebase||null
+none|frame|types|prop div onclick||null
+none|frame|types|prop SCRIPT src||string TrustedScriptURL
+none|frame|types|prop script SRC||null
+none|frame|sink|Element.innerHTML|plain string p1|ok string <b>p1</b>
+none|frame|sink|Element.innerHTML|plain TrustedHTML p2|ok string <b>p2</b>
+none|frame|sink|Element.innerHTML|plain TrustedScript p3|ok string <b>p3</b>
+none|frame|sink|Element.innerHTML|plain TrustedScriptURL p4|ok string <b>p4</b>
+none|frame|sink|Element.outerHTML|plain string p5|ok string <b>p5</b>
+none|frame|sink|Element.outerHTML|plain TrustedHTML p6|ok string <b>p6</b>
+none|frame|sink|Element.outerHTML|plain TrustedScript p7|ok string <b>p7</b>
+none|frame|sink|Element.outerHTML|plain TrustedScriptURL p8|ok string <b>p8</b>
+none|frame|sink|Element.insertAdjacentHTML|plain string p9|ok string <b>p9</b>
+none|frame|sink|Element.insertAdjacentHTML|plain TrustedHTML p10|ok string <b>p10</b>
+none|frame|sink|Element.insertAdjacentHTML|plain TrustedScript p11|ok string <b>p11</b>
+none|frame|sink|Element.insertAdjacentHTML|plain TrustedScriptURL p12|ok string <b>p12</b>
+none|frame|sink|ShadowRoot.innerHTML|plain string p13|ok string <b>p13</b>
+none|frame|sink|ShadowRoot.innerHTML|plain TrustedHTML p14|ok string <b>p14</b>
+none|frame|sink|ShadowRoot.innerHTML|plain TrustedScript p15|ok string <b>p15</b>
+none|frame|sink|ShadowRoot.innerHTML|plain TrustedScriptURL p16|ok string <b>p16</b>
+none|frame|sink|Element.setHTMLUnsafe|plain string p17|ok string <b>p17</b>
+none|frame|sink|Element.setHTMLUnsafe|plain TrustedHTML p18|ok string <b>p18</b>
+none|frame|sink|Element.setHTMLUnsafe|plain TrustedScript p19|ok string <b>p19</b>
+none|frame|sink|Element.setHTMLUnsafe|plain TrustedScriptURL p20|ok string <b>p20</b>
+none|frame|sink|ShadowRoot.setHTMLUnsafe|plain string p21|ok string <b>p21</b>
+none|frame|sink|ShadowRoot.setHTMLUnsafe|plain TrustedHTML p22|ok string <b>p22</b>
+none|frame|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScript p23|ok string <b>p23</b>
+none|frame|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScriptURL p24|ok string <b>p24</b>
+none|frame|sink|Document.parseHTMLUnsafe|plain string p25|ok string <b>p25</b>
+none|frame|sink|Document.parseHTMLUnsafe|plain TrustedHTML p26|ok string <b>p26</b>
+none|frame|sink|Document.parseHTMLUnsafe|plain TrustedScript p27|ok string <b>p27</b>
+none|frame|sink|Document.parseHTMLUnsafe|plain TrustedScriptURL p28|ok string <b>p28</b>
+none|frame|sink|DOMParser.parseFromString|plain string p29|ok string <b>p29</b>
+none|frame|sink|DOMParser.parseFromString|plain TrustedHTML p30|ok string <b>p30</b>
+none|frame|sink|DOMParser.parseFromString|plain TrustedScript p31|ok string <b>p31</b>
+none|frame|sink|DOMParser.parseFromString|plain TrustedScriptURL p32|ok string <b>p32</b>
+none|frame|sink|Range.createContextualFragment|plain string p33|ok string 1 nodes
+none|frame|sink|Range.createContextualFragment|plain TrustedHTML p34|ok string 1 nodes
+none|frame|sink|Range.createContextualFragment|plain TrustedScript p35|ok string 1 nodes
+none|frame|sink|Range.createContextualFragment|plain TrustedScriptURL p36|ok string 1 nodes
+none|frame|sink|document.write (a frame)|plain string p37|ok string <b>p37</b>
+none|frame|sink|document.write (a frame)|plain TrustedHTML p38|ok string <b>p38</b>
+none|frame|sink|document.write (a frame)|plain TrustedScript p39|ok string <b>p39</b>
+none|frame|sink|document.write (a frame)|plain TrustedScriptURL p40|ok string <b>p40</b>
+none|frame|sink|document.writeln (a frame)|plain string p41|ok string <b>p41</b> 
+none|frame|sink|document.writeln (a frame)|plain TrustedHTML p42|ok string <b>p42</b> 
+none|frame|sink|document.writeln (a frame)|plain TrustedScript p43|ok string <b>p43</b> 
+none|frame|sink|document.writeln (a frame)|plain TrustedScriptURL p44|ok string <b>p44</b> 
+none|frame|sink|document.write (own doc, made)|plain string p45|ok string <b>p45</b>
+none|frame|sink|document.write (own doc, made)|plain TrustedHTML p46|ok string <b>p46</b>
+none|frame|sink|document.write (own doc, made)|plain TrustedScript p47|ok string <b>p47</b>
+none|frame|sink|document.write (own doc, made)|plain TrustedScriptURL p48|ok string <b>p48</b>
+none|frame|sink|execCommand insertHTML|plain string p49|ok string returned true <b>p49</b>
+none|frame|sink|execCommand insertHTML|plain TrustedHTML p50|ok string returned true <b>p50</b>
+none|frame|sink|execCommand insertHTML|plain TrustedScript p51|ok string returned true <b>p51</b>
+none|frame|sink|execCommand insertHTML|plain TrustedScriptURL p52|ok string returned true <b>p52</b>
+none|frame|sink|iframe.srcdoc|plain string p53|ok string <b>p53</b>
+none|frame|sink|iframe.srcdoc|plain TrustedHTML p54|ok string <b>p54</b>
+none|frame|sink|iframe.srcdoc|plain TrustedScript p55|ok string <b>p55</b>
+none|frame|sink|iframe.srcdoc|plain TrustedScriptURL p56|ok string <b>p56</b>
+none|frame|sink|iframe setAttribute srcdoc|plain string p57|ok string <b>p57</b>
+none|frame|sink|iframe setAttribute srcdoc|plain TrustedHTML p58|ok string <b>p58</b>
+none|frame|sink|iframe setAttribute srcdoc|plain TrustedScript p59|ok string <b>p59</b>
+none|frame|sink|iframe setAttribute srcdoc|plain TrustedScriptURL p60|ok string <b>p60</b>
+none|frame|sink|script.text|plain string p61|ok string self.__ran=(self.__ran  '')+'p61,'
+none|frame|sink|script.text|plain TrustedHTML p62|ok string self.__ran=(self.__ran  '')+'p62,'
+none|frame|sink|script.text|plain TrustedScript p63|ok string self.__ran=(self.__ran  '')+'p63,'
+none|frame|sink|script.text|plain TrustedScriptURL p64|ok string self.__ran=(self.__ran  '')+'p64,'
+none|frame|sink|script.textContent|plain string p65|ok string self.__ran=(self.__ran  '')+'p65,'
+none|frame|sink|script.textContent|plain TrustedHTML p66|ok string self.__ran=(self.__ran  '')+'p66,'
+none|frame|sink|script.textContent|plain TrustedScript p67|ok string self.__ran=(self.__ran  '')+'p67,'
+none|frame|sink|script.textContent|plain TrustedScriptURL p68|ok string self.__ran=(self.__ran  '')+'p68,'
+none|frame|sink|script.innerText|plain string p69|ok string self.__ran=(self.__ran  '')+'p69,'
+none|frame|sink|script.innerText|plain TrustedHTML p70|ok string self.__ran=(self.__ran  '')+'p70,'
+none|frame|sink|script.innerText|plain TrustedScript p71|ok string self.__ran=(self.__ran  '')+'p71,'
+none|frame|sink|script.innerText|plain TrustedScriptURL p72|ok string self.__ran=(self.__ran  '')+'p72,'
+none|frame|sink|script child text, then inserted|plain string p73|ok string self.__ran=(self.__ran  '')+'p73,'
+none|frame|sink|script child text, then inserted|plain TrustedHTML p74|ok string self.__ran=(self.__ran  '')+'p74,'
+none|frame|sink|script child text, then inserted|plain TrustedScript p75|ok string self.__ran=(self.__ran  '')+'p75,'
+none|frame|sink|script child text, then inserted|plain TrustedScriptURL p76|ok string self.__ran=(self.__ran  '')+'p76,'
+none|frame|sink|script.src|plain string p77|ok string tt_noop.js?p77
+none|frame|sink|script.src|plain TrustedHTML p78|ok string tt_noop.js?p78
+none|frame|sink|script.src|plain TrustedScript p79|ok string tt_noop.js?p79
+none|frame|sink|script.src|plain TrustedScriptURL p80|ok string tt_noop.js?p80
+none|frame|sink|script setAttribute src|plain string p81|ok string tt_noop.js?p81
+none|frame|sink|script setAttribute src|plain TrustedHTML p82|ok string tt_noop.js?p82
+none|frame|sink|script setAttribute src|plain TrustedScript p83|ok string tt_noop.js?p83
+none|frame|sink|script setAttribute src|plain TrustedScriptURL p84|ok string tt_noop.js?p84
+none|frame|sink|svg script setAttributeNS xlink:href|plain string p85|ok string tt_noop.js?p85
+none|frame|sink|svg script setAttributeNS xlink:href|plain TrustedHTML p86|ok string tt_noop.js?p86
+none|frame|sink|svg script setAttributeNS xlink:href|plain TrustedScript p87|ok string tt_noop.js?p87
+none|frame|sink|svg script setAttributeNS xlink:href|plain TrustedScriptURL p88|ok string tt_noop.js?p88
+none|frame|sink|svg script setAttribute href|plain string p89|ok string tt_noop.js?p89
+none|frame|sink|svg script setAttribute href|plain TrustedHTML p90|ok string tt_noop.js?p90
+none|frame|sink|svg script setAttribute href|plain TrustedScript p91|ok string tt_noop.js?p91
+none|frame|sink|svg script setAttribute href|plain TrustedScriptURL p92|ok string tt_noop.js?p92
+none|frame|sink|embed.src|plain string p93|ok string tt_noop.js?p93
+none|frame|sink|embed.src|plain TrustedHTML p94|ok string tt_noop.js?p94
+none|frame|sink|embed.src|plain TrustedScript p95|ok string tt_noop.js?p95
+none|frame|sink|embed.src|plain TrustedScriptURL p96|ok string tt_noop.js?p96
+none|frame|sink|object.data|plain string p97|ok string tt_noop.js?p97
+none|frame|sink|object.data|plain TrustedHTML p98|ok string tt_noop.js?p98
+none|frame|sink|object.data|plain TrustedScript p99|ok string tt_noop.js?p99
+none|frame|sink|object.data|plain TrustedScriptURL p100|ok string tt_noop.js?p100
+none|frame|sink|div setAttribute onclick|plain string p101|ok string self.__ran=(self.__ran  '')+'p101,'
+none|frame|sink|div setAttribute onclick|plain TrustedHTML p102|ok string self.__ran=(self.__ran  '')+'p102,'
+none|frame|sink|div setAttribute onclick|plain TrustedScript p103|ok string self.__ran=(self.__ran  '')+'p103,'
+none|frame|sink|div setAttribute onclick|plain TrustedScriptURL p104|ok string self.__ran=(self.__ran  '')+'p104,'
+none|frame|sink|div setAttributeNS onclick|plain string p105|ok string self.__ran=(self.__ran  '')+'p105,'
+none|frame|sink|div setAttributeNS onclick|plain TrustedHTML p106|ok string self.__ran=(self.__ran  '')+'p106,'
+none|frame|sink|div setAttributeNS onclick|plain TrustedScript p107|ok string self.__ran=(self.__ran  '')+'p107,'
+none|frame|sink|div setAttributeNS onclick|plain TrustedScriptURL p108|ok string self.__ran=(self.__ran  '')+'p108,'
+none|frame|sink|div attr node onclick|plain string p109|ok string self.__ran=(self.__ran  '')+'p109,'
+none|frame|sink|div attr node onclick|plain TrustedHTML p110|ok string self.__ran=(self.__ran  '')+'p110,'
+none|frame|sink|div attr node onclick|plain TrustedScript p111|ok string self.__ran=(self.__ran  '')+'p111,'
+none|frame|sink|div attr node onclick|plain TrustedScriptURL p112|ok string self.__ran=(self.__ran  '')+'p112,'
+none|frame|sink|div onclick attr value change|plain string p113|ok string self.__ran=(self.__ran  '')+'p113,'
+none|frame|sink|div onclick attr value change|plain string p113 policy calls|one.createScript args=1 this=global
+none|frame|sink|div onclick attr value change|plain TrustedHTML p114|ok string self.__ran=(self.__ran  '')+'p114,'
+none|frame|sink|div onclick attr value change|plain TrustedHTML p114 policy calls|one.createScript args=1 this=global
+none|frame|sink|div onclick attr value change|plain TrustedScript p115|ok string self.__ran=(self.__ran  '')+'p115,'
+none|frame|sink|div onclick attr value change|plain TrustedScript p115 policy calls|one.createScript args=1 this=global
+none|frame|sink|div onclick attr value change|plain TrustedScriptURL p116|ok string self.__ran=(self.__ran  '')+'p116,'
+none|frame|sink|div onclick attr value change|plain TrustedScriptURL p116 policy calls|one.createScript args=1 this=global
+none|frame|sink|div.textContent (control)|plain string p117|ok string <b>p117</b>
+none|frame|sink|div.textContent (control)|plain TrustedHTML p118|ok string <b>p118</b>
+none|frame|sink|div.textContent (control)|plain TrustedScript p119|ok string <b>p119</b>
+none|frame|sink|div.textContent (control)|plain TrustedScriptURL p120|ok string <b>p120</b>
+none|frame|sink|iframe.src javascript:|plain string p121|ok string navigating
+none|frame|sink|iframe.src javascript:|plain TrustedHTML p122|ok string navigating
+none|frame|sink|iframe.src javascript:|plain TrustedScript p123|ok string navigating
+none|frame|sink|iframe.src javascript:|plain TrustedScriptURL p124|ok string navigating
+none|frame|sink|eval|plain string p125|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,
+none|frame|sink|eval|plain TrustedHTML p126|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p126,'"
+none|frame|sink|eval|plain TrustedScript p127|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,
+none|frame|sink|eval|plain TrustedScriptURL p128|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p128,'"
+none|frame|sink|indirect eval|plain string p129|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,
+none|frame|sink|indirect eval|plain TrustedHTML p130|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p130,'"
+none|frame|sink|indirect eval|plain TrustedScript p131|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,
+none|frame|sink|indirect eval|plain TrustedScriptURL p132|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p132,'"
+none|frame|sink|Function|plain string p133|ok string function
+none|frame|sink|Function|plain TrustedHTML p134|ok string function
+none|frame|sink|Function|plain TrustedScript p135|ok string function
+none|frame|sink|Function|plain TrustedScriptURL p136|ok string function
+none|frame|sink|setTimeout(string)|plain string p137|ok string number
+none|frame|sink|setTimeout(string)|plain TrustedHTML p138|ok string number
+none|frame|sink|setTimeout(string)|plain TrustedScript p139|ok string number
+none|frame|sink|setTimeout(string)|plain TrustedScriptURL p140|ok string number
+none|frame|sink|setInterval(string)|plain string p141|ok string number
+none|frame|sink|setInterval(string)|plain TrustedHTML p142|ok string number
+none|frame|sink|setInterval(string)|plain TrustedScript p143|ok string number
+none|frame|sink|setInterval(string)|plain TrustedScriptURL p144|ok string number
+none|frame|sink|new Worker|plain string p145|ok string made
+none|frame|sink|new Worker|plain TrustedHTML p146|ok string made
+none|frame|sink|new Worker|plain TrustedScript p147|ok string made
+none|frame|sink|new Worker|plain TrustedScriptURL p148|ok string made
+none|frame|api|createPolicy(default)||made name=default
+none|frame|api|defaultPolicy after||string the default
+none|frame|api|createPolicy(default) again||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+none|frame|sink|Element.innerHTML|default string d149|ok string <b>d149</b>
+none|frame|sink|Element.outerHTML|default string d150|ok string <b>d150</b>
+none|frame|sink|Element.insertAdjacentHTML|default string d151|ok string <b>d151</b>
+none|frame|sink|ShadowRoot.innerHTML|default string d152|ok string <b>d152</b>
+none|frame|sink|Element.setHTMLUnsafe|default string d153|ok string <b>d153</b>
+none|frame|sink|ShadowRoot.setHTMLUnsafe|default string d154|ok string <b>d154</b>
+none|frame|sink|Document.parseHTMLUnsafe|default string d155|ok string <b>d155</b>
+none|frame|sink|DOMParser.parseFromString|default string d156|ok string <b>d156</b>
+none|frame|sink|Range.createContextualFragment|default string d157|ok string 1 nodes
+none|frame|sink|document.write (a frame)|default string d158|ok string <b>d158</b>
+none|frame|sink|document.writeln (a frame)|default string d159|ok string <b>d159</b> 
+none|frame|sink|document.write (own doc, made)|default string d160|ok string <b>d160</b>
+none|frame|sink|execCommand insertHTML|default string d161|ok string returned true <b>d161</b>
+none|frame|sink|iframe.srcdoc|default string d162|ok string <b>d162</b>
+none|frame|sink|iframe setAttribute srcdoc|default string d163|ok string <b>d163</b>
+none|frame|sink|script.text|default string d164|ok string self.__ran=(self.__ran  '')+'d164,'
+none|frame|sink|script.textContent|default string d165|ok string self.__ran=(self.__ran  '')+'d165,'
+none|frame|sink|script.innerText|default string d166|ok string self.__ran=(self.__ran  '')+'d166,'
+none|frame|sink|script child text, then inserted|default string d167|ok string self.__ran=(self.__ran  '')+'d167,'
+none|frame|sink|script.src|default string d168|ok string tt_noop.js?d168
+none|frame|sink|script setAttribute src|default string d169|ok string tt_noop.js?d169
+none|frame|sink|svg script setAttributeNS xlink:href|default string d170|ok string tt_noop.js?d170
+none|frame|sink|svg script setAttribute href|default string d171|ok string tt_noop.js?d171
+none|frame|sink|embed.src|default string d172|ok string tt_noop.js?d172
+none|frame|sink|object.data|default string d173|ok string tt_noop.js?d173
+none|frame|sink|div setAttribute onclick|default string d174|ok string self.__ran=(self.__ran  '')+'d174,'
+none|frame|sink|div setAttributeNS onclick|default string d175|ok string self.__ran=(self.__ran  '')+'d175,'
+none|frame|sink|div attr node onclick|default string d176|ok string self.__ran=(self.__ran  '')+'d176,'
+none|frame|sink|div onclick attr value change|default string d177|ok string self.__ran=(self.__ran  '')+'d177,'
+none|frame|sink|div onclick attr value change|default string d177 policy calls|one.createScript args=1 this=global
+none|frame|sink|div.textContent (control)|default string d178|ok string <b>d178</b>
+none|frame|sink|iframe.src javascript:|default string d179|ok string navigating
+none|frame|sink|eval|default string d180|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,
+none|frame|sink|indirect eval|default string d181|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,
+none|frame|sink|Function|default string d182|ok string function
+none|frame|sink|setTimeout(string)|default string d183|ok string number
+none|frame|sink|setInterval(string)|default string d184|ok string number
+none|frame|sink|new Worker|default string d185|ok string made
+none|frame|modify|eval|m186|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,
+none|frame|modify|eval|m186 policy calls|
+none|frame|modify|Function|m187|ok string function
+none|frame|modify|Function|m187 policy calls|
+none|frame|modify|setTimeout(string)|m188|ok string number
+none|frame|modify|setTimeout(string)|m188 policy calls|
+none|frame|modify|script.text|m189|ok string self.__ran=(self.__ran  '')+'m189,'//MOD
+none|frame|modify|script.text|m189 policy calls|
+none|frame|ran|scripts that ran||p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,m189,p121,p122,p123,p124,p137,p138,p139,p140,d179,d183,m188,p141,p142,p143,p144,d184,
+none|frame|violation|count||0
+none|sandboxed|meta|mode||none
+none|sandboxed|meta|isSecureContext||true
+none|sandboxed|shape|list||SecurityPolicyViolationEvent,TrustedHTML,TrustedHTMLParserOptions,TrustedScript,TrustedScriptURL,TrustedTypePolicy,TrustedTypePolicyFactory,trustedTypes
+none|sandboxed|shape|SecurityPolicyViolationEvent|own|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|sandboxed|shape|SecurityPolicyViolationEvent|name-length|name="SecurityPolicyViolationEvent" length=1
+none|sandboxed|shape|SecurityPolicyViolationEvent|new|throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': 1 argument required, but only 0 present.
+none|sandboxed|shape|SecurityPolicyViolationEvent|call|throws TypeError
+none|sandboxed|shape|SecurityPolicyViolationEvent|parent|function name="Event" length=1
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto (parent)|Event
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto documentURI|accessor get="get documentURI" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto referrer|accessor get="get referrer" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto blockedURI|accessor get="get blockedURI" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto violatedDirective|accessor get="get violatedDirective" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto effectiveDirective|accessor get="get effectiveDirective" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto originalPolicy|accessor get="get originalPolicy" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto disposition|accessor get="get disposition" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto sourceFile|accessor get="get sourceFile" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto statusCode|accessor get="get statusCode" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto lineNumber|accessor get="get lineNumber" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto columnNumber|accessor get="get columnNumber" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto sample|accessor get="get sample" set=n e=y c=y
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto constructor|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|sandboxed|shape|SecurityPolicyViolationEvent|proto @@toStringTag|data w=n e=n c=y string SecurityPolicyViolationEvent
+none|sandboxed|shape|TrustedHTML|own|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|sandboxed|shape|TrustedHTML|name-length|name="TrustedHTML" length=0
+none|sandboxed|shape|TrustedHTML|new|throws TypeError: Failed to construct 'TrustedHTML': Illegal constructor
+none|sandboxed|shape|TrustedHTML|call|throws TypeError
+none|sandboxed|shape|TrustedHTML|parent|Function.prototype
+none|sandboxed|shape|TrustedHTML|proto (parent)|Object.prototype
+none|sandboxed|shape|TrustedHTML|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|sandboxed|shape|TrustedHTML|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|sandboxed|shape|TrustedHTML|proto constructor|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|sandboxed|shape|TrustedHTML|proto @@toStringTag|data w=n e=n c=y string TrustedHTML
+none|sandboxed|shape|TrustedHTMLParserOptions|own|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|sandboxed|shape|TrustedHTMLParserOptions|name-length|name="TrustedHTMLParserOptions" length=0
+none|sandboxed|shape|TrustedHTMLParserOptions|new|throws TypeError: Failed to construct 'TrustedHTMLParserOptions': Illegal constructor
+none|sandboxed|shape|TrustedHTMLParserOptions|call|throws TypeError
+none|sandboxed|shape|TrustedHTMLParserOptions|parent|Function.prototype
+none|sandboxed|shape|TrustedHTMLParserOptions|proto (parent)|Object.prototype
+none|sandboxed|shape|TrustedHTMLParserOptions|proto constructor|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|sandboxed|shape|TrustedHTMLParserOptions|proto @@toStringTag|data w=n e=n c=y string TrustedHTMLParserOptions
+none|sandboxed|shape|TrustedScript|own|data w=y e=n c=y fn name="TrustedScript" length=0
+none|sandboxed|shape|TrustedScript|name-length|name="TrustedScript" length=0
+none|sandboxed|shape|TrustedScript|new|throws TypeError: Failed to construct 'TrustedScript': Illegal constructor
+none|sandboxed|shape|TrustedScript|call|throws TypeError
+none|sandboxed|shape|TrustedScript|parent|Function.prototype
+none|sandboxed|shape|TrustedScript|proto (parent)|Object.prototype
+none|sandboxed|shape|TrustedScript|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|sandboxed|shape|TrustedScript|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|sandboxed|shape|TrustedScript|proto constructor|data w=y e=n c=y fn name="TrustedScript" length=0
+none|sandboxed|shape|TrustedScript|proto @@toStringTag|data w=n e=n c=y string TrustedScript
+none|sandboxed|shape|TrustedScriptURL|own|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|sandboxed|shape|TrustedScriptURL|name-length|name="TrustedScriptURL" length=0
+none|sandboxed|shape|TrustedScriptURL|new|throws TypeError: Failed to construct 'TrustedScriptURL': Illegal constructor
+none|sandboxed|shape|TrustedScriptURL|call|throws TypeError
+none|sandboxed|shape|TrustedScriptURL|parent|Function.prototype
+none|sandboxed|shape|TrustedScriptURL|proto (parent)|Object.prototype
+none|sandboxed|shape|TrustedScriptURL|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|sandboxed|shape|TrustedScriptURL|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|sandboxed|shape|TrustedScriptURL|proto constructor|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|sandboxed|shape|TrustedScriptURL|proto @@toStringTag|data w=n e=n c=y string TrustedScriptURL
+none|sandboxed|shape|TrustedTypePolicy|own|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|sandboxed|shape|TrustedTypePolicy|name-length|name="TrustedTypePolicy" length=0
+none|sandboxed|shape|TrustedTypePolicy|new|throws TypeError: Failed to construct 'TrustedTypePolicy': Illegal constructor
+none|sandboxed|shape|TrustedTypePolicy|call|throws TypeError
+none|sandboxed|shape|TrustedTypePolicy|parent|Function.prototype
+none|sandboxed|shape|TrustedTypePolicy|proto (parent)|Object.prototype
+none|sandboxed|shape|TrustedTypePolicy|proto name|accessor get="get name" set=n e=y c=y
+none|sandboxed|shape|TrustedTypePolicy|proto createHTML|data w=y e=y c=y fn name="createHTML" length=1
+none|sandboxed|shape|TrustedTypePolicy|proto createScript|data w=y e=y c=y fn name="createScript" length=1
+none|sandboxed|shape|TrustedTypePolicy|proto createScriptURL|data w=y e=y c=y fn name="createScriptURL" length=1
+none|sandboxed|shape|TrustedTypePolicy|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|sandboxed|shape|TrustedTypePolicy|proto createParserOptions|data w=y e=y c=y fn name="createParserOptions" length=0
+none|sandboxed|shape|TrustedTypePolicy|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicy
+none|sandboxed|shape|TrustedTypePolicyFactory|own|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|sandboxed|shape|TrustedTypePolicyFactory|name-length|name="TrustedTypePolicyFactory" length=0
+none|sandboxed|shape|TrustedTypePolicyFactory|new|throws TypeError: Failed to construct 'TrustedTypePolicyFactory': Illegal constructor
+none|sandboxed|shape|TrustedTypePolicyFactory|call|throws TypeError
+none|sandboxed|shape|TrustedTypePolicyFactory|parent|Function.prototype
+none|sandboxed|shape|TrustedTypePolicyFactory|proto (parent)|Object.prototype
+none|sandboxed|shape|TrustedTypePolicyFactory|proto emptyHTML|accessor get="get emptyHTML" set=n e=y c=y
+none|sandboxed|shape|TrustedTypePolicyFactory|proto emptyScript|accessor get="get emptyScript" set=n e=y c=y
+none|sandboxed|shape|TrustedTypePolicyFactory|proto defaultPolicy|accessor get="get defaultPolicy" set=n e=y c=y
+none|sandboxed|shape|TrustedTypePolicyFactory|proto createPolicy|data w=y e=y c=y fn name="createPolicy" length=1
+none|sandboxed|shape|TrustedTypePolicyFactory|proto getAttributeType|data w=y e=y c=y fn name="getAttributeType" length=2
+none|sandboxed|shape|TrustedTypePolicyFactory|proto getPropertyType|data w=y e=y c=y fn name="getPropertyType" length=2
+none|sandboxed|shape|TrustedTypePolicyFactory|proto getTypeMapping|data w=y e=y c=y fn name="getTypeMapping" length=0
+none|sandboxed|shape|TrustedTypePolicyFactory|proto isHTML|data w=y e=y c=y fn name="isHTML" length=1
+none|sandboxed|shape|TrustedTypePolicyFactory|proto isScript|data w=y e=y c=y fn name="isScript" length=1
+none|sandboxed|shape|TrustedTypePolicyFactory|proto isScriptURL|data w=y e=y c=y fn name="isScriptURL" length=1
+none|sandboxed|shape|TrustedTypePolicyFactory|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|sandboxed|shape|TrustedTypePolicyFactory|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicyFactory
+none|sandboxed|shape|trustedTypes|own|accessor get="get trustedTypes" set=n e=y c=y
+none|sandboxed|shape|trustedTypes|tag|[object TrustedTypePolicyFactory]
+none|sandboxed|shape|trustedTypes|proto|TrustedTypePolicyFactory
+none|sandboxed|shape|Window|onsecuritypolicyviolation|absent / document accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y / element accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y
+none|sandboxed|api|typeof trustedTypes||string object
+none|sandboxed|api|trustedTypes === trustedTypes||boolean true
+none|sandboxed|api|trustedTypes||[object TrustedTypePolicyFactory] "[object TrustedTypePolicyFactory]"
+none|sandboxed|api|emptyHTML||[object TrustedHTML] ""
+none|sandboxed|api|emptyHTML same||boolean true
+none|sandboxed|api|emptyScript||[object TrustedScript] ""
+none|sandboxed|api|defaultPolicy before||null
+none|sandboxed|api|onbeforecreatepolicy in||boolean false
+none|sandboxed|api|createPolicy(one, all three)||[object TrustedTypePolicy] "[object TrustedTypePolicy]" name=one reads=createHTML,createScript,createScriptURL
+none|sandboxed|api|policy own keys||string (none)
+none|sandboxed|api|policy frozen||boolean false
+none|sandboxed|api|policy proto||boolean true
+none|sandboxed|api|createHTML extra args||string one.createHTML args=3 this=global
+none|sandboxed|api|TrustedHTML value||[object TrustedHTML] "<b>x</b>"
+none|sandboxed|api|TrustedHTML toString||string <b>x</b>
+none|sandboxed|api|TrustedHTML toJSON||string <b>x</b>
+none|sandboxed|api|TrustedHTML JSON.stringify||string {"h":"<b>x</b>"}
+none|sandboxed|api|TrustedHTML String()||string <b>x</b>
+none|sandboxed|api|TrustedHTML +||string <b>x</b>!
+none|sandboxed|api|TrustedHTML own keys||string (none)
+none|sandboxed|api|TrustedHTML frozen||boolean false
+none|sandboxed|api|same input, same object||boolean false
+none|sandboxed|api|isHTML(trusted)||boolean true
+none|sandboxed|api|isHTML(string)||boolean false
+none|sandboxed|api|isHTML(fake)||boolean false
+none|sandboxed|api|isScript(html)||boolean false
+none|sandboxed|api|isScript(script)||boolean true
+none|sandboxed|api|isScriptURL(url)||boolean true
+none|sandboxed|api|isHTML(emptyHTML)||boolean true
+none|sandboxed|api|fake toString||throws TypeError: Illegal invocation
+none|sandboxed|api|createScript value||[object TrustedScript] "1+1"
+none|sandboxed|api|createScriptURL value||[object TrustedScriptURL] "a.js"
+none|sandboxed|api|createScriptURL relative||string a b.js
+none|sandboxed|api|createHTML(no arg)||throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+none|sandboxed|api|createHTML(5)||[object TrustedHTML] "5"
+none|sandboxed|api|createHTML(obj)||[object TrustedHTML] "T"
+none|sandboxed|api|calls so far||string one.createHTML args=3 this=global ; one.createHTML args=1 this=global ; one.createHTML args=1 this=global ; one.createScript args=1 this=global ; one.createScri...
+none|sandboxed|api|createPolicy(two, throwing options)||throws RangeError: options
+none|sandboxed|api|createPolicy(one again)||made name=one
+none|sandboxed|api|createPolicy(two)||made name=two
+none|sandboxed|api|createPolicy(three)||made name=three
+none|sandboxed|api|createPolicy(empty name)||made name=
+none|sandboxed|api|createPolicy(space name)||made name=a b
+none|sandboxed|api|createPolicy(star name)||made name=*
+none|sandboxed|api|createPolicy(quoted none)||made name='none'
+none|sandboxed|api|createPolicy(long name)||made name=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...
+none|sandboxed|api|createPolicy() no name||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+none|sandboxed|api|createPolicy(x) no options||string x html=throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy x's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+none|sandboxed|api|createPolicy(y, {createHTML: 5})||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+none|sandboxed|api|createHTML returning null||[object TrustedHTML] ""
+none|sandboxed|api|createScript returning undefined||[object TrustedScript] ""
+none|sandboxed|api|createScriptURL throwing||throws RangeError: mine
+none|sandboxed|api|createScript absent option||throws TypeError: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy s's TrustedTypePolicyOptions did not specify a 'createScript' member.
+none|sandboxed|api|getTypeMapping||string {"embed":{"attributes":{"src":"TrustedScriptURL"},"properties":{"src":"TrustedScriptURL"}},"iframe":{"attributes":{"srcdoc":"TrustedHTML"},"properties":{"srcdoc...
+none|sandboxed|api|getTypeMapping(svg ns)||string null
+none|sandboxed|api|getTypeMapping same object||boolean false
+none|sandboxed|api|createParserOptions()||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|sandboxed|api|createParserOptions({})||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|sandboxed|api|createParserOptions length||number 0
+none|sandboxed|api|getAttributeType()||throws TypeError: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|sandboxed|api|getPropertyType()||throws TypeError: Failed to execute 'getPropertyType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|sandboxed|types|attr script src||string TrustedScriptURL
+none|sandboxed|types|attr script href||null
+none|sandboxed|types|attr script text||null
+none|sandboxed|types|attr iframe srcdoc||string TrustedHTML
+none|sandboxed|types|attr iframe src||null
+none|sandboxed|types|attr embed src||string TrustedScriptURL
+none|sandboxed|types|attr object data||string TrustedScriptURL
+none|sandboxed|types|attr object codebase||string TrustedScriptURL
+none|sandboxed|types|attr div onclick||string TrustedScript
+none|sandboxed|types|attr div onerror||string TrustedScript
+none|sandboxed|types|attr div ONCLICK||string TrustedScript
+none|sandboxed|types|attr a href||null
+none|sandboxed|types|attr base href||null
+none|sandboxed|types|attr link href||null
+none|sandboxed|types|attr form action||null
+none|sandboxed|types|attr div innerHTML||null
+none|sandboxed|types|attr SCRIPT SRC||string TrustedScriptURL
+none|sandboxed|types|attr frame src||null
+none|sandboxed|types|attr svg script href (svg ns)||string TrustedScriptURL
+none|sandboxed|types|attr svg script xlink:href||string TrustedScriptURL
+none|sandboxed|types|attr div onclick (svg ns)||string TrustedScript
+none|sandboxed|types|attr div onclick (null ns)||string TrustedScript
+none|sandboxed|types|attr div onclick (other ns)||null
+none|sandboxed|types|prop script src||string TrustedScriptURL
+none|sandboxed|types|prop script text||string TrustedScript
+none|sandboxed|types|prop script textContent||string TrustedScript
+none|sandboxed|types|prop script innerText||string TrustedScript
+none|sandboxed|types|prop script innerHTML||string TrustedHTML
+none|sandboxed|types|prop div innerHTML||string TrustedHTML
+none|sandboxed|types|prop div outerHTML||string TrustedHTML
+none|sandboxed|types|prop div textContent||null
+none|sandboxed|types|prop iframe srcdoc||string TrustedHTML
+none|sandboxed|types|prop iframe src||null
+none|sandboxed|types|prop embed src||string TrustedScriptURL
+none|sandboxed|types|prop object data||string TrustedScriptURL
+none|sandboxed|types|prop object codebase||null
+none|sandboxed|types|prop div onclick||null
+none|sandboxed|types|prop SCRIPT src||string TrustedScriptURL
+none|sandboxed|types|prop script SRC||null
+none|sandboxed|sink|Element.innerHTML|plain string p1|ok string <b>p1</b>
+none|sandboxed|sink|Element.innerHTML|plain TrustedHTML p2|ok string <b>p2</b>
+none|sandboxed|sink|Element.innerHTML|plain TrustedScript p3|ok string <b>p3</b>
+none|sandboxed|sink|Element.innerHTML|plain TrustedScriptURL p4|ok string <b>p4</b>
+none|sandboxed|sink|Element.outerHTML|plain string p5|ok string <b>p5</b>
+none|sandboxed|sink|Element.outerHTML|plain TrustedHTML p6|ok string <b>p6</b>
+none|sandboxed|sink|Element.outerHTML|plain TrustedScript p7|ok string <b>p7</b>
+none|sandboxed|sink|Element.outerHTML|plain TrustedScriptURL p8|ok string <b>p8</b>
+none|sandboxed|sink|Element.insertAdjacentHTML|plain string p9|ok string <b>p9</b>
+none|sandboxed|sink|Element.insertAdjacentHTML|plain TrustedHTML p10|ok string <b>p10</b>
+none|sandboxed|sink|Element.insertAdjacentHTML|plain TrustedScript p11|ok string <b>p11</b>
+none|sandboxed|sink|Element.insertAdjacentHTML|plain TrustedScriptURL p12|ok string <b>p12</b>
+none|sandboxed|sink|ShadowRoot.innerHTML|plain string p13|ok string <b>p13</b>
+none|sandboxed|sink|ShadowRoot.innerHTML|plain TrustedHTML p14|ok string <b>p14</b>
+none|sandboxed|sink|ShadowRoot.innerHTML|plain TrustedScript p15|ok string <b>p15</b>
+none|sandboxed|sink|ShadowRoot.innerHTML|plain TrustedScriptURL p16|ok string <b>p16</b>
+none|sandboxed|sink|Element.setHTMLUnsafe|plain string p17|ok string <b>p17</b>
+none|sandboxed|sink|Element.setHTMLUnsafe|plain TrustedHTML p18|ok string <b>p18</b>
+none|sandboxed|sink|Element.setHTMLUnsafe|plain TrustedScript p19|ok string <b>p19</b>
+none|sandboxed|sink|Element.setHTMLUnsafe|plain TrustedScriptURL p20|ok string <b>p20</b>
+none|sandboxed|sink|ShadowRoot.setHTMLUnsafe|plain string p21|ok string <b>p21</b>
+none|sandboxed|sink|ShadowRoot.setHTMLUnsafe|plain TrustedHTML p22|ok string <b>p22</b>
+none|sandboxed|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScript p23|ok string <b>p23</b>
+none|sandboxed|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScriptURL p24|ok string <b>p24</b>
+none|sandboxed|sink|Document.parseHTMLUnsafe|plain string p25|ok string <b>p25</b>
+none|sandboxed|sink|Document.parseHTMLUnsafe|plain TrustedHTML p26|ok string <b>p26</b>
+none|sandboxed|sink|Document.parseHTMLUnsafe|plain TrustedScript p27|ok string <b>p27</b>
+none|sandboxed|sink|Document.parseHTMLUnsafe|plain TrustedScriptURL p28|ok string <b>p28</b>
+none|sandboxed|sink|DOMParser.parseFromString|plain string p29|ok string <b>p29</b>
+none|sandboxed|sink|DOMParser.parseFromString|plain TrustedHTML p30|ok string <b>p30</b>
+none|sandboxed|sink|DOMParser.parseFromString|plain TrustedScript p31|ok string <b>p31</b>
+none|sandboxed|sink|DOMParser.parseFromString|plain TrustedScriptURL p32|ok string <b>p32</b>
+none|sandboxed|sink|Range.createContextualFragment|plain string p33|ok string 1 nodes
+none|sandboxed|sink|Range.createContextualFragment|plain TrustedHTML p34|ok string 1 nodes
+none|sandboxed|sink|Range.createContextualFragment|plain TrustedScript p35|ok string 1 nodes
+none|sandboxed|sink|Range.createContextualFragment|plain TrustedScriptURL p36|ok string 1 nodes
+none|sandboxed|sink|document.write (a frame)|plain string p37|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.write (a frame)|plain TrustedHTML p38|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.write (a frame)|plain TrustedScript p39|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.write (a frame)|plain TrustedScriptURL p40|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.writeln (a frame)|plain string p41|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.writeln (a frame)|plain TrustedHTML p42|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.writeln (a frame)|plain TrustedScript p43|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.writeln (a frame)|plain TrustedScriptURL p44|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.write (own doc, made)|plain string p45|ok string <b>p45</b>
+none|sandboxed|sink|document.write (own doc, made)|plain TrustedHTML p46|ok string <b>p46</b>
+none|sandboxed|sink|document.write (own doc, made)|plain TrustedScript p47|ok string <b>p47</b>
+none|sandboxed|sink|document.write (own doc, made)|plain TrustedScriptURL p48|ok string <b>p48</b>
+none|sandboxed|sink|execCommand insertHTML|plain string p49|ok string returned true <b>p49</b>
+none|sandboxed|sink|execCommand insertHTML|plain TrustedHTML p50|ok string returned true <b>p50</b>
+none|sandboxed|sink|execCommand insertHTML|plain TrustedScript p51|ok string returned true <b>p51</b>
+none|sandboxed|sink|execCommand insertHTML|plain TrustedScriptURL p52|ok string returned true <b>p52</b>
+none|sandboxed|sink|iframe.srcdoc|plain string p53|ok string <b>p53</b>
+none|sandboxed|sink|iframe.srcdoc|plain TrustedHTML p54|ok string <b>p54</b>
+none|sandboxed|sink|iframe.srcdoc|plain TrustedScript p55|ok string <b>p55</b>
+none|sandboxed|sink|iframe.srcdoc|plain TrustedScriptURL p56|ok string <b>p56</b>
+none|sandboxed|sink|iframe setAttribute srcdoc|plain string p57|ok string <b>p57</b>
+none|sandboxed|sink|iframe setAttribute srcdoc|plain TrustedHTML p58|ok string <b>p58</b>
+none|sandboxed|sink|iframe setAttribute srcdoc|plain TrustedScript p59|ok string <b>p59</b>
+none|sandboxed|sink|iframe setAttribute srcdoc|plain TrustedScriptURL p60|ok string <b>p60</b>
+none|sandboxed|sink|script.text|plain string p61|ok string self.__ran=(self.__ran  '')+'p61,'
+none|sandboxed|sink|script.text|plain TrustedHTML p62|ok string self.__ran=(self.__ran  '')+'p62,'
+none|sandboxed|sink|script.text|plain TrustedScript p63|ok string self.__ran=(self.__ran  '')+'p63,'
+none|sandboxed|sink|script.text|plain TrustedScriptURL p64|ok string self.__ran=(self.__ran  '')+'p64,'
+none|sandboxed|sink|script.textContent|plain string p65|ok string self.__ran=(self.__ran  '')+'p65,'
+none|sandboxed|sink|script.textContent|plain TrustedHTML p66|ok string self.__ran=(self.__ran  '')+'p66,'
+none|sandboxed|sink|script.textContent|plain TrustedScript p67|ok string self.__ran=(self.__ran  '')+'p67,'
+none|sandboxed|sink|script.textContent|plain TrustedScriptURL p68|ok string self.__ran=(self.__ran  '')+'p68,'
+none|sandboxed|sink|script.innerText|plain string p69|ok string self.__ran=(self.__ran  '')+'p69,'
+none|sandboxed|sink|script.innerText|plain TrustedHTML p70|ok string self.__ran=(self.__ran  '')+'p70,'
+none|sandboxed|sink|script.innerText|plain TrustedScript p71|ok string self.__ran=(self.__ran  '')+'p71,'
+none|sandboxed|sink|script.innerText|plain TrustedScriptURL p72|ok string self.__ran=(self.__ran  '')+'p72,'
+none|sandboxed|sink|script child text, then inserted|plain string p73|ok string self.__ran=(self.__ran  '')+'p73,'
+none|sandboxed|sink|script child text, then inserted|plain TrustedHTML p74|ok string self.__ran=(self.__ran  '')+'p74,'
+none|sandboxed|sink|script child text, then inserted|plain TrustedScript p75|ok string self.__ran=(self.__ran  '')+'p75,'
+none|sandboxed|sink|script child text, then inserted|plain TrustedScriptURL p76|ok string self.__ran=(self.__ran  '')+'p76,'
+none|sandboxed|sink|script.src|plain string p77|ok string tt_noop.js?p77
+none|sandboxed|sink|script.src|plain TrustedHTML p78|ok string tt_noop.js?p78
+none|sandboxed|sink|script.src|plain TrustedScript p79|ok string tt_noop.js?p79
+none|sandboxed|sink|script.src|plain TrustedScriptURL p80|ok string tt_noop.js?p80
+none|sandboxed|sink|script setAttribute src|plain string p81|ok string tt_noop.js?p81
+none|sandboxed|sink|script setAttribute src|plain TrustedHTML p82|ok string tt_noop.js?p82
+none|sandboxed|sink|script setAttribute src|plain TrustedScript p83|ok string tt_noop.js?p83
+none|sandboxed|sink|script setAttribute src|plain TrustedScriptURL p84|ok string tt_noop.js?p84
+none|sandboxed|sink|svg script setAttributeNS xlink:href|plain string p85|ok string tt_noop.js?p85
+none|sandboxed|sink|svg script setAttributeNS xlink:href|plain TrustedHTML p86|ok string tt_noop.js?p86
+none|sandboxed|sink|svg script setAttributeNS xlink:href|plain TrustedScript p87|ok string tt_noop.js?p87
+none|sandboxed|sink|svg script setAttributeNS xlink:href|plain TrustedScriptURL p88|ok string tt_noop.js?p88
+none|sandboxed|sink|svg script setAttribute href|plain string p89|ok string tt_noop.js?p89
+none|sandboxed|sink|svg script setAttribute href|plain TrustedHTML p90|ok string tt_noop.js?p90
+none|sandboxed|sink|svg script setAttribute href|plain TrustedScript p91|ok string tt_noop.js?p91
+none|sandboxed|sink|svg script setAttribute href|plain TrustedScriptURL p92|ok string tt_noop.js?p92
+none|sandboxed|sink|embed.src|plain string p93|ok string tt_noop.js?p93
+none|sandboxed|sink|embed.src|plain TrustedHTML p94|ok string tt_noop.js?p94
+none|sandboxed|sink|embed.src|plain TrustedScript p95|ok string tt_noop.js?p95
+none|sandboxed|sink|embed.src|plain TrustedScriptURL p96|ok string tt_noop.js?p96
+none|sandboxed|sink|object.data|plain string p97|ok string tt_noop.js?p97
+none|sandboxed|sink|object.data|plain TrustedHTML p98|ok string tt_noop.js?p98
+none|sandboxed|sink|object.data|plain TrustedScript p99|ok string tt_noop.js?p99
+none|sandboxed|sink|object.data|plain TrustedScriptURL p100|ok string tt_noop.js?p100
+none|sandboxed|sink|div setAttribute onclick|plain string p101|ok string self.__ran=(self.__ran  '')+'p101,'
+none|sandboxed|sink|div setAttribute onclick|plain TrustedHTML p102|ok string self.__ran=(self.__ran  '')+'p102,'
+none|sandboxed|sink|div setAttribute onclick|plain TrustedScript p103|ok string self.__ran=(self.__ran  '')+'p103,'
+none|sandboxed|sink|div setAttribute onclick|plain TrustedScriptURL p104|ok string self.__ran=(self.__ran  '')+'p104,'
+none|sandboxed|sink|div setAttributeNS onclick|plain string p105|ok string self.__ran=(self.__ran  '')+'p105,'
+none|sandboxed|sink|div setAttributeNS onclick|plain TrustedHTML p106|ok string self.__ran=(self.__ran  '')+'p106,'
+none|sandboxed|sink|div setAttributeNS onclick|plain TrustedScript p107|ok string self.__ran=(self.__ran  '')+'p107,'
+none|sandboxed|sink|div setAttributeNS onclick|plain TrustedScriptURL p108|ok string self.__ran=(self.__ran  '')+'p108,'
+none|sandboxed|sink|div attr node onclick|plain string p109|ok string self.__ran=(self.__ran  '')+'p109,'
+none|sandboxed|sink|div attr node onclick|plain TrustedHTML p110|ok string self.__ran=(self.__ran  '')+'p110,'
+none|sandboxed|sink|div attr node onclick|plain TrustedScript p111|ok string self.__ran=(self.__ran  '')+'p111,'
+none|sandboxed|sink|div attr node onclick|plain TrustedScriptURL p112|ok string self.__ran=(self.__ran  '')+'p112,'
+none|sandboxed|sink|div onclick attr value change|plain string p113|ok string self.__ran=(self.__ran  '')+'p113,'
+none|sandboxed|sink|div onclick attr value change|plain string p113 policy calls|one.createScript args=1 this=global
+none|sandboxed|sink|div onclick attr value change|plain TrustedHTML p114|ok string self.__ran=(self.__ran  '')+'p114,'
+none|sandboxed|sink|div onclick attr value change|plain TrustedHTML p114 policy calls|one.createScript args=1 this=global
+none|sandboxed|sink|div onclick attr value change|plain TrustedScript p115|ok string self.__ran=(self.__ran  '')+'p115,'
+none|sandboxed|sink|div onclick attr value change|plain TrustedScript p115 policy calls|one.createScript args=1 this=global
+none|sandboxed|sink|div onclick attr value change|plain TrustedScriptURL p116|ok string self.__ran=(self.__ran  '')+'p116,'
+none|sandboxed|sink|div onclick attr value change|plain TrustedScriptURL p116 policy calls|one.createScript args=1 this=global
+none|sandboxed|sink|div.textContent (control)|plain string p117|ok string <b>p117</b>
+none|sandboxed|sink|div.textContent (control)|plain TrustedHTML p118|ok string <b>p118</b>
+none|sandboxed|sink|div.textContent (control)|plain TrustedScript p119|ok string <b>p119</b>
+none|sandboxed|sink|div.textContent (control)|plain TrustedScriptURL p120|ok string <b>p120</b>
+none|sandboxed|sink|iframe.src javascript:|plain string p121|ok string navigating
+none|sandboxed|sink|iframe.src javascript:|plain TrustedHTML p122|ok string navigating
+none|sandboxed|sink|iframe.src javascript:|plain TrustedScript p123|ok string navigating
+none|sandboxed|sink|iframe.src javascript:|plain TrustedScriptURL p124|ok string navigating
+none|sandboxed|sink|eval|plain string p125|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,
+none|sandboxed|sink|eval|plain TrustedHTML p126|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p126,'"
+none|sandboxed|sink|eval|plain TrustedScript p127|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,
+none|sandboxed|sink|eval|plain TrustedScriptURL p128|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p128,'"
+none|sandboxed|sink|indirect eval|plain string p129|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,
+none|sandboxed|sink|indirect eval|plain TrustedHTML p130|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p130,'"
+none|sandboxed|sink|indirect eval|plain TrustedScript p131|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,
+none|sandboxed|sink|indirect eval|plain TrustedScriptURL p132|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p132,'"
+none|sandboxed|sink|Function|plain string p133|ok string function
+none|sandboxed|sink|Function|plain TrustedHTML p134|ok string function
+none|sandboxed|sink|Function|plain TrustedScript p135|ok string function
+none|sandboxed|sink|Function|plain TrustedScriptURL p136|ok string function
+none|sandboxed|sink|setTimeout(string)|plain string p137|ok string number
+none|sandboxed|sink|setTimeout(string)|plain TrustedHTML p138|ok string number
+none|sandboxed|sink|setTimeout(string)|plain TrustedScript p139|ok string number
+none|sandboxed|sink|setTimeout(string)|plain TrustedScriptURL p140|ok string number
+none|sandboxed|sink|setInterval(string)|plain string p141|ok string number
+none|sandboxed|sink|setInterval(string)|plain TrustedHTML p142|ok string number
+none|sandboxed|sink|setInterval(string)|plain TrustedScript p143|ok string number
+none|sandboxed|sink|setInterval(string)|plain TrustedScriptURL p144|ok string number
+none|sandboxed|sink|new Worker|plain string p145|throws SecurityError: Failed to construct 'Worker': Script at 'http://127.0.0.1:8811/none/tt_noop.js?p145' cannot be accessed from origin 'null'.
+none|sandboxed|sink|new Worker|plain TrustedHTML p146|throws SecurityError: Failed to construct 'Worker': Script at 'http://127.0.0.1:8811/none/tt_noop.js?p146' cannot be accessed from origin 'null'.
+none|sandboxed|sink|new Worker|plain TrustedScript p147|throws SecurityError: Failed to construct 'Worker': Script at 'http://127.0.0.1:8811/none/tt_noop.js?p147' cannot be accessed from origin 'null'.
+none|sandboxed|sink|new Worker|plain TrustedScriptURL p148|throws SecurityError: Failed to construct 'Worker': Script at 'http://127.0.0.1:8811/none/tt_noop.js?p148' cannot be accessed from origin 'null'.
+none|sandboxed|api|createPolicy(default)||made name=default
+none|sandboxed|api|defaultPolicy after||string the default
+none|sandboxed|api|createPolicy(default) again||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+none|sandboxed|sink|Element.innerHTML|default string d149|ok string <b>d149</b>
+none|sandboxed|sink|Element.outerHTML|default string d150|ok string <b>d150</b>
+none|sandboxed|sink|Element.insertAdjacentHTML|default string d151|ok string <b>d151</b>
+none|sandboxed|sink|ShadowRoot.innerHTML|default string d152|ok string <b>d152</b>
+none|sandboxed|sink|Element.setHTMLUnsafe|default string d153|ok string <b>d153</b>
+none|sandboxed|sink|ShadowRoot.setHTMLUnsafe|default string d154|ok string <b>d154</b>
+none|sandboxed|sink|Document.parseHTMLUnsafe|default string d155|ok string <b>d155</b>
+none|sandboxed|sink|DOMParser.parseFromString|default string d156|ok string <b>d156</b>
+none|sandboxed|sink|Range.createContextualFragment|default string d157|ok string 1 nodes
+none|sandboxed|sink|document.write (a frame)|default string d158|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.writeln (a frame)|default string d159|throws TypeError: Cannot read properties of null (reading 'open')
+none|sandboxed|sink|document.write (own doc, made)|default string d160|ok string <b>d160</b>
+none|sandboxed|sink|execCommand insertHTML|default string d161|ok string returned true <b>d161</b>
+none|sandboxed|sink|iframe.srcdoc|default string d162|ok string <b>d162</b>
+none|sandboxed|sink|iframe setAttribute srcdoc|default string d163|ok string <b>d163</b>
+none|sandboxed|sink|script.text|default string d164|ok string self.__ran=(self.__ran  '')+'d164,'
+none|sandboxed|sink|script.textContent|default string d165|ok string self.__ran=(self.__ran  '')+'d165,'
+none|sandboxed|sink|script.innerText|default string d166|ok string self.__ran=(self.__ran  '')+'d166,'
+none|sandboxed|sink|script child text, then inserted|default string d167|ok string self.__ran=(self.__ran  '')+'d167,'
+none|sandboxed|sink|script.src|default string d168|ok string tt_noop.js?d168
+none|sandboxed|sink|script setAttribute src|default string d169|ok string tt_noop.js?d169
+none|sandboxed|sink|svg script setAttributeNS xlink:href|default string d170|ok string tt_noop.js?d170
+none|sandboxed|sink|svg script setAttribute href|default string d171|ok string tt_noop.js?d171
+none|sandboxed|sink|embed.src|default string d172|ok string tt_noop.js?d172
+none|sandboxed|sink|object.data|default string d173|ok string tt_noop.js?d173
+none|sandboxed|sink|div setAttribute onclick|default string d174|ok string self.__ran=(self.__ran  '')+'d174,'
+none|sandboxed|sink|div setAttributeNS onclick|default string d175|ok string self.__ran=(self.__ran  '')+'d175,'
+none|sandboxed|sink|div attr node onclick|default string d176|ok string self.__ran=(self.__ran  '')+'d176,'
+none|sandboxed|sink|div onclick attr value change|default string d177|ok string self.__ran=(self.__ran  '')+'d177,'
+none|sandboxed|sink|div onclick attr value change|default string d177 policy calls|one.createScript args=1 this=global
+none|sandboxed|sink|div.textContent (control)|default string d178|ok string <b>d178</b>
+none|sandboxed|sink|iframe.src javascript:|default string d179|ok string navigating
+none|sandboxed|sink|eval|default string d180|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,
+none|sandboxed|sink|indirect eval|default string d181|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,
+none|sandboxed|sink|Function|default string d182|ok string function
+none|sandboxed|sink|setTimeout(string)|default string d183|ok string number
+none|sandboxed|sink|setInterval(string)|default string d184|ok string number
+none|sandboxed|sink|new Worker|default string d185|throws SecurityError: Failed to construct 'Worker': Script at 'http://127.0.0.1:8811/none/tt_noop.js?d185' cannot be accessed from origin 'null'.
+none|sandboxed|modify|eval|m186|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,
+none|sandboxed|modify|eval|m186 policy calls|
+none|sandboxed|modify|Function|m187|ok string function
+none|sandboxed|modify|Function|m187 policy calls|
+none|sandboxed|modify|setTimeout(string)|m188|ok string number
+none|sandboxed|modify|setTimeout(string)|m188 policy calls|
+none|sandboxed|modify|script.text|m189|ok string self.__ran=(self.__ran  '')+'m189,'//MOD
+none|sandboxed|modify|script.text|m189 policy calls|
+none|sandboxed|ran|scripts that ran||p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,m189,p137,p138,p139,p140,d183,m188,p141,p142,p143,p144,d184,d184,d184,d184,d184,d184,d184,
+none|sandboxed|violation|count||0
+none|srcdoc|meta|mode||none
+none|srcdoc|meta|isSecureContext||true
+none|srcdoc|shape|list||SecurityPolicyViolationEvent,TrustedHTML,TrustedHTMLParserOptions,TrustedScript,TrustedScriptURL,TrustedTypePolicy,TrustedTypePolicyFactory,trustedTypes
+none|srcdoc|shape|SecurityPolicyViolationEvent|own|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|srcdoc|shape|SecurityPolicyViolationEvent|name-length|name="SecurityPolicyViolationEvent" length=1
+none|srcdoc|shape|SecurityPolicyViolationEvent|new|throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': 1 argument required, but only 0 present.
+none|srcdoc|shape|SecurityPolicyViolationEvent|call|throws TypeError
+none|srcdoc|shape|SecurityPolicyViolationEvent|parent|function name="Event" length=1
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto (parent)|Event
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto documentURI|accessor get="get documentURI" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto referrer|accessor get="get referrer" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto blockedURI|accessor get="get blockedURI" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto violatedDirective|accessor get="get violatedDirective" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto effectiveDirective|accessor get="get effectiveDirective" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto originalPolicy|accessor get="get originalPolicy" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto disposition|accessor get="get disposition" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto sourceFile|accessor get="get sourceFile" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto statusCode|accessor get="get statusCode" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto lineNumber|accessor get="get lineNumber" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto columnNumber|accessor get="get columnNumber" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto sample|accessor get="get sample" set=n e=y c=y
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto constructor|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|srcdoc|shape|SecurityPolicyViolationEvent|proto @@toStringTag|data w=n e=n c=y string SecurityPolicyViolationEvent
+none|srcdoc|shape|TrustedHTML|own|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|srcdoc|shape|TrustedHTML|name-length|name="TrustedHTML" length=0
+none|srcdoc|shape|TrustedHTML|new|throws TypeError: Failed to construct 'TrustedHTML': Illegal constructor
+none|srcdoc|shape|TrustedHTML|call|throws TypeError
+none|srcdoc|shape|TrustedHTML|parent|Function.prototype
+none|srcdoc|shape|TrustedHTML|proto (parent)|Object.prototype
+none|srcdoc|shape|TrustedHTML|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|srcdoc|shape|TrustedHTML|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|srcdoc|shape|TrustedHTML|proto constructor|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|srcdoc|shape|TrustedHTML|proto @@toStringTag|data w=n e=n c=y string TrustedHTML
+none|srcdoc|shape|TrustedHTMLParserOptions|own|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|srcdoc|shape|TrustedHTMLParserOptions|name-length|name="TrustedHTMLParserOptions" length=0
+none|srcdoc|shape|TrustedHTMLParserOptions|new|throws TypeError: Failed to construct 'TrustedHTMLParserOptions': Illegal constructor
+none|srcdoc|shape|TrustedHTMLParserOptions|call|throws TypeError
+none|srcdoc|shape|TrustedHTMLParserOptions|parent|Function.prototype
+none|srcdoc|shape|TrustedHTMLParserOptions|proto (parent)|Object.prototype
+none|srcdoc|shape|TrustedHTMLParserOptions|proto constructor|data w=y e=n c=y fn name="TrustedHTMLParserOptions" length=0
+none|srcdoc|shape|TrustedHTMLParserOptions|proto @@toStringTag|data w=n e=n c=y string TrustedHTMLParserOptions
+none|srcdoc|shape|TrustedScript|own|data w=y e=n c=y fn name="TrustedScript" length=0
+none|srcdoc|shape|TrustedScript|name-length|name="TrustedScript" length=0
+none|srcdoc|shape|TrustedScript|new|throws TypeError: Failed to construct 'TrustedScript': Illegal constructor
+none|srcdoc|shape|TrustedScript|call|throws TypeError
+none|srcdoc|shape|TrustedScript|parent|Function.prototype
+none|srcdoc|shape|TrustedScript|proto (parent)|Object.prototype
+none|srcdoc|shape|TrustedScript|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|srcdoc|shape|TrustedScript|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|srcdoc|shape|TrustedScript|proto constructor|data w=y e=n c=y fn name="TrustedScript" length=0
+none|srcdoc|shape|TrustedScript|proto @@toStringTag|data w=n e=n c=y string TrustedScript
+none|srcdoc|shape|TrustedScriptURL|own|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|srcdoc|shape|TrustedScriptURL|name-length|name="TrustedScriptURL" length=0
+none|srcdoc|shape|TrustedScriptURL|new|throws TypeError: Failed to construct 'TrustedScriptURL': Illegal constructor
+none|srcdoc|shape|TrustedScriptURL|call|throws TypeError
+none|srcdoc|shape|TrustedScriptURL|parent|Function.prototype
+none|srcdoc|shape|TrustedScriptURL|proto (parent)|Object.prototype
+none|srcdoc|shape|TrustedScriptURL|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|srcdoc|shape|TrustedScriptURL|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|srcdoc|shape|TrustedScriptURL|proto constructor|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|srcdoc|shape|TrustedScriptURL|proto @@toStringTag|data w=n e=n c=y string TrustedScriptURL
+none|srcdoc|shape|TrustedTypePolicy|own|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|srcdoc|shape|TrustedTypePolicy|name-length|name="TrustedTypePolicy" length=0
+none|srcdoc|shape|TrustedTypePolicy|new|throws TypeError: Failed to construct 'TrustedTypePolicy': Illegal constructor
+none|srcdoc|shape|TrustedTypePolicy|call|throws TypeError
+none|srcdoc|shape|TrustedTypePolicy|parent|Function.prototype
+none|srcdoc|shape|TrustedTypePolicy|proto (parent)|Object.prototype
+none|srcdoc|shape|TrustedTypePolicy|proto name|accessor get="get name" set=n e=y c=y
+none|srcdoc|shape|TrustedTypePolicy|proto createHTML|data w=y e=y c=y fn name="createHTML" length=1
+none|srcdoc|shape|TrustedTypePolicy|proto createScript|data w=y e=y c=y fn name="createScript" length=1
+none|srcdoc|shape|TrustedTypePolicy|proto createScriptURL|data w=y e=y c=y fn name="createScriptURL" length=1
+none|srcdoc|shape|TrustedTypePolicy|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|srcdoc|shape|TrustedTypePolicy|proto createParserOptions|data w=y e=y c=y fn name="createParserOptions" length=0
+none|srcdoc|shape|TrustedTypePolicy|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicy
+none|srcdoc|shape|TrustedTypePolicyFactory|own|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|srcdoc|shape|TrustedTypePolicyFactory|name-length|name="TrustedTypePolicyFactory" length=0
+none|srcdoc|shape|TrustedTypePolicyFactory|new|throws TypeError: Failed to construct 'TrustedTypePolicyFactory': Illegal constructor
+none|srcdoc|shape|TrustedTypePolicyFactory|call|throws TypeError
+none|srcdoc|shape|TrustedTypePolicyFactory|parent|Function.prototype
+none|srcdoc|shape|TrustedTypePolicyFactory|proto (parent)|Object.prototype
+none|srcdoc|shape|TrustedTypePolicyFactory|proto emptyHTML|accessor get="get emptyHTML" set=n e=y c=y
+none|srcdoc|shape|TrustedTypePolicyFactory|proto emptyScript|accessor get="get emptyScript" set=n e=y c=y
+none|srcdoc|shape|TrustedTypePolicyFactory|proto defaultPolicy|accessor get="get defaultPolicy" set=n e=y c=y
+none|srcdoc|shape|TrustedTypePolicyFactory|proto createPolicy|data w=y e=y c=y fn name="createPolicy" length=1
+none|srcdoc|shape|TrustedTypePolicyFactory|proto getAttributeType|data w=y e=y c=y fn name="getAttributeType" length=2
+none|srcdoc|shape|TrustedTypePolicyFactory|proto getPropertyType|data w=y e=y c=y fn name="getPropertyType" length=2
+none|srcdoc|shape|TrustedTypePolicyFactory|proto getTypeMapping|data w=y e=y c=y fn name="getTypeMapping" length=0
+none|srcdoc|shape|TrustedTypePolicyFactory|proto isHTML|data w=y e=y c=y fn name="isHTML" length=1
+none|srcdoc|shape|TrustedTypePolicyFactory|proto isScript|data w=y e=y c=y fn name="isScript" length=1
+none|srcdoc|shape|TrustedTypePolicyFactory|proto isScriptURL|data w=y e=y c=y fn name="isScriptURL" length=1
+none|srcdoc|shape|TrustedTypePolicyFactory|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|srcdoc|shape|TrustedTypePolicyFactory|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicyFactory
+none|srcdoc|shape|trustedTypes|own|accessor get="get trustedTypes" set=n e=y c=y
+none|srcdoc|shape|trustedTypes|tag|[object TrustedTypePolicyFactory]
+none|srcdoc|shape|trustedTypes|proto|TrustedTypePolicyFactory
+none|srcdoc|shape|Window|onsecuritypolicyviolation|absent / document accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y / element accessor get="get onsecuritypolicyviolation" set="set onsecuritypolicyviolation" e=y c=y
+none|srcdoc|api|typeof trustedTypes||string object
+none|srcdoc|api|trustedTypes === trustedTypes||boolean true
+none|srcdoc|api|trustedTypes||[object TrustedTypePolicyFactory] "[object TrustedTypePolicyFactory]"
+none|srcdoc|api|emptyHTML||[object TrustedHTML] ""
+none|srcdoc|api|emptyHTML same||boolean true
+none|srcdoc|api|emptyScript||[object TrustedScript] ""
+none|srcdoc|api|defaultPolicy before||null
+none|srcdoc|api|onbeforecreatepolicy in||boolean false
+none|srcdoc|api|createPolicy(one, all three)||[object TrustedTypePolicy] "[object TrustedTypePolicy]" name=one reads=createHTML,createScript,createScriptURL
+none|srcdoc|api|policy own keys||string (none)
+none|srcdoc|api|policy frozen||boolean false
+none|srcdoc|api|policy proto||boolean true
+none|srcdoc|api|createHTML extra args||string one.createHTML args=3 this=global
+none|srcdoc|api|TrustedHTML value||[object TrustedHTML] "<b>x</b>"
+none|srcdoc|api|TrustedHTML toString||string <b>x</b>
+none|srcdoc|api|TrustedHTML toJSON||string <b>x</b>
+none|srcdoc|api|TrustedHTML JSON.stringify||string {"h":"<b>x</b>"}
+none|srcdoc|api|TrustedHTML String()||string <b>x</b>
+none|srcdoc|api|TrustedHTML +||string <b>x</b>!
+none|srcdoc|api|TrustedHTML own keys||string (none)
+none|srcdoc|api|TrustedHTML frozen||boolean false
+none|srcdoc|api|same input, same object||boolean false
+none|srcdoc|api|isHTML(trusted)||boolean true
+none|srcdoc|api|isHTML(string)||boolean false
+none|srcdoc|api|isHTML(fake)||boolean false
+none|srcdoc|api|isScript(html)||boolean false
+none|srcdoc|api|isScript(script)||boolean true
+none|srcdoc|api|isScriptURL(url)||boolean true
+none|srcdoc|api|isHTML(emptyHTML)||boolean true
+none|srcdoc|api|fake toString||throws TypeError: Illegal invocation
+none|srcdoc|api|createScript value||[object TrustedScript] "1+1"
+none|srcdoc|api|createScriptURL value||[object TrustedScriptURL] "a.js"
+none|srcdoc|api|createScriptURL relative||string a b.js
+none|srcdoc|api|createHTML(no arg)||throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+none|srcdoc|api|createHTML(5)||[object TrustedHTML] "5"
+none|srcdoc|api|createHTML(obj)||[object TrustedHTML] "T"
+none|srcdoc|api|calls so far||string one.createHTML args=3 this=global ; one.createHTML args=1 this=global ; one.createHTML args=1 this=global ; one.createScript args=1 this=global ; one.createScri...
+none|srcdoc|api|createPolicy(two, throwing options)||throws RangeError: options
+none|srcdoc|api|createPolicy(one again)||made name=one
+none|srcdoc|api|createPolicy(two)||made name=two
+none|srcdoc|api|createPolicy(three)||made name=three
+none|srcdoc|api|createPolicy(empty name)||made name=
+none|srcdoc|api|createPolicy(space name)||made name=a b
+none|srcdoc|api|createPolicy(star name)||made name=*
+none|srcdoc|api|createPolicy(quoted none)||made name='none'
+none|srcdoc|api|createPolicy(long name)||made name=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...
+none|srcdoc|api|createPolicy() no name||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+none|srcdoc|api|createPolicy(x) no options||string x html=throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy x's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+none|srcdoc|api|createPolicy(y, {createHTML: 5})||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+none|srcdoc|api|createHTML returning null||[object TrustedHTML] ""
+none|srcdoc|api|createScript returning undefined||[object TrustedScript] ""
+none|srcdoc|api|createScriptURL throwing||throws RangeError: mine
+none|srcdoc|api|createScript absent option||throws TypeError: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy s's TrustedTypePolicyOptions did not specify a 'createScript' member.
+none|srcdoc|api|getTypeMapping||string {"embed":{"attributes":{"src":"TrustedScriptURL"},"properties":{"src":"TrustedScriptURL"}},"iframe":{"attributes":{"srcdoc":"TrustedHTML"},"properties":{"srcdoc...
+none|srcdoc|api|getTypeMapping(svg ns)||string null
+none|srcdoc|api|getTypeMapping same object||boolean false
+none|srcdoc|api|createParserOptions()||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|srcdoc|api|createParserOptions({})||throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy one's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+none|srcdoc|api|createParserOptions length||number 0
+none|srcdoc|api|getAttributeType()||throws TypeError: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|srcdoc|api|getPropertyType()||throws TypeError: Failed to execute 'getPropertyType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|srcdoc|types|attr script src||string TrustedScriptURL
+none|srcdoc|types|attr script href||null
+none|srcdoc|types|attr script text||null
+none|srcdoc|types|attr iframe srcdoc||string TrustedHTML
+none|srcdoc|types|attr iframe src||null
+none|srcdoc|types|attr embed src||string TrustedScriptURL
+none|srcdoc|types|attr object data||string TrustedScriptURL
+none|srcdoc|types|attr object codebase||string TrustedScriptURL
+none|srcdoc|types|attr div onclick||string TrustedScript
+none|srcdoc|types|attr div onerror||string TrustedScript
+none|srcdoc|types|attr div ONCLICK||string TrustedScript
+none|srcdoc|types|attr a href||null
+none|srcdoc|types|attr base href||null
+none|srcdoc|types|attr link href||null
+none|srcdoc|types|attr form action||null
+none|srcdoc|types|attr div innerHTML||null
+none|srcdoc|types|attr SCRIPT SRC||string TrustedScriptURL
+none|srcdoc|types|attr frame src||null
+none|srcdoc|types|attr svg script href (svg ns)||string TrustedScriptURL
+none|srcdoc|types|attr svg script xlink:href||string TrustedScriptURL
+none|srcdoc|types|attr div onclick (svg ns)||string TrustedScript
+none|srcdoc|types|attr div onclick (null ns)||string TrustedScript
+none|srcdoc|types|attr div onclick (other ns)||null
+none|srcdoc|types|prop script src||string TrustedScriptURL
+none|srcdoc|types|prop script text||string TrustedScript
+none|srcdoc|types|prop script textContent||string TrustedScript
+none|srcdoc|types|prop script innerText||string TrustedScript
+none|srcdoc|types|prop script innerHTML||string TrustedHTML
+none|srcdoc|types|prop div innerHTML||string TrustedHTML
+none|srcdoc|types|prop div outerHTML||string TrustedHTML
+none|srcdoc|types|prop div textContent||null
+none|srcdoc|types|prop iframe srcdoc||string TrustedHTML
+none|srcdoc|types|prop iframe src||null
+none|srcdoc|types|prop embed src||string TrustedScriptURL
+none|srcdoc|types|prop object data||string TrustedScriptURL
+none|srcdoc|types|prop object codebase||null
+none|srcdoc|types|prop div onclick||null
+none|srcdoc|types|prop SCRIPT src||string TrustedScriptURL
+none|srcdoc|types|prop script SRC||null
+none|srcdoc|sink|Element.innerHTML|plain string p1|ok string <b>p1</b>
+none|srcdoc|sink|Element.innerHTML|plain TrustedHTML p2|ok string <b>p2</b>
+none|srcdoc|sink|Element.innerHTML|plain TrustedScript p3|ok string <b>p3</b>
+none|srcdoc|sink|Element.innerHTML|plain TrustedScriptURL p4|ok string <b>p4</b>
+none|srcdoc|sink|Element.outerHTML|plain string p5|ok string <b>p5</b>
+none|srcdoc|sink|Element.outerHTML|plain TrustedHTML p6|ok string <b>p6</b>
+none|srcdoc|sink|Element.outerHTML|plain TrustedScript p7|ok string <b>p7</b>
+none|srcdoc|sink|Element.outerHTML|plain TrustedScriptURL p8|ok string <b>p8</b>
+none|srcdoc|sink|Element.insertAdjacentHTML|plain string p9|ok string <b>p9</b>
+none|srcdoc|sink|Element.insertAdjacentHTML|plain TrustedHTML p10|ok string <b>p10</b>
+none|srcdoc|sink|Element.insertAdjacentHTML|plain TrustedScript p11|ok string <b>p11</b>
+none|srcdoc|sink|Element.insertAdjacentHTML|plain TrustedScriptURL p12|ok string <b>p12</b>
+none|srcdoc|sink|ShadowRoot.innerHTML|plain string p13|ok string <b>p13</b>
+none|srcdoc|sink|ShadowRoot.innerHTML|plain TrustedHTML p14|ok string <b>p14</b>
+none|srcdoc|sink|ShadowRoot.innerHTML|plain TrustedScript p15|ok string <b>p15</b>
+none|srcdoc|sink|ShadowRoot.innerHTML|plain TrustedScriptURL p16|ok string <b>p16</b>
+none|srcdoc|sink|Element.setHTMLUnsafe|plain string p17|ok string <b>p17</b>
+none|srcdoc|sink|Element.setHTMLUnsafe|plain TrustedHTML p18|ok string <b>p18</b>
+none|srcdoc|sink|Element.setHTMLUnsafe|plain TrustedScript p19|ok string <b>p19</b>
+none|srcdoc|sink|Element.setHTMLUnsafe|plain TrustedScriptURL p20|ok string <b>p20</b>
+none|srcdoc|sink|ShadowRoot.setHTMLUnsafe|plain string p21|ok string <b>p21</b>
+none|srcdoc|sink|ShadowRoot.setHTMLUnsafe|plain TrustedHTML p22|ok string <b>p22</b>
+none|srcdoc|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScript p23|ok string <b>p23</b>
+none|srcdoc|sink|ShadowRoot.setHTMLUnsafe|plain TrustedScriptURL p24|ok string <b>p24</b>
+none|srcdoc|sink|Document.parseHTMLUnsafe|plain string p25|ok string <b>p25</b>
+none|srcdoc|sink|Document.parseHTMLUnsafe|plain TrustedHTML p26|ok string <b>p26</b>
+none|srcdoc|sink|Document.parseHTMLUnsafe|plain TrustedScript p27|ok string <b>p27</b>
+none|srcdoc|sink|Document.parseHTMLUnsafe|plain TrustedScriptURL p28|ok string <b>p28</b>
+none|srcdoc|sink|DOMParser.parseFromString|plain string p29|ok string <b>p29</b>
+none|srcdoc|sink|DOMParser.parseFromString|plain TrustedHTML p30|ok string <b>p30</b>
+none|srcdoc|sink|DOMParser.parseFromString|plain TrustedScript p31|ok string <b>p31</b>
+none|srcdoc|sink|DOMParser.parseFromString|plain TrustedScriptURL p32|ok string <b>p32</b>
+none|srcdoc|sink|Range.createContextualFragment|plain string p33|throws TypeError: Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.
+none|srcdoc|sink|Range.createContextualFragment|plain TrustedHTML p34|throws TypeError: Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.
+none|srcdoc|sink|Range.createContextualFragment|plain TrustedScript p35|throws TypeError: Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.
+none|srcdoc|sink|Range.createContextualFragment|plain TrustedScriptURL p36|throws TypeError: Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.
+none|srcdoc|sink|document.write (a frame)|plain string p37|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.write (a frame)|plain TrustedHTML p38|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.write (a frame)|plain TrustedScript p39|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.write (a frame)|plain TrustedScriptURL p40|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.writeln (a frame)|plain string p41|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.writeln (a frame)|plain TrustedHTML p42|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.writeln (a frame)|plain TrustedScript p43|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.writeln (a frame)|plain TrustedScriptURL p44|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.write (own doc, made)|plain string p45|ok string <b>p45</b>
+none|srcdoc|sink|document.write (own doc, made)|plain TrustedHTML p46|ok string <b>p46</b>
+none|srcdoc|sink|document.write (own doc, made)|plain TrustedScript p47|ok string <b>p47</b>
+none|srcdoc|sink|document.write (own doc, made)|plain TrustedScriptURL p48|ok string <b>p48</b>
+none|srcdoc|sink|execCommand insertHTML|plain string p49|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|execCommand insertHTML|plain TrustedHTML p50|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|execCommand insertHTML|plain TrustedScript p51|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|execCommand insertHTML|plain TrustedScriptURL p52|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|iframe.srcdoc|plain string p53|ok string <b>p53</b>
+none|srcdoc|sink|iframe.srcdoc|plain TrustedHTML p54|ok string <b>p54</b>
+none|srcdoc|sink|iframe.srcdoc|plain TrustedScript p55|ok string <b>p55</b>
+none|srcdoc|sink|iframe.srcdoc|plain TrustedScriptURL p56|ok string <b>p56</b>
+none|srcdoc|sink|iframe setAttribute srcdoc|plain string p57|ok string <b>p57</b>
+none|srcdoc|sink|iframe setAttribute srcdoc|plain TrustedHTML p58|ok string <b>p58</b>
+none|srcdoc|sink|iframe setAttribute srcdoc|plain TrustedScript p59|ok string <b>p59</b>
+none|srcdoc|sink|iframe setAttribute srcdoc|plain TrustedScriptURL p60|ok string <b>p60</b>
+none|srcdoc|sink|script.text|plain string p61|ok string self.__ran=(self.__ran  '')+'p61,'
+none|srcdoc|sink|script.text|plain TrustedHTML p62|ok string self.__ran=(self.__ran  '')+'p62,'
+none|srcdoc|sink|script.text|plain TrustedScript p63|ok string self.__ran=(self.__ran  '')+'p63,'
+none|srcdoc|sink|script.text|plain TrustedScriptURL p64|ok string self.__ran=(self.__ran  '')+'p64,'
+none|srcdoc|sink|script.textContent|plain string p65|ok string self.__ran=(self.__ran  '')+'p65,'
+none|srcdoc|sink|script.textContent|plain TrustedHTML p66|ok string self.__ran=(self.__ran  '')+'p66,'
+none|srcdoc|sink|script.textContent|plain TrustedScript p67|ok string self.__ran=(self.__ran  '')+'p67,'
+none|srcdoc|sink|script.textContent|plain TrustedScriptURL p68|ok string self.__ran=(self.__ran  '')+'p68,'
+none|srcdoc|sink|script.innerText|plain string p69|ok string self.__ran=(self.__ran  '')+'p69,'
+none|srcdoc|sink|script.innerText|plain TrustedHTML p70|ok string self.__ran=(self.__ran  '')+'p70,'
+none|srcdoc|sink|script.innerText|plain TrustedScript p71|ok string self.__ran=(self.__ran  '')+'p71,'
+none|srcdoc|sink|script.innerText|plain TrustedScriptURL p72|ok string self.__ran=(self.__ran  '')+'p72,'
+none|srcdoc|sink|script child text, then inserted|plain string p73|ok string self.__ran=(self.__ran  '')+'p73,'
+none|srcdoc|sink|script child text, then inserted|plain TrustedHTML p74|ok string self.__ran=(self.__ran  '')+'p74,'
+none|srcdoc|sink|script child text, then inserted|plain TrustedScript p75|ok string self.__ran=(self.__ran  '')+'p75,'
+none|srcdoc|sink|script child text, then inserted|plain TrustedScriptURL p76|ok string self.__ran=(self.__ran  '')+'p76,'
+none|srcdoc|sink|script.src|plain string p77|ok string tt_noop.js?p77
+none|srcdoc|sink|script.src|plain TrustedHTML p78|ok string tt_noop.js?p78
+none|srcdoc|sink|script.src|plain TrustedScript p79|ok string tt_noop.js?p79
+none|srcdoc|sink|script.src|plain TrustedScriptURL p80|ok string tt_noop.js?p80
+none|srcdoc|sink|script setAttribute src|plain string p81|ok string tt_noop.js?p81
+none|srcdoc|sink|script setAttribute src|plain TrustedHTML p82|ok string tt_noop.js?p82
+none|srcdoc|sink|script setAttribute src|plain TrustedScript p83|ok string tt_noop.js?p83
+none|srcdoc|sink|script setAttribute src|plain TrustedScriptURL p84|ok string tt_noop.js?p84
+none|srcdoc|sink|svg script setAttributeNS xlink:href|plain string p85|ok string tt_noop.js?p85
+none|srcdoc|sink|svg script setAttributeNS xlink:href|plain TrustedHTML p86|ok string tt_noop.js?p86
+none|srcdoc|sink|svg script setAttributeNS xlink:href|plain TrustedScript p87|ok string tt_noop.js?p87
+none|srcdoc|sink|svg script setAttributeNS xlink:href|plain TrustedScriptURL p88|ok string tt_noop.js?p88
+none|srcdoc|sink|svg script setAttribute href|plain string p89|ok string tt_noop.js?p89
+none|srcdoc|sink|svg script setAttribute href|plain TrustedHTML p90|ok string tt_noop.js?p90
+none|srcdoc|sink|svg script setAttribute href|plain TrustedScript p91|ok string tt_noop.js?p91
+none|srcdoc|sink|svg script setAttribute href|plain TrustedScriptURL p92|ok string tt_noop.js?p92
+none|srcdoc|sink|embed.src|plain string p93|ok string tt_noop.js?p93
+none|srcdoc|sink|embed.src|plain TrustedHTML p94|ok string tt_noop.js?p94
+none|srcdoc|sink|embed.src|plain TrustedScript p95|ok string tt_noop.js?p95
+none|srcdoc|sink|embed.src|plain TrustedScriptURL p96|ok string tt_noop.js?p96
+none|srcdoc|sink|object.data|plain string p97|ok string tt_noop.js?p97
+none|srcdoc|sink|object.data|plain TrustedHTML p98|ok string tt_noop.js?p98
+none|srcdoc|sink|object.data|plain TrustedScript p99|ok string tt_noop.js?p99
+none|srcdoc|sink|object.data|plain TrustedScriptURL p100|ok string tt_noop.js?p100
+none|srcdoc|sink|div setAttribute onclick|plain string p101|ok string self.__ran=(self.__ran  '')+'p101,'
+none|srcdoc|sink|div setAttribute onclick|plain TrustedHTML p102|ok string self.__ran=(self.__ran  '')+'p102,'
+none|srcdoc|sink|div setAttribute onclick|plain TrustedScript p103|ok string self.__ran=(self.__ran  '')+'p103,'
+none|srcdoc|sink|div setAttribute onclick|plain TrustedScriptURL p104|ok string self.__ran=(self.__ran  '')+'p104,'
+none|srcdoc|sink|div setAttributeNS onclick|plain string p105|ok string self.__ran=(self.__ran  '')+'p105,'
+none|srcdoc|sink|div setAttributeNS onclick|plain TrustedHTML p106|ok string self.__ran=(self.__ran  '')+'p106,'
+none|srcdoc|sink|div setAttributeNS onclick|plain TrustedScript p107|ok string self.__ran=(self.__ran  '')+'p107,'
+none|srcdoc|sink|div setAttributeNS onclick|plain TrustedScriptURL p108|ok string self.__ran=(self.__ran  '')+'p108,'
+none|srcdoc|sink|div attr node onclick|plain string p109|ok string self.__ran=(self.__ran  '')+'p109,'
+none|srcdoc|sink|div attr node onclick|plain TrustedHTML p110|ok string self.__ran=(self.__ran  '')+'p110,'
+none|srcdoc|sink|div attr node onclick|plain TrustedScript p111|ok string self.__ran=(self.__ran  '')+'p111,'
+none|srcdoc|sink|div attr node onclick|plain TrustedScriptURL p112|ok string self.__ran=(self.__ran  '')+'p112,'
+none|srcdoc|sink|div onclick attr value change|plain string p113|ok string self.__ran=(self.__ran  '')+'p113,'
+none|srcdoc|sink|div onclick attr value change|plain string p113 policy calls|one.createScript args=1 this=global
+none|srcdoc|sink|div onclick attr value change|plain TrustedHTML p114|ok string self.__ran=(self.__ran  '')+'p114,'
+none|srcdoc|sink|div onclick attr value change|plain TrustedHTML p114 policy calls|one.createScript args=1 this=global
+none|srcdoc|sink|div onclick attr value change|plain TrustedScript p115|ok string self.__ran=(self.__ran  '')+'p115,'
+none|srcdoc|sink|div onclick attr value change|plain TrustedScript p115 policy calls|one.createScript args=1 this=global
+none|srcdoc|sink|div onclick attr value change|plain TrustedScriptURL p116|ok string self.__ran=(self.__ran  '')+'p116,'
+none|srcdoc|sink|div onclick attr value change|plain TrustedScriptURL p116 policy calls|one.createScript args=1 this=global
+none|srcdoc|sink|div.textContent (control)|plain string p117|ok string <b>p117</b>
+none|srcdoc|sink|div.textContent (control)|plain TrustedHTML p118|ok string <b>p118</b>
+none|srcdoc|sink|div.textContent (control)|plain TrustedScript p119|ok string <b>p119</b>
+none|srcdoc|sink|div.textContent (control)|plain TrustedScriptURL p120|ok string <b>p120</b>
+none|srcdoc|sink|iframe.src javascript:|plain string p121|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|iframe.src javascript:|plain TrustedHTML p122|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|iframe.src javascript:|plain TrustedScript p123|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|iframe.src javascript:|plain TrustedScriptURL p124|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|eval|plain string p125|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,
+none|srcdoc|sink|eval|plain TrustedHTML p126|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p126,'"
+none|srcdoc|sink|eval|plain TrustedScript p127|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,
+none|srcdoc|sink|eval|plain TrustedScriptURL p128|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p128,'"
+none|srcdoc|sink|indirect eval|plain string p129|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,
+none|srcdoc|sink|indirect eval|plain TrustedHTML p130|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p130,'"
+none|srcdoc|sink|indirect eval|plain TrustedScript p131|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,
+none|srcdoc|sink|indirect eval|plain TrustedScriptURL p132|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p132,'"
+none|srcdoc|sink|Function|plain string p133|ok string function
+none|srcdoc|sink|Function|plain TrustedHTML p134|ok string function
+none|srcdoc|sink|Function|plain TrustedScript p135|ok string function
+none|srcdoc|sink|Function|plain TrustedScriptURL p136|ok string function
+none|srcdoc|sink|setTimeout(string)|plain string p137|ok string number
+none|srcdoc|sink|setTimeout(string)|plain TrustedHTML p138|ok string number
+none|srcdoc|sink|setTimeout(string)|plain TrustedScript p139|ok string number
+none|srcdoc|sink|setTimeout(string)|plain TrustedScriptURL p140|ok string number
+none|srcdoc|sink|setInterval(string)|plain string p141|ok string number
+none|srcdoc|sink|setInterval(string)|plain TrustedHTML p142|ok string number
+none|srcdoc|sink|setInterval(string)|plain TrustedScript p143|ok string number
+none|srcdoc|sink|setInterval(string)|plain TrustedScriptURL p144|ok string number
+none|srcdoc|sink|new Worker|plain string p145|ok string made
+none|srcdoc|sink|new Worker|plain TrustedHTML p146|ok string made
+none|srcdoc|sink|new Worker|plain TrustedScript p147|ok string made
+none|srcdoc|sink|new Worker|plain TrustedScriptURL p148|ok string made
+none|srcdoc|api|createPolicy(default)||made name=default
+none|srcdoc|api|defaultPolicy after||string the default
+none|srcdoc|api|createPolicy(default) again||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+none|srcdoc|sink|Element.innerHTML|default string d149|ok string <b>d149</b>
+none|srcdoc|sink|Element.outerHTML|default string d150|ok string <b>d150</b>
+none|srcdoc|sink|Element.insertAdjacentHTML|default string d151|ok string <b>d151</b>
+none|srcdoc|sink|ShadowRoot.innerHTML|default string d152|ok string <b>d152</b>
+none|srcdoc|sink|Element.setHTMLUnsafe|default string d153|ok string <b>d153</b>
+none|srcdoc|sink|ShadowRoot.setHTMLUnsafe|default string d154|ok string <b>d154</b>
+none|srcdoc|sink|Document.parseHTMLUnsafe|default string d155|ok string <b>d155</b>
+none|srcdoc|sink|DOMParser.parseFromString|default string d156|ok string <b>d156</b>
+none|srcdoc|sink|Range.createContextualFragment|default string d157|throws TypeError: Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.
+none|srcdoc|sink|document.write (a frame)|default string d158|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.writeln (a frame)|default string d159|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|document.write (own doc, made)|default string d160|ok string <b>d160</b>
+none|srcdoc|sink|execCommand insertHTML|default string d161|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|iframe.srcdoc|default string d162|ok string <b>d162</b>
+none|srcdoc|sink|iframe setAttribute srcdoc|default string d163|ok string <b>d163</b>
+none|srcdoc|sink|script.text|default string d164|ok string self.__ran=(self.__ran  '')+'d164,'
+none|srcdoc|sink|script.textContent|default string d165|ok string self.__ran=(self.__ran  '')+'d165,'
+none|srcdoc|sink|script.innerText|default string d166|ok string self.__ran=(self.__ran  '')+'d166,'
+none|srcdoc|sink|script child text, then inserted|default string d167|ok string self.__ran=(self.__ran  '')+'d167,'
+none|srcdoc|sink|script.src|default string d168|ok string tt_noop.js?d168
+none|srcdoc|sink|script setAttribute src|default string d169|ok string tt_noop.js?d169
+none|srcdoc|sink|svg script setAttributeNS xlink:href|default string d170|ok string tt_noop.js?d170
+none|srcdoc|sink|svg script setAttribute href|default string d171|ok string tt_noop.js?d171
+none|srcdoc|sink|embed.src|default string d172|ok string tt_noop.js?d172
+none|srcdoc|sink|object.data|default string d173|ok string tt_noop.js?d173
+none|srcdoc|sink|div setAttribute onclick|default string d174|ok string self.__ran=(self.__ran  '')+'d174,'
+none|srcdoc|sink|div setAttributeNS onclick|default string d175|ok string self.__ran=(self.__ran  '')+'d175,'
+none|srcdoc|sink|div attr node onclick|default string d176|ok string self.__ran=(self.__ran  '')+'d176,'
+none|srcdoc|sink|div onclick attr value change|default string d177|ok string self.__ran=(self.__ran  '')+'d177,'
+none|srcdoc|sink|div onclick attr value change|default string d177 policy calls|one.createScript args=1 this=global
+none|srcdoc|sink|div.textContent (control)|default string d178|ok string <b>d178</b>
+none|srcdoc|sink|iframe.src javascript:|default string d179|throws TypeError: Cannot read properties of null (reading 'appendChild')
+none|srcdoc|sink|eval|default string d180|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,
+none|srcdoc|sink|indirect eval|default string d181|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,
+none|srcdoc|sink|Function|default string d182|ok string function
+none|srcdoc|sink|setTimeout(string)|default string d183|ok string number
+none|srcdoc|sink|setInterval(string)|default string d184|ok string number
+none|srcdoc|sink|new Worker|default string d185|ok string made
+none|srcdoc|modify|eval|m186|ok string p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,
+none|srcdoc|modify|eval|m186 policy calls|
+none|srcdoc|modify|Function|m187|ok string function
+none|srcdoc|modify|Function|m187 policy calls|
+none|srcdoc|modify|setTimeout(string)|m188|ok string number
+none|srcdoc|modify|setTimeout(string)|m188 policy calls|
+none|srcdoc|modify|script.text|m189|ok string self.__ran=(self.__ran  '')+'m189,'//MOD
+none|srcdoc|modify|script.text|m189 policy calls|
+none|srcdoc|ran|scripts that ran||p61,p62,p63,p64,p65,p66,p67,p68,p69,p70,p71,p72,p73,p74,p75,p76,p125,p127,p129,p131,d164,d165,d166,d167,d180,d181,m186,m189,p137,p138,p139,p140,d183,m188,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,p141,p142,p143,p144,d184,
+none|srcdoc|violation|count||0
+none|worker|meta|mode||none
+none|worker|meta|isSecureContext||true
+none|worker|shape|list||SecurityPolicyViolationEvent,TrustedHTML,TrustedScript,TrustedScriptURL,TrustedTypePolicy,TrustedTypePolicyFactory
+none|worker|shape|SecurityPolicyViolationEvent|own|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|worker|shape|SecurityPolicyViolationEvent|name-length|name="SecurityPolicyViolationEvent" length=1
+none|worker|shape|SecurityPolicyViolationEvent|new|throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': 1 argument required, but only 0 present.
+none|worker|shape|SecurityPolicyViolationEvent|call|throws TypeError
+none|worker|shape|SecurityPolicyViolationEvent|parent|function name="Event" length=1
+none|worker|shape|SecurityPolicyViolationEvent|proto (parent)|Event
+none|worker|shape|SecurityPolicyViolationEvent|proto documentURI|accessor get="get documentURI" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto referrer|accessor get="get referrer" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto blockedURI|accessor get="get blockedURI" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto violatedDirective|accessor get="get violatedDirective" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto effectiveDirective|accessor get="get effectiveDirective" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto originalPolicy|accessor get="get originalPolicy" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto disposition|accessor get="get disposition" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto sourceFile|accessor get="get sourceFile" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto statusCode|accessor get="get statusCode" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto lineNumber|accessor get="get lineNumber" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto columnNumber|accessor get="get columnNumber" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto sample|accessor get="get sample" set=n e=y c=y
+none|worker|shape|SecurityPolicyViolationEvent|proto constructor|data w=y e=n c=y fn name="SecurityPolicyViolationEvent" length=1
+none|worker|shape|SecurityPolicyViolationEvent|proto @@toStringTag|data w=n e=n c=y string SecurityPolicyViolationEvent
+none|worker|shape|TrustedHTML|own|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|worker|shape|TrustedHTML|name-length|name="TrustedHTML" length=0
+none|worker|shape|TrustedHTML|new|throws TypeError: Failed to construct 'TrustedHTML': Illegal constructor
+none|worker|shape|TrustedHTML|call|throws TypeError
+none|worker|shape|TrustedHTML|parent|Function.prototype
+none|worker|shape|TrustedHTML|proto (parent)|Object.prototype
+none|worker|shape|TrustedHTML|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|worker|shape|TrustedHTML|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|worker|shape|TrustedHTML|proto constructor|data w=y e=n c=y fn name="TrustedHTML" length=0
+none|worker|shape|TrustedHTML|proto @@toStringTag|data w=n e=n c=y string TrustedHTML
+none|worker|shape|TrustedScript|own|data w=y e=n c=y fn name="TrustedScript" length=0
+none|worker|shape|TrustedScript|name-length|name="TrustedScript" length=0
+none|worker|shape|TrustedScript|new|throws TypeError: Failed to construct 'TrustedScript': Illegal constructor
+none|worker|shape|TrustedScript|call|throws TypeError
+none|worker|shape|TrustedScript|parent|Function.prototype
+none|worker|shape|TrustedScript|proto (parent)|Object.prototype
+none|worker|shape|TrustedScript|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|worker|shape|TrustedScript|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|worker|shape|TrustedScript|proto constructor|data w=y e=n c=y fn name="TrustedScript" length=0
+none|worker|shape|TrustedScript|proto @@toStringTag|data w=n e=n c=y string TrustedScript
+none|worker|shape|TrustedScriptURL|own|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|worker|shape|TrustedScriptURL|name-length|name="TrustedScriptURL" length=0
+none|worker|shape|TrustedScriptURL|new|throws TypeError: Failed to construct 'TrustedScriptURL': Illegal constructor
+none|worker|shape|TrustedScriptURL|call|throws TypeError
+none|worker|shape|TrustedScriptURL|parent|Function.prototype
+none|worker|shape|TrustedScriptURL|proto (parent)|Object.prototype
+none|worker|shape|TrustedScriptURL|proto toJSON|data w=y e=y c=y fn name="toJSON" length=0
+none|worker|shape|TrustedScriptURL|proto toString|data w=y e=y c=y fn name="toString" length=0
+none|worker|shape|TrustedScriptURL|proto constructor|data w=y e=n c=y fn name="TrustedScriptURL" length=0
+none|worker|shape|TrustedScriptURL|proto @@toStringTag|data w=n e=n c=y string TrustedScriptURL
+none|worker|shape|TrustedTypePolicy|own|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|worker|shape|TrustedTypePolicy|name-length|name="TrustedTypePolicy" length=0
+none|worker|shape|TrustedTypePolicy|new|throws TypeError: Failed to construct 'TrustedTypePolicy': Illegal constructor
+none|worker|shape|TrustedTypePolicy|call|throws TypeError
+none|worker|shape|TrustedTypePolicy|parent|Function.prototype
+none|worker|shape|TrustedTypePolicy|proto (parent)|Object.prototype
+none|worker|shape|TrustedTypePolicy|proto name|accessor get="get name" set=n e=y c=y
+none|worker|shape|TrustedTypePolicy|proto createHTML|data w=y e=y c=y fn name="createHTML" length=1
+none|worker|shape|TrustedTypePolicy|proto createScript|data w=y e=y c=y fn name="createScript" length=1
+none|worker|shape|TrustedTypePolicy|proto createScriptURL|data w=y e=y c=y fn name="createScriptURL" length=1
+none|worker|shape|TrustedTypePolicy|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicy" length=0
+none|worker|shape|TrustedTypePolicy|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicy
+none|worker|shape|TrustedTypePolicyFactory|own|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|worker|shape|TrustedTypePolicyFactory|name-length|name="TrustedTypePolicyFactory" length=0
+none|worker|shape|TrustedTypePolicyFactory|new|throws TypeError: Failed to construct 'TrustedTypePolicyFactory': Illegal constructor
+none|worker|shape|TrustedTypePolicyFactory|call|throws TypeError
+none|worker|shape|TrustedTypePolicyFactory|parent|Function.prototype
+none|worker|shape|TrustedTypePolicyFactory|proto (parent)|Object.prototype
+none|worker|shape|TrustedTypePolicyFactory|proto emptyHTML|accessor get="get emptyHTML" set=n e=y c=y
+none|worker|shape|TrustedTypePolicyFactory|proto emptyScript|accessor get="get emptyScript" set=n e=y c=y
+none|worker|shape|TrustedTypePolicyFactory|proto defaultPolicy|accessor get="get defaultPolicy" set=n e=y c=y
+none|worker|shape|TrustedTypePolicyFactory|proto createPolicy|data w=y e=y c=y fn name="createPolicy" length=1
+none|worker|shape|TrustedTypePolicyFactory|proto getAttributeType|data w=y e=y c=y fn name="getAttributeType" length=2
+none|worker|shape|TrustedTypePolicyFactory|proto getPropertyType|data w=y e=y c=y fn name="getPropertyType" length=2
+none|worker|shape|TrustedTypePolicyFactory|proto getTypeMapping|data w=y e=y c=y fn name="getTypeMapping" length=0
+none|worker|shape|TrustedTypePolicyFactory|proto isHTML|data w=y e=y c=y fn name="isHTML" length=1
+none|worker|shape|TrustedTypePolicyFactory|proto isScript|data w=y e=y c=y fn name="isScript" length=1
+none|worker|shape|TrustedTypePolicyFactory|proto isScriptURL|data w=y e=y c=y fn name="isScriptURL" length=1
+none|worker|shape|TrustedTypePolicyFactory|proto constructor|data w=y e=n c=y fn name="TrustedTypePolicyFactory" length=0
+none|worker|shape|TrustedTypePolicyFactory|proto @@toStringTag|data w=n e=n c=y string TrustedTypePolicyFactory
+none|worker|api|typeof trustedTypes||string object
+none|worker|api|trustedTypes === trustedTypes||boolean true
+none|worker|api|trustedTypes||[object TrustedTypePolicyFactory] "[object TrustedTypePolicyFactory]"
+none|worker|api|emptyHTML||[object TrustedHTML] ""
+none|worker|api|emptyHTML same||boolean true
+none|worker|api|emptyScript||[object TrustedScript] ""
+none|worker|api|defaultPolicy before||null
+none|worker|api|onbeforecreatepolicy in||boolean false
+none|worker|api|createPolicy(one, all three)||[object TrustedTypePolicy] "[object TrustedTypePolicy]" name=one reads=createHTML,createScript,createScriptURL
+none|worker|api|policy own keys||string (none)
+none|worker|api|policy frozen||boolean false
+none|worker|api|policy proto||boolean true
+none|worker|api|createHTML extra args||string one.createHTML args=3 this=global
+none|worker|api|TrustedHTML value||[object TrustedHTML] "<b>x</b>"
+none|worker|api|TrustedHTML toString||string <b>x</b>
+none|worker|api|TrustedHTML toJSON||string <b>x</b>
+none|worker|api|TrustedHTML JSON.stringify||string {"h":"<b>x</b>"}
+none|worker|api|TrustedHTML String()||string <b>x</b>
+none|worker|api|TrustedHTML +||string <b>x</b>!
+none|worker|api|TrustedHTML own keys||string (none)
+none|worker|api|TrustedHTML frozen||boolean false
+none|worker|api|same input, same object||boolean false
+none|worker|api|isHTML(trusted)||boolean true
+none|worker|api|isHTML(string)||boolean false
+none|worker|api|isHTML(fake)||boolean false
+none|worker|api|isScript(html)||boolean false
+none|worker|api|isScript(script)||boolean true
+none|worker|api|isScriptURL(url)||boolean true
+none|worker|api|isHTML(emptyHTML)||boolean true
+none|worker|api|fake toString||throws TypeError: Illegal invocation
+none|worker|api|createScript value||[object TrustedScript] "1+1"
+none|worker|api|createScriptURL value||[object TrustedScriptURL] "a.js"
+none|worker|api|createScriptURL relative||string a b.js
+none|worker|api|createHTML(no arg)||throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+none|worker|api|createHTML(5)||[object TrustedHTML] "5"
+none|worker|api|createHTML(obj)||[object TrustedHTML] "T"
+none|worker|api|calls so far||string one.createHTML args=3 this=global ; one.createHTML args=1 this=global ; one.createHTML args=1 this=global ; one.createScript args=1 this=global ; one.createScri...
+none|worker|api|createPolicy(two, throwing options)||throws RangeError: options
+none|worker|api|createPolicy(one again)||made name=one
+none|worker|api|createPolicy(two)||made name=two
+none|worker|api|createPolicy(three)||made name=three
+none|worker|api|createPolicy(empty name)||made name=
+none|worker|api|createPolicy(space name)||made name=a b
+none|worker|api|createPolicy(star name)||made name=*
+none|worker|api|createPolicy(quoted none)||made name='none'
+none|worker|api|createPolicy(long name)||made name=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...
+none|worker|api|createPolicy() no name||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+none|worker|api|createPolicy(x) no options||string x html=throws TypeError: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy x's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+none|worker|api|createPolicy(y, {createHTML: 5})||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+none|worker|api|createHTML returning null||[object TrustedHTML] ""
+none|worker|api|createScript returning undefined||[object TrustedScript] ""
+none|worker|api|createScriptURL throwing||throws RangeError: mine
+none|worker|api|createScript absent option||throws TypeError: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy s's TrustedTypePolicyOptions did not specify a 'createScript' member.
+none|worker|api|getTypeMapping||string {"embed":{"attributes":{"src":"TrustedScriptURL"},"properties":{"src":"TrustedScriptURL"}},"iframe":{"attributes":{"srcdoc":"TrustedHTML"},"properties":{"srcdoc...
+none|worker|api|getTypeMapping(svg ns)||string null
+none|worker|api|getTypeMapping same object||boolean false
+none|worker|api|createParserOptions()||throws TypeError: one.createParserOptions is not a function
+none|worker|api|createParserOptions({})||throws TypeError: one.createParserOptions is not a function
+none|worker|api|createParserOptions length||throws TypeError: Cannot read properties of undefined (reading 'length')
+none|worker|api|getAttributeType()||throws TypeError: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|worker|api|getPropertyType()||throws TypeError: Failed to execute 'getPropertyType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 0 present.
+none|worker|types|attr script src||string TrustedScriptURL
+none|worker|types|attr script href||null
+none|worker|types|attr script text||null
+none|worker|types|attr iframe srcdoc||string TrustedHTML
+none|worker|types|attr iframe src||null
+none|worker|types|attr embed src||string TrustedScriptURL
+none|worker|types|attr object data||string TrustedScriptURL
+none|worker|types|attr object codebase||string TrustedScriptURL
+none|worker|types|attr div onclick||string TrustedScript
+none|worker|types|attr div onerror||string TrustedScript
+none|worker|types|attr div ONCLICK||string TrustedScript
+none|worker|types|attr a href||null
+none|worker|types|attr base href||null
+none|worker|types|attr link href||null
+none|worker|types|attr form action||null
+none|worker|types|attr div innerHTML||null
+none|worker|types|attr SCRIPT SRC||string TrustedScriptURL
+none|worker|types|attr frame src||null
+none|worker|types|attr svg script href (svg ns)||string TrustedScriptURL
+none|worker|types|attr svg script xlink:href||string TrustedScriptURL
+none|worker|types|attr div onclick (svg ns)||string TrustedScript
+none|worker|types|attr div onclick (null ns)||string TrustedScript
+none|worker|types|attr div onclick (other ns)||null
+none|worker|types|prop script src||string TrustedScriptURL
+none|worker|types|prop script text||string TrustedScript
+none|worker|types|prop script textContent||string TrustedScript
+none|worker|types|prop script innerText||string TrustedScript
+none|worker|types|prop script innerHTML||string TrustedHTML
+none|worker|types|prop div innerHTML||string TrustedHTML
+none|worker|types|prop div outerHTML||string TrustedHTML
+none|worker|types|prop div textContent||null
+none|worker|types|prop iframe srcdoc||string TrustedHTML
+none|worker|types|prop iframe src||null
+none|worker|types|prop embed src||string TrustedScriptURL
+none|worker|types|prop object data||string TrustedScriptURL
+none|worker|types|prop object codebase||null
+none|worker|types|prop div onclick||null
+none|worker|types|prop SCRIPT src||string TrustedScriptURL
+none|worker|types|prop script SRC||null
+none|worker|sink|eval|plain string p1|ok string p1,
+none|worker|sink|eval|plain TrustedHTML p2|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p2,'"
+none|worker|sink|eval|plain TrustedScript p3|ok string p1,p3,
+none|worker|sink|eval|plain TrustedScriptURL p4|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p4,'"
+none|worker|sink|indirect eval|plain string p5|ok string p1,p3,p5,
+none|worker|sink|indirect eval|plain TrustedHTML p6|ok [object TrustedHTML] "self.__ran=(self.__ran  '')+'p6,'"
+none|worker|sink|indirect eval|plain TrustedScript p7|ok string p1,p3,p5,p7,
+none|worker|sink|indirect eval|plain TrustedScriptURL p8|ok [object TrustedScriptURL] "self.__ran=(self.__ran  '')+'p8,'"
+none|worker|sink|Function|plain string p9|ok string function
+none|worker|sink|Function|plain TrustedHTML p10|ok string function
+none|worker|sink|Function|plain TrustedScript p11|ok string function
+none|worker|sink|Function|plain TrustedScriptURL p12|ok string function
+none|worker|sink|setTimeout(string)|plain string p13|ok string number
+none|worker|sink|setTimeout(string)|plain TrustedHTML p14|ok string number
+none|worker|sink|setTimeout(string)|plain TrustedScript p15|ok string number
+none|worker|sink|setTimeout(string)|plain TrustedScriptURL p16|ok string number
+none|worker|sink|setInterval(string)|plain string p17|ok string number
+none|worker|sink|setInterval(string)|plain TrustedHTML p18|ok string number
+none|worker|sink|setInterval(string)|plain TrustedScript p19|ok string number
+none|worker|sink|setInterval(string)|plain TrustedScriptURL p20|ok string number
+none|worker|sink|new Worker|plain string p21|ok string made
+none|worker|sink|new Worker|plain TrustedHTML p22|ok string made
+none|worker|sink|new Worker|plain TrustedScript p23|ok string made
+none|worker|sink|new Worker|plain TrustedScriptURL p24|ok string made
+none|worker|sink|importScripts|plain string p25|ok string loaded
+none|worker|sink|importScripts|plain TrustedHTML p26|ok string loaded
+none|worker|sink|importScripts|plain TrustedScript p27|ok string loaded
+none|worker|sink|importScripts|plain TrustedScriptURL p28|ok string loaded
+none|worker|api|createPolicy(default)||made name=default
+none|worker|api|defaultPolicy after||string the default
+none|worker|api|createPolicy(default) again||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+none|worker|sink|eval|default string d29|ok string p1,p3,p5,p7,d29,
+none|worker|sink|indirect eval|default string d30|ok string p1,p3,p5,p7,d29,d30,
+none|worker|sink|Function|default string d31|ok string function
+none|worker|sink|setTimeout(string)|default string d32|ok string number
+none|worker|sink|setInterval(string)|default string d33|ok string number
+none|worker|sink|new Worker|default string d34|ok string made
+none|worker|sink|importScripts|default string d35|ok string loaded
+none|worker|modify|eval|m36|ok string p1,p3,p5,p7,d29,d30,m36,
+none|worker|modify|eval|m36 policy calls|
+none|worker|modify|Function|m37|ok string function
+none|worker|modify|Function|m37 policy calls|
+none|worker|modify|setTimeout(string)|m38|ok string number
+none|worker|modify|setTimeout(string)|m38 policy calls|
+none|worker|ran|scripts that ran||p1,p3,p5,p7,d29,d30,m36,p13,p14,p15,p16,d32,m38,p17,p18,p19,p20,d33,p17,p18,p19,p20,d33,p17,p18,p19,p20,d33,p17,p18,p19,p20,d33,p17,p18,p19,p20,d33,p17,p18,p19,p20,d33,d33,d33,d33,d33,
+none|worker|violation|count||0

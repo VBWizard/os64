@@ -44,8 +44,9 @@ static const DReflection kRows[] = {
     {"loading", "loading", K_ENUM, D_KIND(D_PROTO_IFRAME), kLoading, "eager", "eager", 0},
 };
 
-/* The members that are no plain reflection, numbered after the rows. */
-enum { F_CONTENT_WINDOW = 64, F_CONTENT_DOCUMENT, F_SVG_DOCUMENT, F_SANDBOX };
+/* srcdoc's row, and the members that are no plain reflection, numbered
+ * after the rows. */
+enum { F_SRCDOC = 0, F_CONTENT_WINDOW = 64, F_CONTENT_DOCUMENT, F_SVG_DOCUMENT, F_SANDBOX };
 _Static_assert(sizeof(kRows) / sizeof(kRows[0]) < F_CONTENT_WINDOW, "the rows are numbered below the members");
 
 /* The live context `element` holds, through no table: the binding whose
@@ -74,8 +75,13 @@ static JSValue frame_member(JSContext *ctx, JSValueConst this_value, int argc, J
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
     if (magic < F_CONTENT_WINDOW) {
         os64_dom_t *owner = d_owner(dom, node);
-        return set ? d_reflection_set(owner, ctx, node, &kRows[magic], value)
-                   : d_reflection_get(owner, ctx, node, &kRows[magic]);
+        if (!set) return d_reflection_get(owner, ctx, node, &kRows[magic]);
+        /* srcdoc is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 11). */
+        if (magic != F_SRCDOC) return d_reflection_set(owner, ctx, node, &kRows[magic], value);
+        JSValue given = d_trusted_text(ctx, value, D_TRUSTED_HTML, "HTMLIFrameElement srcdoc");
+        JSValue result = d_reflection_set(owner, ctx, node, &kRows[magic], given);
+        JS_FreeValue(ctx, given);
+        return result;
     }
     if (magic == F_SANDBOX) {
         os64_dom_t *owner = d_owner(dom, node);
@@ -163,8 +169,16 @@ static JSValue embedded_member(JSContext *ctx, JSValueConst this_value, int argc
     if ((on & D_KIND(kind)) == 0) return JS_ThrowTypeError(ctx, "Illegal invocation");
     if (magic >= E_CONTENT_WINDOW) return JS_NULL;
     os64_dom_t *owner = d_owner(dom, node);
-    return set ? d_reflection_set(owner, ctx, node, &kEmbeddedRows[magic], argc > 0 ? argv[0] : JS_UNDEFINED)
-               : d_reflection_get(owner, ctx, node, &kEmbeddedRows[magic]);
+    if (!set) return d_reflection_get(owner, ctx, node, &kEmbeddedRows[magic]);
+    /* Their URL rows, an object's data and an embed's src, are Trusted
+     * Types sinks (TRUSTED_TYPES.md § 3.1, row 19). */
+    JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
+    JSValue given = kEmbeddedRows[magic].kind != K_URL ? JS_DupValue(ctx, value)
+        : d_trusted_text(ctx, value, D_TRUSTED_SCRIPT_URL,
+                         kind == D_PROTO_OBJECT ? "HTMLObjectElement data" : "HTMLEmbedElement src");
+    JSValue result = d_reflection_set(owner, ctx, node, &kEmbeddedRows[magic], given);
+    JS_FreeValue(ctx, given);
+    return result;
 }
 
 int d_embedded_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)

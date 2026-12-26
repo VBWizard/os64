@@ -1,0 +1,687 @@
+#include "internal.h"
+#include <os64/fmt.h>
+
+/* TRUSTED TYPES (docs/design/pending/TRUSTED_TYPES.md; the W3C Trusted
+ * Types specification, to Chrome 159's behaviour where the two differ).
+ * The API whole, with nothing enforced: the factory, its policies and
+ * their values, the type table, `trustedTypes`, and the two ways a value
+ * reaches a sink, d_trusted_text and the engine's eval hook (libjs patch
+ * 0071). TT-2 adds Content Security Policy's enforcement inside the same
+ * two, which is why every sink goes through them already.
+ *
+ * The interfaces are the Trusted Types family (families.c), made whole on
+ * the first touch of a name or the getter's first call. Their members are
+ * d_trusted_member's, by magic. The objects are four engine classes, each
+ * holding a record in engine memory, so a value outlives the binding whose
+ * policy made it: a value kept by another realm of the agent is accepted
+ * there (TRUSTED_TYPES.md § 2, Realms), and its record names no binding.
+ *
+ * | object                   | record                         | made by                                 |
+ * |--------------------------|--------------------------------|-----------------------------------------|
+ * | a value                  | its kind and its text (string) | a policy's createX, the factory's empty |
+ * |                          |                                | values                                  |
+ * | a policy                 | its name and its four callbacks| createPolicy                            |
+ * | the factory              | its default policy, its two    | the `trustedTypes` getter's first call  |
+ * |                          | empty values once read         | in its realm                            |
+ * | TrustedHTMLParserOptions | none (see createParserOptions) | createParserOptions                     |
+ *
+ * A record's strings and callbacks are traced by its class's gc_mark and
+ * freed by its finalizer. A value made by a member is made with the
+ * prototype of the member's own realm, as Blink makes a wrapper in the
+ * realm of the function called. */
+
+static JSClassID value_slot, policy_slot, factory_slot, options_slot;
+static int options_mark;
+
+typedef struct {
+    DTrustedKind kind;
+    JSValue text;
+} DTrustedValue;
+
+/* The policy's callbacks, by TrustedTypePolicyOptions' members. */
+enum { CB_HTML, CB_PARSER_OPTIONS, CB_SCRIPT, CB_SCRIPT_URL, CB_COUNT };
+
+typedef struct {
+    JSValue name;
+    JSValue callbacks[CB_COUNT]; /* JS_UNDEFINED where the options named none */
+} DTrustedPolicy;
+
+typedef struct {
+    JSValue default_policy;      /* JS_NULL until a policy named "default" is made */
+    JSValue empty[2];            /* emptyHTML, emptyScript: JS_UNDEFINED until read */
+} DTrustedFactory;
+
+static const char *const kKindNames[] = {"TrustedHTML", "TrustedScript", "TrustedScriptURL"};
+
+/* ── The classes ───────────────────────────────────────────────────── */
+
+static DTrustedValue *value_of(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&value_slot));
+}
+
+static void value_finalize(JSRuntime *rt, JSValue object)
+{
+    DTrustedValue *value = value_of(object);
+    if (value == NULL) return;
+    JS_FreeValueRT(rt, value->text);
+    js_free_rt(rt, value);
+}
+
+static void value_mark(JSRuntime *rt, JSValueConst object, JS_MarkFunc *visit)
+{
+    DTrustedValue *value = value_of(object);
+    if (value != NULL) JS_MarkValue(rt, value->text, visit);
+}
+
+static DTrustedPolicy *policy_of(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&policy_slot));
+}
+
+static void policy_finalize(JSRuntime *rt, JSValue object)
+{
+    DTrustedPolicy *policy = policy_of(object);
+    if (policy == NULL) return;
+    JS_FreeValueRT(rt, policy->name);
+    for (int i = 0; i < CB_COUNT; i++) JS_FreeValueRT(rt, policy->callbacks[i]);
+    js_free_rt(rt, policy);
+}
+
+static void policy_mark(JSRuntime *rt, JSValueConst object, JS_MarkFunc *visit)
+{
+    DTrustedPolicy *policy = policy_of(object);
+    if (policy == NULL) return;
+    JS_MarkValue(rt, policy->name, visit);
+    for (int i = 0; i < CB_COUNT; i++) JS_MarkValue(rt, policy->callbacks[i], visit);
+}
+
+static DTrustedFactory *factory_of(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&factory_slot));
+}
+
+static void factory_finalize(JSRuntime *rt, JSValue object)
+{
+    DTrustedFactory *factory = factory_of(object);
+    if (factory == NULL) return;
+    JS_FreeValueRT(rt, factory->default_policy);
+    JS_FreeValueRT(rt, factory->empty[0]);
+    JS_FreeValueRT(rt, factory->empty[1]);
+    js_free_rt(rt, factory);
+}
+
+static void factory_mark(JSRuntime *rt, JSValueConst object, JS_MarkFunc *visit)
+{
+    DTrustedFactory *factory = factory_of(object);
+    if (factory == NULL) return;
+    JS_MarkValue(rt, factory->default_policy, visit);
+    JS_MarkValue(rt, factory->empty[0], visit);
+    JS_MarkValue(rt, factory->empty[1], visit);
+}
+
+/* Each class once per runtime: a worker's runtime is its own. */
+static int classes_register(os64_dom_t *dom)
+{
+    static const JSClassDef value_class = {.class_name = "TrustedValue", .finalizer = value_finalize,
+                                           .gc_mark = value_mark};
+    static const JSClassDef policy_class = {.class_name = "TrustedTypePolicy", .finalizer = policy_finalize,
+                                            .gc_mark = policy_mark};
+    static const JSClassDef factory_class = {.class_name = "TrustedTypePolicyFactory",
+                                             .finalizer = factory_finalize, .gc_mark = factory_mark};
+    static const JSClassDef options_class = {.class_name = "TrustedHTMLParserOptions"};
+    struct { JSClassID *slot; const JSClassDef *def; } classes[] = {
+        {&value_slot, &value_class}, {&policy_slot, &policy_class},
+        {&factory_slot, &factory_class}, {&options_slot, &options_class},
+    };
+    for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
+        JSClassID id = os64_js_class_id(classes[i].slot);
+        if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, classes[i].def) < 0) return -1;
+    }
+    return 0;
+}
+
+
+/* An object of `slot`'s class over the family's prototype `name` in
+ * `dom`'s realm, holding `record`. On a failure the record is the
+ * caller's still. */
+static JSValue object_new(os64_dom_t *dom, JSContext *ctx, const char *name, JSClassID *slot, void *record)
+{
+    JSValue prototype = d_family_prototype(dom, ctx, name);
+    JSValue object = JS_IsException(prototype) ? JS_EXCEPTION
+        : JS_NewObjectProtoClass(ctx, prototype, os64_js_class_id(slot));
+    JS_FreeValue(ctx, prototype);
+    if (!JS_IsException(object)) JS_SetOpaque(object, record);
+    return object;
+}
+
+/* A value of `kind` holding `text` (taken). */
+static JSValue value_new(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSValue text)
+{
+    DTrustedValue *value = js_mallocz(ctx, sizeof(*value));
+    if (value == NULL) {
+        JS_FreeValue(ctx, text);
+        return JS_EXCEPTION;
+    }
+    value->kind = kind;
+    value->text = text;
+    JSValue object = object_new(dom, ctx, kKindNames[kind], &value_slot, value);
+    if (JS_IsException(object)) {
+        JS_FreeValue(ctx, text);
+        js_free(ctx, value);
+    }
+    return object;
+}
+
+/* ── What a sink and the engine read ───────────────────────────────── */
+
+JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink)
+{
+    (void)sink;
+    DTrustedValue *trusted = value_of(value);
+    if (trusted != NULL && trusted->kind == kind) return JS_DupValue(ctx, trusted->text);
+    return JS_DupValue(ctx, value);
+}
+
+bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
+                      DString *out)
+{
+    JSValue given = d_trusted_text(ctx, value, kind, sink);
+    bool converted = d_string(dom, ctx, given, out);
+    JS_FreeValue(ctx, given);
+    return converted;
+}
+
+/* The engine's question (libjs patch 0071, CONTRACT.md): what source text
+ * an object handed to eval or to the Function constructor stands for. A
+ * TrustedScript's slot; anything else is "not mine". It reads, and runs
+ * no script. */
+static JSValue host_code(JSContext *ctx, JSValueConst object, void *opaque)
+{
+    (void)opaque;
+    DTrustedValue *trusted = value_of(object);
+    if (trusted != NULL && trusted->kind == D_TRUSTED_SCRIPT) return JS_DupValue(ctx, trusted->text);
+    return JS_UNDEFINED;
+}
+
+/* ── Errors in Chrome's words ──────────────────────────────────────── */
+
+/* A TypeError from member `op` of `interface`: under the V8 dialect with
+ * Blink's prefix, otherwise the reason alone. */
+static JSValue failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason)
+{
+    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) return JS_ThrowTypeError(ctx, "%s", reason);
+    return JS_ThrowTypeError(ctx, "Failed to execute '%s' on '%s': %s", op, interface, reason);
+}
+
+static JSValue too_few(JSContext *ctx, const char *op, const char *interface, int needed, int argc)
+{
+    char reason[96];
+    os64_snprintf(reason, sizeof(reason), "%d argument%s required, but only %d present.", needed,
+                  needed == 1 ? "" : "s", argc);
+    return failed_to(ctx, op, interface, reason);
+}
+
+/* ── The policy ────────────────────────────────────────────────────── */
+
+/* TrustedTypePolicyOptions' members, in WebIDL's order. */
+static const char *const kCallbackNames[CB_COUNT] = {
+    "createHTML", "createParserOptions", "createScript", "createScriptURL"
+};
+
+/* The policy's `callback` called with `first`, then argv[1] onwards as
+ * given, `this` undefined; a policy whose options named no such member is
+ * refused in Chrome's words. */
+static JSValue policy_call(JSContext *ctx, DTrustedPolicy *policy, int callback, JSValueConst first, int argc,
+                           JSValueConst *argv)
+{
+    const char *op = kCallbackNames[callback];
+    if (JS_IsUndefined(policy->callbacks[callback])) {
+        const char *name = JS_ToCString(ctx, policy->name);
+        if (name == NULL) return JS_EXCEPTION;
+        char reason[256];
+        os64_snprintf(reason, sizeof(reason), "Policy %s's TrustedTypePolicyOptions did not specify a '%s' member.",
+                      name, op);
+        JS_FreeCString(ctx, name);
+        return failed_to(ctx, op, "TrustedTypePolicy", reason);
+    }
+    int count = argc > 1 ? argc : 1;
+    JSValueConst *args = js_malloc(ctx, sizeof(JSValueConst) * (size_t)count);
+    if (args == NULL) return JS_EXCEPTION;
+    args[0] = first;
+    for (int i = 1; i < argc; i++) args[i] = argv[i];
+    JSValue answer = JS_Call(ctx, policy->callbacks[callback], JS_UNDEFINED, count, args);
+    js_free(ctx, (void *)args);
+    return answer;
+}
+
+/* createHTML, createScript, createScriptURL (§ 2.3.3, "Create a Trusted
+ * Type"): the input converted, the callback called with it and the other
+ * arguments as given, and its answer converted, null and undefined giving
+ * "" (the capture's `api` rows). The value is made only once everything
+ * has passed, so a refusal changes nothing. */
+static JSValue policy_create(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *policy, DTrustedKind kind,
+                             int callback, int argc, JSValueConst *argv)
+{
+    if (argc < 1) return too_few(ctx, kCallbackNames[callback], "TrustedTypePolicy", 1, argc);
+    JSValue input = JS_ToString(ctx, argv[0]);
+    if (JS_IsException(input)) return input;
+    JSValue answer = policy_call(ctx, policy, callback, input, argc, argv);
+    JS_FreeValue(ctx, input);
+    if (JS_IsException(answer)) return answer;
+    JSValue text;
+    if (JS_IsUndefined(answer) || JS_IsNull(answer)) {
+        text = JS_NewString(ctx, "");
+    } else if (kind == D_TRUSTED_SCRIPT_URL) {
+        /* CreateScriptURLCallback answers a USVString. */
+        DString scalar;
+        bool converted = d_string_text(dom, ctx, answer, &scalar, true);
+        text = converted ? JS_NewStringLen(ctx, scalar.data, scalar.length) : JS_EXCEPTION;
+        if (converted) d_string_free(dom, &scalar);
+    } else {
+        text = JS_ToString(ctx, answer);
+    }
+    JS_FreeValue(ctx, answer);
+    if (JS_IsException(text)) return text;
+    return value_new(dom, ctx, kind, text);
+}
+
+/* createParserOptions(options), Window only: SetHTMLUnsafeOptions in and
+ * out. That dictionary's one member is a sanitizer, which yonder refuses
+ * (d_html_options_value, DEBTS.md), so a dictionary that converts holds
+ * nothing: the callback is handed a new empty one, as Chrome hands it a
+ * new dictionary (tools/tt_captures/README, the one-off pages), and its
+ * answer, once that converts, is a TrustedHTMLParserOptions with no
+ * record. A value that is no dictionary is refused in createParserOptions'
+ * words (the one-off pages' capture). */
+static int parser_options_value(JSContext *ctx, JSValueConst value)
+{
+    if (!JS_IsUndefined(value) && !JS_IsNull(value) && !JS_IsObject(value)) {
+        failed_to(ctx, "createParserOptions", "TrustedTypePolicy",
+                  "The provided value is not of type 'SetHTMLUnsafeOptions'.");
+        return -1;
+    }
+    return d_html_options_value(ctx, value);
+}
+
+static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *policy, int argc,
+                                     JSValueConst *argv)
+{
+    if (parser_options_value(ctx, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
+    JSValue given = JS_NewObject(ctx);
+    if (JS_IsException(given)) return given;
+    JSValue answer = policy_call(ctx, policy, CB_PARSER_OPTIONS, given, 1, NULL);
+    JS_FreeValue(ctx, given);
+    if (JS_IsException(answer)) return answer;
+    int converted = parser_options_value(ctx, answer);
+    JS_FreeValue(ctx, answer);
+    if (converted < 0) return JS_EXCEPTION;
+    return object_new(dom, ctx, "TrustedHTMLParserOptions", &options_slot, &options_mark);
+}
+
+/* ── The factory ───────────────────────────────────────────────────── */
+
+static void policy_discard(JSContext *ctx, DTrustedPolicy *policy)
+{
+    JS_FreeValue(ctx, policy->name);
+    for (int i = 0; i < CB_COUNT; i++) JS_FreeValue(ctx, policy->callbacks[i]);
+    js_free(ctx, policy);
+}
+
+/* createPolicy(policyName, policyOptions) (§ 2.3.2): the name converted,
+ * then the options read in WebIDL's order, each callback member a function
+ * or absent; then the policy is made; only then is the name taken, so a
+ * refusal anywhere before takes nothing. A second policy named "default"
+ * is refused. */
+static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFactory *factory, int argc,
+                                     JSValueConst *argv)
+{
+    static const char op[] = "createPolicy", interface[] = "TrustedTypePolicyFactory";
+    if (argc < 1) return too_few(ctx, op, interface, 1, argc);
+    DTrustedPolicy *policy = js_mallocz(ctx, sizeof(*policy));
+    if (policy == NULL) return JS_EXCEPTION;
+    for (int i = 0; i < CB_COUNT; i++) policy->callbacks[i] = JS_UNDEFINED;
+    policy->name = JS_ToString(ctx, argv[0]);
+    bool failed = JS_IsException(policy->name);
+    JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
+    if (!failed && !JS_IsUndefined(options) && !JS_IsNull(options) && !JS_IsObject(options)) {
+        failed_to(ctx, op, interface, "The provided value is not of type 'TrustedTypePolicyOptions'.");
+        failed = true;
+    }
+    for (int i = 0; !failed && JS_IsObject(options) && i < CB_COUNT; i++) {
+        JSValue callback = d_dictionary_get(ctx, options, kCallbackNames[i]);
+        if (JS_IsException(callback)) {
+            failed = true;
+        } else if (!JS_IsUndefined(callback) && !JS_IsFunction(ctx, callback)) {
+            JS_FreeValue(ctx, callback);
+            char reason[160];
+            os64_snprintf(reason, sizeof(reason),
+                          "Failed to read the '%s' property from 'TrustedTypePolicyOptions': The given value is "
+                          "not a function.", kCallbackNames[i]);
+            failed_to(ctx, op, interface, reason);
+            failed = true;
+        } else {
+            policy->callbacks[i] = callback;
+        }
+    }
+    bool is_default = false;
+    if (!failed) {
+        const char *name = JS_ToCString(ctx, policy->name);
+        failed = name == NULL;
+        is_default = name != NULL && os64_streq(name, "default");
+        if (name != NULL) JS_FreeCString(ctx, name);
+    }
+    if (!failed && is_default && !JS_IsNull(factory->default_policy)) {
+        failed_to(ctx, op, interface, "Policy with name \"default\" already exists.");
+        failed = true;
+    }
+    JSValue object = failed ? JS_EXCEPTION : object_new(dom, ctx, "TrustedTypePolicy", &policy_slot, policy);
+    if (JS_IsException(object)) {
+        policy_discard(ctx, policy);
+        return JS_EXCEPTION;
+    }
+    if (is_default) factory->default_policy = JS_DupValue(ctx, object);
+    return object;
+}
+
+/* THE TYPE TABLE (TRUSTED_TYPES.md § 3.2): Chrome's, generated whole from
+ * its getTypeMapping() by tools/gen_tt_types.py. */
+typedef enum { D_TRUSTED_NS_HTML, D_TRUSTED_NS_SVG, D_TRUSTED_NS_ANY } DTrustedNs;
+typedef struct {
+    const char *element;
+    DTrustedNs ns;
+    const char *name;
+    DTrustedKind kind;
+} DTrustedRow;
+#include "tt_types.inc"
+
+static const char kHtmlNs[] = "http://www.w3.org/1999/xhtml", kSvgNs[] = "http://www.w3.org/2000/svg",
+                  kMathNs[] = "http://www.w3.org/1998/Math/MathML", kXlinkNs[] = "http://www.w3.org/1999/xlink";
+
+/* An element namespace as the table tells them apart. */
+enum { NS_HTML, NS_SVG, NS_MATHML, NS_OTHER };
+
+/* A name the table could hold: `text` lowercased into `out` when asked,
+ * false when it is longer than any name the table has or holds a NUL. */
+static bool table_name(const char *text, size_t length, bool lower, char *out, size_t size)
+{
+    if (length >= size || os64_strlen(text) != length) return false;
+    for (size_t i = 0; i <= length; i++)
+        out[i] = lower && text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + 32) : text[i];
+    return true;
+}
+
+/* Whether `name` is one of the event-handler attributes Chrome knows (D5),
+ * by halving the generated list, which is sorted. */
+static bool is_handler(const char *name)
+{
+    size_t low = 0, high = sizeof(kTrustedHandlers) / sizeof(kTrustedHandlers[0]);
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        int order = os64_strcmp(name, kTrustedHandlers[middle]);
+        if (order == 0) return true;
+        if (order < 0) high = middle;
+        else low = middle + 1;
+    }
+    return false;
+}
+
+/* The arguments of getAttributeType and getPropertyType, converted in
+ * order: the tag and the name, then the optional nullable namespaces.
+ * A namespace that is absent, undefined, null or "" is NULL in `text`:
+ * the specification reads all four as the HTML namespace for an element
+ * and as no namespace for an attribute. */
+typedef struct {
+    const char *text[4];
+    size_t length[4];
+} DTypeArgs;
+
+static void type_args_free(JSContext *ctx, DTypeArgs *args)
+{
+    for (int i = 0; i < 4; i++)
+        if (args->text[i] != NULL) JS_FreeCString(ctx, args->text[i]);
+}
+
+static int type_args(JSContext *ctx, int argc, JSValueConst *argv, int count, DTypeArgs *args)
+{
+    os64_memset(args, 0, sizeof(*args));
+    for (int i = 0; i < count; i++) {
+        if (i >= 2 && (i >= argc || JS_IsUndefined(argv[i]) || JS_IsNull(argv[i]))) continue;
+        args->text[i] = JS_ToCStringLen(ctx, &args->length[i], argv[i]);
+        if (args->text[i] == NULL) {
+            type_args_free(ctx, args);
+            return -1;
+        }
+        if (i >= 2 && args->length[i] == 0) {
+            JS_FreeCString(ctx, args->text[i]);
+            args->text[i] = NULL;
+        }
+    }
+    return 0;
+}
+
+static int element_ns(const char *ns)
+{
+    if (ns == NULL || os64_streq(ns, kHtmlNs)) return NS_HTML;
+    if (os64_streq(ns, kSvgNs)) return NS_SVG;
+    return os64_streq(ns, kMathNs) ? NS_MATHML : NS_OTHER;
+}
+
+static bool row_ns(DTrustedNs row, int ns)
+{
+    return row == D_TRUSTED_NS_ANY || (row == D_TRUSTED_NS_HTML && ns == NS_HTML) ||
+           (row == D_TRUSTED_NS_SVG && ns == NS_SVG);
+}
+
+static JSValue kind_name(JSContext *ctx, DTrustedKind kind)
+{
+    return JS_NewString(ctx, kKindNames[kind]);
+}
+
+/* The kind an attribute takes (§ 2.3.2's "get Trusted Type data for
+ * attribute"), or -1: `tag` and `name` lowercased, `attr_ns` NULL for no
+ * namespace. With no attribute namespace an event-handler attribute of an
+ * HTML, SVG or MathML element is a TrustedScript: the capture answers it
+ * for an element in no namespace given (the HTML namespace) and null for
+ * one in another namespace, whose element has no event handlers. Then the
+ * table's rows; an SVG script's `href` also in XLink's namespace. */
+static int attribute_kind(const char *tag, int ns, const char *attr_ns, const char *name)
+{
+    if (attr_ns == NULL && ns != NS_OTHER && is_handler(name)) return D_TRUSTED_SCRIPT;
+    for (size_t i = 0; i < sizeof(kTrustedAttributes) / sizeof(kTrustedAttributes[0]); i++) {
+        const DTrustedRow *row = &kTrustedAttributes[i];
+        if (os64_streq(row->element, tag) && row_ns(row->ns, ns) && os64_streq(row->name, name) &&
+            (attr_ns == NULL || (row->ns == D_TRUSTED_NS_SVG && os64_streq(attr_ns, kXlinkNs))))
+            return row->kind;
+    }
+    return -1;
+}
+
+/* getAttributeType(tagName, attribute, elementNs, attrNs): the names
+ * compared without ASCII case; anything attribute_kind names no kind for
+ * is null. */
+static JSValue get_attribute_type(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    if (argc < 2) return too_few(ctx, "getAttributeType", "TrustedTypePolicyFactory", 2, argc);
+    DTypeArgs args;
+    if (type_args(ctx, argc, argv, 4, &args) < 0) return JS_EXCEPTION;
+    char tag[48], name[48];
+    int kind = -1;
+    if (table_name(args.text[0], args.length[0], true, tag, sizeof(tag)) &&
+        table_name(args.text[1], args.length[1], true, name, sizeof(name)))
+        kind = attribute_kind(tag, element_ns(args.text[2]), args.text[3], name);
+    type_args_free(ctx, &args);
+    return kind < 0 ? JS_NULL : kind_name(ctx, (DTrustedKind)kind);
+}
+
+int d_trusted_attribute_kind(const os64_html_node_t *element, const char *attr_ns, const char *name)
+{
+    if (element->kind != OS64_HTML_ELEMENT || element->name == NULL || name == NULL) return -1;
+    char tag[48], lowered[48];
+    if (!table_name(element->name, os64_strlen(element->name), true, tag, sizeof(tag)) ||
+        !table_name(name, os64_strlen(name), true, lowered, sizeof(lowered)))
+        return -1;
+    int ns = element->ns == OS64_HTML_NS_HTML ? NS_HTML : element->ns == OS64_HTML_NS_SVG ? NS_SVG
+           : element->ns == OS64_HTML_NS_MATHML ? NS_MATHML : NS_OTHER;
+    return attribute_kind(tag, ns, attr_ns != NULL && attr_ns[0] != '\0' ? attr_ns : NULL, lowered);
+}
+
+JSValue d_trusted_attribute_text(JSContext *ctx, const os64_html_node_t *element, const char *attr_ns,
+                                 const char *name, JSValueConst value, const char *sink)
+{
+    int kind = d_trusted_attribute_kind(element, attr_ns, name);
+    return kind < 0 ? JS_DupValue(ctx, value) : d_trusted_text(ctx, value, (DTrustedKind)kind, sink);
+}
+
+/* getPropertyType(tagName, property, elementNs) (§ 2.3.2): the tag
+ * compared without ASCII case and the property exactly (the capture:
+ * "script SRC" is null), the `*` rows serving every element. */
+static JSValue get_property_type(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    if (argc < 2) return too_few(ctx, "getPropertyType", "TrustedTypePolicyFactory", 2, argc);
+    DTypeArgs args;
+    if (type_args(ctx, argc, argv, 3, &args) < 0) return JS_EXCEPTION;
+    char tag[48], name[48];
+    JSValue answer = JS_NULL;
+    if (table_name(args.text[0], args.length[0], true, tag, sizeof(tag)) &&
+        table_name(args.text[1], args.length[1], false, name, sizeof(name))) {
+        int ns = element_ns(args.text[2]);
+        for (size_t i = 0; JS_IsNull(answer) && i < sizeof(kTrustedProperties) / sizeof(kTrustedProperties[0]); i++) {
+            const DTrustedRow *row = &kTrustedProperties[i];
+            if ((os64_streq(row->element, "*") || os64_streq(row->element, tag)) && row_ns(row->ns, ns) &&
+                os64_streq(row->name, name))
+                answer = kind_name(ctx, row->kind);
+        }
+    }
+    type_args_free(ctx, &args);
+    return answer;
+}
+
+/* getTypeMapping(ns) (D1): a new object every call, from Chrome's text,
+ * with no namespace or ""; null for any other. */
+static JSValue get_type_mapping(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    if (argc > 0 && !JS_IsUndefined(argv[0])) {
+        size_t length;
+        const char *ns = JS_ToCStringLen(ctx, &length, argv[0]);
+        if (ns == NULL) return JS_EXCEPTION;
+        JS_FreeCString(ctx, ns);
+        if (length > 0) return JS_NULL;
+    }
+    return JS_ParseJSON(ctx, kTrustedMapping, sizeof(kTrustedMapping) - 1, "<getTypeMapping>");
+}
+
+/* ── The members ───────────────────────────────────────────────────── */
+
+JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    int member = magic & ((1 << D_TRUSTED_KIND_SHIFT) - 1);
+    DTrustedKind kind = (DTrustedKind)(magic >> D_TRUSTED_KIND_SHIFT);
+    switch (member) {
+    case D_TRUSTED_M_TO_JSON:
+    case D_TRUSTED_M_TO_STRING: {
+        DTrustedValue *value = value_of(self);
+        if (value == NULL || value->kind != kind) return d_throw_receiver(ctx, "Illegal invocation");
+        return JS_DupValue(ctx, value->text);
+    }
+    case D_TRUSTED_M_NAME:
+    case D_TRUSTED_M_CREATE_HTML:
+    case D_TRUSTED_M_CREATE_SCRIPT:
+    case D_TRUSTED_M_CREATE_SCRIPT_URL:
+    case D_TRUSTED_M_CREATE_PARSER_OPTIONS: {
+        DTrustedPolicy *policy = policy_of(self);
+        if (policy == NULL) return d_throw_receiver(ctx, "Illegal invocation");
+        if (member == D_TRUSTED_M_NAME) return JS_DupValue(ctx, policy->name);
+        if (member == D_TRUSTED_M_CREATE_HTML)
+            return policy_create(dom, ctx, policy, D_TRUSTED_HTML, CB_HTML, argc, argv);
+        if (member == D_TRUSTED_M_CREATE_SCRIPT)
+            return policy_create(dom, ctx, policy, D_TRUSTED_SCRIPT, CB_SCRIPT, argc, argv);
+        if (member == D_TRUSTED_M_CREATE_SCRIPT_URL)
+            return policy_create(dom, ctx, policy, D_TRUSTED_SCRIPT_URL, CB_SCRIPT_URL, argc, argv);
+        return policy_parser_options(dom, ctx, policy, argc, argv);
+    }
+    default:
+        break;
+    }
+    DTrustedFactory *factory = factory_of(self);
+    if (factory == NULL) return d_throw_receiver(ctx, "Illegal invocation");
+    switch (member) {
+    case D_TRUSTED_M_EMPTY_HTML:
+    case D_TRUSTED_M_EMPTY_SCRIPT: {
+        int which = member == D_TRUSTED_M_EMPTY_HTML ? 0 : 1;
+        if (JS_IsUndefined(factory->empty[which])) {
+            JSValue text = JS_NewString(ctx, "");
+            JSValue made = JS_IsException(text) ? text
+                : value_new(dom, ctx, which == 0 ? D_TRUSTED_HTML : D_TRUSTED_SCRIPT, text);
+            if (JS_IsException(made)) return made;
+            factory->empty[which] = made;
+        }
+        return JS_DupValue(ctx, factory->empty[which]);
+    }
+    case D_TRUSTED_M_DEFAULT_POLICY: return JS_DupValue(ctx, factory->default_policy);
+    case D_TRUSTED_M_CREATE_POLICY: return factory_create_policy(dom, ctx, factory, argc, argv);
+    case D_TRUSTED_M_GET_ATTRIBUTE_TYPE: return get_attribute_type(ctx, argc, argv);
+    case D_TRUSTED_M_GET_PROPERTY_TYPE: return get_property_type(ctx, argc, argv);
+    case D_TRUSTED_M_GET_TYPE_MAPPING: return get_type_mapping(ctx, argc, argv);
+    case D_TRUSTED_M_IS_HTML:
+    case D_TRUSTED_M_IS_SCRIPT:
+    case D_TRUSTED_M_IS_SCRIPT_URL: {
+        static const char *const ops[] = {"isHTML", "isScript", "isScriptURL"};
+        int asked = member - D_TRUSTED_M_IS_HTML;
+        if (argc < 1) return too_few(ctx, ops[asked], "TrustedTypePolicyFactory", 1, argc);
+        DTrustedValue *value = value_of(argv[0]);
+        return JS_NewBool(ctx, value != NULL && (int)value->kind == asked);
+    }
+    default:
+        return JS_ThrowInternalError(ctx, "an unknown Trusted Types member");
+    }
+}
+
+/* ── trustedTypes ──────────────────────────────────────────────────── */
+
+/* The `trustedTypes` getter (TRUSTED_TYPES.md § 3.3): the realm's factory,
+ * made by the first call, which makes the family. Called on another window
+ * of the agent it answers that window's, made there in that window's
+ * realm (d_member_callback finds the window and holds the caller to it).
+ * A worker's is called on its global. A window whose binding is closed or
+ * whose realm is retired makes nothing more, and answers undefined if it
+ * had made no factory, as a family's name it never touched does there. */
+static JSValue trusted_types_get(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)argc; (void)argv;
+    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (d_is_worker(dom) && !JS_IsUndefined(self) && !JS_IsNull(self) && !d_same_object(self, dom->window))
+        return d_throw_receiver(ctx, "Expected a WorkerGlobalScope");
+    if (dom->trusted_factory != NULL) return JS_DupValue(ctx, dom->trusted_factory->value);
+    if (dom->closed || (dom->realm != NULL && os64_js_realm_is_retired(dom->realm))) return JS_UNDEFINED;
+    JSContext *own = d_receiver_realm(dom, ctx);
+    if (d_family_make(dom, own, D_FAMILY_TRUSTED_TYPES) < 0) return JS_EXCEPTION;
+    DTrustedFactory *factory = js_mallocz(own, sizeof(*factory));
+    if (factory == NULL) return JS_EXCEPTION;
+    factory->default_policy = JS_NULL;
+    factory->empty[0] = factory->empty[1] = JS_UNDEFINED;
+    JSValue object = object_new(dom, own, "TrustedTypePolicyFactory", &factory_slot, factory);
+    if (JS_IsException(object)) {
+        js_free(own, factory);
+        return object;
+    }
+    dom->trusted_factory = d_retain(dom, own, object);
+    if (dom->trusted_factory == NULL) return JS_EXCEPTION;
+    return JS_DupValue(ctx, dom->trusted_factory->value);
+}
+
+/* The Modern Web's row: the classes on this runtime, the engine's eval
+ * hook (the same callback for every binding of a runtime, so setting it
+ * again changes nothing), and the getter: the window's own property, or a
+ * worker's, which d_worker_scope_settle moves to WorkerGlobalScope's
+ * prototype. */
+int d_trusted_types_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    if (classes_register(dom) < 0) return -1;
+    JS_SetHostCodeForEval(dom->engine, host_code, NULL);
+    return d_accessor(dom, ctx, global, "trustedTypes", trusted_types_get, 0, false);
+}

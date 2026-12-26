@@ -802,7 +802,7 @@ enum { D_KIND_WINDOW, D_KIND_WORKER };
  * any of their names. `host` is first, because each name's autoinit holds
  * a pointer to it and the init casts it back; `made` holds the family's
  * interface objects and prototypes once made, NULL until then. */
-typedef enum { D_FAMILY_WEBGL, D_FAMILY_COUNT } DFamilyId;
+typedef enum { D_FAMILY_WEBGL, D_FAMILY_TRUSTED_TYPES, D_FAMILY_COUNT } DFamilyId;
 typedef struct {
     JSAutoInitHost host;
     struct os64_dom *dom;
@@ -1240,6 +1240,9 @@ struct os64_dom {
     DFamily families[D_FAMILY_COUNT];
     DValue *family_event_interface;
     JSAtom family_tag;
+    /* trustedTypes' factory (trusted_types.c), made by the getter's first
+     * call in this realm; NULL until then. */
+    DValue *trusted_factory;
     /* performance (performance.c): its object (a plain event target), the
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
@@ -2047,8 +2050,10 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
 /* argv[1] as SetHTMLUnsafeOptions, the HTML family's and
- * Document.parseHTMLUnsafe's (content.c): 0, or -1 thrown. */
+ * Document.parseHTMLUnsafe's (content.c): 0, or -1 thrown. The value
+ * form serves createParserOptions (trusted_types.c). */
 int d_html_options(JSContext *ctx, int argc, JSValueConst *argv);
+int d_html_options_value(JSContext *ctx, JSValueConst options);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
 DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
@@ -3699,6 +3704,9 @@ bool d_data_transfer_is(JSValueConst value);
  * is no made family's); drain's part. */
 int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name);
+/* Makes `id` in `dom`'s realm, `ctx` being that realm's context, unless it
+ * is made: 0, or -1 with an exception pending. */
+int d_family_make(os64_dom_t *dom, JSContext *ctx, DFamilyId id);
 void d_families_drain(os64_dom_t *dom);
 /* Families made, by every binding of the process. Not synchronized: a
  * count for the DOM host, as d_request_steps is. */
@@ -3708,6 +3716,47 @@ extern uint64_t d_families_made;
 JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
 JSValue d_webgl_context_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                      JSValue *data);
+/* SecurityPolicyViolationEvent's constructor and its members (event.c),
+ * for the Trusted Types family: a member's magic is its D_SPVE_* field. */
+enum {
+    D_SPVE_DOCUMENT_URI, D_SPVE_REFERRER, D_SPVE_BLOCKED_URI, D_SPVE_VIOLATED_DIRECTIVE, D_SPVE_EFFECTIVE_DIRECTIVE,
+    D_SPVE_ORIGINAL_POLICY, D_SPVE_DISPOSITION, D_SPVE_SOURCE_FILE, D_SPVE_STATUS_CODE, D_SPVE_LINE_NUMBER,
+    D_SPVE_COLUMN_NUMBER, D_SPVE_SAMPLE, D_SPVE_FIELDS
+};
+JSValue d_spve_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_spve_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+/* TRUSTED TYPES (trusted_types.c, TRUSTED_TYPES.md). A trusted value's
+ * kind; a member's magic, its D_TRUSTED_M_* with, for a value's members,
+ * its kind shifted by D_TRUSTED_KIND_SHIFT. */
+typedef enum { D_TRUSTED_HTML, D_TRUSTED_SCRIPT, D_TRUSTED_SCRIPT_URL } DTrustedKind;
+#define D_TRUSTED_KIND_SHIFT 8
+enum {
+    D_TRUSTED_M_TO_JSON, D_TRUSTED_M_TO_STRING, D_TRUSTED_M_NAME, D_TRUSTED_M_CREATE_HTML, D_TRUSTED_M_CREATE_SCRIPT,
+    D_TRUSTED_M_CREATE_SCRIPT_URL, D_TRUSTED_M_CREATE_PARSER_OPTIONS, D_TRUSTED_M_EMPTY_HTML,
+    D_TRUSTED_M_EMPTY_SCRIPT, D_TRUSTED_M_DEFAULT_POLICY, D_TRUSTED_M_CREATE_POLICY, D_TRUSTED_M_GET_ATTRIBUTE_TYPE,
+    D_TRUSTED_M_GET_PROPERTY_TYPE, D_TRUSTED_M_GET_TYPE_MAPPING, D_TRUSTED_M_IS_HTML, D_TRUSTED_M_IS_SCRIPT,
+    D_TRUSTED_M_IS_SCRIPT_URL
+};
+JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+/* The Modern Web's row: the `trustedTypes` getter and the engine's eval
+ * hook. */
+int d_trusted_types_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A sink's value (TRUSTED_TYPES.md § 3.1): a trusted value of `kind` gives
+ * its kept text, never through its toString; anything else is answered as
+ * it is, for the sink's own conversion. A new reference. `sink` is
+ * Chrome's name for the sink, which TT-2's check reports. */
+JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink);
+/* The same, then converted by d_string: false with an exception pending. */
+bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
+                      DString *out);
+/* The kind the type table gives an attribute of `element` (namespace
+ * `attr_ns`, NULL or "" for none, and local `name`), or -1 for none
+ * (TRUSTED_TYPES.md § 3.1, row 12). */
+int d_trusted_attribute_kind(const os64_html_node_t *element, const char *attr_ns, const char *name);
+/* d_trusted_text with that kind, or a new reference to `value` where there
+ * is none. */
+JSValue d_trusted_attribute_text(JSContext *ctx, const os64_html_node_t *element, const char *attr_ns,
+                                 const char *name, JSValueConst value, const char *sink);
 uint32_t d_data_transfer_file_count(JSValueConst owner);
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);
 /* The index'th item of `owner`'s store as the store holds it, for the DOM

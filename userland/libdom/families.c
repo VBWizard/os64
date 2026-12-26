@@ -7,9 +7,10 @@
  * else until something asks for its value, and then the family is made
  * whole, every interface object and prototype of it, and the name is
  * answered with its interface object. A second name finds the family made.
- * The table is generated from Chrome 159's capture (gpu_tables.inc,
- * tools/gen_gpu_tables.py), so an interface's parent, constructor length
- * and members are Chrome's.
+ * The table is generated from Chrome 159's captures (family_tables.inc,
+ * tools/gen_family_tables.py), so an interface's parent, constructor
+ * length and members are Chrome's, and so is which of them a dedicated
+ * worker has.
  *
  * The state, per binding and family:
  *
@@ -18,7 +19,9 @@
  * | UNMADE   | the install                | the names, as autoinits              | makes the family (MADE), or a |
  * |          |                            |                                      | refusal leaves it UNMADE, the |
  * |          |                            |                                      | name an autoinit, and throws  |
- * | MADE     | the first touch            | its interfaces, held by `made`       | its interface object          |
+ * | MADE     | the first touch, or        | its interfaces, held by `made`       | its interface object          |
+ * |          | d_family_make (an API that |                                      |                               |
+ * |          | needs one of its objects)  |                                      |                               |
  * | DETACHED | the realm retired, or the  | as before; drain releases `made`     | undefined, made for good      |
  * |          | binding drained            |                                      |                               |
  *
@@ -35,34 +38,72 @@
  * os64_dom_free), and every such name goes with the engine; the engine
  * never reads the record but to call its init. */
 
-typedef enum { D_GPU_METHOD, D_GPU_GETTER, D_GPU_GETSET, D_GPU_CONSTANT, D_GPU_STATIC_CONSTANT } DGpuMemberKind;
+typedef enum {
+    D_FAMILY_METHOD, D_FAMILY_GETTER, D_FAMILY_GETSET, D_FAMILY_CONSTANT, D_FAMILY_STATIC_CONSTANT
+} DFamilyMemberKind;
 typedef struct {
     const char *name;
-    DGpuMemberKind kind;
+    DFamilyMemberKind kind;
     int length;
     double value;          /* a constant's */
-} DGpuMember;
+    bool workers;          /* a dedicated worker's interface has it too */
+} DFamilyMember;
 typedef struct {
     const char *name, *parent;   /* parent: a row above, an interface every realm has, or NULL */
     int length;
     bool constructs;
     DFamilyId family;
-    int first, count;            /* its members in kGpuMembers */
-} DGpuInterface;
-#include "gpu_tables.inc"
+    bool workers;                /* a dedicated worker's global names it too */
+    int first, count;            /* its members in kFamilyMembers */
+} DFamilyInterface;
+#include "family_tables.inc"
 
-#define GPU_ROWS ((int)(sizeof(kGpuInterfaces) / sizeof(kGpuInterfaces[0])))
+#define FAMILY_ROWS ((int)(sizeof(kFamilyInterfaces) / sizeof(kFamilyInterfaces[0])))
 
 /* The members a family's interfaces answer for, each with its body; any
  * other member is called on an object that cannot exist here (no WebGL
  * context, no GPU device), so its receiver is refused as Chrome refuses
  * a member called on what is not its object. */
+#define VALUE_MEMBER(member, kind) ((member) | ((kind) << D_TRUSTED_KIND_SHIFT))
 static const struct {
     const char *interface, *member;
     JSCFunctionData *fn;
     int magic;
 } kBodies[] = {
     {"WebGLContextEvent", "statusMessage", d_webgl_context_event_member, 0},
+    {"TrustedHTML", "toJSON", d_trusted_member, VALUE_MEMBER(D_TRUSTED_M_TO_JSON, D_TRUSTED_HTML)},
+    {"TrustedHTML", "toString", d_trusted_member, VALUE_MEMBER(D_TRUSTED_M_TO_STRING, D_TRUSTED_HTML)},
+    {"TrustedScript", "toJSON", d_trusted_member, VALUE_MEMBER(D_TRUSTED_M_TO_JSON, D_TRUSTED_SCRIPT)},
+    {"TrustedScript", "toString", d_trusted_member, VALUE_MEMBER(D_TRUSTED_M_TO_STRING, D_TRUSTED_SCRIPT)},
+    {"TrustedScriptURL", "toJSON", d_trusted_member, VALUE_MEMBER(D_TRUSTED_M_TO_JSON, D_TRUSTED_SCRIPT_URL)},
+    {"TrustedScriptURL", "toString", d_trusted_member, VALUE_MEMBER(D_TRUSTED_M_TO_STRING, D_TRUSTED_SCRIPT_URL)},
+    {"TrustedTypePolicy", "name", d_trusted_member, D_TRUSTED_M_NAME},
+    {"TrustedTypePolicy", "createHTML", d_trusted_member, D_TRUSTED_M_CREATE_HTML},
+    {"TrustedTypePolicy", "createScript", d_trusted_member, D_TRUSTED_M_CREATE_SCRIPT},
+    {"TrustedTypePolicy", "createScriptURL", d_trusted_member, D_TRUSTED_M_CREATE_SCRIPT_URL},
+    {"TrustedTypePolicy", "createParserOptions", d_trusted_member, D_TRUSTED_M_CREATE_PARSER_OPTIONS},
+    {"TrustedTypePolicyFactory", "emptyHTML", d_trusted_member, D_TRUSTED_M_EMPTY_HTML},
+    {"TrustedTypePolicyFactory", "emptyScript", d_trusted_member, D_TRUSTED_M_EMPTY_SCRIPT},
+    {"TrustedTypePolicyFactory", "defaultPolicy", d_trusted_member, D_TRUSTED_M_DEFAULT_POLICY},
+    {"TrustedTypePolicyFactory", "createPolicy", d_trusted_member, D_TRUSTED_M_CREATE_POLICY},
+    {"TrustedTypePolicyFactory", "getAttributeType", d_trusted_member, D_TRUSTED_M_GET_ATTRIBUTE_TYPE},
+    {"TrustedTypePolicyFactory", "getPropertyType", d_trusted_member, D_TRUSTED_M_GET_PROPERTY_TYPE},
+    {"TrustedTypePolicyFactory", "getTypeMapping", d_trusted_member, D_TRUSTED_M_GET_TYPE_MAPPING},
+    {"TrustedTypePolicyFactory", "isHTML", d_trusted_member, D_TRUSTED_M_IS_HTML},
+    {"TrustedTypePolicyFactory", "isScript", d_trusted_member, D_TRUSTED_M_IS_SCRIPT},
+    {"TrustedTypePolicyFactory", "isScriptURL", d_trusted_member, D_TRUSTED_M_IS_SCRIPT_URL},
+    {"SecurityPolicyViolationEvent", "documentURI", d_spve_member, D_SPVE_DOCUMENT_URI},
+    {"SecurityPolicyViolationEvent", "referrer", d_spve_member, D_SPVE_REFERRER},
+    {"SecurityPolicyViolationEvent", "blockedURI", d_spve_member, D_SPVE_BLOCKED_URI},
+    {"SecurityPolicyViolationEvent", "violatedDirective", d_spve_member, D_SPVE_VIOLATED_DIRECTIVE},
+    {"SecurityPolicyViolationEvent", "effectiveDirective", d_spve_member, D_SPVE_EFFECTIVE_DIRECTIVE},
+    {"SecurityPolicyViolationEvent", "originalPolicy", d_spve_member, D_SPVE_ORIGINAL_POLICY},
+    {"SecurityPolicyViolationEvent", "disposition", d_spve_member, D_SPVE_DISPOSITION},
+    {"SecurityPolicyViolationEvent", "sourceFile", d_spve_member, D_SPVE_SOURCE_FILE},
+    {"SecurityPolicyViolationEvent", "statusCode", d_spve_member, D_SPVE_STATUS_CODE},
+    {"SecurityPolicyViolationEvent", "lineNumber", d_spve_member, D_SPVE_LINE_NUMBER},
+    {"SecurityPolicyViolationEvent", "columnNumber", d_spve_member, D_SPVE_COLUMN_NUMBER},
+    {"SecurityPolicyViolationEvent", "sample", d_spve_member, D_SPVE_SAMPLE},
 };
 
 static JSValue refused_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
@@ -75,19 +116,27 @@ static JSValue refused_member(JSContext *ctx, JSValueConst self, int argc, JSVal
 
 static int row_named(const char *name)
 {
-    for (int row = 0; row < GPU_ROWS; row++)
-        if (os64_strcmp(kGpuInterfaces[row].name, name) == 0) return row;
+    for (int row = 0; row < FAMILY_ROWS; row++)
+        if (os64_strcmp(kFamilyInterfaces[row].name, name) == 0) return row;
     return -1;
+}
+
+/* Whether `dom`'s global names row's interface: a dedicated worker's
+ * names only the rows the capture gives a worker. */
+static bool row_here(const os64_dom_t *dom, int row)
+{
+    return !d_is_worker(dom) || kFamilyInterfaces[row].workers;
 }
 
 static JSCFunction *constructor_of(const char *name)
 {
     if (os64_strcmp(name, "WebGLContextEvent") == 0) return d_webgl_context_event_construct;
+    if (os64_strcmp(name, "SecurityPolicyViolationEvent") == 0) return d_spve_construct;
     return NULL;
 }
 
-static int member_define(os64_dom_t *dom, JSContext *ctx, const DGpuInterface *row, JSValueConst prototype,
-                         JSValueConst interface, const DGpuMember *member)
+static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface *row, JSValueConst prototype,
+                         JSValueConst interface, const DFamilyMember *member)
 {
     JSCFunctionData *fn = refused_member;
     int magic = 0;
@@ -97,14 +146,14 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DGpuInterface *r
             magic = kBodies[i].magic;
         }
     switch (member->kind) {
-    case D_GPU_METHOD:
+    case D_FAMILY_METHOD:
         return d_method(dom, ctx, prototype, member->name, fn, member->length, magic);
-    case D_GPU_GETTER:
-    case D_GPU_GETSET:
-        return d_accessor(dom, ctx, prototype, member->name, fn, magic, member->kind == D_GPU_GETSET);
-    case D_GPU_CONSTANT:
-    case D_GPU_STATIC_CONSTANT:
-        return JS_DefinePropertyValueStr(ctx, member->kind == D_GPU_CONSTANT ? prototype : interface, member->name,
+    case D_FAMILY_GETTER:
+    case D_FAMILY_GETSET:
+        return d_accessor(dom, ctx, prototype, member->name, fn, magic, member->kind == D_FAMILY_GETSET);
+    case D_FAMILY_CONSTANT:
+    case D_FAMILY_STATIC_CONSTANT:
+        return JS_DefinePropertyValueStr(ctx, member->kind == D_FAMILY_CONSTANT ? prototype : interface, member->name,
                                          JS_NewFloat64(ctx, member->value), JS_PROP_ENUMERABLE) < 0 ? -1 : 0;
     }
     return -1;
@@ -159,7 +208,7 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DGpuInterface *r
  * 2r + 1. 0, or -1 with an exception pending. */
 static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, int row, bool entry)
 {
-    const DGpuInterface *r = &kGpuInterfaces[row];
+    const DFamilyInterface *r = &kFamilyInterfaces[row];
     JSValue prototype, parent_interface = JS_UNDEFINED;
     if (r->parent == NULL) {
         prototype = JS_NewObject(ctx);
@@ -183,9 +232,12 @@ static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, in
                              r->constructs ? constructor_of(r->name) : NULL, prototype, parent_interface);
     JS_FreeValue(ctx, parent_interface);
     bool failed = d_value_failed(ctx, entry, interface);
-    for (int i = 0; !failed && i < r->count; i++)
-        failed = d_step_failed(ctx, entry,
-                               member_define(dom, ctx, r, prototype, interface, &kGpuMembers[r->first + i]));
+    bool worker = d_is_worker(dom);
+    for (int i = 0; !failed && i < r->count; i++) {
+        const DFamilyMember *member = &kFamilyMembers[r->first + i];
+        if (!worker || member->workers)
+            failed = d_step_failed(ctx, entry, member_define(dom, ctx, r, prototype, interface, member));
+    }
     if (failed) {
         JS_FreeValue(ctx, interface);
         JS_FreeValue(ctx, prototype);
@@ -216,8 +268,9 @@ static int family_make(os64_dom_t *dom, JSContext *ctx, DFamily *family)
         JS_FreeValue(ctx, made);
         return -1;
     }
-    for (int row = 0; row < GPU_ROWS; row++) {
-        if (kGpuInterfaces[row].family == family->id && interface_make(dom, ctx, made, row, entry) < 0) {
+    for (int row = 0; row < FAMILY_ROWS; row++) {
+        if (kFamilyInterfaces[row].family == family->id && row_here(dom, row) &&
+            interface_make(dom, ctx, made, row, entry) < 0) {
             JS_FreeValue(ctx, made);
             return -1;
         }
@@ -240,16 +293,22 @@ static JSValue family_init(JSContext *ctx, JSValueConst obj, JSAtom atom, JSAuto
     if (name == NULL) return JS_EXCEPTION;
     int row = row_named(name);
     JS_FreeCString(ctx, name);
-    if (row < 0 || kGpuInterfaces[row].family != family->id)
+    if (row < 0 || kFamilyInterfaces[row].family != family->id || !row_here(dom, row))
         return JS_ThrowInternalError(ctx, "a family's name is not its own");
     if (family->made == NULL && family_make(dom, ctx, family) < 0) return JS_EXCEPTION;
     return JS_GetPropertyUint32(ctx, family->made->value, (uint32_t)(2 * row));
 }
 
+int d_family_make(os64_dom_t *dom, JSContext *ctx, DFamilyId id)
+{
+    DFamily *family = &dom->families[id];
+    return family->made != NULL ? 0 : family_make(dom, ctx, family);
+}
+
 JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name)
 {
     int row = row_named(name);
-    DFamily *family = row >= 0 ? &dom->families[kGpuInterfaces[row].family] : NULL;
+    DFamily *family = row >= 0 && row_here(dom, row) ? &dom->families[kFamilyInterfaces[row].family] : NULL;
     if (family == NULL || family->made == NULL)
         return JS_ThrowInternalError(ctx, "%s is not made", name);
     return JS_GetPropertyUint32(ctx, family->made->value, (uint32_t)(2 * row + 1));
@@ -266,10 +325,11 @@ int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->family_event_interface == NULL) return -1;
     for (int id = 0; id < D_FAMILY_COUNT; id++)
         dom->families[id] = (DFamily){.host = {family_init}, .dom = dom, .id = (DFamilyId)id};
-    for (int row = 0; row < GPU_ROWS; row++) {
-        JSAtom atom = JS_NewAtom(ctx, kGpuInterfaces[row].name);
+    for (int row = 0; row < FAMILY_ROWS; row++) {
+        if (!row_here(dom, row)) continue;
+        JSAtom atom = JS_NewAtom(ctx, kFamilyInterfaces[row].name);
         if (atom == JS_ATOM_NULL) return -1;
-        int result = JS_DefineAutoInitHostProperty(ctx, global, atom, &dom->families[kGpuInterfaces[row].family].host,
+        int result = JS_DefineAutoInitHostProperty(ctx, global, atom, &dom->families[kFamilyInterfaces[row].family].host,
                                                    JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         JS_FreeAtom(ctx, atom);
         if (result < 0) return -1;

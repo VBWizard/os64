@@ -296,7 +296,10 @@ static JSValue insert_adjacent(os64_dom_t *dom, JSContext *ctx, const os64_html_
             element = NULL;
         }
         if (element != NULL) result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, element, NULL);
-    } else if (d_string(dom, ctx, argv[1], &text)) {
+    } else if (magic == D_ADJACENT_HTML
+                   /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 3). */
+                   ? d_trusted_string(dom, ctx, argv[1], D_TRUSTED_HTML, "Element insertAdjacentHTML", &text)
+                   : d_string(dom, ctx, argv[1], &text)) {
         result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, NULL, &text);
     }
     d_string_free(dom, &text);
@@ -550,7 +553,12 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
         return set_attribute(dom, ctx, self, name, digits, os64_strlen(digits), false);
     }
     DString text = {0};
-    if (!d_string(dom, ctx, value, &text)) return JS_EXCEPTION;
+    /* A script's src is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
+     * 17). */
+    bool converted = magic == R_URL && is_html(self, OS64_HTML_TAG_SCRIPT)
+        ? d_trusted_string(dom, ctx, value, D_TRUSTED_SCRIPT_URL, "HTMLScriptElement src", &text)
+        : d_string(dom, ctx, value, &text);
+    if (!converted) return JS_EXCEPTION;
     JSValue result = set_attribute(dom, ctx, self, name, text.data, text.length, false);
     d_string_free(dom, &text);
     return result;

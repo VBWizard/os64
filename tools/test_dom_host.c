@@ -434,6 +434,7 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_sheet_rules.inc"
 #include "test_dom_script_inside.inc"
 #include "test_dom_gpu.inc"
+#include "test_dom_tt.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -1519,6 +1520,7 @@ int main(int argc, char **argv)
     if(dom_part("members")){dom_members_cases();}
     if(dom_part("name-only")){dom_name_only_cases();}
     if(dom_part("gpu")){dom_gpu_cases();}
+    if(dom_part("tt")){dom_tt_cases();}
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}
     if(dom_part("pointer")){dom_pointer_cases();}

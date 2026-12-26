@@ -341,11 +341,23 @@ static const DModernRow kModern[] = {
      (const char *const[]){"EventTarget", NULL}},
     /* The families (families.c), after the targets row, which reads every
      * global's value and so would make each family; a family's parents
-     * come from its own table. */
+     * come from its own table, and so does which names a worker has. */
     {(const char *const[]){"WebGLObject", "WebGLBuffer", "WebGLFramebuffer", "WebGLProgram", "WebGLQuery",
                            "WebGLRenderbuffer", "WebGLSampler", "WebGLShader", "WebGLSync", "WebGLTexture",
-                           "WebGLTransformFeedback", "WebGLVertexArrayObject", "WebGLContextEvent", NULL},
-     d_families_install, kSame},
+                           "WebGLTransformFeedback", "WebGLVertexArrayObject", "WebGLContextEvent", "TrustedHTML",
+                           "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy", "TrustedTypePolicyFactory",
+                           "TrustedHTMLParserOptions", "SecurityPolicyViolationEvent", NULL},
+     d_families_install,
+     (const char *const[]){"WebGLObject", "WebGLBuffer", "WebGLFramebuffer", "WebGLProgram", "WebGLQuery",
+                           "WebGLRenderbuffer", "WebGLSampler", "WebGLShader", "WebGLSync", "WebGLTexture",
+                           "WebGLTransformFeedback", "WebGLVertexArrayObject", "WebGLContextEvent", "TrustedHTML",
+                           "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy", "TrustedTypePolicyFactory",
+                           "SecurityPolicyViolationEvent", NULL}},
+    /* Trusted Types (trusted_types.c): the `trustedTypes` getter, whose
+     * first call makes the family the row above named, and the engine's
+     * eval hook. A worker's getter is moved to WorkerGlobalScope.prototype
+     * (d_worker_scope_settle). */
+    {(const char *const[]){"trustedTypes", NULL}, d_trusted_types_install, kSame},
     /* MutationObserver and MutationRecord (CUSTOM_ELEMENTS.md, the third
      * cut), fed by the document's listener the custom elements row installs. */
     {(const char *const[]){"MutationObserver", "MutationRecord", NULL}, d_observers_install, NULL},

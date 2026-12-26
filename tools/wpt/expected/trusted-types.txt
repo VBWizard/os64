@@ -1,0 +1,1355 @@
+# WPT's trusted-types in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh trusted-types --update
+# rewrites [passing].
+[required]
+# Nothing is enforced on this branch (DEBTS.md, "Trusted Types: the API is
+# present and nothing is enforced"), so [passing] holds two kinds of pass.
+# A page that sends a Trusted Types policy (a .headers sidecar, or a <meta>
+# Content-Security-Policy naming trusted-types or require-trusted-types-for)
+# runs here without it, and its passes are not a claim: enforcement takes
+# those pages again from nothing. The passes on pages that send no policy
+# are the claim. TRUSTED_TYPES.md § 1.2 says how both are taken.
+[excluded]
+[passing]
+DOMParser-parseFromString.html	document.innerText = null.
+DOMParser-parseFromString.html	document.innerText assigned via policy (successful HTML transformation).
+DedicatedWorker-constructor.https.html	Create Worker via ScriptTestUrl
+DedicatedWorker-eval.html	eval(TrustedScript) in dedicated worker
+DedicatedWorker-eval.html	eval(string) with default policy in dedicated worker
+DedicatedWorker-eval.html	indirect eval(TrustedScript) in dedicated worker
+DedicatedWorker-eval.html	indirect eval(string) with default policy in dedicated worker
+DedicatedWorker-importScripts.html	importScripts with TrustedScriptURL works in dedicated worker
+DedicatedWorker-importScripts.html	importScripts with two URLs, both trusted, in dedicated worker
+Document-write-appending-line-feed.html	document.write() with TrustedHTML arguments only.
+Document-write-appending-line-feed.html	document.writeln() with TrustedHTML arguments only.
+Document-write.html	document.write with html assigned via policy (successful transformation).
+Document-write.html	document.write(String, String)
+Document-write.html	document.write(TrustedHTML, String)
+Document-write.html	document.write(TrustedHTML, TrustedHTML)
+Document-write.html	document.writeln with html assigned via policy (successful transformation).
+Document-write.html	document.writeln(String, String)
+Document-write.html	document.writeln(TrustedHTML, String)
+Document-write.html	document.writeln(TrustedHTML, TrustedHTML)
+Element-insertAdjacentHTML.html	insertAdjacentHTML with html assigned via policy (successful HTML transformation).
+Element-setAttribute.html	a.rel accepts null
+Element-setAttribute.html	a.rel accepts strings
+Element-setAttribute.html	iframe.srcdoc assigned via policy (successful HTML transformation)
+Element-setAttribute.html	script.src assigned via policy (successful ScriptURL transformation)
+Element-setAttribute.html	script.src assigned via policy (successful script transformation)
+Element-setAttributeNS.html	Element.setAttributeNS accepts a URL on <svg:image xlink:href/>
+Element-setAttributeNS.html	Element.setAttributeNS assigned via policy (successful HTML transformation)
+Element-setAttributeNS.html	Element.setAttributeNS assigned via policy (successful Script transformation)
+Element-setAttributeNS.html	Element.setAttributeNS assigned via policy (successful ScriptURL transformation)
+Element-toggleAttribute.html	TT should not interfere with toggleAttribute on an event handler
+Element-toggleAttribute.html	TT should not interfere with toggleAttribute on an iframe srcdoc
+GlobalEventHandlers-onclick.html	a.setAttribute('onclick') sets a trusted script.
+HTMLElement-generic.html	TT disabled: div.innerHTML\n            = String on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: div.innerHTML\n            = String on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: div.innerHTML\n            = TrustedHTML on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: div.innerHTML\n            = TrustedHTML on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: iframe.srcdoc\n            = String on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: iframe.srcdoc\n            = String on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: iframe.srcdoc\n            = TrustedHTML on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: iframe.srcdoc\n            = TrustedHTML on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.innerText\n            = String on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.innerText\n            = String on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.innerText\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.innerText\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.src\n            = String on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.src\n            = String on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.src\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.src\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.textContent\n            = String on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.textContent\n            = String on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.textContent\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.textContent\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.text\n            = String on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.text\n            = String on a\n            non-connected element\n            
+HTMLElement-generic.html	TT disabled: script.text\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT disabled: script.text\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT enabled: div.innerHTML\n            = TrustedHTML on a\n            connected element\n            
+HTMLElement-generic.html	TT enabled: div.innerHTML\n            = TrustedHTML on a\n            connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: div.innerHTML\n            = TrustedHTML on a\n            non-connected element\n            
+HTMLElement-generic.html	TT enabled: div.innerHTML\n            = TrustedHTML on a\n            non-connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: iframe.srcdoc\n            = TrustedHTML on a\n            connected element\n            
+HTMLElement-generic.html	TT enabled: iframe.srcdoc\n            = TrustedHTML on a\n            connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: iframe.srcdoc\n            = TrustedHTML on a\n            non-connected element\n            
+HTMLElement-generic.html	TT enabled: iframe.srcdoc\n            = TrustedHTML on a\n            non-connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: script.innerText\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT enabled: script.innerText\n            = TrustedScript on a\n            connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: script.innerText\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT enabled: script.innerText\n            = TrustedScript on a\n            non-connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: script.textContent\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT enabled: script.textContent\n            = TrustedScript on a\n            connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: script.textContent\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT enabled: script.textContent\n            = TrustedScript on a\n            non-connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            connected element\n            
+HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            non-connected element\n            
+HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            non-connected element\n            after removing the "require-trusted-types-for 'script' directive
+Node-multiple-arguments-tt-enforced.html	after('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after('createScript';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after('createScript';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after('mixed';,'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after('mixed';,'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after('plain text';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after('plain text';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after([object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after([object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after([object Text],'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after([object Text],'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	after([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	after([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append('createScript';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append('createScript';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append('mixed';,'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append('mixed';,'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append('plain text';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append('plain text';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append([object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append([object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append([object Text],'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append([object Text],'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	append([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	append([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before('createScript';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before('createScript';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before('mixed';,'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before('mixed';,'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before('plain text';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before('plain text';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before([object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before([object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before([object Text],'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before([object Text],'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	before([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	before([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('createScript';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('createScript';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('mixed';,'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('mixed';,'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('plain text';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend('plain text';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend([object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend([object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend([object Text],'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend([object Text],'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	prepend([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	prepend([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('createScript';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('createScript';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('mixed';,'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('mixed';,'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('plain text';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith('plain text';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith([object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith([object Text]) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith([object Text],'script';) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith([object Text],'script';) on <script> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments-tt-enforced.html	replaceWith([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments.html	after('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments.html	after('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments.html	after('createScript';) on <div> should pass
+Node-multiple-arguments.html	after('createScript';) on <script> should pass
+Node-multiple-arguments.html	after('mixed';,'script';) on <div> should pass
+Node-multiple-arguments.html	after('mixed';,'script';) on <script> should pass
+Node-multiple-arguments.html	after('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments.html	after('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments.html	after('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments.html	after('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments.html	after('plain text';) on <div> should pass
+Node-multiple-arguments.html	after('plain text';) on <script> should pass
+Node-multiple-arguments.html	after([object Text]) on <div> should pass
+Node-multiple-arguments.html	after([object Text]) on <script> should pass
+Node-multiple-arguments.html	after([object Text],'script';) on <div> should pass
+Node-multiple-arguments.html	after([object Text],'script';) on <script> should pass
+Node-multiple-arguments.html	after([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments.html	after([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments.html	append('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments.html	append('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments.html	append('createScript';) on <div> should pass
+Node-multiple-arguments.html	append('createScript';) on <script> should pass
+Node-multiple-arguments.html	append('mixed';,'script';) on <div> should pass
+Node-multiple-arguments.html	append('mixed';,'script';) on <script> should pass
+Node-multiple-arguments.html	append('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments.html	append('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments.html	append('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments.html	append('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments.html	append('plain text';) on <div> should pass
+Node-multiple-arguments.html	append('plain text';) on <script> should pass
+Node-multiple-arguments.html	append([object Text]) on <div> should pass
+Node-multiple-arguments.html	append([object Text]) on <script> should pass
+Node-multiple-arguments.html	append([object Text],'script';) on <div> should pass
+Node-multiple-arguments.html	append([object Text],'script';) on <script> should pass
+Node-multiple-arguments.html	append([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments.html	append([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments.html	before('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments.html	before('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments.html	before('createScript';) on <div> should pass
+Node-multiple-arguments.html	before('createScript';) on <script> should pass
+Node-multiple-arguments.html	before('mixed';,'script';) on <div> should pass
+Node-multiple-arguments.html	before('mixed';,'script';) on <script> should pass
+Node-multiple-arguments.html	before('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments.html	before('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments.html	before('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments.html	before('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments.html	before('plain text';) on <div> should pass
+Node-multiple-arguments.html	before('plain text';) on <script> should pass
+Node-multiple-arguments.html	before([object Text]) on <div> should pass
+Node-multiple-arguments.html	before([object Text]) on <script> should pass
+Node-multiple-arguments.html	before([object Text],'script';) on <div> should pass
+Node-multiple-arguments.html	before([object Text],'script';) on <script> should pass
+Node-multiple-arguments.html	before([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments.html	before([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments.html	prepend('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments.html	prepend('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments.html	prepend('createScript';) on <div> should pass
+Node-multiple-arguments.html	prepend('createScript';) on <script> should pass
+Node-multiple-arguments.html	prepend('mixed';,'script';) on <div> should pass
+Node-multiple-arguments.html	prepend('mixed';,'script';) on <script> should pass
+Node-multiple-arguments.html	prepend('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments.html	prepend('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments.html	prepend('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments.html	prepend('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments.html	prepend('plain text';) on <div> should pass
+Node-multiple-arguments.html	prepend('plain text';) on <script> should pass
+Node-multiple-arguments.html	prepend([object Text]) on <div> should pass
+Node-multiple-arguments.html	prepend([object Text]) on <script> should pass
+Node-multiple-arguments.html	prepend([object Text],'script';) on <div> should pass
+Node-multiple-arguments.html	prepend([object Text],'script';) on <script> should pass
+Node-multiple-arguments.html	prepend([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments.html	prepend([object Text],[object Text]) on <script> should pass
+Node-multiple-arguments.html	replaceWith('createScript #1';,'#2;') on <div> should pass
+Node-multiple-arguments.html	replaceWith('createScript #1';,'#2;') on <script> should pass
+Node-multiple-arguments.html	replaceWith('createScript';) on <div> should pass
+Node-multiple-arguments.html	replaceWith('createScript';) on <script> should pass
+Node-multiple-arguments.html	replaceWith('mixed';,'script';) on <div> should pass
+Node-multiple-arguments.html	replaceWith('mixed';,'script';) on <script> should pass
+Node-multiple-arguments.html	replaceWith('mixed';,[object Text]) on <div> should pass
+Node-multiple-arguments.html	replaceWith('mixed';,[object Text]) on <script> should pass
+Node-multiple-arguments.html	replaceWith('plain text #1';,'plain text #2';) on <div> should pass
+Node-multiple-arguments.html	replaceWith('plain text #1';,'plain text #2';) on <script> should pass
+Node-multiple-arguments.html	replaceWith('plain text';) on <div> should pass
+Node-multiple-arguments.html	replaceWith('plain text';) on <script> should pass
+Node-multiple-arguments.html	replaceWith([object Text]) on <div> should pass
+Node-multiple-arguments.html	replaceWith([object Text]) on <script> should pass
+Node-multiple-arguments.html	replaceWith([object Text],'script';) on <div> should pass
+Node-multiple-arguments.html	replaceWith([object Text],'script';) on <script> should pass
+Node-multiple-arguments.html	replaceWith([object Text],[object Text]) on <div> should pass
+Node-multiple-arguments.html	replaceWith([object Text],[object Text]) on <script> should pass
+Range-createContextualFragment.html	range.createContextualFragment assigned via policy (successful HTML transformation).
+ServiceWorkerContainer-register-from-DedicatedWorker.https.html	WorkerNavigator exposed in dedicated worker
+ServiceWorkerContainer-register.https.html	Block ServiceWorker creation via String
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on div.bla.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on div.onclick.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on div.src.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on div.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on iframe.bla.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on iframe.onclick.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on iframe.src.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on iframe.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on script.bla.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on script.onclick.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on script.src.
+TrustedType-AttributeNodes.html	Set attribute via NamedNodeMap.setNamedItem on script.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on div.bla.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on div.src.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on div.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on iframe.bla.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on iframe.src.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on iframe.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on script.bla.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on script.src.
+TrustedType-AttributeNodes.html	Set attribute via attribute node on script.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on div.bla.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on div.onclick.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on div.src.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on div.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on iframe.bla.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on iframe.onclick.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on iframe.src.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on iframe.srcdoc.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on script.bla.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on script.onclick.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on script.src.
+TrustedType-AttributeNodes.html	Set attribute via attributenode.value on script.srcdoc.
+TrustedTypePolicy-CSP-wildcard.html	CSP supports wildcards.
+TrustedTypePolicy-createXXX.html	Attributes without type constraints will work as before.
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML0 (TrustedHTML: s => s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML1 (TrustedHTML: s => null)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML2 (TrustedHTML: s => "well, " + s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML3 (TrustedHTML: s => { throw new Error() })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML4 (TrustedHTML: callback_to_capture_this(s) {\n      return String(this);\n    })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML5 (TrustedHTML: s => { aGlobalVarForSideEffectTesting = s; return s })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML6 (TrustedHTML: s => aGlobalVarForSideEffectTesting + s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML7 (TrustedHTML: function bound aGlobalFunction() {\n    [native code]\n})
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedHTML8 (TrustedHTML: s => aGlobalFunction(s))
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript0 (TrustedScript: s => s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript1 (TrustedScript: s => null)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript2 (TrustedScript: s => "well, " + s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript3 (TrustedScript: s => { throw new Error() })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript4 (TrustedScript: callback_to_capture_this(s) {\n      return String(this);\n    })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript5 (TrustedScript: s => { aGlobalVarForSideEffectTesting = s; return s })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript6 (TrustedScript: s => aGlobalVarForSideEffectTesting + s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript7 (TrustedScript: function bound aGlobalFunction() {\n    [native code]\n})
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScript8 (TrustedScript: s => aGlobalFunction(s))
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL0 (TrustedScriptURL: s => s)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL1 (TrustedScriptURL: s => null)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL2 (TrustedScriptURL: s => s + "#duck")
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL3 (TrustedScriptURL: s => { throw new Error() })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL4 (TrustedScriptURL: callback_to_capture_this(s) {\n      return String(this);\n    })
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL5 (TrustedScriptURL: s => s + "#" + aGlobalVarForSideEffectTesting)
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL6 (TrustedScriptURL: function bound anotherGlobalFunction() {\n    [native code]\n})
+TrustedTypePolicy-createXXX.html	TestPolicyTrustedScriptURL7 (TrustedScriptURL: s => anotherGlobalFunction(s))
+TrustedTypePolicy-createXXX.html	calling undefined callbacks throws
+TrustedTypePolicy-createXXX.html	trustedTypes.createPolicy(.., null) creates empty policy.
+TrustedTypePolicyFactory-constants.html	trustedTypes.emptyHTML cannot be redefined via defineProperty.
+TrustedTypePolicyFactory-constants.html	trustedTypes.emptyHTML cannot be redefined.
+TrustedTypePolicyFactory-constants.html	trustedTypes.emptyHTML returns the intended value.
+TrustedTypePolicyFactory-constants.html	trustedTypes.emptyScript cannot be redefined via defineProperty.
+TrustedTypePolicyFactory-constants.html	trustedTypes.emptyScript cannot be redefined.
+TrustedTypePolicyFactory-constants.html	trustedTypes.emptyScript returns the intended value.
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	Arbitrary number of arguments
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	createHTML defined - calling undefined callbacks throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	createScript defined - calling undefined callbacks throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	createScriptURL defined - calling undefined callbacks throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html - calling undefined callback throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = callback that throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = identity function
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = identity function, global string changed
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = null
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = string + global string
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = this bound to an object
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	html = this without bind
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script - calling undefined callback throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = callback that throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = identity function
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = identity function, global string changed
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = null
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = string + global string
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = this bound to an object
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script = this without bind
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url - calling undefined callback throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = callback that throws
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = identity function
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = identity function, global string changed
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = null
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = string + global string
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = this bound to an object
+TrustedTypePolicyFactory-createPolicy-createXYZTests.html	script_url = this without bind
+TrustedTypePolicyFactory-createPolicy-cspTests-case.html	Can create a second policy with name 'SomeName'
+TrustedTypePolicyFactory-createPolicy-cspTests-case.html	Can create policy with name 'SomeName'
+TrustedTypePolicyFactory-createPolicy-cspTests-none-none-name.html	Can create policy with name 'SomeName'
+TrustedTypePolicyFactory-createPolicy-cspTests-none-skip.html	Can create a second policy with name 'SomeName'
+TrustedTypePolicyFactory-createPolicy-cspTests-none-skip.html	Can create policy with name 'SomeName'
+TrustedTypePolicyFactory-createPolicy-cspTests-none-skip.html	Can create policy with name 'default'
+TrustedTypePolicyFactory-createPolicy-cspTests-wildcard.html	Wildcard given - policy creation works
+TrustedTypePolicyFactory-createPolicy-cspTests.html	Allowed-name policy creation works.
+TrustedTypePolicyFactory-createPolicy-cspTests.html	Another allowed-name policy creation works.
+TrustedTypePolicyFactory-createPolicy-non-tt-policy-name.html	Creating an empty policy name works.
+TrustedTypePolicyFactory-createPolicy-non-tt-policy-name.html	Creating policy names containing a non-ASCII BMP character works.
+TrustedTypePolicyFactory-createPolicy-non-tt-policy-name.html	Creating policy names containing a non-BMP character works.
+TrustedTypePolicyFactory-createPolicy-non-tt-policy-name.html	Creating policy names made of a single ASCII character works.
+TrustedTypePolicyFactory-createPolicy-non-tt-policy-name.html	Creating policy names made of multiple ASCII characters works.
+TrustedTypePolicyFactory-createPolicy-unenforced.html	Duplicate policy names should be tolerated (unless in enforcing mode)
+TrustedTypePolicyFactory-defaultPolicy.html	defaultPolicy is a read-only property
+TrustedTypePolicyFactory-defaultPolicy.html	defaultPolicy returns the correct default policy
+TrustedTypePolicyFactory-defaultPolicy.html	defaultPolicy with no default created is not an error
+TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType html script[href]
+TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType svg script[href]
+TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType svg script[href] other href
+TrustedTypePolicyFactory-getAttributeType-svg.html	trustedTypes.getAttributeType svg script[href] xlink href
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "DIV",\n          "data-onclick",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "DIV",\n          "onclick",\n          "http://www.w3.org/1999/xhtml",\n          "https://example.com/namespace") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "DIV",\n          "onclick",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "TrustedScript"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "DIV",\n          "ondoesnotexist",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "DIV",\n          "src",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "DIV",\n          "srcdoc",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "IFRAME",\n          "data-srcdoc",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "IFRAME",\n          "srcdoc",\n          "http://www.w3.org/1999/xhtml",\n          "https://example.com/namespace") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "IFRAME",\n          "srcdoc",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "TrustedHTML"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "SCRIPT",\n          "data-src",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "SCRIPT",\n          "href",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "SCRIPT",\n          "src",\n          "http://www.w3.org/1999/xhtml",\n          "https://example.com/namespace") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "SCRIPT",\n          "src",\n          "http://www.w3.org/1999/xhtml",\n          "null") == "TrustedScriptURL"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "foo",\n          "onmouseup",\n          "https://example.com/namespace",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "g",\n          "href",\n          "http://www.w3.org/2000/svg",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "g",\n          "ondblclick",\n          "http://www.w3.org/2000/svg",\n          "null") == "TrustedScript"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "iframe",\n          "srcdoc",\n          "https://example.com/namespace",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "mrow",\n          "onmousedown",\n          "http://www.w3.org/1998/Math/MathML",\n          "null") == "TrustedScript"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "script",\n          "href",\n          "http://www.w3.org/2000/svg",\n          "http://www.w3.org/1999/xlink") == "TrustedScriptURL"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "script",\n          "href",\n          "http://www.w3.org/2000/svg",\n          "https://example.com/namespace") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "script",\n          "href",\n          "http://www.w3.org/2000/svg",\n          "null") == "TrustedScriptURL"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "script",\n          "src",\n          "http://www.w3.org/2000/svg",\n          "null") == "null"
+TrustedTypePolicyFactory-getAttributeType.html	getAttributeType(\n          "script",\n          "src",\n          "https://example.com/namespace",\n          "null") == "null"
+TrustedTypePolicyFactory-getPropertyType.tentative.html	ASCII case-insensitivity of tag name and attribute parameters
+TrustedTypePolicyFactory-getPropertyType.tentative.html	IFRAME.SRCDOC is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	IFRAME.srcDoc is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	IFRAME.srcdoc is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	IFRAME[SRCDOC] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	IFRAME[srcDoc] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	IFRAME[srcdoc] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getAttributeType tests adapted from w3c/trusted-types polyfill
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getAttributeType with explicit elementNs and attrNs parameters
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getAttributeType with qualified attribute name
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getPropertyType tests adapted from w3c/trusted-types polyfill
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getPropertyType vs getAttributeType for event handler.
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getPropertyType with an explicit elementNs parameter
+TrustedTypePolicyFactory-getPropertyType.tentative.html	getPropertyType/getAttributeType with explicit null elementNs/attrNs
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iFrAmE.SRCDOC is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iFrAmE.srcDoc is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iFrAmE.srcdoc is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iFrAmE[SRCDOC] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iFrAmE[srcDoc] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iFrAmE[srcdoc] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iframe.SRCDOC is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iframe.srcDoc is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iframe.srcdoc is maybe defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iframe[SRCDOC] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iframe[srcDoc] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	iframe[srcdoc] is defined
+TrustedTypePolicyFactory-getPropertyType.tentative.html	sanity check trustedTypes.getAttributeType.
+TrustedTypePolicyFactory-getPropertyType.tentative.html	sanity check trustedTypes.getPropertyType for the HTML script element.
+TrustedTypePolicyFactory-isXXX.html	TrustedTypePolicyFactory.isHTML requires the object to be created via policy.
+TrustedTypePolicyFactory-isXXX.html	TrustedTypePolicyFactory.isScript requires the object to be created via policy.
+TrustedTypePolicyFactory-isXXX.html	TrustedTypePolicyFactory.isScriptURL requires the object to be created via policy.
+TrustedTypePolicyFactory-isXXX.html	TrustedTypePolicyFactory.isXXX should accept anything without throwing.
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on b.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on b.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on b.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on b.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on b.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on b.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on madeup.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on madeup.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on madeup.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on madeup.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on madeup.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedHTML on madeup.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.setAttribute(onclick,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on b.setAttribute(onerror,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.setAttribute(onclick,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScript on madeup.setAttribute(onerror,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on b.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on b.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on b.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on b.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on b.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on b.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on madeup.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on madeup.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on madeup.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on madeup.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on madeup.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of TrustedScriptURL on madeup.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on b.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on b.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on b.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on b.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on b.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on b.setAttribute(madeup,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on madeup.id
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on madeup.madeup
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on madeup.onclick
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on madeup.onerror
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on madeup.setAttribute(id,..)
+TrustedTypePolicyFactory-metadata.tentative.html	Test assignment of string on madeup.setAttribute(madeup,..)
+Window-TrustedTypes.html	factory = window.trustedTypes
+Window-TrustedTypes.html	factory construction fails
+block-Document-execCommand.html	Document.execCommand("insertHTML") throws.
+block-string-assignment-to-DOMParser-parseFromString.html	'document.innerText = null' assigned via default policy does not throw
+block-string-assignment-to-DOMParser-parseFromString.html	document.innerText assigned via policy (successful HTML transformation).
+block-string-assignment-to-Document-parseHTMLUnsafe.html	'Document.parseHTMLUnsafe(null)' assigned via default policy does not throw
+block-string-assignment-to-Document-parseHTMLUnsafe.html	Document.parseHTMLUnsafe assigned via policy (successful HTML transformation).
+block-string-assignment-to-Document-write.html	`document.write` passes the correct sink string to the default policy
+block-string-assignment-to-Document-write.html	`document.writeln` passes the correct sink string to the default policy
+block-string-assignment-to-Document-write.html	document.write with html assigned via policy (successful URL transformation).
+block-string-assignment-to-Document-write.html	document.write with multiple trusted arguments.
+block-string-assignment-to-Document-write.html	document.writeln with html assigned via policy (successful URL transformation).
+block-string-assignment-to-Document-write.html	document.writeln with multiple trusted arguments.
+block-string-assignment-to-Element-insertAdjacentHTML.html	`insertAdjacentHTML(null)` assigned via default policy does not throw.
+block-string-assignment-to-Element-insertAdjacentHTML.html	insertAdjacentHTML with html assigned via policy (successful HTML transformation).
+block-string-assignment-to-Element-insertAdjacentHTML.html	insertAdjacentHTML(TrustedHTML) throws SyntaxError DOMException when position invalid.
+block-string-assignment-to-Element-outerHTML.html	`outerHTML = null` assigned via default policy does not throw
+block-string-assignment-to-Element-setAttribute.html	a.rel accepts a Trusted Type
+block-string-assignment-to-Element-setAttribute.html	a.rel accepts null
+block-string-assignment-to-Element-setAttribute.html	a.rel accepts strings
+block-string-assignment-to-Element-setAttributeNS.html	Assigning TrustedScriptURL to <svg:script xlink:href=...> works
+block-string-assignment-to-Element-setAttributeNS.html	Check `setAttributeNS` allows setting non-trusted string for non-lowercase attribute "HREF" (ns=http://www.w3.org/1999/xlink) for "script" element (ns=http://www.w3.org/2000/svg).
+block-string-assignment-to-Element-setAttributeNS.html	Check `setAttributeNS` allows setting non-trusted string for non-lowercase attribute "HREF" (ns=null) for "script" element (ns=http://www.w3.org/2000/svg).
+block-string-assignment-to-Element-setAttributeNS.html	Check `setAttributeNS` allows setting non-trusted string for non-lowercase attribute "SRC" (ns=null) for "script" element (ns=http://www.w3.org/1999/xhtml).
+block-string-assignment-to-Element-setAttributeNS.html	Check `setAttributeNS` allows setting non-trusted string for non-lowercase attribute "SRCDOC" (ns=null) for "iframe" element (ns=http://www.w3.org/1999/xhtml).
+block-string-assignment-to-Element-setAttributeNS.html	Element.setAttributeNS accepts null for non-specced accessor
+block-string-assignment-to-Element-setAttributeNS.html	Element.setAttributeNS accepts untrusted string for non-specced accessor
+block-string-assignment-to-Element-setAttributeNS.html	Element.setAttributeNS assigned via policy (successful HTML transformation)
+block-string-assignment-to-Element-setAttributeNS.html	Element.setAttributeNS assigned via policy (successful Script transformation)
+block-string-assignment-to-Element-setAttributeNS.html	Element.setAttributeNS assigned via policy (successful ScriptURL transformation)
+block-string-assignment-to-Element-setHTMLUnsafe.html	element.setHTMLUnsafe(html) assigned via policy (successful HTML transformation).
+block-string-assignment-to-HTMLIFrameElement-srcdoc.html	`iframe.srcdoc = null` assigned via default policy does not throw
+block-string-assignment-to-HTMLIFrameElement-srcdoc.html	iframe.srcdoc assigned via policy (successful HTML transformation).
+block-string-assignment-to-Range-createContextualFragment.html	`range.createContextualFragment(null)` assigned via default policy does not throw.
+block-string-assignment-to-Range-createContextualFragment.html	range.createContextualFragment assigned via policy (successful HTML transformation).
+block-string-assignment-to-ShadowRoot-innerHTML.html	`shadowRoot.innerHTML = string` assigned via default policy does not throw
+block-string-assignment-to-ShadowRoot-innerHTML.html	shadowRoot.innerHTML = html assigned via policy (successful HTML transformation).
+block-string-assignment-to-ShadowRoot-setHTMLUnsafe.html	`shadowRoot.setHTMLUnsafe(string)` assigned via default policy does not throw
+block-string-assignment-to-ShadowRoot-setHTMLUnsafe.html	shadowRoot.setHTMLUnsafe(html) assigned via policy (successful HTML transformation).
+block-string-assignment-to-attribute-via-attribute-node.html	Sanity check: Setting non-TT attributes still works.
+block-string-assignment-to-text-and-url-sinks.html	Setting HTMLDivElement.innerText to a plain string
+block-string-assignment-to-text-and-url-sinks.html	Setting HTMLDivElement.textContent to a plain string
+block-string-assignment-to-text-and-url-sinks.html	Setting SVGScriptElement.innerText to a plain string
+block-string-assignment-to-text-and-url-sinks.html	Setting SVGScriptElement.textContent to a plain string
+block-text-node-insertion-into-script-element.html	Regression test: Bypass via appendChild into live script element.
+block-text-node-insertion-into-script-element.html	Regression test: Bypass via insertAdjacentText, initial comment.
+block-text-node-insertion-into-script-element.html	Regression test: Bypass via insertAdjacentText, textContent.
+block-text-node-insertion-into-svg-script-element.html	Regression test: Bypass via appendChild into live script element. svg:script
+block-text-node-insertion-into-svg-script-element.html	Regression test: Bypass via appendChild into off-document script element. svg:script
+block-text-node-insertion-into-svg-script-element.html	Regression test: Bypass via insertAdjacentText, textContent. svg:script
+default-policy-callback-arguments.html	Test callback arguments, case Element innerHTML
+default-policy-callback-arguments.html	Test callback arguments, case Function
+default-policy-callback-arguments.html	Test callback arguments, case HTMLScriptElement src
+default-policy-callback-arguments.html	Test callback arguments, case HTMLScriptElement textContent
+default-policy-callback-arguments.html	Test callback arguments, case eval
+eval-csp-no-tt.html	Function constructor of TrustedScript works.
+eval-csp-no-tt.html	Function constructor of string works.
+eval-csp-no-tt.html	eval of !TrustedScript and !string works.
+eval-csp-no-tt.html	eval of TrustedScript works.
+eval-csp-no-tt.html	eval of string works.
+eval-csp-no-tt.html	indirect eval of TrustedScript works.
+eval-csp-no-tt.html	indirect eval of string works.
+eval-csp-tt-default-policy.html	Async Function constructor of TrustedScript works.
+eval-csp-tt-default-policy.html	AsyncFunction constructor of all TrustedScripts works.
+eval-csp-tt-default-policy.html	AsyncFunction constructor of all strings works.
+eval-csp-tt-default-policy.html	AsyncFunction constructor of string and TrustedScript works.
+eval-csp-tt-default-policy.html	AsyncFunction constructor of string works.
+eval-csp-tt-default-policy.html	AsyncGeneratorFunction constructor of TrustedScript works.
+eval-csp-tt-default-policy.html	AsyncGeneratorFunction constructor of all TrustedScripts works.
+eval-csp-tt-default-policy.html	AsyncGeneratorFunction constructor of all strings works.
+eval-csp-tt-default-policy.html	AsyncGeneratorFunction constructor of string and TrustedScript works.
+eval-csp-tt-default-policy.html	AsyncGeneratorFunction constructor of string works.
+eval-csp-tt-default-policy.html	Function constructor of TrustedScript works.
+eval-csp-tt-default-policy.html	Function constructor of all TrustedScripts works.
+eval-csp-tt-default-policy.html	Function constructor of all strings works.
+eval-csp-tt-default-policy.html	Function constructor of string and TrustedScript works.
+eval-csp-tt-default-policy.html	Function constructor of string works.
+eval-csp-tt-default-policy.html	GeneratorFunction constructor of TrustedScript works.
+eval-csp-tt-default-policy.html	GeneratorFunction constructor of all TrustedScripts works.
+eval-csp-tt-default-policy.html	GeneratorFunction constructor of all strings works.
+eval-csp-tt-default-policy.html	GeneratorFunction constructor of string and TrustedScript works.
+eval-csp-tt-default-policy.html	GeneratorFunction constructor of string works.
+eval-csp-tt-default-policy.html	eval of !TrustedScript and !string works.
+eval-csp-tt-default-policy.html	eval of TrustedScript works.
+eval-csp-tt-default-policy.html	eval of string works.
+eval-csp-tt-default-policy.html	indirect eval of TrustedScript works.
+eval-csp-tt-no-default-policy.html	Function constructor of TrustedScript works.
+eval-csp-tt-no-default-policy.html	Function constructor of all TrustedScripts works.
+eval-csp-tt-no-default-policy.html	eval of !TrustedScript and !string works.
+eval-csp-tt-no-default-policy.html	eval of TrustedScript works.
+eval-csp-tt-no-default-policy.html	indirect eval of TrustedScript works.
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	TrustedScript with forged toString() at index 0 (default policy not invoked).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	TrustedScript with forged toString() at index 1 (default policy not invoked).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	TrustedScript with forged toString() at index 2 (default policy not invoked).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	TrustedScript with forged toString() at index 3 (default policy not invoked).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	plain string at index 0 (default policy leaving the function text unchanged).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	plain string at index 1 (default policy leaving the function text unchanged).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	plain string at index 2 (default policy leaving the function text unchanged).
+eval-function-constructor-untrusted-arguments-and-applying-default-policy.html	plain string at index 3 (default policy leaving the function text unchanged).
+eval-function-constructor.html	Function constructor with mixed plain and trusted strings, mask #15
+eval-function-constructor.html	Function constructor with trusted strings, and a forged toString() for the one at index 0
+eval-function-constructor.html	Function constructor with trusted strings, and a forged toString() for the one at index 1
+eval-function-constructor.html	Function constructor with trusted strings, and a forged toString() for the one at index 2
+eval-function-constructor.html	Function constructor with trusted strings, and a forged toString() for the one at index 3
+eval-no-csp-no-tt-default-policy.html	Function constructor of TrustedScript works.
+eval-no-csp-no-tt-default-policy.html	Function constructor of string works and does not call a default policy.
+eval-no-csp-no-tt-default-policy.html	eval of !TrustedScript and !string works.
+eval-no-csp-no-tt-default-policy.html	eval of TrustedScript works.
+eval-no-csp-no-tt-default-policy.html	eval of string works and does not call a default policy.
+eval-no-csp-no-tt-default-policy.html	indirect eval of TrustedScript works.
+eval-no-csp-no-tt-default-policy.html	indirect eval of string works and does not call a default policy.
+eval-no-csp-no-tt.html	Function constructor of TrustedScript works.
+eval-no-csp-no-tt.html	Function constructor of all TrustedScripts works.
+eval-no-csp-no-tt.html	Function constructor of all strings works.
+eval-no-csp-no-tt.html	Function constructor of string and TrustedScript works.
+eval-no-csp-no-tt.html	Function constructor of string works.
+eval-no-csp-no-tt.html	eval of !TrustedScript and !string works.
+eval-no-csp-no-tt.html	eval of TrustedScript works.
+eval-no-csp-no-tt.html	eval of string works.
+eval-no-csp-no-tt.html	indirect eval of TrustedScript works.
+eval-no-csp-no-tt.html	indirect eval of string works.
+eval-with-permissive-csp.html	eval with TrustedScript and permissive CSP works.
+eval-with-permissive-csp.html	eval with plain string with Trusted Types and permissive CSP works with default policy.
+eval-with-permissive-csp.html	indirect eval with TrustedScript and permissive CSP works.
+eval-with-permissive-csp.html	indirect eval with plain string with Trusted Types and permissive CSP works with default policy.
+eval-with-permissive-csp.html	new Function with TrustedScript and permissive CSP works.
+eval-with-permissive-csp.html	new Function with plain string default policy and permissive CSP works with default policy.
+get-trusted-types-compliant-attribute-value.html	Test sink for div.setAttributeNS(null, onclick)
+get-trusted-types-compliant-attribute-value.html	Test sink for iframe.setAttributeNS(null, srcdoc)
+get-trusted-types-compliant-attribute-value.html	Test sink for script.setAttributeNS(http://www.w3.org/1999/xlink, href)
+get-trusted-types-compliant-attribute-value.html	Test sink for script.setAttributeNS(null, href)
+get-trusted-types-compliant-attribute-value.html	Test sink for script.setAttributeNS(null, src)
+idlharness.window.html	Partial interface Window: member names are unique
+idlharness.window.html	Partial interface mixin WindowOrWorkerGlobalScope: member names are unique
+idlharness.window.html	Partial interface mixin WindowOrWorkerGlobalScope: original interface mixin defined
+idlharness.window.html	Stringification of window.trustedTypes
+idlharness.window.html	Stringification of window.trustedTypes.createPolicy("SomeName", { createHTML: s => s })
+idlharness.window.html	Stringification of window.trustedTypes.createPolicy("SomeName1", { createHTML: s => s }).createHTML("A string")
+idlharness.window.html	Stringification of window.trustedTypes.createPolicy("SomeName2", { createScript: s => s }).createScript("A string")
+idlharness.window.html	Stringification of window.trustedTypes.createPolicy("SomeName3", { createScriptURL: s => s }).createScriptURL("A string")
+idlharness.window.html	TrustedHTML interface object length
+idlharness.window.html	TrustedHTML interface object name
+idlharness.window.html	TrustedHTML interface: existence and properties of interface object
+idlharness.window.html	TrustedHTML interface: existence and properties of interface prototype object
+idlharness.window.html	TrustedHTML interface: existence and properties of interface prototype object's "constructor" property
+idlharness.window.html	TrustedHTML interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.window.html	TrustedHTML interface: operation toJSON()
+idlharness.window.html	TrustedHTML interface: stringifier
+idlharness.window.html	TrustedHTML interface: toJSON operation on window.trustedTypes.createPolicy("SomeName1", { createHTML: s => s }).createHTML("A string")
+idlharness.window.html	TrustedHTML interface: window.trustedTypes.createPolicy("SomeName1", { createHTML: s => s }).createHTML("A string") must inherit property "toJSON()" with the proper type
+idlharness.window.html	TrustedHTML must be primary interface of window.trustedTypes.createPolicy("SomeName1", { createHTML: s => s }).createHTML("A string")
+idlharness.window.html	TrustedHTMLParserOptions interface object length
+idlharness.window.html	TrustedHTMLParserOptions interface object name
+idlharness.window.html	TrustedHTMLParserOptions interface: existence and properties of interface object
+idlharness.window.html	TrustedHTMLParserOptions interface: existence and properties of interface prototype object
+idlharness.window.html	TrustedHTMLParserOptions interface: existence and properties of interface prototype object's "constructor" property
+idlharness.window.html	TrustedHTMLParserOptions interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.window.html	TrustedScript interface object length
+idlharness.window.html	TrustedScript interface object name
+idlharness.window.html	TrustedScript interface: existence and properties of interface object
+idlharness.window.html	TrustedScript interface: existence and properties of interface prototype object
+idlharness.window.html	TrustedScript interface: existence and properties of interface prototype object's "constructor" property
+idlharness.window.html	TrustedScript interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.window.html	TrustedScript interface: operation toJSON()
+idlharness.window.html	TrustedScript interface: stringifier
+idlharness.window.html	TrustedScript interface: toJSON operation on window.trustedTypes.createPolicy("SomeName2", { createScript: s => s }).createScript("A string")
+idlharness.window.html	TrustedScript interface: window.trustedTypes.createPolicy("SomeName2", { createScript: s => s }).createScript("A string") must inherit property "toJSON()" with the proper type
+idlharness.window.html	TrustedScript must be primary interface of window.trustedTypes.createPolicy("SomeName2", { createScript: s => s }).createScript("A string")
+idlharness.window.html	TrustedScriptURL interface object length
+idlharness.window.html	TrustedScriptURL interface object name
+idlharness.window.html	TrustedScriptURL interface: existence and properties of interface object
+idlharness.window.html	TrustedScriptURL interface: existence and properties of interface prototype object
+idlharness.window.html	TrustedScriptURL interface: existence and properties of interface prototype object's "constructor" property
+idlharness.window.html	TrustedScriptURL interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.window.html	TrustedScriptURL interface: operation toJSON()
+idlharness.window.html	TrustedScriptURL interface: stringifier
+idlharness.window.html	TrustedScriptURL interface: toJSON operation on window.trustedTypes.createPolicy("SomeName3", { createScriptURL: s => s }).createScriptURL("A string")
+idlharness.window.html	TrustedScriptURL interface: window.trustedTypes.createPolicy("SomeName3", { createScriptURL: s => s }).createScriptURL("A string") must inherit property "toJSON()" with the proper type
+idlharness.window.html	TrustedScriptURL must be primary interface of window.trustedTypes.createPolicy("SomeName3", { createScriptURL: s => s }).createScriptURL("A string")
+idlharness.window.html	TrustedTypePolicy interface object length
+idlharness.window.html	TrustedTypePolicy interface object name
+idlharness.window.html	TrustedTypePolicy interface: attribute name
+idlharness.window.html	TrustedTypePolicy interface: calling createHTML(DOMString, any...) on window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicy interface: calling createParserOptions(optional SetHTMLUnsafeOptions, any...) on window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicy interface: calling createScript(DOMString, any...) on window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicy interface: calling createScriptURL(DOMString, any...) on window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicy interface: existence and properties of interface object
+idlharness.window.html	TrustedTypePolicy interface: existence and properties of interface prototype object
+idlharness.window.html	TrustedTypePolicy interface: existence and properties of interface prototype object's "constructor" property
+idlharness.window.html	TrustedTypePolicy interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.window.html	TrustedTypePolicy interface: operation createHTML(DOMString, any...)
+idlharness.window.html	TrustedTypePolicy interface: operation createParserOptions(optional SetHTMLUnsafeOptions, any...)
+idlharness.window.html	TrustedTypePolicy interface: operation createScript(DOMString, any...)
+idlharness.window.html	TrustedTypePolicy interface: operation createScriptURL(DOMString, any...)
+idlharness.window.html	TrustedTypePolicy interface: window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) must inherit property "createHTML(DOMString, any...)" with the proper type
+idlharness.window.html	TrustedTypePolicy interface: window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) must inherit property "createParserOptions(optional SetHTMLUnsafeOptions, any...)" with the proper type
+idlharness.window.html	TrustedTypePolicy interface: window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) must inherit property "createScript(DOMString, any...)" with the proper type
+idlharness.window.html	TrustedTypePolicy interface: window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) must inherit property "createScriptURL(DOMString, any...)" with the proper type
+idlharness.window.html	TrustedTypePolicy interface: window.trustedTypes.createPolicy("SomeName", { createHTML: s => s }) must inherit property "name" with the proper type
+idlharness.window.html	TrustedTypePolicy must be primary interface of window.trustedTypes.createPolicy("SomeName", { createHTML: s => s })
+idlharness.window.html	TrustedTypePolicyFactory interface object length
+idlharness.window.html	TrustedTypePolicyFactory interface object name
+idlharness.window.html	TrustedTypePolicyFactory interface: attribute defaultPolicy
+idlharness.window.html	TrustedTypePolicyFactory interface: attribute emptyHTML
+idlharness.window.html	TrustedTypePolicyFactory interface: attribute emptyScript
+idlharness.window.html	TrustedTypePolicyFactory interface: calling createPolicy(DOMString, optional TrustedTypePolicyOptions) on window.trustedTypes with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicyFactory interface: calling getAttributeType(DOMString, DOMString, optional DOMString?, optional DOMString?) on window.trustedTypes with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicyFactory interface: calling getPropertyType(DOMString, DOMString, optional DOMString?) on window.trustedTypes with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicyFactory interface: calling isHTML(any) on window.trustedTypes with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicyFactory interface: calling isScript(any) on window.trustedTypes with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicyFactory interface: calling isScriptURL(any) on window.trustedTypes with too few arguments must throw TypeError
+idlharness.window.html	TrustedTypePolicyFactory interface: existence and properties of interface object
+idlharness.window.html	TrustedTypePolicyFactory interface: existence and properties of interface prototype object
+idlharness.window.html	TrustedTypePolicyFactory interface: existence and properties of interface prototype object's "constructor" property
+idlharness.window.html	TrustedTypePolicyFactory interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.window.html	TrustedTypePolicyFactory interface: operation createPolicy(DOMString, optional TrustedTypePolicyOptions)
+idlharness.window.html	TrustedTypePolicyFactory interface: operation getAttributeType(DOMString, DOMString, optional DOMString?, optional DOMString?)
+idlharness.window.html	TrustedTypePolicyFactory interface: operation getPropertyType(DOMString, DOMString, optional DOMString?)
+idlharness.window.html	TrustedTypePolicyFactory interface: operation isHTML(any)
+idlharness.window.html	TrustedTypePolicyFactory interface: operation isScript(any)
+idlharness.window.html	TrustedTypePolicyFactory interface: operation isScriptURL(any)
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "createPolicy(DOMString, optional TrustedTypePolicyOptions)" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "defaultPolicy" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "emptyHTML" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "emptyScript" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "getAttributeType(DOMString, DOMString, optional DOMString?, optional DOMString?)" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "getPropertyType(DOMString, DOMString, optional DOMString?)" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "isHTML(any)" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "isScript(any)" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory interface: window.trustedTypes must inherit property "isScriptURL(any)" with the proper type
+idlharness.window.html	TrustedTypePolicyFactory must be primary interface of window.trustedTypes
+idlharness.window.html	Window includes AnimationFrameProvider: member names are unique
+idlharness.window.html	Window includes GlobalEventHandlers: member names are unique
+idlharness.window.html	Window includes WindowEventHandlers: member names are unique
+idlharness.window.html	Window includes WindowLocalStorage: member names are unique
+idlharness.window.html	Window includes WindowOrWorkerGlobalScope: member names are unique
+idlharness.window.html	Window includes WindowSessionStorage: member names are unique
+idlharness.window.html	WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique
+idlharness.window.html	idl_test setup
+idlharness.window.html	idl_test validation
+legacy-trusted-script-urls.html	Legacy TrustedScriptURLs attributes accept arbitrary strings.
+legacy-trusted-script-urls.html	Legacy TrustedScriptURLs properties accept arbitrary strings.
+legacy-trusted-scripts.html	Legacy sinks for TrustedScript accept arbitrary strings.
+modify-attributes-in-callback.html	Ensure setAttribute results in right attribute value.
+modify-attributes-in-callback.html	Ensure setAttributeNS results in right attribute value.
+modify-attributes-in-callback.html	Ensure the deleted attributes is modified (setAttributeNS).
+modify-attributes-in-callback.html	Ensure the deleted attributes is modified.
+modify-attributes-in-callback.html	Ensure the right attributes are modified (setAttributeNS).
+modify-attributes-in-callback.html	Ensure the right attributes are modified.
+modify-attributes-in-callback.html	Ensure toggleAttribute results in an empty attribute.
+no-require-trusted-types-for-report-only.html	div.innerHTML empty default
+no-require-trusted-types-for-report-only.html	div.innerHTML with trusted types
+no-require-trusted-types-for-report-only.html	div.innerHTML without trusted types
+no-require-trusted-types-for-report-only.html	script.src empty default
+no-require-trusted-types-for-report-only.html	script.src with trusted types
+no-require-trusted-types-for-report-only.html	script.src without trusted types
+no-require-trusted-types-for-report-only.html	script.text empty default
+no-require-trusted-types-for-report-only.html	script.text with trusted types
+no-require-trusted-types-for-report-only.html	script.text without trusted types
+no-require-trusted-types-for.html	div.innerHTML empty default
+no-require-trusted-types-for.html	div.innerHTML with trusted types
+no-require-trusted-types-for.html	div.innerHTML without trusted types
+no-require-trusted-types-for.html	script.src empty default
+no-require-trusted-types-for.html	script.src with trusted types
+no-require-trusted-types-for.html	script.src without trusted types
+no-require-trusted-types-for.html	script.text empty default
+no-require-trusted-types-for.html	script.text with trusted types
+no-require-trusted-types-for.html	script.text without trusted types
+policy-without-return-value.sub.html	createHTML with a policy that returns undefined DOMParser
+policy-without-return-value.sub.html	createHTML with a policy that returns undefined iframe.srcdoc
+policy-without-return-value.sub.html	createScript with a policy that returns undefined <div onload>
+policy-without-return-value.sub.html	createScriptURL with a policy that returns undefined script.src
+script-enforcement-001.html	The HTMLScriptElement is initially trusted.
+script-enforcement-002.html	Default policy when normalizing script source via Element.normalize().
+script-enforcement-002.html	Default policy when splitting script source via Text.splitText().
+script-enforcement-003.html	Script source set via Element.textContent drops trustworthiness.
+script-enforcement-008.https.html	script-src CSP directive is properly set.
+script-enforcement-009.https.html	script-src CSP directive is properly set.
+script-enforcement-013.html	SVG script is untrusted even if source was set before TrustedTypes got enabled.
+script-enforcement-015.html	SVG script is untrusted even if meta tag for require-trusted-types-for is removed.
+script-enforcement-017.html	SVG script with type=module is untrusted even if source was set before TrustedTypes got enabled.
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Attr.value works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttribute works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNS works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNode works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Element.setAttributeNodeNS works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItem works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	NamedNodeMap.setNamedItemNS works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.nodeValue works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow, attrName=onmousedown with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=onclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=g, attrName=ondblclick with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=href with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc with a plain string
+set-attributes-no-require-trusted-types.html	Node.textContent works for elementNS=https://example.com/namespace, element=script, attrName=src with a plain string
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Attr.value does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow,  attrName=onmousedown and a TrustedScript input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=onclick and a TrustedScript input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=srcdoc and a TrustedHTML input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=src and a TrustedScriptURL input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=ondblclick and a TrustedScript input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=href and a TrustedScriptURL input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttribute does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow,  attrName=onmousedown and a TrustedScript input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=onclick and a TrustedScript input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=srcdoc and a TrustedHTML input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=src and a TrustedScriptURL input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=ondblclick and a TrustedScript input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=href and a TrustedScriptURL input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink,  attrName=href and a TrustedScriptURL input.
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNS does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNode does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Element.setAttributeNodeNS does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItem does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	NamedNodeMap.setNamedItemNS does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.nodeValue does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace, attrName=onclick
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=data-onclick
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=ondoesnotexist
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrName=data-srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=data-src
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=g, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace, attrName=href
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=http://www.w3.org/2000/svg, element=script, attrName=src
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=https://example.com/namespace, element=foo, attrName=onmouseup
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=https://example.com/namespace, element=iframe, attrName=srcdoc
+set-attributes-require-trusted-types-default-policy.html	Node.textContent does not apply default policy for elementNS=https://example.com/namespace, element=script, attrName=src
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Attr.value works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow,  attrName=onmousedown with a TrustedScript input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=onclick with a TrustedScript input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=srcdoc with a TrustedHTML input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=src with a TrustedScriptURL input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=ondblclick with a TrustedScript input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=href with a TrustedScriptURL input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttribute works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow,  attrName=onmousedown with a TrustedScript input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=onclick with a TrustedScript input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=srcdoc with a TrustedHTML input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=src with a TrustedScriptURL input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=ondblclick with a TrustedScript input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=href with a TrustedScriptURL input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink,  attrName=href with a TrustedScriptURL input.
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNS works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNode works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Element.setAttributeNodeNS works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItem works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	NamedNodeMap.setNamedItemNS works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.nodeValue works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=data-onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=ondoesnotexist with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=DIV, attrNS=https://example.com/namespace,  attrName=onclick with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=data-srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME, attrNS=https://example.com/namespace,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=data-src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT, attrNS=https://example.com/namespace,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=src with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=https://example.com/namespace,  attrName=href with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=https://example.com/namespace, element=foo,  attrName=onmouseup with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=https://example.com/namespace, element=iframe,  attrName=srcdoc with a plain string
+set-attributes-require-trusted-types-no-default-policy.html	Node.textContent works for elementNS=https://example.com/namespace, element=script,  attrName=src with a plain string
+trusted-types-createHTMLDocument.html	Install default policy.
+trusted-types-createHTMLDocument.html	Trusted Type assignment is blocked. (XHR)
+trusted-types-duplicate-names-list-report-only.html	TrustedTypePolicyFactory and policy list in CSP.
+trusted-types-duplicate-names-without-enforcement.html	createPolicy - duplicate "default" policy is never allowed.
+trusted-types-duplicate-names-without-enforcement.html	createPolicy - duplicate policies are allowed when Trusted Types are not enforced.
+trusted-types-duplicate-names.html	policy - duplicate names
+trusted-types-event-handlers.html	Non-event handler blubb should not be blocked.
+trusted-types-event-handlers.html	Non-event handler div.align should not be blocked.
+trusted-types-event-handlers.html	Non-event handler div.draggable should not be blocked.
+trusted-types-event-handlers.html	Non-event handler div.title should not be blocked.
+trusted-types-event-handlers.html	Non-event handler oNe should not be blocked.
+trusted-types-event-handlers.html	Non-event handler offIcon should not be blocked.
+trusted-types-event-handlers.html	Non-event handler onIcon should not be blocked.
+trusted-types-event-handlers.html	Non-event handler one should not be blocked.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: Object throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: String throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: frozen non-literal throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: non-literal throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: non-literal with param throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: null throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: template literal with expression throws.
+trusted-types-from-literal.tentative.html	TrustedHTML.fromLiteral: undefined throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: Object throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: String throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: frozen non-literal throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: non-literal throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: non-literal with param throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: null throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: template literal with expression throws.
+trusted-types-from-literal.tentative.html	TrustedScript.fromLiteral: undefined throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: Object throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: String throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: frozen non-literal throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: non-literal throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: non-literal with param throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: null throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: template literal with expression throws.
+trusted-types-from-literal.tentative.html	TrustedScriptURL.fromLiteral: undefined throws.
+trusted-types-reporting-check-report-Window-create-policy.html	Creating policy works for policy in the allowlist.
+trusted-types-reporting-check-report-Window-create-policy.html	Creating policy works for policy in the blocklist, since it's report-only.
+trusted-types-reporting-check-report-Window-sink-mismatch.html	Passing a TrustedScript to setTimeout works.
+trusted-types-reporting-check-report-Window-sink-mismatch.html	Passing a plain string to setTimeout works since it's report-only.
+trusted-types-sandbox-no-allow-scripts.html	Trusted Types CSP directives don't affect the behavior of sandboxed page without allow-scripts.
+trusted-types-secondary-document.html	Document execCommand throws with a plain string
+trusted-types-secondary-document.html	Element insertAdjacentHTML works with a TrustedHTML
+trusted-types-secondary-document.html	Element.setAttribute works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow,  attrName=onmousedown with a TrustedScript input.
+trusted-types-secondary-document.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=onclick with a TrustedScript input.
+trusted-types-secondary-document.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=srcdoc with a TrustedHTML input.
+trusted-types-secondary-document.html	Element.setAttribute works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=src with a TrustedScriptURL input.
+trusted-types-secondary-document.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=ondblclick with a TrustedScript input.
+trusted-types-secondary-document.html	Element.setAttribute works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=href with a TrustedScriptURL input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1998/Math/MathML, element=mrow,  attrName=onmousedown with a TrustedScript input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=DIV,  attrName=onclick with a TrustedScript input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=IFRAME,  attrName=srcdoc with a TrustedHTML input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/1999/xhtml, element=SCRIPT,  attrName=src with a TrustedScriptURL input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=g,  attrName=ondblclick with a TrustedScript input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script,  attrName=href with a TrustedScriptURL input.
+trusted-types-secondary-document.html	Element.setAttributeNS works for elementNS=http://www.w3.org/2000/svg, element=script, attrNS=http://www.w3.org/1999/xlink,  attrName=href with a TrustedScriptURL input.
+trusted-types-secondary-document.html	HTMLElement innerHTML works with a TrustedHTML
+trusted-types-secondary-document.html	HTMLElement setHTMLUnsafe works with a TrustedHTML
+trusted-types-secondary-document.html	HTMLIFrameElement srcdoc works with a TrustedHTML
+trusted-types-secondary-document.html	HTMLScriptElement innerText works with a TrustedScript
+trusted-types-secondary-document.html	HTMLScriptElement text works with a TrustedScript
+trusted-types-secondary-document.html	HTMLScriptElement textContent works with a TrustedScript
+trusted-types-secondary-document.html	ShadowRoot innerHTML works with a TrustedHTML
+trusted-types-secondary-document.html	ShadowRoot setHTMLUnsafe works with a TrustedHTML
+trusted-types-tojson.html	toJSON

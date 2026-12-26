@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><!--META--><title>tt frame</title></head>
+<body>
+<script src="tt_probe.js"></script>
+<script>
+var name = /r=([a-z]+)/.exec(location.search)[1];
+TT.run(name, function (rows) { parent.postMessage({tt: name, rows: rows}, '*'); });
+</script>
+</body></html>

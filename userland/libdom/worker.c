@@ -182,8 +182,8 @@ int d_worker_scope_settle(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->worker_scope == NULL) return 0;
     static const char *const kOrder[] = {
         "self", "location", "onerror", "onlanguagechange", "navigator", "onrejectionhandled",
-        "onunhandledrejection", "origin", "isSecureContext", "crossOriginIsolated", "performance", "crypto",
-        "atob", "btoa", "clearInterval", "clearTimeout", "fetch", "importScripts", "queueMicrotask",
+        "onunhandledrejection", "origin", "isSecureContext", "crossOriginIsolated", "performance", "trustedTypes",
+        "crypto", "atob", "btoa", "clearInterval", "clearTimeout", "fetch", "importScripts", "queueMicrotask",
         "reportError", "setInterval", "setTimeout", "structuredClone", "constructor",
     };
     JSValueConst scope = dom->worker_scope->value;
@@ -368,15 +368,18 @@ static JSValue import_scripts(os64_dom_t *dom, JSContext *ctx, int argc, JSValue
     os64_memset(urls, 0, (size_t)argc * sizeof(*urls));
     JSValue result = JS_UNDEFINED;
     for (int i = 0; i < argc && !JS_IsException(result); i++) {
-        int parsed = d_url_parse(dom, ctx, argv[i], &urls[i]);
+        /* Each a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 26). */
+        JSValue given = d_trusted_text(ctx, argv[i], D_TRUSTED_SCRIPT_URL, "WorkerGlobalScope importScripts");
+        int parsed = d_url_parse(dom, ctx, given, &urls[i]);
         if (parsed < 0) {
             result = JS_EXCEPTION;
         } else if (parsed == 0) {
-            const char *text = JS_ToCString(ctx, argv[i]);
+            const char *text = JS_ToCString(ctx, given);
             result = text == NULL ? JS_EXCEPTION
                                   : import_refused(dom, ctx, "SyntaxError", "The URL ", text, " is invalid.");
             JS_FreeCString(ctx, text);
         }
+        JS_FreeValue(ctx, given);
     }
     for (int i = 0; i < argc && !JS_IsException(result); i++) result = import_one(dom, ctx, urls[i]);
     for (int i = 0; i < argc; i++) d_free(dom, urls[i]);
@@ -560,7 +563,10 @@ static JSValue worker_constructor(JSContext *ctx, JSValueConst new_target, int a
     DString url = {0}, name = {0};
     os64_dom_credentials_t credentials = OS64_DOM_CREDENTIALS_SAME_ORIGIN;
     bool module = false;
-    bool ok = d_string_text(dom, ctx, argv[0], &url, true);
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 25). */
+    JSValue given = d_trusted_text(ctx, argv[0], D_TRUSTED_SCRIPT_URL, "Worker constructor");
+    bool ok = d_string_text(dom, ctx, given, &url, true);
+    JS_FreeValue(ctx, given);
     int dictionary = ok ? d_dictionary(ctx, argc, argv, 1) : -1;
     ok = dictionary >= 0 && (dictionary == 0 || worker_options_read(dom, ctx, argv[1], &name, &credentials, &module));
     char address[OS64_DOM_URL_MAX];

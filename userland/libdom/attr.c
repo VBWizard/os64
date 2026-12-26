@@ -803,8 +803,19 @@ static JSValue set_attribute_ns(os64_dom_t *dom, JSContext *ctx, const os64_html
     bool has_ns = !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0]);
     if (has_ns && !d_string(dom, ctx, argv[0], &ns)) return JS_EXCEPTION;
     JSValue result = JS_UNDEFINED;
-    if (!d_string(dom, ctx, argv[1], &name) || !d_string(dom, ctx, argv[2], &value)) result = JS_EXCEPTION;
+    if (!d_string(dom, ctx, argv[1], &name)) result = JS_EXCEPTION;
     if (has_ns && ns.length == 0) has_ns = false;
+    if (JS_IsUndefined(result)) {
+        /* The value of an attribute the Trusted Types table names is a
+         * sink (TRUSTED_TYPES.md § 3.1, row 12), looked up by its local
+         * name. */
+        const char *colon = os64_strchr(name.data, ':');
+        JSValue given = d_trusted_attribute_text(ctx, element, has_ns ? ns.data : NULL,
+                                                 colon != NULL ? colon + 1 : name.data, argv[2],
+                                                 "Element setAttributeNS");
+        if (!d_string(dom, ctx, given, &value)) result = JS_EXCEPTION;
+        JS_FreeValue(ctx, given);
+    }
     if (JS_IsUndefined(result)) result = attribute_extract(ctx, has_ns, &ns, &name);
     if (JS_IsUndefined(result) && !has_ns && d_handler_attribute_set(dom, ctx, element, name.data) < 0)
         result = JS_EXCEPTION;

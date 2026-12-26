@@ -75,11 +75,16 @@ The modes
 chrome159_tt.txt
 ----------------
 
-The probe's capture over http://127.0.0.1 (a secure context). The run over
-a.test (not secure) is the same row for row, apart from how often a
-setInterval fired and the source lines in events, so it is not kept:
-Trusted Types is not a secure-context feature. TT-1 commits the none rows
-and the rows every mode shares for the API; TT-2 commits the rest.
+The probe's capture over http://127.0.0.1 (a secure context), its rows
+for the mode with no policy, from the run made once the probe had its
+last two checks (a createPolicy whose options throw, and a default policy
+that changes its input). An earlier run of every mode, before those
+checks, is the same row for row where both have a row, apart from the
+order scripts ran in and execCommand in the sandboxed realm, which
+answered false there and true here. The run over a.test (not secure) is
+the same row for row, apart from how often a setInterval fired and the
+source lines in events, so it is not kept: Trusted Types is not a
+secure-context feature. TT-2 commits the other modes' rows.
 
 Rows that come from how the probe was built, not from Trusted Types:
   - in the srcdoc realm the probe runs before the srcdoc document has a
@@ -96,8 +101,11 @@ chrome_type_mapping.json
 ------------------------
 
 Chrome's whole trustedTypes.getTypeMapping(), written by
-tt_hand_mapping.html, run headless from file:// with --dump-dom. The type
-table is generated from it, all of it (TRUSTED_TYPES.md § 3.2).
+tt_hand_mapping.html, run headless from file:// with --dump-dom, its keys
+in the order Chrome gave them (getTypeMapping answers that text). The same
+page found getTypeMapping('') the same mapping and getTypeMapping of the
+HTML namespace null. The type table is generated from it, all of it
+(TRUSTED_TYPES.md § 3.2).
 
 
 The one-off pages
@@ -112,7 +120,9 @@ tt_hand_parseroptions.html   createParserOptions with its option given: the
 tt_hand_clone.html           Trusted values do not clone: postMessage and
     structuredClone throw DataCloneError.
 
-Both run headless from file:// with --dump-dom.
+Both run headless from file:// with --dump-dom. chrome_hand_pages.txt is
+the lines each left in its body, one a line, each led by the page's name
+(`parseroptions|`, `clone|`).
 
 
 tt_hand_realms.html and chrome_hand_realms.txt

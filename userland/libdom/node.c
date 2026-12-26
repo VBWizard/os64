@@ -669,9 +669,16 @@ static JSValue attribute(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     DString name = {0}, value = {0};
     if (!d_string(dom, ctx, argv[0], &name)) return JS_EXCEPTION;
     if (node->ns == OS64_HTML_NS_HTML) d_fold(name.data);
-    if (magic == D_SET_ATTR && !d_string(dom, ctx, argv[1], &value)) {
-        d_string_free(dom, &name);
-        return JS_EXCEPTION;
+    /* The value of an attribute the Trusted Types table names is a sink
+     * (TRUSTED_TYPES.md § 3.1, row 12). */
+    if (magic == D_SET_ATTR) {
+        JSValue given = d_trusted_attribute_text(ctx, node, NULL, name.data, argv[1], "Element setAttribute");
+        bool converted = d_string(dom, ctx, given, &value);
+        JS_FreeValue(ctx, given);
+        if (!converted) {
+            d_string_free(dom, &name);
+            return JS_EXCEPTION;
+        }
     }
     if (magic == D_SET_ATTR && !d_attribute_name_valid(name.data)) {
         d_string_free(dom, &value);

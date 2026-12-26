@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><!--META--><title>tt realms</title></head>
+<body>
+<p>Trusted Types hand capture: trusted values across realms, eval's realm, the trustedTypes descriptor and listing, and SecurityPolicyViolationEvent's constructor.</p>
+<iframe id="a" src="tt_hand_empty.html"></iframe>
+<script>
+(function () {
+    var mode = location.pathname.split('/')[1], rows = [], sent = false;
+    function row(section, key, value) { rows.push(mode + '|hand|' + section + '|' + key + '||' + value); }
+    function show(v) {
+        if (v === undefined) return 'undefined';
+        if (v === null) return 'null';
+        if (typeof v === 'object' || typeof v === 'function') return typeof v + ' ' + Object.prototype.toString.call(v) + ' ' + JSON.stringify(String(v));
+        return typeof v + ' ' + JSON.stringify(v);
+    }
+    function ev(section, key, f) {
+        try { row(section, key, show(f())); } catch (e) { row(section, key, 'throws ' + e.name + ': ' + e.message + (e instanceof Error ? '' : ' (not this realm\'s Error)')); }
+    }
+    function d(o, n) {
+        var x = Object.getOwnPropertyDescriptor(o, n);
+        if (!x) return 'absent';
+        if ('value' in x) return 'data w=' + (x.writable ? 'y' : 'n') + ' e=' + (x.enumerable ? 'y' : 'n') + ' c=' + (x.configurable ? 'y' : 'n');
+        return 'accessor get=' + (x.get ? JSON.stringify(x.get.name) : 'n') + ' set=' + (x.set ? JSON.stringify(x.set.name) : 'n') +
+            ' e=' + (x.enumerable ? 'y' : 'n') + ' c=' + (x.configurable ? 'y' : 'n');
+    }
+    function send() {
+        if (sent) return; sent = true;
+        fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+    }
+    setTimeout(function () { row('meta', 'timeout', 'worker did not answer'); send(); }, 20000);
+    function run() {
+        var A = document.getElementById('a').contentWindow, B = window;
+        var pa = A.trustedTypes.createPolicy('a', {createScript: function (s) { return s; }, createHTML: function (s) { return s; }});
+        var pb = B.trustedTypes.createPolicy('b', {createScript: function (s) { return s; }, createHTML: function (s) { return s; }, createScriptURL: function (s) { return s; }});
+        A.where = 'A'; B.where = 'B';
+        var sA = pa.createScript('where'), sB = pb.createScript('where'), hA = pa.createHTML('<i>a</i>');
+        row('realm', 'value made in A, its prototype is A\'s TrustedScript.prototype', Object.getPrototypeOf(sA) === A.TrustedScript.prototype);
+        ev('realm', 'B.trustedTypes.isScript(A value)', function () { return B.trustedTypes.isScript(sA); });
+        ev('realm', 'A.trustedTypes.isScript(B value)', function () { return A.trustedTypes.isScript(sB); });
+        ev('realm', 'B.trustedTypes.isHTML(A html)', function () { return B.trustedTypes.isHTML(hA); });
+        ev('realm', 'A value instanceof B.TrustedScript', function () { return sA instanceof B.TrustedScript; });
+        ev('eval', 'B direct eval(B value)', function () { return eval(sB); });
+        ev('eval', 'B direct eval(A value)', function () { return eval(sA); });
+        ev('eval', 'B indirect eval(A value)', function () { return (0, B.eval)(sA); });
+        ev('eval', 'B indirect eval(B value)', function () { return (0, B.eval)(sB); });
+        ev('eval', 'A.eval(B value), called from B', function () { return A.eval(sB); });
+        ev('eval', 'A.eval(A value), called from B', function () { return A.eval(sA); });
+        ev('eval', 'B Function(A value)()', function () { return B.Function(sA)(); });
+        ev('eval', 'A.Function(B value)()', function () { return A.Function(sB)(); });
+        ev('sink', 'B script.text = A value, read back', function () { var s = B.document.createElement('script'); s.text = sA; return s.text; });
+        ev('sink', 'B div.innerHTML = A html, read back', function () { var e = B.document.createElement('div'); e.innerHTML = hA; return e.innerHTML; });
+        ev('sink', 'A div.innerHTML = B-made html, read back', function () { var e = A.document.createElement('div'); e.innerHTML = pb.createHTML('<i>b</i>'); return e.innerHTML; });
+        ev('sink', 'B setTimeout(A value) accepted', function () { var t = B.setTimeout(sA, 100000); B.clearTimeout(t); return 'accepted'; });
+        row('descriptor', 'own of window', d(window, 'trustedTypes'));
+        row('descriptor', 'own of Window.prototype', d(Window.prototype, 'trustedTypes'));
+        row('listing', 'Object.keys(window) has it', Object.keys(window).indexOf('trustedTypes') >= 0);
+        var forin = false; for (var k in window) if (k === 'trustedTypes') forin = true;
+        row('listing', 'for-in window has it', forin);
+        row('listing', 'same object on every read', window.trustedTypes === window.trustedTypes);
+        ev('descriptor', 'getter called on another window', function () { return Object.getOwnPropertyDescriptor(window, 'trustedTypes').get.call(A) === A.trustedTypes; });
+        ev('spve', 'new SecurityPolicyViolationEvent("x")', function () { return new SecurityPolicyViolationEvent('x'); });
+        ev('spve', 'new SecurityPolicyViolationEvent("x", {})', function () { return new SecurityPolicyViolationEvent('x', {}); });
+        ev('spve', 'with the required members', function () {
+            var e = new SecurityPolicyViolationEvent('securitypolicyviolation', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', disposition: 'enforce', statusCode: 7, sample: 's', blockedURI: 'b'});
+            return [e.type, e.violatedDirective, e.effectiveDirective, e.originalPolicy, e.disposition, e.statusCode, e.sample, e.blockedURI, e.documentURI, e.referrer, e.sourceFile, e.lineNumber, e.columnNumber, e.bubbles, e.isTrusted].join(',');
+        });
+        ev('spve', 'missing disposition', function () { return new SecurityPolicyViolationEvent('x', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', statusCode: 0}).disposition; });
+        ev('spve', 'missing statusCode', function () { return new SecurityPolicyViolationEvent('x', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', disposition: 'report'}).statusCode; });
+        ev('spve', 'disposition "nonsense"', function () { return new SecurityPolicyViolationEvent('x', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', disposition: 'nonsense', statusCode: 0}).disposition; });
+        ev('spve', 'bubbles, cancelable, composed with no init', function () { var e = new SecurityPolicyViolationEvent('x'); return [e.bubbles, e.cancelable, e.composed].join(','); });
+        ev('spve', 'bubbles, cancelable, composed given false', function () { var e = new SecurityPolicyViolationEvent('x', {bubbles: false, cancelable: false, composed: false}); return [e.bubbles, e.cancelable, e.composed].join(','); });
+        ev('spve', 'bubbles, cancelable, composed given true', function () { var e = new SecurityPolicyViolationEvent('x', {bubbles: true, cancelable: true, composed: true}); return [e.bubbles, e.cancelable, e.composed].join(','); });
+        ev('spve', 'members with no init', function () { var e = new SecurityPolicyViolationEvent('x'); return [e.violatedDirective, e.effectiveDirective, e.originalPolicy, e.disposition, e.statusCode, e.sample, e.blockedURI].map(JSON.stringify).join(','); });
+        (function () {
+            var t = pb.createScript('"slot"'), h = pb.createHTML('<i>slot</i>'), keep = B.TrustedScript.prototype.toString, keepH = B.TrustedHTML.prototype.toString;
+            B.TrustedScript.prototype.toString = function () { return '"replaced"'; };
+            B.TrustedHTML.prototype.toString = function () { return '<i>replaced</i>'; };
+            ev('tostring', 'eval(value) with toString replaced', function () { return eval(t); });
+            ev('tostring', 'Function(value)() with toString replaced', function () { return B.Function(pb.createScript('return "slot2"'))(); });
+            ev('tostring', 'Function(params value, body value) with toString replaced', function () { return B.Function(pb.createScript('a'), pb.createScript('return a')).toString(); });
+            ev('tostring', 'Function(value) body with toString replaced', function () { return B.Function(t).toString(); });
+            ev('tostring', 'script.text = value with toString replaced', function () { var s = B.document.createElement('script'); s.text = t; return s.text; });
+            ev('tostring', 'innerHTML = value with toString replaced', function () { var e = B.document.createElement('div'); e.innerHTML = h; return e.innerHTML; });
+            ev('tostring', 'String(value) with toString replaced', function () { return String(t); });
+            B.TrustedScript.prototype.toString = keep; B.TrustedHTML.prototype.toString = keepH;
+        })();
+        ev('spve', 'control: new Event bubbles,cancelable,composed given false', function () { var e = new Event('x', {bubbles: false, cancelable: false, composed: false}); return [e.bubbles, e.cancelable, e.composed].join(','); });
+        ev('spve', 'control: new Event bubbles,cancelable,composed given true', function () { var e = new Event('x', {bubbles: true, cancelable: true, composed: true}); return [e.bubbles, e.cancelable, e.composed].join(','); });
+        ['bubbles', 'cancelable', 'composed'].forEach(function (m) {
+            [true, false].forEach(function (v) {
+                ev('spve', 'violation event given only ' + m + ' ' + v + ': bubbles,cancelable,composed', function () { var o = {}; o[m] = v; var e = new SecurityPolicyViolationEvent('x', o); return [e.bubbles, e.cancelable, e.composed].join(','); });
+            });
+        });
+        (function () {
+            var log = [], keep = B.TrustedScript.prototype.toString;
+            B.TrustedScript.prototype.toString = function () { log.push('trusted toString'); return 'replaced'; };
+            function plain(n, text) { return {toString: function () { log.push('plain ' + n); return text; }}; }
+            var ctors = {Function: B.Function, GeneratorFunction: Object.getPrototypeOf(function* () {}).constructor,
+                         AsyncFunction: Object.getPrototypeOf(async function () {}).constructor,
+                         AsyncGeneratorFunction: Object.getPrototypeOf(async function* () {}).constructor};
+            Object.keys(ctors).forEach(function (k) {
+                ev('order', k + '(plain p1, trusted p2, plain p3, trusted body): source', function () {
+                    log = [];
+                    var f = ctors[k](plain(1, 'a'), pb.createScript('b'), plain(3, 'c'), pb.createScript('return a + b + c'));
+                    return f.toString().replace(/\n/g, '\\n') + ' / calls: ' + (log.join(', ') || '(none)');
+                });
+                ev('order', k + '(trusted p1, plain body): source', function () {
+                    log = [];
+                    var f = ctors[k](pb.createScript('x'), plain('body', 'return x'));
+                    return f.toString().replace(/\n/g, '\\n') + ' / calls: ' + (log.join(', ') || '(none)');
+                });
+                ev('order', k + '(A-realm trusted body): source', function () {
+                    log = [];
+                    return ctors[k](pa.createScript('return 1')).toString().replace(/\n/g, '\\n') + ' / calls: ' + (log.join(', ') || '(none)');
+                });
+            });
+            ev('order', 'Function(plain p1 that throws, trusted body)', function () {
+                log = [];
+                try { B.Function({toString: function () { log.push('thrower'); throw new RangeError('p1'); }}, pb.createScript('return 1')); }
+                catch (e) { return 'threw ' + e.name + ' / calls: ' + log.join(', '); }
+                return 'made / calls: ' + log.join(', ');
+            });
+            B.TrustedScript.prototype.toString = keep;
+        })();
+        var keepT = B.TrustedScript.prototype.toString;
+        B.TrustedScript.prototype.toString = function () { return '__tt_timer("replaced")'; };
+        B.__tt_timer = function (x) {
+            B.TrustedScript.prototype.toString = keepT;
+            row('tostring', 'setTimeout(value) with toString replaced until it fired: the text it ran', JSON.stringify(x));
+            startWorker();
+        };
+        try { B.setTimeout(pb.createScript('__tt_timer("slot")'), 0); }
+        catch (e) { B.TrustedScript.prototype.toString = keepT; row('tostring', 'setTimeout(value) with toString replaced until it fired: the text it ran', 'throws ' + e.name + ': ' + e.message); startWorker(); }
+    }
+    function startWorker() {
+        var pb = window.trustedTypes.createPolicy('w', {createScriptURL: function (s) { return s; }});
+        var w = new Worker(pb.createScriptURL('tt_hand_w.js'));
+        w.onmessage = function (e) { e.data.forEach(function (r) { rows.push(mode + '|' + r); }); send(); };
+        w.onerror = function (e) { row('meta', 'worker error', e.message); send(); };
+    }
+    document.getElementById('a').onload = function () { try { run(); } catch (e) { row('meta', 'run threw', e.name + ': ' + e.message); send(); } };
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1]; document.body.appendChild(hold);</script>
+</body></html>

@@ -171,15 +171,30 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
     if (property == D_INNER_HTML && context->kind != OS64_HTML_ELEMENT)
         return JS_ThrowTypeError(ctx, "innerHTML requires an element");
     DString string = {0};
+    /* Two of the properties are Trusted Types sinks (TRUSTED_TYPES.md
+     * § 3.1, rows 1, 4 and 14): innerHTML, and a script's textContent. A
+     * trusted value of their kind is its kept text. */
+    bool script = node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
+                  node->tag == OS64_HTML_TAG_SCRIPT;
+    JSValue own = property == D_INNER_HTML
+        ? d_trusted_text(ctx, value, D_TRUSTED_HTML, context != node ? "ShadowRoot innerHTML" : "Element innerHTML")
+        : property == D_TEXT_CONTENT && script
+        ? d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, "HTMLScriptElement textContent")
+        : JS_DupValue(ctx, value);
+    value = own;
     JSValue empty = JS_UNDEFINED;
     if (JS_IsNull(value) ||
         (JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))) {
         empty = JS_NewString(ctx, "");
-        if (JS_IsException(empty)) return empty;
+        if (JS_IsException(empty)) {
+            JS_FreeValue(ctx, own);
+            return empty;
+        }
         value = empty;
     }
     bool converted = d_string(dom, ctx, value, &string);
     JS_FreeValue(ctx, empty);
+    JS_FreeValue(ctx, own);
     if (!converted) return JS_EXCEPTION;
     dom = d_owner(dom, node);
     int64_t status = OS64_HTML_OK;
@@ -239,7 +254,11 @@ static bool html_refused(void *opaque, const os64_html_node_t *host)
  * is NotSupportedError (DEBTS.md). 0, or -1 thrown. */
 int d_html_options(JSContext *ctx, int argc, JSValueConst *argv)
 {
-    JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
+    return d_html_options_value(ctx, argc > 1 ? argv[1] : JS_UNDEFINED);
+}
+
+int d_html_options_value(JSContext *ctx, JSValueConst options)
+{
     if (JS_IsUndefined(options) || JS_IsNull(options)) return 0;
     if (!JS_IsObject(options)) {
         JS_ThrowTypeError(ctx, "The options are not a SetHTMLUnsafeOptions dictionary");
@@ -355,7 +374,14 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     /* The arguments first: converting them runs script, which may move the
      * node, so its parent is read after. */
     DString markup = {0};
-    if (!d_string(dom, ctx, argv[0], &markup)) return JS_EXCEPTION;
+    /* setHTMLUnsafe is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
+     * 5), an Element's and a ShadowRoot's. */
+    bool converted = magic == D_HTML_SET
+        ? d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML,
+                           os64_html_shadow_host(node) != NULL ? "ShadowRoot setHTMLUnsafe" : "Element setHTMLUnsafe",
+                           &markup)
+        : d_string(dom, ctx, argv[0], &markup);
+    if (!converted) return JS_EXCEPTION;
     if (d_html_options(ctx, argc, argv) < 0) {
         d_string_free(dom, &markup);
         return JS_EXCEPTION;
@@ -587,8 +613,15 @@ static int merge_next_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node
 static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst value,
                             bool outer)
 {
-    /* [LegacyNullToEmptyString]: null is "", anything else a string. */
-    JSValue text = JS_IsNull(value) ? JS_NewString(ctx, "") : JS_ToString(ctx, value);
+    /* A script's innerText and outerText are Trusted Types sinks
+     * (TRUSTED_TYPES.md § 3.1, row 15). [LegacyNullToEmptyString]: null
+     * is "", anything else a string. */
+    bool script = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_SCRIPT;
+    JSValue given = script ? d_trusted_text(ctx, value, D_TRUSTED_SCRIPT,
+                                            outer ? "HTMLScriptElement outerText" : "HTMLScriptElement innerText")
+                           : JS_DupValue(ctx, value);
+    JSValue text = JS_IsNull(given) ? JS_NewString(ctx, "") : JS_ToString(ctx, given);
+    JS_FreeValue(ctx, given);
     if (JS_IsException(text)) return text;
     DString string = {0};
     bool converted = d_string(dom, ctx, text, &string);

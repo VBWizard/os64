@@ -1,0 +1,11 @@
+parseroptions|createParserOptions() = [object TrustedHTMLParserOptions] keys= proto=TrustedHTMLParserOptions
+parseroptions|createParserOptions({x:1}) = [object TrustedHTMLParserOptions] keys= proto=TrustedHTMLParserOptions
+parseroptions|seen = 1:[object Object] ; 1:[object Object]
+parseroptions|returns 5 throws TypeError: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+parseroptions|TrustedHTMLParserOptions.prototype keys = constructor,Symbol(Symbol.toStringTag)
+parseroptions|setHTMLUnsafe(html, opts) = <b>x</b>
+parseroptions|worker-ish: typeof TrustedHTMLParserOptions = function
+clone|structuredClone throws DataCloneError: Failed to execute 'structuredClone' on 'Window': TrustedHTML object could not be cloned.
+clone|postMessage throws DataCloneError: Failed to execute 'postMessage' on 'Window': TrustedHTML object could not be cloned.
+clone|clone policy throws DataCloneError
+clone|clone factory throws DataCloneError
