@@ -20,9 +20,9 @@ typedef enum { A_EXISTS, A_EQ, A_INCLUDES, A_DASH, A_PREFIX, A_SUFFIX, A_SUBSTRI
 typedef enum {
     P_ROOT, P_FIRST_CHILD, P_LAST_CHILD, P_ONLY_CHILD, P_FIRST_OF_TYPE, P_LAST_OF_TYPE,
     P_ONLY_OF_TYPE, P_NTH_CHILD, P_NTH_LAST_CHILD, P_NTH_OF_TYPE, P_NTH_LAST_OF_TYPE, P_EMPTY,
-    P_LINK, P_ANY_LINK, P_NEVER, P_USER_ACTION, P_ENABLED, P_DISABLED, P_CHECKED, P_LANG, P_DIR, P_NOT, P_IS,
+    P_LINK, P_ANY_LINK, P_NEVER, P_ENABLED, P_DISABLED, P_CHECKED, P_LANG, P_DIR, P_NOT, P_IS,
     P_WHERE, P_HAS, P_REQUIRED, P_OPTIONAL, P_READ_ONLY, P_READ_WRITE, P_DEFINED, P_SCOPE,
-    P_HOST, P_SLOTTED, P_FULLSCREEN, P_FOCUS, P_FOCUS_VISIBLE, P_FOCUS_WITHIN,
+    P_HOST, P_SLOTTED, P_FULLSCREEN, P_FOCUS, P_FOCUS_VISIBLE, P_FOCUS_WITHIN, P_HOVER, P_ACTIVE,
 } PKind;
 typedef enum { C_NONE, C_DESCENDANT, C_CHILD, C_NEXT, C_SUBSEQUENT } Comb;
 
@@ -52,6 +52,7 @@ typedef struct {
     Simple *s;
     int32_t n, cap;
     Comb left;                  // how this compound meets the one on its left
+    bool links_alone;           // it matches links and nothing else (links_alone)
 } Compound;
 
 typedef struct {
@@ -92,6 +93,7 @@ typedef struct {
     // where a pseudo-element names nothing (Selectors 4 §4.2, §4.3); and
     // inside :has(), which may not hold another (§4.5).
     bool nested, in_has;
+    bool quirks;                // the document's mode, for links_alone
 } Cur;
 
 static bool failed(const Cur *c)
@@ -309,7 +311,7 @@ static List *parse_list(Cur *c, bool forgiving, bool relative);
 // A list from a function's arguments. `relative` is :has()'s.
 static List *sub_list(Cur *outer, const garb_value_t *v, int32_t n, bool forgiving, bool relative)
 {
-    Cur c = {v, n, 0, outer->p, true, outer->in_has || relative};
+    Cur c = {v, n, 0, outer->p, true, outer->in_has || relative, outer->quirks};
     return parse_list(&c, forgiving, relative);
 }
 
@@ -361,9 +363,8 @@ static const struct {
     {"only-child", P_ONLY_CHILD, false}, {"first-of-type", P_FIRST_OF_TYPE, false},
     {"last-of-type", P_LAST_OF_TYPE, false}, {"only-of-type", P_ONLY_OF_TYPE, false}, {"empty", P_EMPTY, false},
     {"link", P_LINK, false}, {"any-link", P_ANY_LINK, false}, {"visited", P_NEVER, false},
-    // :hover and :active never match (DEBTS.md); the focus three read the
-    // element's state bits, which libdom writes (FOCUS.md § 6).
-    {"hover", P_USER_ACTION, false}, {"active", P_USER_ACTION, false}, {"focus", P_FOCUS, false},
+    // The user action classes read the element's state bits (kUserActions).
+    {"hover", P_HOVER, false}, {"active", P_ACTIVE, false}, {"focus", P_FOCUS, false},
     {"focus-within", P_FOCUS_WITHIN, false}, {"focus-visible", P_FOCUS_VISIBLE, false},
     {"target", P_NEVER, false}, {"indeterminate", P_NEVER, false},
     {"enabled", P_ENABLED, false},
@@ -379,6 +380,31 @@ static const struct {
     {"nth-last-of-type", P_NTH_LAST_OF_TYPE, true}, {"lang", P_LANG, true}, {"dir", P_DIR, true},
 };
 _Static_assert(sizeof(kPseudoClasses) / sizeof(kPseudoClasses[0]) <= 256, "Simple.pname is a byte");
+
+// THE USER ACTION CLASSES: the state bit each reads at an element, which
+// libdom writes (FOCUS.md § 6, HOVER.md), and the name its key carries. One
+// table, so a match, a dependency, a reader's key and a change's key name
+// one bit alike.
+static const struct {
+    uint8_t bit;
+    PKind pseudo;
+    const char *name;
+} kUserActions[] = {
+    {OS64_HTML_STATE_FOCUS, P_FOCUS, "focus"},
+    {OS64_HTML_STATE_FOCUS_VISIBLE, P_FOCUS_VISIBLE, "focus-visible"},
+    {OS64_HTML_STATE_FOCUS_WITHIN, P_FOCUS_WITHIN, "focus-within"},
+    {OS64_HTML_STATE_HOVER, P_HOVER, "hover"},
+    {OS64_HTML_STATE_ACTIVE, P_ACTIVE, "active"},
+};
+#define USER_ACTIONS (sizeof(kUserActions) / sizeof(kUserActions[0]))
+
+// The state bit a pseudo-class reads; 0 for one that is no user action.
+static uint8_t user_action_bit(PKind pseudo)
+{
+    for (size_t i = 0; i < USER_ACTIONS; i++)
+        if (kUserActions[i].pseudo == pseudo) return kUserActions[i].bit;
+    return 0;
+}
 
 // The index of a pseudo-class's name among the plain or the functional
 // ones; -1 when libgarb does not read it.
@@ -421,7 +447,7 @@ static bool ci_valued(const char *name, size_t len)
 // `[ … ]`, its contents.
 static bool parse_attr(Cur *outer, const garb_value_t *v, int32_t n, Simple *s)
 {
-    Cur c = {v, n, 0, outer->p, outer->nested, outer->in_has};
+    Cur c = {v, n, 0, outer->p, outer->nested, outer->in_has, outer->quirks};
     s->kind = S_ATTR;
     s->ci = -1;
     s->no_ns = true;
@@ -548,6 +574,25 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
     return false;
 }
 
+// THE :active AND :hover QUIRK (the Quirks Mode Standard § 3.1): in a quirks
+// document a compound that says `:hover` or `:active` and nothing to narrow
+// it matches links alone, since a page of that age writing `:hover` meant
+// its links. Whether a compound is one: those two classes, with `*` or
+// without, no pseudo-element, and not inside a functional pseudo-class.
+// Such a compound reads `href` too (compound_keys).
+static bool links_alone(const Cur *c, const Compound *cp, garb_pseudo_t pseudo)
+{
+    if (!c->quirks || c->nested || pseudo != GARB_PSEUDO_NONE) return false;
+    bool any = false;
+    for (int32_t j = 0; j < cp->n; j++) {
+        const Simple *s = &cp->s[j];
+        if (s->kind == S_UNIVERSAL) continue;
+        if (s->kind != S_PSEUDO || (s->pseudo != P_HOVER && s->pseudo != P_ACTIVE)) return false;
+        any = true;
+    }
+    return any;
+}
+
 // One compound selector. False when none was there or it is invalid. A
 // pseudo-element sets `*pseudo`, `*pseudo_at` to where it stands and
 // `*pseudo_name` to its name (Complex.pseudo_name).
@@ -665,16 +710,14 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
                 s.kind = S_PSEUDO;
                 if (!pseudo_class_named(u->text, u->len, &s))
                     return false;
-                // After a pseudo-element only the user-action classes may
+                // After a pseudo-element only the user action classes may
                 // follow, and they never match here: a pseudo-element has
-                // no state of its own, and the focus three would otherwise
-                // read the originating element's.
-                bool user_action = s.pseudo == P_USER_ACTION || s.pseudo == P_FOCUS ||
-                                   s.pseudo == P_FOCUS_VISIBLE || s.pseudo == P_FOCUS_WITHIN;
-                if (*pseudo != GARB_PSEUDO_NONE && !user_action)
+                // no state of its own, and the class would otherwise read
+                // the originating element's.
+                if (*pseudo != GARB_PSEUDO_NONE && user_action_bit(s.pseudo) == 0)
                     return false;
                 if (*pseudo != GARB_PSEUDO_NONE)
-                    s.pseudo = P_USER_ACTION;
+                    s.pseudo = P_NEVER;
             } else if (u->kind == GARB_FUNCTION) {
                 if (*pseudo != GARB_PSEUDO_NONE || !parse_pseudo_function(c, u, &s))
                     return false;
@@ -688,6 +731,7 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
         push_simple(c, cp, &s);
         any = true;
     }
+    cp->links_alone = links_alone(c, cp, *pseudo);
     return any && !failed(c);
 }
 
@@ -835,7 +879,7 @@ garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t 
                                        int32_t n, os64_html_quirks_t quirks, bool modern_off)
 {
     Parse p = {.arena = owner->arena, .max = garb_arena_max(owner)};
-    Cur c = {prelude, n, 0, &p, false, false};
+    Cur c = {prelude, n, 0, &p, false, false, quirks == OS64_HTML_QUIRKS};
     garb_selectors_t *s = os64_arena_calloc(owner->arena, 1, sizeof(*s));
     if (s == NULL) {
         owner->incomplete = true;
@@ -1393,8 +1437,7 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     case P_EMPTY: return garb_element_empty(el);
     case P_LINK:
     case P_ANY_LINK: return is_link(el);
-    case P_NEVER:
-    case P_USER_ACTION: return false;
+    case P_NEVER: return false;
     case P_ENABLED:
         return (named(el, "button") || named(el, "input") || named(el, "select") ||
                 named(el, "textarea") || named(el, "optgroup") || named(el, "option") ||
@@ -1429,13 +1472,17 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     // state bit; libhtml logs the change, so the cascade restyles it).
     case P_FULLSCREEN:
         return (el->state & OS64_HTML_STATE_FULLSCREEN) != 0;
-    // The focus's bits, likewise libdom's (FOCUS.md § 6): FOCUS on the
+    // The user action bits, likewise libdom's (FOCUS.md § 6): FOCUS on the
     // focused element and each shadow host it is inside while the window
     // has the focus, FOCUS_VISIBLE on the element alone when the focus is
-    // to be shown, FOCUS_WITHIN on it and its flat-tree ancestors.
+    // to be shown, FOCUS_WITHIN on it and its flat-tree ancestors; HOVER on
+    // what the pointer is over and ACTIVE on what it pressed, each with
+    // their flat-tree ancestors (HOVER.md).
     case P_FOCUS: return (el->state & OS64_HTML_STATE_FOCUS) != 0;
     case P_FOCUS_VISIBLE: return (el->state & OS64_HTML_STATE_FOCUS_VISIBLE) != 0;
     case P_FOCUS_WITHIN: return (el->state & OS64_HTML_STATE_FOCUS_WITHIN) != 0;
+    case P_HOVER: return (el->state & OS64_HTML_STATE_HOVER) != 0;
+    case P_ACTIVE: return (el->state & OS64_HTML_STATE_ACTIVE) != 0;
     case P_LANG: return lang_matches(s, el);
     case P_DIR: return dir_matches(s, el);
     case P_NOT: return !match_list(sel, s->list, el, scope);
@@ -1507,6 +1554,8 @@ static bool simple_matches(const garb_selectors_t *sel, const Simple *s,
 static bool compound_matches(const garb_selectors_t *sel, const Compound *cp,
                              const os64_html_node_t *el, const os64_html_node_t *scope)
 {
+    if (cp->links_alone && !is_link(el))
+        return false;
     for (int32_t j = 0; j < cp->n; j++)
         if (!simple_matches(sel, &cp->s[j], el, scope))
             return false;
@@ -1771,10 +1820,8 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 case P_LANG: out->up_lang = true; break;
                 case P_DIR: out->up_dir = true; break;
                 case P_ENABLED: case P_DISABLED: case P_READ_ONLY: case P_READ_WRITE: out->up_disabled = true; break;
-                case P_FOCUS: case P_FOCUS_VISIBLE: case P_FOCUS_WITHIN: {
-                    uint8_t bit = s->pseudo == P_FOCUS ? OS64_HTML_STATE_FOCUS
-                                : s->pseudo == P_FOCUS_VISIBLE ? OS64_HTML_STATE_FOCUS_VISIBLE
-                                                               : OS64_HTML_STATE_FOCUS_WITHIN;
+                case P_FOCUS: case P_FOCUS_VISIBLE: case P_FOCUS_WITHIN: case P_HOVER: case P_ACTIVE: {
+                    uint8_t bit = user_action_bit(s->pseudo);
                     if (in_has) out->state_has |= bit;
                     else if (counted) out->state_counted |= bit;
                     else if (left) out->state_left |= bit;
@@ -2053,30 +2100,19 @@ static int32_t key_add(garb_key_t *out, int32_t cap, int32_t n, uint8_t kind, co
     if (n < cap) out[n] = (garb_key_t){kind, up, name, len};
     return n + 1;
 }
-// The state bits a selector reads, each by the name its key carries: one
-// table, so a reader's key and a change's key are spelled alike.
-static const struct {
-    uint8_t bit;
-    PKind pseudo;
-    const char *name;
-} kStateKeys[] = {
-    {OS64_HTML_STATE_FOCUS, P_FOCUS, "focus"},
-    {OS64_HTML_STATE_FOCUS_VISIBLE, P_FOCUS_VISIBLE, "focus-visible"},
-    {OS64_HTML_STATE_FOCUS_WITHIN, P_FOCUS_WITHIN, "focus-within"},
-};
 int32_t garb_state_keys(uint8_t bits, garb_key_t *out, int32_t cap)
 {
     int32_t n = 0;
-    for (size_t i = 0; i < sizeof(kStateKeys) / sizeof(kStateKeys[0]); i++)
-        if (bits & kStateKeys[i].bit)
-            n = key_add(out, cap, n, GARB_KEY_STATE, kStateKeys[i].name, os64_strlen(kStateKeys[i].name), false);
+    for (size_t i = 0; i < USER_ACTIONS; i++)
+        if (bits & kUserActions[i].bit)
+            n = key_add(out, cap, n, GARB_KEY_STATE, kUserActions[i].name, os64_strlen(kUserActions[i].name), false);
     return n;
 }
 static int32_t pseudo_keys(const Simple *s, garb_key_t *out, int32_t cap, int32_t n)
 {
-    for (size_t i = 0; i < sizeof(kStateKeys) / sizeof(kStateKeys[0]); i++)
-        if (s->pseudo == kStateKeys[i].pseudo)
-            return key_add(out, cap, n, GARB_KEY_STATE, kStateKeys[i].name, os64_strlen(kStateKeys[i].name),
+    for (size_t i = 0; i < USER_ACTIONS; i++)
+        if (s->pseudo == kUserActions[i].pseudo)
+            return key_add(out, cap, n, GARB_KEY_STATE, kUserActions[i].name, os64_strlen(kUserActions[i].name),
                            false);
     switch (s->pseudo) {
     case P_LINK: case P_ANY_LINK: return key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
@@ -2099,6 +2135,7 @@ static int32_t pseudo_keys(const Simple *s, garb_key_t *out, int32_t cap, int32_
 }
 static int32_t compound_keys(const Compound *c, bool deep, garb_key_t *out, int32_t cap, int32_t n)
 {
+    if (c->links_alone) n = key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
     for (int32_t k = 0; k < c->n; ++k) {
         const Simple *s = &c->s[k];
         if (s->kind == S_CLASS) n = key_add(out, cap, n, GARB_KEY_CLASS, s->name, s->len, false);

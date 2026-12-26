@@ -283,12 +283,13 @@ bool garb_cascade_retain(garb_cascade_t *cascade);
 bool garb_cascade_update(garb_cascade_t *c);
 // The cascade brought to the document's version with nothing restyled, for
 // a caller that has judged every change since garb_cascade_version to leave
-// what it styled as it is: each one a write of an element's style attribute
-// whose winners are unchanged (garb_cascade_inline_changes lists none) and
-// which no selector can read (garb_cascade_style_may_read false). The
-// cascade keeps its parse of those attributes, whose winners are the same.
-// This checks only that each change is a style write on an element the
-// cascade styled; the judging is the caller's. The change log is read
+// what it styled as it is: a move of an element's state that nothing reads
+// (garb_cascade_state_may_read false), or a write of an element's style
+// attribute whose winners are unchanged (garb_cascade_inline_changes lists
+// none) and which no selector can read (garb_cascade_style_may_read false).
+// The cascade keeps its parse of those attributes, whose winners are the
+// same. This asks of a style write only that the cascade styled its
+// element; judging the write is the caller's. The change log is read
 // whatever the answer, so false leaves a fresh cascade owed, as a failed
 // update does, and garb_cascade_update_refusal says why until the next
 // update, which answers GARB_UPDATE_FAILED_BEFORE. Its generation and
@@ -312,7 +313,7 @@ typedef enum {
     GARB_UPDATE_BROAD,          // the changes reached more than half the elements
     GARB_UPDATE_SHORT,          // a recompute came up short
     GARB_UPDATE_NO_MEMORY,      // a record, the dirty list or the document's pin had none
-    GARB_UPDATE_ADVANCE,        // garb_cascade_advance met a change that is no style write
+    GARB_UPDATE_ADVANCE,        // garb_cascade_advance met a change it does not take
     GARB_UPDATE_REASONS
 } garb_update_refusal_t;
 garb_update_refusal_t garb_cascade_update_refusal(const garb_cascade_t *c);
@@ -574,6 +575,12 @@ void garb_cascade_declares_transitions_from(garb_cascade_t *c, const garb_cascad
 // counted whatever their scope, which only widens the answer.
 #define GARB_STYLE_READERS 64
 bool garb_cascade_style_may_read(const garb_cascade_t *c, const os64_html_node_t *element);
+// Whether the change `e` may change what matches or what the host's own
+// styles read: false for a move of an element's user action bits
+// (OS64_HTML_STATE_USER_ACTION) when no rule of the sheets reads a bit that
+// moved, whatever the element, and true of every other change. It is what
+// makes the pointer's moves over a page with no :hover rule cost no layout.
+bool garb_cascade_state_may_read(const garb_cascade_t *c, const os64_html_change_entry_t *e);
 bool garb_cascade_style_readers_bare(const garb_cascade_t *c);
 
 // The viewport the cascade was judged against: what a `vw` or `vh` in its

@@ -1085,7 +1085,9 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
  * as bits: FULLSCREEN is the element the Fullscreen API put in the top
  * layer (`:fullscreen`); FOCUS, FOCUS_VISIBLE and FOCUS_WITHIN are what
  * `:focus`, `:focus-visible` and `:focus-within` match, which libdom
- * writes as its focus moves (docs/design/pending/FOCUS.md § 6).
+ * writes as its focus moves (docs/design/pending/FOCUS.md § 6); HOVER and
+ * ACTIVE are `:hover`'s and `:active`'s, which it writes as the pointer
+ * moves and presses (docs/design/pending/HOVER.md).
  * `set_state` replaces the bits, moves the version when they change, logs
  * a STATE change whose `state_moved` names the bits that moved (the
  * cascade restyles what reads them) and tells no listener. An element
@@ -1095,11 +1097,21 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
 #define OS64_HTML_STATE_FOCUS         (1u << 1)
 #define OS64_HTML_STATE_FOCUS_VISIBLE (1u << 2)
 #define OS64_HTML_STATE_FOCUS_WITHIN  (1u << 3)
-/* What a person's input moves and selectors alone read (Selectors 4's user
- * action pseudo-classes). */
+#define OS64_HTML_STATE_HOVER         (1u << 4)
+#define OS64_HTML_STATE_ACTIVE        (1u << 5)
+/* What a person's input moves (Selectors 4's user action pseudo-classes).
+ * An element's style is all that is made from them, so a move of these
+ * alone (os64_html_change_user_action) can change a page only through the
+ * styles that read them. */
 #define OS64_HTML_STATE_USER_ACTION                                                                \
-    (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)
+    (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN |        \
+     OS64_HTML_STATE_HOVER | OS64_HTML_STATE_ACTIVE)
 #define OS64_HTML_STATE_ALL (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_USER_ACTION)
+static inline bool os64_html_change_user_action(const os64_html_change_entry_t *e)
+{
+    return e->kind == OS64_HTML_CHANGE_STATE && e->state_moved != 0 &&
+           (e->state_moved & ~OS64_HTML_STATE_USER_ACTION) == 0;
+}
 int64_t os64_html_set_state(os64_html_document_t *doc, os64_html_node_t *element, uint8_t state);
 bool os64_html_custom_name(const char *name);
 

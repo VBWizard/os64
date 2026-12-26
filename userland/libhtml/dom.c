@@ -1075,12 +1075,13 @@ static char *log_string(char **at, const char *s)
     *at += n;
     return result;
 }
-/* MERGING. An attribute set again, or a text replaced again, says nothing a
- * reader of invalidations needs the first entry for: the entry already in
- * the log for the same target (and, for an attribute, the same name) is
+/* MERGING. An attribute set again, a text replaced again, or the same state
+ * bits moved again, says nothing a reader of invalidations needs the first
+ * entry for: the entry already in the log for the same target (and, for an
+ * attribute, the same name; for a state, the same `state_moved`) is
  * superseded by an entry at the tail with the new version. It is
- * sound because an entry carries no value (the log keeps no old value or
- * text), so no reader of the log can see an intermediate one: the newest
+ * sound because an entry carries no value (the log keeps no old value, text
+ * or state), so no reader of the log can see an intermediate one: the newest
  * entry says everything the earlier one did. What must hear every change
  * in order (mutation records) hears it from the synchronous listener
  * (os64_html_observe), which merging never touches. A
@@ -1089,16 +1090,22 @@ static char *log_string(char **at, const char *s)
  * in order, which is what os64_html_changes walks by. An entry at or before
  * the newest CHILDREN entry keeps its place, so that a change to a node
  * and the move of that node are read in the order they were made. So a
- * page that writes one attribute sixty times a second with nobody reading
- * holds one entry for it, and only structural changes can grow the log to
- * its cap, where it is lost for the whole document (log_lost), as before.
- * The entry is found through an index of the entries after the barrier
- * (HDoc.log_index) and unlinked through its `prev`, so a merge costs a probe
- * and not a walk of the log. */
+ * page that writes one attribute sixty times a second, or that the pointer
+ * crosses back and forth, with nobody reading, holds one entry for each
+ * thing that changed, and what grows the log to its cap is structural
+ * changes, or as many elements changed as fill it. The entry is found
+ * through an index of the entries after the barrier (HDoc.log_index) and
+ * unlinked through its `prev`, so a merge costs a probe and not a walk of
+ * the log. */
+static bool log_merges(os64_html_change_kind_t kind)
+{
+    return kind == OS64_HTML_CHANGE_ATTR || kind == OS64_HTML_CHANGE_TEXT || kind == OS64_HTML_CHANGE_STATE;
+}
 static bool log_same(const os64_html_change_entry_t *e, const os64_html_change_t *c)
 {
     if (e->kind != c->kind || e->target != c->target) return false;
     if (c->kind == OS64_HTML_CHANGE_TEXT) return true;
+    if (c->kind == OS64_HTML_CHANGE_STATE) return e->state_moved == c->state_moved;
     const char *a[] = {e->attr_name, e->attr_ns, e->attr_local}, *b[] = {c->attr_name, c->attr_ns, c->attr_local};
     for (size_t i = 0; i < H_ARRAY(a); ++i) {
         if ((a[i] == NULL) != (b[i] == NULL)) return false;
@@ -1121,8 +1128,7 @@ static size_t log_entry_key(const HChange *c)
 }
 static void log_index_drop(HDoc *d, const HChange *c)
 {
-    if (d->log_index_used == 0 || (c->entry.kind != OS64_HTML_CHANGE_ATTR && c->entry.kind != OS64_HTML_CHANGE_TEXT))
-        return;
+    if (d->log_index_used == 0 || !log_merges(c->entry.kind)) return;
     size_t mask = d->log_index_cap - 1;
     for (size_t i = log_entry_key(c) & mask; d->log_index[i] != NULL; i = (i + 1) & mask)
         if (d->log_index[i] == c) { d->log_index[i] = LOG_GONE; return; }
@@ -1185,7 +1191,7 @@ static HChange *log_find(HDoc *d, const os64_html_change_t *c)
 }
 static void log_merge(HDoc *d, const os64_html_change_t *c)
 {
-    if (c->kind != OS64_HTML_CHANGE_ATTR && c->kind != OS64_HTML_CHANGE_TEXT) return;
+    if (!log_merges(c->kind)) return;
     HChange *at = log_find(d, c);
     if (!at) return;
     log_index_drop(d, at);
@@ -1262,7 +1268,7 @@ static void log_change(HDoc *d, const os64_html_change_t *c)
     if (c->kind == OS64_HTML_CHANGE_CHILDREN) {
         d->log_barrier = copy;
         log_index_clear(d);
-    } else if (c->kind == OS64_HTML_CHANGE_ATTR || c->kind == OS64_HTML_CHANGE_TEXT) {
+    } else if (log_merges(c->kind)) {
         log_index_put(d, copy);
     }
 }

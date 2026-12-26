@@ -99,7 +99,9 @@ static void graft_oracle(Sheeted *p,flow_tree_t *tree)
 }
 static void graft_update(Sheeted *p)
 {
-    expect("graft: localized cascade update accepted",garb_cascade_update(p->cascade),NULL);
+    bool updated=garb_cascade_update(p->cascade);
+    expect("graft: localized cascade update accepted",updated,
+           garb_update_refusal_name(garb_cascade_update_refusal(p->cascade)));
 }
 static os64_html_node_t *graft_node(Sheeted *p,const char *id)
 {
@@ -182,6 +184,36 @@ static void graft_cases(void)
         if(i==2 || i==3)expect("graft: negative-margin float query bound refuses",stats.refused[FLOW_REUSE_FLOATS]>0,NULL);
         if(i>=4 && i<=6)expect("graft: descendant survives parent placement/translation",profile.reused>0,NULL);
         flow_free(old);graft_oracle(&p,next);flow_free(next);sheeted_close(&p);
+    }
+    // Where the pointer and the focus are reaches a box through its style:
+    // their states moved at a shadow host, and at everything above it,
+    // leave what a layout made there to be copied, and a rule that reads
+    // one takes the box it restyles alone.
+    for(int rule=0;rule<2;++rule) {
+        char html[600];
+        snprintf(html,sizeof(html),"<!doctype html><style>%s</style><div id=grow style='height:20px'></div>"
+                 "<div id=host><template shadowrootmode=open><p>in the shadow <b>text</b></p><p>more</p><slot></slot></template>"
+                 "<p>light text</p><p>light</p><p>text</p></div><p>one</p><p>two</p><p>three</p><p>four</p>"
+                 "<p id=q>end</p>",rule ? "#q:hover{padding-left:9px}" : "");
+        uint64_t copied[2];
+        for(int moved=0;moved<2;++moved) {
+            sheeted_open(&p,html,800,600);old=graft_layout(&p,NULL,NULL,NULL);
+            if(moved) {
+                for(os64_html_node_t *n=graft_node(&p,"host");n && n->kind==OS64_HTML_ELEMENT;n=n->parent)
+                    os64_html_set_state(p.doc,n,OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE|OS64_HTML_STATE_FOCUS_WITHIN);
+                os64_html_set_state(p.doc,graft_node(&p,"q"),OS64_HTML_STATE_HOVER);
+            }
+            os64_html_set_attr(p.doc,graft_node(&p,"grow"),"style","height:90px",11);
+            graft_update(&p);
+            flow_tree_t *next=graft_layout(&p,old,&profile,NULL);
+            copied[moved]=profile.reused;
+            flow_free(old);graft_oracle(&p,next);flow_free(next);sheeted_close(&p);
+        }
+        char got[64];snprintf(got,sizeof(got),"%llu copied, %llu with the states moved",
+                              (unsigned long long)copied[0],(unsigned long long)copied[1]);
+        expect(rule ? "graft: a :hover rule on one paragraph takes that paragraph's copy"
+                    : "graft: states moved that no rule reads leave every copy",
+               copied[0]>=4 && (rule ? copied[1]<copied[0] && copied[1]+2>=copied[0] : copied[1]==copied[0]),got);
     }
 }
 static void graft_stress(void)
@@ -1265,6 +1297,37 @@ static void pending_cases(void)
         expect("pending: a verdict that is not NONE advances nothing",
                !flow_pending_advance(t,p.doc,p.cascade,&judged) && judged.verdict!=FLOW_PENDING_NONE &&
                garb_cascade_version(p.cascade)!=os64_html_version(p.doc),NULL);
+    }
+    /* The pointer's and the focus's states where no rule reads them: NONE,
+     * and the tree and its cascade advance past them. The focus ring is the
+     * host's to draw whatever the rules say. A style write beside them is
+     * judged as ever. */
+    {
+        Sheeted q;sheeted_open(&q,page,800,600);
+        flow_tree_t *u=graft_layout(&q,NULL,NULL,NULL);
+        os64_html_node_t *at=graft_node(&q,"n");
+        os64_html_set_state(q.doc,at,OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE);
+        os64_html_set_state(q.doc,graft_node(&q,"box"),OS64_HTML_STATE_HOVER|OS64_HTML_STATE_FOCUS_WITHIN);
+        flow_pending_t judged;
+        expect("pending: states moved that no rule reads are NONE, and advance the tree with no layout",
+               flow_pending_advance(u,q.doc,q.cascade,&judged) && judged.verdict==FLOW_PENDING_NONE &&
+               garb_cascade_version(q.cascade)==os64_html_version(q.doc),NULL);
+        os64_html_set_state(q.doc,at,0);
+        os64_html_set_attr(q.doc,at,"style","color:teal",10);
+        expect("pending: beside a paint write they are PAINT",
+               flow_pending(u,q.doc,q.cascade).verdict==FLOW_PENDING_PAINT,NULL);
+        os64_html_set_state(q.doc,at,OS64_HTML_STATE_FOCUS|OS64_HTML_STATE_FOCUS_VISIBLE);
+        expect("pending: the focus ring's bit is RESTYLE with no rule for it",
+               flow_pending(u,q.doc,q.cascade).verdict==FLOW_PENDING_RESTYLE,NULL);
+        flow_free(u);sheeted_close(&q);
+        sheeted_open(&q,hover,800,600);
+        u=graft_layout(&q,NULL,NULL,NULL);
+        os64_html_set_state(q.doc,graft_node(&q,"n"),OS64_HTML_STATE_ACTIVE);
+        expect("pending: a rule that reads one state leaves another's move NONE",
+               flow_pending(u,q.doc,q.cascade).verdict==FLOW_PENDING_NONE,NULL);
+        os64_html_set_state(q.doc,graft_node(&q,"n"),OS64_HTML_STATE_HOVER);
+        expect("pending: and its own RESTYLE",flow_pending(u,q.doc,q.cascade).verdict==FLOW_PENDING_RESTYLE,NULL);
+        flow_free(u);sheeted_close(&q);
     }
     /* The log lost: everything is owed, never nothing pending, and it stays
      * so until the tree is made current again, whatever is written after. */

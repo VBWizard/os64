@@ -279,8 +279,8 @@ static void update_has(void)
     has_close(&h);
     /* Anchors filtered by the compound around them (select.h § AN ANCHORED
      * :has()): inside :not(), :is() and :where(); a descendant, a child and
-     * a sibling argument; a state inside the argument, which libgarb
-     * answers false (P_USER_ACTION), so the :not() always holds. Each case
+     * a sibling argument; a state inside the argument, off at each element
+     * here, so the :not() always holds. Each case
      * tracks, and each turn restyles what the anchor reaches. */
     has_open(&h,".c:not(:has(.x)) > .y{color:red}"
                 ".d:is(.e, :has(> .x)) .y{color:blue}"
@@ -721,6 +721,37 @@ static void update_advance(void)
     update_check(!garb_cascade_advance(h.c) && garb_cascade_update_refusal(h.c)==GARB_UPDATE_HISTORY,
                  "advance: a lost log is refused");
     has_close(&h);
+    // A user action's bits: taken when nothing reads one that moved, by
+    // whichever of the ways a rule can read it, and the host's own focus
+    // ring reads FOCUS_VISIBLE with no rule at all.
+    static const struct { const char *css; uint8_t moved; bool taken; const char *what; } kStates[]={
+        {"p{margin:0}",OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE|OS64_HTML_STATE_FOCUS|OS64_HTML_STATE_FOCUS_WITHIN,true,"no rule reads one"},
+        {"p{margin:0}",OS64_HTML_STATE_FOCUS_VISIBLE,false,"the host reads :focus-visible"},
+        {"p{margin:0}",OS64_HTML_STATE_FULLSCREEN,false,"a bit that is no user action's"},
+        {"p:focus{margin:0}",OS64_HTML_STATE_HOVER,true,"another bit's rule"},
+        {"p:hover{margin:0}",OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE,false,"a subject"},
+        {"p:hover q{margin:0}",OS64_HTML_STATE_HOVER,false,"left of a combinator"},
+        {"body:has(:hover) q{margin:0}",OS64_HTML_STATE_HOVER,false,"inside :has()"},
+        {"p:nth-child(1 of :hover){margin:0}",OS64_HTML_STATE_HOVER,false,"counted by of S"},
+        {"::slotted(p):hover{margin:0} ::slotted(p:hover){margin:0}",OS64_HTML_STATE_HOVER,false,"in ::slotted()"},
+        {"@media print{p:hover{margin:0}}",OS64_HTML_STATE_HOVER,true,"a rule whose media does not match"},
+    };
+    for(size_t i=0;i<sizeof(kStates)/sizeof(kStates[0]);i++) {
+        char said[160];
+        has_open(&h,kStates[i].css,"<!doctype html><p id=p>x</p>");
+        updates=garb_cascade_updates(h.c);
+        os64_html_set_state(h.doc,has_el(&h,"p"),kStates[i].moved);
+        snprintf(said,sizeof(said),"advance: a state moved, %s: %s",kStates[i].what,kStates[i].taken?"taken":"refused");
+        bool took=garb_cascade_advance(h.c);
+        update_check(took==kStates[i].taken && (took ? garb_cascade_version(h.c)==os64_html_version(h.doc) &&
+                                                       garb_cascade_updates(h.c)==updates
+                                                     : garb_cascade_update_refusal(h.c)==GARB_UPDATE_ADVANCE),said);
+        if(took) {
+            os64_html_set_attr(h.doc,has_el(&h,"p"),"class","z",1);
+            has_update(&h,"advance: an update after a state taken");
+        }
+        has_close(&h);
+    }
     update_check(live==baseline,"advance: nothing leaks");
 }
 
@@ -2070,7 +2101,86 @@ static void update_state_gate(void)
     r.prior=garb_cascade_updates(r.c);
     st_set(&r,"a",OS64_HTML_STATE_FOCUS|OS64_HTML_STATE_FOCUS_VISIBLE);
     rd_end(&r,"state gate: FOCUS_VISIBLE with the same winners reports a change",1,"a",-1);
+    // Each user action class reads its own bit and no other's, in a
+    // subject, left of a combinator, inside :not() and :has(), and never
+    // after a pseudo-element. FOCUS_VISIBLE alone marks its element where
+    // no rule reads it (above).
+    static const struct { const char *name; uint8_t bit; } kinds[]={
+        {"focus",OS64_HTML_STATE_FOCUS},{"focus-visible",OS64_HTML_STATE_FOCUS_VISIBLE},
+        {"focus-within",OS64_HTML_STATE_FOCUS_WITHIN},{"hover",OS64_HTML_STATE_HOVER},
+        {"active",OS64_HTML_STATE_ACTIVE}};
+    enum { KINDS=sizeof(kinds)/sizeof(kinds[0]) };
+    for(int k=0;k<KINDS;k++)
+        for(int b=0;b<KINDS;b++) {
+            const char *n=kinds[k].name;
+            char css[160],said[224];
+            bool own=k==b, ring=kinds[b].bit==OS64_HTML_STATE_FOCUS_VISIBLE;
+            static const struct { const char *shape,*turn,*yes; int marked; } forms[]={
+                {"input:%s{color:red}","a","a",1},{".row:%s label{color:red}","row","row l a",3},
+                {"input:not(:%s){color:red}","a","a",1},{"form:has(input:%s){color:red}","a","f",-1},
+                {"input::before:%s{content:'x'}","a",NULL,0}};
+            for(size_t f=0;f<sizeof(forms)/sizeof(forms[0]);f++) {
+                bool reads=own && forms[f].yes;
+                snprintf(css,sizeof(css),forms[f].shape,n);
+                snprintf(said,sizeof(said),"state gate: %s, the bit of :%s",css,kinds[b].name);
+                rd_begin(&r,css,ST_FORM);
+                st_set(&r,forms[f].turn,kinds[b].bit);
+                rd_end(&r,said,reads?forms[f].marked:ring,reads?forms[f].yes:NULL,-1);
+            }
+        }
     update_check(live==baseline,"state gate: the fixtures release what they hold");
+}
+
+/* THE :active AND :hover QUIRK (select.c links_alone): what each selector
+ * matches of a paragraph, a link and an <a> with no href, every one of them
+ * and all above them hovered and pressed, in a quirks document and in
+ * another. The quirks answers are Chrome 159's where its probe asked the
+ * selector (HOVER.md), and the standard's rule elsewhere. */
+static void update_state_quirk(void)
+{
+    size_t baseline=live;
+    static const struct { const char *css, *quirks, *standards; } rows[]={
+        {":hover","l","pln"},{"*:hover","l","pln"},{":active","l","pln"},{":hover:active","l","pln"},
+        {"*:hover:hover","l","pln"},{".c :hover","l","pln"},{".c > :hover","l","pln"},
+        {":hover > p","","p"},{":hover *","","pln"},{".c:hover > p","p","p"},{"p:hover","p","p"},
+        {".c:hover","pln","pln"},{"#n:hover","n","n"},{"[id]:hover","pln","pln"},
+        {":hover:not(.zz)","pln","pln"},{":hover:first-child","p","p"},{":hover:any-link","l","l"},
+        {":is(:hover)","pln","pln"},{":where(*:hover)","pln","pln"},{":not(:hover)","",""},
+        {":is(.c):hover","pln","pln"},{":hover::before","pln","pln"},{"p, :hover","pl","pln"},
+    };
+    for(int q=0;q<2;q++) {
+        os64_html_document_t *doc=update_doc(q ? "<div id=d class=c><p id=p class=c>p</p><a id=l class=c href=x>l</a><a id=n class=c>n</a></div>"
+            : "<!doctype html><div id=d class=c><p id=p class=c>p</p><a id=l class=c href=x>l</a><a id=n class=c>n</a></div>");
+        update_check((doc->quirks==OS64_HTML_QUIRKS)==(q==1),"state quirk: the document's mode");
+        static const char *const ids[]={"p","l","n"};
+        for(int i=0;i<3;i++)
+            for(os64_html_node_t *x=(os64_html_node_t *)by_id(doc->document,ids[i]);x && x->kind==OS64_HTML_ELEMENT;x=x->parent)
+                os64_html_set_state(doc,x,OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE);
+        for(size_t k=0;k<sizeof(rows)/sizeof(rows[0]);k++) {
+            garb_parsed_t v;
+            garb_parse_values(rows[k].css,strlen(rows[k].css),&v);
+            garb_selectors_t *sel=garb_selectors_parse(&v,v.values,v.nvalues,doc->quirks,false);
+            char got[4]="",said[160];
+            for(int i=0;i<3;i++)
+                for(int32_t s=0;s<garb_selectors_count(sel);s++)
+                    if(garb_selector_matches(sel,s,by_id(doc->document,ids[i]))) { strcat(got,ids[i]); break; }
+            const char *want=q?rows[k].quirks:rows[k].standards;
+            snprintf(said,sizeof(said),"state quirk: %s %s matches \"%s\"",q?"quirks":"standards",rows[k].css,want);
+            if(strcmp(got,want)) fprintf(stderr,"  %s: matched \"%s\"\n",said,got);
+            update_check(sel && !strcmp(got,want),said);
+            garb_free(&v);
+        }
+        os64_html_document_free(doc);
+    }
+    // Such a compound reads whether its element is a link.
+    RdCase r;
+    rd_begin_in(&r,"",":hover b{color:red}","<a id=n><b id=t>x</b></a>");
+    st_set(&r,"n",OS64_HTML_STATE_HOVER);
+    update_check(garb_cascade_update(r.c),"state quirk: an <a> with no href hovered");
+    r.prior=garb_cascade_updates(r.c);
+    os64_html_set_attr(r.doc,rd_id(&r,"n"),"href","x",1);
+    rd_end(&r,"state quirk: an href written under the pointer turns what is inside it",-1,"t",-1);
+    update_check(live==baseline,"state quirk: the fixtures release what they hold");
 }
 
 // A STATE BIT READ LEFT OF A COMBINATOR (cascade.c mark_state, H0): the
@@ -2238,8 +2348,9 @@ static void update_state_left(void)
 // THE DIFFERENTIAL (H0): each sheet over one small tree, the bits moved on
 // and off at every element in turn, the winners after each update against
 // a fresh cascade's, three ways: the bits at the element alone; FOCUS at
-// the element and FOCUS_WITHIN at it and every ancestor, the focus's own
-// shape, which is what lets a rule reading the bit at two elements match;
+// the element and FOCUS_WITHIN, HOVER and ACTIVE at it and every ancestor,
+// the focus's and the pointer's own shape, which is what lets a rule
+// reading a bit at two elements match;
 // and the element alone with its class set twice (to a filter the sheets
 // test and back to another) and `data-open` turned in the same batch, so a
 // filter turns with the bit both ways and an element changed twice is
@@ -2247,10 +2358,11 @@ static void update_state_left(void)
 // every element a bit can move at.
 static void h0_bits(os64_html_document_t *doc, os64_html_node_t *x, int mode, bool on)
 {
-    os64_html_set_state(doc,x,on?(OS64_HTML_STATE_FOCUS|H0_W):0);
+    const uint8_t up=H0_W|OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE;
+    os64_html_set_state(doc,x,on?(uint8_t)(OS64_HTML_STATE_FOCUS|up):0);
     if(mode==1)
         for(os64_html_node_t *u=x->parent;u && u->kind==OS64_HTML_ELEMENT;u=u->parent)
-            os64_html_set_state(doc,u,on?H0_W:0);
+            os64_html_set_state(doc,u,on?up:0);
 }
 static void h0_every(const char *doctype, const char *sheet, const char *body, int mode, const char *what)
 {
@@ -2329,6 +2441,9 @@ static void update_state_left_every(void)
         ".menu:focus-within .item:focus-within{color:red}", "html:focus-within body{color:red}",
         ":nth-child(1 of .a:focus-within){color:red}", "body:has(.a:focus-within) .item{color:red}",
         ".menu:focus-within .item{color:red}.a:focus + p{opacity:.5}",
+        ".menu:hover .item{color:red}", ".menu:hover > .item:hover{color:red}.a:active + p{opacity:.5}",
+        "div:hover:active p{color:red}.menu:active:focus-within .item{opacity:.5}",
+        ":not(.menu:hover) .item{color:red}", "body:has(.a:hover:active) .item{color:red}",
     };
     const char *body=H0_MENU H0_SIB;
     for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++)
@@ -2493,6 +2608,7 @@ static void update_state_tokens(void)
 static int cascade_updates(void)
 {
     update_state_gate();
+    update_state_quirk();
     update_state_left();
     update_state_left_every();
     update_state_tokens();
