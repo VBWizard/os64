@@ -3356,7 +3356,16 @@ JS_PUBLIC os64_js_status_t os64_js_realm_run_string(os64_js_realm_t *realm,
     runtime->string_result = result;
     os64_js_status_t status = eval_text(realm, source, length, source_name, NULL, outcome);
     runtime->string_result = saved;
-    return complete_run(runtime, status, outcome);
+    status = complete_run(runtime, status, outcome);
+    /* A runtime that failed after the value was read, in this turn's end or
+     * its jobs, gives no string: a failed run leaves NONE. */
+    if (runtime->failure != OS64_JS_OK) {
+        os64_free(result->text);
+        result->kind = OS64_JS_STRING_NONE;
+        result->text = NULL;
+        result->length = 0;
+    }
+    return status;
 }
 
 os64_js_status_t js_owner_runtime_run(os64_js_runtime_t *runtime, const char *caller_abi,

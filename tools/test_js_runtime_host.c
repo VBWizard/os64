@@ -4871,6 +4871,11 @@ static void string_result_cases(void)
               OS64_JS_OK && string_given(&r, "job", 3),
           "the value is read when the evaluation returns, before its jobs run");
     os64_free(r.text);
+    // A rejection nobody handles is the page's error and not the runtime's
+    // failure: the string stands.
+    check(string_run("Promise.reject(1); 'kept'", 64, &r) == OS64_JS_UNHANDLED_REJECTION && string_given(&r, "kept", 4),
+          "a run with an unhandled rejection still hands its string back");
+    os64_free(r.text);
 
     os64_js_config_t config = fixture_config();
     os64_js_outcome_t outcome;
@@ -4924,7 +4929,7 @@ static void string_result_cases(void)
             wrong += os64_js_realm_run_string(realm, "'on'", 4, "again.js", &again, &outcome) != OS64_JS_OK ||
                      !string_given(&again, "on", 2);
             os64_free(again.text);
-        } else if (result != OS64_JS_OK && r.kind != OS64_JS_STRING_GIVEN && r.text == NULL) {
+        } else if (result != OS64_JS_OK && r.kind == OS64_JS_STRING_NONE && r.text == NULL) {
             failed++;
         } else {
             wrong++;
