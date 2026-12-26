@@ -731,16 +731,22 @@ static void update_advance(void)
  * retained at its budget, and a cascade lives past 64 updates. Nothing
  * grows with the number of updates lived: an update to a cascade two
  * hundred updates old costs what one to a new cascade does (medians: one
- * update in a few hundred takes milliseconds, at the same point in each
+ * update in a few hundred costs far more, at the same point in each
  * cascade's life), the run costs the same from its first thousand to its
  * last, and the heap at the end of every cascade's life, its arena and the
  * arrays beside it still held, is the first one's. It prints what it
- * compares. */
-static uint64_t long_run_ns(void)
+ * compares.
+ *
+ * COST IS COUNTED, NOT TIMED: the suite compiles with
+ * -fsanitize-coverage=trace-pc, which calls the hook below once for every
+ * basic block run, so a walk that grows by one entry an update shows, and a
+ * load on the machine cannot. A block copy is one call however long it is;
+ * the heap check is what bounds those. */
+static uint64_t long_run_blocks;
+void __sanitizer_cov_trace_pc(void);
+__attribute__((no_sanitize_coverage)) void __sanitizer_cov_trace_pc(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+    long_run_blocks++;
 }
 static int long_run_order(const void *a, const void *b)
 {
@@ -770,9 +776,9 @@ static void update_long_run(void)
         int n=snprintf(v,sizeof(v),"left:%dpx",i%997);
         os64_html_set_attr(doc,t,"style",v,(size_t)n);
         uint64_t lived=garb_cascade_updates(c);
-        uint64_t began=long_run_ns();
+        uint64_t began=long_run_blocks;
         bool updated=garb_cascade_update(c);
-        uint64_t spent=long_run_ns()-began;
+        uint64_t spent=long_run_blocks-began;
         if(updated){
             if(lived/50<64 && age_n[lived/50]<2048) age_each[lived/50][age_n[lived/50]++]=spent;
             run_n[i/1000]++;
@@ -812,25 +818,22 @@ static void update_long_run(void)
     update_check(!failed && other==0 && under==0,
                  "long run: every refused update was refused for its bytes, its retained bytes at its budget");
     update_check(renewals<=200 && lived_most>64,"long run: a cascade lives past 64 updates, renewed only for its bytes");
-    // Flat across the run: no thousand's tenth percentile costs half again
-    // any other's. A thousand is a stretch of time, so a load on the machine
-    // running the suite slows all of it, which the fastest tenth feels least
-    // (the ages above are drawn from the whole run alike, so their medians
-    // hold).
+    // Flat across the run: no thousand's median update costs a tenth more
+    // than any other's.
     uint64_t most=0,least=0;
-    printf("  long run tenth percentiles by thousand:");
+    printf("  long run medians by thousand:");
     for(int k=0;k<10;k++){
         if(!run_n[k]) continue;
         qsort(run_each[k],(size_t)run_n[k],sizeof(run_each[k][0]),long_run_order);
-        uint64_t tenth=run_each[k][run_n[k]/10];
-        printf(" %lu",(unsigned long)tenth);
-        if(most==0 || tenth>most) most=tenth;
-        if(least==0 || tenth<least) least=tenth;
+        uint64_t median=run_each[k][run_n[k]/2];
+        printf(" %lu",(unsigned long)median);
+        if(most==0 || median>most) most=median;
+        if(least==0 || median<least) least=median;
     }
     printf("\n");
-    update_check(run_n[0]>=900 && run_n[9]>=900 && least>0 && most<=least*3/2,
+    update_check(run_n[0]>=900 && run_n[9]>=900 && least>0 && most<=least+least/10,
                  "long run: an update late in the run costs what one early in it did");
-    update_check(young>0 && oldest>=4 && old<=young*3/2,
+    update_check(young>0 && oldest>=4 && old<=young+young/10,
                  "long run: an update to a cascade two hundred updates old costs what one to a new cascade does");
     update_check(renewals>=2 && heap_most<=heap_first+heap_first/10+65536,
                  "long run: the heap at the end of each cascade's life is the first one's");
