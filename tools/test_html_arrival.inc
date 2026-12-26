@@ -603,8 +603,58 @@ static void t_arrival_srcdoc(void)
             }
 }
 
+// The container's encoding (os64_html_options_t.inherited_charset) is taken
+// by an arrival as by the page parser: an unlabelled document's C3 A9 is one
+// character under a UTF-8 container and two under windows-1252, and a
+// <meta> still outranks it. The reopen's row is test_html_reopen.inc's.
+static void t_arrival_inherited(void)
+{
+    static const struct {
+        const char *markup, *inherited, *want;
+        size_t text;
+    } cases[] = {
+        {"<p id=t>\xc3\xa9", "utf-8", "utf-8", 2},
+        {"<p id=t>\xc3\xa9", "windows-1252", "windows-1252", 4},
+        {"<meta charset=windows-1252><p id=t>\xc3\xa9", "utf-8", "windows-1252", 4},
+        {"<p id=t>\xc3\xa9", NULL, "windows-1252", 4},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        for (int arrived = 0; arrived < 2; arrived++) {
+            os64_html_options_t opt = os64_html_options_default();
+            opt.inherited_charset = cases[i].inherited;
+            os64_html_document_t *doc = NULL;
+            int64_t status = -1;
+            os64_html_parser_t *p = NULL;
+            if (arrived) {
+                doc = parse("");
+                p = os64_html_parser_for_arrival(doc, &opt, &status);
+                if (p && os64_html_document_promote(doc, p)) {
+                    os64_html_parser_destroy(p);
+                    p = NULL;
+                }
+            } else {
+                p = os64_html_parser_new(&opt);
+            }
+            if (p) {
+                os64_html_parser_feed(p, cases[i].markup, strlen(cases[i].markup));
+                os64_html_document_t *done = os64_html_parser_finish(p);
+                if (!arrived)
+                    doc = done;
+            }
+            HNode *t = doc ? by_id(doc->document, "t") : NULL;
+            size_t got = t && t->first_child ? strlen(t->first_child->text) : 0;
+            check(doc && doc->charset && !strcmp(doc->charset, cases[i].want) && got == cases[i].text,
+                  "%s, inherited %s, case %zu: charset %s, %zu text bytes", arrived ? "arrived" : "page parser",
+                  cases[i].inherited ? cases[i].inherited : "(none)", i, doc && doc->charset ? doc->charset : "(none)",
+                  got);
+            if (doc)
+                os64_html_document_free(doc);
+        }
+}
+
 static void t_arrival(void)
 {
+    t_arrival_inherited();
     t_arrival_construction();
     t_arrival_refused_promotes();
     t_arrival_promote();

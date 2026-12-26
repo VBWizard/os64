@@ -86,6 +86,29 @@ static void pointer_cancel_clock(void)
         "pointer clock: a cancel is stamped as it is made");
     fixture_free(&f);
 }
+/* A coalesced sample made after its move is stamped with the move's time,
+ * not with the instant the page first asked for it (ITEM8_STATE.md, S10). */
+static void pointer_coalesce_clock(void)
+{
+    os64_dom_options_t options = p2b_options("https://example.test/pointer");
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    p2b_advance(1000);
+    dom_script(&f, POINTER_ASSERT
+        "document.body.innerHTML='<div id=a></div>';globalThis.kept=null;"
+        "document.addEventListener('pointermove',e=>{kept=e});",
+        "pointer clock: a move's listener");
+    os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_MOVE, .hit = native_id(f.document->document, "a"),
+        .event = {.page_coordinates = true, .button = -1, .at_us = p2b_us}};
+    os64_js_outcome_t out;
+    check(os64_dom_pointer_dispatch(f.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK, "pointer clock: the move");
+    p2b_advance(7);
+    dom_script(&f, POINTER_ASSERT
+        "const c=kept.getCoalescedEvents()[0];"
+        "assert(kept.timeStamp>0&&c.timeStamp===kept.timeStamp,kept.timeStamp+' '+c.timeStamp);",
+        "pointer clock: a sample asked for later carries its move's time");
+    fixture_free(&f);
+}
 /* CLICK-2's rows (kit frames-f3/click CLICK2_STATE.md, Chrome 159's c2
  * capture): the document in a chain from and to nothing (B1, B2), a press's
  * boundary button (B4), the over owed after a removal (B6), no boundary
@@ -363,11 +386,250 @@ static void pointer_click2_cases(void)
     fixture_free(&f);
 }
 #undef POINTER_LOG
+/* Item 8 (kit frames-f3/click ITEM8_STATE.md, Chrome 159's two captures):
+ * InputDeviceCapabilities and sourceCapabilities, getCoalescedEvents and
+ * getPredictedEvents. The S rows are that file's. */
+#define CAPS_NAME "const cn=e=>e.sourceCapabilities===null?'null':" \
+    "(e.sourceCapabilities instanceof InputDeviceCapabilities?'idc':'other');"
+static void pointer_caps_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT
+        "function throws(n,f){let e;try{f()}catch(x){e=x}assert(e&&e.name===n,'wanted '+n+', got '+e)}"
+        /* The interface. */
+        "const I=InputDeviceCapabilities;assert(I.length===0&&typeof I==='function');"
+        "throws('TypeError',()=>I());"
+        "const d=new I();assert(d.firesTouchEvents===false&&new I({firesTouchEvents:1}).firesTouchEvents===true);"
+        "assert(new I(null).firesTouchEvents===false&&new I(undefined).firesTouchEvents===false);"
+        "throws('TypeError',()=>new I(5));"
+        "assert(Object.prototype.toString.call(d)==='[object InputDeviceCapabilities]'&&JSON.stringify(d)==='{}');"
+        "const g=Object.getOwnPropertyDescriptor(I.prototype,'firesTouchEvents');"
+        "assert(g.get&&!g.set&&g.enumerable&&g.configurable&&g.get.name==='get firesTouchEvents');"
+        "throws('TypeError',()=>g.get.call({}));throws('TypeError',()=>g.get.call(new Event('x')));"
+        "assert(I.prototype.constructor===I);"
+        "class J extends I{};assert(Object.getPrototypeOf(new J())===J.prototype&&new J().firesTouchEvents===false);"
+        /* The member, constructed (S9, S13, S17, S19, S20). */
+        "assert(new UIEvent('x').sourceCapabilities===null&&new MouseEvent('x').sourceCapabilities===null);"
+        "assert(!('sourceCapabilities' in new Event('x')));"
+        "const u=new MouseEvent('x',{sourceCapabilities:d});assert(u.sourceCapabilities===d);"
+        "throws('TypeError',()=>new UIEvent('x',{sourceCapabilities:{}}));"
+        "assert(new UIEvent('x',{sourceCapabilities:null}).sourceCapabilities===null);"
+        "u.initMouseEvent('y');assert(u.sourceCapabilities===null,'initMouseEvent resets');"
+        "const k=new KeyboardEvent('x',{sourceCapabilities:d});k.initKeyboardEvent('y');assert(k.sourceCapabilities===null);"
+        "const v=new UIEvent('x',{sourceCapabilities:d});v.initUIEvent('y');assert(v.sourceCapabilities===null);"
+        "const ui=Object.getOwnPropertyDescriptor(UIEvent.prototype,'sourceCapabilities');"
+        "assert(ui.get&&!ui.set&&ui.enumerable&&ui.get.name==='get sourceCapabilities');"
+        "throws('TypeError',()=>ui.get.call(new Event('x')));"
+        "const keys=Object.getOwnPropertyNames(UIEvent.prototype);"
+        "assert(keys.indexOf('sourceCapabilities')===keys.indexOf('detail')+1,'after detail: '+keys);"
+        "const sent=new MouseEvent('click',{sourceCapabilities:d});let at;document.body.addEventListener('click',"
+        "e=>{at=e.sourceCapabilities},{once:true});document.body.dispatchEvent(sent);assert(at===d,'kept dispatched');"
+        /* The init dictionary's reading order (S19). */
+        "const order=[];const spy=n=>({get(){order.push(n);return undefined}});"
+        "new PointerEvent('x',Object.defineProperties({},{azimuthAngle:spy('az'),coalescedEvents:spy('co'),"
+        "pointerId:spy('id'),pointerType:spy('ty'),predictedEvents:spy('pr'),sourceCapabilities:spy('sc'),"
+        "detail:spy('de'),view:spy('vi')}));"
+        "assert(order.join()==='de,sc,vi,az,co,id,ty,pr','order '+order);"
+        /* The lists, constructed (S12, S13, S19). */
+        "const p1=new PointerEvent('pointermove'),p2=new PointerEvent('pointermove');"
+        "const pe=new PointerEvent('pointermove',{coalescedEvents:[p1,p2],predictedEvents:[p2]});"
+        "const c1=pe.getCoalescedEvents(),c2=pe.getCoalescedEvents();"
+        "assert(Array.isArray(c1)&&c1!==c2&&c1.length===2&&c1[0]===p1&&c1[1]===p2,'kept');"
+        "c1.pop();assert(pe.getCoalescedEvents().length===2,'a fresh array each call');"
+        "assert(pe.getPredictedEvents().length===1&&pe.getPredictedEvents()[0]===p2);"
+        "assert(p1.getCoalescedEvents().length===0&&p1.getPredictedEvents().length===0,'untrusted: []');"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:[{}]}));"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:5}));"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:null}));"
+        "throws('TypeError',()=>new PointerEvent('x',{predictedEvents:[new MouseEvent('x')]}));"
+        /* Each element converted as it is yielded: the first that is no
+         * PointerEvent throws before the next is asked for. */
+        "let asked=0;function* gen(){asked++;yield p1;asked++;yield {};asked++;yield p2}"
+        "throws('TypeError',()=>new PointerEvent('x',{coalescedEvents:gen()}));assert(asked===2,'drained: '+asked);"
+        /* The lists are defined, never [[Set]]: a page's setter on
+         * Array.prototype sees none of them. */
+        "let setter=0;Object.defineProperty(Array.prototype,'0',{set(v){setter++},configurable:true});"
+        "const ps=new PointerEvent('x',{coalescedEvents:[p1]});"
+        "assert(ps.getCoalescedEvents()[0]===p1&&ps.getCoalescedEvents().length===1&&setter===0,'defined: '+setter);"
+        "delete Array.prototype[0];"
+        "const m=Object.getOwnPropertyDescriptor(PointerEvent.prototype,'getCoalescedEvents');"
+        "assert(typeof m.value==='function'&&m.value.length===0&&m.enumerable&&m.writable);"
+        "throws('TypeError',()=>m.value.call(new MouseEvent('x')));"
+        "assert(!('getCoalescedEvents' in new MouseEvent('x'))&&!('sourceCapabilities' in new Event('x')));",
+        "caps: the interface, the member and the lists, constructed");
+    /* A person's input (S1-S4, S8, S10, S11, S16, S18). The host sends no
+     * wheel (S7). */
+    dom_script(&f, POINTER_ASSERT CAPS_NAME
+        "document.body.innerHTML='<div id=a></div><div id=b></div>';globalThis.heard=[];globalThis.objs=new Set();"
+        "globalThis.moves=[];"
+        "for(const t of ['pointerover','pointerenter','pointerdown','pointermove','pointerrawupdate','pointerup',"
+        "'pointerout','pointerleave','gotpointercapture','lostpointercapture','mouseover','mouseenter','mousedown',"
+        "'mousemove','mouseup','mouseout','mouseleave','click','auxclick','keydown','keyup'])"
+        "document.addEventListener(t,e=>{heard.push(t+' '+cn(e));if(e.sourceCapabilities)objs.add(e.sourceCapabilities);"
+        "if(t==='pointermove'||t==='pointerdown'||t==='pointerrawupdate')moves.push(e)},true);"
+        "document.getElementById('a').onpointerdown=e=>{if(e.button===0)e.target.setPointerCapture(1)};",
+        "caps: listeners");
+    pointer_send(&f, "a", OS64_DOM_POINTER_MOVE, -1, 0);
+    pointer_send(&f, "a", OS64_DOM_POINTER_DOWN, 0, 1);
+    pointer_send(&f, "a", OS64_DOM_POINTER_UP, 0, 0);
+    pointer_send(&f, "a", OS64_DOM_POINTER_DOWN, 1, 4);
+    pointer_send(&f, "a", OS64_DOM_POINTER_UP, 1, 0);
+    dom_script(&f, POINTER_ASSERT
+        /* mouseenter and mouseleave are not among S1's captured types, so
+         * they are not judged. */
+        "const bad=heard.filter(s=>{const [t,c]=s.split(' ');if(t==='mouseenter'||t==='mouseleave')return false;"
+        "return t.startsWith('pointer')||t.endsWith('capture')?c!=='null':c!=='idc'});"
+        "assert(bad.length===0&&heard.includes('click idc')&&heard.includes('auxclick idc')&&"
+        "heard.includes('mousemove idc')&&heard.includes('gotpointercapture null')&&"
+        "heard.includes('lostpointercapture null'),'pointer family null, mouse family the object: '+heard.join());"
+        "assert(objs.size===1&&[...objs][0].firesTouchEvents===false,'one object a window (S8)');"
+        "assert(Object.getOwnPropertyNames([...objs][0]).length===0);heard=[];",
+        "caps: the mouse family and its clicks carry the window's object, the pointer family null");
+    dom_script(&f, POINTER_ASSERT
+        "const rw=moves[0],mv=moves[1],dn=moves[2];"
+        "assert(rw.type==='pointerrawupdate'&&mv.type==='pointermove'&&dn.type==='pointerdown',moves.map(e=>e.type).join());"
+        "const r1=rw.getCoalescedEvents();assert(r1.length===1&&r1[0]!==rw&&r1[0].type==='pointerrawupdate'&&"
+        "r1[0].isTrusted&&r1[0].target===rw.target,'a raw update coalesces to one copy of itself (S10)');"
+        "const l1=mv.getCoalescedEvents(),l2=mv.getCoalescedEvents();"
+        "assert(l1.length===1&&l1!==l2&&l1[0]===l2[0],'one copy, the same each call (S10, S18)');"
+        "const c=l1[0];assert(c!==mv&&c instanceof PointerEvent&&c.type==='pointermove'&&c.isTrusted);"
+        "assert(!c.bubbles&&!c.cancelable&&!c.composed,'flags false');"
+        "assert(c.target===mv.target&&c.currentTarget===null&&c.eventPhase===0&&c.timeStamp===mv.timeStamp);"
+        "assert(c.clientX===mv.clientX&&c.clientY===mv.clientY&&c.screenX===mv.screenX&&c.pageX===mv.pageX);"
+        "assert(c.buttons===mv.buttons&&c.button===mv.button&&c.pointerId===mv.pointerId&&"
+        "c.pointerType===mv.pointerType&&c.isPrimary===mv.isPrimary&&c.pressure===mv.pressure);"
+        "assert(c.view===window&&c.relatedTarget===null&&c.detail===0&&c.sourceCapabilities===null);"
+        "assert(c.getCoalescedEvents().length===0&&c.getPredictedEvents().length===0);"
+        "assert(mv.getPredictedEvents().length===0,'predicted [] (S12)');"
+        "assert(dn.getCoalescedEvents().length===0,'a press: [] (S11)');",
+        "caps: a person's move coalesces to one copy of itself");
+    os64_dom_event_t keyed = {.type = "click", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_POINTER,
+                              .positionless = true, .button = 0, .pointer_id = -1, .pointer_type = ""};
+    os64_dom_event_t key = {.type = "keydown", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
+                            .key = "Enter", .key_code = 13};
+    os64_dom_event_t key_up = key;
+    key_up.type = "keyup";
+    bool prevented = false;
+    os64_js_outcome_t out;
+    check(os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &key, &prevented, &out) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &key_up, &prevented, &out) == OS64_JS_OK &&
+          os64_dom_dispatch(f.binding, native_id(f.document->document, "b"), &keyed, &prevented, &out) == OS64_JS_OK,
+          "caps: a key, its release and its click dispatched");
+    dom_script(&f, POINTER_ASSERT
+        "assert(heard.join()==='keydown idc,keyup idc,click null',"
+        "'a key and its release carry the object, its click null (S4, S16): '+heard);"
+        "heard=[];document.getElementById('b').click();assert(heard.join()==='click null','click(): '+heard);",
+        "caps: a key and its release carry the object; a key's click and click() carry null");
+    fixture_free(&f);
+
+    /* A move into a shadow tree, row by row as Chrome 159 answers (kit
+     * frames-f3/click c3_r1.html's capture, an open tree; a closed one is
+     * retargeted the same): one sample per target the event is asked
+     * under, each keeping its target. The sample kept at the document's
+     * capture names the host throughout, inside the tree and after the
+     * dispatch; inside, the call answers another sample, naming the inner
+     * node; outside again, the first. */
+    for (int closed = 0; closed < 2; closed++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        options.shadow_trees = true;
+        DomFixture s = fixture_new(&options);
+        if (!fixture_ready(&s)) return;
+        char setup[2048];
+        snprintf(setup, sizeof(setup), POINTER_ASSERT
+            "document.body.innerHTML='<div id=h></div>';const h=document.getElementById('h');"
+            "const r=h.attachShadow({mode:'%s'});r.innerHTML='<div id=in></div>';const inner=r.firstChild;"
+            "globalThis.rows=[];globalThis.kept=null;globalThis.ev=null;globalThis.innerSample=null;"
+            "const n=t=>t===null?'null':t===h?'host':t===inner?'inner':t===document?'doc':'other';"
+            "const k=e=>n(kept.target)+' '+n(kept.currentTarget)+' '+kept.eventPhase;"
+            "document.addEventListener('pointermove',e=>{ev=e;kept=e.getCoalescedEvents()[0];"
+            "rows.push('doc capture: event '+n(e.target)+', kept '+k(e))},true);"
+            "h.addEventListener('pointermove',e=>rows.push('host capture: event '+n(e.target)+' '+e.eventPhase+"
+            "', kept '+k(e)+', again kept '+(e.getCoalescedEvents()[0]===kept)),true);"
+            "inner.addEventListener('pointermove',e=>{rows.push('inner before: event '+n(e.target)+', kept '+k(e));"
+            "const a=e.getCoalescedEvents()[0],b=e.getCoalescedEvents()[0];innerSample=a;"
+            "rows.push('inner asking: again kept '+(a===kept)+', it '+n(a.target)+' '+n(a.currentTarget)+' '+"
+            "a.eventPhase+', twice the same '+(a===b)+', kept '+k(e))});"
+            "h.addEventListener('pointermove',e=>rows.push('host bubble: again kept '+(e.getCoalescedEvents()[0]===kept)+"
+            "', kept '+k(e)));"
+            "document.addEventListener('pointermove',e=>rows.push('doc bubble: event '+n(e.target)+', kept '+k(e)));"
+            "globalThis.after=()=>'after: event '+n(ev.target)+' '+ev.eventPhase+', kept '+k(ev)+', again kept '+"
+            "(ev.getCoalescedEvents()[0]===kept)+', inner sample '+n(innerSample.target);",
+            closed ? "closed" : "open");
+        dom_script(&s, setup, "caps: a shadow tree's listeners");
+        os64_html_node_t *host = native_id(s.document->document, "h");
+        os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_MOVE,
+            .hit = host != NULL && host->shadow_root != NULL ? native_id(host->shadow_root->first_child, "in") : NULL,
+            .event = {.page_coordinates = true, .button = -1}};
+        check(sample.hit != NULL, "caps: the shadow tree's inner node");
+        check(sample.hit != NULL && os64_dom_pointer_dispatch(s.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
+              "caps: a move inside a shadow tree");
+        dom_script(&s, POINTER_ASSERT
+            "rows.push(after());const want=['doc capture: event host, kept host null 0',"
+            "'host capture: event host 2, kept host null 0, again kept true',"
+            "'inner before: event inner, kept host null 0',"
+            "'inner asking: again kept false, it inner null 0, twice the same true, kept host null 0',"
+            "'host bubble: again kept true, kept host null 0',"
+            "'doc bubble: event host, kept host null 0',"
+            "'after: event host 0, kept host null 0, again kept true, inner sample inner'];"
+            "for(let i=0;i<want.length;i++)assert(rows[i]===want[i],'row '+i+': '+rows[i]);"
+            "assert(rows.length===want.length,rows.join(' | '));",
+            closed ? "caps: a closed shadow tree's samples, one per target, each keeping its target"
+                   : "caps: an open shadow tree's samples, one per target, each keeping its target (c3_r1)");
+        fixture_free(&s);
+    }
+}
+/* Item 8's names in a secure context and an insecure one, one row a name
+ * (kit frames-f3/click c3_r1.html's capture, Chrome 159 on https and on
+ * plain http): getCoalescedEvents is [SecureContext], the rest are not, and
+ * the init dictionaries' members are read on both. */
+static void pointer_caps_secure_cases(void)
+{
+    static const struct { const char *name, *expression, *secure, *insecure; } kNames[] = {
+        {"PointerEvent.prototype.getCoalescedEvents", "'getCoalescedEvents' in PointerEvent.prototype", "true", "false"},
+        {"PointerEvent.prototype.getPredictedEvents", "'getPredictedEvents' in PointerEvent.prototype", "true", "true"},
+        {"InputDeviceCapabilities", "typeof InputDeviceCapabilities", "function", "function"},
+        {"InputDeviceCapabilities.prototype.firesTouchEvents", "'firesTouchEvents' in InputDeviceCapabilities.prototype",
+         "true", "true"},
+        {"UIEvent.prototype.sourceCapabilities", "'sourceCapabilities' in UIEvent.prototype", "true", "true"},
+        {"PointerEventInit's coalescedEvents and predictedEvents",
+         "(()=>{const s=[];new PointerEvent('x',Object.defineProperties({},{coalescedEvents:{get(){s.push('co')}},"
+         "predictedEvents:{get(){s.push('pr')}}}));return s.join()})()", "co,pr", "co,pr"},
+        {"UIEventInit's sourceCapabilities",
+         "(()=>{let s='';new UIEvent('x',{get sourceCapabilities(){s='read'}});return s})()", "read", "read"},
+        {"InputDeviceCapabilitiesInit's firesTouchEvents",
+         "(()=>{let s='';new InputDeviceCapabilities({get firesTouchEvents(){s='read'}});return s})()", "read", "read"},
+        {"getPredictedEvents on a PointerEvent made with predictedEvents [a]",
+         "String(new PointerEvent('x',{predictedEvents:[new PointerEvent('y')]}).getPredictedEvents().length)", "1",
+         "1"},
+    };
+    for (int insecure = 0; insecure < 2; insecure++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        if (insecure) options.url = "http://example.test/pointer";
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        dom_script(&f, POINTER_ASSERT, "caps secure: setup");
+        for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+            char script[1024], label[256];
+            const char *want = insecure ? kNames[i].insecure : kNames[i].secure;
+            snprintf(script, sizeof(script),
+                     "{const got=String(%s);assert(got==='%s',\"%s: \"+got)}", kNames[i].expression, want,
+                     kNames[i].name);
+            snprintf(label, sizeof(label), "caps %s: %s is %s", insecure ? "insecure" : "secure", kNames[i].name, want);
+            dom_script(&f, script, label);
+        }
+        fixture_free(&f);
+    }
+}
+#undef CAPS_NAME
 static void dom_pointer_cases(void)
 {
     pointer_capture_callbacks();
     pointer_cancel_clock();
+    pointer_coalesce_clock();
     pointer_click2_cases();
+    pointer_caps_cases();
+    pointer_caps_secure_cases();
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, POINTER_ASSERT

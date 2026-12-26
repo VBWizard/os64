@@ -105,7 +105,7 @@ def main():
     if args.yonder:
         inputs.update([ROOT/'userland/tools/psl_table.py', ROOT/'userland/libway/psl/public_suffix_list.dat'])
     if args.canvas:
-        inputs.update([ROOT/'tools/test_canvas_core.c', ROOT/'tools/test_canvas_images.inc', ROOT/'userland/libcanvas/include/canvas/canvas.h', ROOT/'userland/libcanvas/internal.h'])
+        inputs.update([ROOT/'tools/test_draw2d_texels.inc', ROOT/'tools/test_canvas_core.c', ROOT/'tools/test_canvas_images.inc', ROOT/'userland/libcanvas/include/canvas/canvas.h', ROOT/'userland/libcanvas/internal.h'])
     inputs.add(ROOT/'tools/test_svg_hit.inc')
     inputs.update([ROOT/'tools/test_svg_gradient_sampler.inc', ROOT/'tools/test_svg_radial_sampler.inc'])
     if args.paint:

@@ -145,6 +145,7 @@ static void dom_worker_cases(void)
     dom_script(&f, WORKER_ASSERT
         "assert(typeof document==='undefined'&&typeof window==='undefined'&&typeof Node==='undefined'&&"
         "typeof alert==='undefined'&&typeof localStorage==='undefined'&&typeof Window==='undefined','no document');"
+        "assert(typeof UIEvent==='undefined'&&typeof InputDeviceCapabilities==='undefined','no UI events');"
         "var D=DedicatedWorkerGlobalScope,W=WorkerGlobalScope;"
         "assert(Object.getPrototypeOf(globalThis)===D.prototype&&Object.getPrototypeOf(D.prototype)===W.prototype&&"
         "Object.getPrototypeOf(W.prototype)===EventTarget.prototype&&Object.getPrototypeOf(D)===W&&"

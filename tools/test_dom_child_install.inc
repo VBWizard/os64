@@ -155,6 +155,22 @@ static void dom_child_install_cases(void)
                 "assert(performance.now()===mine+2,'the parent keeps its own: '+performance.now()+' '+mine);"
                 "assert(new Event('y').timeStamp===mine+2,'the parent constructor stamps on its own');",
                 "child install: a time read through another realm is on the callee's origin");
+            /* Each window's events carry its own InputDeviceCapabilities,
+             * of its own realm (kit frames-f3/click ITEM8_STATE.md, S8). */
+            const char *listen="globalThis.caps=[];addEventListener('keydown',e=>caps.push(e.sourceCapabilities));";
+            realm_script(f.parent,listen,"child install: the parent hears keys");
+            realm_script(child.realm,listen,"child install: the child hears keys");
+            os64_dom_event_t key={.type="keydown",.bubbles=true,.cancelable=true,.kind=OS64_DOM_EVENT_KEY,
+                                  .key="a",.key_code=65};
+            for (int i=0;i<2;i++)
+                check(os64_dom_dispatch(f.binding,NULL,&key,NULL,&out)==OS64_JS_OK &&
+                      os64_dom_dispatch(child.binding,NULL,&key,NULL,&out)==OS64_JS_OK,
+                      "child install: a key in each window");
+            realm_script(f.parent,STORAGE_ASSERT
+                "assert(caps.length===2&&caps[0]===caps[1]&&caps[0] instanceof InputDeviceCapabilities,'the parent: one');"
+                "assert(C.caps.length===2&&C.caps[0]===C.caps[1]&&C.caps[0] instanceof C.InputDeviceCapabilities,'the child: one');"
+                "assert(caps[0]!==C.caps[0]&&!(C.caps[0] instanceof InputDeviceCapabilities),'two windows, two objects');",
+                "child install: one InputDeviceCapabilities a window, of its own realm (S8)");
             realm_script(f.parent,STORAGE_ASSERT "globalThis.order=[];globalThis.adopted=C.document.createElement('i');"
                 "document.body.appendChild(document.adoptNode(adopted));"
                 "new MutationObserver(()=>order.push('observer')).observe(adopted,{attributes:true});",

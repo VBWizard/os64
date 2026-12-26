@@ -301,9 +301,10 @@ static const DModernRow kModern[] = {
     /* Import maps: HTMLScriptElement.supports, a member of the interfaces
      * row's HTMLScriptElement and none of window's (as P1-Da's row). */
     {(const char *const[]){NULL}, d_import_map_install, NULL},
-    /* 0f's P8: the UI event interfaces, which inherit Event. */
+    /* 0f's P8: the UI event interfaces, which inherit Event, and the
+     * InputDeviceCapabilities their sourceCapabilities carry. */
     {(const char *const[]){"UIEvent", "MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent", "CompositionEvent",
-                           "SubmitEvent", "PointerEvent", "WheelEvent", NULL},
+                           "SubmitEvent", "PointerEvent", "WheelEvent", "InputDeviceCapabilities", NULL},
      d_ui_events_install, NULL},
     {(const char *const[]){"onpointerdown", "onpointerup", "onpointermove", "onpointerover", "onpointerout",
         "onpointerenter", "onpointerleave", "onpointercancel", "ongotpointercapture", "onlostpointercapture",
