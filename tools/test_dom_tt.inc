@@ -144,7 +144,7 @@ static bool tt_run(os64_js_realm_t *realm, JSContext *ctx, const char *source, s
     os64_js_outcome_t out;
     if (os64_js_realm_run(realm, source, length, label, &out) == OS64_JS_OK) return true;
     if (JS_HasException(ctx)) tt_report_exception(ctx, label);
-    else fprintf(stderr, "%s: refused (%d)\n", label, (int)out.status);
+    else fprintf(stderr, "%s: refused (%d), line %u: %s\n", label, (int)out.status, out.line, out.message);
     return false;
 }
 
@@ -341,6 +341,21 @@ static const char kTtPageCompare[] =
     /* DEBTS.md, "A DataCloneError's message is not Chrome's". */
     "['clone','^(structuredClone|postMessage) throws DataCloneError: ','the clone refuses in its own words',"
     "function(c,h){return /^[A-Za-z]+ throws DataCloneError: /.test(h)&&c.split(':')[0]===h.split(':')[0];}],"
+    /* DEBTS.md, "`setHTMLUnsafe` and its family take no Sanitizer" (its
+     * runScripts half). */
+    "['arguments','[{]runScripts[}]','the options dictionary has no runScripts',"
+    "function(c,h){return c.replace('{runScripts}','{}')===h;}],"
+    "['arguments','^the runScripts handed on, ','the options dictionary has no runScripts',"
+    "function(c,h){return c.replace(/boolean (true|false)$/,'undefined undefined')===h;}],"
+    "['options',' a Proxy of trusted options = ','runScripts is not read',"
+    "function(c,h){return c.replace('proxy runScripts,','')===h;}],"
+    /* TRUSTED_TYPES.md § 3.2, who takes parser options. */
+    "['options','^methods of ','no stream methods',"
+    "function(c,h){return c.replace(/stream[A-Za-z]+,?/g,'').replace(/,$/,'')===h;}],"
+    /* TRUSTED_TYPES.md § 3.2, what a policy hands its callback: Blink
+     * names the callback and the method both. */
+    "['arguments','^createHTML answering a symbol throws ','Chrome\\'s nested prefix',"
+    "function(c,h){return h==='createHTML answering a symbol throws TypeError: Cannot convert a Symbol value to a string';}],"
     "];"
     "var want=capture.split('\\n').filter(function(l){return l.indexOf(__ttpage+'|')===0;})"
     ".map(function(l){return l.slice(__ttpage.length+1);}),got=document.body.textContent.split('\\n'),bad=[],used={};"
@@ -352,7 +367,8 @@ static const char kTtPageCompare[] =
     "globalThis.__ttresult=want.length?bad.join('\\n'):'no line of '+__ttpage+' in the capture';})()";
 
 /* The one-off page `name` (tools/tt_captures/tt_hand_<name>.html) run in a
- * window under Chrome's agent, its body held to the capture. */
+ * window as yonder's are, under Chrome's agent, its body held to the
+ * capture. */
 static void tt_page_case(const char *name, const char *capture, size_t capture_length)
 {
     char path[160], label[160];
@@ -362,7 +378,11 @@ static void tt_page_case(const char *name, const char *capture, size_t capture_l
     TtScript script;
     snprintf(label, sizeof(label), "tt page %s: the page's script", name);
     check(page != NULL && tt_hand_script(page, &script), label);
-    DomFixture f = fixture_new(NULL);
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.shadow_trees = true;
+    options.ranges = true;
+    DomFixture f = fixture_new(&options);
     if (page != NULL && fixture_ready(&f)) {
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
         os64_js_outcome_t out;
@@ -511,6 +531,9 @@ static void dom_tt_cases(void)
         tt_page_case("parseroptions", capture, capture_length);
         tt_page_case("clone", capture, capture_length);
         tt_page_case("strings", capture, capture_length);
+        tt_page_case("lookups", capture, capture_length);
+        tt_page_case("arguments", capture, capture_length);
+        tt_page_case("options", capture, capture_length);
         chrome_agent = agent;
     }
     free(capture);

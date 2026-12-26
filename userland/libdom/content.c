@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "os64/fmt.h"
 
 void d_fold(char *text)
 {
@@ -248,22 +249,33 @@ static bool html_refused(void *opaque, const os64_html_node_t *host)
     return d_custom_name_disables_shadow(opaque, host);
 }
 
-/* SetHTMLUnsafeOptions: undefined, null or a dictionary. yonder has no
- * Sanitizer, and handing markup a page asked to have filtered back
- * unfiltered would be worse than refusing it, so a sanitizer of any value
- * is NotSupportedError (DEBTS.md). 0, or -1 thrown. */
-int d_html_options(JSContext *ctx, int argc, JSValueConst *argv)
+/* (SetHTMLUnsafeOptions or TrustedHTMLParserOptions): undefined, null, a
+ * policy's trusted options, known by their brand and read no further, or a
+ * dictionary. Any other value is refused in Chrome's words, which for
+ * setHTMLUnsafe and parseHTMLUnsafe are its overloads' (Chrome 159: the
+ * options page of tools/tt_captures). */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv)
 {
-    return d_html_options_value(ctx, argc > 1 ? argv[1] : JS_UNDEFINED);
+    JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
+    if (d_trusted_parser_options(options)) return 0;
+    if (!JS_IsUndefined(options) && !JS_IsNull(options) && !JS_IsObject(options)) {
+        bool overloaded = os64_streq(op, "setHTMLUnsafe") || os64_streq(op, "parseHTMLUnsafe");
+        d_failed_to(ctx, op, interface, overloaded && JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8
+                    ? "Overload resolution failed."
+                    : "The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.");
+        return -1;
+    }
+    return d_html_options_value(ctx, options);
 }
 
+/* SetHTMLUnsafeOptions: undefined, null or an object. yonder has no
+ * Sanitizer, and handing markup a page asked to have filtered back
+ * unfiltered would be worse than refusing it, so a sanitizer of any value
+ * is NotSupportedError; its `runScripts` is not read (DEBTS.md). 0, or -1
+ * thrown. */
 int d_html_options_value(JSContext *ctx, JSValueConst options)
 {
     if (JS_IsUndefined(options) || JS_IsNull(options)) return 0;
-    if (!JS_IsObject(options)) {
-        JS_ThrowTypeError(ctx, "The options are not a SetHTMLUnsafeOptions dictionary");
-        return -1;
-    }
     JSValue sanitizer = d_dictionary_get(ctx, options, "sanitizer");
     if (JS_IsException(sanitizer)) return -1;
     bool given = !JS_IsUndefined(sanitizer);
@@ -374,22 +386,27 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     /* The arguments first: converting them runs script, which may move the
      * node, so its parent is read after. */
     DString markup = {0};
-    /* setHTMLUnsafe is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
-     * 5), an Element's and a ShadowRoot's. */
-    bool converted = magic == D_HTML_SET
-        ? d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML,
-                           os64_html_shadow_host(node) != NULL ? "ShadowRoot setHTMLUnsafe" : "Element setHTMLUnsafe",
-                           &markup)
-        : d_string(dom, ctx, argv[0], &markup);
-    if (!converted) return JS_EXCEPTION;
-    if (d_html_options(ctx, argc, argv) < 0) {
+    /* Each is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 5). Those
+     * that go beside a node are named for Node, whatever holds them. */
+    static const char *const kOps[] = {
+        [D_HTML_SET] = "setHTMLUnsafe", [D_HTML_APPEND] = "appendHTMLUnsafe",
+        [D_HTML_PREPEND] = "prependHTMLUnsafe", [D_HTML_BEFORE] = "beforeHTMLUnsafe",
+        [D_HTML_AFTER] = "afterHTMLUnsafe", [D_HTML_REPLACE_WITH] = "replaceWithHTMLUnsafe"
+    };
+    bool beside = magic == D_HTML_BEFORE || magic == D_HTML_AFTER || magic == D_HTML_REPLACE_WITH;
+    const char *interface = os64_html_shadow_host(node) != NULL ? "ShadowRoot"
+                          : node->kind == OS64_HTML_ELEMENT ? "Element" : "CharacterData";
+    char sink[40];
+    os64_snprintf(sink, sizeof(sink), "%s %s", beside ? "Node" : interface, kOps[magic]);
+    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, sink, &markup)) return JS_EXCEPTION;
+    if (d_html_options(ctx, kOps[magic], interface, argc, argv) < 0) {
         d_string_free(dom, &markup);
         return JS_EXCEPTION;
     }
     const os64_html_node_t *host = os64_html_shadow_host(node);
     const os64_html_node_t *parent = node, *context = host != NULL ? host : node;
     int place = 1;
-    if (magic == D_HTML_BEFORE || magic == D_HTML_AFTER || magic == D_HTML_REPLACE_WITH)
+    if (beside)
         place = html_beside(ctx, node, &parent, &context);
     else if (magic != D_HTML_SET && host == NULL && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_HTML) {
         d_error(ctx, "HierarchyRequestError", "Markup cannot be inserted here");

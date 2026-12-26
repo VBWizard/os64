@@ -160,7 +160,11 @@ into `tools/tt_captures/` beside a README:
   the type table is generated, written by the one-off page
   `tt_hand_mapping.html`; `tt_hand_parseroptions.html` and
   `tt_hand_clone.html` are the one-off pages for createParserOptions with
-  its option given and for cloning, whose answers the README records;
+  its option given and for cloning; `tt_hand_strings.html`,
+  `tt_hand_lookups.html`, `tt_hand_arguments.html` and
+  `tt_hand_options.html` for strings taken whole, the type lookups' names,
+  what a policy hands its callback, and parser options at the methods that
+  take them. `chrome_hand_pages.txt` holds what they answered;
 - `tt_hand_realms.html` (with the frame it loads, `tt_hand_empty.html`,
   and the worker it starts, `tt_hand_w.js`) and `chrome_hand_realms.txt`: a
   hand page and its capture in modes `none` and `req`, for what the probe
@@ -281,7 +285,7 @@ that hands its value to a shared function.
 | 2 | Element.outerHTML set | H, `Element outerHTML` | absent: libdom has the getter only | nothing | its entry, the day the setter is built |
 | 3 | insertAdjacentHTML | H, `Element insertAdjacentHTML` | `mixin.c` `insert_adjacent`, `d_string` | `d_trusted_text` H | the entry |
 | 4 | ShadowRoot.innerHTML | H, `ShadowRoot innerHTML` | `shadow.c` `shadow_member`, then `d_content_set` | as row 1 | as row 1 |
-| 5 | setHTMLUnsafe, Element and ShadowRoot | H, `Element setHTMLUnsafe`, `ShadowRoot setHTMLUnsafe` | `members.c` `member`, then `d_html_member` (`d_string`), which serves every *HTMLUnsafe method | `d_trusted_text` H, for the two setHTMLUnsafe verbs | `d_html_member`, for those two verbs (whether the other *HTMLUnsafe methods are sinks is a capture owed, § 4) |
+| 5 | the HTMLUnsafe methods libdom has: set, append and prepend on Element and ShadowRoot; before, after and replaceWith on Element and CharacterData | H, `Element setHTMLUnsafe`, `ShadowRoot appendHTMLUnsafe` and so on; `Node beforeHTMLUnsafe`, `Node afterHTMLUnsafe` and `Node replaceWithHTMLUnsafe`, an Element's too | `members.c` `member`, then `d_html_member` | `d_trusted_string` H, by the verb | the same place |
 | 6 | Document.parseHTMLUnsafe | H, `Document parseHTMLUnsafe` | `implementation.c` `parse_html_unsafe`, `d_string` | `d_trusted_text` H | the entry |
 | 7 | DOMParser.parseFromString | H, `DOMParser parseFromString` | `implementation.c` `parse_from_string`, `d_string` | `d_trusted_text` H | the entry (whether Chrome checks before judging the type is a capture owed) |
 | 8 | Range.createContextualFragment | H, `Range createContextualFragment` | `range.c` `range_member`, `d_string` | `d_trusted_text` H | the entry |
@@ -333,6 +337,46 @@ attributes Chrome knows (D5), including handlers for events yonder never
 fires. Nobody trims it to what yonder supports. A page reads the same answer
 from `getAttributeType` as it does in Chrome, and under enforcement the
 same attribute sets are refused, whether or not the event can ever fire.
+
+**The names a lookup takes** (`tt_hand_lookups.html`). Each is compared
+whole, as a span of any length and any bytes: no name is refused for its
+length. A row for one element or one name cannot equal a longer name, and
+the rows for every element never look at the element's name.
+
+| argument | folded | a name in no row, of any length | with a NUL in it |
+|---|---|---|---|
+| the element's name | ASCII | the `*` rows (innerHTML, outerHTML) and the handler attributes still answer; an element's own rows do not | as any name in no row |
+| getAttributeType's attribute | ASCII, in any element namespace | null, `on` in front or not | null |
+| getPropertyType's property | no | null | null |
+| the element's namespace (null, undefined and "" are HTML's) | no | an element's own rows and the handler attributes: null; the `*` rows still answer | the same |
+| the attribute's namespace (null, undefined and "" are none) | no | null; XLink's answers for SVG script's href | null |
+| getTypeMapping's namespace | no | null | null |
+
+**What a policy hands its callback** (`tt_hand_arguments.html`).
+
+| method | the callback's first argument | the rest | `this` | the callback's answer |
+|---|---|---|---|---|
+| createHTML, createScript, createScriptURL | the first argument by ToString; none given is a TypeError | every other argument as it was given, in order, unconverted, an undefined one counted | undefined | null and undefined give "", anything else by ToString |
+| createParserOptions | a new dictionary, whatever was given; none given is one argument | the same | undefined | as SetHTMLUnsafeOptions: null, undefined or an object; a string or a number is a TypeError |
+
+Two differences are named in the replay: Chrome's new dictionary has
+`runScripts` (DEBTS.md), and its error for a Symbol answer names the
+callback and the method both.
+
+**Who takes parser options** (`tt_hand_options.html`; for another realm's
+object, `tt_hand_realms.html`). Each takes (SetHTMLUnsafeOptions or
+TrustedHTMLParserOptions). An object a policy made is known by its brand,
+whatever its prototype and whichever realm made it, and none of its
+properties is read; a Proxy of one, an object made from the prototype and
+any other object are dictionaries, whose `sanitizer` is read.
+
+| method | in libdom |
+|---|---|
+| setHTMLUnsafe, appendHTMLUnsafe, prependHTMLUnsafe: Element, ShadowRoot | `d_html_member`, by `d_html_options` |
+| beforeHTMLUnsafe, afterHTMLUnsafe, replaceWithHTMLUnsafe: Element, CharacterData | the same |
+| Document.parseHTMLUnsafe | `parse_html_unsafe`, by `d_html_options` |
+| streamHTMLUnsafe and the stream form of each partial | absent |
+| a policy's createParserOptions, given and answered | not the union: a trusted options object is a dictionary there, its `sanitizer` read, as in Chrome |
 
 ### 3.3 Lazy from birth
 
@@ -418,7 +462,7 @@ reviewed then.
 | factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
 | policy | createPolicy, after every option is read and every check has passed | its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
-| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: the dictionary's one member is a sanitizer, which yonder refuses (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
+| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: of the dictionary's members yonder refuses `sanitizer` and does not read `runScripts` (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
 | the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |
 | TT-2: a document's policy list | the response's commit, and each meta the parser meets | the parsed directives and the original text | the document | the document's teardown |
 
@@ -479,8 +523,6 @@ most one entry per policy made. No new cap is proposed.
 - The page of § 1.2 (c).
 - **Captures owed before TT-2's code:**
   - writeln's sink name, and the javascript: URL's sink name and realm;
-  - whether append, prepend, before, after and replaceWithHTMLUnsafe are
-    sinks;
   - a default policy that throws, or answers null, at a sink;
   - a name refused in a worker;
   - whether NamedNodeMap.setNamedItem and setNamedItemNS, and an attached

@@ -128,9 +128,25 @@ tt_hand_strings.html         Strings taken whole, and a trusted value's
     ordinary policy, and a disposition with a NUL in it is no enum value.
     A NUL is printed \0.
 
+tt_hand_lookups.html         getAttributeType, getPropertyType and
+    getTypeMapping of long names, names with a NUL in them, other case and
+    other namespaces: no name is refused for its length; every name is
+    compared whole.
+
+tt_hand_arguments.html       What each policy method hands its callback:
+    the converted first argument, then every other argument as given, with
+    `this` undefined; createParserOptions' dictionary is
+    {runScripts: false} unless its option says otherwise. And what each
+    method makes of its callback's answer.
+
+tt_hand_options.html         Each method that takes parser options, given
+    a policy's trusted options (no property read), a dictionary (its
+    `sanitizer` read), a Proxy, null and 5; and the markup's own text where
+    TrustedHTML's toString is replaced.
+
 Each runs headless from file:// with --dump-dom. chrome_hand_pages.txt is
 the lines each left in its body, one a line, each led by the page's name
-(`parseroptions|`, `clone|`, `strings|`).
+(`strings|` for tt_hand_strings.html).
 
 
 tt_hand_realms.html and chrome_hand_realms.txt
@@ -138,7 +154,7 @@ tt_hand_realms.html and chrome_hand_realms.txt
 
 A hand page for what the probe does not reach, served by tt_serve.py in
 modes none and req (PAGE=tt_hand_realms.html). It loads tt_hand_empty.html
-as frame A and starts tt_hand_w.js as its worker. 68 rows a mode, by
+as frame A and starts tt_hand_w.js as its worker. 78 rows a mode, by
 section:
 
   realm       A value made by frame A's policy is accepted in the window:
@@ -168,6 +184,9 @@ section:
               toString throws: its RangeError, and nothing after it is
               converted. Under req every compile row is an EvalError and
               the thrower's row is still the RangeError.
+  options     Parser options made by frame A's policy, given to the window's
+              HTMLUnsafe methods: accepted, no property read. A dictionary
+              made in frame A: its `sanitizer` is read.
   spve        new SecurityPolicyViolationEvent(type) constructs: every
               member "" or 0 and disposition "enforce"; a disposition
               outside its enum throws TypeError; bubbles, cancelable and
