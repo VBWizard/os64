@@ -3429,6 +3429,32 @@ bool flow_box_through(const flow_box_t *box, flow_point_t scroll, double m[6],
     return true;
 }
 
+bool flow_box_doc_map(const flow_box_t *box, flow_point_t scroll, double m[6])
+{
+    if (box == NULL)
+        return false;
+    // from_space's walk as one matrix: the box's offset, then each
+    // drawn-through frame's matrix and the offset outside it, innermost
+    // first.
+    flow_point_t o = flow_box_doc_offset(box, scroll);
+    long double r[6] = {1, 0, 0, 1, o.x, o.y};
+    Frames fm = {.n = 0};
+    for (const flow_frame_t *t = inner_through(box->frame); t != NULL; t = inner_through(t->outer)) {
+        const double *a = t->affine;
+        flow_point_t at = frame_of(&fm, t->outer, t->box->fixed, scroll);
+        long double q[6] = {a[0] * r[0] + a[2] * r[1], a[1] * r[0] + a[3] * r[1],
+                            a[0] * r[2] + a[2] * r[3], a[1] * r[2] + a[3] * r[3],
+                            a[0] * r[4] + a[2] * r[5] + a[4] + at.x, a[1] * r[4] + a[3] * r[5] + a[5] + at.y};
+        os64_memcpy(r, q, sizeof(r));
+    }
+    for (int i = 0; i < 6; i++) {
+        m[i] = (double)r[i];
+        if (!isfinite(m[i]))
+            return false;
+    }
+    return true;
+}
+
 int32_t flow_background_layers(const flow_style_t *s)
 {
     return s->backgrounds.nimage;

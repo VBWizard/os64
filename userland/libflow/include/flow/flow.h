@@ -2142,6 +2142,11 @@ os64_gui_rect_t flow_box_doc_rect_of(const flow_box_t *box, os64_gui_rect_t loca
 // be undone (a scale of 0).
 bool flow_box_point(const flow_box_t *box, flow_point_t scroll, int32_t x, int32_t y,
                     flow_point_t *out);
+// The map from `box`'s own coordinates (its rect's) to the document's that
+// flow_box_doc_rect_of takes a rect's corners through, as one matrix, x' =
+// m[0] x + m[2] y + m[4], y' = m[1] x + m[3] y + m[5]: false where it
+// passes a double's range.
+bool flow_box_doc_map(const flow_box_t *box, flow_point_t scroll, double m[6]);
 // A box DRAWN THROUGH its matrix (PILE3.md § Transforms, the painter): a
 // flat transform that does more than translate. Everything it paints is
 // painted in its own coordinates and laid onto the coordinates the group

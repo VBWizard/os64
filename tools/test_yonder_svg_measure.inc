@@ -260,6 +260,372 @@ static void svg_measure_limit_cases(void)
     probe_drop();
 }
 
+/* getCTM and getScreenCTM FROM THE LAYOUT (svg.h, yonder_svg_ctm): the
+ * kit's svgt_slice3.html, Chrome 159's answers in chrome_slice3.txt (the
+ * ctm. and sctm. rows), and from cptr on svgt_ctm4.html's (chrome_ctm4.txt),
+ * each row "id:getCTM/getScreenCTM" rounded to four places as the capture
+ * is. Two rows are yonder's refusals where Chrome answers, booked with
+ * getBBox's (DEBTS, "getBBox refuses an element whose geometry yonder
+ * cannot resolve"): css2's transform-origin, and vbbad's root viewBox of
+ * negative width, which refuses every element of its root. A viewBox of
+ * zero width draws nothing, and its matrices and boxes are measured as
+ * under no viewBox, as Chrome measures them (zr, zn, znr, bbox.zero).
+ * CSS zoom is a property yonder does not know (sctm.zoom is not asked). */
+#define SVG_CTM_PAGE \
+    "<!doctype html><style>body{margin:0;height:3000px}#root{position:absolute;left:30px;top:50px}" \
+    "#boxed{position:absolute;left:500px;top:60px;border:5px solid #888;padding:7px}#hidsvg{display:none}</style>" \
+    "<p id=result>pending</p>" \
+    "<svg id=root width=400 height=300 viewBox='0 0 200 150'>" \
+    "<rect id=r0 x=10 y=10 width=20 height=20 />" \
+    "<g id=g1 transform='translate(10 20) rotate(30)'><rect id=r1 transform='scale(2)' width=5 height=5 /></g>" \
+    "<svg id=n1 x=50 y=10 width=100 height=50 viewBox='0 0 10 10'><rect id=r2 x=1 y=1 width=2 height=2 /></svg>" \
+    "<svg id=n2 x=50 y=70 width=100 height=50 viewBox='0 0 10 10' preserveAspectRatio=none>" \
+    "<rect id=r3 x=1 y=1 width=2 height=2 /></svg>" \
+    "<svg id=n3 x=150 y=0 width=40 height=40><rect id=r4 x=2 y=3 width=4 height=4 /></svg>" \
+    "<rect id=css1 x=0 y=100 width=10 height=10 style='transform:translate(5px,6px)' />" \
+    "<rect id=css2 x=20 y=100 width=10 height=10 style='transform:rotate(90deg);transform-origin:center;transform-box:fill-box' />" \
+    "<rect id=dn x=0 y=0 width=5 height=5 style='display:none' transform='translate(3 4)' />" \
+    "<g style='display:none'><rect id=dnin width=5 height=5 transform='translate(3 4)' /></g>" \
+    "<defs><rect id=def1 width=5 height=5 transform='translate(7 8)' /></defs>" \
+    "<symbol id=sym><rect id=symr width=5 height=5 transform='translate(1 1)' /></symbol>" \
+    "<use id=use1 href='#sym' x=100 y=100 />" \
+    "<clipPath id=cp><rect id=cpr width=5 height=5 transform='translate(2 2)' /></clipPath>" \
+    "<text id=t1 x=60 y=140 transform='translate(1 2)'>Ab<tspan id=ts1>cd</tspan></text>" \
+    "<a id=a1 href='#' transform='translate(4 4)'><rect id=ar width=3 height=3 /></a>" \
+    "<path id=pl d='M0 0 L30 40' fill=none stroke=black />" \
+    "<path id=ptr d='M0 0 L30 40' transform='scale(3)' fill=none />" \
+    "<clipPath id=cpt transform='translate(5 6)'><rect id=cptr transform='translate(1 1)' width=10 height=10 /></clipPath>" \
+    "<mask id=mk transform='translate(5 6)'><rect id=mkr width=10 height=10 /></mask>" \
+    "<svg id=ns x=10 y=20 transform='translate(3 4)'><rect id=nsr width=10 height=10 /></svg>" \
+    "<g transform='translate(7 8)'><svg id=ns2 x=1 y=2 transform='scale(2)' viewBox='0 0 10 10' width=20 height=20>" \
+    "<rect id=ns2r width=1 height=1 /></svg></g>" \
+    "<defs><rect id=dbad transform='translate(1 1) bogus(3)' width=1 height=1 /></defs>" \
+    "</svg>" \
+    "<svg id=zero width=100 height=100 viewBox='0 0 0 50' style='position:absolute;left:300px;top:400px'>" \
+    "<g id=zg><rect id=zr transform='translate(2 3)' x=1 y=1 width='10%' height=4 /></g></svg>" \
+    "<svg id=zero2 width=100 height=100 style='position:absolute;left:300px;top:600px'><g id=zg2>" \
+    "<svg id=zn x=7 y=9 transform='translate(1 1)' viewBox='0 0 0 10' width=50 height=50>" \
+    "<rect id=znr transform='translate(2 3)' x=1 y=1 width='10%' height=4 /></svg>" \
+    "<rect x=80 y=80 width=5 height=5 /></g></svg>" \
+    "<svg id=boxed width=100 height=100><rect id=bx width=5 height=5 /></svg>" \
+    "<svg id=hidsvg width=100 height=100><rect id=inhid width=5 height=5 transform='translate(1 1)' /></svg>" \
+    "<div style='position:absolute;left:700px;top:300px;width:100px;height:100px;transform:rotate(90deg);transform-origin:0 0'>" \
+    "<svg id=txsvg width=50 height=50 style='display:block'><rect id=txr width=5 height=5 /></svg></div>" \
+    "<div id=scroller style='position:absolute;left:700px;top:500px;width:100px;height:60px;overflow:scroll'>" \
+    "<div style='height:200px;padding-top:40px'><svg id=scsvg width=50 height=50 style='display:block'>" \
+    "<rect id=scr width=5 height=5 /></svg></div></div>" \
+    "<svg id=fxsvg width=50 height=50 style='position:fixed;left:900px;top:20px'><rect id=fxr width=5 height=5 /></svg>"
+#define SVG_CTM_ROWS \
+    "root:2,0,0,2,0,0/2,0,0,2,30,50 r0:2,0,0,2,0,0/2,0,0,2,30,50 g1:1.7321,1,-1,1.7321,20,40/1.7321,1,-1,1.7321,50,90 " \
+    "r1:3.4641,2,-2,3.4641,20,40/3.4641,2,-2,3.4641,50,90 n1:10,0,0,10,150,20/10,0,0,10,180,70 " \
+    "r2:5,0,0,5,75,10/10,0,0,10,180,70 n2:20,0,0,10,100,140/20,0,0,10,130,190 r3:10,0,0,5,50,70/20,0,0,10,130,190 " \
+    "n3:2,0,0,2,300,0/2,0,0,2,330,50 r4:1,0,0,1,150,0/2,0,0,2,330,50 css1:2,0,0,2,10,12/2,0,0,2,40,62 " \
+    "css2:InvalidStateError/InvalidStateError dn:2,0,0,2,0,0/2,0,0,2,30,50 dnin:2,0,0,2,6,8/2,0,0,2,36,58 " \
+    "def1:2,0,0,2,14,16/2,0,0,2,44,66 symr:1,0,0,1,1,1/2,0,0,2,32,52 use1:2,0,0,2,0,0/2,0,0,2,30,50 " \
+    "cpr:2,0,0,2,4,4/2,0,0,2,34,54 t1:2,0,0,2,2,4/2,0,0,2,32,54 ts1:2,0,0,2,2,4/2,0,0,2,32,54 " \
+    "a1:2,0,0,2,8,8/2,0,0,2,38,58 ar:2,0,0,2,8,8/2,0,0,2,38,58 bx:1,0,0,1,0,0/1,0,0,1,512,72 " \
+    "boxed:1,0,0,1,0,0/1,0,0,1,512,72 inhid:1,0,0,1,0,0/1,0,0,1,0,0 hidsvg:1,0,0,1,0,0/1,0,0,1,0,0 " \
+    "pl:2,0,0,2,0,0/2,0,0,2,30,50 ptr:6,0,0,6,0,0/6,0,0,6,30,50 " \
+    "cptr:2,0,0,2,12,14/2,0,0,2,42,64 mkr:2,0,0,2,0,0/2,0,0,2,30,50 ns:2,0,0,2,26,48/2,0,0,2,56,98 " \
+    "nsr:1,0,0,1,13,24/2,0,0,2,56,98 ns2:8,0,0,8,18,24/8,0,0,8,48,74 ns2r:4,0,0,4,2,4/8,0,0,8,48,74 " \
+    "dbad:2,0,0,2,0,0/2,0,0,2,30,50 zr:1,0,0,1,2,3/1,0,0,1,302,403 zn:1,0,0,1,8,10/1,0,0,1,308,610 znr:1,0,0,1,10,13/1,0,0,1,310,613"
+static void svg_ctm_cases(void)
+{
+    probe_page(SVG_CTM_PAGE
+        "<script>try{var NS='http://www.w3.org/2000/svg',bad=[],n=0,root=document.getElementById('root');"
+        "function el(id){return document.getElementById(id)}"
+        "function r4(v){return String(Math.round(v*10000)/10000)}"
+        "function mx(m){return [m.a,m.b,m.c,m.d,m.e,m.f].map(r4).join()}"
+        "function ask(f){try{return mx(f())}catch(e){return e.name}}"
+        "function want(k,got,w){n++;if(got!==w)bad.push(k+' '+got)}"
+        "'" SVG_CTM_ROWS "'.split(' ').forEach(function(row){var p=row.split(':'),w=p[1].split('/'),e=el(p[0]);"
+        "want('ctm.'+p[0],ask(()=>e.getCTM()),w[0]);want('sctm.'+p[0],ask(()=>e.getScreenCTM()),w[1]);});"
+        "var g=el('g1').getCTM();want('prec.ctm',String(g.a)+' '+String(g.b),'1.7320508075688774 0.9999999999999999');"
+        "want('prec.sctm',String(el('r2').getScreenCTM().e),'180');"
+        "want('ctm.tag',String(el('r0').getCTM()),'[object SVGMatrix]');"
+        "want('ctm.fresh',String(el('r0').getCTM()===el('r0').getCTM()),'false');"
+        "var c=el('r1').getCTM();c.a=99;want('ctm.write',mx(el('r1').getCTM()),'3.4641,2,-2,3.4641,20,40');"
+        "var d=document.createElementNS(NS,'rect');d.setAttribute('transform','translate(1 2)');"
+        "want('ctm.detached',mx(d.getCTM())+' '+mx(d.getScreenCTM()),'1,0,0,1,0,0 1,0,0,1,0,0');"
+        "var ds=document.createElementNS(NS,'svg'),dr=document.createElementNS(NS,'rect');ds.appendChild(dr);"
+        "want('ctm.detsvg',mx(dr.getCTM())+' '+mx(dr.getScreenCTM()),'1,0,0,1,0,0 1,0,0,1,0,0');"
+        "el('r0').setAttribute('transform','translate(1 1)');want('ctm.live',mx(el('r0').getCTM()),'2,0,0,2,2,2');"
+        "el('r0').setAttribute('transform','translate(1 1) bogus(3)');want('ctm.badtr',mx(el('r0').getCTM()),'2,0,0,2,0,0');"
+        "el('r0').removeAttribute('transform');"
+        "window.scrollTo(0,100);want('sctm.scroll',mx(el('r0').getScreenCTM())+' scrollY '+window.scrollY,'2,0,0,2,30,-50 scrollY 100');"
+        "window.scrollTo(0,0);"
+        "want('sctm.htmltx',mx(el('txr').getScreenCTM())+' ctm '+mx(el('txr').getCTM()),'0,1,-1,0,700,300 ctm 1,0,0,1,0,0');"
+        "var a=mx(el('scr').getScreenCTM());el('scroller').scrollTop=30;"
+        "want('sctm.scroller',a+' then '+mx(el('scr').getScreenCTM()),'1,0,0,1,700,540 then 1,0,0,1,700,510');"
+        "el('scroller').scrollTop=0;"
+        "a=mx(el('fxr').getScreenCTM());window.scrollTo(0,100);"
+        "want('sctm.fixed',a+' then '+mx(el('fxr').getScreenCTM()),'1,0,0,1,900,20 then 1,0,0,1,900,20');"
+        "window.scrollTo(0,0);"
+        "root.setAttribute('viewBox','0 0 -5 10');"
+        "want('ctm.vbbad',ask(()=>el('r0').getCTM())+' '+ask(()=>el('r0').getScreenCTM()),'InvalidStateError InvalidStateError');"
+        "root.setAttribute('viewBox','0 0 200 150');"
+        "function bb(id){var b=el(id).getBBox();return [b.x,b.y,b.width,b.height].map(r4).join()}"
+        "want('bbox.zero',['zr','zg','znr','zn','zg2'].map(bb).join(' '),'1,1,10,4 3,4,10,4 1,1,5,4 3,4,5,4 11,14,74,71');"
+        "try{SVGGraphicsElement.prototype.getCTM.call(document.body);bad.push('brand')}catch(e){if(e.name!=='TypeError')bad.push('brand '+e.name)}"
+        "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
+        "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>", true);
+    for (unsigned i = 0; i < 20; i++)
+        if (!script_turn())
+            break;
+    // 38 elements asked both ways, then the 15 rows after them.
+    if (!probe_text_is("result", "passed 91"))
+        fprintf(stderr, "SVG CTM: %s console %s\n", probe_text_of("result"), yonder_host_console);
+    check(probe_text_is("result", "passed 91"),
+          "SVG getCTM and getScreenCTM: Chrome's answers for the capture's elements, scrolls and states");
+    probe_drop();
+}
+
+/* getCTM and getScreenCTM of every way an element is out of the drawn
+ * scene (SVG_TEXT.md § 11, the table): the kit's svg_text/svgt_out.html,
+ * svgt_out2.html and svgt_out3.html in one root, each row Chrome 159's
+ * answer (chrome_out.txt, chrome_out2.txt, chrome_out3.txt), or
+ * InvalidStateError where yonder refuses (DEBTS.md § SVG, the refusals). */
+#define SVG_OUT_PAGE \
+    "<!doctype html><style>body{margin:0}</style><p id=result>pending</p>" \
+    "<svg id=root width=200 height=200 viewBox='0 0 100 100' style='position:absolute;left:10px;top:20px'>" \
+    " <defs><g id=dg transform='translate(5 6)'><rect id=defs1 transform='translate(1 2)' width=4 height=4 /></g>" \
+    "<rect id=uorig transform='translate(1 2)' width=4 height=4 /><g id=dgp transform='translate(5 6)'>" \
+    "<rect id=dtp1 style='translate:3px 4px' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=dtp2 style='rotate:90deg' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=dtp3 style='scale:2' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=dtp4 style='transform-origin:10px 10px' transform='rotate(90)' width=4 height=4 /></g></defs>" \
+    "<symbol id=sy><rect id=sym1 transform='translate(1 2)' width=4 height=4 /></symbol>" \
+    "<symbol id=sy2 viewBox='0 0 10 10' width=20 height=20>" \
+    "<rect id=sym2 transform='translate(1 2)' width=4 height=4 /></symbol><use href='#sy2' x=30 y=0 />" \
+    "<use href='#uorig' x=40 y=3 transform='translate(3 3)' /><clipPath id=cp transform='translate(5 6)'>" \
+    "<rect id=cp1 transform='translate(1 2)' width=4 height=4 /></clipPath><mask id=mk transform='translate(5 6)'>" \
+    "<rect id=mk1 transform='translate(1 2)' width=4 height=4 /></mask><marker id=mr transform='translate(5 6)'>" \
+    "<rect id=mr1 transform='translate(1 2)' width=4 height=4 /></marker>" \
+    "<pattern id=pt transform='translate(5 6)' width=10 height=10>" \
+    "<rect id=pt1 transform='translate(1 2)' width=4 height=4 /></pattern><switch transform='translate(5 6)'>" \
+    "<rect id=sw1 requiredExtensions='http://example.invalid/x' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=sw2 transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=sw3 transform='translate(1 2)' width=4 height=4 /></switch>" \
+    "<foreignObject x=10 y=10 width=50 height=50 transform='translate(5 6)'>" \
+    "<svg xmlns='http://www.w3.org/2000/svg' id=fosvg width=20 height=20>" \
+    "<rect id=fo1 transform='translate(1 2)' width=4 height=4 /></svg></foreignObject>" \
+    "<g transform='translate(5 6)'><rect id=dnl style='display:none' transform='translate(1 2)' width=4 height=4 />" \
+    "</g><g style='display:none' transform='translate(5 6)'>" \
+    "<rect id=dni style='display:inherit' transform='translate(1 2)' width=4 height=4 /></g>" \
+    "<g transform='translate(5 6)'><g style='display:none'>" \
+    "<rect id=dninh2 style='display:inherit' transform='translate(1 2)' width=4 height=4 /></g></g>" \
+    "<g id=dng style='display:none' transform='translate(5 6)'>" \
+    "<rect id=dna transform='translate(1 2)' width=4 height=4 /></g>" \
+    "<svg id=dns style='display:none' x=10 y=10 width=20 height=20>" \
+    "<rect id=dnsr transform='translate(1 2)' width=4 height=4 /></svg><g style='display:none'>" \
+    "<svg id=dnsi style='display:inherit' x=10 y=10 width=20 height=20>" \
+    "<rect id=dnsir transform='translate(1 2)' width=4 height=4 /></svg></g>" \
+    "<svg id=zw x=10 y=20 width=0 height=50 transform='translate(3 4)'>" \
+    "<rect id=zwr transform='translate(1 2)' width=4 height=4 /></svg>" \
+    "<svg id=zh x=10 y=20 width=50 height=0 transform='translate(3 4)'>" \
+    "<rect id=zhr transform='translate(1 2)' width=4 height=4 /></svg>" \
+    "<svg id=mvb x=10 y=20 width=50 height=50 viewBox='0 0 a b'>" \
+    "<rect id=mvbr transform='translate(1 2)' width=4 height=4 /></svg><g style='display:none'>" \
+    "<svg id=mvbh x=10 y=20 width=50 height=50 viewBox='0 0 a b'>" \
+    "<rect id=mvbhr transform='translate(1 2)' width=4 height=4 /></svg></g>" \
+    "<svg id=mvbn style='display:none' x=10 y=20 width=50 height=50 viewBox='0 0 a b'>" \
+    "<rect id=mvbnr transform='translate(1 2)' width=4 height=4 /></svg>" \
+    "<svg id=zvb x=10 y=20 width=50 height=50 viewBox='0 0 0 10'>" \
+    "<rect id=zvbr transform='translate(1 2)' width=4 height=4 /></svg><g style='display:none'>" \
+    "<svg id=zvbh x=10 y=20 width=50 height=50 viewBox='0 0 0 10'>" \
+    "<rect id=zvbhr transform='translate(1 2)' width=4 height=4 /></svg></g><g transform='translate(5 6)'>" \
+    "<rect id=tp1 style='translate:3px 4px' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=tp2 style='rotate:90deg' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=tp3 style='scale:2' transform='translate(1 2)' width=4 height=4 />" \
+    "<rect id=tp4 style='transform-origin:10px 10px' transform='rotate(90)' width=4 height=4 /></g><defs>" \
+    "<rect id=ref width=4 height=4 /></defs><g transform='translate(5 6)'>" \
+    "<rect id='Arect' style='display:none' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g transform='translate(5 6)'><circle id='Acircle' style='display:none' transform='translate(1 2)' r='2'/></g>" \
+    "<g transform='translate(5 6)'><path id='Apath' style='display:none' transform='translate(1 2)' d='M0 0h4v4z'/>" \
+    "</g><g transform='translate(5 6)'><text id='Atext' style='display:none' transform='translate(1 2)'>t</text>" \
+    "</g><g transform='translate(5 6)'>" \
+    "<image id='Aimage' style='display:none' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g transform='translate(5 6)'><use id='Ause' style='display:none' href='#ref' transform='translate(1 2)'/></g>" \
+    "<g transform='translate(5 6)'><g id='Ag' style='display:none' transform='translate(1 2)'>" \
+    "<rect id='Agc' transform='translate(1 2)' width='4' height='4'/></g></g><g transform='translate(5 6)'>" \
+    "<svg id='Asvg' style='display:none' x='7' y='8' width='20' height='20' transform='translate(1 2)'>" \
+    "<rect id='Asvgc' transform='translate(1 2)' width='4' height='4'/></svg></g><g transform='translate(5 6)'>" \
+    "<a id='Aa' style='display:none' transform='translate(1 2)'>" \
+    "<rect id='Aac' transform='translate(1 2)' width='4' height='4'/></a></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<rect id='Brect' style='display:inherit' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<circle id='Bcircle' style='display:inherit' transform='translate(1 2)' r='2'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<path id='Bpath' style='display:inherit' transform='translate(1 2)' d='M0 0h4v4z'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<text id='Btext' style='display:inherit' transform='translate(1 2)'>t</text></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<image id='Bimage' style='display:inherit' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<use id='Buse' style='display:inherit' href='#ref' transform='translate(1 2)'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<g id='Bg' style='display:inherit' transform='translate(1 2)'>" \
+    "<rect id='Bgc' transform='translate(1 2)' width='4' height='4'/></g></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<svg id='Bsvg' style='display:inherit' x='7' y='8' width='20' height='20' transform='translate(1 2)'>" \
+    "<rect id='Bsvgc' transform='translate(1 2)' width='4' height='4'/></svg></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<a id='Ba' style='display:inherit' transform='translate(1 2)'>" \
+    "<rect id='Bac' transform='translate(1 2)' width='4' height='4'/></a></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<rect id='Crect' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'><circle id='Ccircle' transform='translate(1 2)' r='2'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'><path id='Cpath' transform='translate(1 2)' d='M0 0h4v4z'/>" \
+    "</g><g style='display:none' transform='translate(5 6)'><text id='Ctext' transform='translate(1 2)'>t</text>" \
+    "</g><g style='display:none' transform='translate(5 6)'>" \
+    "<image id='Cimage' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'><use id='Cuse' href='#ref' transform='translate(1 2)'/></g>" \
+    "<g style='display:none' transform='translate(5 6)'><g id='Cg' transform='translate(1 2)'>" \
+    "<rect id='Cgc' transform='translate(1 2)' width='4' height='4'/></g></g>" \
+    "<g style='display:none' transform='translate(5 6)'>" \
+    "<svg id='Csvg' x='7' y='8' width='20' height='20' transform='translate(1 2)'>" \
+    "<rect id='Csvgc' transform='translate(1 2)' width='4' height='4'/></svg></g>" \
+    "<g style='display:none' transform='translate(5 6)'><a id='Ca' transform='translate(1 2)'>" \
+    "<rect id='Cac' transform='translate(1 2)' width='4' height='4'/></a></g><g transform='translate(5 6)'>" \
+    "<rect id='Drect' style='visibility:hidden' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g transform='translate(5 6)'>" \
+    "<circle id='Dcircle' style='visibility:hidden' transform='translate(1 2)' r='2'/></g>" \
+    "<g transform='translate(5 6)'>" \
+    "<path id='Dpath' style='visibility:hidden' transform='translate(1 2)' d='M0 0h4v4z'/></g>" \
+    "<g transform='translate(5 6)'><text id='Dtext' style='visibility:hidden' transform='translate(1 2)'>t</text>" \
+    "</g><g transform='translate(5 6)'>" \
+    "<image id='Dimage' style='visibility:hidden' transform='translate(1 2)' width='4' height='4'/></g>" \
+    "<g transform='translate(5 6)'>" \
+    "<use id='Duse' style='visibility:hidden' href='#ref' transform='translate(1 2)'/></g>" \
+    "<g transform='translate(5 6)'><g id='Dg' style='visibility:hidden' transform='translate(1 2)'>" \
+    "<rect id='Dgc' transform='translate(1 2)' width='4' height='4'/></g></g><g transform='translate(5 6)'>" \
+    "<svg id='Dsvg' style='visibility:hidden' x='7' y='8' width='20' height='20' transform='translate(1 2)'>" \
+    "<rect id='Dsvgc' transform='translate(1 2)' width='4' height='4'/></svg></g><g transform='translate(5 6)'>" \
+    "<a id='Da' style='visibility:hidden' transform='translate(1 2)'>" \
+    "<rect id='Dac' transform='translate(1 2)' width='4' height='4'/></a></g><defs><g transform='translate(5 6)'>" \
+    "<rect id='Erect' transform='translate(1 2)' width='4' height='4'/></g></defs><defs>" \
+    "<g transform='translate(5 6)'><circle id='Ecircle' transform='translate(1 2)' r='2'/></g></defs><defs>" \
+    "<g transform='translate(5 6)'><path id='Epath' transform='translate(1 2)' d='M0 0h4v4z'/></g></defs><defs>" \
+    "<g transform='translate(5 6)'><text id='Etext' transform='translate(1 2)'>t</text></g></defs><defs>" \
+    "<g transform='translate(5 6)'><image id='Eimage' transform='translate(1 2)' width='4' height='4'/></g></defs>" \
+    "<defs><g transform='translate(5 6)'><use id='Euse' href='#ref' transform='translate(1 2)'/></g></defs><defs>" \
+    "<g transform='translate(5 6)'><g id='Eg' transform='translate(1 2)'>" \
+    "<rect id='Egc' transform='translate(1 2)' width='4' height='4'/></g></g></defs><defs>" \
+    "<g transform='translate(5 6)'><svg id='Esvg' x='7' y='8' width='20' height='20' transform='translate(1 2)'>" \
+    "<rect id='Esvgc' transform='translate(1 2)' width='4' height='4'/></svg></g></defs><defs>" \
+    "<g transform='translate(5 6)'><a id='Ea' transform='translate(1 2)'>" \
+    "<rect id='Eac' transform='translate(1 2)' width='4' height='4'/></a></g></defs>" \
+    "<svg id=zwv x=10 y=20 width=0 height=50 viewBox='0 0 10 10' transform='translate(3 4)'>" \
+    "<rect id=zwvr transform='translate(1 2)' width=4 height=4 /></svg>" \
+    "<svg id=dnsv style='display:none' x=10 y=10 width=20 height=20 viewBox='0 0 10 10' transform='translate(3 4)'>" \
+    "<rect id=dnsvr transform='translate(1 2)' width=4 height=4 /></svg><g style='display:none'>" \
+    "<svg id=hsv x=10 y=10 width=20 height=20 viewBox='0 0 10 10' transform='translate(3 4)'>" \
+    "<rect id=hsvr transform='translate(1 2)' width=4 height=4 /></svg></g>" \
+    "<clipPath id=cpn style='display:none' transform='translate(5 6)'>" \
+    "<rect id=cpnr transform='translate(1 2)' width=4 height=4 /></clipPath><mask id=mkn style='display:none'>" \
+    "<rect id=mknr transform='translate(1 2)' width=4 height=4 /></mask><symbol id=syn style='display:none'>" \
+    "<rect id=synr transform='translate(1 2)' width=4 height=4 /></symbol><marker id=mrn style='display:none'>" \
+    "<rect id=mrnr transform='translate(1 2)' width=4 height=4 /></marker><pattern id=ptn style='display:none'>" \
+    "<rect id=ptnr transform='translate(1 2)' width=4 height=4 /></pattern><defs id=dfn style='display:none'>" \
+    "<g transform='translate(5 6)'><rect id=dfnr transform='translate(1 2)' width=4 height=4 /></g></defs>" \
+    "<g transform='translate(5 6)'><a style='display:none' transform='translate(1 2)'>" \
+    "<g id=ag transform='translate(1 2)'><rect id=agr transform='translate(1 2)' width=4 height=4 /></g></a></g>" \
+    "<g transform='translate(5 6)'><svg style='display:none' x=7 y=8 width=20 height=20>" \
+    "<g id=sg transform='translate(1 2)'><rect id=sgr transform='translate(1 2)' width=4 height=4 /></g></svg></g>" \
+    "<g transform='translate(5 6)'><g style='display:none' transform='translate(1 2)'>" \
+    "<g id=gg style='display:none' transform='translate(1 2)'>" \
+    "<rect id=ggr transform='translate(1 2)' width=4 height=4 /></g></g></g><g transform='translate(5 6)'>" \
+    "<text id=tn style='display:none' transform='translate(1 2)'>t<tspan id=tsn>u</tspan></text></g>" \
+    "<g transform='translate(5 6)'><g style='display:none'><text id=tg transform='translate(1 2)'>t<tspan id=tsg>" \
+    "u</tspan></text></g></g><g transform='translate(5 6)'><switch style='display:none' transform='translate(1 2)'>" \
+    "<rect id=swn transform='translate(1 2)' width=4 height=4 /></switch></g><g id=swg transform='translate(5 6)'>" \
+    "<switch id=swt transform='translate(1 2)'><g id=swc transform='translate(1 2)'>" \
+    "<rect id=swcr transform='translate(1 2)' width=4 height=4 /></g></switch></g><g transform='translate(5 6)'>" \
+    "<foreignObject id=fon transform='translate(1 2)' x=3 y=4 width=10 height=10></foreignObject></g>" \
+    "<use id=un style='display:none' href='#root' x=3 y=4 transform='translate(1 2)' />" \
+    "<g transform='translate(5 6)'>" \
+    "<rect id=vh style='visibility:hidden' transform='translate(1 2)' width=4 height=4 /></g>" \
+    "<g transform='translate(5 6)'><rect id=op0 style='opacity:0' transform='translate(1 2)' width=4 height=4 />" \
+    "</g></svg>"
+#define SVG_OUT_ROWS \
+    "defs1:2,0,0,2,12,16/2,0,0,2,22,36 dtp1:InvalidStateError/InvalidStateError " \
+    "dtp2:InvalidStateError/InvalidStateError dtp3:InvalidStateError/InvalidStateError " \
+    "dtp4:InvalidStateError/InvalidStateError uorig:2,0,0,2,2,4/2,0,0,2,12,24 sym1:1,0,0,1,1,2/2,0,0,2,12,24 " \
+    "sym2:1,0,0,1,1,2/2,0,0,2,12,24 cp1:2,0,0,2,12,16/2,0,0,2,22,36 mk1:2,0,0,2,2,4/2,0,0,2,12,24 " \
+    "mr1:2,0,0,2,2,4/2,0,0,2,12,24 pt1:2,0,0,2,2,4/2,0,0,2,12,24 sw1:InvalidStateError/InvalidStateError " \
+    "sw2:InvalidStateError/InvalidStateError sw3:InvalidStateError/InvalidStateError " \
+    "fosvg:InvalidStateError/InvalidStateError fo1:InvalidStateError/InvalidStateError " \
+    "dnl:2,0,0,2,10,12/2,0,0,2,20,32 dni:2,0,0,2,10,12/2,0,0,2,20,32 dninh2:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "dng:2,0,0,2,10,12/2,0,0,2,20,32 dna:2,0,0,2,12,16/2,0,0,2,22,36 dns:2,0,0,2,20,20/2,0,0,2,30,40 " \
+    "dnsr:1,0,0,1,10,10/2,0,0,2,30,40 dnsi:2,0,0,2,20,20/2,0,0,2,30,40 dnsir:1,0,0,1,10,10/2,0,0,2,30,40 " \
+    "zw:2,0,0,2,26,48/2,0,0,2,36,68 zwr:1,0,0,1,14,26/2,0,0,2,38,72 zh:2,0,0,2,26,48/2,0,0,2,36,68 " \
+    "zhr:1,0,0,1,14,26/2,0,0,2,38,72 mvb:InvalidStateError/InvalidStateError " \
+    "mvbr:InvalidStateError/InvalidStateError mvbh:InvalidStateError/InvalidStateError " \
+    "mvbhr:InvalidStateError/InvalidStateError mvbn:2,0,0,2,20,40/2,0,0,2,30,60 mvbnr:1,0,0,1,10,20/2,0,0,2,30,60 " \
+    "zvb:2,0,0,2,20,40/2,0,0,2,30,60 zvbr:1,0,0,1,11,22/2,0,0,2,32,64 zvbh:2,0,0,2,20,40/2,0,0,2,30,60 " \
+    "zvbhr:1,0,0,1,11,22/2,0,0,2,32,64 tp1:InvalidStateError/InvalidStateError " \
+    "tp2:InvalidStateError/InvalidStateError tp3:InvalidStateError/InvalidStateError " \
+    "tp4:InvalidStateError/InvalidStateError Arect:2,0,0,2,10,12/2,0,0,2,20,32 Acircle:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "Apath:2,0,0,2,10,12/2,0,0,2,20,32 Atext:2,0,0,2,10,12/2,0,0,2,20,32 Aimage:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "Ause:2,0,0,2,10,12/2,0,0,2,20,32 Ag:2,0,0,2,12,16/2,0,0,2,22,36 Agc:2,0,0,2,14,20/2,0,0,2,24,40 " \
+    "Asvg:2,0,0,2,24,28/2,0,0,2,34,48 Asvgc:1,0,0,1,7,8/2,0,0,2,34,48 Aa:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "Aac:2,0,0,2,10,12/2,0,0,2,20,32 Brect:2,0,0,2,10,12/2,0,0,2,20,32 Bcircle:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "Bpath:2,0,0,2,10,12/2,0,0,2,20,32 Btext:2,0,0,2,10,12/2,0,0,2,20,32 Bimage:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "Buse:2,0,0,2,10,12/2,0,0,2,20,32 Bg:2,0,0,2,12,16/2,0,0,2,22,36 Bgc:2,0,0,2,14,20/2,0,0,2,24,40 " \
+    "Bsvg:2,0,0,2,24,28/2,0,0,2,34,48 Bsvgc:1,0,0,1,7,8/2,0,0,2,34,48 Ba:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "Bac:2,0,0,2,10,12/2,0,0,2,20,32 Crect:2,0,0,2,12,16/2,0,0,2,22,36 Ccircle:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Cpath:2,0,0,2,12,16/2,0,0,2,22,36 Ctext:2,0,0,2,12,16/2,0,0,2,22,36 Cimage:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Cuse:2,0,0,2,12,16/2,0,0,2,22,36 Cg:2,0,0,2,12,16/2,0,0,2,22,36 Cgc:2,0,0,2,14,20/2,0,0,2,24,40 " \
+    "Csvg:2,0,0,2,26,32/2,0,0,2,36,52 Csvgc:1,0,0,1,9,12/2,0,0,2,38,56 Ca:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Cac:2,0,0,2,14,20/2,0,0,2,24,40 Drect:2,0,0,2,12,16/2,0,0,2,22,36 Dcircle:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Dpath:2,0,0,2,12,16/2,0,0,2,22,36 Dtext:2,0,0,2,12,16/2,0,0,2,22,36 Dimage:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Duse:2,0,0,2,12,16/2,0,0,2,22,36 Dg:2,0,0,2,12,16/2,0,0,2,22,36 Dgc:2,0,0,2,14,20/2,0,0,2,24,40 " \
+    "Dsvg:2,0,0,2,26,32/2,0,0,2,36,52 Dsvgc:1,0,0,1,9,12/2,0,0,2,38,56 Da:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Dac:2,0,0,2,14,20/2,0,0,2,24,40 Erect:2,0,0,2,12,16/2,0,0,2,22,36 Ecircle:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Epath:2,0,0,2,12,16/2,0,0,2,22,36 Etext:2,0,0,2,12,16/2,0,0,2,22,36 Eimage:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Euse:2,0,0,2,12,16/2,0,0,2,22,36 Eg:2,0,0,2,12,16/2,0,0,2,22,36 Egc:2,0,0,2,14,20/2,0,0,2,24,40 " \
+    "Esvg:2,0,0,2,26,32/2,0,0,2,36,52 Esvgc:1,0,0,1,9,12/2,0,0,2,38,56 Ea:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "Eac:2,0,0,2,14,20/2,0,0,2,24,40 zwv:2,0,0,2,26,48/2,0,0,2,36,68 zwvr:1,0,0,1,14,26/2,0,0,2,38,72 " \
+    "dnsv:2,0,0,2,20,20/2,0,0,2,30,40 dnsvr:1,0,0,1,10,10/2,0,0,2,30,40 hsv:4,0,0,4,26,28/4,0,0,4,36,48 " \
+    "hsvr:2,0,0,2,15,18/4,0,0,4,40,56 cpnr:2,0,0,2,0,0/2,0,0,2,10,20 mknr:2,0,0,2,0,0/2,0,0,2,10,20 " \
+    "synr:1,0,0,1,0,0/2,0,0,2,10,20 mrnr:2,0,0,2,2,4/2,0,0,2,12,24 ptnr:2,0,0,2,0,0/2,0,0,2,10,20 " \
+    "dfn:2,0,0,2,0,0/2,0,0,2,10,20 dfnr:2,0,0,2,0,0/2,0,0,2,10,20 ag:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "agr:2,0,0,2,10,12/2,0,0,2,20,32 sg:1,0,0,1,7,8/2,0,0,2,34,48 sgr:1,0,0,1,7,8/2,0,0,2,34,48 " \
+    "gg:2,0,0,2,14,20/2,0,0,2,24,40 ggr:2,0,0,2,16,24/2,0,0,2,26,44 tn:2,0,0,2,10,12/2,0,0,2,20,32 " \
+    "tsn:2,0,0,2,10,12/2,0,0,2,20,32 tg:2,0,0,2,12,16/2,0,0,2,22,36 tsg:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "swn:2,0,0,2,10,12/2,0,0,2,20,32 swg:2,0,0,2,10,12/2,0,0,2,20,32 swt:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "swc:InvalidStateError/InvalidStateError swcr:InvalidStateError/InvalidStateError " \
+    "fon:2,0,0,2,12,16/2,0,0,2,22,36 un:2,0,0,2,0,0/2,0,0,2,10,20 vh:2,0,0,2,12,16/2,0,0,2,22,36 " \
+    "op0:2,0,0,2,12,16/2,0,0,2,22,36"
+static void svg_out_cases(void)
+{
+    probe_page(SVG_OUT_PAGE
+        "<script>try{var bad=[],n=0;"
+        "function r4(v){return String(Math.round(v*10000)/10000)}"
+        "function mx(m){return [m.a,m.b,m.c,m.d,m.e,m.f].map(r4).join()}"
+        "function ask(f){try{return mx(f())}catch(e){return e.name}}"
+        "function want(k,got,w){n++;if(got!==w)bad.push(k+' '+got)}"
+        "'" SVG_OUT_ROWS "'.split(' ').forEach(function(row){var p=row.split(':'),w=p[1].split('/'),"
+        "e=document.getElementById(p[0]);"
+        "want('ctm.'+p[0],ask(()=>e.getCTM()),w[0]);want('sctm.'+p[0],ask(()=>e.getScreenCTM()),w[1]);});"
+        "var d=document.implementation.createHTMLDocument('x');"
+        "d.body.innerHTML='<svg width=100 height=100 viewBox=\"0 0 50 50\"><g transform=\"translate(5 6)\">"
+        "<rect id=nb transform=\"translate(1 2)\" width=4 height=4 /></g></svg>';var nb=d.getElementById('nb');"
+        "want('ctm.nocontext',ask(()=>nb.getCTM())+' '+ask(()=>nb.getScreenCTM()),'1,0,0,1,0,0 1,0,0,1,0,0');"
+        "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
+        "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>", true);
+    for (unsigned i = 0; i < 20; i++)
+        if (!script_turn())
+            break;
+    // 136 elements asked both ways, then the document with no browsing context.
+    if (!probe_text_is("result", "passed 273"))
+        fprintf(stderr, "SVG out of scene: %s console %s\n", probe_text_of("result"), yonder_host_console);
+    check(probe_text_is("result", "passed 273"),
+          "SVG getCTM and getScreenCTM out of the drawn scene: Chrome's answers for every way, or the refusal");
+    probe_drop();
+}
+
 /* What keeps a measure scene (svg.h § THE MEASURE SCENES), read straight
  * through yonder_svg_bbox: a second read with the same key makes no table,
  * and a read with any part of the key moved makes one again (counted on
@@ -378,7 +744,8 @@ static void frames_svg_measure_cases(void)
     if (!s_frames_switch)
         return;
     frames_load_page("<p id=r>-</p><iframe id=a style='width:200px;height:120px;border:0' srcdoc=\""
-                     "<svg width=150 height=100><rect id=fr x=10 y=15 width=40 height=20 /></svg>\"></iframe>",
+                     "<body style='margin:0'><svg width=150 height=100 style='position:absolute;left:10px;top:20px'>"
+                     "<rect id=fr x=10 y=15 width=40 height=20 /></svg>\"></iframe>",
                      "https://fixture.test/page", true);
     frames_scripts_settle();
     (void)frames_lay_all();
@@ -389,6 +756,16 @@ static void frames_svg_measure_cases(void)
           "frames SVG measure: a frame's rect measures from its layout, into the frame's SVGRect");
     if (!os64_streq(probe_text_of("r"), "10,15,40,20 theirs"))
         fprintf(stderr, "frames SVG measure: '%s'\n", probe_text_of("r"));
+    // getScreenCTM is in the frame's own viewport (chrome_slice3.txt,
+    // sctm.iframe), into the frame's SVGMatrix.
+    check(frames_js("var D=document.getElementById('a').contentDocument,f=D.getElementById('fr'),"
+                    "m=f.getScreenCTM(),c=f.getCTM();document.getElementById('r').textContent="
+                    "[m.a,m.b,m.c,m.d,m.e,m.f].join()+' ctm '+[c.a,c.b,c.c,c.d,c.e,c.f].join()+"
+                    "(m instanceof D.defaultView.SVGMatrix&&!(m instanceof SVGMatrix)?' theirs':' ours')") &&
+              os64_streq(probe_text_of("r"), "1,0,0,1,10,20 ctm 1,0,0,1,0,0 theirs"),
+          "frames SVG measure: a frame's getScreenCTM is in the frame's viewport, its matrix the frame's");
+    if (!os64_streq(probe_text_of("r"), "1,0,0,1,10,20 ctm 1,0,0,1,0,0 theirs"))
+        fprintf(stderr, "frames SVG CTM: '%s'\n", probe_text_of("r"));
     // The measure gave the frame's window back: a frame added after it is
     // made in the same cluster, which a window still lent refuses.
     (void)frames_js("var b=document.createElement('iframe');b.id='b';b.srcdoc='<p id=q>here</p>';"

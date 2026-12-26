@@ -679,6 +679,27 @@ static void text_chars_refusal_cases(void)
         chars_close(&r);
     }
 }
+// getCTM of a laid-out text and of the tspan and link inside it: theirs is
+// the text's, their own transforms left out (Chrome 159, chrome_slice3.txt
+// ctm.t1 and ctm.ts1, at this page's identity viewBox), from rows the
+// layout made.
+static void text_ctm_cases(void)
+{
+    CharsRead r;
+    chars_open(&r, "<g transform='translate(5 6)'><text id=t x=10 y=50 font-size=20 transform='translate(1 2)'>"
+                   "H<tspan id=s transform='scale(9)'>H<a id=l transform='scale(7)'>H</a></tspan></text></g>");
+    assert(chars_count(&r, "t") == 3); // laid out with faces: the tspan's rows are the layout's
+    static const char *const ids[] = {"t", "s", "l"};
+    for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); ++i) {
+        yonder_svg_ctm_t m;
+        svg_status_t status = yonder_svg_ctm(r.m, r.f.doc, r.f.cascade, r.f.tree, 1, (uint32_t)r.f.env.zoom,
+                                             named(r.f.doc->document, ids[i]), &r.sm, &r.text, NULL, NULL, &m);
+        assert(status == SVG_OK && !r.scratch.live);
+        assert(m.ctm[0] == 1 && m.ctm[1] == 0 && m.ctm[2] == 0 && m.ctm[3] == 1 && m.ctm[4] == 6 && m.ctm[5] == 8);
+        assert(memcmp(m.ctm, m.chain, sizeof(m.ctm)) == 0 && m.root == named(r.f.doc->document, "art"));
+    }
+    chars_close(&r);
+}
 static void text_measure_cases(void)
 {
     double a = text_advance_h();
@@ -691,4 +712,5 @@ static void text_measure_cases(void)
     text_chars_cases(a);
     text_chars_cost_cases();
     text_chars_refusal_cases();
+    text_ctm_cases();
 }

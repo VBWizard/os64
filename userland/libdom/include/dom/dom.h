@@ -1325,7 +1325,22 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * cluster's place; `chars` is their count, 0 for anything else and for a
  * text the provider does not lay out. For CHAR and SUBSTRING
  * an `index` at or past `chars` is answered `none`, and nothing else; the
- * binding throws IndexSizeError for it. */
+ * binding throws IndexSizeError for it. getCTM and getScreenCTM (SVG 2
+ * § 5.4.1) are `matrix`, a, b, c, d, e, f, as Chrome composes them: CTM the
+ * transforms from the element's own up to its nearest svg, which counts
+ * its own placement (transform, x and y, viewBox mapping), the outermost
+ * svg its viewBox mapping alone, or up to a symbol not instanced, which
+ * counts nothing; SCREEN the same taken through every svg to the
+ * outermost one's content box and placed in the document's viewport, CSS
+ * pixels, the outermost svg's own CSS transform, its HTML ancestors' and
+ * every scroll in. A use's x and y count in
+ * neither, a tspan or link inside a text answers its text's, an element
+ * Chrome does not lay out (display: none, which a g and a marker are laid
+ * out through, or under one not laid out) counts no transform or viewBox
+ * of its own (an svg still its x and y), and what is detached or under no
+ * laid-out outermost svg is identity. `matrix` is identity in every
+ * answer that is not a matrix's, and the binding answers identity where it
+ * answers zeros (a retired window). */
 typedef enum {
     OS64_DOM_SVG_BOX,       // the box and `length`
     OS64_DOM_SVG_COUNT,     // `chars` alone
@@ -1333,6 +1348,8 @@ typedef enum {
     OS64_DOM_SVG_SUBSTRING, // `length`: the advances of `count` characters from `index`, clamped at
                             // the end, a cluster counted once and an advance that goes back as 0
     OS64_DOM_SVG_AT,        // `at`: the first character whose extent holds (x, y), -1 for none
+    OS64_DOM_SVG_CTM,       // `matrix`: getCTM's
+    OS64_DOM_SVG_SCREEN,    // `matrix`: getScreenCTM's
 } os64_dom_svg_ask_t;
 typedef struct {
     os64_dom_svg_ask_t ask;
@@ -1345,6 +1362,7 @@ typedef struct {
     uint32_t chars;
     bool none;
     int32_t at;
+    double matrix[6];
 } os64_dom_svg_answer_t;
 typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
     const os64_dom_svg_query_t *, const os64_geometry_memory_t *, bool (*cancelled)(void *), void *,

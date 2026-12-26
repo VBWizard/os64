@@ -202,6 +202,13 @@ static JSValue svg_rect_new(JSContext *ctx, const double v[4])
     return svg_floats_new(ctx, &svg_rect_slot, v, 4);
 }
 
+/* WebIDL's float: a number whose nearest float would be infinite (from
+ * halfway past the largest float) is as non-finite as an infinity. */
+static bool svg_float_finite(double v)
+{
+    return !(!isfinite(v) || fabs(v) >= 0x1.ffffffp+127);
+}
+
 /* A float member's get or set: `f[which]`, of `interface`'s `name`. */
 static JSValue svg_float_member(JSContext *ctx, SvgFloat *f, int which, bool set, int argc, JSValueConst *argv,
                                 const char *interface, const char *name)
@@ -209,12 +216,355 @@ static JSValue svg_float_member(JSContext *ctx, SvgFloat *f, int which, bool set
     if (!set) return JS_NewFloat64(ctx, (double)f[which]);
     double v;
     if (JS_ToFloat64(ctx, &v, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
-    // WebIDL's float: a number whose nearest float would be infinite (from
-    // halfway past the largest float) is as non-finite as an infinity.
-    if (!isfinite(v) || fabs(v) >= 0x1.ffffffp+127)
+    if (!svg_float_finite(v))
         return JS_ThrowTypeError(ctx, "Failed to set the '%s' property on '%s': The provided float value is non-finite.",
                                  name, interface);
     f[which] = (SvgFloat)v;
+    return JS_UNDEFINED;
+}
+
+/* An operation's arguments, checked as WebIDL orders it: too few is a
+ * TypeError naming the count, before any is converted. */
+static bool svg_arity(JSContext *ctx, int argc, int need, const char *operation, const char *interface)
+{
+    if (argc >= need) return true;
+    JS_ThrowTypeError(ctx, "Failed to execute '%s' on '%s': %d argument%s required, but only %d present.", operation,
+                      interface, need, need == 1 ? "" : "s", argc);
+    return false;
+}
+
+/* `n` WebIDL float arguments into out[], in order, each rounded to a float
+ * (translate(0.1, 0).e reads 0.10000000149011612, chrome_slice3.txt
+ * prec.translate); the first one non-finite throws. */
+static bool svg_float_arguments(JSContext *ctx, JSValueConst *argv, int n, double *out, const char *operation,
+                                const char *interface)
+{
+    for (int i = 0; i < n; i++) {
+        double v;
+        if (JS_ToFloat64(ctx, &v, argv[i]) < 0) return false;
+        if (!svg_float_finite(v)) {
+            JS_ThrowTypeError(ctx, "Failed to execute '%s' on '%s': The provided float value is non-finite.", operation,
+                              interface);
+            return false;
+        }
+        out[i] = (double)(float)v;
+    }
+    return true;
+}
+
+/* SVGMATRIX AND SVGTRANSFORM (SVG 2 § 4.6.11 and § 8.6, as Chrome 159 has
+ * them: chrome_slice3.txt's kind.*, m.*, tf.* and prec.* rows). An
+ * SVGMatrix is six doubles, a to f, and no DOMMatrix: its members write
+ * doubles (1e300 is kept), its operations take floats, and each answers a
+ * new matrix, this times the operation's. An SVGTransform is a kind, an
+ * angle and six doubles, set only by its six setters.
+ *
+ * A transform's `matrix` is a TEAR-OFF: the same object at every read, with
+ * no doubles of its own. It reads and writes its transform's, so a setter
+ * shows through it, and a write through it makes the transform a plain
+ * matrix (type MATRIX, angle 0). The tear-off holds its transform and the
+ * transform holds its tear-off; each class marks the other, so the engine's
+ * cycle collector frees the pair, and the tear-off's view cannot outlive the
+ * doubles it points at. Nothing here reaches a document, so a retired
+ * window changes nothing for them. */
+enum { SVG_TRANSFORM_UNKNOWN, SVG_TRANSFORM_MATRIX, SVG_TRANSFORM_TRANSLATE, SVG_TRANSFORM_SCALE,
+       SVG_TRANSFORM_ROTATE, SVG_TRANSFORM_SKEWX, SVG_TRANSFORM_SKEWY };
+static JSClassID svg_matrix_slot, svg_transform_slot;
+static const char *const kMatrixNames[] = {"a", "b", "c", "d", "e", "f"};
+
+typedef struct {
+    double m[6];
+    uint16_t type;
+    float angle;
+    JSValue tear_off; // the matrix's object once read, else undefined
+} SvgTransform;
+
+typedef struct {
+    double own[6];
+    SvgTransform *view; // a tear-off's transform, whose doubles it reads
+    JSValue holder;     // the transform's object a tear-off holds, else undefined
+} SvgMatrix;
+
+static double *svg_matrix_values(SvgMatrix *x)
+{
+    return x->view ? x->view->m : x->own;
+}
+
+/* out = l × r, the affine product in a to f order (out may be l or r). */
+static void svg_affine_multiply(const double l[6], const double r[6], double out[6])
+{
+    const double p[6] = {
+        l[0] * r[0] + l[2] * r[1],        l[1] * r[0] + l[3] * r[1],
+        l[0] * r[2] + l[2] * r[3],        l[1] * r[2] + l[3] * r[3],
+        l[0] * r[4] + l[2] * r[5] + l[4], l[1] * r[4] + l[3] * r[5] + l[5],
+    };
+    memcpy(out, p, sizeof(p));
+}
+
+/* `m` rotated by `radians`: m × [cos sin -sin cos 0 0]. */
+static void svg_affine_rotate(const double m[6], double radians, double out[6])
+{
+    const double c = cos(radians), s = sin(radians);
+    const double r[6] = {c, s, -s, c, 0, 0};
+    svg_affine_multiply(m, r, out);
+}
+
+static double svg_radians(double degrees)
+{
+    return degrees * 3.14159265358979323846 / 180.0;
+}
+
+static void svg_matrix_finalizer(JSRuntime *rt, JSValue value)
+{
+    SvgMatrix *x = JS_GetOpaque(value, os64_js_class_id(&svg_matrix_slot));
+    if (x == NULL) return;
+    JS_FreeValueRT(rt, x->holder);
+    js_free_rt(rt, x);
+}
+
+static void svg_matrix_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+{
+    SvgMatrix *x = JS_GetOpaque(value, os64_js_class_id(&svg_matrix_slot));
+    if (x != NULL) JS_MarkValue(rt, x->holder, mark);
+}
+
+static void svg_transform_finalizer(JSRuntime *rt, JSValue value)
+{
+    SvgTransform *t = JS_GetOpaque(value, os64_js_class_id(&svg_transform_slot));
+    if (t == NULL) return;
+    JS_FreeValueRT(rt, t->tear_off);
+    js_free_rt(rt, t);
+}
+
+static void svg_transform_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+{
+    SvgTransform *t = JS_GetOpaque(value, os64_js_class_id(&svg_transform_slot));
+    if (t != NULL) JS_MarkValue(rt, t->tear_off, mark);
+}
+
+/* A new detached SVGMatrix of `v`, in the realm of the function called. */
+static JSValue svg_matrix_new(JSContext *ctx, const double v[6])
+{
+    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&svg_matrix_slot));
+    if (JS_IsException(object)) return object;
+    SvgMatrix *x = js_mallocz(ctx, sizeof(*x));
+    if (x == NULL) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    memcpy(x->own, v, sizeof(x->own));
+    x->holder = JS_UNDEFINED;
+    JS_SetOpaque(object, x);
+    return object;
+}
+
+/* The SVGMatrix that `value` is, or NULL: an operation taking an SVGMatrix
+ * takes nothing else, neither a DOMMatrix nor a dictionary (m.multiply.dict,
+ * m.multiply.dom, pt.dom, tf.setMatrix.dict). */
+static SvgMatrix *svg_matrix_of(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&svg_matrix_slot));
+}
+
+/* argv[0] as the SVGMatrix `operation` of `interface` takes, after its
+ * count: NULL and thrown when it is missing or another kind. */
+static SvgMatrix *svg_matrix_argument(JSContext *ctx, int argc, JSValueConst *argv, const char *operation,
+                                      const char *interface)
+{
+    if (!svg_arity(ctx, argc, 1, operation, interface)) return NULL;
+    SvgMatrix *x = svg_matrix_of(argv[0]);
+    if (x == NULL)
+        JS_ThrowTypeError(ctx, "Failed to execute '%s' on '%s': parameter 1 is not of type 'SVGMatrix'.", operation,
+                          interface);
+    return x;
+}
+
+static JSValue svg_matrix_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    SvgMatrix *x = svg_matrix_of(self);
+    if (x == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    int which = magic & ~D_SET;
+    double *m = svg_matrix_values(x);
+    if (!(magic & D_SET)) return JS_NewFloat64(ctx, m[which]);
+    double v;
+    if (JS_ToFloat64(ctx, &v, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
+    if (!isfinite(v))
+        return JS_ThrowTypeError(ctx,
+                                 "Failed to set the '%s' property on 'SVGMatrix': The provided double value is non-finite.",
+                                 kMatrixNames[which]);
+    m[which] = v;
+    if (x->view != NULL) {
+        x->view->type = SVG_TRANSFORM_MATRIX;
+        x->view->angle = 0;
+    }
+    return JS_UNDEFINED;
+}
+
+/* SVGMatrix's operations, each answering a new matrix. */
+enum { M_MULTIPLY, M_INVERSE, M_TRANSLATE, M_SCALE, M_SCALE_NON_UNIFORM, M_ROTATE, M_ROTATE_FROM_VECTOR, M_FLIP_X,
+       M_FLIP_Y, M_SKEW_X, M_SKEW_Y };
+static const struct {
+    const char *name;
+    int floats; // its float arguments; multiply's one is an SVGMatrix
+} kMatrixOperations[] = {
+    [M_MULTIPLY] = {"multiply", 0}, [M_INVERSE] = {"inverse", 0},
+    [M_TRANSLATE] = {"translate", 2}, [M_SCALE] = {"scale", 1},
+    [M_SCALE_NON_UNIFORM] = {"scaleNonUniform", 2}, [M_ROTATE] = {"rotate", 1},
+    [M_ROTATE_FROM_VECTOR] = {"rotateFromVector", 2}, [M_FLIP_X] = {"flipX", 0},
+    [M_FLIP_Y] = {"flipY", 0}, [M_SKEW_X] = {"skewX", 1},
+    [M_SKEW_Y] = {"skewY", 1},
+};
+
+static JSValue svg_matrix_operation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                    JSValue *data)
+{
+    if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    SvgMatrix *x = svg_matrix_of(self);
+    if (x == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    const char *name = kMatrixOperations[magic].name;
+    int floats = kMatrixOperations[magic].floats;
+    double a[2] = {0, 0};
+    if (!svg_arity(ctx, argc, floats, name, "SVGMatrix") ||
+        !svg_float_arguments(ctx, argv, floats, a, name, "SVGMatrix"))
+        return JS_EXCEPTION;
+    const double *m = svg_matrix_values(x);
+    double out[6];
+    switch (magic) {
+    case M_MULTIPLY: {
+        SvgMatrix *other = svg_matrix_argument(ctx, argc, argv, name, "SVGMatrix");
+        if (other == NULL) return JS_EXCEPTION;
+        svg_affine_multiply(m, svg_matrix_values(other), out);
+        break;
+    }
+    case M_INVERSE: {
+        const double det = m[0] * m[3] - m[1] * m[2];
+        if (!isfinite(det) || det == 0)
+            return d_error(ctx, "InvalidStateError", "Failed to execute 'inverse' on 'SVGMatrix': The matrix is not invertible.");
+        const double v[6] = {m[3] / det, -m[1] / det, -m[2] / det, m[0] / det,
+                             (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det};
+        memcpy(out, v, sizeof(out));
+        break;
+    }
+    case M_ROTATE_FROM_VECTOR:
+        if (a[0] == 0 || a[1] == 0)
+            return d_error(ctx, "InvalidAccessError",
+                           "Failed to execute 'rotateFromVector' on 'SVGMatrix': Arguments cannot be zero.");
+        svg_affine_rotate(m, atan2(a[1], a[0]), out);
+        break;
+    case M_ROTATE: svg_affine_rotate(m, svg_radians(a[0]), out); break;
+    default: {
+        double r[6] = {1, 0, 0, 1, 0, 0};
+        if (magic == M_TRANSLATE) r[4] = a[0], r[5] = a[1];
+        else if (magic == M_SCALE) r[0] = r[3] = a[0];
+        else if (magic == M_SCALE_NON_UNIFORM) r[0] = a[0], r[3] = a[1];
+        else if (magic == M_FLIP_X) r[0] = -1;
+        else if (magic == M_FLIP_Y) r[3] = -1;
+        // A tangent is answered however steep: skewX(90) is 16331239353195370 (m.skewX90).
+        else if (magic == M_SKEW_X) r[2] = tan(svg_radians(a[0]));
+        else r[1] = tan(svg_radians(a[0]));
+        svg_affine_multiply(m, r, out);
+        break;
+    }
+    }
+    return svg_matrix_new(ctx, out);
+}
+
+/* A new SVGTransform of type MATRIX, angle 0, holding `v`. */
+static JSValue svg_transform_new(JSContext *ctx, const double v[6])
+{
+    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&svg_transform_slot));
+    if (JS_IsException(object)) return object;
+    SvgTransform *t = js_mallocz(ctx, sizeof(*t));
+    if (t == NULL) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    memcpy(t->m, v, sizeof(t->m));
+    t->type = SVG_TRANSFORM_MATRIX;
+    t->tear_off = JS_UNDEFINED;
+    JS_SetOpaque(object, t);
+    return object;
+}
+
+/* SVGTransform's type, angle and matrix. The matrix is made at its first
+ * read, in that read's realm, and is the same object at every read after. */
+enum { T_TYPE, T_ANGLE, T_MATRIX };
+static const char *const kTransformMembers[] = {"type", "angle", "matrix"};
+static JSValue svg_transform_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                    JSValue *data)
+{
+    (void)argc; (void)argv;
+    if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    SvgTransform *t = JS_GetOpaque(self, os64_js_class_id(&svg_transform_slot));
+    if (t == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    if (magic == T_TYPE) return JS_NewInt32(ctx, t->type);
+    if (magic == T_ANGLE) return JS_NewFloat64(ctx, (double)t->angle);
+    if (JS_IsUndefined(t->tear_off)) {
+        const double unused[6] = {0};
+        JSValue view = svg_matrix_new(ctx, unused);
+        if (JS_IsException(view)) return view;
+        SvgMatrix *x = svg_matrix_of(view);
+        x->view = t;
+        x->holder = JS_DupValue(ctx, self);
+        t->tear_off = view;
+    }
+    return JS_DupValue(ctx, t->tear_off);
+}
+
+/* SVGTransform's setters, each setting the kind, the angle and the doubles
+ * together. Their arguments are floats (prec.tf); setRotate folds its
+ * centre in, translate(cx, cy) rotate(angle) translate(-cx, -cy) (tf.rotate). */
+enum { T_SET_MATRIX, T_SET_TRANSLATE, T_SET_SCALE, T_SET_ROTATE, T_SET_SKEW_X, T_SET_SKEW_Y };
+static const struct {
+    const char *name;
+    int floats;
+    uint16_t type;
+} kTransformSetters[] = {
+    [T_SET_MATRIX] = {"setMatrix", 0, SVG_TRANSFORM_MATRIX},
+    [T_SET_TRANSLATE] = {"setTranslate", 2, SVG_TRANSFORM_TRANSLATE},
+    [T_SET_SCALE] = {"setScale", 2, SVG_TRANSFORM_SCALE},
+    [T_SET_ROTATE] = {"setRotate", 3, SVG_TRANSFORM_ROTATE},
+    [T_SET_SKEW_X] = {"setSkewX", 1, SVG_TRANSFORM_SKEWX},
+    [T_SET_SKEW_Y] = {"setSkewY", 1, SVG_TRANSFORM_SKEWY},
+};
+static JSValue svg_transform_set(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    SvgTransform *t = JS_GetOpaque(self, os64_js_class_id(&svg_transform_slot));
+    if (t == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    const char *name = kTransformSetters[magic].name;
+    int floats = kTransformSetters[magic].floats;
+    double a[3] = {0, 0, 0};
+    if (!svg_arity(ctx, argc, floats, name, "SVGTransform") ||
+        !svg_float_arguments(ctx, argv, floats, a, name, "SVGTransform"))
+        return JS_EXCEPTION;
+    double m[6] = {1, 0, 0, 1, 0, 0};
+    float angle = 0;
+    switch (magic) {
+    case T_SET_MATRIX: {
+        SvgMatrix *x = svg_matrix_argument(ctx, argc, argv, name, "SVGTransform");
+        if (x == NULL) return JS_EXCEPTION;
+        memcpy(m, svg_matrix_values(x), sizeof(m));
+        break;
+    }
+    case T_SET_TRANSLATE: m[4] = a[0], m[5] = a[1]; break;
+    case T_SET_SCALE: m[0] = a[0], m[3] = a[1]; break;
+    case T_SET_ROTATE: {
+        const double there[6] = {1, 0, 0, 1, a[1], a[2]}, back[6] = {1, 0, 0, 1, -a[1], -a[2]};
+        svg_affine_rotate(there, svg_radians(a[0]), m);
+        svg_affine_multiply(m, back, m);
+        angle = (float)a[0];
+        break;
+    }
+    case T_SET_SKEW_X: m[2] = tan(svg_radians(a[0])), angle = (float)a[0]; break;
+    default: m[1] = tan(svg_radians(a[0])), angle = (float)a[0]; break;
+    }
+    memcpy(t->m, m, sizeof(t->m));
+    t->type = kTransformSetters[magic].type;
+    t->angle = angle;
     return JS_UNDEFINED;
 }
 
@@ -233,8 +583,8 @@ static JSValue svg_rect_member(JSContext *ctx, JSValueConst self, int argc, JSVa
  * SVGRect holds its four, made by the character-position members and
  * createSVGPoint in the realm of the function called, its constructor the
  * row's Illegal one. matrixTransform takes an SVGMatrix and nothing else, as
- * Chrome's does, and yonder has no SVGMatrix a page can make, so every
- * argument is refused (DEBTS.md § SVG text). */
+ * Chrome's does, and answers a new SVGPoint, its floats the nearest to the
+ * product (chrome_slice3.txt pt.svgm, pt.transform.prec). */
 static JSClassID svg_point_slot;
 typedef struct { SvgFloat v[2]; } SvgPoint;
 static const char *const kPointNames[] = {"x", "y"};
@@ -262,13 +612,15 @@ static JSValue svg_point_member(JSContext *ctx, JSValueConst self, int argc, JSV
 static JSValue svg_point_transform(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                    JSValue *data)
 {
-    (void)argv; (void)magic;
+    (void)magic;
     if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
-    if (JS_GetOpaque(self, os64_js_class_id(&svg_point_slot)) == NULL)
-        return JS_ThrowTypeError(ctx, "Illegal invocation");
-    if (argc < 1)
-        return JS_ThrowTypeError(ctx, "Failed to execute 'matrixTransform' on 'SVGPoint': 1 argument required, but only 0 present.");
-    return JS_ThrowTypeError(ctx, "Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.");
+    SvgPoint *p = JS_GetOpaque(self, os64_js_class_id(&svg_point_slot));
+    if (p == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    SvgMatrix *x = svg_matrix_argument(ctx, argc, argv, "matrixTransform", "SVGPoint");
+    if (x == NULL) return JS_EXCEPTION;
+    const double *m = svg_matrix_values(x), px = p->v[0], py = p->v[1];
+    const double q[2] = {m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]};
+    return svg_point_new(ctx, q);
 }
 
 /* What a measuring member asks, and the arguments it takes for the asking:
@@ -285,7 +637,7 @@ typedef struct {
  * door, into *out: JS_UNDEFINED, or the exception that refused it. The
  * receiver is checked first, then the arguments are converted, as WebIDL
  * orders an operation's steps. A retired window (INERT) draws nothing and
- * is answered zeros and no characters, as the provider answers an element
+ * is answered zeros, no characters and identity, as the provider answers an element
  * that draws nothing, and so is one whose window has gone (its frame
  * removed, from the task that removed it on); an owner the door refuses
  * throws, and a live window with no provider is the host's omission and
@@ -293,7 +645,7 @@ typedef struct {
 static JSValue measured(JSContext *ctx, JSValueConst self, JSValue *data, const MeasureAsk *how, int argc,
                         JSValueConst *argv, os64_dom_svg_answer_t *out)
 {
-    *out = (os64_dom_svg_answer_t){.none = true, .at = -1};
+    *out = (os64_dom_svg_answer_t){.none = true, .at = -1, .matrix = {1, 0, 0, 1, 0, 0}};
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (!dom) return JS_EXCEPTION;
     const os64_html_node_t *n = d_node(dom, ctx, self);
@@ -331,7 +683,7 @@ static JSValue measured(JSContext *ctx, JSValueConst self, JSValue *data, const 
         return door.is == D_OWNER_INERT ? JS_UNDEFINED : JS_EXCEPTION;
     os64_geometry_memory_t memory = {owner, d_canvas_allocate, d_canvas_release};
     os64_dom_geometry_stats_t cost = {0};
-    os64_dom_svg_answer_t answer = {.none = true, .at = -1};
+    os64_dom_svg_answer_t answer = {.none = true, .at = -1, .matrix = {1, 0, 0, 1, 0, 0}};
     os64_geometry_status_t result =
         owner->svg_measure(owner->svg_measure_opaque, n, &query, &memory, cancelled, owner, &answer, &cost);
     d_provider_leave(owner);
@@ -359,6 +711,18 @@ static JSValue bbox(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     if (JS_IsException(measured(ctx, self, data, &how, argc, argv, &answer))) return JS_EXCEPTION;
     const double box[4] = {answer.x, answer.y, answer.width, answer.height};
     return svg_rect_new(ctx, box);
+}
+
+/* getCTM and getScreenCTM (SVG 2 § 5.4.1): an SVGGraphicsElement's matrix
+ * (measured), a new SVGMatrix at each read, which writing to does not move
+ * the element. */
+static JSValue ctm(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    static const MeasureAsk asks[] = {{"getCTM", "SVGGraphicsElement", OS64_DOM_SVG_CTM, 0, false},
+                                      {"getScreenCTM", "SVGGraphicsElement", OS64_DOM_SVG_SCREEN, 0, false}};
+    os64_dom_svg_answer_t answer;
+    if (JS_IsException(measured(ctx, self, data, &asks[magic], argc, argv, &answer))) return JS_EXCEPTION;
+    return svg_matrix_new(ctx, answer.matrix);
 }
 
 /* SVGTextContentElement's measuring members (SVG 2 § 11.10.2), each a
@@ -433,6 +797,26 @@ static JSValue create_rect(JSContext *ctx, JSValueConst self, int argc, JSValueC
     return svg_rect_new(ctx, zeros);
 }
 
+/* createSVGMatrix, createSVGTransform and createSVGTransformFromMatrix
+ * (SVG 2 § 5.10.2): a new identity SVGMatrix, a new identity SVGTransform
+ * of type MATRIX, and a new SVGTransform of type MATRIX holding a copy of
+ * the SVGMatrix given (tf.fromMatrix.copy). */
+enum { CREATE_MATRIX, CREATE_TRANSFORM, CREATE_TRANSFORM_FROM };
+static JSValue create_transform(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                JSValue *data)
+{
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (!dom) return JS_EXCEPTION;
+    const os64_html_node_t *n = d_node(dom, ctx, self);
+    if (!n) return JS_EXCEPTION;
+    if (!d_name_only_inherits(tag_row(dom, n), "SVGSVGElement")) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    static const double identity[6] = {1, 0, 0, 1, 0, 0};
+    if (magic == CREATE_MATRIX) return svg_matrix_new(ctx, identity);
+    if (magic == CREATE_TRANSFORM) return svg_transform_new(ctx, identity);
+    SvgMatrix *x = svg_matrix_argument(ctx, argc, argv, "createSVGTransformFromMatrix", "SVGSVGElement");
+    return x == NULL ? JS_EXCEPTION : svg_transform_new(ctx, svg_matrix_values(x));
+}
+
 int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
 {
     (void)global;
@@ -442,8 +826,10 @@ int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
     JSValueConst rect=d_name_only_prototype(dom,"SVGRect");
     JSValueConst text=d_name_only_prototype(dom,"SVGTextContentElement");
     JSValueConst point=d_name_only_prototype(dom,"SVGPoint");
+    JSValueConst matrix=d_name_only_prototype(dom,"SVGMatrix");
+    JSValueConst transform=d_name_only_prototype(dom,"SVGTransform");
     if(!JS_IsObject(geometry)||!JS_IsObject(graphics)||!JS_IsObject(svg)||!JS_IsObject(rect)||
-       !JS_IsObject(text)||!JS_IsObject(point)) {
+       !JS_IsObject(text)||!JS_IsObject(point)||!JS_IsObject(matrix)||!JS_IsObject(transform)) {
         JS_ThrowInternalError(ctx,"no SVG geometry prototypes");
         return -1;
     }
@@ -460,10 +846,33 @@ int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
     if(d_method(dom,ctx,point,"matrixTransform",svg_point_transform,1,0)<0)return -1;
     for(int i=0;i<2;i++)
         if(d_accessor(dom,ctx,point,kPointNames[i],svg_point_member,i,true)<0)return -1;
+    id=os64_js_class_id(&svg_matrix_slot);
+    JSClassDef matrix_definition={.class_name="SVGMatrix",.finalizer=svg_matrix_finalizer,.gc_mark=svg_matrix_mark};
+    if(!JS_IsRegisteredClass(dom->engine,id)&&JS_NewClass(dom->engine,id,&matrix_definition)<0)return -1;
+    JS_SetClassProto(ctx,id,JS_DupValue(ctx,matrix));
+    for(int i=0;i<6;i++)
+        if(d_accessor(dom,ctx,matrix,kMatrixNames[i],svg_matrix_member,i,true)<0)return -1;
+    for(int i=0;i<(int)(sizeof(kMatrixOperations)/sizeof(*kMatrixOperations));i++)
+        if(d_method(dom,ctx,matrix,kMatrixOperations[i].name,svg_matrix_operation,
+                    i==M_MULTIPLY?1:kMatrixOperations[i].floats,i)<0)return -1;
+    id=os64_js_class_id(&svg_transform_slot);
+    JSClassDef transform_definition={.class_name="SVGTransform",.finalizer=svg_transform_finalizer,
+                                     .gc_mark=svg_transform_mark};
+    if(!JS_IsRegisteredClass(dom->engine,id)&&JS_NewClass(dom->engine,id,&transform_definition)<0)return -1;
+    JS_SetClassProto(ctx,id,JS_DupValue(ctx,transform));
+    for(int i=0;i<3;i++)
+        if(d_accessor(dom,ctx,transform,kTransformMembers[i],svg_transform_member,i,false)<0)return -1;
+    for(int i=0;i<(int)(sizeof(kTransformSetters)/sizeof(*kTransformSetters));i++)
+        if(d_method(dom,ctx,transform,kTransformSetters[i].name,svg_transform_set,
+                    i==T_SET_MATRIX?1:kTransformSetters[i].floats,i)<0)return -1;
     if(d_method(dom,ctx,geometry,"isPointInFill",contains,0,0)<0)return -1;
     if(d_method(dom,ctx,graphics,"getBBox",bbox,0,0)<0)return -1;
+    if(d_method(dom,ctx,graphics,"getCTM",ctm,0,0)<0||d_method(dom,ctx,graphics,"getScreenCTM",ctm,0,1)<0)return -1;
     for(int i=0;i<(int)(sizeof(kTextAsks)/sizeof(*kTextAsks));i++)
         if(d_method(dom,ctx,text,kTextAsks[i].name,text_member,kTextAsks[i].indices,i)<0)return -1;
-    if(d_method(dom,ctx,svg,"createSVGPoint",create_point,0,0)<0)return -1;
+    if(d_method(dom,ctx,svg,"createSVGPoint",create_point,0,0)<0||
+       d_method(dom,ctx,svg,"createSVGMatrix",create_transform,0,CREATE_MATRIX)<0||
+       d_method(dom,ctx,svg,"createSVGTransform",create_transform,0,CREATE_TRANSFORM)<0||
+       d_method(dom,ctx,svg,"createSVGTransformFromMatrix",create_transform,1,CREATE_TRANSFORM_FROM)<0)return -1;
     return d_method(dom,ctx,svg,"createSVGRect",create_rect,0,0);
 }

@@ -352,8 +352,7 @@ answered from the same tables (`svg.h` § `yonder_svg_chars`):
   placed though nothing is painted, as Chrome 159 answers it.
 - `selectSubString` checks its arguments as Chrome does and selects
   nothing; `SVGSVGElement.createSVGPoint` makes an SVGPoint of zeros,
-  whose `matrixTransform` refuses every argument, since yonder has no
-  SVGMatrix (DEBTS.md § SVG text).
+  which `matrixTransform` carries through an SVGMatrix (§ 11).
 
 | Chrome 159, the kit's `svgt_chars.html` (DejaVu Sans, 20 px) | Chrome | yonder |
 |---|---|---|
@@ -366,3 +365,121 @@ answered from the same tables (`svg.h` § `yonder_svg_chars`):
 | `letter-spacing=-20` over "HHH": `getSubStringLength(0, 3)`, at-position | 0; -1 for each | 0; each character found (DEBTS.md) |
 
 A is yonder's advance of "H" at 20 user units.
+
+## 11. The matrices
+
+**SVGMatrix and SVGTransform** (libdom `svg_geometry.c`) are Chrome 159's
+(the kit's `svg_text/chrome_slice3.txt`, rows `kind.`, `m.`, `tf.`, `pt.`
+and `prec.`): SVGMatrix is an interface of its own, no DOMMatrix, whose
+six members are writable doubles and whose methods take floats and answer
+a new matrix; SVGTransform keeps its type, angle and six doubles, and its
+`matrix` is a TEAR-OFF, the same object at every read, that reads and
+writes the transform's doubles (a write makes the transform a matrix
+transform, angle 0). `createSVGMatrix`, `createSVGTransform` and
+`createSVGTransformFromMatrix` (which copies) make them, and
+`SVGPoint.matrixTransform` takes an SVGMatrix and nothing else.
+
+| Object | Owns | Freed |
+|---|---|---|
+| an SVGMatrix of its own (a factory's, a method's answer, getCTM's) | six doubles | its finalizer |
+| an SVGTransform | type, angle, six doubles, and its tear-off once read | its finalizer |
+| a tear-off SVGMatrix | nothing: it holds its transform | its finalizer |
+
+The tear-off and its transform hold each other, and each class marks the
+other, so QuickJS's cycle collector frees a pair neither half of which is
+held. Nothing here reaches the document, so a retired window changes
+nothing for them.
+
+**getCTM and getScreenCTM** (SVG 2 § 5.4.1) are answered from the measure
+tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
+
+- getCTM is the product of the transforms from the element's own up to
+  its nearest svg, which counts its own placement (its transform, its x
+  and y, and its viewBox mapping); the outermost svg counts its viewBox
+  mapping alone, and a symbol not instanced makes no viewport, so its
+  contents start at identity. A clipPath's transform counts for what it
+  holds, a mask's, a marker's or a pattern's does not. A use's x and y
+  place its instance and count in neither matrix. A tspan or link inside
+  a text answers its text's matrices (Chrome applies no transform of
+  theirs).
+- A row of the table carries its element's getCTM and its CHAIN, the
+  product down to it from the root's content box, made forward from the
+  transforms the scene composed (`item_ctm`), so no answer goes through an
+  inverse: 96 bytes a row on the same ledger and under the same cap. An
+  element the drawn scene leaves out (in `<defs>`, a `<clipPath>`, a
+  symbol not instanced, `display: none` or under it) is composed down its
+  chain (`local_ctm`) with the placement the drawing makes (`placement`,
+  which the scene's elements are placed by too, refusals and all), for
+  each element Chrome LAYS OUT. Chrome counts a transform or a viewBox
+  only where it lays the element out, so one it does not counts neither: one
+  `display: none` (computed, so `inherit` counts), but a `g` and a
+  `marker`, which it lays out all the same, and everything under one not
+  laid out. An svg not laid out is still placed by its x and y. A nested
+  svg of zero width or height is laid out and draws nothing: its
+  transform, x and y count, and its viewBox maps nothing. The outermost
+  svg `display: none` (it has no box) makes both matrices identity, and
+  so does being detached. The second table below is every way.
+- getScreenCTM is the chain placed at the root's content box where the
+  page paints it, through the root's own CSS transform and every
+  transform drawn on its HTML ancestors, and moved by every scroll
+  (libflow's `flow_box_doc_map`, one matrix for the rect's corners
+  `flow_box_doc_rect_of` takes through), in
+  CSS pixels of the document's viewport: a frame's is its own viewport. It
+  is read at each read, since a scroll makes no new table.
+- What the measure refuses, getCTM refuses (DEBTS.md, the getBBox refusal
+  row): a CSS `transform-origin` or `translate`, `rotate` or `scale`
+  property on an element laid out, a viewBox yonder cannot read on an svg
+  laid out. And two of its own, where yonder cannot say what Chrome lays
+  out: a child of a `switch` laid out (which child is the conditional
+  attributes' choice), and what a `foreignObject` holds.
+- A viewBox of zero width or height draws nothing, and a measure (getBBox,
+  the matrices, the fill query) reads it as no viewBox, as Chrome does.
+
+| Chrome 159, the kit's `svgt_slice3.html` and `svgt_ctm4.html` | Chrome | yonder |
+|---|---|---|
+| a rect inside a nested svg, getCTM | 5,0,0,5,75,10: the nested svg's | the same |
+| inside a symbol not instanced, translate(1 1) | 1,0,0,1,1,1 | the same |
+| `display: none` on itself, translate(3 4) | 2,0,0,2,0,0 | the same |
+| the view scrolled to 100 | f 50 → -50 | the same |
+| a fixed svg, the view scrolled | unmoved | the same |
+| CSS `rotate(90deg)` with `transform-origin: center` | 0,2,-2,0,260,160 | InvalidStateError (DEBTS.md) |
+| a root viewBox of negative width | 1,0,0,1,0,0 | InvalidStateError (DEBTS.md) |
+| a rect translate(1 1) in a clipPath translate(5 6) | 2,0,0,2,12,14 | the same |
+| a nested svg x 1 y 2, scale(2), viewBox 0 0 10 10 at 20, under translate(7 8) | 8,0,0,8,18,24 | the same |
+| a rect translate(2 3) under a root viewBox of zero width (`svgt_zero.html`) | 1,0,0,1,2,3 | the same |
+| an HTML ancestor with CSS `zoom: 2` | 2,0,0,2,1700,1400 | the page without zoom, a property yonder does not know |
+
+Every way an element is out of the drawn scene, getCTM (getScreenCTM
+where it says more), from the kit's `svgt_out.html`, `svgt_out2.html` and
+`svgt_out3.html` (answers in `chrome_out*.txt` and `firefox_out*.txt`,
+the ids in brackets): a root of viewBox scale 2 at (10, 20), the element
+`translate(1 2)` inside a `g` `translate(5 6)` unless the row says
+otherwise. The scripted host asks every row both ways
+(`svg_out_cases`).
+
+| the way | Chrome 159 | Firefox | yonder |
+|---|---|---|---|
+| in `defs` (`defs1`) | 2,0,0,2,12,16 | the same | the same |
+| a `use`'s original, in `defs` with no `g` (`uorig`) | 2,0,0,2,2,4 | the same | the same |
+| in a symbol not instanced, with a viewBox or none (`sym1`, `sym2`) | 1,0,0,1,1,2 (2,0,0,2,12,24) | 2,0,0,2,2,4; 4,0,0,4,4,8 | as Chrome |
+| in a `clipPath` `translate(5 6)` (`cp1`) | 2,0,0,2,12,16: the clipPath's counts | the same | the same |
+| in a `mask`, `marker` or `pattern` `translate(5 6)` (`mk1`, `mr1`, `pt1`) | 2,0,0,2,2,4: theirs does not | the same | the same |
+| `display: none` on itself: a shape, text, image, use or link (`dnl`, `Arect` to `Aa`) | 2,0,0,2,10,12: its own transform left out | the same | the same |
+| `display: inherit` under a `g` `display: none` (`dni`, `Brect` to `Ba`) | 2,0,0,2,10,12 | 2,0,0,2,0,0 | as Chrome |
+| a `g` `display: none` on itself or by inheritance (`Ag`, `Bg`, `gg`) | 2,0,0,2,12,16: laid out all the same | its own transform left out (2,0,0,2,10,12) | as Chrome |
+| under a `g` `display: none` (`dna`, `Crect` to `Cac`, `hsvr`, `tg`) | 2,0,0,2,12,16: all counted | nothing from the hidden `g` down counted, an svg's x and y aside (2,0,0,2,0,0) | as Chrome |
+| under a link, svg, text or switch `display: none` (`Aac`, `ag`, `sg`, `swn`) | nothing below it counted, an svg's x and y aside | the same | the same |
+| a nested svg `display: none` at x 10 y 10, `translate(3 4)`, viewBox `0 0 10 10` at 20 (`dnsv`, `dnsvr`) | 2,0,0,2,20,20; inside 1,0,0,1,10,10 (2,0,0,2,30,40): its x and y alone | 2,0,0,2,0,0; inside 2,0,0,2,10,10 | as Chrome |
+| the same svg under a `g` `display: none` (`hsv`, `hsvr`) | 4,0,0,4,26,28; inside 2,0,0,2,15,18: all counted | 2,0,0,2,0,0 | as Chrome |
+| a `clipPath`, `mask`, `pattern`, `symbol` or `defs` `display: none` (`cpnr`, `mknr`, `ptnr`, `synr`, `dfnr`) | 2,0,0,2,0,0 (the symbol's 1,0,0,1,0,0): what it holds is not laid out | the same, but the symbol's 2,0,0,2,0,0 | as Chrome |
+| a `marker` `display: none` (`mrnr`) | 2,0,0,2,2,4: laid out all the same | 2,0,0,2,0,0 | as Chrome |
+| a `switch` child, chosen or not (`sw1` to `sw3`, `swc`) | the chosen counted (2,0,0,2,12,16), the others not (2,0,0,2,10,12) | all counted | InvalidStateError: yonder evaluates no conditional attribute (DEBTS.md) |
+| inside a `foreignObject` (`fosvg`, `fo1`) | 1,0,0,1,1,2 (4,0,0,4,104,144) | 1,0,0,1,1,2 (2,0,0,2,42,56) | InvalidStateError: yonder lays none of it out (DEBTS.md) |
+| a `foreignObject` itself, x 3 y 4 (`fon`) | 2,0,0,2,12,16: its x and y not counted | the same | the same |
+| a nested svg of zero width or height at x 10 y 20, `translate(3 4)`, a viewBox or none (`zw`, `zh`, `zwv`) | 2,0,0,2,26,48; inside 1,0,0,1,14,26 | 2,0,0,2,6,8; inside 1,0,0,1,4,6 | as Chrome |
+| a nested svg's unreadable viewBox, laid out (`mvb`, `mvbh`) | read as none: inside 1,0,0,1,11,22 | the svg itself 2,0,0,2,0,0; inside the same, but 1,0,0,1,10,20 under the `g` | InvalidStateError (DEBTS.md) |
+| the same svg `display: none` (`mvbn`) | 2,0,0,2,20,40; inside 1,0,0,1,10,20 | the svg itself 2,0,0,2,0,0; inside the same | as Chrome: its viewBox is never read |
+| a nested svg's viewBox of zero width, laid out (`zvb`, `zvbh`) | read as none: inside 1,0,0,1,11,22 | the svg itself 2,0,0,2,0,0; inside 1,0,0,1,1,2, under the `g` 1,0,0,1,0,0 | as Chrome |
+| `visibility: hidden`, `opacity: 0` (`Drect` to `Dac`, `vh`, `op0`) | in the scene: all counted | the same, but a nested svg's own leaves its x and y out | as Chrome |
+| `translate`, `rotate`, `scale` or `transform-origin`, in `defs` or shown (`dtp1` to `dtp4`, `tp1` to `tp4`) | counted (2,0,0,2,18,24 for translate 3px 4px) | the same | InvalidStateError (DEBTS.md) |
+| the outermost svg `display: none` (`hr1`), detached, in a document with no browsing context | identity | the same | the same |
