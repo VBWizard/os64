@@ -11,6 +11,15 @@ union JSPortBlock {
     } links;
 };
 
+/* The engine's half of an autoinit's encoding (patch 0070): an id in the
+ * low three bits of a context's address. The engine aligns a block's user
+ * data to 8 relative to what this allocator returns, so that must be
+ * 8-aligned: os64_malloc promises 16, and the ledger's header in front of
+ * it keeps that alignment because it is a whole number of max_align_t. */
+_Static_assert(_Alignof(max_align_t) >= 8, "an engine block needs 8-aligned memory");
+_Static_assert(sizeof(JSPortBlock) % _Alignof(max_align_t) == 0,
+               "the ledger's header keeps os64_malloc's alignment");
+
 static size_t header_size(const JSMallocState *state)
 {
     const JSPortAllocator *owner = state->opaque;

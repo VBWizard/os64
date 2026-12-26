@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>mp m2a2 frame</title>
+<script src="mp_m2a2.js"></script></head>
+<body>
+<script>
+// M2a-2's capture in a frame (builder C, 12/25): the realm is named in the
+// fragment (#frame or #sandbox); the rows go to the parent by postMessage.
+M2.run(location.hash.slice(1) || 'frame', function (rows) { parent.postMessage({m2: rows}, '*'); });
+</script>
+</body></html>

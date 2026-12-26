@@ -1667,6 +1667,74 @@ the rest) beside the page's own misses. The engine
 identity (`OS64_JS_ENGINE_ID`) follows the prepared sources, so a bytecode
 blob cached before this patch is refused once.
 
+## Host autoinits validation
+
+Patch 0070 adds `JS_AUTOINIT_ID_HOST` and `JS_DefineAutoInitHostProperty`
+(CONTRACT.md § Host autoinits). `tools/test_js_prepare.py` passes (7
+tests), and its pins now include the id's place in the enum, the alignment
+assert, the three-bit realm mask, the host id's dispatch, the init called
+before the autoinit is freed, the listing recheck reading the shape, and
+the two public declarations. The prepared sources equal the patch's own
+`b/` copies byte for byte.
+
+The runtime host suite (`test_js_runtime_host.sh`, 145,830 checks, 0
+failures) holds the doors one by one:
+- `in`, getOwnPropertyNames, for-in, a spread, Object.assign and
+  Reflect.ownKeys make nothing;
+- Object.keys, values, entries and JSON.stringify of thirteen
+  non-enumerable host autoinits make none; getOwnPropertyDescriptors makes
+  all thirteen;
+- an enumerable one is listed by the keys and by for-in unmade, and values,
+  entries, a spread and Object.assign make it;
+- an object that is not extensible, a Proxy and an array are refused;
+- in one Object.values walk, a name an earlier getter deleted is skipped
+  and one it made is a value;
+- a define that changes a flag makes it first, and the keys then read the
+  value's flags;
+- a delete removes one unasked;
+- a function's `prototype`, upstream's own autoinit, is still made by
+  Object.keys, measured in the engine's bytes;
+- a refused init leaves it to ask again, on an object and on the global; a
+  script naming a refused global fails before it runs, and a name in a
+  branch never taken is made at the script's start;
+- the init runs in the defining realm whichever realm touched it;
+- a property that dies unasked never reads its descriptor, even one the
+  host freed first (under ASan).
+
+The global's variable reference is allocated from the engine's arenas, so
+its failure branch cannot be driven from outside the engine. That branch
+returns before anything changes and is checked by reading alone. The
+engine host probes pass (`test_js_engine_host.sh`, `test_js_port_host.sh`,
+443 adaptation checks).
+
+The DOM host's parallel run passes both profiles (611,125 and 1,095,680
+checks). Its new gpu part holds the WebGL family to Chrome 159's capture in
+a window, a worker and three frames (another origin's, the page's own
+origin's and an opaque one). It also checks that:
+- no listing of the window makes the family, and Object.keys, values,
+  entries and JSON.stringify are among the listings;
+- getOwnPropertyDescriptors makes it;
+- every allocation of a first touch, the binding's and the engine's,
+  refused in turn, leaves the family unmade and the next touch makes it;
+- a retired window's untouched names read undefined while touched ones
+  keep their interfaces;
+- a drained binding's names read undefined;
+- through a window proxy (a window with a browsing context), Object.keys,
+  for-in, a spread, Object.assign and JSON.stringify make the family, and
+  getOwnPropertyNames and Reflect.ownKeys do not; over a frame's raw
+  global the first four make none. The proxy rows are a debt (DEBTS.md, "A
+  window proxy's listings make every family") and flip when it is paid.
+
+A family made costs 4,584 engine bytes and 6 host allocations in the target
+profile; before it is made, each name costs only a property slot. Measured
+there with diagnostics off: a window without a browsing context holds
+1,664,520 engine bytes, and an Object.keys(window) leaves 176 more; through
+a window proxy (five windows, 7,525,944 bytes) an Object.keys(globalThis)
+leaves 8,392, the family among them. yonder's
+scripted-page host passes with frames off (30,557 checks) and on (57,090). The
+engine identity (`OS64_JS_ENGINE_ID`) follows the prepared sources, so a
+bytecode blob cached before this patch is refused once.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

@@ -798,6 +798,18 @@ struct os64_dom_cluster {
  * document. */
 enum { D_KIND_WINDOW, D_KIND_WORKER };
 
+/* A family (families.c): interfaces made together on the first touch of
+ * any of their names. `host` is first, because each name's autoinit holds
+ * a pointer to it and the init casts it back; `made` holds the family's
+ * interface objects and prototypes once made, NULL until then. */
+typedef enum { D_FAMILY_WEBGL, D_FAMILY_COUNT } DFamilyId;
+typedef struct {
+    JSAutoInitHost host;
+    struct os64_dom *dom;
+    DFamilyId id;
+    DValue *made;
+} DFamily;
+
 struct os64_dom {
     os64_js_runtime_t *runtime;
     os64_js_realm_t *realm;
@@ -1222,6 +1234,12 @@ struct os64_dom {
     os64_dom_storage_t storage_providers[OS64_DOM_STORAGE_AREAS];
     struct DStorageArea *storage_areas;
     DValue *storage_event_prototype;
+    /* The families (families.c), and what they are made from that a page
+     * could change once it runs, taken at their install: the realm's Event
+     * interface and Symbol.toStringTag's atom (released at drain). */
+    DFamily families[D_FAMILY_COUNT];
+    DValue *family_event_interface;
+    JSAtom family_tag;
     /* performance (performance.c): its object (a plain event target), the
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
@@ -2850,6 +2868,25 @@ JSValue d_collection_of_class(os64_dom_t *dom, JSContext *ctx, const os64_html_n
  * the exception, whenever what threw could have entered the engine's
  * interpreter (any JS_Call, a conversion that may run a page's code). */
 bool d_exception_catchable(JSContext *ctx);
+/* A STEP THAT LEAVES AN EXCEPTION PENDING HAS FAILED, whatever it answered.
+ * The engine's function constructors define `length` and `name` without
+ * saying when that ran out of memory: they return the function and leave
+ * the exception pending. A sequence of such steps takes `entry`,
+ * JS_HasException before its first step, and asks after each step whether
+ * it failed: its answer was a failure, or nothing was pending at entry and
+ * something is now. An exception pending at entry is the caller's, so a
+ * step is then judged by its answer alone, and a step that failed silently
+ * cannot be told from a step that worked. The engine judges a host
+ * autoinit's init the same way (libjs patch 0070), so a family's make and
+ * the engine give one answer to one touch. */
+static inline bool d_step_failed(JSContext *ctx, bool entry, int result)
+{
+    return result < 0 || (!entry && JS_HasException(ctx));
+}
+static inline bool d_value_failed(JSContext *ctx, bool entry, JSValueConst value)
+{
+    return d_step_failed(ctx, entry, JS_IsException(value) ? -1 : 0);
+}
 /* The binding of the context a function made without data runs in (its
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
@@ -3656,6 +3693,21 @@ bool d_file_list_is(JSValueConst value);
  * reference, or null past the end). */
 int d_data_transfer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_data_transfer_is(JSValueConst value);
+/* The families (families.c): the Modern Web's row, which names each
+ * family's interfaces on the global, made at a first touch; a made
+ * family's prototype of `name` (a new reference, or JS_EXCEPTION when it
+ * is no made family's); drain's part. */
+int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name);
+void d_families_drain(os64_dom_t *dom);
+/* Families made, by every binding of the process. Not synchronized: a
+ * count for the DOM host, as d_request_steps is. */
+extern uint64_t d_families_made;
+/* WebGLContextEvent's constructor and its statusMessage (event.c), for the
+ * WebGL family. */
+JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_webgl_context_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                     JSValue *data);
 uint32_t d_data_transfer_file_count(JSValueConst owner);
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);
 /* The index'th item of `owner`'s store as the store holds it, for the DOM

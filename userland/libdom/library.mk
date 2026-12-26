@@ -35,6 +35,9 @@ LIBDOM_BEARSSL := $(patsubst %,$(OBJ)/pic/libtls/upstream/src/%.c.o,hash/sha1 ha
 LIBDOM_SRCS += libdom/frames.c
 # HTML § 6.11: DataTransfer, a store a script makes.
 LIBDOM_SRCS += libdom/data_transfer.c
+# The families (LIBDOM.md § The families): interfaces made on a page's
+# first touch of one of their names, from gpu_tables.inc.
+LIBDOM_SRCS += libdom/families.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
 LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c
