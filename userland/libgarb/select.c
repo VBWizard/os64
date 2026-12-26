@@ -2127,7 +2127,7 @@ int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t c
 // compounds, filters or none, whose keys a subject of `list` reads too
 // (keys_from). `hosted`: a subject of `list` is matched at a shadow host
 // alone (the list is :host()'s argument, or an :is(), :where() or :not()
-// held by a compound that is).
+// held by a compound that is matched there alone: select.h's `host`).
 static void readers(const garb_selectors_t *sel, const List *list, Reach around, bool foreign, bool hosted,
                     bool negated, const Compound *const *outer, int32_t nouter, const Compound *const *holders, int32_t nholders,
                     uint16_t inherit, uint16_t inherit_untested, garb_reader_t *out, int32_t cap, int32_t *n)

@@ -833,6 +833,8 @@ static void shadow_state_left_every(void)
         ":host(#h:focus-within) .x{flex-grow:5}", ":host(:focus-within) .x{flex-grow:5}",
         ":host:focus-within .x{flex-grow:5}", ".wrap:focus-within ::slotted(span){flex-grow:5}",
         ":host(:not(:focus-within)) .x{flex-grow:5}", ".wrap:focus-within .x{flex-grow:5}",
+        ":host(:is(#h:focus-within)) .x{flex-grow:5}", ":host:not(.a:focus-within) .x{flex-grow:5}",
+        ":not(:host:focus-within) .x{flex-grow:5}",
     };
     const char *shadow = "<div id=wrap class=wrap><slot id=sl><b id=fb></b></slot></div><p id=in class=x></p>";
     for (size_t s = 0; s < sizeof(sheets) / sizeof(sheets[0]); s++) {
@@ -841,7 +843,7 @@ static void shadow_state_left_every(void)
         char said[200];
         snprintf(said, sizeof(said), "left state differential: %s: the fixture cascades", sheets[s]);
         shadow_check(c != NULL, said);
-        for (const os64_html_node_t *x = c ? f.doc->document : NULL; x;
+        for (const os64_html_node_t *x = c ? f.doc->document : NULL; x && c;
              x = os64_html_shadow_including_next(f.doc->document, x)) {
             if (x->kind != OS64_HTML_ELEMENT) continue;
             for (int turn = 0; turn < 2; turn++) {
@@ -853,6 +855,9 @@ static void shadow_state_left_every(void)
                     shadow_check(broad, said);
                     garb_cascade_free(c);
                     c = sh_cascade(&f);
+                    snprintf(said, sizeof(said), "left state differential: %s: cascades again", sheets[s]);
+                    shadow_check(c != NULL, said);
+                    if (!c) break;
                     continue;
                 }
                 snprintf(said, sizeof(said), "left state differential: %s", sheets[s]);

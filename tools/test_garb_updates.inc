@@ -2228,10 +2228,23 @@ static void update_state_left(void)
     update_check(live==baseline,"left state: the fixtures release what they hold");
 }
 
-// THE DIFFERENTIAL (H0): each sheet over one small tree, the bit moved on
+// THE DIFFERENTIAL (H0): each sheet over one small tree, the bits moved on
 // and off at every element in turn, the winners after each update against
-// a fresh cascade's. What the counted cases above pin by hand, this proves
-// for every element a bit can move at.
+// a fresh cascade's, three ways: the bits at the element alone; FOCUS at
+// the element and FOCUS_WITHIN at it and every ancestor, the focus's own
+// shape, which is what lets a rule reading the bit at two elements match;
+// and the element alone with its class set twice (to a filter the sheets
+// test and back to another) and `data-open` turned in the same batch, so a
+// filter turns with the bit both ways and an element changed twice is
+// asked too. What the counted cases above pin by hand, this proves for
+// every element a bit can move at.
+static void h0_bits(os64_html_document_t *doc, os64_html_node_t *x, int mode, bool on)
+{
+    os64_html_set_state(doc,x,on?(OS64_HTML_STATE_FOCUS|H0_W):0);
+    if(mode==1)
+        for(os64_html_node_t *u=x->parent;u && u->kind==OS64_HTML_ELEMENT;u=u->parent)
+            os64_html_set_state(doc,u,on?H0_W:0);
+}
 static void update_state_left_every(void)
 {
     size_t baseline=live;
@@ -2241,41 +2254,64 @@ static void update_state_left_every(void)
         ".a:focus-within + p ~ p{color:red}", ".menu:not(:focus-within) .item{color:red}",
         ":not(.menu:focus-within) .item{color:red}", ":is(.menu:focus-within, .a:focus-within) p{color:red}",
         ":is(.menu, .a):focus-within p{color:red}", ".menu:focus-within:has(.item) .item{color:red}",
+        ".menu:is(:focus-within) .item{color:red}",
         ":focus-within .item{color:red}", "div:focus-within p{color:red}", "#menu:focus-within .item{color:red}",
         "[data-open]:focus-within .item{color:red}", ".zzz .menu:focus-within .item{color:red}",
         ".menu:focus-within .item:focus-within{color:red}", "html:focus-within body{color:red}",
-        ":nth-child(2 of .a:focus-within){color:red}", "main:has(.a:focus-within) .item{color:red}",
+        ":nth-child(1 of .a:focus-within){color:red}", "body:has(.a:focus-within) .item{color:red}",
         ".menu:focus-within .item{color:red}.a:focus + p{opacity:.5}",
     };
     const char *body=H0_MENU H0_SIB;
-    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++) {
+    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++) for(int mode=0;mode<3;mode++) {
         RdCase r;
         rd_begin(&r,sheets[s],body);
         int at=0,bad=0;
         for(os64_html_node_t *x=r.doc->document;x;at++) {
             if(x->kind==OS64_HTML_ELEMENT) {
+                char was_class[64]={0};
+                const os64_html_attr_t *wc=os64_html_attr(x,"class");
+                bool had_class=wc && wc->value, had_open=os64_html_attr(x,"data-open")!=NULL;
+                if(had_class) snprintf(was_class,sizeof(was_class),"%s",wc->value);
                 for(int turn=0;turn<2;turn++) {
-                    os64_html_set_state(r.doc,x,turn==0?(OS64_HTML_STATE_FOCUS|H0_W):0);
+                    h0_bits(r.doc,x,mode,turn==0);
+                    if(mode==2) {
+                        const char *to=turn==0?"menu a item":was_class;
+                        os64_html_set_attr(r.doc,x,"class","zzz",3);
+                        if(turn==0 || had_class) os64_html_set_attr(r.doc,x,"class",to,strlen(to));
+                        else os64_html_remove_attr(r.doc,x,"class");
+                        if(had_open==(turn==0)) os64_html_remove_attr(r.doc,x,"data-open");
+                        else os64_html_set_attr(r.doc,x,"data-open","",0);
+                    }
                     // A mark of more than half the elements is refused as
-                    // broad (the root's subtree is), and the caller
-                    // cascades again: so does this.
+                    // broad (the root's subtree is), and the updates' growth
+                    // reaches the retained budget in time; the caller
+                    // cascades again for either: so does this.
                     if(!garb_cascade_update(r.c)) {
-                        bool broad=garb_cascade_update_refusal(r.c)==GARB_UPDATE_BROAD;
-                        if(!broad && !bad) fprintf(stderr,"  differential: %s, element %d refused\n",sheets[s],at);
-                        bad+=!broad;
+                        garb_update_refusal_t why=garb_cascade_update_refusal(r.c);
+                        bool owed=why==GARB_UPDATE_BROAD || why==GARB_UPDATE_RETAINED;
+                        if(!owed && !bad)
+                            fprintf(stderr,"  differential: %s, mode %d, element %d refused: %s\n",sheets[s],mode,at,
+                                    garb_update_refusal_name(why));
+                        bad+=!owed;
                         garb_cascade_free(r.c);
                         r.c=garb_cascade(&r.in,1,r.doc,(garb_env_t){.width=800,.height=600});
+                        if(!r.c) { bad++; break; }
                         continue;
                     }
                     garb_cascade_t *whole=garb_cascade(&r.in,1,r.doc,garb_cascade_env(r.c));
                     static char a[65536],b[65536];
-                    size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
-                    if(!whole || na!=nb || strcmp(a,b)) {
-                        if(!bad) fprintf(stderr,"  differential: %s, element %d %s\n",sheets[s],at,turn?"off":"on");
+                    bool same=whole!=NULL;
+                    if(same) {
+                        size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
+                        same=na<sizeof(a) && na==nb && !strcmp(a,b);
+                    }
+                    if(!same) {
+                        if(!bad) fprintf(stderr,"  differential: %s, mode %d, element %d %s\n",sheets[s],mode,at,turn?"off":"on");
                         bad++;
                     }
                     garb_cascade_free(whole);
                 }
+                if(!r.c) break;
             }
             if(x->first_child) x=x->first_child;
             else {
@@ -2283,7 +2319,7 @@ static void update_state_left_every(void)
                 if(x) x=x->next;
             }
         }
-        char said[200];snprintf(said,sizeof(said),"left state differential: %s",sheets[s]);
+        char said[200];snprintf(said,sizeof(said),"left state differential, mode %d: %s",mode,sheets[s]);
         update_check(bad==0,said);
         garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
     }

@@ -477,7 +477,8 @@ struct garb_cascade {
     int32_t nreaders, nbare_readers, nplace_readers;
     uint16_t reads_any;
     bool readers_short;
-    // The readers' keys, for a change of an attribute (reader_keys), and
+    // The readers' keys, for a change of an attribute or of a state bit
+    // (reader_keys), and
     // the keys some reader reads at an ancestor too (UP_*).
     ReaderKey *reader_keys;
     int32_t nreader_keys;

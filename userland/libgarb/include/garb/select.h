@@ -246,10 +246,11 @@ bool garb_has_subject_children_may_turn(const garb_anchor_t *anchor, const os64_
 // :not() a subject's own filters are not kept (`own` false), and what it
 // reads there is `untested`: the reader passes every element for it. A
 // compound left of a combinator anywhere names another element and keeps
-// its own filters alone. `host`: the compound is inside :host()'s argument
-// or holds :host itself, so it can match a shadow host alone, and a reader
-// marked so passes no element that hosts no shadow tree. `bare`: no filter
-// at all.
+// its own filters alone. `host`: the compound can match a shadow host
+// alone: it holds :host itself, or it is a subject of :host()'s argument,
+// or of an :is(), :where() or :not() a compound of either kind holds. A
+// reader marked so passes no element that hosts no shadow tree. `bare`: no
+// filter at all, and not `host`.
 //
 // `reads` says what turns its match (GARB_READS_*). An nth-child with
 // `of S` and what is inside a :has() argument are no readers: `filtered`
