@@ -1513,7 +1513,7 @@ int main(int argc, char **argv)
     if(dom_part("frame-birth")){dom_frame_birth_cases();dom_frame_birth_cost();}
     if(dom_part("frame-birth-engine-sweep")){dom_frame_birth_engine_sweep();}
     if(dom_part("classic")){dom_classic_cases();dom_classic_statics_sweep();}
-    if(dom_part("modern")){dom_modern_cases();}
+    if(dom_part("modern")){dom_modern_cases();dom_user_activation_cases();}
     if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
     if(dom_part("frame-write")){dom_frame_write_cases();}
     if(dom_part("members")){dom_members_cases();}
