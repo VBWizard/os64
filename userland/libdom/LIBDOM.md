@@ -1725,10 +1725,12 @@ binding's `trustedTypes` getter makes on its first read, its policies, the
 values they make, and the type table `tt_types.inc`, which
 `tools/gen_tt_types.py` writes from Chrome 159's
 `chrome_type_mapping.json`. A sink reads a value through
-`d_trusted_text`, `d_trusted_string` or, for an attribute,
-`d_trusted_attribute_kind` and `d_trusted_attribute_text`, which give a
-trusted value's own text, read from its slot (so a replaced `toString` is
-never called), and any other value converted as the sink always did.
+`d_trusted_text` or `d_trusted_string`, which give a trusted value of
+the sink's kind its own text, read from its slot (so a replaced
+`toString` is never called), and any other value converted as the sink
+always did; setAttribute and setAttributeNS read through
+`d_trusted_attribute_text`, which gives a trusted value of any kind its
+text, as their `(TrustedType or DOMString)` value does in Chrome.
 Nothing is enforced (DEBTS.md, "Trusted Types: the API is present and
 nothing is enforced"). The engine's eval and Function and its kin ask
 `d_trusted_types_install`'s callback for an object's text (libjs patch

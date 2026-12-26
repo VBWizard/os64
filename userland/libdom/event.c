@@ -4260,19 +4260,44 @@ static JSValue spve_init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst in
     }
     JS_FreeValue(ctx, value);
     if (kSpveInit[i].type == SPVE_DISPOSITION && JS_IsString(answer)) {
-        const char *word = JS_ToCString(ctx, answer);
-        bool known = word != NULL && (os64_streq(word, "enforce") || os64_streq(word, "report"));
+        /* The whole string is the enum value: a NUL and more after a word
+         * is no value. */
+        size_t length = 0;
+        const char *word = JS_ToCStringLen(ctx, &length, answer);
+        bool known = word != NULL && length == os64_strlen(word) &&
+                     (os64_streq(word, "enforce") || os64_streq(word, "report"));
         if (word == NULL) {
             JS_FreeValue(ctx, answer);
             return JS_EXCEPTION;
         }
         if (!known) {
-            JS_ThrowTypeError(ctx, "Failed to construct 'SecurityPolicyViolationEvent': Failed to read the "
-                              "'disposition' property from 'SecurityPolicyViolationEventInit': The provided value "
-                              "'%s' is not a valid enum value of type SecurityPolicyViolationEventDisposition.", word);
+            /* Chrome's words, the value whole in them, a NUL included
+             * (tools/tt_captures, the strings page): a format would stop at
+             * the NUL, so the message is made by length and set on the
+             * error thrown. */
+            static const char kBefore[] = "Failed to construct 'SecurityPolicyViolationEvent': Failed to read the "
+                "'disposition' property from 'SecurityPolicyViolationEventInit': The provided value '";
+            static const char kAfter[] = "' is not a valid enum value of type SecurityPolicyViolationEventDisposition.";
+            size_t size = sizeof(kBefore) - 1 + length + sizeof(kAfter) - 1;
+            char *text = js_malloc(ctx, size);
+            JSValue message = JS_EXCEPTION;
+            if (text != NULL) {
+                os64_memcpy(text, kBefore, sizeof(kBefore) - 1);
+                os64_memcpy(text + sizeof(kBefore) - 1, word, length);
+                os64_memcpy(text + sizeof(kBefore) - 1 + length, kAfter, sizeof(kAfter) - 1);
+                message = JS_NewStringLen(ctx, text, size);
+                js_free(ctx, text);
+            }
             JS_FreeCString(ctx, word);
             JS_FreeValue(ctx, answer);
-            return JS_EXCEPTION;
+            if (JS_IsException(message)) return JS_EXCEPTION;
+            JS_ThrowTypeError(ctx, "SecurityPolicyViolationEventDisposition");
+            JSValue error = JS_GetException(ctx);
+            if (JS_DefinePropertyValueStr(ctx, error, "message", message, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+                JS_FreeValue(ctx, error);
+                return JS_EXCEPTION;
+            }
+            return JS_Throw(ctx, error);
         }
         JS_FreeCString(ctx, word);
     }

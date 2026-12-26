@@ -120,9 +120,17 @@ tt_hand_parseroptions.html   createParserOptions with its option given: the
 tt_hand_clone.html           Trusted values do not clone: postMessage and
     structuredClone throw DataCloneError.
 
-Both run headless from file:// with --dump-dom. chrome_hand_pages.txt is
+tt_hand_strings.html         Strings taken whole, and a trusted value's
+    text: with TrustedHTML's and TrustedScript's toString replaced,
+    setAttribute and setAttributeNS take any trusted value's kept text,
+    whatever the attribute and whatever its case, while innerHTML calls a
+    TrustedScript's toString; createPolicy("default\0x") makes an
+    ordinary policy, and a disposition with a NUL in it is no enum value.
+    A NUL is printed \0.
+
+Each runs headless from file:// with --dump-dom. chrome_hand_pages.txt is
 the lines each left in its body, one a line, each led by the page's name
-(`parseroptions|`, `clone|`).
+(`parseroptions|`, `clone|`, `strings|`).
 
 
 tt_hand_realms.html and chrome_hand_realms.txt

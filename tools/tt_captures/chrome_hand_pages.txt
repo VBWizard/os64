@@ -9,3 +9,14 @@ clone|structuredClone throws DataCloneError: Failed to execute 'structuredClone'
 clone|postMessage throws DataCloneError: Failed to execute 'postMessage' on 'Window': TrustedHTML object could not be cloned.
 clone|clone policy throws DataCloneError
 clone|clone factory throws DataCloneError
+strings|div setAttribute title TrustedHTML = kept-html
+strings|div setAttribute onclick TrustedHTML = kept-html
+strings|div setAttribute ONCLICK TrustedScript = kept-script
+strings|div setAttributeNS ONCLICK TrustedScript = kept-script
+strings|svg g setAttribute ONCLICK TrustedScript = kept-script
+strings|svg g setAttribute onclick TrustedScript = kept-script
+strings|div innerHTML TrustedScript = replaced-script
+strings|div innerHTML TrustedHTML = kept-html
+strings|createPolicy default NUL x = "default\u0000x" defaultPolicy null
+strings|createPolicy default after it = default default
+strings|SecurityPolicyViolationEvent disposition enforce NUL x throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'enforce\0x' is not a valid enum value of type SecurityPolicyViolationEventDisposition.

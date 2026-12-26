@@ -159,7 +159,7 @@ static void dom_worker_cases(void)
         /* WorkerGlobalScope's members on its prototype, in Chrome's order
          * (the kit's capture), each as the window's global has it. */
         "var order=['self','location','onerror','onlanguagechange','navigator','onrejectionhandled',"
-        "'onunhandledrejection','origin','isSecureContext','crossOriginIsolated','performance','crypto','atob','btoa',"
+        "'onunhandledrejection','origin','isSecureContext','crossOriginIsolated','performance','trustedTypes','crypto','atob','btoa',"
         "'clearInterval','clearTimeout','fetch','importScripts','queueMicrotask','reportError','setInterval','setTimeout',"
         "'structuredClone',"
         "'constructor'];"

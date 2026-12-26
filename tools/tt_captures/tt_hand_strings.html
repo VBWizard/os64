@@ -1,0 +1,23 @@
+<!DOCTYPE html><body><script>
+var out = [];
+// A NUL is written \0, so the capture stays text.
+function t(n, f) { var line; try { line = n + ' = ' + String(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line.replace(/\u0000/g, '\\0')); }
+var p = trustedTypes.createPolicy('sp', {createHTML: function (s) { return s; }, createScript: function (s) { return s; },
+                                         createScriptURL: function (s) { return s; }});
+var html = p.createHTML('kept-html'), script = p.createScript('kept-script');
+TrustedHTML.prototype.toString = function () { return 'replaced-html'; };
+TrustedScript.prototype.toString = function () { return 'replaced-script'; };
+var svg = 'http://www.w3.org/2000/svg';
+t('div setAttribute title TrustedHTML', function () { var d = document.createElement('div'); d.setAttribute('title', html); return d.getAttribute('title'); });
+t('div setAttribute onclick TrustedHTML', function () { var d = document.createElement('div'); d.setAttribute('onclick', html); return d.getAttribute('onclick'); });
+t('div setAttribute ONCLICK TrustedScript', function () { var d = document.createElement('div'); d.setAttribute('ONCLICK', script); return d.getAttribute('onclick'); });
+t('div setAttributeNS ONCLICK TrustedScript', function () { var d = document.createElement('div'); d.setAttributeNS(null, 'ONCLICK', script); return d.getAttributeNS(null, 'ONCLICK'); });
+t('svg g setAttribute ONCLICK TrustedScript', function () { var g = document.createElementNS(svg, 'g'); g.setAttribute('ONCLICK', script); return g.getAttribute('ONCLICK'); });
+t('svg g setAttribute onclick TrustedScript', function () { var g = document.createElementNS(svg, 'g'); g.setAttribute('onclick', script); return g.getAttribute('onclick'); });
+t('div innerHTML TrustedScript', function () { var d = document.createElement('div'); d.innerHTML = script; return d.innerHTML; });
+t('div innerHTML TrustedHTML', function () { var d = document.createElement('div'); d.innerHTML = html; return d.innerHTML; });
+t('createPolicy default NUL x', function () { var q = trustedTypes.createPolicy('default\u0000x', {}); return JSON.stringify(q.name) + ' defaultPolicy ' + trustedTypes.defaultPolicy; });
+t('createPolicy default after it', function () { return trustedTypes.createPolicy('default', {}).name + ' ' + (trustedTypes.defaultPolicy && trustedTypes.defaultPolicy.name); });
+t('SecurityPolicyViolationEvent disposition enforce NUL x', function () { return new SecurityPolicyViolationEvent('x', {disposition: 'enforce\u0000x'}).disposition; });
+document.body.textContent = out.join('\n');
+</script></body>

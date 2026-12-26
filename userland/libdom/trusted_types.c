@@ -6,8 +6,11 @@
  * The API whole, with nothing enforced: the factory, its policies and
  * their values, the type table, `trustedTypes`, and the two ways a value
  * reaches a sink, d_trusted_text and the engine's eval hook (libjs patch
- * 0071). TT-2 adds Content Security Policy's enforcement inside the same
- * two, which is why every sink goes through them already.
+ * 0071). Every sink of TRUSTED_TYPES.md § 3.1 whose libdom entry or
+ * engine path converts a value goes through one of the two, so TT-2's
+ * enforcement goes inside them; the sinks that convert nowhere here (a
+ * script's text at prepare, a `javascript:` URL) are TT-2's own sites,
+ * named in that table.
  *
  * The interfaces are the Trusted Types family (families.c), made whole on
  * the first touch of a name or the getter's first call. Their members are
@@ -366,9 +369,12 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
     }
     bool is_default = false;
     if (!failed) {
-        const char *name = JS_ToCString(ctx, policy->name);
+        /* The whole string: "default" with a NUL and more after it is an
+         * ordinary name. */
+        size_t length = 0;
+        const char *name = JS_ToCStringLen(ctx, &length, policy->name);
         failed = name == NULL;
-        is_default = name != NULL && os64_streq(name, "default");
+        is_default = name != NULL && length == 7 && os64_memcmp(name, "default", 7) == 0;
         if (name != NULL) JS_FreeCString(ctx, name);
     }
     if (!failed && is_default && !JS_IsNull(factory->default_policy)) {
@@ -517,20 +523,31 @@ static JSValue get_attribute_type(JSContext *ctx, int argc, JSValueConst *argv)
 int d_trusted_attribute_kind(const os64_html_node_t *element, const char *attr_ns, const char *name)
 {
     if (element->kind != OS64_HTML_ELEMENT || element->name == NULL || name == NULL) return -1;
-    char tag[48], lowered[48];
-    if (!table_name(element->name, os64_strlen(element->name), true, tag, sizeof(tag)) ||
-        !table_name(name, os64_strlen(name), true, lowered, sizeof(lowered)))
+    /* The attribute's name as it is stored: an HTML element's caller has
+     * folded it as setAttribute does, and setAttributeNS and every other
+     * element's name keep their case, so "ONCLICK" on an SVG element is no
+     * handler. The tag folds for an HTML element alone. */
+    char tag[48], stored[48];
+    if (!table_name(element->name, os64_strlen(element->name), element->ns == OS64_HTML_NS_HTML, tag, sizeof(tag)) ||
+        !table_name(name, os64_strlen(name), false, stored, sizeof(stored)))
         return -1;
     int ns = element->ns == OS64_HTML_NS_HTML ? NS_HTML : element->ns == OS64_HTML_NS_SVG ? NS_SVG
            : element->ns == OS64_HTML_NS_MATHML ? NS_MATHML : NS_OTHER;
-    return attribute_kind(tag, ns, attr_ns != NULL && attr_ns[0] != '\0' ? attr_ns : NULL, lowered);
+    return attribute_kind(tag, ns, attr_ns != NULL && attr_ns[0] != '\0' ? attr_ns : NULL, stored);
 }
 
+/* setAttribute's and setAttributeNS's value is (TrustedType or DOMString),
+ * so a trusted value of any kind is its kept text, whatever the attribute,
+ * and its toString is never called (Chrome 159: the strings page of
+ * tools/tt_captures). Which kind the attribute requires is
+ * d_trusted_attribute_kind's answer, for the enforcement DEBTS.md's row
+ * waits for. */
 JSValue d_trusted_attribute_text(JSContext *ctx, const os64_html_node_t *element, const char *attr_ns,
                                  const char *name, JSValueConst value, const char *sink)
 {
-    int kind = d_trusted_attribute_kind(element, attr_ns, name);
-    return kind < 0 ? JS_DupValue(ctx, value) : d_trusted_text(ctx, value, (DTrustedKind)kind, sink);
+    (void)element; (void)attr_ns; (void)name; (void)sink;
+    DTrustedValue *trusted = value_of(value);
+    return JS_DupValue(ctx, trusted != NULL ? trusted->text : value);
 }
 
 /* getPropertyType(tagName, property, elementNs) (§ 2.3.2): the tag
@@ -645,9 +662,10 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
  * made by the first call, which makes the family. Called on another window
  * of the agent it answers that window's, made there in that window's
  * realm (d_member_callback finds the window and holds the caller to it).
- * A worker's is called on its global. A window whose binding is closed or
- * whose realm is retired makes nothing more, and answers undefined if it
- * had made no factory, as a family's name it never touched does there. */
+ * A worker's is called on its global. A window whose binding is closed
+ * answers undefined, its values released at the drain; one whose realm is
+ * retired makes nothing more, and answers undefined if it had made no
+ * factory, as a family's name it never touched does there. */
 static JSValue trusted_types_get(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                  JSValue *data)
 {
@@ -656,8 +674,9 @@ static JSValue trusted_types_get(JSContext *ctx, JSValueConst self, int argc, JS
     if (dom == NULL) return JS_EXCEPTION;
     if (d_is_worker(dom) && !JS_IsUndefined(self) && !JS_IsNull(self) && !d_same_object(self, dom->window))
         return d_throw_receiver(ctx, "Expected a WorkerGlobalScope");
+    if (dom->closed) return JS_UNDEFINED;
     if (dom->trusted_factory != NULL) return JS_DupValue(ctx, dom->trusted_factory->value);
-    if (dom->closed || (dom->realm != NULL && os64_js_realm_is_retired(dom->realm))) return JS_UNDEFINED;
+    if (dom->realm != NULL && os64_js_realm_is_retired(dom->realm)) return JS_UNDEFINED;
     JSContext *own = d_receiver_realm(dom, ctx);
     if (d_family_make(dom, own, D_FAMILY_TRUSTED_TYPES) < 0) return JS_EXCEPTION;
     DTrustedFactory *factory = js_mallocz(own, sizeof(*factory));

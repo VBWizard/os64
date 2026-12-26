@@ -11,9 +11,9 @@
  * of the capture the replay does not write, and one it writes that the
  * capture lacks, fail unless named; so does a name that matches no row.
  * Printed: each replay's rows matched and named. The one-off pages
- * tt_hand_parseroptions.html and tt_hand_clone.html run in a window, and
- * the lines each leaves in its body are Chrome's (chrome_hand_pages.txt),
- * line for line. Then a refusal sweep of the API's steps (kTtSweep). Run
+ * (tt_hand_<name>.html, the README's list) run in a window, and the lines
+ * each leaves in its body are Chrome's (chrome_hand_pages.txt), line for
+ * line. Then a refusal sweep of the API's steps (kTtSweep). Run
  * with the tt part. */
 
 #define TT_CAPTURE "tools/tt_captures/chrome159_tt.txt"
@@ -510,6 +510,7 @@ static void dom_tt_cases(void)
         chrome_agent = TT_CHROME_UA;
         tt_page_case("parseroptions", capture, capture_length);
         tt_page_case("clone", capture, capture_length);
+        tt_page_case("strings", capture, capture_length);
         chrome_agent = agent;
     }
     free(capture);
