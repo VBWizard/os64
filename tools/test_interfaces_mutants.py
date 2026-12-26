@@ -1004,13 +1004,10 @@ mutants = [
      'fire(dom, ctx, form, "submit", true, true)', (DOM,)),
     ('press-held-on-release', YONDER_C, 'bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;',
      'bool held = pressed;', (SCRIPTS,)),
-    ('press-detail-zero', YONDER_C, '    ev.detail = press && !keyed ? 1 : 0;', '    ev.detail = press && !keyed ? 0 : 0;', (SCRIPTS,)),
     # A key's click (Space at a button, a box) has detail 0, a press's 1.
     ('keyed-detail-one', YONDER_C, '    ev.detail = press && !keyed ? 1 : 0;', '    ev.detail = press ? 1 : 0;', (SCRIPTS,)),
     ('keyed-never', YONDER_C, 'was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,',
      'was, false,', (SCRIPTS,)),
-    ('keyed-by-pointer', YONDER_C, 'was, (kind == IN_BUTTON || kind == IN_CHECK) && !s_pointer_activation,',
-     'was, (kind == IN_BUTTON || kind == IN_CHECK),', (SCRIPTS,)),
     # A person's focus move names the other element as relatedTarget: the
     # document's own steps do (focus.c), which yonder's inputs run.
     ('focus-related-dropped', FOCUS_C,
@@ -1029,7 +1026,7 @@ mutants = [
     ('enter-no-keypress', YONDER_C, '    if ((!printable && !enter) || (enter && key_link(target)))',
      '    if (!printable || (enter && key_link(target)))', (SCRIPTS,)),
     ('enter-keypress-at-link', YONDER_C, '    if ((!printable && !enter) || (enter && key_link(target)))',
-     '    if (!printable && !enter)', (SCRIPTS,)),
+     '    if ((void)key_link, !printable && !enter)', (SCRIPTS,)),
     ('enter-keypress-cancel-ignored', YONDER_C, '    if (cancelled || !enter)\n        return cancelled;',
      '    if (!enter)\n        return cancelled;', (SCRIPTS,)),
     ('key-repeat-never', YONDER_C, '    key.repeat = id == s_key_down;', '    key.repeat = false;', (SCRIPTS,)),
@@ -1038,7 +1035,8 @@ mutants = [
      '        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))\n            return true;',
      '        if ((page_event_in(p, &input, focused, control_types()) && false) || !input_holds(&hold))\n'
      '            return true;', (SCRIPTS,)),
-    ('beforeinput-every-field', YONDER_C, ' && !c->readonly && control_edits_text(c)) {', ' && !c->readonly) {', (SCRIPTS,)),
+    ('beforeinput-every-field', YONDER_C, ' && !c->readonly && control_edits_text(c)) {',
+     ' && !c->readonly && ((void)control_edits_text, true)) {', (SCRIPTS,)),
     ('enter-textarea-submits', YONDER_C,
      '    if (c->element == OS64_PAGE_EL_TEXTAREA || (c->element == OS64_PAGE_EL_INPUT && c->input == OS64_PAGE_INPUT_COLOR))',
      '    if (c->element == OS64_PAGE_EL_INPUT && c->input == OS64_PAGE_INPUT_COLOR)', (SCRIPTS,)),
@@ -1082,7 +1080,7 @@ mutants = [
      '    return enter_default(p, form_widget_of(target), &key, edited);',
      '    return enter_default(p, form_widget_of(edited), &key, edited);', (SCRIPTS,)),
     ('beforeinput-at-field', YONDER_C, '        if (page_event_in(p, &input, focused, control_types())',
-     '        if (page_event_in(p, &input, node, control_types())', (SCRIPTS,)),
+     '        if ((void)focused, page_event_in(p, &input, node, control_types())', (SCRIPTS,)),
     ('keyed-click-placed', YONDER_C, '    if (keyed) {\n        // A click a key made has no place',
      '    if (false) {\n        // A click a key made has no place', (SCRIPTS,)),
     ('input-plain', YONDER_C, '            kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);',
@@ -1102,7 +1100,8 @@ mutants = [
     ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
      '        window_focus.kind = ev->kind;', (DOM_CLICK,)),
     # A held pointer's samples say which button is down; gotpointercapture none.
-    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event, q->cause);', '    e.button = q->event.button;',
+    ('held-button-raw', POINTER_C, '    e.button = emit_button(type, &q->event, q->cause);',
+     '    e.button = ((void)emit_button, q->event.button);',
      (DOM_CLICK,)),
     ('held-left-is-one', POINTER_C, '    int32_t held = s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;',
      '    int32_t held = s->buttons & 1 ? 1 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : -1;', (DOM_CLICK,)),
@@ -1114,7 +1113,8 @@ mutants = [
     # move makes reports none when it is a pointer event and the held button
     # when it is a mouse event; a cancel's are no press's (B11, B12).
     ('press-boundary-button-held', POINTER_C,
-     '        if (cause == OS64_DOM_POINTER_DOWN || cause == OS64_DOM_POINTER_UP) return s->button;\n', '', (DOM_CLICK,)),
+     '        if (cause == OS64_DOM_POINTER_DOWN || cause == OS64_DOM_POINTER_UP) return s->button;\n',
+     '        (void)cause;\n', (DOM_CLICK,)),
     ('pointer-boundary-button-held', POINTER_C, "        return type[0] == 'p' ? -1 : held;",
      '        return held;', (DOM_CLICK,)),
     ('mouse-boundary-button-none', POINTER_C, "        return type[0] == 'p' ? -1 : held;",
@@ -1133,7 +1133,7 @@ mutants = [
      '        if (node->kind == OS64_HTML_ELEMENT && node->tag != OS64_HTML_TAG_FIELDSET && d_control_disabled(node))',
      '        if (node->kind == OS64_HTML_ELEMENT && d_control_disabled(node))', (DOM_CLICK,)),
     ('disabled-press-own-only', POINTER_C, '    for (; node != NULL; node = up(dom, node))\n        if (node->kind',
-     '    for (; node != NULL; node = NULL)\n        if (node->kind', (DOM_CLICK,)),
+     '    for ((void)dom; node != NULL; node = NULL)\n        if (node->kind', (DOM_CLICK,)),
     # yonder asks the binding, else the page model, whose `disabled` counts
     # the fieldset's; a disabled press still moves the focus off.
     ('fallback-attribute-only', POINTER_INC, '        if (i >= 0 && os64_page_control(model, i)->disabled) return true;',
@@ -1149,7 +1149,7 @@ mutants = [
      '    if (false)', (DOM_CLICK,)),
     ('removed-move-dispatched', POINTER_C,
      '                      !(node && is_type(type, kMove, sizeof(kMove) / sizeof(kMove[0])) && !connected(dom, node));',
-     '                      true;', (DOM_CLICK,)),
+     '                      ((void)kMove, true);', (DOM_CLICK,)),
     ('removed-hit-no-fallback', POINTER_C,
      '        if (p->physical && !connected(dom, p->physical)) hold(dom, &p->physical, parent);\n', '', (DOM_CLICK,)),
     ('owed-over-no-related', POINTER_C,
@@ -1173,11 +1173,13 @@ mutants = [
     ('rawupdate-at-capture', POINTER_C, '        const os64_html_node_t *raw = p->pending ? p->pending : p->physical;',
      '        const os64_html_node_t *raw = p->capture ? p->capture : p->physical;', (DOM_CLICK,)),
     # A sample over no element hits the root element; one leaving the view hits none.
-    ('hit-in-no-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    return hit;', (SCRIPTS,)),
-    ('hit-in-left-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    if (hit != NULL) return hit;', (SCRIPTS,)),
+    ('hit-in-no-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    (void)p, (void)left;\n    return hit;',
+     (SCRIPTS,)),
+    ('hit-in-left-root', POINTER_INC, '    if (hit != NULL || left) return hit;', '    if ((void)left, hit != NULL) return hit;',
+     (SCRIPTS,)),
     ('view-always-inside', POINTER_INC,
      '    return x >= v.x && y >= v.y && (int64_t)x < (int64_t)v.x + v.w && (int64_t)y < (int64_t)v.y + v.h;',
-     '    return true;', (SCRIPTS,)),
+     '    return (void)x, (void)y, (void)v, true;', (SCRIPTS,)),
 ]
 
 caught, missed, unbuilt = [], [], []

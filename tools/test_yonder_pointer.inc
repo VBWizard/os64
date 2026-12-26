@@ -298,7 +298,7 @@ static void pointer_clock_classic_cases(void)
  * pointer over none of a page's elements is heard at <html>, never the
  * window, and a press there still lets the focus go (FOCUS.md m10); a
  * Space's click on a checkbox counts no click (T4: detail 0, pointerId -1,
- * pointerType ""), as Chrome 159's does. */
+ * pointerType ""), as Chrome 159's does, and a mouse's click on it one. */
 static void pointer_chrome_targets(void)
 {
     probe_page("<!doctype html><style>body{margin:0;height:100px}</style><input id=t><input id=c type=checkbox>"
@@ -332,6 +332,14 @@ static void pointer_chrome_targets(void)
     inputs_run();
     check(strstr(probe_text_of("out"),"box 0 -1 \"\" true")!=NULL,"pointer targets: a Space's click counts no click");
     if(strstr(probe_text_of("out"),"box 0 -1 \"\" true")==NULL) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    /* The person's click on the same box with the mouse counts one click. */
+    pointer_page_js("log=[];");
+    ui_click_on("c");
+    inputs_run();
+    const char *box=strstr(probe_text_of("out"),"box ");
+    bool one=box!=NULL && strncmp(box,"box 1 ",6)==0 && strstr(box+4,"box ")==NULL;
+    check(one,"pointer targets: a mouse's click on a box counts one click");
+    if(!one) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
     probe_drop();
 }
 /* A page that changes under a still pointer (kit frames-f3/click
