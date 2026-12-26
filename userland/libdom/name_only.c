@@ -14,9 +14,10 @@
  *
  * A name with nothing behind it is honest where a page can reach its
  * objects only through members that are not there. No object of SVG's
- * other value interfaces (SVGLength, SVGMatrix, the lists, SVGAnimated*)
- * exists, since they come from members (`circle.cx`, `svg.createSVGMatrix()`) no
- * element has, so no answer `instanceof` gives about one is wrong; the element
+ * value interfaces still without members (SVGLength, the lists,
+ * SVGAnimated*) exists, since they come from members (`circle.cx`,
+ * `svg.createSVGLength()`) no element has, so no answer `instanceof`
+ * gives about one is wrong; the element
  * interfaces' objects are the elements, which lack the same members with
  * the names as without them, and the names say truly which element each
  * is. A family's rows join the table only when the same can be said of

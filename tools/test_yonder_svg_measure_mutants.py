@@ -32,7 +32,7 @@ measure to retire its owner).
 
 The scenes' byte cap has no mutant for another reason: the rows of texts'
 tspans and links and their characters' records can reach it, but only
-past some 230,000 rows or 350,000 characters (a row is 72 bytes, a record
+past some 100,000 rows or 350,000 characters (a row is 168 bytes, a record
 48, the cap 16 MiB), a page far larger than these cases make.
 """
 import argparse
