@@ -359,6 +359,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_focus.inc"
 #include "test_dom_walker.inc"
 #include "test_dom_pointer.inc"
+#include "test_dom_hover.inc"
 #include "test_dom_importmap.inc"
 #include "test_dom_shadow.inc"
 #include "test_dom_ranges.inc"
@@ -1390,6 +1391,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--modern")){dom_modern_cases();dom_storage_cases();dom_base64_cases();dom_encoding_cases();dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();dom_screen_cases();dom_performance_cases();dom_performance_observer_cases();dom_url_cases();dom_storage_engine_cases();dom_fetch_cases();printf("DOM modern probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--storage-quota")){dom_storage_quota_cases();printf("DOM storage quota: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--hover")){dom_hover_cases();printf("DOM hover: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--pointer")){dom_pointer_cases();printf("DOM pointer: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--focus")){dom_focus_cases();printf("DOM focus: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--cluster-failures")){dom_cluster_failure_cases();printf("DOM cluster failures: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1522,6 +1524,7 @@ int main(int argc, char **argv)
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}
     if(dom_part("pointer")){dom_pointer_cases();}
+    if(dom_part("hover")){dom_hover_cases();}
     if(dom_part("custom")){dom_custom_cases();}
     if(dom_part("script-elsewhere")){dom_script_elsewhere_cases();}
     if(dom_part("observer")){dom_observer_cases();}

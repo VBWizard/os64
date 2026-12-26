@@ -4271,6 +4271,10 @@ bool yonder_scripts_pointer_active(const yonder_scripts_t *s)
 {
     return s && !s->dead && os64_dom_pointer_active(s->dom);
 }
+void yonder_scripts_frame_press(yonder_scripts_t *s, const os64_html_node_t *frame, bool down)
+{
+    if (s && !s->dead && s->dom) os64_dom_pointer_frame_press(s->dom, frame, down);
+}
 bool yonder_scripts_press_disabled(const yonder_scripts_t *s, const os64_html_node_t *node, bool *disabled)
 {
     if (!s || s->dead || !s->dom) return false;

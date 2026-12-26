@@ -1388,7 +1388,7 @@ static void probe_page(const char *html, bool scripts) {
     sheets_start(&g.page);
     check(page_lay_out(&g.page,800,600,g.zoom,&g.page),"fixture layout builds");
     g.page.model_version=g.page.rendered_version=os64_html_version(g.page.way.doc);
-    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
     g.page.state_version=os64_page_state_version(os64_page_shared_state(g.page.way.model));
     forms_build();
     g.script_ms=5000;
@@ -3325,7 +3325,7 @@ static void snapshot_actions(void) {
     os64_page_t *model=os64_page_rebuild(page_model(&g.page));
     os64_page_free(g.page.way.model); g.page.way.model=model;
     g.page.model_version=os64_html_version(g.page.way.doc);
-    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
     os64_html_pin_t pins[512]; size_t n=0;
     while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
     check(n<512 && !script_rebuild(),"layout pin exhaustion retains old snapshot with current model");
@@ -3339,7 +3339,7 @@ static void snapshot_actions(void) {
     model=os64_page_rebuild(page_model(&g.page));
     os64_page_free(g.page.way.model); g.page.way.model=model;
     g.page.model_version=os64_html_version(g.page.way.doc);
-    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
     check(link_at(x,y)==-1,"detached old box does not activate another current link");
     probe_drop();
 }
@@ -6742,12 +6742,12 @@ static void loop_view_focus_style(void) {
     check(probe_text_is("out","|i"),"focus style: the field focused");
     /* The step judges the shown field after the show's write. */
     focus_style_update();
-    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    uint64_t beyond=os64_html_version_beyond_state(g.page.way.doc);
     /* A resize as the window's does it: the view, and its layout owed. */
     g.view.bounds.w=600;
     g.relayout_due=true;
     focus_style_update();
-    check(os64_html_version_beyond_focus(g.page.way.doc)==beyond,"focus style: a resize leaves the document still");
+    check(os64_html_version_beyond_state(g.page.way.doc)==beyond,"focus style: a resize leaves the document still");
     focus_style_show();
     check(probe_text_is("out","blur i null,focusout i null|"),
         "focus style: a media query that hides the focused field blurs it at the rendering update");
@@ -6784,7 +6784,7 @@ static void loop_view_focus_style(void) {
     focus_style_update();
     check(os64_dom_focused(yonder_scripts_binding(g.page.scripts))==probe_id("k"),
           "focus style: the field stays focused while the animation runs");
-    uint64_t version=os64_html_version_beyond_focus(g.page.way.doc);
+    uint64_t version=os64_html_version_beyond_state(g.page.way.doc);
     /* Display frames as the window's loop runs them: the animation's step,
      * the turns, whose rendering update holds the focus step, and the
      * paint the next animation frame waits for. */
@@ -6797,7 +6797,7 @@ static void loop_view_focus_style(void) {
         motion_painted();
         frame_close();
     }
-    check(os64_html_version_beyond_focus(g.page.way.doc)==version,"focus style: the animation's end leaves the document still");
+    check(os64_html_version_beyond_state(g.page.way.doc)==version,"focus style: the animation's end leaves the document still");
     focus_style_show();
     check(probe_text_is("out","blur k null|"),"focus style: the animation's end blurs the field at a rendering update");
     frame_close();
@@ -13223,7 +13223,7 @@ static void webfont_cases(void) {
         os64_page_t *model=os64_page_rebuild(page_model(&g.page));
         os64_page_free(g.page.way.model); g.page.way.model=model;
         g.page.model_version=os64_html_version(g.page.way.doc);
-        g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+        g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
         os64_html_pin_t pins[512]; size_t n=0;
         while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
         check(n<512 && !script_rebuild() && late>=0 && s_web.files[late].state==WF_WAITING,
@@ -16276,7 +16276,7 @@ static void schedule_late_animation_cases(void)
     relayout(true);
     check(motion_next() == YONDER_NEVER && tick_next() == YONDER_NEVER, "late animation: at rest, nothing is due");
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
-    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_state(g.page.way.doc);
     os64_html_set_attr(g.page.way.doc, probe_id("far"), "class", "on", 2);
     script_rebuild();
     motion_painted();
@@ -16596,7 +16596,7 @@ static void node_census_cases(void)
     probe_page(html, false);
     relayout(true);
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
-    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_state(g.page.way.doc);
     os64_html_census_t c;
     flow_census_t f;
     os64_html_census(g.page.way.doc, &c);
@@ -24041,6 +24041,7 @@ static void frames_navigation_review_cases(void) {
 }
 
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_hover.inc"
 #include "test_yonder_forms_paint.inc"
 #include "test_yonder_focus_frames.inc"
 #include "test_yonder_focus_frame_ring.inc"
@@ -24261,6 +24262,16 @@ int main(void)
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"focus: text released");
         printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_HOVER_ONLY")) {
+        /* :hover and :active in the window (HOVER.md), alone; over a frame
+         * too with YONDER_FRAMES=on. */
+        hover_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"hover: text released");
+        check(live==0,"hover: heap empty");
+        printf("Yonder hover (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
@@ -24668,6 +24679,7 @@ int main(void)
     dsd_document_cases();
     frames_navigation_review_cases();
     frames_input_cases();
+    hover_cases();
     forms_paint_cases();
     focus_frames_cases();
     focus_frame_ring_cases();

@@ -30,8 +30,8 @@
 
 // A model snapshots one document version; control properties share node state.
 // libpage reads no element state bit, so its versions are the document's
-// beyond the focus's bits (os64_html_version_beyond_focus): a focus move
-// leaves a model current and its state's records where they were.
+// beyond those bits (os64_html_version_beyond_state): a focus's or a
+// pointer's move leaves a model current and its state's records where they were.
 typedef struct os64_page os64_page_t;
 typedef struct os64_page_state os64_page_state_t;
 

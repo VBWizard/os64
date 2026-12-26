@@ -790,14 +790,19 @@ static void queue_release(os64_dom_t *dom, DElementQueue *q)
  * the reactions the call queued as well as after them (Chrome's m13): a
  * disconnectedCallback hears the removed element already blurred, and a
  * focus it makes is its own, never taken for the removed one; what the
- * reactions themselves remove is answered after them. */
+ * reactions themselves remove is answered after them. The pointer's states
+ * are answered first, since they run no script and the blur's listeners
+ * read them. */
 static int focus_fixups(os64_dom_t *dom, JSContext *ctx, int status)
 {
     if (dom->custom->agent->depth != 0 || status < 0) return status;
     if (dom->cluster == NULL) {
+        d_pointer_fixup(dom);
         d_focus_fixup(dom, ctx);
         return status;
     }
+    for (size_t i = 0; i < dom->cluster->count; i++)
+        if (!dom->cluster->members[i]->closed) d_pointer_fixup(dom->cluster->members[i]);
     for (size_t i = 0; i < dom->cluster->count; i++)
         if (dom->cluster->members[i]->focus_removed && !dom->cluster->members[i]->closed)
             d_focus_fixup(dom->cluster->members[i], ctx);

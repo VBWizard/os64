@@ -36,6 +36,7 @@ EVENT = 'userland/libdom/event.c'
 DOCUMENT = 'userland/libdom/document.c'
 CUSTOM = 'userland/libdom/custom.c'
 MIXIN = 'userland/libdom/mixin.c'
+CHAIN = 'userland/libdom/state_chain.c'
 CASES = 'bash tools/test_dom_host.sh --focus'
 
 # (name, file, old, new, harness). Each breaks one rule F1 or F2 keeps;
@@ -251,13 +252,13 @@ mutants = [
      '    bool lit = on && !away && !html_named(node, OS64_HTML_TAG_IFRAME);\n',
      '    bool lit = on && !html_named(node, OS64_HTML_TAG_IFRAME);\n    (void)away;\n', CASES),
     ('bits-no-host-focus', FOCUS,
-     '        bits_write(h, lit ? OS64_HTML_STATE_FOCUS : 0, lit ? 0 : OS64_HTML_STATE_FOCUS);\n',
-     '        bits_write(h, 0, OS64_HTML_STATE_FOCUS);\n', CASES),
-    ('within-common-cleared', FOCUS,
+     '        d_state_write(h, lit ? OS64_HTML_STATE_FOCUS : 0, lit ? 0 : OS64_HTML_STATE_FOCUS);\n',
+     '        d_state_write(h, 0, OS64_HTML_STATE_FOCUS);\n', CASES),
+    ('within-common-cleared', CHAIN,
      '    for (size_t k = 0; k < i; k++) {\n        bool kept = false;\n',
-     '    for (size_t k = 0; k < dom->focus_chain_n; k++) {\n        bool kept = false;\n', CASES),
-    ('within-never-set', FOCUS,
-     '    for (size_t k = 0; k < j; k++) {\n        bits_write(now[k], OS64_HTML_STATE_FOCUS_WITHIN, 0);\n',
+     '    for (size_t k = 0; k < c->n; k++) {\n        bool kept = false;\n', CASES),
+    ('within-never-set', CHAIN,
+     '    for (size_t k = 0; k < j; k++) {\n        d_state_write(now[k], c->bit, 0);\n',
      '    for (size_t k = 0; k < j; k++) {\n', CASES),
     ('step3-old-keeps-its-bits', FOCUS,
      '        focus_set(dom, NULL);\n        focus_bits(dom, old, false);\n',
@@ -369,7 +370,7 @@ mutants = [
      '        !d_focusable(dom, node, true))\n',
      '    if (node == NULL || !d_delivery_active(dom) || !os64_html_owns_node(dom->document, node))\n', CASES),
     ('adopt-keeps-bare-bits', FOCUS,
-     '    if (dom->focused == NULL && dom->focus_within == NULL) bits_clear_all(dom, NULL);\n',
+     '    if (dom->focused == NULL && within(dom) == NULL) bits_clear_all(dom, NULL);\n',
      '', CASES),
     ('bare-never-visible', FOCUS,
      '    bool visible = !pointer || takes_typing(node);\n',
@@ -378,7 +379,7 @@ mutants = [
      '    bool visible = !pointer || takes_typing(node);\n',
      '    bool visible = true;\n    (void)pointer;\n', CASES),
     ('bare-no-within', FOCUS,
-     '            bits_write(at, OS64_HTML_STATE_FOCUS_WITHIN, 0);\n        own_bits(node, true, !window, visible);\n',
+     '            d_state_write(at, OS64_HTML_STATE_FOCUS_WITHIN, 0);\n        own_bits(node, true, !window, visible);\n',
      '        own_bits(node, true, !window, visible);\n', CASES),
     ('bare-window-ignored', FOCUS,
      '        own_bits(node, true, !window, visible);\n',

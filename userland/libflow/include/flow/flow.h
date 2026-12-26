@@ -1692,10 +1692,11 @@ bool flow_restyle_check(const flow_tree_t *a, const flow_tree_t *b, const os64_h
  * origin is pending, which moves what a transform reaches (scroll ranges,
  * the page's extent, a transformed box's rectangles). NONE says nothing the
  * tree was styled from changed (inline styles may have been written back to
- * what the cascade parsed), and RESTYLE anything else, or that it cannot be
- * said: `cascade` must be the
- * page's, at the version the tree is current at. A change log the tree's
- * reader found lost is RESTYLE: everything is owed. The verdict only rises
+ * what the cascade parsed, or the pointer or the focus moved over elements
+ * no rule asks it of, garb_cascade_state_may_read), and RESTYLE anything
+ * else, or that it cannot be said: `cascade` must be the page's, at the
+ * version the tree is current at. A change log the tree's reader found lost
+ * is RESTYLE: everything is owed. The verdict only rises
  * until the tree is made current again. A read answered from the tree is a
  * style change event that did not happen, which CSS transitions would see
  * (pending.inc says what they will owe). */
