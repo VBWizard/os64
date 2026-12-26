@@ -1369,8 +1369,16 @@ static svg_status_t nested_viewport(Adapter *a, const svg_style_request_t *r, co
     if (status != SVG_OK)
         return status;
     if (w <= 0 || h <= 0) {
+        // A zero-sized viewport draws nothing. A measure still places what
+        // it holds by its x and y, and by no viewBox mapping, as Chrome
+        // places it.
         out->display = false;
-        return SVG_OK;
+        if (!a->measuring)
+            return SVG_OK;
+        out->transform = multiply(out->transform, (Map){1, 0, 0, 1, x, y});
+        a->instances[r->instance].width = fmax(w, 0);
+        a->instances[r->instance].height = fmax(h, 0);
+        return finite_map(out->transform) ? SVG_OK : SVG_LIMIT;
     }
     Map content;
     double uw, uh;
@@ -1612,7 +1620,10 @@ static svg_status_t gradient_paint(Adapter *, const garb_val_t *, uint32_t, unsi
 // attribute's: a CSS transform in its place (none for an inline root or a
 // glyph leaf, whose `c` has none), the standalone root's origin, a use's x
 // and y, and a nested svg's or an instanced symbol's viewport. What the
-// drawing composes, and what getCTM composes for an element it leaves out.
+// drawing composes, and what getCTM composes for an element it leaves out,
+// so both refuse what places an element and has no resolver here: a
+// transform-origin, or a translate, rotate or scale property, on an
+// element that is shown or measured (an inline root's are flow's).
 static svg_status_t placement(Adapter *a, const svg_style_request_t *r, bool symbol, const Computed *c,
                               svg_style_t *out)
 {
@@ -1645,7 +1656,13 @@ static svg_status_t placement(Adapter *a, const svg_style_request_t *r, bool sym
     }
     if (n != a->root && n->ns == OS64_HTML_NS_SVG && (symbol || same_word(n->name, "svg")))
         status = nested_viewport(a, r, c, out);
-    return status;
+    if (status != SVG_OK || inline_root || (!out->display && !a->measuring))
+        return status;
+    const garb_prop_t refused[] = {GARB_TRANSFORM_ORIGIN, GARB_TRANSLATE, GARB_ROTATE, GARB_SCALE};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+        if (winner(a->cascade, n, refused[i]))
+            return SVG_UNSUPPORTED;
+    return SVG_OK;
 }
 // The style of an element the scene draws, once its instance is remembered.
 static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool symbol, svg_style_t *out,
@@ -1731,13 +1748,6 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
         const char *v = attr(n, unsupported[i]);
         if (*v && !same_word(v, "none") && !same_word(v, "normal"))
             return SVG_UNSUPPORTED;
-    }
-    if (!inline_root) {
-        const garb_prop_t unsupported_props[] = {GARB_TRANSFORM_ORIGIN, GARB_TRANSLATE, GARB_ROTATE,
-                                                 GARB_SCALE};
-        for (size_t i = 0; i < sizeof(unsupported_props) / sizeof(unsupported_props[0]); ++i)
-            if (winner(a->cascade, n, unsupported_props[i]))
-                return SVG_UNSUPPORTED;
     }
     // Hidden shapes still supply geometry for bounds, but their unresolved
     // paint URLs must not reach the scene's supported-paint validation.
@@ -3725,11 +3735,13 @@ static void local_free(Local *l, const os64_geometry_memory_t *memory)
     l->path=NULL;l->ctx=NULL;l->a.instances=NULL;
 }
 // The chain's half: the adapter's instances for `node` and its ancestors,
-// their viewports resolved when `sizes` asks (a path's own geometry needs
-// none), `node` the last (`*last`).
+// `node` the last (`*last`), with the viewports `sizes` asks for resolved:
+// none (a path's own geometry needs none), the root's alone (getCTM
+// resolves a nested svg's where Chrome lays it out), or every svg's.
+typedef enum { LOCAL_SIZES_NONE, LOCAL_SIZES_ROOT, LOCAL_SIZES_ALL } LocalSizes;
 static svg_status_t local_chain(const os64_html_document_t *doc,const garb_cascade_t *cascade,
     const flow_tree_t *tree,const os64_html_node_t *node,uint32_t zoom,
-    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,bool sizes,
+    const os64_geometry_memory_t *memory,bool (*cancelled)(void *),void *cancel_context,LocalSizes sizes,
     Local *l,uint64_t *last)
 {
     *l=(Local){0};
@@ -3763,7 +3775,8 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
         if(rule) {Computed parent=computed;status=apply(a,&computed,&parent,GARB_FILL_RULE,rule);}
         /* Only viewport dimensions affect geometry. Display, paint, clipping,
          * opacity and transforms must not alter a local fill membership query. */
-        if(status==SVG_OK && sizes && n->ns==OS64_HTML_NS_SVG && same_word(n->name,"svg")) {
+        if(status==SVG_OK && n->ns==OS64_HTML_NS_SVG && same_word(n->name,"svg") &&
+           (sizes==LOCAL_SIZES_ALL || (sizes==LOCAL_SIZES_ROOT && !a->root))) {
             double w=a->width,h=a->height;
             const flow_box_t *box=tree?flow_box_for(tree,n):NULL;
             if(!a->root && box) {
@@ -3793,7 +3806,7 @@ static svg_status_t local_geometry(const os64_html_document_t *doc,const garb_ca
 {
     uint64_t instance;
     svg_status_t status=local_chain(doc,cascade,tree,node,zoom,memory,cancelled,cancel_context,
-                                    node_kind(node)!=SVG_NODE_PATH,l,&instance);
+                                    node_kind(node)!=SVG_NODE_PATH?LOCAL_SIZES_ALL:LOCAL_SIZES_NONE,l,&instance);
     Adapter *a=&l->a;
     svg_options_t options={.memory=*memory,.cancelled=cancelled,.cancel_context=cancel_context,
                            .limits=svg_default_limits()};
@@ -4331,7 +4344,8 @@ static svg_status_t local_text(const os64_html_document_t *doc, const garb_casca
         return SVG_OK;
     Local l;
     uint64_t instance;
-    svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, true, &l, &instance);
+    svg_status_t status =
+        local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, LOCAL_SIZES_ALL, &l, &instance);
     yonder_svg_text_t fonts = *text;
     fonts.glyphs = NULL;
     Adapter *a = &l.a;
@@ -4425,11 +4439,24 @@ static bool unplacing(const os64_html_node_t *n)
 {
     return svg_named(n, "mask") || svg_named(n, "marker") || svg_named(n, "pattern");
 }
+// Whether Chrome lays out `n`, whose parent it lays out, when `n` is
+// display: none: a g and a marker it lays out all the same (their
+// contents stay to be referenced), and nothing else.
+static bool laid_out_when_none(const os64_html_node_t *n)
+{
+    return svg_named(n, "g") || svg_named(n, "marker");
+}
 // getCTM and its chain for an element the drawn scene leaves out, composed
-// down its chain as item_ctm composes the scene's (yonder_svg_ctm_t says
-// what each state answers): each element's placement as the drawing makes
-// it (placement), from the root's viewBox mapping; a symbol not instanced
-// makes no viewport, and starts its descendants' getCTM at identity.
+// down its chain (yonder_svg_ctm_t says what each state answers), from the
+// root's viewBox mapping, with the drawing's placement of each element
+// Chrome lays out (placement, its refusals with it): Chrome counts a
+// transform or a viewBox only where it lays the element out, so one it
+// does not (display: none, or under one not laid out) places nothing, but
+// an svg, which is still placed by its x and y. A symbol not instanced makes
+// no viewport, and starts its descendants' getCTM at identity. Refused
+// where yonder cannot say what Chrome lays out: a child of a switch that is
+// laid out (which child is the conditional attributes' choice), and what a
+// foreignObject holds (CSS boxes).
 static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascade_t *cascade,
                               const flow_tree_t *tree, const os64_html_node_t *node, uint32_t zoom,
                               const os64_geometry_memory_t *scratch, bool (*cancelled)(void *), void *cctx,
@@ -4443,12 +4470,13 @@ static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascad
         }
     Local l;
     uint64_t last;
-    svg_status_t status = local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, true, &l, &last);
+    svg_status_t status =
+        local_chain(doc, cascade, tree, t, zoom, scratch, cancelled, cctx, LOCAL_SIZES_ROOT, &l, &last);
     Adapter *a = &l.a;
     a->measuring = true; // A measure's reading: paint and overflow are not read.
     Map base = identity, along = identity, own = identity;
-    bool hidden = false, below = false;
-    for (uint64_t i = 1; status == SVG_OK && i <= last && !hidden; ++i) {
+    bool below = false, laid = true;
+    for (uint64_t i = 1; status == SVG_OK && i <= last; ++i) {
         const os64_html_node_t *n = a->instances[i].source;
         if (n == a->root) {
             below = true;
@@ -4457,23 +4485,30 @@ static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascad
         }
         if (!below)
             continue;
-        bool none = keyword(winner(cascade, n, GARB_DISPLAY), "none");
-        if (none && i == last) {
-            own = base; // Its own display: none leaves its placement out.
+        const os64_html_node_t *up = a->instances[i - 1].source;
+        if (svg_named(up, "foreignObject") || (laid && svg_named(up, "switch"))) {
+            status = SVG_UNSUPPORTED;
             break;
         }
-        if (none && svg_named(n, "svg")) {
-            hidden = true; // No box, so no viewport.
-            break;
-        }
-        Map placed = identity;
-        if (!unplacing(n) && !svg_named(n, "symbol")) {
-            Computed c;
-            a->width = a->instances[i - 1].width;
-            a->height = a->instances[i - 1].height;
+        a->width = a->instances[i].width = a->instances[i - 1].width;
+        a->height = a->instances[i].height = a->instances[i - 1].height;
+        Computed c = {0};
+        if (laid) {
             status = compute(a, i, &c);
             if (status != SVG_OK)
                 break;
+            laid = c.s.display || laid_out_when_none(n);
+        }
+        Map placed = identity;
+        if (!laid && svg_named(n, "svg")) {
+            double x, y;
+            status = geometry_value(a, i, GARB_X, a->width, 0, &x);
+            if (status == SVG_OK)
+                status = geometry_value(a, i, GARB_Y, a->height, 0, &y);
+            if (status != SVG_OK)
+                break;
+            placed = (Map){1, 0, 0, 1, x, y};
+        } else if (laid && !unplacing(n) && !svg_named(n, "symbol")) {
             svg_style_t s = c.s;
             svg_style_request_t r = {.source = (uintptr_t)n, .instance = i, .parent_instance = i - 1};
             status = placement(a, &r, false, &c, &s);
@@ -4486,11 +4521,11 @@ static svg_status_t local_ctm(const os64_html_document_t *doc, const garb_cascad
         }
         own = multiply(base, placed);
         along = multiply(along, placed);
-        base = svg_named(n, "svg") ? placed : svg_named(n, "symbol") ? identity : own;
+        base = viewport_element(n) ? placed : own;
     }
     if (status == SVG_OK && (!finite_map(own) || !finite_map(along)))
         status = SVG_LIMIT;
-    if (status == SVG_OK && below && !hidden) {
+    if (status == SVG_OK && below) {
         map_store(own, out->ctm);
         map_store(along, out->chain);
     } else if (status == SVG_OK) {

@@ -1321,11 +1321,12 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * pixels, the outermost svg's own CSS transform, its HTML ancestors' and
  * every scroll in. A use's x and y count in
  * neither, a tspan or link inside a text answers its text's, an element
- * display: none answers its parent's place (not its own transform), and
- * what is detached, under a display: none svg or under no laid-out svg is
- * identity. `matrix` is identity in every answer that is not a matrix's,
- * and the binding answers identity where it answers zeros (a retired
- * window). */
+ * Chrome does not lay out (display: none, which a g and a marker are laid
+ * out through, or under one not laid out) counts no transform or viewBox
+ * of its own (an svg still its x and y), and what is detached or under no
+ * laid-out outermost svg is identity. `matrix` is identity in every
+ * answer that is not a matrix's, and the binding answers identity where it
+ * answers zeros (a retired window). */
 typedef enum {
     OS64_DOM_SVG_BOX,       // the box and `length`
     OS64_DOM_SVG_COUNT,     // `chars` alone

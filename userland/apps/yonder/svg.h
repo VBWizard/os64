@@ -241,11 +241,14 @@ svg_status_t yonder_svg_chars(yonder_svg_measures_t *, const os64_html_document_
 // text answers its text's. From the same tables and the transforms the
 // drawing composes for an element the scene holds, and composed from its
 // chain for one it leaves out (in defs, a clipPath, a symbol not
-// instanced, display: none or under it): that element's own display: none
-// leaves its own transform out, and an svg above it that is display: none
-// makes both identity. Identity, with `root` NULL, for what is not
-// rendered: under no svg root with a box, detached. Refusals as
-// yonder_svg_bbox's.
+// instanced, display: none or under it), where an element Chrome does not
+// lay out (display: none, which a g and a marker are laid out through, or
+// under an element not laid out) counts no transform or viewBox of its
+// own, an svg so placed still counting its x and y. Identity, with `root`
+// NULL, for what is not rendered: under no svg root with a box (one that
+// is display: none among them), detached. Refusals as yonder_svg_bbox's,
+// and two of its own: a child of a switch Chrome lays out, and what a
+// foreignObject holds.
 typedef struct {
     double ctm[6], chain[6];
     const os64_html_node_t *root;
