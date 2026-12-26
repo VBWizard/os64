@@ -320,15 +320,60 @@ mutants = [
     # A state bit read left of a combinator is a key of its readers
     # (cascade.c mark_state): each rule its cases pin.
     ('state-left-filters-ignored', CASCADE,
-     '            marked = mark_reached(c, el, keyed_readers(c, el, false, GARB_ASKED_STATE));\n',
-     '            marked = mark_reached(c, el, keyed_readers(c, el, true, GARB_ASKED_STATE));\n', UPDATES),
+     '        if (!garb_reader_filters_pass(r, el)) continue;\n        w->passed[GARB_ASKED_STATE]++;\n',
+     '        w->passed[GARB_ASKED_STATE]++;\n', UPDATES),
     ('state-left-subtree-as-before', CASCADE,
-     '            marked = mark_reached(c, el, keyed_readers(c, el, false, GARB_ASKED_STATE));\n',
+     '            marked = mark_reached(c, el, state_readers(c, el, left));\n',
      '            marked = mark_changed(c, el, GARB_MARK_CHANGED);\n', UPDATES),
     ('state-left-lowest-bit-only', CASCADE,
-     '            c->nchange_keys = garb_state_keys(left, c->change_keys, CHANGE_KEYS);\n',
-     '            c->nchange_keys = garb_state_keys(left & (uint8_t)-left, c->change_keys, CHANGE_KEYS);\n',
-     UPDATES),
+     '            marked = mark_reached(c, el, state_readers(c, el, left));\n',
+     '            marked = mark_reached(c, el, state_readers(c, el, left & (uint8_t)-left));\n', UPDATES),
+    ('attr-value-list-not-asked', SELECT,
+     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = false;\n', UPDATES),
+    ('attr-value-every-name-folds', SELECT,
+     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = true;\n', UPDATES),
+    # The readers of a bit found by token, and the bound on what an ask
+    # scans (cascade.c state_readers, select.h § ITS TOKEN).
+    ('token-from-a-negated-subject', SELECT,
+     '    for (int32_t o = 0; o < reader->nouter + reader->own; o++) {\n'
+     '        const Compound *c = o < reader->nouter ? reader->outer[o] : reader->compound;\n',
+     '    for (int32_t o = 0; o < reader->nouter + 1; o++) {\n'
+     '        const Compound *c = o < reader->nouter ? reader->outer[o] : reader->compound;\n', UPDATES),
+    ('token-an-attribute-is-a-type', SELECT,
+     '                           : s->kind == S_TYPE ? GARB_TOKEN_TYPE\n',
+     '                           : s->kind == S_TYPE || s->kind == S_ATTR ? GARB_TOKEN_TYPE\n', UPDATES),
+    ('token-host-unnamed', SELECT,
+     '    garb_token_t best = reader->host ? GARB_TOKEN_HOST : GARB_TOKEN_NONE;\n',
+     '    garb_token_t best = GARB_TOKEN_NONE;\n', 'tools/test_garb_host.sh --shadow'),
+    ('token-host-not-looked-for', CASCADE,
+     '    if (el->shadow_root != NULL) token_add(t, GARB_TOKEN_HOST, "", 0);\n', '',
+     'tools/test_garb_host.sh --shadow'),
+    ('token-none-not-looked-for', CASCADE,
+     '    token_add(t, GARB_TOKEN_NONE, "", 0);\n', '', UPDATES),
+    ('token-hash-case-kept', CASCADE,
+     '    uint32_t h = 2166136261u;\n    for (size_t i = 0; i < len; i++) {\n        unsigned char ch = (unsigned char)name[i];\n'
+     '        h = (h ^ (ch >= \'A\' && ch <= \'Z\' ? ch + 32 : ch)) * 16777619u;\n',
+     '    uint32_t h = 2166136261u;\n    for (size_t i = 0; i < len; i++) {\n        unsigned char ch = (unsigned char)name[i];\n'
+     '        h = (h ^ ch) * 16777619u;\n', UPDATES),
+    ('token-classes-past-the-room-dropped', CASCADE,
+     '        if (nclasses++ == TOKEN_CLASSES) return false;\n',
+     '        if (nclasses++ == TOKEN_CLASSES) break;\n', UPDATES),
+    ('token-classes-room-off-by-one', CASCADE,
+     '        if (nclasses++ == TOKEN_CLASSES) return false;\n',
+     '        if (++nclasses == TOKEN_CLASSES) return false;\n', UPDATES),
+    ('token-bound-dropped', CASCADE,
+     '    if (run.to - run.from > *room) return run.reach;\n', '', UPDATES),
+    ('token-bound-off-by-one', CASCADE,
+     '    if (run.to - run.from > *room) return run.reach;\n',
+     '    if (run.to - run.from >= *room) return run.reach;\n', UPDATES),
+    ('token-bound-marks-nothing', CASCADE,
+     '    if (run.to - run.from > *room) return run.reach;\n',
+     '    if (run.to - run.from > *room) return 0;\n', UPDATES),
+    ('token-bound-each-run-its-own', CASCADE,
+     '    *room -= run.to - run.from;\n', '', UPDATES),
+    ('token-run-reach-of-its-first', CASCADE,
+     '        if (i + 1 < n && entry_order(&keys[i], &keys[i + 1]) == 0) keys[i].reach |= keys[i + 1].reach;\n',
+     '', UPDATES),
     ('state-left-drops-subject', CASCADE,
      '        if (marked && (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT))) {\n',
      '        if (marked && !left && (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT))) {\n', UPDATES),
@@ -354,6 +399,15 @@ mutants = [
      '    if (!is_el(element)) return false;\n'
      '    for (int32_t o = 0; o < reader->nouter; o++)\n'
      '        if (!filters_pass_except(', 'tools/test_garb_host.sh --shadow'),
+    ('reader-host-test-dropped-of-a-state', SELECT,
+     '    if (!is_el(element) || (reader->host && element->shadow_root == NULL)) return false;\n'
+     '    for (int32_t o = 0; o < reader->nouter; o++)\n'
+     '        if (!filters_pass(',
+     '    if (!is_el(element)) return false;\n'
+     '    for (int32_t o = 0; o < reader->nouter; o++)\n'
+     '        if (!filters_pass(', 'tools/test_garb_host.sh --shadow'),
+    ('token-runs-lost-to-a-taken-read', CASCADE,
+     '    os64_memcpy(c->state_runs, r->state_runs, sizeof(c->state_runs));\n', '', UPDATES),
     ('reader-host-unmarked-for-bare-host', SELECT,
      '                at_host |= c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_HOST;\n', '',
      'tools/test_garb_host.sh --shadow'),

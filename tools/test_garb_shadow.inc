@@ -813,6 +813,24 @@ static void shadow_state_left(void)
                       ":host:focus-within .x matches nothing and marks the host's trees");
     shadow_focus_case(":host:focus-within .x{flex-grow:5}", within, "in", "in", "", 0,
                       ":host:focus-within .x: an element that hosts nothing marks nothing");
+    // A reader found by another token still asks for the host.
+    shadow_focus_case(":host(p:focus-within) .x{flex-grow:5}", within, "in", "in", "", 0,
+                      ":host(p:focus-within) .x: a <p> that hosts nothing marks nothing");
+    // Being a shadow host is a token (select.h § ITS TOKEN): readers with
+    // no other lie together, are asked at a host while there are 16 or
+    // fewer, and are not looked at for an element that hosts nothing.
+    char css[2048];
+    for (int n = 16; n <= 17; n++) {
+        size_t at = 0;
+        for (int i = 0; i < n; i++)
+            at += (size_t)snprintf(css + at, sizeof(css) - at, ":host([data-k%d]:focus-within) .x{flex-grow:%d}", i, i + 1);
+        shadow_check(at < sizeof(css), "readers of a host: the sheet fits");
+        shadow_focus_case(css, within, "h", "in", "", n == 16 ? 0 : 5,
+                          n == 16 ? "16 readers of a host are asked" : "17 readers of a host are marked unasked");
+        shadow_focus_case(css, within, "in", "in", "", 0,
+                          n == 16 ? "16 readers of a host: an element that hosts nothing"
+                                  : "17 readers of a host: an element that hosts nothing");
+    }
     // Row 9: a left compound of a `::slotted()` rule reaches the slot's
     // assigned elements.
     const char *wrapped = "<div id=wrap class=wrap><slot id=sl></slot></div><p id=in class=x></p>";
@@ -820,6 +838,34 @@ static void shadow_state_left(void)
                          ".wrap:focus-within ::slotted() reaches the assigned element");
     shadow_focus_case_in(wrapped, ".wrap:focus-within ::slotted(span){flex-grow:5}", within, "in", "lt", "", 0,
                          ".wrap:focus-within ::slotted(): an element the filter turns away marks nothing");
+}
+
+// AN ATTRIBUTE'S READER AT A HOST ALONE: `attr` set on the host marks what
+// `:host(...)` reaches, and on an element of the tree that hosts nothing,
+// that element alone.
+static void shadow_host_attribute(void)
+{
+    static const struct { const char *tree, *attr; } kCases[] = {
+        {":host([data-on]) .x{flex-grow:5}", "data-on"},     // a filter of its own
+        {":host(:required) .x{flex-grow:5}", "required"},    // none but the host's
+    };
+    const char *shadow = "<div id=wrap><p id=in class=x></p></div>";
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++)
+        for (int host = 0; host < 2; host++) {
+            ShadowFixture f;
+            char said[200];
+            garb_cascade_t *c = sh_focus_open(&f, shadow, kCases[i].tree);
+            snprintf(said, sizeof(said), "a host's reader: %s set on %s", kCases[i].attr, host ? "the host" : "another");
+            os64_html_set_attr(f.doc, sh_find(f.doc, host ? "h" : "wrap"), kCases[i].attr, "", 0);
+            bool ok = c != NULL && garb_cascade_update(c);
+            uint64_t marked = ok ? garb_cascade_update_marks(c).marked : 0;
+            if (!ok || (host ? marked <= 1 : marked != 1))
+                fprintf(stderr, "  %s: updated %d, marked %llu\n", said, ok, (unsigned long long)marked);
+            shadow_check(ok && (host ? marked > 1 : marked == 1), said);
+            if (ok) sh_same_as_fresh(c, &f, said);
+            garb_cascade_free(c);
+            sh_close(&f);
+        }
 }
 
 // THE DIFFERENTIAL ACROSS THE BOUNDARY (H0): each sheet, the bits moved on
@@ -873,6 +919,7 @@ static void shadow_state_left_every(void)
 static int cascade_shadow(void)
 {
     shadow_state_left();
+    shadow_host_attribute();
     shadow_state_left_every();
     const uint8_t focused = OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN;
     const uint8_t within = OS64_HTML_STATE_FOCUS_WITHIN;
