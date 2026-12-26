@@ -2967,10 +2967,11 @@ static void tr_listed(os64_dom_t *dom, DWaAnimation *a, const os64_dom_css_trans
 }
 
 /* A transition the host finished by itself (a zoom, the animations turned
- * off) finishes its CSSTransition, which its clock alone would leave
- * running or held: as finish() does (its end, or its start for one running
- * back; a rate of 0 cannot finish and is left as it is), its finished
- * promise resolved, and nothing cancelled. Once, when a listing first says
+ * off, a page too slow to run it: TRANSITIONS.md § 6) finishes its
+ * CSSTransition, which its clock alone would leave running or held: as
+ * finish() does (its end, or its start for one running back; a rate of 0
+ * cannot finish and is left as it is), its finished promise resolved, and
+ * nothing cancelled. Once, when a listing first says
  * finished (`css_tr_settle`): a script may play it again after. One a
  * script cancelled stays idle (a cancel at its end finishes the host's
  * transition). Outside the host's loan: the promise may run a page's

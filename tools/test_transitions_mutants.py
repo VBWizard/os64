@@ -5,7 +5,8 @@ rules, the records on the timeline and their clock (and libgarb's test of
 when a running one is over, which libdom asks too), the transitions' step
 in libflow's styles, the reads between writes that must restyle (N2) and
 the restyles that must decline (N1), yonder's choice of which layouts are
-style change events, libdom's seen table, phase table and order of the
+style change events, the ends it shows of what its cost rule has stopped
+(§ 10), libdom's seen table, phase table and order of the
 events, and a script's CSSTransition driving its record — against the
 cases that state those rules: libflow's --transitions and --restyle runs,
 the yonder window's host, and the DOM host's web animations and frames
@@ -57,6 +58,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 TRANSITION = 'userland/libflow/transition.c'
 MOTION = 'userland/libflow/motion.c'
 STYLE = 'userland/libflow/style.c'
+FLOW = 'userland/libflow/flow.c'
 PENDING = 'userland/libflow/pending.inc'
 RESTYLE = 'userland/libflow/restyle.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
@@ -68,6 +70,7 @@ KEEP = 'userland/libdom/window_keep.inc'
 TRANS = 'bash tools/test_libflow_host.sh --transitions'
 REST = 'bash tools/test_libflow_host.sh --restyle'
 WINDOW = 'YONDER_TRANSITIONS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+STOPPED = 'YONDER_FRAMES=on YONDER_STOPPED_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 DOM = 'bash tools/test_dom_host.sh --web-animations'
 DOOR = 'bash tools/test_dom_host.sh --frames-door'
 CASE_SECONDS = 900
@@ -603,6 +606,60 @@ mutants = [
     ('a-run-back-past-its-end-is-over', GARB_TIMING,
      '    return rate >= 0 && local >= end;',
      '    (void)rate;\n    return local >= end;', TRANS + ' && ' + WINDOW),
+    # A half the cost rule has stopped (§ 10): what the ticks' half is, in
+    # libflow's step and in what a tree shows.
+    ('ticks-stopped-finish-nothing', STYLE,
+     '    bool by_ticks = !finish && now_moved->ticks;',
+     '    bool by_ticks = false;', TRANS),
+    ('ticks-stopped-asks-no-start', STYLE,
+     '            finish = transitions_tick(old, fate, nold, starts, nstarts);',
+     '            finish = transitions_tick(old, fate, nold, starts, 0);', TRANS),
+    ('ticks-stopped-counts-a-cancelled-one', STYLE,
+     '            (fate == NULL || fate[i] != F_TR_CANCEL) && !f_prop_ticks',
+     '            (fate == NULL || true) && !f_prop_ticks', TRANS),
+    ('ticks-stopped-asks-no-animation', STYLE,
+     '                 .ticks = c->env->ticks_stopped && f_motion_ticks(m)};',
+     '                 .ticks = c->env->ticks_stopped};', TRANS),
+    ('ticks-stopped-show-what-lays-out', FLOW,
+     'st->motion->ntr > 0 && (!ticks || st->motion->ticks))',
+     'st->motion->ntr > 0 && (!ticks || true))', TRANS),
+    # yonder: a change on a stopped page, and the rule stopping one.
+    ('stopped-layouts-finish-nothing', YONDER,
+     '    s_env.transitions_finish = zoomed || (stopped & STOPPED_LAYOUTS) != 0;',
+     '    s_env.transitions_finish = zoomed;', STOPPED),
+    ('stopped-ticks-finish-nothing', YONDER,
+     '    s_env.ticks_stopped = (stopped & STOPPED_TICKS) != 0;',
+     '    s_env.ticks_stopped = false;', STOPPED),
+    ('a-stop-finishes-nothing-that-runs', YONDER,
+     '    bool finish = motion_finish_due(&g.page);\n',
+     '    bool finish = false;\n', STOPPED),
+    ('a-stop-finishes-nothing-in-a-frame', YONDER,
+     '        bool finish = motion_finish_due(c);\n',
+     '        bool finish = false;\n', STOPPED),
+    ('a-finish-is-a-frame-of-the-rules', YONDER,
+     '        (void)lay_out_shown(true, finish ? LAID_FOR_FINISH : LAID_FOR_MOTION);',
+     '        (void)lay_out_shown(true, LAID_FOR_MOTION);', STOPPED),
+    ('a-finish-is-a-frame-of-the-rules-in-a-frame', YONDER,
+     '    bool for_motion = c->motion_owed && !c->motion_owed_finish;',
+     '    bool for_motion = c->motion_owed;', STOPPED),
+    ('a-refused-finish-is-asked-again', YONDER,
+     '    if (stopped == 0 || p->motion.finished_for == p->tree_given ||',
+     '    if (stopped == 0 ||', STOPPED),
+    ('a-covered-window-finishes', YONDER,
+     '    if (!s_animations || g.covered || p->tree == NULL)\n        return false;\n    uint32_t stopped',
+     '    if (!s_animations || p->tree == NULL)\n        return false;\n    uint32_t stopped', STOPPED),
+    ('a-finish-asks-for-no-frame', YONDER,
+     '    if (motion_finish_due(&g.page))\n        return 0;\n',
+     '', STOPPED),
+    ('a-finish-asks-for-no-frame-in-a-frame', YONDER,
+     '        if (motion_finish_due(c))\n            return 0;\n',
+     '', STOPPED),
+    ('a-pause-is-said-before-the-finish', YONDER,
+     '    if (motion_finish_due(&g.page))\n        return false;\n',
+     '', STOPPED),
+    ('a-pause-is-said-before-the-finish-in-a-frame', YONDER,
+     '        if (motion_finish_due(c) || c->motion_owed_finish)\n            continue;\n',
+     '', STOPPED),
 ]
 
 caught, missed, unbuilt = [], [], []

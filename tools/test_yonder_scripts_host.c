@@ -24047,6 +24047,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_focus_frame_ring.inc"
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
+#include "test_yonder_stopped.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_workers_page.inc"
 
@@ -24272,6 +24273,17 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"hover: text released");
         check(live==0,"hover: heap empty");
         printf("Yonder hover (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_STOPPED_ONLY")) {
+        /* A transition where the cost rule has stopped the motion
+         * (TRANSITIONS.md § 10), alone; in a frame too with
+         * YONDER_FRAMES=on. */
+        stopped_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"stopped: text released");
+        check(live==0,"stopped: heap empty");
+        printf("Yonder stopped (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
@@ -24685,6 +24697,7 @@ int main(void)
     focus_frame_ring_cases();
     forms_cost_cases();
     frames_motion_cases();
+    stopped_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();

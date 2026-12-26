@@ -5044,12 +5044,30 @@ static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *u
 // are (FTrChange). `attached`: the longhands of every animation still on
 // it or above it that reaches it, in effect or not (FMovedDown), and
 // `lengths_attached` whether one is on that moves its font size or the
-// root's.
+// root's. `ticks`: the face's ticks have stopped (flow_env_t.ticks_stopped)
+// and its own animations and effects would tick, so its transitions decide
+// whether it does.
 typedef struct {
     FProps skip, held, attached;
     const FProps *anim;
-    bool lengths_above, lengths_attached;
+    bool lengths_above, lengths_attached, ticks;
 } TrNow;
+
+// Whether each transition an element is left with is of a longhand that
+// ticks (f_prop_ticks): its pending and running records, but those `fate`
+// (NULL for none) cancels, and those it starts.
+static bool transitions_tick(const FTrOld *old, const FTrFate *fate, int32_t nold, const FTrStart *starts,
+                             int32_t nstarts)
+{
+    for (int32_t i = 0; i < nold; i++)
+        if ((old[i].state == F_TR_PENDING || old[i].state == F_TR_RUNNING) &&
+            (fate == NULL || fate[i] != F_TR_CANCEL) && !f_prop_ticks(old[i].prop))
+            return false;
+    for (int32_t i = 0; i < nstarts; i++)
+        if (!f_prop_ticks(starts[i].prop))
+            return false;
+    return true;
+}
 
 // The transitions' step for element `n` (TRANSITIONS.md §§ 3, 5, 6): its
 // records on the timeline the layout reads, compared when the layout is a
@@ -5059,13 +5077,12 @@ typedef struct {
 // after-change style; `now_moved` what its motion is at the layout's time
 // (TrNow), to whose `skip` the step joins what the tree on screen shows
 // because of an animation and what changed only because one's time moved
-// — and carried into the layout's
-// timeline, every one finished at once when the face says so; a layout
-// that does not compare
-// outdates each it leaves finished whose end is not `after`'s
-// (F_TR_OUTDATE). Its
-// pending and running ones
-// are `*live`, `*nlive` of them, first in its FMotion (FMotion.ntr).
+// — and carried into the layout's timeline, every one of the element's
+// finished at once when the face says so: of any element, or of one whose
+// motion ticks (flow_env_t.ticks_stopped; TrNow.ticks, transitions_tick).
+// A layout that does not compare outdates each it leaves finished whose end
+// is not `after`'s (F_TR_OUTDATE). Its pending and running ones are
+// `*live`, `*nlive` of them, first in its FMotion (FMotion.ntr).
 // `own_outline` is the outline's own width (own_outline_width), which a
 // style its animations made keeps where its rules alone give 0: compared
 // with such a style, the after-change style takes it too, or every
@@ -5087,6 +5104,9 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
     (void)f_timeline_transitions_of(tl, n, now, old, nold);
     const FStyles *shown = c->env->transitions_from != NULL ? f_tree_styles(c->env->transitions_from) : NULL;
     bool finish = c->env->animations_off || c->env->transitions_finish;
+    bool by_ticks = !finish && now_moved->ticks;
+    if (by_ticks)
+        finish = transitions_tick(old, NULL, nold, NULL, 0);
     for (int32_t i = 0; i < nold; i++) {
         // One this layout leaves finished, so that the tree it makes shows
         // `after`, which the next event's before-change style then takes.
@@ -5156,6 +5176,8 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
                             .alloc = transition_alloc, .ctx = c};
         f_transitions_change(&change);
         nstarts = change.nstarts;
+        if (by_ticks)
+            finish = transitions_tick(old, fate, nold, starts, nstarts);
         if (nstarts > 0 && (block = f_transition_styles_new(before, after)) == NULL)
             return false;
     }
@@ -5323,7 +5345,8 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
     TrNow trn = {.skip = m->effect, .anim = moved->anim, .attached = own_attached,
                  .lengths_above = moved->font_here || moved->root_font,
                  .lengths_attached = moved->font_attached || moved->root_attached ||
-                                     f_props_has(&own_attached, GARB_FONT_SIZE)};
+                                     f_props_has(&own_attached, GARB_FONT_SIZE),
+                 .ticks = c->env->ticks_stopped && f_motion_ticks(m)};
     if (own_font)
         moved->font_here = true;
     // The transitions' after-change style is the element's computed one
