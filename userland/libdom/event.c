@@ -176,7 +176,8 @@ typedef struct {
     JSValue custom_detail;
     /* A UI event's (UI Events; HTML § 4.10.21.3's SubmitEvent): which
      * interface it is (D_UI_*), and its attributes. Its view, its
-     * relatedTarget (a SubmitEvent's submitter) and two strings (a
+     * relatedTarget (a SubmitEvent's submitter, an InputEvent's
+     * dataTransfer, null or a DataTransfer) and two strings (a
      * KeyboardEvent's key and code, an InputEvent's data, null or a string,
      * and inputType, a CompositionEvent's data) are detail[0] to [3]
      * (U_VIEW on), and its sourceCapabilities, null or an
@@ -351,7 +352,8 @@ static bool handler_element(const os64_html_node_t *node)
  * design state). GlobalEventHandlers' names are on HTMLElement's,
  * SVGElement's and MathMLElement's prototypes, Document's and window,
  * DocumentAndElementEventHandlers' on the same but window,
- * WindowEventHandlers' on window and HTMLBodyElement's prototype, and each
+ * WindowEventHandlers' on window and the prototypes of HTMLBodyElement and
+ * HTMLFrameSetElement, and each
  * holder's own beside them: an accessor pair on each holder, installed in
  * the order Chrome 159 lists that holder's names (the runs below). A
  * handler accessor's magic carries its kind in the low eight bits and its
@@ -367,6 +369,7 @@ static const struct { int kind; const char *miss; } kHolderKinds[] = {
     {D_PROTO_ELEMENT, "Expected an Element"}, {D_PROTO_HTML_ELEMENT, "Expected an HTMLElement"},
     {D_PROTO_SVG, "Expected an SVGElement"}, {D_PROTO_MATHML, "Expected a MathMLElement"},
     {D_PROTO_DOCUMENT, "Expected a Document"}, {D_PROTO_BODY, "Expected an HTMLBodyElement"},
+    {D_PROTO_FRAMESET, "Expected an HTMLFrameSetElement"},
     {D_PROTO_MEDIA, "Expected an HTMLMediaElement"}, {D_PROTO_VIDEO, "Expected an HTMLVideoElement"},
 };
 #define HANDLER_KIND_MASK 0xff
@@ -409,7 +412,7 @@ static const int kGlobalHandlers[] = {
 static const int kClipboardHandlers[] = {T_COPY, T_CUT, T_PASTE};
 /* The GlobalEventHandlers name each holder lists later than the rest. */
 static const int kGlobalLate[] = {D_EVENT_POINTERRAWUPDATE};
-/* WindowEventHandlers' names, window's and a body's. */
+/* WindowEventHandlers' names, window's, a body's and a frameset's. */
 static const int kWindowHandlers[] = {
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,
     D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, T_PAGEHIDE, T_PAGESHOW, D_EVENT_POPSTATE,
@@ -420,8 +423,8 @@ static const int kGamepadHandlers[] = {T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED
 static const int kWindowFirst[] = {T_PAGEREVEAL};
 static const int kWindowDevice[] = {T_DEVICEMOTION, T_DEVICEORIENTATION};
 static const int kWindowLate[] = {T_PAGESWAP};
-/* HTMLBodyElement's GlobalEventHandlers names, redeclared as its own and
- * window's (window_reflecting). */
+/* HTMLBodyElement's and HTMLFrameSetElement's GlobalEventHandlers names,
+ * redeclared as each one's own and window's (window_reflecting). */
 static const int kBodyHandlers[] = {
     D_EVENT_BLUR, D_EVENT_ERROR, D_EVENT_FOCUS, D_EVENT_LOAD, D_EVENT_RESIZE, D_EVENT_SCROLL,
 };
@@ -1709,8 +1712,8 @@ static bool activates(const Dispatch *d)
         ui_is_mouse(d->event->ui) && os64_strcmp(d->event->type, "click") == 0;
 }
 
-/* The events whose detail[U_RELATED] is a relatedTarget, which retargets
- * (a SubmitEvent's submitter there does not). */
+/* The events whose detail[U_RELATED] is a relatedTarget, which retargets:
+ * a mouse or focus event's. Another kind's value there never does. */
 static bool has_related(const DEvent *event)
 {
     return ui_is_mouse(event->ui) || event->ui == D_UI_FOCUS;
@@ -2442,7 +2445,7 @@ static int listener_options(JSContext *ctx, int argc, JSValueConst *argv, bool *
     const char *names[] = {"capture", "once"};
     bool *flags[] = {capture, once};
     for (int i = 0; i < 2; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[2], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[2], names[i]);
         if (JS_IsException(value)) return -1;
         int flag = JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
@@ -2766,7 +2769,7 @@ JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     int members = dom->options.shadow_trees ? 3 : 2;
     for (int i = 0; init > 0 && i < members; i++) {
         static const char *const names[] = {"bubbles", "cancelable", "composed"};
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[1], names[i]);
         int flag = JS_IsException(value) ? -1 : JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
         if (flag < 0) init = -1;
@@ -3064,12 +3067,13 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * d_event_document_install's. */
     JSValueConst elements[] = {dom->prototypes[D_PROTO_HTML_ELEMENT]->value, dom->prototypes[D_PROTO_SVG]->value,
                                dom->prototypes[D_PROTO_MATHML]->value};
-    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value, media = dom->prototypes[D_PROTO_MEDIA]->value,
-                 video = dom->prototypes[D_PROTO_VIDEO]->value;
+    JSValueConst bodies[] = {dom->prototypes[D_PROTO_BODY]->value, dom->prototypes[D_PROTO_FRAMESET]->value};
+    JSValueConst media = dom->prototypes[D_PROTO_MEDIA]->value, video = dom->prototypes[D_PROTO_VIDEO]->value;
     if (handler_set(dom, ctx, kElementRuns, sizeof(kElementRuns) / sizeof(kElementRuns[0]), elements,
                     sizeof(elements) / sizeof(elements[0])) < 0 ||
         handler_set(dom, ctx, kWindowRuns, sizeof(kWindowRuns) / sizeof(kWindowRuns[0]), &global, 1) < 0 ||
-        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), &body, 1) < 0 ||
+        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), bodies,
+                    sizeof(bodies) / sizeof(bodies[0])) < 0 ||
         handler_set(dom, ctx, kMediaRuns, sizeof(kMediaRuns) / sizeof(kMediaRuns[0]), &media, 1) < 0 ||
         handler_set(dom, ctx, kVideoRuns, sizeof(kVideoRuns) / sizeof(kVideoRuns[0]), &video, 1) < 0)
         return -1;
@@ -3091,7 +3095,7 @@ static JSValue custom_constructor(JSContext *ctx, JSValueConst new_target, int a
                                        JS_IsObject(prototype) ? (JSValueConst)prototype : dom->custom_prototype->value);
     JS_FreeValue(ctx, prototype);
     if (JS_IsException(object)) return object;
-    JSValue detail = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "detail") : JS_UNDEFINED;
+    JSValue detail = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "detail") : JS_UNDEFINED;
     if (JS_IsException(detail)) {
         JS_FreeValue(ctx, object);
         return detail;
@@ -3474,7 +3478,7 @@ static JSValue progress_constructor(JSContext *ctx, JSValueConst new_target, int
     if (JS_IsObject(init)) {
         static const char *const names[] = {"bubbles", "cancelable", "composed", "lengthComputable", "loaded", "total"};
         for (int i = 0; i < 6; i++) {
-            JSValue value = JS_GetPropertyStr(ctx, init, names[i]);
+            JSValue value = d_dictionary_get(ctx, init, names[i]);
             double n = 0;
             int got = JS_IsException(value) ? -1
                     : i < 4 ? JS_ToBool(ctx, value)
@@ -3681,7 +3685,7 @@ static JSValue error_event_constructor(JSContext *ctx, JSValueConst new_target, 
     bool failed = JS_IsException(event->detail[1]) || JS_IsException(event->detail[2]);
     static const char *const names[] = {"colno", "error", "filename", "lineno", "message"};
     for (int i = 0; !failed && argc > 1 && JS_IsObject(argv[1]) && i < 5; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[1], names[i]);
         if (JS_IsException(value)) { failed = true; break; }
         if (JS_IsUndefined(value)) continue;
         if (i == 0 || i == 3) {
@@ -3730,12 +3734,12 @@ static JSValue rejection_event_constructor(JSContext *ctx, JSValueConst new_targ
     if (argc < 2) return JS_ThrowTypeError(ctx, "PromiseRejectionEvent needs a type and a dictionary");
     JSValue object = constructed_event(dom, ctx, new_target, argc, argv, dom->rejection_event_prototype->value);
     if (JS_IsException(object)) return object;
-    JSValue promise = JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "promise") : JS_UNDEFINED;
+    JSValue promise = JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "promise") : JS_UNDEFINED;
     if (!JS_IsException(promise) && !JS_IsObject(promise)) {
         JS_FreeValue(ctx, promise);
         promise = JS_ThrowTypeError(ctx, "PromiseRejectionEventInit's promise is a required object");
     }
-    JSValue reason = JS_IsException(promise) ? JS_EXCEPTION : JS_GetPropertyStr(ctx, argv[1], "reason");
+    JSValue reason = JS_IsException(promise) ? JS_EXCEPTION : d_dictionary_get(ctx, argv[1], "reason");
     if (JS_IsException(reason)) {
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, object);
@@ -3977,7 +3981,7 @@ static JSValue message_event_constructor(JSContext *ctx, JSValueConst new_target
     JSValue got[5] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
     bool failed = false;
     for (int i = 0; !failed && i < 5; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         if (JS_IsException(value)) { failed = true; break; }
         got[i] = i == 0 ? (JS_IsUndefined(value) ? JS_NULL : JS_DupValue(ctx, value))
                : i == 1 ? message_text(dom, ctx, value, false)
@@ -4118,7 +4122,7 @@ static JSValue storage_event_constructor(JSContext *ctx, JSValueConst new_target
     JSValue fields[D_EVENT_DETAILS] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
     /* Each member is read and converted before the next is read. */
     for (int i = 0; i < D_EVENT_DETAILS; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         JSValue got = JS_IsException(value) ? JS_EXCEPTION : storage_member_value(dom, ctx, members[i], value);
         JS_FreeValue(ctx, value);
         if (JS_IsException(got)) {
@@ -4358,7 +4362,7 @@ static JSValue caps_constructor(JSContext *ctx, JSValueConst new_target, int arg
     bool touch = false;
     if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "An InputDeviceCapabilitiesInit is a dictionary");
-        JSValue member = JS_GetPropertyStr(ctx, argv[0], "firesTouchEvents");
+        JSValue member = d_dictionary_get(ctx, argv[0], "firesTouchEvents");
         if (JS_IsException(member)) return member;
         int flag = JS_IsUndefined(member) ? 0 : JS_ToBool(ctx, member);
         JS_FreeValue(ctx, member);
@@ -4528,9 +4532,12 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
         return 0;
     }
     case F_DATA_TRANSFER:
-        if (JS_IsNull(value)) return 0;
-        JS_ThrowTypeError(ctx, "An InputEvent's dataTransfer is a DataTransfer, which this browser does not have");
-        return -1;
+        if (!JS_IsNull(value) && !d_data_transfer_is(value)) {
+            JS_ThrowTypeError(ctx, "An InputEvent's dataTransfer is a DataTransfer or null");
+            return -1;
+        }
+        ui_set(ctx, event, U_RELATED, JS_DupValue(ctx, value));
+        return 0;
     case F_TARGET_RANGES: {
         JSValue *items;
         size_t count;
@@ -4581,7 +4588,7 @@ static int ui_read(os64_dom_t *dom, JSContext *ctx, DEvent *event, JSValueConst 
                    size_t count)
 {
     for (size_t i = 0; i < count; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, init, members[i].name);
+        JSValue value = d_dictionary_get(ctx, init, members[i].name);
         if (JS_IsException(value)) return -1;
         int result = JS_IsUndefined(value) ? 0 : ui_field(dom, ctx, event, members[i].field, members[i].bit, value);
         JS_FreeValue(ctx, value);
@@ -5006,7 +5013,7 @@ static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
         return JS_IsUndefined(event->detail[U_CAPS]) ? JS_NULL : JS_DupValue(ctx, event->detail[U_CAPS]);
     case UM_COALESCED: return pointer_coalesced(dom, ctx, event);
     case UM_PREDICTED: return pointer_list(ctx, event->predicted);
-    case UM_DATA_TRANSFER: return JS_NULL;
+    case UM_DATA_TRANSFER: return JS_DupValue(ctx, event->detail[U_RELATED]);
     case UM_TARGET_RANGES: return JS_NewArray(ctx);
     case UM_INIT_UI: case UM_INIT_MOUSE: case UM_INIT_KEYBOARD: case UM_INIT_COMPOSITION:
         return ui_init(dom, ctx, event, argc, argv, member);
@@ -5056,7 +5063,8 @@ static bool ui_host_caps(const os64_dom_t *dom, const os64_dom_event_t *ev, int 
  * submitter (`which` is ui_member's to answer), its sourceCapabilities as
  * ui_host_caps says, and a pointermove or pointerrawupdate owing the copy
  * getCoalescedEvents answers (pointer_coalesced). An InputEvent's inputType
- * is the host's, "" when it names none, and its data null: the host does
+ * is the host's, "" when it names none, its dataTransfer null (that slot is
+ * no node's: no drag or paste reaches a page), and its data null: the host does
  * not say what an edit inserted (DEBTS.md), and a KeyboardEvent's code is
  * "" for the same reason. */
 static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_event_t *ev, int kind)
@@ -5067,7 +5075,7 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
     DEvent *event = JS_GetOpaque(object, dom->event_class);
     JSValue related = JS_NULL, key = JS_UNDEFINED, input_type = JS_UNDEFINED;
     bool failed = ui_defaults(dom, ctx, event, kind) < 0;
-    if (!failed && ev->related != NULL) related = d_wrap(dom, ctx, ev->related);
+    if (!failed && ev->related != NULL && kind != D_UI_INPUT) related = d_wrap(dom, ctx, ev->related);
     if (!failed && kind == D_UI_KEYBOARD) key = JS_NewString(ctx, ev->key != NULL ? ev->key : "");
     if (!failed && kind == D_UI_INPUT && ev->input_type != NULL) input_type = JS_NewString(ctx, ev->input_type);
     if (failed || JS_IsException(related) || JS_IsException(key) || JS_IsException(input_type)) {

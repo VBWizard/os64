@@ -166,6 +166,14 @@ void send_ipi(uint32_t cpu, uint32_t vector, uint32_t delivery_mode, uint32_t le
 		return;
 	}
     printd(DEBUG_SMP | DEBUG_DETAILED,"MP: AP%u sending IPI 0x%02x to AP%u\n",sender_cpu, vector, cpu);
+    // From the wait to the low write, interrupts are off. An ICR send is
+    // three steps on one CPU's register, and a caller may come with
+    // interrupts on: a handler that sends an IPI of its own between them
+    // rewrites the destination ours goes to, or leaves the ICR busy under
+    // our low write, and a move to another CPU sends our low half through
+    // that CPU's ICR.
+    uint64_t icr_flags;
+    __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(icr_flags) :: "memory");
     // Ensure previous IPI command has completed — with a bound. An IPI whose
     // delivery-status bit never clears (wedged target core, virtual APIC
     // quirk) previously spun here forever, silently; a loud panic with the
@@ -188,6 +196,8 @@ void send_ipi(uint32_t cpu, uint32_t vector, uint32_t delivery_mode, uint32_t le
 	// Removed setting of level bit 14 (| (level << 14) )
     uint32_t icr_low_value = vector | (delivery_mode << 8) | (level << 14) | (trigger_mode << 15) | 0x00004000;
     *((volatile uint32_t*)(kMPICRLow)) = icr_low_value;
+    if (icr_flags & 0x200)
+        __asm__ volatile("sti" ::: "memory");
     printd(DEBUG_SMP | DEBUG_DETAILED,"MP: AP%u programmed ICR for AP%u (0x%04x)\n",sender_cpu, cpu, vector);
 }
 
@@ -1243,7 +1253,12 @@ void mpSendInvTLB()
     if (!kSMPInitDone)
         return;
     // Send an IPI to the AP to invalidate the TLB
-    // Send to all APs except the current one
+    // Send to all APs except the current one. Interrupts are off across the
+    // loop, so the CPU it skips is the one it runs on: a caller with
+    // interrupts on could otherwise be moved mid-loop and skip a CPU it
+    // had not run on.
+    uint64_t flags;
+    __asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(flags) :: "memory");
     uint32_t self = cpu_self();
     for (uint32_t cpu = 0; cpu < kCPUCount; cpu++) {
         if (cpu != self) {
@@ -1251,6 +1266,8 @@ void mpSendInvTLB()
             printd (DEBUG_SMP, "MP: mpSendInvTLB: AP%u, IPI sent for vector 0x%02x\n", cpu, IPI_INVALIDATE_TLB_VECTOR);
         }
     }
+    if (flags & 0x200)
+        __asm__ volatile("sti" ::: "memory");
 }
 
 // The waited invalidation's rounds and books (smp_core.h, shootdown.h).

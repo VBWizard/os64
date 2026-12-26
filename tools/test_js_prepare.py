@@ -50,7 +50,7 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, '
                       'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n        return;\n    }\n', source)
         self.assertIn('                                                        JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n}\n\n'
-                      'JSValue JS_GetPropertyInternal(', source)
+                      '/* os64: `flags` is JS_GET_PROPERTY_THROW_REF_ERROR', source)
         self.assertIn('js_hear_global_miss(ctx, obj, obj, atom); \\\n                            val = JS_UNDEFINED;',
                       source)
         # 0052 hears a marked object's miss inside 0008's hearing, behind
@@ -376,6 +376,20 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('            s->used_large += js_malloc_large_bytes(s, new_lb) - old_bytes;\n', source)
         self.assertIn('    if (rt->malloc_ctx.used_at_teardown)\n        *rt->malloc_ctx.used_at_teardown = '
                       'rt->malloc_ctx.used_small + rt->malloc_ctx.used_large;\n', source)
+        # 0069: the end-of-walk hearing is skipped for an unheard get and
+        # the ReferenceError is upstream's own bit; the Str form is the
+        # unheard get through an atom.
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && tag == JS_TAG_OBJECT &&\n'
+                      '        !(flags & JS_GET_PROPERTY_UNHEARD))\n'
+                      '        js_hear_global_miss(ctx, obj, this_obj, prop);\n'
+                      '    if (unlikely(flags & JS_GET_PROPERTY_THROW_REF_ERROR)) {\n', source)
+        self.assertIn('    ret = JS_GetPropertyUnheard(ctx, this_obj, atom);\n', source)
+        # OP_get_var passes `opcode - OP_get_var_undef` as the flags, which
+        # is the throw bit only while get_var follows get_var_undef and the
+        # throw bit is 1.
+        self.assertIn('opcode - OP_get_var_undef);', source)
+        opcodes = (self.lib / 'upstream/quickjs-opcode.h').read_text()
+        self.assertRegex(opcodes, r'DEF\(\s*get_var_undef,[^\n]*\nDEF\(\s*get_var,')
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
@@ -384,7 +398,11 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
         for name in ('size_t JS_GetMallocUsed(JSRuntime *rt);',
                      'void JS_WalkMallocSmallUsed(JSRuntime *rt, size_t *counted, size_t *walked);',
-                     'void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out);'):
+                     'void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out);',
+                     '#define JS_GET_PROPERTY_THROW_REF_ERROR (1 << 0)',
+                     '#define JS_GET_PROPERTY_UNHEARD (1 << 1)',
+                     'return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, JS_GET_PROPERTY_UNHEARD);',
+                     'JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,'):
             self.assertIn(name, header)
         # 0065: both native calls return through the strict answer, and its
         # include takes a blank line's place.

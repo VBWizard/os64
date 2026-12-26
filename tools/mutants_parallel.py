@@ -75,6 +75,12 @@ one that allocates without end, or a harness reading back a log, is ended at
 the second; either reads as a failed case or as "no verdict", and the run
 goes on. The first line of a run says which ceilings it has.
 
+A HARNESS THAT FAILS IS NOT A QUIET RUN. A mutant's call that ends with an
+exit status other than 0 or 1 and no verdict line (a harness whose own build
+failed, or one ended by a signal) is reported as no verdict with that status,
+and the summary prints the last lines it wrote, so a harness broken for every
+mutant shows why, under every name.
+
 NOTHING A CALL STARTS OUTLIVES IT. Each baseline suite and each mutant's
 harness call runs in a process-ID namespace of its own (CONTAIN), as the
 child of a shell that is the namespace's first process; when the call ends
@@ -429,20 +435,26 @@ def work(job):
                 if code != 0:
                     o.write(f'BASELINE FAILED ({code}): {suite} (see {logs / "baseline.log"}; '
                             f'the copy is kept)\n')
-                    return harness, k, names, None, {}
-        seconds = {}
+                    return harness, k, names, None, {}, {}
+        seconds, failed = {}, {}
         for name in names:
             o.flush()
             began = time.monotonic()
-            bounded([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)], root, env, o)
+            at = o.tell()
+            code = bounded([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)], root, env, o)
             seconds[name] = time.monotonic() - began
+            o.flush()
+            if isinstance(code, int) and code not in (0, 1):
+                with (root / 'out.txt').open() as r:
+                    r.seek(at)
+                    failed[name] = (code, r.read().splitlines()[-12:])
     text = (root / 'out.txt').read_text()
     kept = out / 'logs' / root.name
     kept.parent.mkdir(exist_ok=True)
     shutil.move(str(logs), str(kept))
     shutil.move(str(root / 'out.txt'), str(kept / 'out.txt'))
     discard(root)
-    return harness, k, names, text, seconds
+    return harness, k, names, text, seconds, failed
 
 
 jobs = [job for spec in args.harnesses for job in plan(spec)]
@@ -459,13 +471,13 @@ print(f'mutants_parallel: {sum(len(j[2]) for j in jobs)} mutants, {len(jobs)} wo
 print(f'mutants_parallel: no file past {args.file_mib} MiB; '
       + (f'no worker past {args.memory_gib} GiB of memory' if MEMORY_CAPPED else
          'NO MEMORY CEILING (systemd-run --user --scope does not work here)'), flush=True)
-verdicts, broken, took = {}, [], {}
+verdicts, broken, took, broken_harness = {}, [], {}, []
 # Not a `with`: leaving one waits for every worker, and a worker whose call a
 # Ctrl-C ended would start its next one. os._exit ends the workers instead,
 # and with them (CONTAIN's parent-death signal) any call one had started.
 pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs))
 try:
-    for harness, k, names, text, seconds in pool.map(work, jobs):
+    for harness, k, names, text, seconds, failed in pool.map(work, jobs):
         for name, t in seconds.items():
             took[harness, name] = t
         if text is None:
@@ -478,6 +490,10 @@ try:
             if name in mine:
                 verdicts[harness, name] = verdict
         for name in names:
+            if (harness, name) not in verdicts and name in failed:
+                code, tail = failed[name]
+                verdicts[harness, name] = f'no verdict, the harness exited {code}'
+                broken_harness.append((f'{harness[:-3]} {name}', code, tail))
             verdicts.setdefault((harness, name), 'no verdict')
 except KeyboardInterrupt:
     print(f'\nmutants_parallel: STOPPED by Ctrl-C, with no summary; the copies of the workers it stopped and '
@@ -506,4 +522,8 @@ for harness in sorted({h for h, _ in took}):
             print(f'SLOW: {h[:-3]} {n}: {t:.0f} s, {t / median:.0f}x the harness median of {median:.0f} s')
 for b in broken:
     print(f'BASELINE FAILED, not run: {b}')
+for what, code, tail in broken_harness:
+    print(f'NO VERDICT: {what}: the harness exited {code} without one; its last lines:')
+    for t in tail:
+        print(f'    {t}')
 sys.exit(0 if caught == len(verdicts) else 1)

@@ -628,3 +628,20 @@ the ABI identifier stays. Covered by the runtime host suite's heap case
 (the counter against the walk after churn and after a collection, a large
 block both ways, and the remainder at every teardown) and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0069 turns `JS_GetPropertyInternal`'s `throw_ref_error` into flags:
+bit 0 (`JS_GET_PROPERTY_THROW_REF_ERROR`) is upstream's meaning, so every
+caller passing 0, 1, `FALSE` or the interpreter's `opcode -
+OP_get_var_undef` passes the same thing, and bit 1
+(`JS_GET_PROPERTY_UNHEARD`) skips patch 0008's hearing at the end of the
+walk. It is read nowhere else: the inline field read's hearing is a
+separate site no flag reaches, and a getter, an exotic object's
+`get_property` (whose call upstream already marks as not passing the
+flag) or a proxy's trap is called with lookups of its own, so only the
+lookup the flag was passed to goes unheard. `JS_GetPropertyUnheard`
+(inline) and `JS_GetPropertyStrUnheard` (beside `JS_GetPropertyStr`) pass
+it. The prototype's parameter type changes from `JS_BOOL` to `int`, both
+`int`, so no caller and no ABI changes. Covered by the DOM host suite's
+member-miss cases (a platform object handed as a dictionary is not heard
+for the dictionary's members; a getter on it reading a missing member of
+another platform object is) and pinned by `tools/test_js_prepare.py`.

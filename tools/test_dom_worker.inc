@@ -208,6 +208,8 @@ static void dom_worker_cases(void)
         "assert(PerformanceObserver.supportedEntryTypes.join()==='mark,measure');"
         "performance.mark('m');assert(performance.getEntries().length===1,'no navigation entry');"
         "assert(typeof DOMRect==='function'&&typeof DOMRectList==='undefined');"
+        "assert(typeof DataTransfer==='undefined'&&typeof DataTransferItemList==='undefined'&&"
+        "typeof DataTransferItem==='undefined'&&typeof HTMLFrameElement==='undefined','Chrome\\'s worker has none');"
         "assert(isSecureContext===true&&origin==='https://page.test');"
         "globalThis.heard=[];"
         "addEventListener('x',function(e){heard.push(e.type+':'+(e.target===globalThis))});"

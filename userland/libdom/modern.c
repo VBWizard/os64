@@ -71,6 +71,8 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"HTMLIFrameElement", NULL}, d_frames_install, NULL},
     /* HTML § 4.8's object and embed, after the interfaces row likewise. */
     {(const char *const[]){"HTMLObjectElement", "HTMLEmbedElement", NULL}, d_embedded_install, NULL},
+    /* HTML § 16.3's frame and frameset, after the interfaces row likewise. */
+    {(const char *const[]){"HTMLFrameElement", "HTMLFrameSetElement", NULL}, d_frameset_install, NULL},
     /* AUDIO_YONDER.md: the media element, after the interfaces row, whose
      * HTMLElement its interface inherits; the media events' handlers on
      * window with it; HTMLVideoElement, which plays sound and no picture
@@ -140,6 +142,10 @@ static const DModernRow kModern[] = {
     /* After the blob row, whose Blobs it reads; its events are the XHR
      * row's ProgressEvents. */
     {(const char *const[]){"FileReader", NULL}, d_file_reader_install, kSame},
+    /* After the blob row, whose FileList a DataTransfer's files is; a
+     * window's alone, as Chrome's workers have none. */
+    {(const char *const[]){"DataTransfer", "DataTransferItemList", "DataTransferItem", NULL}, d_data_transfer_install,
+     NULL},
     {(const char *const[]){"opener", "closed", "clientInformation", "isSecureContext", "frameElement", "origin",
                            "crossOriginIsolated", "originAgentCluster", "close", "moveTo", "moveBy", "resizeTo",
                            "resizeBy", "captureEvents", "releaseEvents", "queueMicrotask", "open", "ononline",
