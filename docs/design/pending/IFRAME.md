@@ -735,7 +735,8 @@ so once; one refused after restaging its sheets keeps the new table and
 the requests it made and gives up its tree and cascade, which name the old
 table's sheets, so it draws nothing until a layout of it succeeds. A laid-out frame's sheet table
 is restaged at its next layout, the old table kept until the new cascade
-replaces the one naming its sheets. That wait is sound only where the
+replaces the one naming its sheets; a document moved only in its elements'
+state bits names the same sheets and keeps its table (HOVER.md § 4). That wait is sound only where the
 layout is sure to come: a frame no layout is sure to reach (`frame_stalled`:
 its box absent or empty, or a frame round it with no tree, no box, or its
 layout refused at what it reads now) is restaged at once and gives up its
@@ -1275,7 +1276,17 @@ there either), and follows no drag: a primary press in a frame is held
 for its release alone (`frame_press_hold`, `s_press_page`), the click
 the frame's when the release is on the node pressed, and a move saying
 no button is down lets the press go. Every press in both inputs is let
-go through one function (`press_let_go`). THE FOCUSED DOCUMENT
+go through one function (`press_let_go`). `:hover` AND `:active` FOLLOW THE
+SAME LEVELS (HOVER.md § 3): the frame's element matches `:hover` in its
+parent while the pointer is in the frame, and `:active` while a press made
+in the frame is held, wherever it is dragged. A frame of ANOTHER ORIGIN does
+the same, which is where yonder parts from Chrome: Chrome 159 keeps such a
+frame in another process, so its parent goes on matching what the pointer
+was over before it entered, the frame's element matches neither, and a frame
+the pointer was dragged out of keeps its states after the release (frames-f3
+kit, `click/reports/chrome-h1f2-20261225-160330`). yonder has one process,
+and does for every frame what HTML describes and Chrome's same-origin frames
+do. THE FOCUSED DOCUMENT
 (`s_focus_page`) moves to a document when an unprevented primary press
 lands in it, in both inputs (a cancelled `mousedown` and a press of
 another button leave it where it was), and to a control's document when

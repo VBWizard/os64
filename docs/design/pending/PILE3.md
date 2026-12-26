@@ -2298,8 +2298,9 @@ never a computed style. When transitions are built, a read N2 answers must
 leave a checkpoint of the judged elements' inline styles (or restyle them),
 so that the before-change style is the one at the read.
 
-What starts transitions in yonder today is almost nothing. `:hover`
-never matches (libgarb's `P_USER_ACTION`); scripts are off unless the
+(As this was written; transitions are TRANSITIONS.md's now, and `:hover`
+HOVER.md's.) What starts transitions in yonder is almost nothing. `:hover`
+never matches; scripts are off unless the
 person turns them on; a resize or a zoom remains. The census's
 transitions are on elements a hover restyles — a third of them at the
 least — and name the properties a hover changes (§ What the pages ask);
@@ -2312,7 +2313,7 @@ the perf slice.
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| Transitions, and `:hover` with them | § Transitions: their trigger is hover, and hover is a restyle and a layout per move | the perf slice: they are the slice after it (Chris, 10/14: "as long as we don't forget") |
+| ~~Transitions, and `:hover` with them~~ **PAID 2026-12-21** (transitions, TRANSITIONS.md) **and 2026-12-26** (`:hover` and `:active`, HOVER.md) | — | — |
 | ~~The animation events and the Web Animations API~~ **PAID 2026-11-09** (WEB_ANIMATIONS.md slices A, B1 and B2: `animate()`, `getAnimations()` with `CSSAnimation`, and the four CSS animation events) | — | — |
 | `animation-composition`, `animation-timeline` (scroll-driven), `animation-range`, view transitions | newer levels. GitHub writes `animation-timeline: scroll(self)` 15 times, outside `@supports`, on animations of no duration that set custom properties: run on the clock they end as they start and show nothing, as in a browser without scroll timelines | a page that runs on scroll |
 | `display` in a keyframe | ignored: an animated display builds and unbuilds boxes, and browsers began animating it only lately | a page that animates it |

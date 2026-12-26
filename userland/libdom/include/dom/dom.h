@@ -1696,7 +1696,7 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
  * inert) is let go with its `blur` and `focusout`, and a removal no
  * script's verb answered is answered, as one task (`*ran`); one that stays
  * has :focus-within recorded again along the flat tree as it stands. It
- * judges again only when the document moved beyond its focus bits or the
+ * judges again only when the document moved beyond its state bits or the
  * style generation moved (os64_dom_set_style_generation). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* Whether the focus step has work for the next rendering update: a removal

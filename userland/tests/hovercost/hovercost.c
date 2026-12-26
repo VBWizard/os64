@@ -1,7 +1,7 @@
 // hovercost — what a pointer move costs libgarb's update: the bits it turns
 // on the elements it enters and leaves, a style sheet that reads them, and
-// garb_cascade_update. FOCUS_WITHIN stands for the pointer's bit, which is
-// read through the same gate (cascade.c mark_state).
+// garb_cascade_update. A libgarb without the pointer's bit is timed by
+// FOCUS_WITHIN, read through the same gate (cascade.c mark_state).
 //
 //   hovercost            every row, the best of 5 rounds
 //   hovercost N          the best of N rounds (1 to 99)
@@ -28,7 +28,13 @@
 #include "os64/proc.h"
 #include "os64/str.h"
 
+#ifdef OS64_HTML_STATE_HOVER
+#define BIT          OS64_HTML_STATE_HOVER
+#define READS        ":hover"
+#else
 #define BIT          OS64_HTML_STATE_FOCUS_WITHIN
+#define READS        ":focus-within"
+#endif
 #define DEEP         30
 #define PARAGRAPHS   300
 #define MENUS        8
@@ -202,11 +208,11 @@ static void tower_row(const char *label, int n, const char *before, const char *
     r = (Row){0};
     start(&s_sheet, "");
     for (int i = 0; i < others; i++) {
-        os64_snprintf(b, sizeof(b), ".z%d:focus-within %s{color:red}", i, right);
+        os64_snprintf(b, sizeof(b), ".z%d" READS " %s{color:red}", i, right);
         put(&s_sheet, b);
     }
     for (int i = 0; i < n; i++) {
-        os64_snprintf(b, sizeof(b), "%s%d%s:focus-within %s{color:red}", before, i, after, right);
+        os64_snprintf(b, sizeof(b), "%s%d%s" READS " %s{color:red}", before, i, after, right);
         put(&s_sheet, b);
     }
     start(&s_page, "<!doctype html><html><body>");
@@ -255,11 +261,11 @@ int main(int argc, char **argv)
         return 1;
     }
     nav_row("nav none", ".item{display:none} a{color:blue}", rounds);
-    nav_row("nav subject", ".item{display:none} a{color:blue} a:focus-within{color:red} .menu:focus-within{background:#eee}",
+    nav_row("nav subject", ".item{display:none} a{color:blue} a" READS "{color:red} .menu" READS "{background:#eee}",
             rounds);
-    nav_row("nav child", ".item{display:none} a{color:blue} .menu:focus-within > .item{display:block}", rounds);
-    nav_row("nav desc", ".item{display:none} a{color:blue} .menu:focus-within .item a{color:red}", rounds);
-    nav_row("nav root", "html:focus-within body{background:#fff}", rounds);
+    nav_row("nav child", ".item{display:none} a{color:blue} .menu" READS " > .item{display:block}", rounds);
+    nav_row("nav desc", ".item{display:none} a{color:blue} .menu" READS " .item a{color:red}", rounds);
+    nav_row("nav root", "html" READS " body{background:#fff}", rounds);
     tower_row("1000 class", 1000, ".k", "", ".x", 0, 0, rounds);
     tower_row("1000 none", 1000, ".q", "", ".x", 0, 0, rounds);
     tower_row("100 class", 100, ".k", "", ".x", 0, 0, rounds);

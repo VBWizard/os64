@@ -15,15 +15,16 @@
 // page. Which sheets apply in which tree is the cascade's question, not
 // this file's.
 //
-// WHAT NEVER MATCHES, and why. The user-action pseudo-classes (:hover,
-// :active, :focus, :focus-within, :focus-visible), :target and
-// :indeterminate parse, and match nothing until a face restyles when they
-// change (GARB.md § Booked); only the user-action ones may follow a
-// pseudo-element. :checked reads the tree's `checked` attribute, so a
-// person's own tick, which lives in libpage's model, restyles nothing
-// until then either. :visited matches nothing by design, as in every
-// browser: a page must not learn where you have been from the colour of
-// its own links.
+// WHAT A PERSON'S INPUT TURNS. The user action pseudo-classes (:hover,
+// :active, :focus, :focus-within, :focus-visible) read the element's
+// OS64_HTML_STATE_* bits. They alone may follow a pseudo-element, and match
+// nothing there: the pseudo-element has no state of its own.
+//
+// WHAT NEVER MATCHES, and why. :target and :indeterminate parse and match
+// nothing (GARB.md § Booked). :checked reads the tree's `checked` attribute, so a
+// person's own tick, which lives in libpage's model, restyles nothing.
+// :visited matches nothing by design, as in every browser: a page must not
+// learn where you have been from the colour of its own links.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -57,8 +58,9 @@ typedef enum {
 // rule is dropped: one selector the engine does not know takes its
 // neighbours in the list with it. NULL too when memory ran out partway,
 // and then `owner` is marked incomplete: a list read short is neither
-// valid nor invalid. `quirks` is the document's mode, which
-// makes class and id names match without regard to case. `modern_off` is
+// valid nor invalid. `quirks` is the document's mode, which makes class and
+// id names match without regard to case, and a bare `:hover` or `:active`
+// match links alone (select.c links_alone). `modern_off` is
 // the Modern Web switch, off: `:defined` then matches every element.
 garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t *prelude,
                                        int32_t n, os64_html_quirks_t quirks, bool modern_off);
@@ -110,8 +112,8 @@ size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap)
 // :enabled and the two that read them), so its change can turn a match
 // anywhere under the element.
 // `state_subject`, `state_left`, `state_counted`, `state_has`: the
-// OS64_HTML_STATE_* bits the pseudo-classes that read them (:focus,
-// :focus-visible, :focus-within) read in a subject compound, so that a
+// OS64_HTML_STATE_* bits the user action pseudo-classes read, by where
+// they are read. In a subject compound, so that a
 // change of the bit turns only the element's own match; left of a
 // combinator, so that it can turn matches under the element or beside it,
 // which the readers of the bit's key reach (§ A READER); in an nth-child's
@@ -262,7 +264,7 @@ bool garb_has_subject_children_may_turn(const garb_anchor_t *anchor, const os64_
 // `checked`, `selected` and `type` for :checked, `required`, `readonly`
 // and `type` for :read-only and :read-write;
 // `disabled`, `lang`, `xml:lang` and `dir` read at an ancestor too, `up`);
-// the element state bits its focus pseudo-classes read (GARB_KEY_STATE,
+// the element state bits its user action pseudo-classes read (GARB_KEY_STATE,
 // garb_state_keys); those of the subjects of the :is(), :where() and :not()
 // it holds, and of the compounds holding it (`keys_from`; past as many as
 // are kept it reads every key, `keys_any`). GARB_READS_KEYS: it has keys and
