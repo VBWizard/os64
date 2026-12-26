@@ -7824,8 +7824,7 @@ static int64_t frame_reopen_prepare(void *opaque)
 // (Page.frame_asked, Page.frame_holders_cookies; the member's requester
 // goes), a javascript: address asked of the old document is forgotten
 // unless its code is what runs now (frame_js_reopened), it is no srcdoc
-// document
-// (Page.frame_srcdoc), so a reload loads that address and not the
+// document (Page.frame_srcdoc), so a reload loads that address and not the
 // iframe's `srcdoc`, nor a data: or blob: one (Page.frame_memory), its
 // encryption what it had until now (page_encrypted:
 // an inheriting document's from what it inherited from, an asked

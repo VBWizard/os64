@@ -473,6 +473,21 @@ static void frames_javascript_cases(void) {
     fjs_check(frames_js("note(ran)") && os64_streq(fjs_text("j", "x"), "pw") &&
               os64_streq(load_log(), "j,page,j,j,j,ran") && s_frames_js == 0 && load_count_true(load_root()),
               "frames javascript Oparentwritestr: the code never runs, and the writing's load comes");
+    /* And written after the code ran, before the frames' turn acted on
+     * what it left: the written document is the newer, so it stays. */
+    fjs_check(fjs_in_frame("k", "parent.document.getElementById('j').src='javascript:parent.T'"),
+              "frames javascript written after the run: frame k asks j for code");
+    frames_turn();
+    Page *left = frames_of(load_root(), "j");
+    for (int turn = 0; turn < 8 && left != NULL && !left->js_answered; turn++)
+        (void)script_turn();
+    fjs_check(left != NULL && left->js_answered, "frames javascript written after the run: the code left its string");
+    fjs_check(frames_js("var d=frames[0].document;d.open();d.write('<p id=x>later</p>');d.close()"),
+              "frames javascript written after the run: then the page writes j");
+    fload_settle();
+    fjs_check(os64_streq(fjs_text("j", "x"), "later") && os64_streq(load_log(), "j,page,j,j,j,ran,j") &&
+              s_frames_js == 0 && load_count_true(load_root()),
+              "frames javascript written after the run: the string navigates nothing, and the writing's load comes");
     load_drop();
 
     /* N (chrome_f37m.txt): the string's document keeps the fallback base
