@@ -1,0 +1,84 @@
+# What an object handed to eval stands for (Trusted Types' TrustedScript,
+# TRUSTED_TYPES.md § 3): ECMA-262's HostGetCodeForEval, as a runtime
+# callback. eval, direct or indirect, given an object asks the callback; a
+# string it answers is evaluated as that object's code, anything else it
+# answers returns the object unevaluated, and an exception it throws is
+# eval's. With no callback, and for every argument that is a string or not
+# an object, JS_EvalObject is upstream's. The Function constructor builds a
+# string from its arguments before it reaches JS_EvalObject, so it never
+# asks.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -378,6 +378,9 @@
+ 
+     JSInterruptHandler *interrupt_handler;
+     void *interrupt_opaque;
++    /* os64: what a non-string argument to eval stands for (JS_SetHostCodeForEval) */
++    JSHostCodeForEval *host_code_for_eval;
++    void *host_code_for_eval_opaque;
+ 
+     JSHostPromiseRejectionTracker *host_promise_rejection_tracker;
+     void *host_promise_rejection_tracker_opaque;
+@@ -2638,6 +2641,13 @@
+     rt->interrupt_opaque = opaque;
+ }
+ 
++/* os64 */
++void JS_SetHostCodeForEval(JSRuntime *rt, JSHostCodeForEval *cb, void *opaque)
++{
++    rt->host_code_for_eval = cb;
++    rt->host_code_for_eval_opaque = opaque;
++}
++
+ void JS_SetCanBlock(JSRuntime *rt, BOOL can_block)
+ {
+     rt->can_block = can_block;
+@@ -41339,13 +41349,28 @@
+ static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,
+                              JSValueConst val, int flags, int scope_idx)
+ {
+-    JSValue ret;
++    JSValue ret, code;
+     const char *str;
+     size_t len;
+ 
+-    if (!JS_IsString(val))
+-        return JS_DupValue(ctx, val);
+-    str = JS_ToCStringLen(ctx, &len, val);
++    if (!JS_IsString(val)) {
++        /* os64: HostGetCodeForEval. The host may say an object stands for
++           code (a TrustedScript's text); anything else it answers, and any
++           object with no host, is returned unevaluated as upstream does. */
++        if (!JS_IsObject(val) || !ctx->rt->host_code_for_eval)
++            return JS_DupValue(ctx, val);
++        code = ctx->rt->host_code_for_eval(ctx, val, ctx->rt->host_code_for_eval_opaque);
++        if (JS_IsException(code))
++            return code;
++        if (!JS_IsString(code)) {
++            JS_FreeValue(ctx, code);
++            return JS_DupValue(ctx, val);
++        }
++        str = JS_ToCStringLen(ctx, &len, code);
++        JS_FreeValue(ctx, code);
++    } else {
++        str = JS_ToCStringLen(ctx, &len, val);
++    }
+     if (!str)
+         return JS_EXCEPTION;
+     ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", flags, scope_idx);
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1351,6 +1351,13 @@
+ /* return != 0 if the JS code needs to be interrupted */
+ typedef int JSInterruptHandler(JSRuntime *rt, void *opaque);
+ void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, void *opaque);
++/* os64: HostGetCodeForEval. eval (direct or indirect) given an object
++   asks this callback first: a string it answers is evaluated as the code
++   the object stands for; JS_UNDEFINED (or any other non-string) leaves the
++   object returned unevaluated, as with no callback; JS_EXCEPTION throws.
++   With no callback set, eval behaves as upstream's. */
++typedef JSValue JSHostCodeForEval(JSContext *ctx, JSValueConst obj, void *opaque);
++void JS_SetHostCodeForEval(JSRuntime *rt, JSHostCodeForEval *cb, void *opaque);
+ /* if can_block is TRUE, Atomics.wait() can be used */
+ void JS_SetCanBlock(JSRuntime *rt, JS_BOOL can_block);
+ /* select which debug info is stripped from the compiled code */

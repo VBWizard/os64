@@ -1567,6 +1567,23 @@ descriptor through the hook, and so make it.
 
 A delete removes it unasked.
 
+### What an object handed to eval stands for (patch 0071)
+
+`JS_SetHostCodeForEval(rt, callback, opaque)` is ECMA-262's
+HostGetCodeForEval, for the whole runtime. eval, direct or indirect,
+handed an object asks the callback, in the realm whose eval runs:
+- a string it answers is evaluated as the object's code, exactly as that
+  string handed to the same eval would be, direct eval's scope included;
+- any other value it answers, JS_UNDEFINED among them, gives the object
+  back unevaluated, as upstream does for every object;
+- an exception it throws is eval's.
+
+A string, and a primitive that is not one, are never asked about. Nor is
+anything handed to the Function constructor, which makes one string of
+its arguments before it compiles. The callback may run script. Passing
+NULL takes it away, and eval is upstream's again. With no callback the
+patch changes nothing.
+
 ### Explicit browser questions and listings
 
 Patch 0063 adds to the census of a script's lookups a census of its

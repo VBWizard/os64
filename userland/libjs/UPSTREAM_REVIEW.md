@@ -669,3 +669,15 @@ engine update:
   way too.
 If an update adds an id of upstream's own, changes the encoding, or gives
 the recheck another job, the patch is rebased by hand.
+
+Patch 0071 adds `JS_SetHostCodeForEval`, a runtime callback that
+`JS_EvalObject` asks when its argument is an object, and two runtime
+fields beside the interrupt handler's. The branch it takes is the one
+where upstream returns a non-string unevaluated, and with no callback that
+branch is upstream's two lines unchanged. To be re-read at every engine
+update: upstream adding a HostGetCodeForEval of its own (the dynamic code
+brand checks proposal) replaces this patch; `JS_EvalObject` gaining
+callers that are not eval would hand them the host's answer too; and the
+Function constructor starting to pass its arguments uncoerced would let it
+ask. Covered by `tools/test_js_runtime_host.c`'s eval code cases, both
+ways, and pinned by `tools/test_js_prepare.py`.
