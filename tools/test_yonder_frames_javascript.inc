@@ -20,14 +20,20 @@ static const char *fjs_text(const char *frame, const char *id) {
     return frames_text_in(frames_of(load_root(), frame), id);
 }
 
-/* The page's frame `id`, and a task of its document running `code`, then
- * the turns until nothing moves. */
-static bool fjs_in_frame(const char *id, const char *code) {
-    char address[2048];
-    Page *c = frames_of(load_root(), id);
-    snprintf(address, sizeof(address), "javascript:void(function(){%s}())", code);
-    bool queued = c != NULL && yonder_scripts_address(page_host(c), address, NULL);
-    return queued && script_turn();
+/* Whether the page's record holds `line`, all of it rendered. */
+static bool fjs_record_has(const char *line) {
+    static char record[256 * 1024];
+    yonder_diag_render(frames_diag(load_root()), record, sizeof(record));
+    return strstr(record, line) != NULL;
+}
+
+/* A check of the frame whose id is `frame`; a failure shows what it saw. */
+static void fjs_check(bool ok, const char *frame, const char *name) {
+    check(ok, name);
+    if (ok) return;
+    const Page *c = frames_of(load_root(), frame);
+    printf("  heard '%s'; %s: %s, x '%s', r '%s', asked %d\n", load_log(), frame, c != NULL ? c->way.url : "(none)",
+           frames_text_in(c, "x"), frames_text_in(c, "r"), (int)s_frames_js);
 }
 
 /* The birth table (K21, J7): a frame born with a javascript: address
@@ -43,9 +49,8 @@ static void fjs_birth(const char *sandbox, const char *address, const char *log,
     Page *j = frames_of(load_root(), "j");
     snprintf(name, sizeof(name), "frames javascript birth: %s", what);
     bool ok = j != NULL && j->loaded && os64_streq(load_log(), log) && os64_streq(frames_text_in(j, "x"), x) &&
-              (line == NULL || frames_record_has(line)) && load_count_true(load_root()) && s_frames_js == 0;
-    check(ok, name);
-    if (!ok) printf("  heard %s, x '%s'\n", load_log(), frames_text_in(j, "x"));
+              (line == NULL || fjs_record_has(line)) && load_count_true(load_root()) && s_frames_js == 0;
+    fjs_check(ok, "j", name);
     load_drop();
 }
 
@@ -83,13 +88,13 @@ static void frames_javascript_cases(void) {
     fload_settle();
     check(frames_js("var j=document.getElementById('j');j.contentWindow.g=1;j.src='javascript:parent.S';"
                     "note(j.contentDocument.getElementById('x')?'new':'old')") &&
-          os64_streq(load_log(), "j,page,old"),
+          os64_streq(load_log(), "page,old"),
           "frames javascript J13: in the setting task the frame's body is still the old one");
     fload_settle();
     Page *j = frames_of(load_root(), "j");
     check(j != NULL && os64_streq(frames_text_in(j, "x"), "hi") && os64_streq(j->way.url, "about:blank") &&
           !j->frame_origin.opaque && os64_streq(j->frame_origin.host, "fixture.test") &&
-          os64_streq(load_log(), "j,page,old,j") && load_count_true(load_root()) && s_frames_js == 0,
+          os64_streq(load_log(), "page,old,j") && load_count_true(load_root()) && s_frames_js == 0,
           "frames javascript J1: the string is the frame's document, about:blank of the page's origin, one load more");
     check(os64_streq(fjs_text("j", "r"), "http://fixture.test/p|undefined"),
           "frames javascript K1: its script runs, in a new window, its referrer the page's address");
@@ -103,12 +108,12 @@ static void frames_javascript_cases(void) {
         check(frames_js(code), "frames javascript J3: the page sets a javascript: address");
         fload_settle();
         snprintf(name, sizeof(name), "frames javascript J3/J4: %s navigates nothing, and no load", nots[i]);
-        check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "j,page,old,j") && s_frames_js == 0,
+        check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "page,old,j") && s_frames_js == 0,
               name);
     }
     check(frames_js("document.getElementById('j').src='javascript:parent.E'"), "frames javascript J3e: set ''");
     fload_settle();
-    check(os64_streq(fjs_text("j", "x"), "") && os64_streq(load_log(), "j,page,old,j,j"),
+    check(os64_streq(fjs_text("j", "x"), "") && os64_streq(load_log(), "page,old,j,j"),
           "frames javascript J3e: an empty string is an empty document, one load more");
     /* J11: the string is UTF-8. */
     check(frames_js("document.getElementById('j').src='javascript:parent.U'"), "frames javascript J11: set U");
@@ -162,7 +167,7 @@ static void frames_javascript_cases(void) {
           "frames javascript J6: the page sets a cross-origin frame's src to javascript:");
     fload_settle();
     check(os64_streq(fjs_text("b", "x"), "b") && os64_streq(load_log(), "b,page") && s_frames_js == 0 &&
-          !frames_record_has("javascript: address"),
+          !fjs_record_has("javascript: address"),
           "frames javascript J6: a cross-origin frame's src runs nothing, loads nothing and says nothing");
     check(frames_js("var w=frames[0];try{w.location.href='javascript:void 0'}catch(e){note(e.name)}"
                     "try{w.location.href='JavaScript:void 0'}catch(e){note(e.name)}"
@@ -186,7 +191,7 @@ static void frames_javascript_cases(void) {
     check(frames_js("document.getElementById('j').src='javascript:parent.T'"),
           "frames javascript R3: then the page asks j for T, before j's turn");
     fload_settle();
-    check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "j,page,j") && s_frames_js == 0,
+    check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "page,j") && s_frames_js == 0,
           "frames javascript R3: the first commits, the second is dropped");
     /* R3b (K17 across tasks): a navigation that begins while the code
      * waits cancels it: it never runs. */
@@ -198,7 +203,7 @@ static void frames_javascript_cases(void) {
           "frames javascript R3b: then the page sends j to a.html, before j's turn");
     fload_settle();
     check(frames_js("note(ran)") && os64_streq(fjs_text("j", "x"), "a") &&
-          os64_streq(load_log(), "j,page,j,j,not run") && s_frames_js == 0 && load_count_true(load_root()),
+          os64_streq(load_log(), "page,j,j,not run") && s_frames_js == 0 && load_count_true(load_root()),
           "frames javascript R3b: the code never runs, and the frame ends on a.html");
     load_drop();
 
@@ -210,14 +215,14 @@ static void frames_javascript_cases(void) {
     check(frames_js("var j=document.getElementById('j');j.src='javascript:parent.S';j.src='javascript:parent.T'"),
           "frames javascript J15: two sets in one task");
     fload_settle();
-    check(os64_streq(fjs_text("j", "x"), "two") && os64_streq(load_log(), "j,page,j"),
+    check(os64_streq(fjs_text("j", "x"), "two") && os64_streq(load_log(), "page,j"),
           "frames javascript J15: yonder performs the last set of the task");
     check(frames_js("var j=document.getElementById('j');j.src=\"javascript:parent.ran='ran';parent.T\";"
                     "j.src='a.html'"),
           "frames javascript K17: javascript: then a.html in one task");
     fload_settle();
     check(frames_js("note(ran)") && os64_streq(fjs_text("j", "x"), "a") &&
-          os64_streq(load_log(), "j,page,j,j,not run"),
+          os64_streq(load_log(), "page,j,j,not run"),
           "frames javascript K17: the code never runs, and the frame ends on a.html");
     load_drop();
 
@@ -234,11 +239,11 @@ static void frames_javascript_cases(void) {
     fload_settle();
     j = frames_of(load_root(), "j");
     check(j != NULL && j->load != NULL && s_frames_js == 0 && frames_js("note(ran)") &&
-          os64_streq(load_log(), "j,page,ran"),
+          os64_streq(load_log(), "page,ran"),
           "frames javascript Q1: the code runs, its string dropped for the load in hand");
     s_frames_slow_url = NULL;
     fload_settle();
-    check(os64_streq(fjs_text("j", "x"), "slow") && os64_streq(load_log(), "j,page,ran,j"),
+    check(os64_streq(fjs_text("j", "x"), "slow") && os64_streq(load_log(), "page,ran,j"),
           "frames javascript Q1: the frame ends on the load's document");
     load_drop();
 
@@ -250,7 +255,7 @@ static void frames_javascript_cases(void) {
     check(frames_js("document.getElementById('j').src=\"javascript:parent.ran='ran';frameElement.remove();parent.T\""),
           "frames javascript K18: the code removes its own frame");
     fload_settle();
-    check(frames_js("note(ran)") && frames_of(load_root(), "j") == NULL && os64_streq(load_log(), "j,page,ran") &&
+    check(frames_js("note(ran)") && frames_of(load_root(), "j") == NULL && os64_streq(load_log(), "page,ran") &&
           s_frames_js == 0 && load_count_true(load_root()),
           "frames javascript K18: it ran, the frame is gone and its string with it");
     load_drop();
@@ -259,7 +264,7 @@ static void frames_javascript_cases(void) {
     check(frames_js("document.getElementById('j').src=\"javascript:location.href='a.html';parent.T\""),
           "frames javascript K19: the code sends its frame to a.html, then answers a string");
     fload_settle();
-    check(os64_streq(fjs_text("j", "x"), "a") && os64_streq(load_log(), "j,page,j") && s_frames_js == 0,
+    check(os64_streq(fjs_text("j", "x"), "a") && os64_streq(load_log(), "page,j") && s_frames_js == 0,
           "frames javascript K19: the frame ends on a.html, the string dropped");
     load_drop();
 
@@ -283,7 +288,7 @@ static void frames_javascript_cases(void) {
     fload_settle();
     check(frames_js("frames[0].location.assign('javascript:parent.S')"), "frames javascript Q4: a same-origin assign");
     fload_settle();
-    check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "j,page,j"),
+    check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "page,j"),
           "frames javascript Q4: a same-origin assign() to javascript: runs and commits");
     load_drop();
 
@@ -298,7 +303,7 @@ static void frames_javascript_cases(void) {
     fload_settle();
     j = frames_of(load_root(), "j");
     check(j != NULL && j->loaded && os64_streq(frames_text_in(j, "x"), "") && s_frames_js == 0 &&
-          frames_record_has("FAILED navigation: not run: this page's scripts have stopped") &&
+          fjs_record_has("FAILED navigation: not run: this page's scripts have stopped") &&
           !yonder_scripts_alive(page_scripts(load_root())),
           "frames javascript (d): the page's scripts stopped, nothing runs and the record says so");
     load_drop();
@@ -308,7 +313,7 @@ static void frames_javascript_cases(void) {
     frames_scripts_settle();
     j = frames_of(&g.page, "j");
     check(j != NULL && j->loaded && os64_streq(frames_text_in(j, "x"), "") && s_frames_js == 0 &&
-          !frames_record_has("javascript"),
+          !fjs_record_has("javascript"),
           "frames javascript (d): scripts off, nothing runs and nothing is said");
     frames_load_drop();
 
