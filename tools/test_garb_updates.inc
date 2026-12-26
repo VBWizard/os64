@@ -2004,7 +2004,7 @@ static void update_state_gate(void)
     rd_end(&r,"state gate: a read left of a combinator marks the subtree",3,"row l a",-1);
     rd_begin(&r,"input:focus + p, .row:focus-within ~ .row{color:red}",ST_FORM);
     st_set(&r,"row",OS64_HTML_STATE_FOCUS_WITHIN);
-    rd_end(&r,"state gate: a read before `~` marks the siblings after too",-1,"row row2",-1);
+    rd_end(&r,"state gate: a read before `~` marks the siblings after, not the element",1,"row2",-1);
     rd_begin(&r,"form:has(input:focus){color:red}",ST_FORM);
     st_set(&r,"a",OS64_HTML_STATE_FOCUS);
     rd_end(&r,"state gate: a read inside :has() climbs to the anchor",-1,"f",-1);
@@ -2066,9 +2066,235 @@ static void update_state_gate(void)
     update_check(live==baseline,"state gate: the fixtures release what they hold");
 }
 
+// A STATE BIT READ LEFT OF A COMBINATOR (cascade.c mark_state, H0): the
+// bit is a key of the readers, so its move marks the reach of each reader
+// whose filters pass at the element, and nothing where none passes. The
+// counts pin what each shape marks; every case is also checked against a
+// fresh cascade's winners (rd_end). FOCUS_WITHIN stands for any bit.
+#define H0_MENU "<main id=m><div id=menu class=menu data-open><p id=item class=item></p><p id=i2></p></div>" \
+                "<div id=other><p id=o1 class=item></p></div></main>"
+#define H0_SIB "<div id=row><p id=a class=a></p><p id=b></p><p id=c></p></div>"
+#define H0_W OS64_HTML_STATE_FOCUS_WITHIN
+// The bit on at `id` and the update taken, so the case's own move is off.
+static void h0_on_first(RdCase *r, const char *id, uint8_t bits)
+{
+    st_set(r,id,bits);
+    update_check(garb_cascade_update(r->c),"left state: the bit's first move updates");
+    r->prior=garb_cascade_updates(r->c);
+}
+static void h0_case(const char *css, const char *body, const char *turn, uint8_t bits, bool off, int marked,
+                    const char *yes, const char *what)
+{
+    RdCase r;
+    rd_begin(&r,css,body);
+    if(off) { h0_on_first(&r,turn,bits); bits=0; }
+    st_set(&r,turn,bits);
+    rd_end(&r,what,marked,yes,-1);
+}
+static void update_state_left(void)
+{
+    size_t baseline=live;
+    // Row 1: the descendant shape, by class.
+    h0_case(".menu:focus-within .item{color:red}",H0_MENU,"m",H0_W,false,0,NULL,
+            "left state: an element the reader's filter turns away marks nothing");
+    h0_case(".menu:focus-within .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: the reader's element marks its subtree");
+    h0_case(".menu:focus-within .item{color:red}",H0_MENU,"menu",H0_W,true,3,"item",
+            "left state: the bit turning off marks what turning on does");
+    // Row 2: `>` reaches as a descendant does.
+    h0_case(".menu:focus-within > .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: a child combinator marks the subtree");
+    h0_case(".menu:focus-within > .item{color:red}",H0_MENU,"m",H0_W,false,0,NULL,
+            "left state: a child combinator's reader filters too");
+    // Rows 3 to 5: the sibling reaches, and never the element's subtree.
+    h0_case(".a:focus-within + p{color:red}",H0_SIB,"a",H0_W,false,1,"b",
+            "left state: `+` marks the next sibling alone");
+    h0_case(".a:focus-within + p{color:red}",H0_SIB,"a",H0_W,true,1,"b",
+            "left state: `+` turning off marks the next sibling alone");
+    h0_case(".a:focus-within + p{color:red}",H0_SIB,"b",H0_W,false,0,NULL,
+            "left state: `+` from an element the filter turns away marks nothing");
+    h0_case(".a:focus-within ~ p{color:red}",H0_SIB,"a",H0_W,false,2,"b c",
+            "left state: `~` marks the following siblings");
+    h0_case(".a:focus-within + p ~ p{color:red}",H0_SIB,"a",H0_W,false,2,"c",
+            "left state: a `+` chain marks the following siblings");
+    // Row 6: the bit inside :not(), filtered by the holder, both ways.
+    h0_case(".menu:not(:focus-within) .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: :not() of the bit marks under its holder's filter");
+    h0_case(".menu:not(:focus-within) .item{color:red}",H0_MENU,"menu",H0_W,true,3,"item",
+            "left state: :not() of the bit turning off marks the same");
+    h0_case(".menu:not(:focus-within) .item{color:red}",H0_MENU,"other",H0_W,false,0,NULL,
+            "left state: :not() of the bit: an element its holder turns away marks nothing");
+    // Row 6b: a :not() whose subject's filters are not kept is bare.
+    h0_case(":not(.menu:focus-within) .item{color:red}",H0_MENU,"other",H0_W,false,2,NULL,
+            "left state: a bare :not() holder marks every element's subtree");
+    // Row 7: each :is() alternative a reader with its own filter.
+    h0_case(":is(.menu:focus-within, .zzz:focus-within) .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: an :is() alternative's reader marks under its filter");
+    h0_case(":is(.menu:focus-within, .zzz:focus-within) .item{color:red}",H0_MENU,"other",H0_W,false,0,NULL,
+            "left state: :is() alternatives turn away what no alternative's filter passes");
+    // Row 7b: the bit beside an :is(): each alternative reads the holder's
+    // keys with its own filter (the attribute path's rule), so it filters.
+    h0_case(":is(.menu, .zzz):focus-within .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: the bit beside an :is() marks under an alternative's filter");
+    h0_case(":is(.menu, .zzz):focus-within .item{color:red}",H0_MENU,"other",H0_W,false,0,NULL,
+            "left state: the bit beside an :is() turns away what no alternative passes");
+    // Row 8b: the bit beside a :has().
+    h0_case(".menu:focus-within:has(.item) .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: the bit beside a :has() marks under the compound's filter");
+    h0_case(".menu:focus-within:has(.item) .item{color:red}",H0_MENU,"other",H0_W,false,0,NULL,
+            "left state: the bit beside a :has() turns away what the filter does");
+    // Row 15: a bare compound marks every element's subtree.
+    h0_case(":focus-within .item{color:red}",H0_MENU,"other",H0_W,false,2,"o1",
+            "left state: a bare reader marks the subtree wherever the bit moves");
+    h0_case("*:focus-within .item{color:red}",H0_MENU,"other",H0_W,false,2,"o1",
+            "left state: `*` is no filter");
+    // Rows a1 to a3: the type, id and attribute filters (row 1 is the class).
+    h0_case("div:focus-within p{color:red}",H0_MENU,"menu",H0_W,false,3,"item i2",
+            "left state: a type filter passes its element");
+    h0_case("div:focus-within p{color:red}",H0_MENU,"m",H0_W,false,0,NULL,
+            "left state: a type filter turns away another element");
+    h0_case("DIV:focus-within p{color:red}",H0_MENU,"menu",H0_W,false,3,"item i2",
+            "left state: a type filter folds case in an HTML document");
+    h0_case("#menu:focus-within .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: an id filter passes its element");
+    h0_case("#menu:focus-within .item{color:red}",H0_MENU,"other",H0_W,false,0,NULL,
+            "left state: an id filter turns away another element");
+    h0_case("[data-open]:focus-within .item{color:red}",H0_MENU,"menu",H0_W,false,3,"item",
+            "left state: an attribute filter passes its element");
+    h0_case("[data-open]:focus-within .item{color:red}",H0_MENU,"other",H0_W,false,0,NULL,
+            "left state: an attribute filter turns away another element");
+    // Row b: a reader in the middle consults no compound to its left, so
+    // a `.menu` outside any `.zzz` is marked though nothing there turns.
+    h0_case(".zzz .menu:focus-within .item{color:red}",H0_MENU,"menu",H0_W,false,3,NULL,
+            "left state: a reader in the middle marks without the compound to its left (a superset)");
+    h0_case(".zzz .menu:focus-within .item{color:red}",H0_MENU,"m",H0_W,false,0,NULL,
+            "left state: a reader in the middle still filters by its own compound");
+    // Row c: the bit read left and in the subject: each read marks.
+    h0_case(".menu:focus-within .item:focus-within{color:red}",H0_MENU,"menu",H0_W,false,3,NULL,
+            "left state: read left and as the subject, the reader's element marks its subtree");
+    {
+        RdCase r;
+        rd_begin(&r,".menu:focus-within .item:focus-within{color:red}",H0_MENU);
+        h0_on_first(&r,"menu",H0_W);
+        st_set(&r,"item",H0_W);
+        rd_end(&r,"left state: read left and as the subject, the subject's element marks itself",1,"item",-1);
+    }
+    h0_case(".x:focus-within .y:focus-within{color:red}","<div id=o class='x y'><div id=n class='x y'></div></div>",
+            "n",H0_W,false,1,NULL,"left state: an element both reads reach is marked once");
+    // Row d: two bits moved at once, each asking its own readers, the
+    // reaches gathered into one mark as an attribute's are: the subtree
+    // reach applies to the next sibling too (menu's three, other and o1).
+    h0_case(".menu:focus-within .item{color:red}.menu:focus + #other{color:red}",H0_MENU,"menu",
+            OS64_HTML_STATE_FOCUS|H0_W,false,5,"item other",
+            "left state: two bits moved at once each reach their readers");
+    // Row e: `::part()` is no selector libgarb reads, so the rule is
+    // dropped and the bit read by nothing.
+    h0_case("x-el:focus-within::part(label){color:red}","<x-el id=xe></x-el>","xe",H0_W,false,0,NULL,
+            "left state: a ::part() rule is dropped and marks nothing");
+    // Row 12: the bit and a filtered class turned off in one batch: the
+    // class change's own mark reaches what the state ask, turned away by
+    // the class as the batch left it, does not.
+    {
+        RdCase r;
+        rd_begin(&r,".menu:focus-within .item{color:red}",H0_MENU);
+        h0_on_first(&r,"menu",H0_W);
+        st_set(&r,"menu",0);
+        os64_html_set_attr(r.doc,rd_id(&r,"menu"),"class","",0);
+        rd_end(&r,"left state: the bit and the reader's class turned off in one batch",-1,"item",-1);
+    }
+    // Row 16: the root, marked only when its own bit moves.
+    {
+        RdCase r;
+        rd_begin(&r,"html:focus-within body{color:red}",H0_MENU);
+        st_set(&r,"menu",H0_W);
+        rd_end(&r,"left state: html's reader marks nothing for a move inside the page",0,NULL,-1);
+        rd_begin(&r,"html:focus-within body{color:red}",H0_MENU);
+        os64_html_node_t *html=rd_id(&r,"m")->parent->parent;
+        update_check(os64_html_set_state(r.doc,html,H0_W)==0,"left state: the bits are taken");
+        // Its subtree is the whole document, past half the elements, so the
+        // update is refused as broad and the caller cascades again.
+        update_check(!garb_cascade_update(r.c) && garb_cascade_update_refusal(r.c)==GARB_UPDATE_BROAD,
+                     "left state: html's own move marks the whole document, refused as broad");
+        garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
+    }
+    // Row 17: a reader past its room for keys is asked for every key.
+    {
+        char css[2048]=".menu:focus-within";
+        for(int k=0;k<70;k++) snprintf(css+strlen(css),sizeof(css)-strlen(css),":not(.k%d)",k);
+        snprintf(css+strlen(css),sizeof(css)-strlen(css)," .item{color:red}");
+        h0_case(css,H0_MENU,"menu",H0_W,false,3,"item","left state: a reader past its keys' room is asked");
+        h0_case(css,H0_MENU,"other",H0_W,false,0,NULL,"left state: a reader past its keys' room still filters");
+    }
+    update_check(live==baseline,"left state: the fixtures release what they hold");
+}
+
+// THE DIFFERENTIAL (H0): each sheet over one small tree, the bit moved on
+// and off at every element in turn, the winners after each update against
+// a fresh cascade's. What the counted cases above pin by hand, this proves
+// for every element a bit can move at.
+static void update_state_left_every(void)
+{
+    size_t baseline=live;
+    static const char *const sheets[]={
+        ".menu:focus-within .item{color:red}", ".menu:focus-within > .item{color:red}",
+        ".a:focus-within + p{color:red}", ".a:focus-within ~ p{color:red}",
+        ".a:focus-within + p ~ p{color:red}", ".menu:not(:focus-within) .item{color:red}",
+        ":not(.menu:focus-within) .item{color:red}", ":is(.menu:focus-within, .a:focus-within) p{color:red}",
+        ":is(.menu, .a):focus-within p{color:red}", ".menu:focus-within:has(.item) .item{color:red}",
+        ":focus-within .item{color:red}", "div:focus-within p{color:red}", "#menu:focus-within .item{color:red}",
+        "[data-open]:focus-within .item{color:red}", ".zzz .menu:focus-within .item{color:red}",
+        ".menu:focus-within .item:focus-within{color:red}", "html:focus-within body{color:red}",
+        ":nth-child(2 of .a:focus-within){color:red}", "main:has(.a:focus-within) .item{color:red}",
+        ".menu:focus-within .item{color:red}.a:focus + p{opacity:.5}",
+    };
+    const char *body=H0_MENU H0_SIB;
+    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++) {
+        RdCase r;
+        rd_begin(&r,sheets[s],body);
+        int at=0,bad=0;
+        for(os64_html_node_t *x=r.doc->document;x;at++) {
+            if(x->kind==OS64_HTML_ELEMENT) {
+                for(int turn=0;turn<2;turn++) {
+                    os64_html_set_state(r.doc,x,turn==0?(OS64_HTML_STATE_FOCUS|H0_W):0);
+                    // A mark of more than half the elements is refused as
+                    // broad (the root's subtree is), and the caller
+                    // cascades again: so does this.
+                    if(!garb_cascade_update(r.c)) {
+                        bool broad=garb_cascade_update_refusal(r.c)==GARB_UPDATE_BROAD;
+                        if(!broad && !bad) fprintf(stderr,"  differential: %s, element %d refused\n",sheets[s],at);
+                        bad+=!broad;
+                        garb_cascade_free(r.c);
+                        r.c=garb_cascade(&r.in,1,r.doc,(garb_env_t){.width=800,.height=600});
+                        continue;
+                    }
+                    garb_cascade_t *whole=garb_cascade(&r.in,1,r.doc,garb_cascade_env(r.c));
+                    static char a[65536],b[65536];
+                    size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
+                    if(!whole || na!=nb || strcmp(a,b)) {
+                        if(!bad) fprintf(stderr,"  differential: %s, element %d %s\n",sheets[s],at,turn?"off":"on");
+                        bad++;
+                    }
+                    garb_cascade_free(whole);
+                }
+            }
+            if(x->first_child) x=x->first_child;
+            else {
+                while(x && !x->next) x=x->parent;
+                if(x) x=x->next;
+            }
+        }
+        char said[200];snprintf(said,sizeof(said),"left state differential: %s",sheets[s]);
+        update_check(bad==0,said);
+        garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
+    }
+    update_check(live==baseline,"left state differential: the fixtures release what they hold");
+}
+
 static int cascade_updates(void)
 {
     update_state_gate();
+    update_state_left();
+    update_state_left_every();
     update_has_subjects();
     update_readers();
     update_attribute_readers();

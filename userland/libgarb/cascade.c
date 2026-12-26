@@ -256,7 +256,8 @@ typedef struct {
     int32_t parent;
 } CascadeInput;
 
-// The most keys one change of an attribute names (attribute_keys).
+// The most keys one change of an attribute names (attribute_keys), and
+// room for those of the state bits (mark_state).
 #define CHANGE_KEYS 64
 // The most custom property names one update's recompute keeps (THE
 // RECOMPUTE): past it, none is known, and no element prunes it.
@@ -273,7 +274,7 @@ typedef struct {
     size_t len;
     int32_t reader;
 } ReaderKey;
-#define GARB_KEYS_ANY 3
+#define GARB_KEYS_ANY (GARB_KEY_STATE + 1)
 // The keys read at an ancestor too (garb_key_t.up), a bit each.
 enum { UP_DISABLED = 1, UP_LANG = 2, UP_DIR = 4 };
 // THE READ (KEPT_READ.md; cascade.h § THE KEPT READ): everything build()
@@ -496,9 +497,9 @@ struct garb_cascade {
     // grows, so the climbs that follow visit again what they pass.
     uint64_t *subjects_union, *subjects_now;
     uint32_t subject_width;
-    // The keys of the change of an attribute being marked (attribute_keys):
-    // `change_unknown` where they cannot be named, `change_up` where one is
-    // read at an ancestor too.
+    // The keys of the change being marked: an attribute's (attribute_keys),
+    // with `change_unknown` where they cannot be named and `change_up` where
+    // one is read at an ancestor too; or the state bits' (mark_state).
     garb_key_t change_keys[CHANGE_KEYS];
     int32_t nchange_keys;
     bool change_unknown, change_up;
@@ -3717,10 +3718,10 @@ static uint64_t read_content(const Read *r)
 }
 
 // THE READERS' KEYS (select.h § A READER's keys), indexed for a change of
-// an attribute: each key of each reader that reads keys, as one entry,
-// sorted by kind, then the hash of the name folded to lower case, then the
-// folded name (key_order), so the readers of one key lie together and a
-// change finds them by a search (keyed_readers). Folded both ways, the
+// an attribute or of a state bit: each key of each reader that reads keys,
+// as one entry, sorted by kind, then the hash of the name folded to lower
+// case, then the folded name (key_order), so the readers of one key lie
+// together and a change finds them by a search (keyed_readers). Folded both ways, the
 // search may find a reader whose case the selector holds apart: one asked
 // too many, never one too few. A reader past its keys' room reads every
 // key, under GARB_KEYS_ANY. No room for the index makes every reader
@@ -3907,6 +3908,7 @@ static bool read_sheets(garb_cascade_t *c, const garb_sheet_in_t *sheets, int32_
         c->dependencies.style_attribute |= d.style_attribute;
         c->dependencies.state_subject |= d.state_subject;
         c->dependencies.state_left |= d.state_left;
+        c->dependencies.state_counted |= d.state_counted;
         c->dependencies.state_has |= d.state_has;
         c->dependencies.state_slotted |= d.state_slotted;
         c->dependencies.slotted_has |= d.slotted_has;
@@ -5140,10 +5142,20 @@ static bool mark_has(garb_cascade_t *c, const os64_html_node_t *from, bool child
 }
 
 // A gated state change at `el` (state_gated): nothing when no rule reads
-// a bit that moved; the element alone when the bits that moved are read
-// only in subject compounds; its subtree and the siblings its change can
-// move (mark_changed) when one is read left of a combinator; and the
-// climb to the :has() anchors above it when one is read inside a :has().
+// a bit that moved; the element itself when one is read in a subject
+// compound; the reach of every reader of a moved bit's key whose filters
+// pass at `el` when one is read left of a combinator (keyed_readers, the
+// attribute path's ask, a bit being a key), all the bits' readers gathered
+// into one mark. The filters are asked as the batch left them: where they
+// fail, the reader matches nothing at `el` after the batch, so its match
+// turned only if it matched before, and then the batch changed an
+// attribute a filter tests, whose own change marks the reach
+// (mark_attribute); its subtree and the siblings its change can move
+// (mark_changed) when one is read in an `of S`, or when the readers were
+// not kept (readers_short); and the climb to the :has() anchors above it
+// when one is read inside a :has(). Each read marks what it can turn
+// whatever the others mark, so a bit read both left and in a subject marks
+// both, and an element reached twice is marked once.
 // A bit read in a slot's compound of a `::slotted()` rule turns the match
 // of what is assigned to the slot and not of the slot itself, so a slot
 // whose bit moved marks its assigned elements, each with what inherits
@@ -5160,10 +5172,16 @@ static bool mark_state(garb_cascade_t *c, const os64_html_change_entry_t *e, con
     if (!is_el(el) || !connected(c, el)) return true;
     uint8_t moved = e->state_moved;
     bool marked = true;
-    if (moved & c->dependencies.state_left) {
+    uint8_t left = moved & c->dependencies.state_left;
+    if ((moved & c->dependencies.state_counted) || (left && c->readers_short)) {
         marked = mark_changed(c, el, GARB_MARK_CHANGED);
     } else {
-        if (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT)) {
+        if (left) {
+            c->nchange_keys = garb_state_keys(left, c->change_keys, CHANGE_KEYS);
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_reached(c, el, keyed_readers(c, el, false, GARB_ASKED_STATE));
+        }
+        if (marked && (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT))) {
             c->mark_now = GARB_MARK_CHANGED;
             marked = mark_element(c, el);
         }
@@ -5375,7 +5393,7 @@ const char *garb_asker_name(garb_asker_t asker)
         [GARB_ASKED_EMPTY] = ":empty turned", [GARB_ASKED_ADDED_REMOVED] = "an element brought or taken",
         [GARB_ASKED_PAIRS] = "a pair broken or made", [GARB_ASKED_ATTRIBUTE] = "an attribute changed",
         [GARB_ASKED_CLASS] = "a class changed", [GARB_ASKED_ID] = "an id changed",
-        [GARB_ASKED_STYLE] = "a style changed",
+        [GARB_ASKED_STYLE] = "a style changed", [GARB_ASKED_STATE] = "a state bit moved",
     };
     return asker < GARB_ASKERS ? kNames[asker] : "?";
 }

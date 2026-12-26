@@ -374,9 +374,10 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 // turned, one whose back index turned, the siblings an unbounded front
 // form's walk and an unbounded back form's walk passed over, an :empty that
 // turned, an element brought or taken (`~` and the `+` chains), a pair of
-// siblings broken or made (`+`), and a change of an attribute by its keys
+// siblings broken or made (`+`), a change of an attribute by its keys
 // (an attribute other than these three, `class`, `id`, `style`: select.h
-// § A READER's keys). For each, the readers asked, those
+// § A READER's keys), and a change of the state bits a selector reads left
+// of a combinator (`state`). For each, the readers asked, those
 // whose filters passed, and the asks that marked a reach (one reader or
 // more passed). With the bounded front indexes counted again as
 // garb_cascade_back_work counts the back ones (`front_walks`,
@@ -386,7 +387,7 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 typedef enum {
     GARB_ASKED_FRONT, GARB_ASKED_BACK, GARB_ASKED_FRONT_WALK, GARB_ASKED_BACK_WALK, GARB_ASKED_EMPTY,
     GARB_ASKED_ADDED_REMOVED, GARB_ASKED_PAIRS, GARB_ASKED_ATTRIBUTE, GARB_ASKED_CLASS, GARB_ASKED_ID,
-    GARB_ASKED_STYLE, GARB_ASKERS
+    GARB_ASKED_STYLE, GARB_ASKED_STATE, GARB_ASKERS
 } garb_asker_t;
 typedef struct {
     uint64_t asked[GARB_ASKERS], passed[GARB_ASKERS], reached[GARB_ASKERS];
