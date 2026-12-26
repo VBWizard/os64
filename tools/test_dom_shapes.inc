@@ -4,6 +4,8 @@
  * getContextAttributes, HTMLFrameElement and HTMLFrameSetElement, and
  * DataTransfer as a store a script makes. A worker has none of them
  * (test_dom_worker.inc). */
+static void dom_shapes_store_refusals(void);
+static void dom_shapes_store_bound(void);
 static void dom_shapes_cases(void)
 {
     os64_dom_options_t options = os64_dom_default_options();
@@ -218,4 +220,332 @@ static void dom_shapes_cases(void)
         "assert(!isSecureContext||window.handled==='null','a handle resolves null');}",
         "shapes: getAsFileSystemHandle resolves null");
     fixture_free(&f);
+    dom_shapes_store_refusals();
+    dom_shapes_store_bound();
+}
+
+/* EVERY VERB THAT CHANGES A DATATRANSFER'S STORE, AND THE READS THAT MAKE
+ * SOMETHING, with each allocation from the call on refused in turn
+ * (data_transfer.c § A CHANGE IS MADE, THEN COMMITTED). An engine refusal
+ * is sticky (the runtime's: the page's script is over), so each refusal
+ * has a fixture of its own, the verb is called from C with its arguments
+ * made beforehand, and the store is read back from C through its own
+ * getters and methods, which run no bytecode. A verb that throws leaves
+ * the store, its `types` (the same array) and its `files` as before; one
+ * that returns leaves them as before or as the same verb leaves a twin
+ * store, never a part of either. `uncached` drops `types` first, so the
+ * read makes it. */
+enum { SV_SET_DATA, SV_ADD_STRING, SV_ADD_FILE, SV_REMOVE, SV_CLEAR, SV_CLEAR_DATA, SV_TYPES, SV_GET_DATA };
+static const struct {
+    const char *name;
+    int verb, argc;
+    const char *a, *b;
+    bool uncached, binding;
+} kStoreVerbs[] = {
+    {"setData, a new format", SV_SET_DATA, 2, "t-new", "fresh", false, false},
+    {"setData, a format held", SV_SET_DATA, 2, "Text", "replaced", false, false},
+    {"items.add, a string", SV_ADD_STRING, 2, "s", "T2", false, false},
+    {"items.add, a File", SV_ADD_FILE, 1, NULL, NULL, false, false},
+    {"items.remove", SV_REMOVE, 1, NULL, NULL, false, false},
+    {"items.clear", SV_CLEAR, 0, NULL, NULL, false, false},
+    {"clearData()", SV_CLEAR_DATA, 0, NULL, NULL, false, false},
+    {"clearData(format)", SV_CLEAR_DATA, 1, "text/plain", NULL, false, false},
+    {"types, made again after a change", SV_TYPES, 0, NULL, NULL, true, false},
+    {"getData('url')", SV_GET_DATA, 1, "url", NULL, false, false},
+    {"getData('url'), the binding's allocations", SV_GET_DATA, 1, "url", NULL, false, true},
+};
+
+/* `value` as a string appended to `out` (cap bytes), "?" when it is none. */
+static void shapes_put(JSContext *ctx, char *out, size_t cap, JSValueConst value)
+{
+    const char *text = JS_ToCString(ctx, value);
+    size_t used = strlen(out);
+    snprintf(out + used, cap - used, "%s|", text != NULL ? text : "?");
+    if (text != NULL) JS_FreeCString(ctx, text);
+    else JS_FreeValue(ctx, JS_GetException(ctx));
+}
+
+/* shapes_put, an array element by element: an array's own toString is
+ * script the engine may refuse to run after a refusal. */
+static void shapes_put_answer(JSContext *ctx, char *out, size_t cap, JSValueConst value)
+{
+    if (!JS_IsArray(ctx, value)) {
+        shapes_put(ctx, out, cap, value);
+        return;
+    }
+    JSValue length = JS_GetPropertyStr(ctx, value, "length");
+    uint32_t n = 0;
+    JS_ToUint32(ctx, &n, length);
+    JS_FreeValue(ctx, length);
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue one = JS_GetPropertyUint32(ctx, value, i);
+        shapes_put(ctx, out, cap, one);
+        JS_FreeValue(ctx, one);
+    }
+}
+
+/* A store read from C: its items' kinds, types, strings and Files, then
+ * `types` and `files`, into `out`. */
+static void shapes_snap(JSContext *ctx, JSValueConst dt, char *out, size_t cap)
+{
+    out[0] = '\0';
+    JSValue items = JS_GetPropertyStr(ctx, dt, "items"), get = JS_GetPropertyStr(ctx, dt, "getData");
+    uint32_t n = 0;
+    JSValue length = JS_GetPropertyStr(ctx, items, "length");
+    JS_ToUint32(ctx, &n, length);
+    JS_FreeValue(ctx, length);
+    for (uint32_t i = 0; i < n; i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, items, i);
+        JSValue kind = JS_GetPropertyStr(ctx, item, "kind"), type = JS_GetPropertyStr(ctx, item, "type");
+        shapes_put(ctx, out, cap, kind);
+        shapes_put(ctx, out, cap, type);
+        const char *k = JS_ToCString(ctx, kind);
+        if (k != NULL && strcmp(k, "file") == 0) {
+            JSValue as = JS_GetPropertyStr(ctx, item, "getAsFile");
+            JSValue file = JS_Call(ctx, as, item, 0, NULL);
+            JSValue name = JS_GetPropertyStr(ctx, file, "name");
+            shapes_put(ctx, out, cap, name);
+            JS_FreeValue(ctx, name);
+            JS_FreeValue(ctx, file);
+            JS_FreeValue(ctx, as);
+        } else {
+            JSValue data = JS_Call(ctx, get, dt, 1, (JSValueConst *)&type);
+            shapes_put(ctx, out, cap, data);
+            JS_FreeValue(ctx, data);
+        }
+        if (k != NULL) JS_FreeCString(ctx, k);
+        JS_FreeValue(ctx, kind);
+        JS_FreeValue(ctx, type);
+        JS_FreeValue(ctx, item);
+    }
+    JSValue types = JS_GetPropertyStr(ctx, dt, "types");
+    JSValue count_types = JS_GetPropertyStr(ctx, types, "length");
+    uint32_t t = 0;
+    JS_ToUint32(ctx, &t, count_types);
+    shapes_put(ctx, out, cap, count_types);
+    JS_FreeValue(ctx, count_types);
+    for (uint32_t i = 0; i < t; i++) {
+        JSValue one = JS_GetPropertyUint32(ctx, types, i);
+        shapes_put(ctx, out, cap, one);
+        JS_FreeValue(ctx, one);
+    }
+    JSValue files = JS_GetPropertyStr(ctx, dt, "files");
+    uint32_t m = 0;
+    JSValue count = JS_GetPropertyStr(ctx, files, "length");
+    JS_ToUint32(ctx, &m, count);
+    shapes_put(ctx, out, cap, count);
+    JS_FreeValue(ctx, count);
+    for (uint32_t i = 0; i < m; i++) {
+        JSValue file = JS_GetPropertyUint32(ctx, files, i);
+        JSValue name = JS_GetPropertyStr(ctx, file, "name");
+        shapes_put(ctx, out, cap, name);
+        JS_FreeValue(ctx, name);
+        JS_FreeValue(ctx, file);
+    }
+    JS_FreeValue(ctx, files);
+    JS_FreeValue(ctx, types);
+    JS_FreeValue(ctx, get);
+    JS_FreeValue(ctx, items);
+}
+
+/* The store's `types` dropped, its items as they were: an item added and
+ * taken out again. */
+static void shapes_unmake(JSContext *ctx, JSValueConst dt)
+{
+    JSValue items = JS_GetPropertyStr(ctx, dt, "items");
+    JSValue add = JS_GetPropertyStr(ctx, items, "add"), remove = JS_GetPropertyStr(ctx, items, "remove");
+    JSValue args[2] = {JS_NewString(ctx, "q"), JS_NewString(ctx, "q")};
+    JS_FreeValue(ctx, JS_Call(ctx, add, items, 2, (JSValueConst *)args));
+    JSValue length = JS_GetPropertyStr(ctx, items, "length");
+    uint32_t n = 0;
+    JS_ToUint32(ctx, &n, length);
+    JS_FreeValue(ctx, length);
+    JSValue last = JS_NewUint32(ctx, n - 1);
+    JS_FreeValue(ctx, JS_Call(ctx, remove, items, 1, (JSValueConst *)&last));
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    JS_FreeValue(ctx, remove);
+    JS_FreeValue(ctx, add);
+    JS_FreeValue(ctx, items);
+}
+
+/* A verb's call, made before anything is refused: the function, its
+ * receiver and its arguments (all held), or for `types` the atom. */
+typedef struct {
+    JSValue fn, self, args[2];
+    JSAtom atom;
+} ShapesCall;
+
+static ShapesCall shapes_call(JSContext *ctx, JSValueConst global, JSValueConst dt, size_t row)
+{
+    static const char *const methods[] = {"setData", "add", "add", "remove", "clear", "clearData", NULL, "getData"};
+    int verb = kStoreVerbs[row].verb;
+    ShapesCall c = {JS_UNDEFINED, JS_UNDEFINED, {JS_UNDEFINED, JS_UNDEFINED}, JS_ATOM_NULL};
+    bool on_items = verb == SV_ADD_STRING || verb == SV_ADD_FILE || verb == SV_REMOVE || verb == SV_CLEAR;
+    c.self = on_items ? JS_GetPropertyStr(ctx, dt, "items") : JS_DupValue(ctx, dt);
+    if (verb == SV_TYPES) c.atom = JS_NewAtom(ctx, "types");
+    else c.fn = JS_GetPropertyStr(ctx, c.self, methods[verb]);
+    if (verb == SV_ADD_FILE) c.args[0] = JS_GetPropertyStr(ctx, global, "file");
+    else if (verb == SV_REMOVE) c.args[0] = JS_NewInt32(ctx, 0);
+    else {
+        if (kStoreVerbs[row].a != NULL) c.args[0] = JS_NewString(ctx, kStoreVerbs[row].a);
+        if (kStoreVerbs[row].b != NULL) c.args[1] = JS_NewString(ctx, kStoreVerbs[row].b);
+    }
+    return c;
+}
+
+static JSValue shapes_run(JSContext *ctx, const ShapesCall *c, size_t row)
+{
+    if (kStoreVerbs[row].verb == SV_TYPES) return JS_GetProperty(ctx, c->self, c->atom);
+    return JS_Call(ctx, c->fn, c->self, kStoreVerbs[row].argc, (JSValueConst *)c->args);
+}
+
+static void shapes_call_free(JSContext *ctx, ShapesCall *c)
+{
+    JS_FreeValue(ctx, c->fn);
+    JS_FreeValue(ctx, c->self);
+    JS_FreeValue(ctx, c->args[0]);
+    JS_FreeValue(ctx, c->args[1]);
+    if (c->atom != JS_ATOM_NULL) JS_FreeAtom(ctx, c->atom);
+}
+
+/* One refusal of `row`'s verb: its `at`th allocation from the call on, 0
+ * for none. Whether the refusal was met; `whole` says whether the store
+ * read as it must. */
+static bool shapes_refuse(size_t row, size_t at, bool *whole)
+{
+    *whole = false;
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://page.test/dir/page.html";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return false;
+    static const char prep[] = "{const make=()=>{const d=new DataTransfer();d.setData('text/plain','old');"
+             "d.setData('text/uri-list','#c\\nhttps://a.test/x');d.items.add(new File(['x'],'f.txt',{type:'text/x'}));"
+             "d.types;return d};"
+             "window.file=new File(['y'],'g.txt',{type:'Text/Y'});window.dt=make();window.tw=make();"
+             "window.t0=dt.types;}";
+    bool met = false;
+    if (dom_script(&f, prep, "shapes refusal: a store and its twin")) {
+        os64_js_outcome_t out;
+        JSContext *ctx = os64_js_realm_context(os64_js_primary_realm(f.runtime, OS64_JS_ABI_ID, &out), OS64_JS_ABI_ID,
+                                               &out);
+        JSValue global = JS_GetGlobalObject(ctx);
+        JSValue dt = JS_GetPropertyStr(ctx, global, "dt"), tw = JS_GetPropertyStr(ctx, global, "tw");
+        JSValue t0 = JS_GetPropertyStr(ctx, global, "t0"), f0 = JS_GetPropertyStr(ctx, dt, "files");
+        static char before[2048], after[2048], now[2048];
+        shapes_snap(ctx, dt, before, sizeof(before));
+        if (kStoreVerbs[row].uncached) {
+            shapes_unmake(ctx, dt);
+            shapes_unmake(ctx, tw);
+        }
+        ShapesCall twin = shapes_call(ctx, global, tw, row);
+        JSValue want = shapes_run(ctx, &twin, row);
+        shapes_snap(ctx, tw, after, sizeof(after));
+        ShapesCall call = shapes_call(ctx, global, dt, row);
+        Cut *cut = kStoreVerbs[row].binding ? &binding_cut : &engine_cut;
+        if (at != 0) cut_arm(cut, (kStoreVerbs[row].binding ? dom_attempts : attempts) + at);
+        JSValue got = shapes_run(ctx, &call, row);
+        met = at != 0 && cut_end(cut);
+        bool threw = JS_IsException(got);
+        if (threw) JS_FreeValue(ctx, JS_GetException(ctx));
+        shapes_snap(ctx, dt, now, sizeof(now));
+        JSValue types = JS_GetPropertyStr(ctx, dt, "types"), files = JS_GetPropertyStr(ctx, dt, "files");
+        bool same_types = JS_VALUE_GET_PTR(types) == JS_VALUE_GET_PTR(t0);
+        bool same_files = JS_VALUE_GET_PTR(files) == JS_VALUE_GET_PTR(f0);
+        char a[256] = "", b[256] = "";
+        if (!threw) shapes_put_answer(ctx, a, sizeof(a), got);
+        shapes_put_answer(ctx, b, sizeof(b), want);
+        if (met) {
+            /* A refusal the verb met throws and leaves everything as it was;
+             * one that fell on an allocation the call survives (the
+             * runtime's own, or a URL parse, which reads as no URL) lets
+             * the verb finish as the twin's. Never a part of either. */
+            bool kept = strcmp(now, before) == 0 && (same_types || kStoreVerbs[row].uncached);
+            bool finished = strcmp(now, after) == 0 &&
+                (strcmp(a, b) == 0 || (kStoreVerbs[row].verb == SV_GET_DATA && strcmp(a, "|") == 0));
+            *whole = same_files && (threw ? kept : (kept || finished));
+        } else {
+            *whole = !threw && strcmp(now, after) == 0 && strcmp(a, b) == 0 && same_files;
+        }
+        if (!*whole) fprintf(stderr, "shapes refusal %s at %zu: before %s\n  after %s\n  now %s\n",
+                             kStoreVerbs[row].name, at, before, after, now);
+        JS_FreeValue(ctx, types);
+        JS_FreeValue(ctx, files);
+        JS_FreeValue(ctx, got);
+        JS_FreeValue(ctx, want);
+        shapes_call_free(ctx, &call);
+        shapes_call_free(ctx, &twin);
+        JS_FreeValue(ctx, f0);
+        JS_FreeValue(ctx, t0);
+        JS_FreeValue(ctx, tw);
+        JS_FreeValue(ctx, dt);
+        JS_FreeValue(ctx, global);
+    }
+    fixture_free(&f);
+    return met;
+}
+
+static void dom_shapes_store_refusals(void)
+{
+    for (size_t row = 0; row < sizeof(kStoreVerbs) / sizeof(kStoreVerbs[0]); row++) {
+        char name[160];
+        size_t refused = 0;
+        bool ended = false, whole = true;
+        for (size_t at = 1; at < 512 && whole; at++) {
+            bool fine;
+            bool met = shapes_refuse(row, at, &fine);
+            dom_sweeps++;
+            whole &= fine;
+            if (!met) {
+                ended = true;
+                break;
+            }
+            refused++;
+        }
+        snprintf(name, sizeof(name), "shapes refusal %s: each refusal leaves the store, types and files as they were",
+                 kStoreVerbs[row].name);
+        check(whole, name);
+        snprintf(name, sizeof(name), "shapes refusal %s: the sweep refused %s and reached an unrefused end",
+                 kStoreVerbs[row].name, refused > 0 ? "allocations" : "NOTHING");
+        /* Under the target engine an engine allocation reaches the count
+         * only when its heap grows (dom_host_engine_counts_every_allocation);
+         * the sanitized profile refuses each. A verb with nothing of its
+         * own to allocate meets none. */
+        bool allocates = !(kStoreVerbs[row].verb == SV_REMOVE || kStoreVerbs[row].verb == SV_CLEAR ||
+                           (kStoreVerbs[row].verb == SV_CLEAR_DATA && kStoreVerbs[row].argc == 0));
+        bool counted = kStoreVerbs[row].binding || dom_host_engine_counts_every_allocation;
+        check(ended && (refused > 0 || !allocates || !counted), name);
+        printf("shapes refusal %s: %zu allocations refused in turn\n", kStoreVerbs[row].name, refused);
+    }
+}
+
+/* THE BOUND: a store's items, their strings and its Files are the script
+ * heap's and nothing else's, so a page that fills one meets the heap's
+ * limit, which ends the page's script (a sticky LIMIT: nothing runs after
+ * it), and the teardown returns every byte the store held (the fixture's
+ * own check, under ASan in the sanitized profile). */
+static void dom_shapes_store_bound(void)
+{
+    static const struct { const char *name, *fill; } fills[] = {
+        {"items", "const d=new DataTransfer();window.held=d;for(let i=0;;i++)d.items.add('v'+i,'t'+i)"},
+        {"string bytes", "const d=new DataTransfer();window.held=d;let s='x';"
+                         "for(;;){s=s+s;d.setData('text/plain',s);d.setData('t'+s.length,s)}"},
+        {"files", "const d=new DataTransfer();window.held=d;const b='y'.repeat(4096);"
+                  "for(let i=0;;i++)d.items.add(new File([b],'f'+i))"},
+    };
+    for (size_t i = 0; i < sizeof(fills) / sizeof(fills[0]); i++) {
+        DomFixture f = fixture_base(0, 0, (size_t)8 * 1024 * 1024);
+        os64_js_outcome_t outcome;
+        f.binding = os64_dom_create(f.runtime, f.document, f.state, NULL, &outcome);
+        if (!fixture_ready(&f)) return;
+        char source[512], name[160];
+        snprintf(source, sizeof(source), "try{%s}catch(e){}", fills[i].fill);
+        snprintf(name, sizeof(name), "shapes bound, %s: filling a DataTransfer meets the script heap's limit",
+                 fills[i].name);
+        check(os64_js_run(f.runtime, source, strlen(source), "shapes-bound.js", &outcome) == OS64_JS_LIMIT &&
+              outcome.limit == OS64_JS_LIMIT_MEMORY, name);
+        snprintf(name, sizeof(name), "shapes bound, %s: and the page's script is over", fills[i].name);
+        check(os64_js_run(f.runtime, "1", 1, "shapes-after.js", &outcome) == OS64_JS_FAILED_RUNTIME, name);
+        fixture_free(&f);
+    }
 }

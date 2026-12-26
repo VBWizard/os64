@@ -238,6 +238,16 @@ static JSValue get_context(JSContext *ctx, JSValueConst self, int argc, JSValueC
     d_canvas_touch(e);
     return JS_DupValue(ctx, object);
 }
+/* `text` defined as `object`'s `name`, -1 with an exception pending when
+ * the string could not be made: made and checked first, as
+ * JS_DefinePropertyValueStr would keep an exception as the value. */
+static int define_text(JSContext *ctx, JSValueConst object, const char *name, const char *text)
+{
+    JSValue value = JS_NewString(ctx, text);
+    if (JS_IsException(value)) return -1;
+    return JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E);
+}
+
 /* getContextAttributes(): what the context really is, a new dictionary
  * at each call, its members in WebIDL's order. A context is made only for
  * the profile libcanvas keeps (settings), a transparent 8-bit sRGB store
@@ -253,10 +263,9 @@ static JSValue context_attributes(JSContext *ctx, JSValueConst self, int argc, J
     if (!e || !d_same_cluster(e->dom, dom)) return JS_ThrowTypeError(ctx, "Expected a CanvasRenderingContext2D");
     JSValue object = JS_NewObject(ctx), tone = JS_NewObject(ctx);
     if (JS_IsException(object) || JS_IsException(tone) ||
-        JS_DefinePropertyValueStr(ctx, tone, "mode", JS_NewString(ctx, "standard"), JS_PROP_C_W_E) < 0 ||
+        define_text(ctx, tone, "mode", "standard") < 0 ||
         JS_DefinePropertyValueStr(ctx, object, "alpha", JS_TRUE, JS_PROP_C_W_E) < 0 ||
-        JS_DefinePropertyValueStr(ctx, object, "colorSpace", JS_NewString(ctx, "srgb"), JS_PROP_C_W_E) < 0 ||
-        JS_DefinePropertyValueStr(ctx, object, "colorType", JS_NewString(ctx, "unorm8"), JS_PROP_C_W_E) < 0 ||
+        define_text(ctx, object, "colorSpace", "srgb") < 0 || define_text(ctx, object, "colorType", "unorm8") < 0 ||
         JS_DefinePropertyValueStr(ctx, object, "desynchronized", JS_FALSE, JS_PROP_C_W_E) < 0 ||
         JS_DefinePropertyValueStr(ctx, object, "toneMapping", JS_DupValue(ctx, tone), JS_PROP_C_W_E) < 0 ||
         JS_DefinePropertyValueStr(ctx, object, "willReadFrequently",

@@ -28,6 +28,13 @@
  * method that adds it, so it is of that method's realm, the DataTransfer's
  * own when a page calls the DataTransfer's own methods.
  *
+ * A CHANGE IS MADE, THEN COMMITTED. A verb that changes the store first
+ * makes everything that can be refused (the converted arguments, room in
+ * the items, the new item), then commits with stores and frees that
+ * cannot fail: a verb refused for want of memory leaves the store, its
+ * `types` and its `files` as they were. The store holds nothing but engine
+ * memory, so the script heap is its bound.
+ *
  * TYPES. setData, getData and clearData take a format as Chrome
  * normalizes it: its ASCII whitespace trimmed, ASCII-lowercased, "text"
  * and anything starting "text/plain;" read as "text/plain", "url" as
@@ -155,15 +162,19 @@ static int64_t store_find_text(const DTStore *s, const char *type, size_t length
     return -1;
 }
 
-/* An item appended to `owner`'s store `s`, taking `type` and `data`: its
- * DataTransferItem, made in this realm, or an exception (both freed). */
-static JSValue store_append(JSContext *ctx, JSValueConst owner, DTStore *s, bool file, char *type, size_t length,
-                            JSValue data)
+/* An item for `owner`'s store `s`, taking `type` and `data`, with room
+ * made in the store for one more: its DataTransferItem, made in this
+ * realm and not yet in the store, or an exception (both freed) and the
+ * store as it was. */
+static JSValue store_make(JSContext *ctx, JSValueConst owner, DTStore *s, bool file, char *type, size_t length,
+                          JSValue data)
 {
     if (s->count == s->cap) {
         uint32_t cap = s->cap != 0 ? s->cap * 2 : 4;
         JSValue *grown = cap > s->cap ? js_realloc(ctx, s->items, sizeof(*grown) * cap) : NULL;
         if (grown == NULL) {
+            /* js_realloc threw; a count that cannot double is the same want. */
+            if (cap <= s->cap) JS_ThrowOutOfMemory(ctx);
             js_free(ctx, type);
             JS_FreeValue(ctx, data);
             return JS_EXCEPTION;
@@ -181,8 +192,24 @@ static JSValue store_append(JSContext *ctx, JSValueConst owner, DTStore *s, bool
     }
     *item = (DTItem){JS_DupValue(ctx, owner), file, type, length, data};
     JS_SetOpaque(made, item);
+    return made;
+}
+
+/* `made`, from store_make and nothing between, put last in `s`: it
+ * allocates nothing, so it cannot fail. */
+static void store_push(JSContext *ctx, DTStore *s, JSValueConst made)
+{
     s->items[s->count++] = JS_DupValue(ctx, made);
     store_changed(ctx, s);
+}
+
+/* An item appended to `owner`'s store `s`: its DataTransferItem, or an
+ * exception and the store as it was (store_make's). */
+static JSValue store_append(JSContext *ctx, JSValueConst owner, DTStore *s, bool file, char *type, size_t length,
+                            JSValue data)
+{
+    JSValue made = store_make(ctx, owner, s, file, type, length, data);
+    if (!JS_IsException(made)) store_push(ctx, s, made);
     return made;
 }
 
@@ -274,6 +301,16 @@ enum {
     T_SET_DRAG_IMAGE,
 };
 
+/* `text` defined as element `at` of `array`, -1 with an exception pending
+ * when the string could not be made: the string is made and checked first,
+ * as JS_DefinePropertyValue would keep an exception as the value. */
+static int define_text(JSContext *ctx, JSValueConst array, uint32_t at, const char *text, size_t length)
+{
+    JSValue value = JS_NewStringLen(ctx, text, length);
+    if (JS_IsException(value)) return -1;
+    return JS_DefinePropertyValueUint32(ctx, array, at, value, JS_PROP_ENUMERABLE);
+}
+
 /* `types`: each text item's type in the list's order, then "Files" when a
  * File is among them; a frozen array (its elements and length unwritable,
  * the array closed: what Object.freeze leaves, without calling it), the
@@ -291,13 +328,12 @@ static JSValue store_types(JSContext *ctx, DTStore *s)
             files = true;
             continue;
         }
-        if (JS_DefinePropertyValueUint32(ctx, array, at++, JS_NewStringLen(ctx, item->type, item->type_length),
-                                         JS_PROP_ENUMERABLE) < 0) {
+        if (define_text(ctx, array, at++, item->type, item->type_length) < 0) {
             JS_FreeValue(ctx, array);
             return JS_EXCEPTION;
         }
     }
-    if ((files && JS_DefinePropertyValueUint32(ctx, array, at++, JS_NewString(ctx, "Files"), JS_PROP_ENUMERABLE) < 0) ||
+    if ((files && define_text(ctx, array, at++, "Files", 5) < 0) ||
         JS_DefinePropertyValueStr(ctx, array, "length", JS_NewUint32(ctx, at), 0) < 0 ||
         JS_PreventExtensions(ctx, array) < 0) {
         JS_FreeValue(ctx, array);
@@ -369,13 +405,17 @@ static JSValue transfer_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         JSValue found = item_of(s->items[at])->data;
         return url ? first_url(dom, ctx, found) : JS_DupValue(ctx, found);
     }
-    if (at >= 0) store_remove(ctx, s, (uint32_t)at);
     if (magic == T_CLEAR_DATA) {
+        if (at >= 0) store_remove(ctx, s, (uint32_t)at);
         js_free(ctx, format);
         return JS_UNDEFINED;
     }
-    JSValue made = store_append(ctx, self, s, false, format, length, text);
+    /* The new item is made before the old one goes, so a setData refused
+     * for want of memory leaves the old one in place. */
+    JSValue made = store_make(ctx, self, s, false, format, length, text);
     if (JS_IsException(made)) return made;
+    if (at >= 0) store_remove(ctx, s, (uint32_t)at);
+    store_push(ctx, s, made);
     JS_FreeValue(ctx, made);
     return JS_UNDEFINED;
 }
