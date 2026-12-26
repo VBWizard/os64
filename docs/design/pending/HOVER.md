@@ -29,9 +29,9 @@ answer is Chrome 159's, captured from our own probe pages (kit
 - **`:hover` follows the events' target**, so with a pointer captured
   (`setPointerCapture`) it stays at the capture's element while the pointer
   is over something else, until the release's `mouseup` has run, before its
-  `lostpointercapture` and `click`; and it follows the element under a pointer that
-  has not moved when the page moves beneath it, because the re-hit CLICK-2
-  makes once a display frame is a sample like any other.
+  `lostpointercapture` and `click`; and it follows the element under a
+  pointer that has not moved when the page moves beneath it, because the
+  re-hit CLICK-2 makes once a display frame is a sample like any other.
 - **`:active`** stands on the chain of what the first button pressed, any
   button, from before `pointerdown` until the last button is up, before
   `pointerup`. It stays there wherever the pointer is dragged.
