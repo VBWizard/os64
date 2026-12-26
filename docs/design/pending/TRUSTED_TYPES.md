@@ -953,6 +953,7 @@ text only once the two differ:
 | `text`, `textContent`, `innerText` set through § 5.5, policy or none | SAME |
 | a clone or an import of it | EMPTY; "already started" is copied, so a run script's clone neither runs nor asks |
 | its child text about to change by anything else, `innerHTML = TrustedHTML` included | an unstarted script's SAME becomes KEPT, the text copied before the change; EMPTY and KEPT stay, so a script is copied once however often it changes |
+| `append`, `prepend`, `replaceChildren` on it, or `before`, `after`, `replaceWith` inside it, given a string or a TrustedScript | as the row above: Chrome checks nothing at these members, and a TrustedScript given to one does not make the script's text trusted (`chrome_hand_nodes.txt`) |
 | a comment added, `split`, `normalize` | as the row above; the texts compare equal at prepare |
 | adoption | the state goes with the node. Into another window's document the KEPT entry moves to that binding, or the slot becomes EMPTY if it has no room |
 | the script starts, or its node is freed | the table's entry goes |

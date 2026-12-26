@@ -246,3 +246,11 @@ tt_hand_during.html (chrome_hand_during.txt; mode req)
     (tt_hand_during_w.js); and whose factory, default policy and names a
     window has after its frame's first navigation and after its second
     (kept).
+
+tt_hand_nodes.html (chrome_hand_nodes.txt; modes none, req)
+    append, prepend, replaceChildren, before, after and replaceWith on a
+    script, given a string and a TrustedScript, with a default policy that
+    accepts and one that refuses: none is a sink, and the text each leaves is
+    asked about when the script is prepared, a TrustedScript's too. And that
+    textContent and innerText on a div, textContent on an SVG script and
+    outerText on a script check nothing.
