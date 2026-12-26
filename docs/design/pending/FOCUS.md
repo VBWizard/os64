@@ -625,8 +625,8 @@ reader whose filters pass at the element, the readers found by the
 element's own id, classes and type, and more of them than are worth asking
 marked unasked (cascade.c `state_readers`); one read in an `of S` takes
 the attribute path's subtree and sibling walk; one read inside `:has()`
-climbs to the anchors. One read in a slot's compound of a `::slotted()` rule (`slot:focus-within::slotted(x)`)
-matches at the slot but styles what is assigned to it, so it marks the
+climbs to the anchors. One read in a slot's compound of a
+`::slotted()` rule (`slot:focus-within::slotted(x)`) matches at the slot but styles what is assigned to it, so it marks the
 assigned elements, and a `:has()` there does the same when it turns at
 the slot; a slot read only in its own subjects still marks itself
 alone. FOCUS_VISIBLE always
