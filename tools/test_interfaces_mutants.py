@@ -1109,9 +1109,9 @@ mutants = [
      '    int32_t held = s->buttons & 1 ? 0 : s->buttons & 4 ? 1 : s->buttons & 2 ? 2 : 0;', (DOM_CLICK,)),
     ('capture-button-raw', POINTER_C, '    if (os64_streq(type, "gotpointercapture")) return -1;',
      '    if (os64_streq(type, "gotpointercapture")) return s->button;', (DOM_CLICK,)),
-    # A boundary event a press or release makes reports that button; one a
-    # move makes reports none when it is a pointer event and the held button
-    # when it is a mouse event; a cancel's are no press's (B11, B12).
+    # A boundary event a press or release makes reports that button (B4,
+    # B5); one a move makes reports none when it is a pointer event and the
+    # held button when it is a mouse event (B3); a cancel's are no press's.
     ('press-boundary-button-held', POINTER_C,
      '        if (cause == OS64_DOM_POINTER_DOWN || cause == OS64_DOM_POINTER_UP) return s->button;\n',
      '        (void)cause;\n', (DOM_CLICK,)),
