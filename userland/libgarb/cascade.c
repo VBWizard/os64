@@ -4963,11 +4963,12 @@ static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool
 //
 // THE 16 bounds what an ask may add where its mark would have been cheap, a
 // link's or an empty box's; it is not where scanning stops paying. By
-// /tests/hovercost on the host (3900X), a reader's filter on an attribute's
+// tools/hovercost_host.sh on a 3900X, a reader's filter on an attribute's
 // value costs about 0.035 us, marking and restyling an element no rule
-// matches about 0.25 us, and the most an ask does (its `ask most`: 32
-// classes looked for among 1,000 readers, and 16 readers scanned) about
-// 2 us an element, 1.3 us over the mark of its subtree.
+// matches about 0.25 us, and the most an ask of one bit does (its `ask
+// most`: 32 classes looked for among 1,000 readers, and 16 readers scanned)
+// about 2 us an element, 1.3 us over the mark of its subtree. A change that
+// moves more bits searches each one's run; the 16 are the whole ask's.
 #define READERS_SCANNED 16
 #define TOKEN_CLASSES 32
 typedef struct {

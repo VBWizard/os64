@@ -2396,9 +2396,9 @@ static void update_state_tokens(void)
     // A subject's own filter inside :not() is not one an element must pass.
     // The holder is one reader and the nested subject another, whose keys
     // are its own and its holder's: the bit is among them twice.
-    tk_case(std,".menu:not(.zzz:focus-within) .item{color:red}",TK_MENU,"menu",3,3,
+    tk_case(std,".menu:not(#zzz:focus-within) .item{color:red}",TK_MENU,"menu",3,3,
             "the filter inside a :not() is no token, its holder's is");
-    tk_case(std,".menu:not(.zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
+    tk_case(std,".menu:not(#zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
             "a reader inside a :not() is found by its holder's token");
     tk_case(std,":is(.menu:focus-within, #zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
             "each alternative of an :is() is found by its own token");
@@ -2465,6 +2465,24 @@ static void update_state_tokens(void)
     tk_case(std,".menu:focus-within .item{color:red}",TK_CASE,"MENU",1,0,"another document tells a class's case");
     tk_case(std,"#menu:focus-within .item{color:red}",TK_CASE,"MENU",1,0,"another document tells an id's case");
     #undef TK_CASE
+    // A cascade that takes another's read (KEPT_READ.md) finds the readers
+    // the read holds, its giver gone.
+    {
+        os64_html_document_t *doc=update_doc("<!doctype html><body>" TK_MENU "<p></p><p></p><p></p><p></p><p></p>");
+        garb_parsed_t sheet;
+        const char *text=".menu:focus-within .item{color:red}";
+        garb_parse_sheet_text(text,strlen(text),&sheet);
+        garb_sheet_in_t in={.sheet=&sheet};
+        garb_env_t env={.width=800,.height=600};
+        garb_cascade_t *giver=kept_build(&in,doc,env,NULL,0,NULL,GARB_CASCADE_READ_MAX);
+        garb_cascade_t *taker=kept_build(&in,doc,env,NULL,0,giver,GARB_CASCADE_READ_MAX);
+        garb_cascade_free(giver);
+        os64_html_set_state(doc,(os64_html_node_t *)by_id(doc->document,"menu"),H0_W);
+        update_check(taker && garb_cascade_read_refusal(taker)==GARB_READ_KEPT && garb_cascade_update(taker) &&
+                     garb_cascade_update_marks(taker).marked==3,"reader tokens: a cascade that takes a read finds its readers");
+        update_equal(taker,doc,&in);
+        garb_cascade_free(taker);garb_free(&sheet);os64_html_document_free(doc);
+    }
     #undef TK_MENU
     update_check(live==baseline,"reader tokens: the fixtures release what they hold");
 }

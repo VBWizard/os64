@@ -311,9 +311,8 @@ int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t c
 // element has. The narrowest kind the filters test: an id, else a class, else
 // a type, by the selector's own text (`name`, valid while the list is);
 // else being a shadow host (`host`); else none (a bare reader, or one
-// filtered by attributes alone), which any element may pass. An element
-// without the token passes no filter of the reader; one with it may still
-// fail another.
+// filtered by attributes alone), which any element may pass. The reader
+// passes no element without its token; one with it may still fail a filter.
 typedef enum { GARB_TOKEN_ID, GARB_TOKEN_CLASS, GARB_TOKEN_TYPE, GARB_TOKEN_HOST, GARB_TOKEN_NONE } garb_token_t;
 garb_token_t garb_reader_token(const garb_reader_t *reader, const char **name, size_t *len);
 // Whether the reader's filters pass at `element` with every test of a key

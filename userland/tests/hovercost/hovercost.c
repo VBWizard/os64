@@ -8,15 +8,16 @@
 //
 // Two pages. The NAV rows walk a menu bar, 8 menus of 12 items above 300
 // paragraphs, item by item. The TOWER rows are the ask's worst shape: two
-// chains of 30 nested elements, the pointer moving from the foot of one to
-// the foot of the other, so a move turns the bit on 60 elements, with a
-// sheet of up to 1,000 readers of the bit.
+// chains of 30 nested elements over a leaf, the pointer moving from the one
+// leaf to the other, so a move turns the bit on 62 elements, with a sheet
+// of about 1,000 readers of the bit at most.
 //
 // Each line: the bits a move turned, the elements it marked, the time a
 // move took (turning the bits included), and what building the cascade
 // took. A move whose update is refused builds the cascade again, and that
 // is in its time, as it is for a page. It touches only garb's public API,
-// so one source times two versions of the library.
+// so one source times two versions of the library; tools/hovercost_host.sh
+// builds it for the host, against any tree.
 
 #include "garb/garb.h"
 #include "garb/cascade.h"
@@ -239,9 +240,10 @@ int main(int argc, char **argv)
 {
     int rounds = 5;
     if (argc > 1) {
+        const char *s = argv[1];
         rounds = 0;
-        for (const char *s = argv[1]; *s >= '0' && *s <= '9' && rounds < 100; s++) rounds = rounds * 10 + (*s - '0');
-        if (argc > 2 || rounds < 1 || rounds > 99) {
+        while (*s >= '0' && *s <= '9' && rounds < 100) rounds = rounds * 10 + (*s++ - '0');
+        if (argc > 2 || *s != '\0' || rounds < 1 || rounds > 99) {
             os64_printf("usage: hovercost [rounds, 1 to 99]\n");
             return 1;
         }

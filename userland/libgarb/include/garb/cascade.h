@@ -412,19 +412,21 @@ typedef struct {
 garb_build_cost_t garb_cascade_build_cost(const garb_cascade_t *c);
 // Which mark an update made the elements it marked by: for a change, the
 // changed element's own mark and what its readers reach for a change of an
-// attribute other than `class` and `style` or of a state bit a selector
-// reads, its subtree for any other change of a state (and of an attribute
-// whose keys are past naming or read at an ancestor), an added subtree,
+// attribute other than `class` and `style`, what the places a selector
+// reads a moved state bit from say (cascade.c mark_state: nothing, itself,
+// its readers' reach), its subtree for a state change that names no such
+// bit and for an attribute whose keys are past naming or read at an
+// ancestor, an added subtree,
 // the siblings a changed or turned element moves (those after a changed
 // element for `+`/`~`, all of them for an `of S`; those the readers of an
 // :empty that turned reach), every child of a parent whose children
 // changed under an `of S`, or with more types of children than an index
 // walk's table keeps (the children's siblings), a :has() asked again (its
 // anchors and their reach), the parent's own state (:empty where its
-// answer turned, a <details> or <fieldset>'s first child), a shadow tree's assignments; restyling itself marks nothing (an
-// element restyled alone whose custom property map came out different has
-// what inherits from it recomputed, THE RECOMPUTE), so `inherited` counts
-// none; for a change of an
+// answer turned, a <details> or <fieldset>'s first child), a shadow tree's
+// assignments; restyling itself marks nothing (an element restyled alone
+// whose custom property map came out different has what inherits from it
+// recomputed, THE RECOMPUTE), so `inherited` counts none; for a change of an
 // attribute, its element and the reach of the readers of its keys, under
 // `class`, `style`, or for any other attribute the kind of an attribute or
 // a state; and, at a change

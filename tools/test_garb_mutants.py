@@ -399,6 +399,15 @@ mutants = [
      '    if (!is_el(element)) return false;\n'
      '    for (int32_t o = 0; o < reader->nouter; o++)\n'
      '        if (!filters_pass_except(', 'tools/test_garb_host.sh --shadow'),
+    ('reader-host-test-dropped-of-a-state', SELECT,
+     '    if (!is_el(element) || (reader->host && element->shadow_root == NULL)) return false;\n'
+     '    for (int32_t o = 0; o < reader->nouter; o++)\n'
+     '        if (!filters_pass(',
+     '    if (!is_el(element)) return false;\n'
+     '    for (int32_t o = 0; o < reader->nouter; o++)\n'
+     '        if (!filters_pass(', 'tools/test_garb_host.sh --shadow'),
+    ('token-runs-lost-to-a-taken-read', CASCADE,
+     '    os64_memcpy(c->state_runs, r->state_runs, sizeof(c->state_runs));\n', '', UPDATES),
     ('reader-host-unmarked-for-bare-host', SELECT,
      '                at_host |= c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_HOST;\n', '',
      'tools/test_garb_host.sh --shadow'),
