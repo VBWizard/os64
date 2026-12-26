@@ -446,18 +446,24 @@ static void frames_local_cases(void) {
     /* E: a document whose type names no encoding takes its parent's when
      * it is of the parent's origin (chrome_f316e.txt E1, E3, E4): a blob:
      * of the page's, UTF-8 as the page is; a data: one, and a blob: in a
-     * sandbox without allow-same-origin, windows-1252. Each holds C3 A9. */
+     * sandbox without allow-same-origin, windows-1252; and a text/plain
+     * blob: of the page's, as the page (E10, E12). Each holds C3 A9. */
     frames_load_page("<meta charset=utf-8>" LOCAL_MK "<p id=out>-</p><iframe id=b></iframe>"
                      "<iframe id=d src='data:text/html,<p id=y>%C3%A9'></iframe>"
-                     "<iframe id=s sandbox></iframe><script>"
+                     "<iframe id=s sandbox></iframe><iframe id=t></iframe><script>"
                      "document.getElementById('b').src=mk('<p id=y>\\u00e9');"
-                     "document.getElementById('s').src=mk('<p id=y>\\u00e9')</script>",
+                     "document.getElementById('s').src=mk('<p id=y>\\u00e9');"
+                     "document.getElementById('t').src=mk('\\u00e9','text/plain')</script>",
                      "https://fixture.test/page",true);
     frames_scripts_settle();
     const char *eb=frames_text_in(frames_of(&g.page,"b"),"y"), *ed=frames_text_in(frames_of(&g.page,"d"),"y"),
                *es=frames_text_in(frames_of(&g.page,"s"),"y");
     check(eb!=NULL && strlen(eb)==2 && ed!=NULL && strlen(ed)==4 && es!=NULL && strlen(es)==4,
           "frames local: a blob: of the page's origin decodes as the page does; a data: or opaque one as windows-1252");
+    Page *et=frames_of(&g.page,"t");
+    check(et!=NULL && local_has_tag(et->way.doc,"plaintext") && frames_doc_text_has(et->way.doc,"\xc3\xa9") &&
+          !frames_doc_text_has(et->way.doc,"\xc3\x83"),
+          "frames local: a text/plain blob: of the page's origin decodes as the page does");
     frames_load_drop();
 
     /* A blob: src past the tree's bound is refused by the bounds and never

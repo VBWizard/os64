@@ -7071,8 +7071,8 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
 }
 
 // The frame's head is in: a parser for its body (the page's own rules:
-// body_options, with its parent's encoding where an HTML body of the
-// parent's origin names none; `first` the sniffed bytes of a text body, which it is then
+// body_options, with its parent's encoding where an HTML or text body of
+// the parent's origin names none; `first` the sniffed bytes of a text body, which it is then
 // fed; an iframe srcdoc document's for a srcdoc load), whose document the
 // frame commits, of the final address's origin, or inheriting its
 // parent's for a srcdoc load: in the window it was born with when it
@@ -7089,15 +7089,26 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     way_origin_of(l->head.url, 0, &origin);
     os64_html_options_t opt = body_options(&l->head, frame_runs_own_scripts(c, l->sandbox), first, n, &l->text_utf8);
     opt.srcdoc = l->srcdoc;
-    // An HTML document whose bytes and type name no encoding takes its
-    // parent's when it is of the parent's origin (html.h inherited_charset);
-    // a sandbox without allow-same-origin makes it of none. Chrome 159:
-    // chrome_f316e.txt E1, E3, E4, E6, E9.
+    // A document whose bytes and type name no encoding takes its parent's
+    // when it is of the parent's origin, HTML's container rule, which a text
+    // document follows too (html.h inherited_charset; a UTF-16 parent's is
+    // passed over); a sandbox without allow-same-origin makes it of none.
+    // An HTML body's own `<meta>` still outranks it, so libhtml judges that;
+    // a text body has no `<meta>`, so its encoding is set here. Chrome 159:
+    // chrome_f316e.txt E1, E3, E4, E6, E9, E10, E12.
     way_origin_t parent_origin;
     page_origin(c->parent, &parent_origin);
-    if (l->head.body == WAY_BODY_HTML && !l->srcdoc && !(l->sandbox & WAY_SANDBOX_ORIGIN) &&
-        way_origin_same(&origin, &parent_origin) && c->parent->way.doc != NULL)
-        opt.inherited_charset = c->parent->way.doc->charset;
+    const char *inherited = !l->srcdoc && !(l->sandbox & WAY_SANDBOX_ORIGIN) &&
+                                    way_origin_same(&origin, &parent_origin) && c->parent->way.doc != NULL
+                                ? c->parent->way.doc->charset
+                                : NULL;
+    if (l->head.body == WAY_BODY_HTML)
+        opt.inherited_charset = inherited;
+    else if (l->head.body == WAY_BODY_TEXT && inherited != NULL && way_text_sniffs(&l->head) && !l->text_utf8 &&
+             (os64_streq(inherited, "utf-8") || os64_streq(inherited, "windows-1252"))) {
+        opt.charset = inherited;
+        l->text_utf8 = os64_streq(inherited, "utf-8");
+    }
     const char *why;
     os64_html_parser_t *parser = frame_keep(c, &opt, l->srcdoc ? NULL : &origin, &why);
     if (why != NULL)
