@@ -76,6 +76,7 @@ none|worker|descriptor|own of DedicatedWorkerGlobalScope.prototype||absent
 none|worker|listing|Object.keys(self) has it||false
 none|worker|listing|for-in self has it||true
 none|worker|listing|same object on every read||true
+none|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError
 req|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
 req|hand|realm|B.trustedTypes.isScript(A value)||boolean true
 req|hand|realm|A.trustedTypes.isScript(B value)||boolean true
@@ -154,3 +155,4 @@ req|worker|descriptor|own of DedicatedWorkerGlobalScope.prototype||absent
 req|worker|listing|Object.keys(self) has it||false
 req|worker|listing|for-in self has it||true
 req|worker|listing|same object on every read||true
+req|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError

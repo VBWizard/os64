@@ -294,8 +294,9 @@ that hands its value to a shared function.
 | 11 | iframe.srcdoc | H, `HTMLIFrameElement srcdoc` | `frames.c` `frame_member`, then `d_reflection_set` (`d_string`), which serves every string reflection | `d_trusted_text` H, at `frame_member`'s srcdoc row | the same row; never in `d_reflection_set` |
 | 12 | setAttribute, setAttributeNS, toggleAttribute, setAttributeNode, Attr.value, for an attribute the type table names | the type table's kind; `Element onclick`, `HTMLIFrameElement srcdoc`, `HTMLScriptElement src`, and so on | `node.c` attribute; `attr.c` `set_attribute_ns`; `set_attribute_node`, which also serves NamedNodeMap's setNamedItem and setNamedItemNS; `attr_member`, then `attr_value_set`, for Attr.value, nodeValue and textContent; all store through `attr.c` `door` | `d_trusted_attribute_text`: a trusted value of any kind gives its kept text, whatever the attribute, since the value is `(TrustedType or DOMString)` (Chrome 159: `chrome_hand_pages.txt`, `strings|`); anything else today's conversion | one function every entry calls before its conversion. setAttributeNode and an attached Attr.value pass the Attr's string, which is why Chrome refuses a TrustedScript there |
 | 13 | script.text | S, `HTMLScriptElement text` | `elements.c` `element_member` (`JS_ToString`), then `d_content_set` | `d_trusted_text` S, at the entry | the entry |
-| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set` | `d_trusted_text` S in `d_content_set`, when the node is a script | the same place |
-| 15 | script.innerText, outerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, for a script element | the entry |
+| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set`; an Attr's, `attr.c` | `d_trusted_text` S in `node.c`'s setter and `attr.c`'s: the member takes a TrustedScript on any node, and is a sink on a script alone (`chrome_hand_pages.txt`, `members`) | the same place, for a script |
+| 15 | script.innerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, on any HTML element; outerText takes a string and is no sink (`members`) | the entry, for a script |
+| 15a | append, prepend, replaceChildren, before, after, replaceWith | none; the member's type is `(Node or DOMString or TrustedScript)` | `mixin.c` `args_of`, `d_string` | `d_trusted_string` S, with no sink named: a TrustedScript is its kept text whatever the node (`members`) | TT-2's capture; the text it leaves in a script is row 16's |
 | 16 | a script's text at prepare | S, `HTMLScriptElement text` | libdom-inserted: `window.c` `d_script_connected`; yonder's: `scripts.c` `inline_source` and `yonder_scripts_connected` | nothing: the text slot is TT-2's | each script element keeps a text slot that the Script sinks above write; at prepare, child text that differs from the slot asks the default policy, and with no answer the script does not run. A parser-inserted script is trusted |
 | 17 | script.src | U, `HTMLScriptElement src` | `mixin.c` `reflect`, the script-src row (shared with a and link href); the attribute through row 12 | `d_trusted_text` U, at that row | the same row |
 | 18 | SVG script href | U, `SVGScriptElement href` | SVGScriptElement exists as a name with no members, and libdom runs only HTML scripts | the attribute through row 12 | the attribute through row 12; the member when it is built |
@@ -407,6 +408,33 @@ more.
 The window-proxy listing debt applies to this family as it does to WebGL's:
 with `frames = on`, the first listing of `window` makes it (DEBTS). The
 proxy-listing slice's cure covers both.
+
+### 3.3a Which members read a TrustedScript's kept text
+
+Chrome 159, each member given a TrustedScript whose toString the page
+replaced (`tools/tt_captures/tt_hand_members.html`; its rows are
+`chrome_hand_pages.txt`'s `members` lines, each a case of the `tt` part). A
+plain string is set as it is by every one of them. "kept" is the value's own
+text; "toString" is what the replaced toString answered.
+
+| member | a script | another HTML element | an SVG or MathML element | a fragment or shadow root | Text, Comment, instruction | an Attr |
+|---|---|---|---|---|---|---|
+| textContent | kept, a sink | kept | kept | kept | kept | kept |
+| innerText | kept, a sink | kept | no member | no member | no member | no member |
+| outerText | toString | toString | no member | no member | no member | no member |
+| text | kept, a sink | toString (title, a, option) | no member | no member | no member | no member |
+| append, prepend, replaceChildren | kept | kept | kept | kept | no member | no member |
+| before, after, replaceWith | kept | kept | kept | no member | kept | no member |
+| nodeValue | sets nothing | sets nothing | sets nothing | sets nothing | toString | toString |
+| data, appendData, insertData, replaceData | no member | no member | no member | no member | toString | no member |
+| value | no member | toString (option, textarea, output) | no member | no member | no member | toString |
+| defaultValue | no member | toString (textarea, output) | no member | no member | no member | no member |
+| insertAdjacentText | toString | toString | toString | no member | no member | no member |
+
+createTextNode, createComment, the Text and Comment constructors and
+document.title call toString. A TrustedHTML is its toString at every one of
+these members. These rows are taken with no policy enforced; what append and
+its kin do on a script under one is a capture TT-2 owes.
 
 ### 3.4 The engine's hook for eval
 

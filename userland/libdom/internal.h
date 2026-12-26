@@ -3754,7 +3754,8 @@ int d_trusted_types_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
 /* A sink's value (TRUSTED_TYPES.md § 3.1): a trusted value of `kind` gives
  * its kept text, never through its toString; anything else is answered as
  * it is, for the sink's own conversion. A new reference. `sink` is
- * Chrome's name for the sink, which TT-2's check reports. */
+ * Chrome's name for the sink, which TT-2's check reports; NULL for a member
+ * whose type takes a trusted value and which is no sink. */
 JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink);
 /* The same, then converted by d_string: false with an exception pending. */
 bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,

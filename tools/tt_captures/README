@@ -144,6 +144,19 @@ tt_hand_options.html         Each method that takes parser options, given
     `sanitizer` read), a Proxy, null and 5; and the markup's own text where
     TrustedHTML's toString is replaced.
 
+tt_hand_kept.html            Which of the HTML and URL members read a trusted
+    value's kept text and which call its toString, with all three
+    prototypes' toString replaced; and what createPolicy's options may be:
+    a primitive but null and undefined throws TypeError.
+
+tt_hand_members.html         Every member that sets text on a node, on every
+    kind of node that has it, given a TrustedScript whose toString is
+    replaced, a plain string and, on four kinds, a TrustedHTML. textContent
+    on any node and an Attr, innerText on any HTML element, a script's text,
+    and append, prepend, replaceChildren, before, after and replaceWith take
+    a TrustedScript's kept text. Every other member calls its toString, and
+    none takes a TrustedHTML's kept text.
+
 Each runs headless from file:// with --dump-dom. chrome_hand_pages.txt is
 the lines each left in its body, one a line, each led by the page's name
 (`strings|` for tt_hand_strings.html).

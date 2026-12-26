@@ -534,6 +534,8 @@ static void dom_tt_cases(void)
         tt_page_case("lookups", capture, capture_length);
         tt_page_case("arguments", capture, capture_length);
         tt_page_case("options", capture, capture_length);
+        tt_page_case("kept", capture, capture_length);
+        tt_page_case("members", capture, capture_length);
         chrome_agent = agent;
     }
     free(capture);

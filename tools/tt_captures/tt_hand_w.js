@@ -1,5 +1,5 @@
 // tt_hand_w.js: a dedicated worker's trustedTypes descriptor and listing,
-// for tt_hand_realms.html.
+// and which text importScripts reads, for tt_hand_realms.html.
 function d(o, n) {
     var x = Object.getOwnPropertyDescriptor(o, n);
     if (!x) return 'absent';
@@ -15,4 +15,10 @@ r.push('worker|listing|Object.keys(self) has it||' + (Object.keys(self).indexOf(
 var forin = false; for (var k in self) if (k === 'trustedTypes') forin = true;
 r.push('worker|listing|for-in self has it||' + forin);
 r.push('worker|listing|same object on every read||' + (self.trustedTypes === self.trustedTypes));
+// The kept text is no URL and what toString answers is one, so the refusal
+// says which was read.
+var u = trustedTypes.createPolicy('kept', {createScriptURL: function (s) { return s; }}).createScriptURL('http://[');
+TrustedScriptURL.prototype.toString = function () { return 'data:text/javascript,1'; };
+var line; try { importScripts(u); line = 'loaded'; } catch (e) { line = 'throws ' + e.name; }
+r.push('worker|tostring|importScripts(value), its text no URL, with toString replaced||' + line);
 postMessage(r);

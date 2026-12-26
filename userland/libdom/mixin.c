@@ -37,9 +37,10 @@ static void args_free(os64_dom_t *dom, Arg *args, int count)
     d_free(dom, args);
 }
 
-/* Node-or-string arguments, converted in order. False with the exception
- * thrown (a node from another document is appendChild's TypeError);
- * `*args` is NULL for none. */
+/* Node-or-string arguments, converted in order; a TrustedScript is its kept
+ * text, whatever the node (TRUSTED_TYPES.md § 3.1, row 15a). False with
+ * the exception thrown (a node from another document is appendChild's
+ * TypeError); `*args` is NULL for none. */
 static bool args_of(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, Arg **args)
 {
     *args = NULL;
@@ -52,7 +53,7 @@ static bool args_of(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *arg
         } else if (JS_GetOpaque(argv[i], dom->node_class) != NULL) {
             (*args)[i].node = d_node(dom, ctx, argv[i]);
             if ((*args)[i].node == NULL) { args_free(dom, *args, i); *args = NULL; return false; }
-        } else if (!d_string(dom, ctx, argv[i], &(*args)[i].text)) {
+        } else if (!d_trusted_string(dom, ctx, argv[i], D_TRUSTED_SCRIPT, NULL, &(*args)[i].text)) {
             args_free(dom, *args, i);
             *args = NULL;
             return false;
