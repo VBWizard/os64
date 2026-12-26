@@ -6932,15 +6932,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // frame's javascript: address): it aborts nothing and ends nothing.
     // Asked at the frame's birth, before anything else, it holds the
     // birth's `load` for its run; but an iframe inserted with no address,
-    // whose `src` was set before its frame's birth here, had its birth load
-    // at the insertion, so its document is loaded and owes none. (One whose
-    // `src` an earlier iframe's birth load set, in the same insertion, had
-    // none and is owed none either, as in Firefox: DEBTS.md.) A frame that
-    // kept its born document at a 204 is asked at its birth too, having
-    // heard no load from it, and leaves its parent's count by its release,
-    // which the ask outlasts.
+    // whose `src` was set between its turn and its frame's birth here, had
+    // its birth load at that turn (os64_html_iframe_birth_loaded), so its
+    // document is loaded and owes none. A frame that kept its born document
+    // at a 204 is asked at its birth too, having heard no load from it, and
+    // leaves its parent's count by its release, which the ask outlasts.
     if (verdict == WAY_FRAME_JAVASCRIPT) {
-        bool heard = birth && !os64_html_iframe_addressed(c->frame);
+        bool heard = birth && os64_html_iframe_birth_loaded(c->frame);
         if (heard && !c->frame_kept)
             frame_js_birth_settled(c, false);
         frame_js_ask(c, url, ask, birth && !heard);

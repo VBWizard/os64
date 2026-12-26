@@ -798,14 +798,20 @@ bool os64_html_iframe_addressed(const os64_html_node_t *node);
  * owed none (the verbs that mark it,
  * os64_html_iframe_navigate_marked), after which the frame navigates and
  * its load is that navigation's. It never reads the attributes of a later
- * moment. Owed, take and born test the element's tag first and allocate
- * nothing; NULL and a node that is no HTML iframe answer false, and taking
- * them does nothing. Drop takes every debt of the document's tree, shadow
- * trees included, as a turn would, for a host whose document nobody could
- * hear; it walks nothing while the document owns no iframe. */
+ * moment. Loaded is what the turn answered, kept until the iframe is
+ * connected again: whether this connection's birth load was the iframe's,
+ * whatever its attributes became since, false until the turn. A host asks
+ * it of a frame sent somewhere before the host saw it, which has or has
+ * not had that load. Owed, take, born and loaded test the element's tag
+ * first and allocate nothing; NULL and a node that is no HTML iframe
+ * answer false, and taking them does nothing. Drop takes every debt of the
+ * document's tree, shadow trees included, as a turn would, for a host
+ * whose document nobody could hear; it walks nothing while the document
+ * owns no iframe. */
 bool os64_html_iframe_birth_owed(const os64_html_node_t *node);
 bool os64_html_iframe_birth_take(const os64_html_node_t *node);
 bool os64_html_iframe_born(const os64_html_node_t *node);
+bool os64_html_iframe_birth_loaded(const os64_html_node_t *node);
 void os64_html_iframe_births_drop(os64_html_document_t *doc);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.

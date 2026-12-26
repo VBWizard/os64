@@ -604,6 +604,53 @@ static void frames_javascript_cases(void) {
         fjs_check(os64_streq(load_log(), over[i].log) && s_frames_js == 0 && load_count_true(load_root()), name);
         load_drop();
     }
+    /* And asked while the written document waits for an iframe of its own,
+     * the page waiting for that frame alone: the ask is no birth, so the
+     * page's load still comes after the written document's. */
+    fake_answer(NULL, "http://fixture.test/k.html", 200, html_type, "<p>k</p>");
+    fake_answer(NULL, "http://fixture.test/in.html", 200, html_type, "<p>in</p>");
+    load_open(FJS_PAGE "<iframe id=j onload=\"note('j')\"></iframe><iframe id=k src=k.html></iframe>");
+    (void)loop_settle();
+    frames_turn();
+    (void)frames_load_turn();
+    fjs_check(frames_js("var d=document.getElementById('j').contentDocument;d.open();"
+                        "d.write('<iframe src=in.html></iframe><p id=x>w');d.close()"),
+              "frames javascript written: the page writes frame j's document while frame k loads");
+    frames_turn();
+    (void)frame_land("http://fixture.test/k.html");
+    for (int turn = 0; turn < 8; turn++) {
+        (void)frames_load_turn();
+        (void)script_turn();
+        frames_turn();
+    }
+    Page *w = frames_of(load_root(), "j"), *k = frames_of(load_root(), "k");
+    fjs_check(w != NULL && k != NULL && w->frame_written && w->frame_counted && !k->frame_counted &&
+              os64_streq(load_log(), "j"), "frames javascript written: the page waits for frame j alone");
+    fjs_check(w != NULL && os64_html_set_attr(frames_doc(load_root()), (os64_html_node_t *)w->frame, "src",
+                                              "javascript:parent.note('ran');void 0", 36) == OS64_HTML_OK,
+              "frames javascript written: frame j is asked to run code");
+    fload_settle();
+    fjs_check(os64_streq(load_log(), "j,ran,j,page") && s_frames_js == 0 && load_count_true(load_root()),
+              "frames javascript written: the code, the written document's load, then the page's");
+    load_drop();
+
+    /* An iframe whose src an earlier iframe's birth load sets to code, in
+     * the same insertion, has had no load of its own: the code's end gives
+     * it one (Chrome, row Sevoid; Firefox none), a string's document one. */
+    for (int string = 0; string < 2; string++) {
+        char html[1500];
+        snprintf(html, sizeof(html), "%s<script>var r=document.createDocumentFragment(),a=document.createElement("
+                 "'iframe'),b=document.createElement('iframe');b.id='j';a.onload=function(){b.src="
+                 "\"javascript:parent.note('ran');%s\"};b.onload=function(){note('b')};r.append(a,b);"
+                 "document.body.appendChild(r);note('in')</script>", FJS_PAGE, string ? "parent.S" : "void 0");
+        load_open(html);
+        fload_settle();
+        fjs_check(os64_streq(load_log(), "in,ran,b,page") && os64_streq(fjs_text("j", "x"), string ? "hi" : "") &&
+                  s_frames_js == 0 && load_count_true(load_root()),
+                  string ? "frames javascript: a string from code a sibling's birth load set (Sestr)"
+                         : "frames javascript: no string from code a sibling's birth load set (Sevoid)");
+        load_drop();
+    }
 
     /* An ask whose document a commit has replaced (the count moved by
      * hand) is over at once: an ask of the new document, before the
@@ -616,8 +663,13 @@ static void frames_javascript_cases(void) {
     j = frames_of(load_root(), "j");
     fjs_check(j != NULL && j->js_token != 0, "frames javascript stale: it waits");
     if (j != NULL) j->frame_commits++;
-    fjs_check(frames_js("document.getElementById('j').src='javascript:parent.T'"),
+    /* The src is set by hand: a script's turn would run the old code. */
+    fjs_check(j != NULL && os64_html_set_attr(frames_doc(load_root()), (os64_html_node_t *)j->frame, "src",
+                                              "javascript:parent.T", 19) == OS64_HTML_OK,
               "frames javascript stale: j's document replaced, then code asked of the new one");
+    frames_turn();
+    fjs_check(j != NULL && j->js_token != 0 && j->js_commits == j->frame_commits,
+              "frames javascript stale: the new ask waits in the old one's place");
     fload_settle();
     fjs_check(os64_streq(fjs_text("j", "x"), "two") && s_frames_js == 0 && load_count_true(load_root()),
               "frames javascript stale: the second ask is the one that shows");

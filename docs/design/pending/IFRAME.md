@@ -2654,7 +2654,9 @@ After the turn, an attribute that navigates the frame ends the fact, and
 that navigation owes its own load as any later `src` does (K7); before
 it, a set or a removal changes nothing by itself. The browser asks this
 one fact (`os64_html_iframe_born`) and never derives it again from the
-attributes of a later moment. A `src` of spaces is the born
+attributes of a later moment; what the turn answered is kept beside it
+(`os64_html_iframe_birth_loaded`), for a frame sent on before the
+browser saw it. A `src` of spaces is the born
 `about:blank` at both ends (Chrome 159: one load, inside the call, and
 the document `about:blank`; kit `chrome_f35_class.txt`).
 
@@ -3152,21 +3154,23 @@ address is unchanged (DECLINED.md).
   before the page's own. A frame inserted with an address that was answered
   204 has heard no load, so code its `src` then asks fires one too (Chrome;
   Firefox none, row Sdvoid); one inserted without an address had its birth
-  load then. With a sandbox the table is Chrome's: `""` and
+  load then, and hears no other from code that leaves no string, unless
+  its `src` was set before its turn (`os64_html_iframe_birth_loaded`; row
+  Sevoid, Firefox none). With a sandbox the table is Chrome's: `""` and
   `allow-scripts` alone fire no load, `allow-same-origin` alone fires the
   birth load and says the sandbox refused the script, both tokens show the
   string.
 - **Where yonder differs** (DEBTS.md): a string that reaches the frames'
   turn with a load in hand is dropped; a frame performs only the last
   `src` set of a task; an address asked by `location`, any address, as
-  the page finishes parsing does not hold the page's load; and two
-  kinds of frame that have heard no load hear none for code that leaves no
-  string, as in Firefox, where Chrome fires one (rows Sevoid and
-  Sdlocvoid). One Chrome answer is not copied: when a string replaces a
-  string's document, or a written one, at about:blank, Chrome's `contentDocument` is null for
-  the parent though the document says it is of the parent's origin (rows
-  Mwrs, Ntwice and O); yonder and Firefox answer the document of a string
-  over a string.
+  the page finishes parsing does not hold the page's load; and a frame
+  whose first navigation was answered 204, then sent to code by its
+  `location`, hears no load when the code leaves no string, as in Firefox,
+  where Chrome fires one (row Sdlocvoid). One Chrome answer is not
+  copied: when a string replaces a string's document, or a written one, at
+  about:blank, Chrome's `contentDocument` is null for the parent though
+  the document says it is of the parent's origin (rows Mwrs, Ntwice and
+  O); yonder and Firefox answer the document of a string over a string.
 
 Cases: `YONDER_FRAMES_ONLY=javascript tools/test_yonder_scripts_host.sh`
 (`tools/test_yonder_frames_javascript.inc`, with frames off too), the DOM

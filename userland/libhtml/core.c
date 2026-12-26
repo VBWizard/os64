@@ -1013,7 +1013,7 @@ static void iframe_addressed_decide(HNode *n)
         return;
     for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
         if (d_iframe(at)) {
-            *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN);
+            *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN | H_IFRAME_LOADED);
             if (iframe_addresses(at))
                 *h_word(at) |= H_IFRAME_ADDRESSED;
             else
@@ -1033,14 +1033,16 @@ static void iframe_births_end(HNode *n)
  * they still address nothing (iframe_addresses). True when the load is the
  * born document's: born, and no fragment (iframe_born_blank), since a
  * fragment set before the turn is a fragment navigation of the born
- * document, which keeps it and fires no load. */
+ * document, which keeps it and fires no load. The answer is kept
+ * (os64_html_iframe_birth_loaded). */
 static bool iframe_birth_settle(HNode *iframe)
 {
     size_t word = *h_word(iframe) & ~H_IFRAME_BIRTH;
     if ((word & H_IFRAME_BORN) && iframe_addresses(iframe))
         word &= ~H_IFRAME_BORN;
-    *h_word(iframe) = word;
-    return (word & H_IFRAME_BORN) != 0 && iframe_born_blank(iframe);
+    bool loads = (word & H_IFRAME_BORN) != 0 && iframe_born_blank(iframe);
+    *h_word(iframe) = word | (loads ? H_IFRAME_LOADED : 0);
+    return loads;
 }
 bool os64_html_iframe_birth_owed(const os64_html_node_t *node)
 {
@@ -1053,6 +1055,10 @@ bool os64_html_iframe_birth_take(const os64_html_node_t *node)
 bool os64_html_iframe_born(const os64_html_node_t *node)
 {
     return node && d_iframe(node) && (*h_word(node) & H_IFRAME_BORN);
+}
+bool os64_html_iframe_birth_loaded(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_LOADED);
 }
 void os64_html_iframe_births_drop(os64_html_document_t *doc)
 {

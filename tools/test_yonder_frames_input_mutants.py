@@ -188,7 +188,7 @@ mutants = [
     # A press's activation is the frame Page's, so a host born after it is
     # born activated.
     ('frame-activation-not-seeded', YONDER,
-     '    else if (c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);\n',
+     '    if (c->frame_host != NULL && c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(c->frame_host), c->touched_us);\n',
      '', CASES),
     # A scroll key with the focus in a frame scrolls the frame, on the axes
     # a person may scroll it, and never the page round it.
