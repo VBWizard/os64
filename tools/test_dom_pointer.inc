@@ -86,6 +86,29 @@ static void pointer_cancel_clock(void)
         "pointer clock: a cancel is stamped as it is made");
     fixture_free(&f);
 }
+/* A coalesced sample made after its move is stamped with the move's time,
+ * not with the instant the page first asked for it (ITEM8_STATE.md, S10). */
+static void pointer_coalesce_clock(void)
+{
+    os64_dom_options_t options = p2b_options("https://example.test/pointer");
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    p2b_advance(1000);
+    dom_script(&f, POINTER_ASSERT
+        "document.body.innerHTML='<div id=a></div>';globalThis.kept=null;"
+        "document.addEventListener('pointermove',e=>{kept=e});",
+        "pointer clock: a move's listener");
+    os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_MOVE, .hit = native_id(f.document->document, "a"),
+        .event = {.page_coordinates = true, .button = -1, .at_us = p2b_us}};
+    os64_js_outcome_t out;
+    check(os64_dom_pointer_dispatch(f.binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK, "pointer clock: the move");
+    p2b_advance(7);
+    dom_script(&f, POINTER_ASSERT
+        "const c=kept.getCoalescedEvents()[0];"
+        "assert(kept.timeStamp>0&&c.timeStamp===kept.timeStamp,kept.timeStamp+' '+c.timeStamp);",
+        "pointer clock: a sample asked for later carries its move's time");
+    fixture_free(&f);
+}
 /* CLICK-2's rows (kit frames-f3/click CLICK2_STATE.md, Chrome 159's c2
  * capture): the document in a chain from and to nothing (B1, B2), a press's
  * boundary button (B4), the over owed after a removal (B6), no boundary
@@ -603,6 +626,7 @@ static void dom_pointer_cases(void)
 {
     pointer_capture_callbacks();
     pointer_cancel_clock();
+    pointer_coalesce_clock();
     pointer_click2_cases();
     pointer_caps_cases();
     pointer_caps_secure_cases();

@@ -989,7 +989,7 @@ mutants = [
     ('caps-key-none', EVENT_C, '    case D_UI_KEYBOARD: case D_UI_MOUSE: return true;',
      '    case D_UI_MOUSE: return true;', (DOM_CLICK,)),
     ('caps-focus-always', EVENT_C, '    case D_UI_FOCUS: return dom->focus_person;',
-     '    case D_UI_FOCUS: return true;', (DOM_CLICK,)),
+     '    case D_UI_FOCUS: return (void)dom, true;', (DOM_CLICK,)),
     ('caps-person-unmarked', FOCUS_C, '    dom->focus_person = true;\n', '    dom->focus_person = false;\n',
      (DOM_CLICK,)),
     ('caps-unprompted-kept', FOCUS_C,
