@@ -503,26 +503,6 @@ static void show(way_leg_t *s)
 
 // ── Judging a head ──────────────────────────────────────────────────────
 
-// A media type from libfetch is already lowercased, so these compare
-// verbatim.
-static bool ends_with(const char *s, const char *tail)
-{
-    size_t n = os64_strlen(s), t = os64_strlen(tail);
-    return n >= t && os64_streq(s + n - t, tail);
-}
-
-// A body a person reads as it is: text/*, and the application/ types that
-// are text in all but name — JSON (what an API, and httpbin, answers a
-// form with), JavaScript, and XML — which a browser shows rather than
-// offering to save.
-static bool type_is_text(const char *type)
-{
-    return (type[0] == 't' && type[1] == 'e' && type[2] == 'x' && type[3] == 't'
-            && type[4] == '/')
-           || way_type_is_json(type) || os64_streq(type, "application/javascript")
-           || os64_streq(type, "application/xml") || ends_with(type, "+xml");
-}
-
 // The head, copied out of the fetch (way.h: the fetch's own storage dies
 // with it).
 static void head_copy(way_head_t *out, const os64_fetch_head_t *head, way_body_t body)
@@ -690,20 +670,8 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     // in a refusal: servers say a great deal in the body of a reply a
     // downloader would throw away.
     const char *type = head->content_type;
-    bool html = type[0] == '\0' || os64_streq(type, "text/html")
-                || os64_streq(type, "application/xhtml+xml");
-    bool plain = !html && type_is_text(type);
-    // A PICTURE ASKED FOR BY ITSELF is shown as a browser shows one, on a
-    // page of its own, by a face that can; a POST's reply is not, since the
-    // face's own fetch of the picture would be a GET of another thing. Only
-    // a kind the face says it shows: any other picture is a file to save, as
-    // it always was, not a page showing a broken picture.
-    bool image = !html && !plain && head->method != OS64_FETCH_METHOD_POST &&
-                 way_accept_names(s->pictures, type);
-    // A SOUND ASKED FOR BY ITSELF likewise, on a page that plays it.
-    bool sound = !html && !plain && !image && head->method != OS64_FETCH_METHOD_POST &&
-                 way_accept_names(s->sounds, type);
-    if (!html && !plain && !image && !sound) {
+    way_body_t body;
+    if (!way_body_of_type(type, s->pictures, s->sounds, head->method == OS64_FETCH_METHOD_POST, &body)) {
         // Not a page at all. Say what it is and how to keep it — unless the
         // reply was to a POST, which a new GET of the address cannot fetch
         // again. The FINAL method decides: a redirect may have turned it.
@@ -730,8 +698,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         return false;
     }
     out->fetch = f;
-    head_copy(&out->head, head, html ? WAY_BODY_HTML : image ? WAY_BODY_IMAGE : sound ? WAY_BODY_MEDIA
-                                                                                      : WAY_BODY_TEXT);
+    head_copy(&out->head, head, body);
     out->head.redirects = s->left_at != 0 && s->left_at <= head->hops ? 0 : head->hops;
     // A load stopped at a hop shows that redirect's head, whose lines
     // hop_ask set aside; every other load's final head is the last heard.

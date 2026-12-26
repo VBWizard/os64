@@ -53,7 +53,6 @@ yonder	img	absent	setHTML	slice 5: throws NotSupportedError
 yonder	img	absent	when	slice 5: throws NotSupportedError
 yonder	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
 yonder	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
-yonder	MouseEvent	absent	sourceCapabilities	slice 5: A: null
 yonder	MouseEvent	absent	pseudoTarget	slice 5: A: null
 yonder	style	absent	accentColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	additiveSymbols	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
@@ -501,7 +500,6 @@ chrome	img	absent	setHTML	slice 5: throws NotSupportedError
 chrome	img	absent	when	slice 5: throws NotSupportedError
 chrome	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
 chrome	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
-chrome	MouseEvent	absent	sourceCapabilities	slice 5: A: null
 chrome	MouseEvent	absent	pseudoTarget	slice 5: A: null
 chrome	style	absent	epubCaptionSide	difference 17: an -epub- spelling, which no page sets
 chrome	style	absent	epubTextCombine	difference 17: an -epub- spelling, which no page sets

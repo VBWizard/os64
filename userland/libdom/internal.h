@@ -9,6 +9,7 @@
 #include "inert.h"
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
+#include "way/frame_policy.h"
 #include "way/origin.h"
 #include "way/sandbox.h"
 #include "os64/mem.h"
@@ -69,6 +70,16 @@ void d_mutation_register(os64_dom_t *, DMutationConsumer *,
                          void (*)(os64_dom_t *, const os64_html_change_t *));
 void d_mutation_start(os64_dom_t *);
 void d_mutation_stop(os64_dom_t *);
+
+/* A row of a binding's held frame blob entries (os64_dom_t.frame_blobs):
+ * the iframe, borrowed (browsing_context.inc says why that is sound), and
+ * the entry its src named, held. A frame past the tree's bound is never
+ * loaded, so the tree's bound is the table's. */
+typedef struct {
+    const os64_html_node_t *element;
+    os64_dom_blob_t *blob;
+} DFrameBlob;
+#define D_FRAME_BLOBS_MAX WAY_FRAME_TREE_MAX
 int64_t d_non_negative(const char *);
 JSValue d_computed_property(os64_dom_t *,JSContext *,const os64_html_node_t *,int32_t,const char *);
 JSValue d_computed_color(os64_dom_t *, JSContext *, const os64_html_node_t *);
@@ -1432,6 +1443,10 @@ struct os64_dom {
     /* 0f's P8: each UI event interface's prototype (event.c), indexed by
      * D_UI_*; all NULL with the switch off. */
     DValue *ui_prototypes[D_UI_KINDS];
+    /* The window's InputDeviceCapabilities (event.c), the one object a
+     * person's input events carry as sourceCapabilities; made at its first
+     * use, NULL before. */
+    DValue *input_caps;
     /* Custom elements (custom.c): the registry, its definitions, the
      * reactions waiting and their queues; NULL with the switch off. */
     struct DCustomState *custom;
@@ -1469,6 +1484,13 @@ struct os64_dom {
      * whether a change took the focused element, or the
      * FOCUS_WITHIN chain's foot, out of the tree, owing the fixup. */
     bool focus_window_away, focus_visible, focus_pointer, focus_removed;
+    /* Whether the focus steps running now are a person's move (a press or
+     * a key): their focus events carry the window's InputDeviceCapabilities,
+     * a script's focus() and a label's activation none. Clear outside a
+     * person's move; focus.c sets it around one, and clears it around any
+     * steps nested inside one that no person made (a listener's focus()
+     * or blur()), each time putting back what it found. */
+    bool focus_person;
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
      * (the recorded chain's foot, below, held there, or NULL); the focused
      * element let go while the fixup was owed, whose blur that fixup sends
@@ -1593,6 +1615,22 @@ struct os64_dom {
     size_t frame_refusals;
     /* THE ACT (d_frame_act): the placement stamp it last saw. */
     uint64_t frame_act_placed;
+    /* THE FRAMES' HELD BLOB ENTRIES (browsing_context.inc § A frame's blob
+     * address; dom/frames.h § A FRAME'S BLOB ADDRESS): a row an iframe of
+     * this binding's document connected with, or given while connected, a
+     * src naming a blob: entry the take found, the element borrowed and the
+     * entry held, until the host takes it (os64_dom_frame_blob_take), its
+     * src or srcdoc changes, the element leaves the document, the hook
+     * refuses it, the src is unmarked (d_frame_unmark), or the rows are let
+     * go (d_frame_blobs_release). `few` in
+     * place, then one block grown by doubling up to D_FRAME_BLOBS_MAX rows;
+     * `at` is NULL before the first row and again once the rows are let go,
+     * `few` or that block between. */
+    struct {
+        DFrameBlob few[4];
+        DFrameBlob *at;
+        size_t count, capacity;
+    } frame_blobs;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1775,6 +1813,13 @@ void d_frame_list_free(os64_dom_t *dom);
  * document, heard by its listener (mutation.c), stamps the iframes a
  * script's verb connected or whose src it set or removed. */
 void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
+/* Lets go of every row of the binding's held frame blob entries
+ * (os64_dom_t.frame_blobs) and the block that held them. */
+void d_frame_blobs_release(os64_dom_t *dom);
+/* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
+ * navigate mark cleared, and the blob entry its holder kept for that `src`
+ * let go, since the host will not follow it. */
+void d_frame_unmark(DBrowsingContext *context);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 /* Whether the binding is closed, or its cluster poisoned or drained: what
  * d_context refuses first, for a member that answers without it. */
@@ -3286,6 +3331,8 @@ enum { D_BLOB_URL_CREATE, D_BLOB_URL_REVOKE };
 JSValue d_blob_url_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                           JSValue *data);
 os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url);
+/* Whether `blob` is the entry `url` names, fragment apart. */
+bool d_blob_names(const os64_dom_blob_t *blob, const char *url);
 /* WebIDL's shape for an interface's members, in place on its prototype
  * (window.c): each own operation enumerable and each attribute's
  * functions named "get x" and "set x", which a member made some other way

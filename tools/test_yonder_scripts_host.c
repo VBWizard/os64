@@ -23931,6 +23931,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_frames_into.inc"
 int main(void)
@@ -23951,9 +23952,10 @@ int main(void)
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules, its navigations, its srcdoc documents, the
-         * about:blank a script asks for, its sandbox, the abort of its
-         * document at a navigation's start and the page's parser building
-         * into it alone; =abort that abort alone;
+         * about:blank a script asks for, its sandbox, its blob URLs, its
+         * data: and blob: documents, the abort of its document at a
+         * navigation's start and the page's parser building into it, and
+         * getBBox answered from the layout, alone; =abort that abort alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23966,7 +23968,8 @@ int main(void)
          * srcdoc document, =blank an about:blank a script asks a frame
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
-         * tree of frames, =events a frame's load and its
+         * tree of frames, =local a frame given a data: or blob: address,
+         * =svg getBBox answered from the layout, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -24006,6 +24009,8 @@ int main(void)
             csp_sandbox_cases();
         } else if (os64_streq(only,"blob")) {
             frames_blob_cases();
+        } else if (os64_streq(only,"local")) {
+            frames_local_cases();
         } else if (os64_streq(only,"svg")) {
             frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
@@ -24060,6 +24065,7 @@ int main(void)
             frames_sandbox_cases();
             csp_sandbox_cases();
             frames_blob_cases();
+            frames_local_cases();
             frames_svg_measure_cases();
             frames_abort_cases();
             frames_into_cases();
@@ -24547,6 +24553,7 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     frames_blob_cases();
+    frames_local_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
     frames_into_cases();

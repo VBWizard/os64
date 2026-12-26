@@ -43,8 +43,8 @@
 // ── The answer ──────────────────────────────────────────────────────────
 
 // ALLOWED; one of way_frame_address's answers that load without a fetch
-// (BLANK, SRCDOC, LOCAL) or load nothing (JAVASCRIPT); or the rule that
-// refuses.
+// (BLANK, SRCDOC, LOCAL, DATA, BLOB) or load nothing (JAVASCRIPT); or the
+// rule that refuses.
 // The record's lines are the caller's: the server's refusals (the XFO,
 // ANCESTORS and UNREADABLE reasons), the address's and the bounds' are
 // different lines there.
@@ -65,6 +65,8 @@ typedef enum {
     WAY_FRAME_LOCAL_REFUSED,    // a file: address under a web page (an http or https document of the chain)
     WAY_FRAME_RECURSION,        // the address, fragment apart, is that of a document of the chain
     WAY_FRAME_UNSUPPORTED,      // no scheme, a scheme no navigation takes, or about: but about:blank and about:srcdoc
+    WAY_FRAME_DATA,             // no fetch: a data: address, its bytes read from the address itself
+    WAY_FRAME_BLOB,             // no fetch: a blob: address, its bytes a blob URL entry's
 } way_frame_verdict_t;
 
 // The verdict's name, lowercase words joined by '-' ("too-many",
@@ -129,6 +131,12 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 //   - javascript: JAVASCRIPT. HTML would run the script in the frame;
 //     this browser runs none from an address and fetches nothing, and the
 //     frame keeps the document it has.
+//   - data: DATA, and blob: BLOB, under any chain (a web page's, a
+//     file's, an opaque or a sandboxed document's): each is read from
+//     memory with no request, the data: address's own bytes or the blob
+//     URL entry its address names, so mixed content has nothing to judge,
+//     and both schemes are potentially trustworthy. A top-level page's
+//     navigation to either is way_judge's, not this.
 //   - file: LOCAL when every document of the chain is positively local,
 //     its address given and a file's and its origin no web page's (http
 //     or https): a local page may frame a local file, as it may follow a
@@ -137,10 +145,9 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 //     `urls` among them, and an about:blank document whatever its origin.
 //   - http and https: ALLOWED, a fetch, which way_frame_mixed and
 //     way_frame_framing judge on its way.
-//   - anything else, data: and blob: among them (no page navigation of
-//     this browser takes either) and about: but about:blank and
-//     about:srcdoc: UNSUPPORTED, the frame failing as a page navigation
-//     to the address fails.
+//   - anything else, about: but about:blank and about:srcdoc among it:
+//     UNSUPPORTED, the frame failing as a page navigation to the address
+//     fails.
 way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
                                       const way_origin_t *ancestors, size_t n);
 

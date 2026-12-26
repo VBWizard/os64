@@ -2317,8 +2317,10 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
     departure_detach(dom);
     /* The frames this document held: script stopped seeing them at the
      * departure mark (frames.c's read gate); their node holds go here, the
-     * first quiescent call libdom is given. */
+     * first quiescent call libdom is given. Their held blob entries too: a
+     * departed document's frames are never loaded. */
     if (dom->cluster) d_context_release_frames(dom->cluster, dom);
+    d_frame_blobs_release(dom);
     dom->departure_finished = true;
     d_observers_member_gone(dom);
 done:
@@ -2437,6 +2439,7 @@ static void binding_free(os64_dom_t *dom)
     d_ranges_free(dom);
     d_window_index_free(dom);
     d_frame_list_free(dom);
+    d_frame_blobs_release(dom);
     d_window_name_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
@@ -2520,6 +2523,7 @@ void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
          * handle from reaching the record freed below. */
         d_handles_drain(&context->handles);
         if (context->navigation) {
+            d_navigation_cancel(context);   /* lets go of a waiting request's entry */
             cluster->bytes -= sizeof(*context->navigation);
             os64_free(context->navigation);
         }
