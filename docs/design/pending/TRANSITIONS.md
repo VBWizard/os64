@@ -1031,7 +1031,6 @@ values are the same and nothing is sent.
 Chrome has no such rule, so there is nothing of its to match but the
 events, which are the born-finished ones.
 
-
 **yonder's reading** (Ctrl+Shift+D) gains a `transitions:` line beside
 the motion lines: transitions started, finished, cancelled and born
 finished since the page arrived, the layouts and ticks made for them
