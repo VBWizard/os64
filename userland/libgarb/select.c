@@ -34,6 +34,7 @@ typedef struct {
     size_t len;
     bool no_ns;                 // `|E`, `[|a]`: in no namespace
     uint8_t pname;              // PSEUDO: its name, an index into kPseudoClasses
+    bool links_alone;           // :hover, :active: matches at a link alone (links_alone)
     AOp op;
     const char *value;          // ATTR
     size_t vlen;
@@ -52,7 +53,6 @@ typedef struct {
     Simple *s;
     int32_t n, cap;
     Comb left;                  // how this compound meets the one on its left
-    bool links_alone;           // it matches links and nothing else (links_alone)
 } Compound;
 
 typedef struct {
@@ -577,20 +577,21 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
 // THE :active AND :hover QUIRK (the Quirks Mode Standard § 3.1): in a quirks
 // document a compound that says `:hover` or `:active` and nothing to narrow
 // it matches links alone, since a page of that age writing `:hover` meant
-// its links. Whether a compound is one: those two classes, with `*` or
-// without, no pseudo-element, and not inside a functional pseudo-class.
-// Such a compound reads `href` too (compound_keys).
-static bool links_alone(const Cur *c, const Compound *cp, garb_pseudo_t pseudo)
+// its links. A compound is one that says those two classes, with `*` or
+// without, no pseudo-element, and not inside a functional pseudo-class. Its
+// last class is told, and asks (pseudo_matches), so no other compound pays;
+// that class reads `href` too (pseudo_keys).
+static void links_alone(const Cur *c, const Compound *cp, garb_pseudo_t pseudo)
 {
-    if (!c->quirks || c->nested || pseudo != GARB_PSEUDO_NONE) return false;
-    bool any = false;
+    if (!c->quirks || c->nested || pseudo != GARB_PSEUDO_NONE) return;
+    Simple *last = NULL;
     for (int32_t j = 0; j < cp->n; j++) {
-        const Simple *s = &cp->s[j];
+        Simple *s = &cp->s[j];
         if (s->kind == S_UNIVERSAL) continue;
-        if (s->kind != S_PSEUDO || (s->pseudo != P_HOVER && s->pseudo != P_ACTIVE)) return false;
-        any = true;
+        if (s->kind != S_PSEUDO || (s->pseudo != P_HOVER && s->pseudo != P_ACTIVE)) return;
+        last = s;
     }
-    return any;
+    if (last != NULL) last->links_alone = true;
 }
 
 // One compound selector. False when none was there or it is invalid. A
@@ -731,7 +732,7 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
         push_simple(c, cp, &s);
         any = true;
     }
-    cp->links_alone = links_alone(c, cp, *pseudo);
+    links_alone(c, cp, *pseudo);
     return any && !failed(c);
 }
 
@@ -1481,8 +1482,8 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     case P_FOCUS: return (el->state & OS64_HTML_STATE_FOCUS) != 0;
     case P_FOCUS_VISIBLE: return (el->state & OS64_HTML_STATE_FOCUS_VISIBLE) != 0;
     case P_FOCUS_WITHIN: return (el->state & OS64_HTML_STATE_FOCUS_WITHIN) != 0;
-    case P_HOVER: return (el->state & OS64_HTML_STATE_HOVER) != 0;
-    case P_ACTIVE: return (el->state & OS64_HTML_STATE_ACTIVE) != 0;
+    case P_HOVER: return (el->state & OS64_HTML_STATE_HOVER) != 0 && (!s->links_alone || is_link(el));
+    case P_ACTIVE: return (el->state & OS64_HTML_STATE_ACTIVE) != 0 && (!s->links_alone || is_link(el));
     case P_LANG: return lang_matches(s, el);
     case P_DIR: return dir_matches(s, el);
     case P_NOT: return !match_list(sel, s->list, el, scope);
@@ -1554,8 +1555,6 @@ static bool simple_matches(const garb_selectors_t *sel, const Simple *s,
 static bool compound_matches(const garb_selectors_t *sel, const Compound *cp,
                              const os64_html_node_t *el, const os64_html_node_t *scope)
 {
-    if (cp->links_alone && !is_link(el))
-        return false;
     for (int32_t j = 0; j < cp->n; j++)
         if (!simple_matches(sel, &cp->s[j], el, scope))
             return false;
@@ -2110,6 +2109,7 @@ int32_t garb_state_keys(uint8_t bits, garb_key_t *out, int32_t cap)
 }
 static int32_t pseudo_keys(const Simple *s, garb_key_t *out, int32_t cap, int32_t n)
 {
+    if (s->links_alone) n = key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
     for (size_t i = 0; i < USER_ACTIONS; i++)
         if (s->pseudo == kUserActions[i].pseudo)
             return key_add(out, cap, n, GARB_KEY_STATE, kUserActions[i].name, os64_strlen(kUserActions[i].name),
@@ -2135,7 +2135,6 @@ static int32_t pseudo_keys(const Simple *s, garb_key_t *out, int32_t cap, int32_
 }
 static int32_t compound_keys(const Compound *c, bool deep, garb_key_t *out, int32_t cap, int32_t n)
 {
-    if (c->links_alone) n = key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
     for (int32_t k = 0; k < c->n; ++k) {
         const Simple *s = &c->s[k];
         if (s->kind == S_CLASS) n = key_add(out, cap, n, GARB_KEY_CLASS, s->name, s->len, false);
