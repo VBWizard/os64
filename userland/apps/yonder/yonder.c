@@ -6530,9 +6530,10 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 //   longer than a script may be, or no memory to keep or load it,
 //   navigates nothing and says so.
 // - AT THE FRAME'S BIRTH the birth's `load` is held for the run, and the
-//   frame holds its parent's load meanwhile (frame_count_join): the
-//   string's document's load replaces it; anything else owes it after all
-//   (frame_js_birth_settled). A refused asker owes none.
+//   frame holds its parent's load meanwhile (frame_count_join): the load
+//   of the string's document, or of a navigation begun before the frames'
+//   turn, the code's own included, replaces it; anything else owes it
+//   after all (frame_js_birth_settled). A refused asker owes none.
 //
 // The Page holds the ask (Page.js_token and its fields); the host hands
 // the run's answer back by token (frame_js_answer), which stores it and
@@ -6572,10 +6573,12 @@ static void frame_js_forget(Page *c)
 
 // `c` keeps the document it was born with, as a birth with no address
 // does: loaded, its window kept for no later document (Page.frame_keepable),
-// and, `owed`, its iframe's `load` owed; otherwise it owes none and holds
-// its parent's load no longer.
+// and, `owed`, its iframe's `load` owed, which its parent's waits for;
+// otherwise it owes none and holds its parent's load no longer.
 static void frame_js_birth_settled(Page *c, bool owed)
 {
+    if (owed)
+        frame_count_join(c);
     c->frame_keepable = false;
     c->loaded = c->load_begun = true;
     frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, frame_mark(c, OS64_DOM_TIMING_LOAD_END));
@@ -6629,8 +6632,9 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
 }
 
 // A navigation of `c` begins: a javascript: address still waiting to run
-// never runs, and a birth load it held is owed after all. One that has
-// run waits for the frames' turn, which drops it for the load now in hand.
+// never runs, and the navigation's load is the frame's birth load. One that
+// has run waits for the frames' turn, which drops it for the load now in
+// hand.
 static void frame_js_cancel(Page *c)
 {
     if (c->js_token == 0 || c->js_answered)
@@ -6638,10 +6642,7 @@ static void frame_js_cancel(Page *c)
     yonder_scripts_t *host = page_host(c);
     if (host == c->js_host)
         yonder_scripts_address_cancel(host, c->js_token);
-    bool birth = c->js_birth;
     frame_js_forget(c);
-    if (birth)
-        frame_js_birth_settled(c, true);
 }
 
 // The host's options.address_string: the run of `token` in `host` is
@@ -6706,7 +6707,9 @@ static void frame_js_turn(Page *c)
     bool same = host == c->js_host && c->frame_commits == c->js_commits;
     if (!c->js_answered && same && yonder_scripts_address_waiting(host, c->js_token))
         return;
-    bool birth = c->js_birth;
+    // A birth's `load` is still held unless a navigation has replaced it:
+    // one in hand, or one that has committed, owes its own.
+    bool held = c->js_birth && c->load == NULL && c->frame_commits == c->js_commits;
     os64_js_string_result_t r = c->js_result;
     c->js_result.text = NULL;
     frame_js_forget(c);
@@ -6714,7 +6717,6 @@ static void frame_js_turn(Page *c)
         os64_free(r.text);
         return;
     }
-    bool held = birth;
     if (!same || c->load != NULL) {
         os64_free(r.text);
     } else if (r.kind == OS64_JS_STRING_GIVEN) {

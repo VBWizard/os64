@@ -3127,8 +3127,10 @@ address is unchanged (DECLINED.md).
   (Chrome's). A longer string, or one there is no memory to keep or to
   load, navigates nothing and says so on the record.
 - **At the birth.** An iframe born with a `javascript:` `src` holds its
-  birth load until the code has run. A string's document takes the load's
-  place; anything else, a refusal included, fires the held load. With a
+  birth load until the code has run. The load of a string's document, or of
+  a navigation begun before the code ran or by it, takes its place, so one
+  load fires (`chrome_f37l.txt`, Firefox the same); anything else, a refusal
+  included, fires the held load, before the page's own. With a
   sandbox the table is Chrome's: `""` and `allow-scripts` alone fire no
   load, `allow-same-origin` alone fires the birth load and says the
   sandbox refused the script, both tokens show the string.
