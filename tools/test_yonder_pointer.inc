@@ -162,7 +162,8 @@ static void pointer_chrome_motion(void)
 {
     for (int capture=0;capture<2;capture++) {
         char html[1000];snprintf(html,sizeof(html),"<!doctype html><style>body{margin:0}#pad{width:100px;height:80px}</style>"
-            "<div id=pad></div><p id=out></p><script>var p=document.getElementById('pad'),log=[];"
+            "<div id=pad></div><p id=out></p><p id=left>-</p><script>var p=document.getElementById('pad'),log=[];"
+            "document.documentElement.onpointerleave=()=>document.getElementById('left').textContent='left';"
             "function note(e){log.push(e.type+':'+(e.target===window?'window':e.target.id||e.target.nodeName));"
             "document.getElementById('out').textContent=log.join('|')}"
             "window.onpointermove=window.onmousemove=note;"
@@ -176,6 +177,9 @@ static void pointer_chrome_motion(void)
         pointer_move(40,610,0);
         check(probe_text_is("out","pointermove:pad|mousemove:pad|pointerout:pad|pointerleave:pad|mouseout:pad|mouseleave:pad"),
               "pointer: idle chrome motion emits viewport exit boundaries without window move events");
+        /* Leaving the view leaves <html> too (kit frames-f3/click
+         * CLICK2_STATE.md § B2): the sample from outside hits nothing. */
+        check(probe_text_is("left","left"),"pointer: idle motion past the view's edge leaves <html>");
         pointer_move(10,10,0);
         check(strstr(probe_text_of("out"),"mouseleave:pad|pointermove:pad|mousemove:pad")!=NULL,
               "pointer: viewport reentry resumes movement");
