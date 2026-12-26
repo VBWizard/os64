@@ -260,6 +260,106 @@ static void svg_measure_limit_cases(void)
     probe_drop();
 }
 
+/* getCTM and getScreenCTM FROM THE LAYOUT (svg.h, yonder_svg_ctm): the
+ * kit's svgt_slice3.html, Chrome 159's answers in chrome_slice3.txt (the
+ * ctm. and sctm. rows), each row "id:getCTM/getScreenCTM" rounded to four
+ * places as the capture is. Two rows are yonder's refusals where Chrome
+ * answers, booked with getBBox's (DEBTS, "getBBox refuses an element whose
+ * geometry yonder cannot resolve"): css2's transform-origin, and vbbad's
+ * root viewBox of negative width, which refuses every element of its root.
+ * CSS zoom is a property yonder does not know (sctm.zoom is not asked). */
+#define SVG_CTM_PAGE \
+    "<!doctype html><style>body{margin:0;height:3000px}#root{position:absolute;left:30px;top:50px}" \
+    "#boxed{position:absolute;left:500px;top:60px;border:5px solid #888;padding:7px}#hidsvg{display:none}</style>" \
+    "<p id=result>pending</p>" \
+    "<svg id=root width=400 height=300 viewBox='0 0 200 150'>" \
+    "<rect id=r0 x=10 y=10 width=20 height=20 />" \
+    "<g id=g1 transform='translate(10 20) rotate(30)'><rect id=r1 transform='scale(2)' width=5 height=5 /></g>" \
+    "<svg id=n1 x=50 y=10 width=100 height=50 viewBox='0 0 10 10'><rect id=r2 x=1 y=1 width=2 height=2 /></svg>" \
+    "<svg id=n2 x=50 y=70 width=100 height=50 viewBox='0 0 10 10' preserveAspectRatio=none>" \
+    "<rect id=r3 x=1 y=1 width=2 height=2 /></svg>" \
+    "<svg id=n3 x=150 y=0 width=40 height=40><rect id=r4 x=2 y=3 width=4 height=4 /></svg>" \
+    "<rect id=css1 x=0 y=100 width=10 height=10 style='transform:translate(5px,6px)' />" \
+    "<rect id=css2 x=20 y=100 width=10 height=10 style='transform:rotate(90deg);transform-origin:center;transform-box:fill-box' />" \
+    "<rect id=dn x=0 y=0 width=5 height=5 style='display:none' transform='translate(3 4)' />" \
+    "<g style='display:none'><rect id=dnin width=5 height=5 transform='translate(3 4)' /></g>" \
+    "<defs><rect id=def1 width=5 height=5 transform='translate(7 8)' /></defs>" \
+    "<symbol id=sym><rect id=symr width=5 height=5 transform='translate(1 1)' /></symbol>" \
+    "<use id=use1 href='#sym' x=100 y=100 />" \
+    "<clipPath id=cp><rect id=cpr width=5 height=5 transform='translate(2 2)' /></clipPath>" \
+    "<text id=t1 x=60 y=140 transform='translate(1 2)'>Ab<tspan id=ts1>cd</tspan></text>" \
+    "<a id=a1 href='#' transform='translate(4 4)'><rect id=ar width=3 height=3 /></a>" \
+    "<path id=pl d='M0 0 L30 40' fill=none stroke=black />" \
+    "<path id=ptr d='M0 0 L30 40' transform='scale(3)' fill=none />" \
+    "</svg>" \
+    "<svg id=boxed width=100 height=100><rect id=bx width=5 height=5 /></svg>" \
+    "<svg id=hidsvg width=100 height=100><rect id=inhid width=5 height=5 transform='translate(1 1)' /></svg>" \
+    "<div style='position:absolute;left:700px;top:300px;width:100px;height:100px;transform:rotate(90deg);transform-origin:0 0'>" \
+    "<svg id=txsvg width=50 height=50 style='display:block'><rect id=txr width=5 height=5 /></svg></div>" \
+    "<div id=scroller style='position:absolute;left:700px;top:500px;width:100px;height:60px;overflow:scroll'>" \
+    "<div style='height:200px;padding-top:40px'><svg id=scsvg width=50 height=50 style='display:block'>" \
+    "<rect id=scr width=5 height=5 /></svg></div></div>" \
+    "<svg id=fxsvg width=50 height=50 style='position:fixed;left:900px;top:20px'><rect id=fxr width=5 height=5 /></svg>"
+#define SVG_CTM_ROWS \
+    "root:2,0,0,2,0,0/2,0,0,2,30,50 r0:2,0,0,2,0,0/2,0,0,2,30,50 g1:1.7321,1,-1,1.7321,20,40/1.7321,1,-1,1.7321,50,90 " \
+    "r1:3.4641,2,-2,3.4641,20,40/3.4641,2,-2,3.4641,50,90 n1:10,0,0,10,150,20/10,0,0,10,180,70 " \
+    "r2:5,0,0,5,75,10/10,0,0,10,180,70 n2:20,0,0,10,100,140/20,0,0,10,130,190 r3:10,0,0,5,50,70/20,0,0,10,130,190 " \
+    "n3:2,0,0,2,300,0/2,0,0,2,330,50 r4:1,0,0,1,150,0/2,0,0,2,330,50 css1:2,0,0,2,10,12/2,0,0,2,40,62 " \
+    "css2:InvalidStateError/InvalidStateError dn:2,0,0,2,0,0/2,0,0,2,30,50 dnin:2,0,0,2,6,8/2,0,0,2,36,58 " \
+    "def1:2,0,0,2,14,16/2,0,0,2,44,66 symr:1,0,0,1,1,1/2,0,0,2,32,52 use1:2,0,0,2,0,0/2,0,0,2,30,50 " \
+    "cpr:2,0,0,2,4,4/2,0,0,2,34,54 t1:2,0,0,2,2,4/2,0,0,2,32,54 ts1:2,0,0,2,2,4/2,0,0,2,32,54 " \
+    "a1:2,0,0,2,8,8/2,0,0,2,38,58 ar:2,0,0,2,8,8/2,0,0,2,38,58 bx:1,0,0,1,0,0/1,0,0,1,512,72 " \
+    "boxed:1,0,0,1,0,0/1,0,0,1,512,72 inhid:1,0,0,1,0,0/1,0,0,1,0,0 hidsvg:1,0,0,1,0,0/1,0,0,1,0,0 " \
+    "pl:2,0,0,2,0,0/2,0,0,2,30,50 ptr:6,0,0,6,0,0/6,0,0,6,30,50"
+static void svg_ctm_cases(void)
+{
+    probe_page(SVG_CTM_PAGE
+        "<script>try{var NS='http://www.w3.org/2000/svg',bad=[],n=0,root=document.getElementById('root');"
+        "function el(id){return document.getElementById(id)}"
+        "function r4(v){return String(Math.round(v*10000)/10000)}"
+        "function mx(m){return [m.a,m.b,m.c,m.d,m.e,m.f].map(r4).join()}"
+        "function ask(f){try{return mx(f())}catch(e){return e.name}}"
+        "function want(k,got,w){n++;if(got!==w)bad.push(k+' '+got)}"
+        "'" SVG_CTM_ROWS "'.split(' ').forEach(function(row){var p=row.split(':'),w=p[1].split('/'),e=el(p[0]);"
+        "want('ctm.'+p[0],ask(()=>e.getCTM()),w[0]);want('sctm.'+p[0],ask(()=>e.getScreenCTM()),w[1]);});"
+        "var g=el('g1').getCTM();want('prec.ctm',String(g.a)+' '+String(g.b),'1.7320508075688774 0.9999999999999999');"
+        "want('prec.sctm',String(el('r2').getScreenCTM().e),'180');"
+        "want('ctm.tag',String(el('r0').getCTM()),'[object SVGMatrix]');"
+        "want('ctm.fresh',String(el('r0').getCTM()===el('r0').getCTM()),'false');"
+        "var c=el('r1').getCTM();c.a=99;want('ctm.write',mx(el('r1').getCTM()),'3.4641,2,-2,3.4641,20,40');"
+        "var d=document.createElementNS(NS,'rect');d.setAttribute('transform','translate(1 2)');"
+        "want('ctm.detached',mx(d.getCTM())+' '+mx(d.getScreenCTM()),'1,0,0,1,0,0 1,0,0,1,0,0');"
+        "var ds=document.createElementNS(NS,'svg'),dr=document.createElementNS(NS,'rect');ds.appendChild(dr);"
+        "want('ctm.detsvg',mx(dr.getCTM())+' '+mx(dr.getScreenCTM()),'1,0,0,1,0,0 1,0,0,1,0,0');"
+        "el('r0').setAttribute('transform','translate(1 1)');want('ctm.live',mx(el('r0').getCTM()),'2,0,0,2,2,2');"
+        "el('r0').setAttribute('transform','translate(1 1) bogus(3)');want('ctm.badtr',mx(el('r0').getCTM()),'2,0,0,2,0,0');"
+        "el('r0').removeAttribute('transform');"
+        "window.scrollTo(0,100);want('sctm.scroll',mx(el('r0').getScreenCTM())+' scrollY '+window.scrollY,'2,0,0,2,30,-50 scrollY 100');"
+        "window.scrollTo(0,0);"
+        "want('sctm.htmltx',mx(el('txr').getScreenCTM())+' ctm '+mx(el('txr').getCTM()),'0,1,-1,0,700,300 ctm 1,0,0,1,0,0');"
+        "var a=mx(el('scr').getScreenCTM());el('scroller').scrollTop=30;"
+        "want('sctm.scroller',a+' then '+mx(el('scr').getScreenCTM()),'1,0,0,1,700,540 then 1,0,0,1,700,510');"
+        "el('scroller').scrollTop=0;"
+        "a=mx(el('fxr').getScreenCTM());window.scrollTo(0,100);"
+        "want('sctm.fixed',a+' then '+mx(el('fxr').getScreenCTM()),'1,0,0,1,900,20 then 1,0,0,1,900,20');"
+        "window.scrollTo(0,0);"
+        "root.setAttribute('viewBox','0 0 -5 10');"
+        "want('ctm.vbbad',ask(()=>el('r0').getCTM())+' '+ask(()=>el('r0').getScreenCTM()),'InvalidStateError InvalidStateError');"
+        "root.setAttribute('viewBox','0 0 200 150');"
+        "try{SVGGraphicsElement.prototype.getCTM.call(document.body);bad.push('brand')}catch(e){if(e.name!=='TypeError')bad.push('brand '+e.name)}"
+        "document.getElementById('result').textContent=bad.length?'failed '+bad.join('; '):'passed '+n;"
+        "}catch(e){document.getElementById('result').textContent='failed '+e.name+' '+e.message}</script>", true);
+    for (unsigned i = 0; i < 20; i++)
+        if (!script_turn())
+            break;
+    // 28 elements asked both ways, then the 14 rows after them.
+    if (!probe_text_is("result", "passed 70"))
+        fprintf(stderr, "SVG CTM: %s console %s\n", probe_text_of("result"), yonder_host_console);
+    check(probe_text_is("result", "passed 70"),
+          "SVG getCTM and getScreenCTM: Chrome's answers for the capture's elements, scrolls and states");
+    probe_drop();
+}
+
 /* What keeps a measure scene (svg.h § THE MEASURE SCENES), read straight
  * through yonder_svg_bbox: a second read with the same key makes no table,
  * and a read with any part of the key moved makes one again (counted on
@@ -378,7 +478,8 @@ static void frames_svg_measure_cases(void)
     if (!s_frames_switch)
         return;
     frames_load_page("<p id=r>-</p><iframe id=a style='width:200px;height:120px;border:0' srcdoc=\""
-                     "<svg width=150 height=100><rect id=fr x=10 y=15 width=40 height=20 /></svg>\"></iframe>",
+                     "<body style='margin:0'><svg width=150 height=100 style='position:absolute;left:10px;top:20px'>"
+                     "<rect id=fr x=10 y=15 width=40 height=20 /></svg>\"></iframe>",
                      "https://fixture.test/page", true);
     frames_scripts_settle();
     (void)frames_lay_all();
@@ -389,6 +490,16 @@ static void frames_svg_measure_cases(void)
           "frames SVG measure: a frame's rect measures from its layout, into the frame's SVGRect");
     if (!os64_streq(probe_text_of("r"), "10,15,40,20 theirs"))
         fprintf(stderr, "frames SVG measure: '%s'\n", probe_text_of("r"));
+    // getScreenCTM is in the frame's own viewport (chrome_slice3.txt,
+    // sctm.iframe), into the frame's SVGMatrix.
+    check(frames_js("var D=document.getElementById('a').contentDocument,f=D.getElementById('fr'),"
+                    "m=f.getScreenCTM(),c=f.getCTM();document.getElementById('r').textContent="
+                    "[m.a,m.b,m.c,m.d,m.e,m.f].join()+' ctm '+[c.a,c.b,c.c,c.d,c.e,c.f].join()+"
+                    "(m instanceof D.defaultView.SVGMatrix&&!(m instanceof SVGMatrix)?' theirs':' ours')") &&
+              os64_streq(probe_text_of("r"), "1,0,0,1,10,20 ctm 1,0,0,1,0,0 theirs"),
+          "frames SVG measure: a frame's getScreenCTM is in the frame's viewport, its matrix the frame's");
+    if (!os64_streq(probe_text_of("r"), "1,0,0,1,10,20 ctm 1,0,0,1,0,0 theirs"))
+        fprintf(stderr, "frames SVG CTM: '%s'\n", probe_text_of("r"));
     // The measure gave the frame's window back: a frame added after it is
     // made in the same cluster, which a window still lent refuses.
     (void)frames_js("var b=document.createElement('iframe');b.id='b';b.srcdoc='<p id=q>here</p>';"

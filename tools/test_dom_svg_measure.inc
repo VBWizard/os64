@@ -299,7 +299,7 @@ static void dom_svg_matrix_cases(void)
         "assert(!('createSVGTransform' in document.createElementNS(NS,'rect')),'the factories are the svg element\\'s');",
         "SVGTransform, matrixTransform and the factories: Chrome 159's tf., pt. and prec. rows");
     // A tear-off and its transform outlive each other in either order, and
-    // go together (SVG_MEASURE slice 3 § 10c), under ASan.
+    // go together when neither is held, under ASan.
     dom_script(&f, SVG_MATRIX_PRELUDE
         "var a=root.createSVGTransform();a.setTranslate(1,2);window.keptMatrix=a.matrix;"
         "var b=root.createSVGTransform();b.matrix.e=3;window.keptTransform=b;"

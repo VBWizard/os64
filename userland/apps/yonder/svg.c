@@ -1682,6 +1682,7 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
     status = placement(a, r, symbol, &c, out);
     if (status != SVG_OK || !out->display)
         return status;
+    a->instances[r->instance].clip_css = c.clip_css;
     bool path = n->ns == OS64_HTML_NS_SVG && same_word(n->name, "path");
     bool geometry = path || basic_shape(n) || glyphs;
     if (geometry && out->visible && out->stroke.kind != SVG_PAINT_NONE) {
