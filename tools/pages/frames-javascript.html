@@ -35,11 +35,11 @@ anything, the green line. Below them five lines appear, each reading
 first frame</b>: the first frame's text changes to say how many times you
 pressed, and the count goes up by one at each press, while the other two
 frames stay empty. Served by <code>tools/pages_serve.py</code> every line
-is checked; opened as a local file the text's page has an origin of its
-own in other browsers, which this page may not read, so the first two
-lines say they were not checked and the title counts the rest (the frame
-itself still shows the green line). With <code>frames = off</code> no frame has a page of its own, and one
-line says nothing was checked.</p>
+is checked and the title ends in 5/5. Opened as a local file, one line
+says that the first frame's text was not checked, and the title ends in
+3/3 (the frame itself still shows the green line): other browsers do not
+let a local page read it. With <code>frames = off</code> no frame has a
+page of its own, and one line says nothing was checked.</p>
 <iframe id="s" src="javascript:'<p id=mark style=&quot;color:#2f6b3a;font:bold 16px sans-serif&quot;>this page is the text a javascript: address gave</p><p id=who></p><script>document.getElementById(&quot;who&quot;).textContent=location.href<\/script>'"></iframe>
 <iframe id="n" src="javascript:parent.numberRan=true;42"></iframe>
 <iframe id="x" sandbox="allow-same-origin" src="javascript:'<p id=mark>this must not show</p>'"></iframe>
