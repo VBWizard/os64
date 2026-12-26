@@ -4347,7 +4347,7 @@ static struct {
     // the page's model: -1 for none, LINK_FORGOTTEN for one of a model that
     // has gone; and the link pressed on, -1 for none.
     int32_t hover_link, pressed_link;
-    int32_t chain;                 // refresh hops since a person last went anywhere
+    int32_t chain;                  // refresh hops since a person last went anywhere
 
     // The one navigation's job in flight: the fetch, on a worker. Zero
     // once it is reaped, which may be before the page it carried has been
