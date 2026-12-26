@@ -2,7 +2,7 @@
  * javascript: address): the code runs as a task of the frame's
  * document, and a string it leaves becomes the frame's next document.
  * Values are Chrome 159's (the frames-f3 kit's chrome_f37j.txt to
- * chrome_f37q.txt, rows J to Q); Firefox's are beside them and differ on
+ * chrome_f37s.txt, rows J to S); Firefox's are beside them and differ on
  * some rows. Where yonder differs from Chrome the row says so and
  * DEBTS.md books it. With frames off an iframe is no frame and its address
  * runs nothing. Included by test_yonder_scripts_host.c after the load
@@ -58,8 +58,9 @@ static void fjs_birth(const char *sandbox, const char *address, const char *log,
     fload_settle();
     Page *j = frames_of(load_root(), "j");
     snprintf(name, sizeof(name), "frames javascript birth: %s", what);
-    bool ok = j != NULL && j->loaded && os64_streq(load_log(), log) && os64_streq(frames_text_in(j, "x"), x) &&
-              (line == NULL || fjs_record_has(line)) && load_count_true(load_root()) && s_frames_js == 0;
+    bool ok = j != NULL && (j->loaded || j->frame_kept) && os64_streq(load_log(), log) &&
+              os64_streq(frames_text_in(j, "x"), x) && (line == NULL || fjs_record_has(line)) &&
+              load_count_true(load_root()) && s_frames_js == 0;
     fjs_check(ok, name);
     load_drop();
 }
@@ -104,6 +105,31 @@ static void frames_javascript_cases(void) {
     for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) {
         fake_answer(NULL, "http://fixture.test/a.html", 200, html_type, "<p id=x>a</p>");
         fjs_birth(NULL, own[i].address, "j,page", "a", NULL, own[i].what);
+    }
+    /* S (chrome_f37s.txt): so does one that comes to about:blank here and
+     * now, whatever way the code began it, its string dropped; one
+     * answered 204 leaves the frame hearing nothing. */
+    static const struct { const char *address, *log, *what; } blank[] = {
+        {"javascript:frameElement.src='about:blank';parent.S", "j,page",
+         "the code sets its iframe's src to about:blank, then answers a string (Scblankstr)"},
+        {"javascript:frameElement.src='about:blank';void 0", "j,page",
+         "the code sets its iframe's src to about:blank, then answers nothing (Scblankvoid)"},
+        {"javascript:frameElement.removeAttribute('src');parent.S", "j,page",
+         "the code removes its iframe's src, then answers a string (Scrmstr)"},
+        {"javascript:frameElement.removeAttribute('src');void 0", "j,page",
+         "the code removes its iframe's src, then answers nothing (Scrmvoid)"},
+        {"javascript:location.href='about:blank';parent.S", "j,page",
+         "the code sends its frame to about:blank, then answers a string (Sclocstr)"},
+        {"javascript:location.href='about:blank';void 0", "j,page",
+         "the code sends its frame to about:blank, then answers nothing (Sclocvoid)"},
+        {"javascript:frameElement.src='nc.php';parent.S", "page",
+         "the code asks for an address answered 204, then answers a string (Scnonebstr)"},
+        {"javascript:frameElement.src='nc.php';void 0", "page",
+         "the code asks for an address answered 204, then answers nothing (Scnonebvoid)"},
+    };
+    for (size_t i = 0; i < sizeof blank / sizeof blank[0]; i++) {
+        fake_answer(NULL, "http://fixture.test/nc.php", 204, "", "");
+        fjs_birth(NULL, blank[i].address, blank[i].log, "", NULL, blank[i].what);
     }
     fake_answer(NULL, "http://fixture.test/a.html", 200, html_type, "<p id=x>a</p>");
     load_open(FJS_PAGE);
@@ -510,6 +536,64 @@ static void frames_javascript_cases(void) {
         fload_settle();
         snprintf(name, sizeof(name), "frames javascript: the loads' order when the page's last script %s", late[i].what);
         fjs_check(os64_streq(load_log(), late[i].log) && s_frames_js == 0 && load_count_true(load_root()), name);
+        load_drop();
+    }
+
+    /* S: the page waits for code asked of a frame whose first navigation
+     * was answered 204, asked before the frame's turn has let it go; the
+     * frame has heard no load yet, so the code's end gives it one, as in
+     * Chrome (Sdvoid; Firefox gives none). */
+    static const struct { const char *ask, *log, *x; } kept[] = {
+        {"javascript:parent.note('ran');void 0", "ran,j,page", ""},
+        {"javascript:parent.note('ran');parent.S", "ran,j,page", "hi"},
+    };
+    for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) {
+        fake_answer(NULL, "http://fixture.test/nc.php", 204, "", "");
+        load_open(FJS_PAGE "<iframe id=j src=nc.php onload=\"note('j')\"></iframe>");
+        (void)loop_settle();
+        Page *j = NULL;
+        for (int turn = 0; turn < 8 && (j == NULL || !(j->frame_events_owed & FRAME_OWES_RELEASE)); turn++) {
+            frames_turn();
+            (void)frame_land("http://fixture.test/nc.php");
+            (void)frames_load_turn();
+            j = frames_of(load_root(), "j");
+        }
+        fjs_check(j != NULL && (j->frame_events_owed & FRAME_OWES_RELEASE) && j->frame_counted &&
+                  os64_streq(load_log(), "-"), "frames javascript Sd: a frame answered 204 owes its release");
+        /* The src is set by hand: a script's turn would drain the release. */
+        fjs_check(j != NULL && os64_html_set_attr(frames_doc(load_root()), (os64_html_node_t *)j->frame, "src",
+                                                  kept[i].ask, strlen(kept[i].ask)) == OS64_HTML_OK,
+                  "frames javascript Sd: the frame is asked to run code");
+        frames_turn();
+        fjs_check(j != NULL && j->js_token != 0 && (j->frame_events_owed & FRAME_OWES_RELEASE),
+                  "frames javascript Sd: the release is still owed at the ask");
+        fload_settle();
+        fjs_check(os64_streq(load_log(), kept[i].log) && os64_streq(fjs_text("j", "x"), kept[i].x) &&
+                  s_frames_js == 0 && load_count_true(load_root()),
+                  "frames javascript Sd: the page's load waits for the code and the frame's one load");
+        load_drop();
+    }
+
+    /* S (chrome_f37s.txt, Sbsty and Sbifr): code asked of a frame whose
+     * born document was written, its load still owed: that load comes, once,
+     * and the page's after it and the code. Its place is Firefox's, after
+     * the write and before the code: Chrome fires a written style's after
+     * the code, and a written iframe's inside the write. */
+    static const struct { const char *write, *end, *log, *what; } over[] = {
+        {"<style>p{color:red}</style><p id=x>w", "void 0", "j,closed,j,ran,page", "a style, no string (Sbstyvoid)"},
+        {"<style>p{color:red}</style><p id=x>w", "parent.S", "j,closed,j,ran,j,page", "a style, a string (Sbstystr)"},
+        {"<iframe></iframe><p id=x>w", "void 0", "j,closed,j,ran,page", "an iframe, no string (Sbifrvoid)"},
+        {"<iframe></iframe><p id=x>w", "parent.S", "j,closed,j,ran,j,page", "an iframe, a string (Sbifrstr)"},
+    };
+    for (size_t i = 0; i < sizeof over / sizeof over[0]; i++) {
+        char html[1500], name[200];
+        snprintf(html, sizeof(html), "%s<iframe id=j onload=\"note('j')\"></iframe><script>var j=document."
+                 "getElementById('j'),d=j.contentDocument;d.open();d.write('%s');d.close();note('closed');"
+                 "j.src=\"javascript:parent.note('ran');%s\";</script>", FJS_PAGE, over[i].write, over[i].end);
+        load_open(html);
+        fload_settle();
+        snprintf(name, sizeof(name), "frames javascript: asked of a written document holding %s", over[i].what);
+        fjs_check(os64_streq(load_log(), over[i].log) && s_frames_js == 0 && load_count_true(load_root()), name);
         load_drop();
     }
 

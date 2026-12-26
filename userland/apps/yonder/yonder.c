@@ -5960,8 +5960,9 @@ static bool frames_drop(Page *c)
 // exists yet, so a host made later (the page's first script, a frame's)
 // finds it true. A Page's `load` waits for the frames it holds that are
 // loading. A frame JOINS its parent's count when it is born or navigates
-// before its parent's `load` has begun; one born after never does. It
-// LEAVES by frame_count_leave alone, the one place the count moves down.
+// before its parent's `load` has begun, or when a javascript: address is
+// asked of its document by then (frame_js_ask); one born after never does.
+// It LEAVES by frame_count_leave alone, the one place the count moves down.
 
 // Whether `root`'s tree's steps are heard: its host lives, and the realms'
 // rotation runs them as tasks (realms_task). Otherwise nobody can hear
@@ -6000,14 +6001,16 @@ static void frame_count_join(Page *c)
 // `c` leaves its parent's count, `why` saying how: its iframe's `load` was
 // dispatched (whatever its navigation came to, a refusal or a failure
 // included), it departed, its parent's wait ran out on it (`frame_held`,
-// for the record), or its navigation was answered 204 or 205, which owes
+// for the record), its navigation was answered 204 or 205, which owes
 // its iframe no `load` at all, once nothing held its kept document
-// (frame_release_task). Whichever leave comes first takes the release
-// still owed with it, so the count moves once. When the count reaches
-// zero the wait, if one is on, ends (its deadline cleared), and somebody
-// looks at the Page
-// again, whether or not a script ran: a root that has met its own
-// conditions (frames_wait_set) and has not departed is owed its `load`
+// (frame_release_task), or it has no load to come: its birth's was heard
+// or refused (frame_js_birth_settled), or the javascript: address that
+// kept it is done with (frame_js_turn). Whichever leave comes first takes
+// the release still owed with it, so the count moves once. When the count
+// reaches zero the wait, if one is on, ends (its deadline cleared), and
+// somebody looks at the Page again, whether or not a script ran: a root
+// that has met its own conditions (frames_wait_set) and has not departed
+// is owed its `load`
 // (page_load_owe); a frame parent's own load step may be ready, which its
 // turn judges (frame_load_ready). With its tree heard the pass's close
 // rings for that turn (s_frames_look); unheard, the root's mark asks the
@@ -6115,7 +6118,9 @@ static char *text_copy(const char *text)
 // load's asker (Page.frame_asker), or, for an about:blank a script asked
 // for (`asked`, frame_blank), by `asked`'s asker, whose encryption
 // and base it takes (Page.frame_asked); a javascript: address's document
-// takes the referrer its load carries (Page.frame_given_referrer); the events
+// takes the referrer its load carries (Page.frame_given_referrer), its
+// fallback base (Page.frame_base) and whether its cookies are its
+// holder's (Page.frame_holders_cookies); the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, its
 // hashchanges, and its abort's readystatechange, heard by nobody), as do
 // its session entries, its load, its wait and its mute flag, and the new
@@ -6552,7 +6557,7 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // HTML's "navigate to a javascript: URL", for a frame: the code runs as a
 // task of the frame's document, and a string it leaves becomes the
 // frame's next document. Chrome 159 and Firefox were captured for every
-// rule (the frames-f3 kit's f37j probes, rows J to Q); where the two
+// rule (the frames-f3 kit's f37j probes, rows J to S); where the two
 // differ, the rule is Chrome's.
 //
 // - WHO MAY ASK: the asker's origin is the frame's current document's
@@ -6567,7 +6572,9 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 //   for the frames' turn, is dropped. A navigation of the frame that
 //   BEGINS while the code waits to run cancels it (frame_js_cancel), as
 //   does a document.open() on its document (frame_js_reopened): it never
-//   runs. A navigation begun before the ask does not.
+//   runs; and one that begins before what it left is acted on, the code's
+//   own among them, drops that. A navigation begun before the ask does
+//   neither.
 // - WHAT NAVIGATES: a string, at the frames' turn after the navigations
 //   (frames_javascript), with no navigation's load in hand and the same
 //   document shown: a memory load of the string as UTF-8 HTML at the
@@ -6581,11 +6588,11 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // - THE PARENT'S LOAD waits from the ask until the frames' turn is done
 //   with it (frame_count_join, frame_js_holds): the string's document, and
 //   its load, come before it (rows Q).
-// - AT THE FRAME'S BIRTH the birth's `load` is held for the run: the load
-//   of the string's document, of a navigation begun before the frames'
-//   turn, the code's own included, or of the document reopened, replaces
-//   it; anything else owes it after all (frame_js_birth_settled). A refused
-//   asker owes none.
+// - AT THE FRAME'S BIRTH the birth's `load` is held for the run: what the
+//   string's document fires, a navigation begun before the frames' turn
+//   (the code's own included; none at a 204) or the document reopened,
+//   replaces it; anything else owes it after all (frame_js_birth_settled).
+//   A refused asker owes none.
 //
 // The Page holds the ask (Page.js_token and its fields); the host hands
 // the run's answer back by token (frame_js_answer), which stores it and
@@ -6694,16 +6701,17 @@ static bool frame_js_holds(const Page *c)
     return c->js_token != 0 && c->js_commits == c->frame_commits;
 }
 
-// A navigation of `c` begins: a javascript: address still waiting to run
-// never runs, and the navigation's load is the frame's birth load. One that
-// has run waits for the frames' turn, which drops it for the load now in
-// hand.
+// A navigation of `c` begins, and what it comes to is the frame's birth
+// load: a javascript: address still waiting to run never runs, and what one
+// that has run left navigates nothing, whether the navigation loads, keeps
+// the document at a 204 or commits an about:blank here (rows Scblank, Scrm,
+// Scloc and Scnoneb).
 static void frame_js_cancel(Page *c)
 {
-    if (c->js_token == 0 || c->js_answered)
+    if (c->js_token == 0)
         return;
     yonder_scripts_t *host = page_host(c);
-    if (host == c->js_host)
+    if (!c->js_answered && host == c->js_host)
         yonder_scripts_address_cancel(host, c->js_token);
     frame_js_forget(c);
 }
@@ -6915,15 +6923,18 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // (os64_html_iframe_born), never the attributes as they stand now: an
     // address removed since the insertion leaves a frame that was not born
     // and owes its load, and one set since the turn is a navigation that
-    // owes its own.
-    bool birth = address == NULL && !c->frame_navigated && c->load == NULL && !c->load_begun;
+    // owes its own. A document written over the born one (Page.frame_written)
+    // has a load of its own, owed or fired, and is no birth.
+    bool birth = address == NULL && !c->frame_navigated && c->load == NULL && !c->load_begun && !c->frame_written;
     bool born = birth && os64_html_iframe_born(c->frame);
     // A `javascript:` address is asked of the frame's document (§ A
     // frame's javascript: address): it aborts nothing and ends nothing.
     // Asked at the frame's birth, before anything else, it holds the
     // birth's `load` for its run; but an iframe inserted with no address,
-    // whose `src` was set before its frame's birth here, heard its birth
-    // load at the insertion, so its document is loaded and owes none.
+    // whose `src` was set before its frame's birth here, had its birth load
+    // at the insertion, so its document is loaded and owes none. (One whose
+    // `src` an earlier iframe's birth load set, in the same insertion, had
+    // none and is owed none either, as in Firefox: DEBTS.md.)
     if (verdict == WAY_FRAME_JAVASCRIPT) {
         bool heard = birth && !os64_html_iframe_addressed(c->frame);
         if (heard)
@@ -29105,10 +29116,14 @@ static bool frame_aborted_task(Page *c, const char **what, os64_js_outcome_t *ou
 // A frame whose navigation was answered 204 or 205 (frame_no_content) and
 // whose kept document nothing holds (frame_release_ready) leaves its parent's
 // count, which fires nothing in its own realm: its iframe hears no load.
+// One a javascript: address is asked of stays for it (frame_js_holds), its
+// release taken all the same.
 static bool frame_release_task(Page *c, const char **what)
 {
     *what = "load";
-    frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_RELEASE;
+    if (!frame_js_holds(c))
+        frame_count_leave(c, FRAME_LEAVES_NO_CONTENT);
     return false;
 }
 

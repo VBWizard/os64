@@ -234,19 +234,20 @@ struct yonder_scripts {
     os64_dom_readiness_t readiness;
     char *referrer;
     // A member whose document inherits its creator's base (about:blank or
-    // about:srcdoc), or is an about:blank a script asked for (the asker's
-    // document base at the ask, Page.frame_base): that fallback base, a
-    // copy (yonder_frame_document_t.base), which its scripts' addresses
-    // and its binding resolve against (fallback_base);
-    // NULL for any other host, whose fallback base is its own address, for
-    // a member whose document was reopened (reopen_commit), whose base is
-    // its new address, and for an inheriting member whose creator's base
-    // could not be read or kept, which then resolves only absolute
-    // references.
+    // about:srcdoc), or was given one (Page.frame_base: an about:blank a
+    // script asked for, the asker's document base at the ask; the document
+    // of a javascript: address's string, that of the document it
+    // replaced): that fallback base, a copy (yonder_frame_document_t.base),
+    // which its scripts' addresses and its binding resolve against
+    // (fallback_base); NULL for any other host, whose fallback base is its
+    // own address, for a member whose document was reopened
+    // (reopen_commit), whose base is its new address, and for an
+    // inheriting member whose creator's base could not be read or kept,
+    // which then resolves only absolute references.
     char *base;
-    // A member whose document inherits its origin (about:blank or
-    // about:srcdoc), or is an about:blank a script asked for: the address
-    // its holder's cookies are of, or the root's, a copy, which its
+    // A member whose document's cookies are its holder's
+    // (yonder_frame_document_t.cookies_of_holder): the address its holder's
+    // cookies are of, or the root's, a copy, which its
     // document.cookie is of (requester_address, member_asks_as); NULL for
     // any other host, whose cookies are its own address's, and for a member
     // whose document was reopened (reopen_commit), whose cookies are its
@@ -2398,8 +2399,7 @@ static const char *requester_address(const yonder_scripts_t *s)
 
 // Member `m` of root `s`'s page asks as its frame's origin `bound`
 // (frame_origin's): its requests are made from it, and a document whose
-// cookies are its holder's (`holders`: one that inherits its origin,
-// about:blank or about:srcdoc, or an about:blank a script asked for,
+// cookies are its holder's (`holders`:
 // yonder_frame_document_t.cookies_of_holder) has them of the address
 // `holder`'s are of, or the root's. False on no memory for that address.
 static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const yonder_frame_t *holder,

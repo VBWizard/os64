@@ -3100,8 +3100,8 @@ eye, served: `tools/pages/frames-data-blob.html`.
 `src` or its `location`, runs the code in its document, and a string the
 code leaves becomes the frame's next document, as Chrome 159 and Firefox
 do; the frames-f3 kit's `F37_JS_DESIGN_STATE.md` is the design (rules R1
-to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37q.txt`
-(rows J to Q, Firefox beside them) the record. A top-level `javascript:`
+to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37s.txt`
+(rows J to S, Firefox beside them) the record. A top-level `javascript:`
 address is unchanged (DECLINED.md).
 
 - **Who may ask.** The code runs only when the asker's origin is the
@@ -3117,7 +3117,9 @@ address is unchanged (DECLINED.md).
   while one waits is dropped. A navigation of the frame that begins while
   the code waits cancels it (`frame_js_cancel`), and so does a
   `document.open()` on its document (`frame_js_reopened`, rows M, O and
-  P): the code never runs.
+  P): the code never runs. One that begins after the run and before the
+  string is acted on, the code's own among them, drops the string, even
+  when it only comes to about:blank or is answered 204 (rows Sc).
 - **What it leaves.** Only a string primitive navigates: `undefined`, a
   number, an object, a `String` object and a throw leave the frame as it
   is, and fire nothing. The string, up to `SCRIPT_SOURCE_MAX` bytes, is
@@ -3144,20 +3146,25 @@ address is unchanged (DECLINED.md).
   birth load until the code has run. The load of a string's document, of
   a navigation begun before the code ran or by it, or of the document
   `document.open()` began there, takes its place, so one
-  load fires (`chrome_f37l.txt` and `chrome_f37m.txt`, Firefox the same),
-  and none for a document left open; anything else, a refusal
-  included, fires the held load, before the page's own. With a
-  sandbox the table is Chrome's: `""` and `allow-scripts` alone fire no
+  load fires (`chrome_f37l.txt`, `chrome_f37m.txt` and `chrome_f37s.txt`,
+  Firefox the same), and none for a document left open or a navigation
+  answered 204; anything else, a refusal included, fires the held load,
+  before the page's own. A frame that kept its born document at a 204 has
+  heard no load, so code its `src` then asks fires one too (Chrome;
+  Firefox none, row Sdvoid). With a sandbox the table is Chrome's: `""` and `allow-scripts` alone fire no
   load, `allow-same-origin` alone fires the birth load and says the
   sandbox refused the script, both tokens show the string.
 - **Where yonder differs** (DEBTS.md): a string that reaches the frames'
   turn with a load in hand is dropped; a frame performs only the last
-  `src` set of a task; and an address asked by `location`, any address, as
-  the page finishes parsing does not hold the page's load. One Chrome
-  answer is not copied: when a string replaces a string's document, or a
-  written one, at about:blank, Chrome's `contentDocument` is null for the parent though the document says it is of
-  the parent's origin (rows Mwrs, Ntwice and O); yonder and Firefox answer
-  the document of a string over a string.
+  `src` set of a task; an address asked by `location`, any address, as
+  the page finishes parsing does not hold the page's load; and two
+  kinds of frame that have heard no load hear none for code that leaves no
+  string, as in Firefox, where Chrome fires one (rows Sevoid and
+  Sdlocvoid). One Chrome answer is not copied: when a string replaces a string's document,
+  or a written one, at about:blank, Chrome's `contentDocument` is null for
+  the parent though the document says it is of the parent's origin (rows
+  Mwrs, Ntwice and O); yonder and Firefox answer the document of a string
+  over a string.
 
 Cases: `YONDER_FRAMES_ONLY=javascript tools/test_yonder_scripts_host.sh`
 (`tools/test_yonder_frames_javascript.inc`, with frames off too), the DOM
