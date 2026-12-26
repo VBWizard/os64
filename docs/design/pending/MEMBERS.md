@@ -494,7 +494,7 @@ Each family's reason:
 | The seven `aria...Element(s)` element reflections | Moved by R3: built for real in slice 2, for every agent (§ The aria element reflections); they are attribute reflection, which needs no accessibility tree |
 | `evaluate`, `createExpression`, `createNSResolver` | XPath. Nothing in the specification fails: a page calls `evaluate` and uses its result. An XPath engine is its own arc |
 | `caretPositionFromPoint`, `caretRangeFromPoint` | Hit testing to a text position, which yonder's layout does not answer |
-| `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, SVGTextContentElement's methods but `getComputedTextLength`, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories but `createSVGRect`, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
+| `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories but `createSVGRect` and `createSVGPoint`, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SMIL and the SVG value types (SVGMatrix and the rest are name-only interfaces in yonder; SVGRect and SVGPoint have their members). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
 | `attachInternals` | Form-associated custom elements: ElementInternals does not exist |
 | `computedStyleMap` | CSS Typed OM |
 | `setHTML` (Element, ShadowRoot), and the safe partial updates off the sampled set | The safe form needs a sanitizer (R6, question 4); Element's throw NotSupportedError under a Chrome agent (§ The sampled set) |
@@ -1223,7 +1223,7 @@ This ends difference 5's first half for the handlers.
 counts in `hplace-chrome159.txt`, yonder's in `hplace-yonder-members.txt`,
 all in the kit's `members/` folder):
 
-| Holder | Chrome 159 `on…` | yonder today |
+| Holder | Chrome 159 `on…` | yonder on 2026-12-21 |
 |---|---:|---:|
 | Element.prototype | 8 (`onbeforecopy`, `onbeforecut`, `onbeforepaste`, `onfullscreenchange`, `onfullscreenerror`, `onsearch`, `onwebkitfullscreenchange`, `onwebkitfullscreenerror`) | 68 |
 | HTMLElement.prototype | 103 | 0 |
@@ -1521,8 +1521,9 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   Chrome lists them, and reflect window's as HTML says
   (`document.body.onload = f` sets window's), beside the WindowEventHandlers
   run and the gamepad pair. That ends the body's part of difference 5.
-  yonder has no HTMLFrameSetElement interface, so a frameset's names are
-  not built; its content attributes reflect window's, as a body's do.
+  `HTMLFrameSetElement.prototype` has the body's names (Modern Web M2a-2a,
+  `frames.c` § THE FRAMESET ROW), each its own accessor and branded to a
+  frameset, reflecting window's as a body's do.
 - **A window-only name's content attribute is a handler on a body-like
   element alone** (`window_handler`, `attribute_holder`), counted or not:
   `<div onpageshow>` or `<div onpopstate>` is an ordinary attribute, as a

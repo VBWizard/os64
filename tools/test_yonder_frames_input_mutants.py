@@ -412,6 +412,11 @@ mutants = [
     ('ua-no-provider', SCRIPTS,
      '    os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){',
      '    if (false) os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){', CASES),
+    # A press at a frame's control its fieldset disables is a disabled
+    # press, with the frame's scripts and without (fi_fieldset_press).
+    ('frame-press-attribute-only', POINTER,
+     '            if (fw->w->hidden || pointer_disabled_at(c, n) || element_at_in(c, x, y) != node)',
+     '            if (fw->w->hidden || os64_html_attr(n, "disabled") || element_at_in(c, x, y) != node)', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

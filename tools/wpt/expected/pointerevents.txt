@@ -35,6 +35,8 @@ pointerevent_tiltX_tiltY_to_azimuth_altitude.html	tiltX,tiltY to azimuth/altitud
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	tiltX/tiltY to azimuth/altitude when tiltX/tiltY are not populated
 [excluded]
 [passing]
+coalesced_events_attributes.https.html?mouse	Coalesced list in pointercancel event
+coalesced_events_attributes.https.html?pen	Coalesced list in pointercancel event
 idlharness.https.window.html	Document includes DocumentOrShadowRoot: member names are unique
 idlharness.https.window.html	Document includes GlobalEventHandlers: member names are unique
 idlharness.https.window.html	Document includes NonElementParentNode: member names are unique
@@ -173,6 +175,8 @@ idlharness.https.window.html	PointerEvent interface: existence and properties of
 idlharness.https.window.html	PointerEvent interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "altitudeAngle" with the proper type
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "azimuthAngle" with the proper type
+idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "getCoalescedEvents()" with the proper type
+idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "getPredictedEvents()" with the proper type
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "height" with the proper type
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "isPrimary" with the proper type
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "pointerId" with the proper type
@@ -183,6 +187,8 @@ idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") mu
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "tiltY" with the proper type
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "twist" with the proper type
 idlharness.https.window.html	PointerEvent interface: new PointerEvent("type") must inherit property "width" with the proper type
+idlharness.https.window.html	PointerEvent interface: operation getCoalescedEvents()
+idlharness.https.window.html	PointerEvent interface: operation getPredictedEvents()
 idlharness.https.window.html	PointerEvent must be primary interface of new PointerEvent("type")
 idlharness.https.window.html	Stringification of new PointerEvent("type")
 idlharness.https.window.html	WheelEvent interface object length
@@ -231,59 +237,350 @@ idlharness.https.window.html	Window interface: window must inherit property "onp
 idlharness.https.window.html	Window interface: window must inherit property "onpointerup" with the proper type
 idlharness.https.window.html	idl_test setup
 idlharness.https.window.html	idl_test validation
+parsing/touch-action-invalid.html	e.style['touch-action'] = "auto none" should not set the property value
+parsing/touch-action-invalid.html	e.style['touch-action'] = "manipulation pan-x" should not set the property value
+parsing/touch-action-invalid.html	e.style['touch-action'] = "pan-y pan-x pan-y" should not set the property value
+pointerevent_constructor.html	PointerEvent: Constructor test
+pointerevent_constructor.html	default event.pointerType
+pointerevent_constructor.html	default getPredictedEvents().length
+pointerevent_constructor.html	event.clientX
+pointerevent_constructor.html	event.currentTarget
+pointerevent_constructor.html	event.eventPhase
+pointerevent_constructor.html	event.pointerType
+pointerevent_constructor.html	event.target
+pointerevent_constructor.html	getPredictedEvents().length
+pointerevent_constructor.html	getPredictedEvents()[0].bubbles
+pointerevent_constructor.html	getPredictedEvents()[0].cancelable
+pointerevent_constructor.html	getPredictedEvents()[0].clientX
+pointerevent_constructor.html	getPredictedEvents()[0].currentTarget
+pointerevent_constructor.html	getPredictedEvents()[0].eventPhase
+pointerevent_constructor.html	getPredictedEvents()[0].getPredictedEvents().length
+pointerevent_constructor.html	getPredictedEvents()[0].isPrimary
+pointerevent_constructor.html	getPredictedEvents()[0].offsetX
+pointerevent_constructor.html	getPredictedEvents()[0].offsetY
+pointerevent_constructor.html	getPredictedEvents()[0].pointerId
+pointerevent_constructor.html	getPredictedEvents()[0].pointerType
+pointerevent_constructor.html	getPredictedEvents()[0].target
+pointerevent_constructor.html	getPredictedEvents()[1].bubbles
+pointerevent_constructor.html	getPredictedEvents()[1].cancelable
+pointerevent_constructor.html	getPredictedEvents()[1].clientX
+pointerevent_constructor.html	getPredictedEvents()[1].currentTarget
+pointerevent_constructor.html	getPredictedEvents()[1].eventPhase
+pointerevent_constructor.html	getPredictedEvents()[1].getPredictedEvents().length
+pointerevent_constructor.html	getPredictedEvents()[1].isPrimary
+pointerevent_constructor.html	getPredictedEvents()[1].offsetX
+pointerevent_constructor.html	getPredictedEvents()[1].offsetY
+pointerevent_constructor.html	getPredictedEvents()[1].pointerId
+pointerevent_constructor.html	getPredictedEvents()[1].pointerType
+pointerevent_constructor.html	getPredictedEvents()[1].target
+pointerevent_constructor.html	type event.pointerType
+pointerevent_constructor.https.html	PointerEvent: Constructor test
+pointerevent_constructor.https.html	default event.pointerType
+pointerevent_constructor.https.html	default getCoalescedEvents().length
+pointerevent_constructor.https.html	default getPredictedEvents().length
+pointerevent_constructor.https.html	event.clientX
+pointerevent_constructor.https.html	event.currentTarget
+pointerevent_constructor.https.html	event.eventPhase
+pointerevent_constructor.https.html	event.pointerType
+pointerevent_constructor.https.html	event.target
+pointerevent_constructor.https.html	getCoalescedEvents().length
+pointerevent_constructor.https.html	getCoalescedEvents()[0].bubbles
+pointerevent_constructor.https.html	getCoalescedEvents()[0].cancelable
+pointerevent_constructor.https.html	getCoalescedEvents()[0].clientX
+pointerevent_constructor.https.html	getCoalescedEvents()[0].currentTarget
+pointerevent_constructor.https.html	getCoalescedEvents()[0].eventPhase
+pointerevent_constructor.https.html	getCoalescedEvents()[0].getCoalescedEvents().length
+pointerevent_constructor.https.html	getCoalescedEvents()[0].getPredictedEvents().length
+pointerevent_constructor.https.html	getCoalescedEvents()[0].isPrimary
+pointerevent_constructor.https.html	getCoalescedEvents()[0].offsetX
+pointerevent_constructor.https.html	getCoalescedEvents()[0].offsetY
+pointerevent_constructor.https.html	getCoalescedEvents()[0].pointerId
+pointerevent_constructor.https.html	getCoalescedEvents()[0].pointerType
+pointerevent_constructor.https.html	getCoalescedEvents()[0].target
+pointerevent_constructor.https.html	getCoalescedEvents()[1].bubbles
+pointerevent_constructor.https.html	getCoalescedEvents()[1].cancelable
+pointerevent_constructor.https.html	getCoalescedEvents()[1].clientX
+pointerevent_constructor.https.html	getCoalescedEvents()[1].currentTarget
+pointerevent_constructor.https.html	getCoalescedEvents()[1].eventPhase
+pointerevent_constructor.https.html	getCoalescedEvents()[1].getCoalescedEvents().length
+pointerevent_constructor.https.html	getCoalescedEvents()[1].getPredictedEvents().length
+pointerevent_constructor.https.html	getCoalescedEvents()[1].isPrimary
+pointerevent_constructor.https.html	getCoalescedEvents()[1].offsetX
+pointerevent_constructor.https.html	getCoalescedEvents()[1].offsetY
+pointerevent_constructor.https.html	getCoalescedEvents()[1].pointerId
+pointerevent_constructor.https.html	getCoalescedEvents()[1].pointerType
+pointerevent_constructor.https.html	getCoalescedEvents()[1].target
+pointerevent_constructor.https.html	getPredictedEvents().length
+pointerevent_constructor.https.html	getPredictedEvents()[0].bubbles
+pointerevent_constructor.https.html	getPredictedEvents()[0].cancelable
+pointerevent_constructor.https.html	getPredictedEvents()[0].clientX
+pointerevent_constructor.https.html	getPredictedEvents()[0].currentTarget
+pointerevent_constructor.https.html	getPredictedEvents()[0].eventPhase
+pointerevent_constructor.https.html	getPredictedEvents()[0].getCoalescedEvents().length
+pointerevent_constructor.https.html	getPredictedEvents()[0].getPredictedEvents().length
+pointerevent_constructor.https.html	getPredictedEvents()[0].isPrimary
+pointerevent_constructor.https.html	getPredictedEvents()[0].offsetX
+pointerevent_constructor.https.html	getPredictedEvents()[0].offsetY
+pointerevent_constructor.https.html	getPredictedEvents()[0].pointerId
+pointerevent_constructor.https.html	getPredictedEvents()[0].pointerType
+pointerevent_constructor.https.html	getPredictedEvents()[0].target
+pointerevent_constructor.https.html	getPredictedEvents()[1].bubbles
+pointerevent_constructor.https.html	getPredictedEvents()[1].cancelable
+pointerevent_constructor.https.html	getPredictedEvents()[1].clientX
+pointerevent_constructor.https.html	getPredictedEvents()[1].currentTarget
+pointerevent_constructor.https.html	getPredictedEvents()[1].eventPhase
+pointerevent_constructor.https.html	getPredictedEvents()[1].getCoalescedEvents().length
+pointerevent_constructor.https.html	getPredictedEvents()[1].getPredictedEvents().length
+pointerevent_constructor.https.html	getPredictedEvents()[1].isPrimary
+pointerevent_constructor.https.html	getPredictedEvents()[1].offsetX
+pointerevent_constructor.https.html	getPredictedEvents()[1].offsetY
+pointerevent_constructor.https.html	getPredictedEvents()[1].pointerId
+pointerevent_constructor.https.html	getPredictedEvents()[1].pointerType
+pointerevent_constructor.https.html	getPredictedEvents()[1].target
+pointerevent_constructor.https.html	type event.pointerType
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.auxclick.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.click.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.contextmenu.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.dblclick.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousedown.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseenter.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseleave.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mousemove.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseout.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseover.screenY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.clientX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.clientY
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.offsetX
 pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.offsetY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.pageX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.pageY
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.screenX
+pointerevent_fractional_coordinates_untrusted.html	MouseEvent.mouseup.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.auxclick.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.click.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.contextmenu.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.foo.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.gotpointercapture.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.lostpointercapture.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointercancel.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerdown.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerenter.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerleave.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointermove.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerout.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerover.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerrawupdate.screenY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.clientX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.clientY
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.offsetX
 pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.offsetY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.pageX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.pageY
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.screenX
+pointerevent_fractional_coordinates_untrusted.html	PointerEvent.pointerup.screenY
+pointerevent_on_event_handlers.html	The default value of ongotpointercapture is always null
+pointerevent_on_event_handlers.html	The default value of onlostpointercapture is always null
+pointerevent_on_event_handlers.html	The default value of onpointercancel is always null
+pointerevent_on_event_handlers.html	The default value of onpointerdown is always null
+pointerevent_on_event_handlers.html	The default value of onpointerenter is always null
+pointerevent_on_event_handlers.html	The default value of onpointerleave is always null
+pointerevent_on_event_handlers.html	The default value of onpointermove is always null
+pointerevent_on_event_handlers.html	The default value of onpointerout is always null
+pointerevent_on_event_handlers.html	The default value of onpointerover is always null
+pointerevent_on_event_handlers.html	The default value of onpointerup is always null
+pointerevent_on_event_handlers.html	The ongotpointercapture content attribute must be compiled into the ongotpointercapture property
+pointerevent_on_event_handlers.html	The onlostpointercapture content attribute must be compiled into the onlostpointercapture property
+pointerevent_on_event_handlers.html	The onpointercancel content attribute must be compiled into the onpointercancel property
+pointerevent_on_event_handlers.html	The onpointerdown content attribute must be compiled into the onpointerdown property
+pointerevent_on_event_handlers.html	The onpointerenter content attribute must be compiled into the onpointerenter property
+pointerevent_on_event_handlers.html	The onpointerleave content attribute must be compiled into the onpointerleave property
+pointerevent_on_event_handlers.html	The onpointermove content attribute must be compiled into the onpointermove property
+pointerevent_on_event_handlers.html	The onpointerout content attribute must be compiled into the onpointerout property
+pointerevent_on_event_handlers.html	The onpointerover content attribute must be compiled into the onpointerover property
+pointerevent_on_event_handlers.html	The onpointerup content attribute must be compiled into the onpointerup property
+pointerevent_on_event_handlers.html	dispatching a gotpointercapture event must trigger element.ongotpointercapture
+pointerevent_on_event_handlers.html	dispatching a lostpointercapture event must trigger element.onlostpointercapture
+pointerevent_on_event_handlers.html	dispatching a pointercancel event must trigger element.onpointercancel
+pointerevent_on_event_handlers.html	dispatching a pointerdown event must trigger element.onpointerdown
+pointerevent_on_event_handlers.html	dispatching a pointerenter event must trigger element.onpointerenter
+pointerevent_on_event_handlers.html	dispatching a pointerleave event must trigger element.onpointerleave
+pointerevent_on_event_handlers.html	dispatching a pointermove event must trigger element.onpointermove
+pointerevent_on_event_handlers.html	dispatching a pointerout event must trigger element.onpointerout
+pointerevent_on_event_handlers.html	dispatching a pointerover event must trigger element.onpointerover
+pointerevent_on_event_handlers.html	dispatching a pointerup event must trigger element.onpointerup
+pointerevent_pointerrawupdate.html	onpointerrawupdate is not exposed
 pointerevent_pointerrawupdate.https.html	onpointerrawupdate is exposed
+pointerevent_pointerrawupdate_changes_pointer_capture.https.html	Test for handling of "fire a pointer event named pointerrawupdate"
+pointerevent_root_computed_style.html	pointerevent_root_computed_style
+pointerevent_root_hit_test.html	pointerevent_root_hit_test
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If one of the values in both sets is provided, the other value in the set is initialized with the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If only one of the values (tiltX, tiltY) or (azimuthAngle, altitudeAngle) is available the other one is set to the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	azimuth/altitude to tiltX/tiltY when azimuth=0 and altitude=0
@@ -309,3 +606,6 @@ pointerevent_tiltX_tiltY_to_azimuth_altitude.html	tiltX,tiltY to azimuth/altitud
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	tiltX,tiltY to azimuth/altitude when tiltX=90 and tiltY=0
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	tiltX,tiltY to azimuth/altitude when tiltX=90 and tiltY=90
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	tiltX/tiltY to azimuth/altitude when tiltX/tiltY are not populated
+pointerevent_touch-adjustment_click_target.html	Touch-generated events should have the same target
+predicted_events_attributes.html?mouse	Predicted list in pointercancel event
+predicted_events_attributes.html?pen	Predicted list in pointercancel event

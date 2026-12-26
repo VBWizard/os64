@@ -1209,7 +1209,7 @@ static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValue
 static int init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst init, const char *name, bool node,
                        const os64_html_node_t **out_node, uint32_t *out_offset, bool *attr)
 {
-    JSValue value = JS_GetPropertyStr(ctx, init, name);
+    JSValue value = d_dictionary_get(ctx, init, name);
     if (JS_IsException(value)) return -1;
     int result = 0;
     if (JS_IsUndefined(value)) {

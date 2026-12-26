@@ -20,7 +20,7 @@ int d_point_dictionary(JSContext *ctx,JSValueConst value,double out[4])
     /* WebIDL dictionaries read inherited members in lexicographic order. */
     const unsigned order[]={3,0,1,2};
     for(unsigned j=0;j<4;j++) {
-        unsigned i=order[j];JSValue v=JS_GetPropertyStr(ctx,value,names[i]);
+        unsigned i=order[j];JSValue v=d_dictionary_get(ctx,value,names[i]);
         if(JS_IsException(v))return -1;
         int result=JS_IsUndefined(v)?0:JS_ToFloat64(ctx,&out[i],v);
         JS_FreeValue(ctx,v);if(result<0)return -1;
@@ -86,15 +86,15 @@ static JSValue matrix_transform(JSContext *ctx,JSValueConst self,int argc,JSValu
     if(dictionary) {
         const char *alias_names[]={"a","b","c","d","e","f"};
         for(unsigned i=0;i<6;i++) {
-            JSValue v=JS_GetPropertyStr(ctx,argv[0],alias_names[i]);if(JS_IsException(v))return v;
+            JSValue v=d_dictionary_get(ctx,argv[0],alias_names[i]);if(JS_IsException(v))return v;
             has_alias[i]=!JS_IsUndefined(v);
             int r=has_alias[i]?JS_ToFloat64(ctx,&aliases[i],v):0;JS_FreeValue(ctx,v);if(r<0)return JS_EXCEPTION;
         }
-        JSValue v=JS_GetPropertyStr(ctx,argv[0],"is2D");if(JS_IsException(v))return v;
+        JSValue v=d_dictionary_get(ctx,argv[0],"is2D");if(JS_IsException(v))return v;
         explicit_2d=!JS_IsUndefined(v);if(explicit_2d)is2d=JS_ToBool(ctx,v);JS_FreeValue(ctx,v);
         for(unsigned i=0;i<16;i++) {
             char key[]={'m',(char)('1'+i/4),(char)('1'+i%4),0};
-            v=JS_GetPropertyStr(ctx,argv[0],key);if(JS_IsException(v))return v;
+            v=d_dictionary_get(ctx,argv[0],key);if(JS_IsException(v))return v;
             has_matrix[i]=!JS_IsUndefined(v);
             int r=has_matrix[i]?JS_ToFloat64(ctx,&matrix[i],v):0;JS_FreeValue(ctx,v);if(r<0)return JS_EXCEPTION;
         }

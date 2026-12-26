@@ -25,8 +25,10 @@ Group membership is a memory-lifetime contract, not same-origin permission.
 The first member carries detached-unit queues. Individual bodies, strings,
 attributes and state records keep their physical ledgers, even when a tree
 contains several arenas. Holds dispatch to that ledger. Pins use a group
-storage epoch; document revisions remain local. A sibling pin can delay
-reclamation, bounded by both the physical arena cap and aggregate cap.
+storage epoch; document revisions remain local. A sibling pin delays
+reclamation once a node has left its document for another member after it
+was taken (IFRAME_F2_OWNERSHIP.md § Pins), bounded by both the physical
+arena cap and aggregate cap.
 Fragment staging charges its peak before publication and restores charges
 on refusal. Group teardown requires released borrowers and frees arenas last.
 
@@ -99,8 +101,11 @@ The mutant runner compiles isolated source variants and requires passing
 baselines plus recognized assertions/sanitizer failures. Compilation failure,
 timeout and arbitrary crash are not accepted as proof. It checks creation
 realm corruption, missing document migration, wrong physical free ledger,
-missing range migration, wrong template document, ignored sibling pins,
-missing state migration, early snapshot-buffer free and ignored aggregate
+missing range migration, wrong template document, each part of the pin
+rule (own pins, widened pins, where a departure is recorded and when, which
+document a retired block or unit is judged by, a unit freed before its
+round is judged, and a document unit freed while a unit naming it waits or
+before that unit), missing state migration, early snapshot-buffer free and ignored aggregate
 state cap. Each child log is capped at 8 MiB and read back at most 64 KiB.
 
 ## Cost and bounded recovery
@@ -123,11 +128,14 @@ The last two cross an extra 256 KiB permanent-chunk boundary (plus its
 48-byte header and 72-byte document growth). This cost is retained capacity,
 not merely the requested metadata bytes.
 
-With A's pin stalled, B reaches its 512 KiB local cap after 324 fragment
-replacements. B goes **5,616 → 513,972 → 5,616 bytes** after releasing A;
-the aggregate peak is **529,764 bytes**. Refusal is nonsticky and retry works.
-Additional tests retain replaced text using a pin held solely in either
-sibling and verify aggregate staging-cap rollback.
+With A's pin stalled and a node moved from A into B after it, B reaches its
+512 KiB local cap after 324 fragment replacements; without the move the same
+churn holds nothing. B goes **5,760 → 514,116 → 5,760 bytes** after releasing A;
+the aggregate peak is **530,116 bytes**. Refusal is nonsticky and retry works.
+Additional tests retain replaced text, on the other sibling's ledger, using a
+pin of the document the text was moved into before the pin, find nothing
+retained for a sibling's pin whose document never held it, and verify
+aggregate staging-cap rollback.
 
 With an old source page model and a 64 KiB state-group cap, 13 value
 replacements reach refusal. State bytes go **1,909 → 55,586 → 6,000** after

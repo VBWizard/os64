@@ -114,6 +114,10 @@ void paging_hhdm_map_range(uintptr_t phys_start, uint64_t length);
 /// ones this extent provably owns outright. Broadcasts a TLB-shootdown IPI
 /// to the other cores when anything was actually unmapped.
 void paging_hhdm_unmap_range(uintptr_t phys_start, uint64_t length);
+/// @brief paging_hhdm_unmap_range without the broadcast: the pages leave
+/// this CPU's TLB and stay in the others' until the caller's own broadcast.
+/// True when anything was unmapped, which is when that broadcast is owed.
+bool paging_hhdm_unmap_range_local(uintptr_t phys_start, uint64_t length);
 uintptr_t paging_walk_paging_table_keep_flags(pt_entry_t* pml4, uint64_t virtual_address, bool keepPageFlags);
 
 // The four-level post-mortem for one VA, and the leaf-table address a healthy

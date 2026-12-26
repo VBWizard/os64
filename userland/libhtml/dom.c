@@ -397,9 +397,9 @@ static void node_free(HDoc *d, HNode *n)
     HMeta *m = h_meta(n);
     /* The owner of the node's document keeps three counts, and is found
      * through the document node, which is read only for a node one of them
-     * counts. A node can be freed after its document node: an abandoned
-     * arrival's html element, never linked, is a unit of its own beside
-     * its document's (core.c, release), and counts in none of them. */
+     * counts. That node is still live: d_collect frees a round's other
+     * units before its document units, and keeps a document unit that a
+     * waiting unit names. */
     HDoc *document = n->form_owner || d_form_input(n) || d_iframe(n) ? d_node_document_owner(n) : NULL;
     if (n->form_owner) {
         if (!document->records)
@@ -472,32 +472,76 @@ static void subtree_free(HDoc *d, HNode *root)
         n = up;
     }
 }
+/* Whether a waiting unit names `document` as its document node. */
+static bool names_waiting(const HDoc *d, const HNode *document)
+{
+    for (const HNode *w = d->waiting_nodes; w; w = h_meta(w)->pending_next)
+        if (h_meta(w)->document == document)
+            return true;
+    return false;
+}
+/* A ready unit is judged by the document that owns it (d_retirement_held),
+ * which is found through its document node, and that node can be a unit of
+ * its own (an abandoned arrival's html element beside its document, core.c,
+ * release). So every unit of a round is judged before any is freed; a
+ * round's other units are freed before its document units, since freeing a
+ * node can read its document node (node_free); and a document unit that a
+ * waiting unit names waits too: a unit that waits is judged again at every
+ * release. */
 void d_collect(HDoc *d)
 {
     d = d_lifetime(d);
     while (d->pending_nodes) {
-        RECLAIM_VISIT();
-        HNode *n = d->pending_nodes;
-        HMeta *m = h_meta(n);
-        unqueue(d, n);
-        if (above(n) || m->unit_holds)
-            d_fatal("libhtml: invalid ready unit\n");
-        if (!(m->flags & H_NODE_RETIRED)) {
-            /* Pins acquired while held may borrow this unit's current bytes.
-             * Protect them without changing the visible content version. */
-            if (!(m->flags & H_NODE_FRESH)) {
-                if (d_epoch(d) == UINT64_MAX)
-                    d_fatal("libhtml: subtree retirement version overflow\n");
-                m->stamp = d_epoch(d) + 1;
+        HNode *doomed = NULL;
+        while (d->pending_nodes) {
+            RECLAIM_VISIT();
+            HNode *n = d->pending_nodes;
+            HMeta *m = h_meta(n);
+            unqueue(d, n);
+            if (above(n) || m->unit_holds)
+                d_fatal("libhtml: invalid ready unit\n");
+            if (!(m->flags & H_NODE_RETIRED)) {
+                /* Pins acquired while held may borrow this unit's current bytes.
+                 * Protect them without changing the visible content version. */
+                if (!(m->flags & H_NODE_FRESH)) {
+                    if (d_epoch(d) == UINT64_MAX)
+                        d_fatal("libhtml: subtree retirement version overflow\n");
+                    m->stamp = d_epoch(d) + 1;
+                }
+                m->flags = (m->flags & ~H_NODE_FRESH) | H_NODE_RETIRED;
             }
-            m->flags = (m->flags & ~H_NODE_FRESH) | H_NODE_RETIRED;
+            if (d_retirement_held(d_node_document_owner(n), m->stamp))
+                queue(d, n, true);
+            else {
+                m->flags &= ~(H_NODE_PENDING | H_NODE_FRESH | H_NODE_RETIRED);
+                d->pending_units--;
+                m->pending_next = doomed;
+                doomed = n;
+            }
         }
-        if (d_pinned_below(d, m->stamp))
-            queue(d, n, true);
-        else {
-            m->flags &= ~(H_NODE_PENDING | H_NODE_FRESH | H_NODE_RETIRED);
-            d->pending_units--;
-            subtree_free(d, n);
+        HNode *documents = NULL;
+        while (doomed) {
+            HNode *n = doomed;
+            HMeta *m = h_meta(n);
+            doomed = m->pending_next;
+            m->pending_next = NULL;
+            if (n->kind == DOCUMENT) {
+                m->pending_next = documents;
+                documents = n;
+            } else
+                subtree_free(d, n);
+        }
+        while (documents) {
+            HNode *n = documents;
+            HMeta *m = h_meta(n);
+            documents = m->pending_next;
+            m->pending_next = NULL;
+            if (names_waiting(d, n)) {
+                m->flags |= H_NODE_PENDING | H_NODE_RETIRED;
+                d->pending_units++;
+                queue(d, n, true);
+            } else
+                subtree_free(d, n);
         }
     }
 }
@@ -506,7 +550,7 @@ void d_unpin_collect(HDoc *d)
     d = d_lifetime(d);
     for (HNode *n = d->waiting_nodes, *next; n; n = next) {
         next = h_meta(n)->pending_next;
-        if (!d_pinned_below(d, h_meta(n)->stamp))
+        if (!d_retirement_held(d_node_document_owner(n), h_meta(n)->stamp))
             queue(d, n, false);
     }
     d_collect(d);
@@ -1563,11 +1607,39 @@ int64_t os64_html_may_adopt(const os64_html_document_t *destination, const HNode
     return OS64_HTML_OK;
 }
 
+/* Whether a pin of `from` may be borrowing something `node` takes with it
+ * when it leaves: a pin reads its document's tree, shadow trees included,
+ * and its landmarks, whose html element a document with no element can
+ * name while it is unlinked. So a lone node that never had a parent, hangs off no host,
+ * is no landmark and carries nothing was never anything a pin could read:
+ * the node a parser makes for a parent in another member, or one a script
+ * makes and appends there. Anything that carries a child may carry one that
+ * was in the tree, whatever its own past, and is a departure (DEBTS § the
+ * script-built subtree). A template's contents are such a carrier only when
+ * they hold a child: no pin reads template contents, and a template is born
+ * with its contents empty, so empty ones are nothing a pin can name, while
+ * full ones may hold a node moved there out of the tree. A shadow root is
+ * a departure whatever it holds: only a script attaches one, after the host
+ * exists, so it is on none of the paths a lone node takes. Asked before
+ * the node leaves its place, or once it has left a fragment, whose
+ * children carry H_NODE_LINKED. */
+static bool may_be_borrowed(const HDoc *from, const HNode *node)
+{
+    return node->parent || host(node) || node == from->pub.html || node == from->pub.head ||
+           node == from->pub.body || node->first_child || node->shadow_root ||
+           (node->template_contents && node->template_contents->first_child) ||
+           (h_meta(node)->flags & H_NODE_LINKED);
+}
 int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNode *node)
 {
     int64_t verdict = os64_html_may_adopt(destination, document, node);
     if (verdict) return verdict;
     HDoc *to = (HDoc *)destination, *from = d_node_document_owner(node);
+    /* Every pin `from` holds may be borrowing what is now `to`'s: they hold
+     * every member's retirements from here on (d_left, d_retirement_held).
+     * Recorded before the removal below, so a removal it refuses leaves it
+     * recorded, which holds more and never less. */
+    if (from != to && h_meta(node)->document != document && may_be_borrowed(from, node)) d_left(from);
     /* The transaction's hold protects an unwrapped subtree through removal
      * and observer log cleanup; it is not a new wrapper reference. */
     os64_html_hold(&from->pub, node);

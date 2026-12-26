@@ -1618,6 +1618,7 @@ static void fi_enter(bool modern) {
         "<input id=pl type=button value=p><button id=go>g</button></form>"
         "<form action=/s><input id=t2 name=t2><button id=go2 data-cancel=click>g</button></form>"
         "<form action=/s><input id=t3 name=t3><button id=go3>g</button></form>"
+        "<form action=/s><input id=t4 name=t4 data-disable=keydown><button id=go4>g</button></form>"
         "<a id=ln href=#x>l</a><p id=log></p>"
         "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
         "document.getElementById('go3').addEventListener('click',e=>{var b=document.createElement('button');"
@@ -1629,7 +1630,8 @@ static void fi_enter(bool modern) {
         "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+' '+(e.pageY===scrollY)+' '+"
         "e.offsetX+' '+e.pointerId;"
         "if(t==='submit')e.preventDefault();"
-        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}L(s)},true)</script>",modern);
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}"
+        "if(e.target.dataset&&e.target.dataset.disable===t)e.target.disabled=true;L(s)},true)</script>",modern);
     check(a!=NULL && a->tree!=NULL,fi_name(name,sizeof(name),"Enter's fixture lays out"));
     if (a==NULL || a->tree==NULL) { frames_load_drop(); return; }
     static const struct { const char *id, *said; int downs; } rows[]={
@@ -1671,6 +1673,16 @@ static void fi_enter(bool modern) {
         if (!os64_streq(plain,rows[i].said)) fprintf(stderr,"  got [%s]\n  want [%s]\n",got,rows[i].said);
     }
     check(!g.stream.active,fi_name(name,sizeof(name),"Enter in the frame sent nothing its listeners cancelled"));
+    /* A field its own keydown listener disables: the key's default finds
+     * a disabled control, which neither edits nor submits. */
+    size_t at=fi_enter_focus(a,"t4");
+    fi_enter_key(true);
+    fi_enter_key(false);
+    const char *said=fi_enter_said(a,at);
+    check(strstr(said,"kd t4")!=NULL && strstr(said,"bi t4")==NULL && strstr(said,"sb ")==NULL,
+          fi_name(name,sizeof(name),"Enter at a field its keydown disabled neither edits nor submits"));
+    if (strstr(said,"kd t4")==NULL || strstr(said,"bi t4")!=NULL || strstr(said,"sb ")!=NULL)
+        fprintf(stderr,"  got [%s]\n",said);
     frames_load_drop();
 }
 
@@ -2576,17 +2588,22 @@ static void fi_press_in_focused(bool modern) {
  * focused: the button's widget takes no press and the field lets go of the
  * focus, as the root's does (kit frames-f3/click CLICK2_STATE.md § B13),
  * in a frame with a binding, which answers, and in one without, whose page
- * model answers. */
+ * model answers (its document holds no handler attribute, which would
+ * admit a binding at the press); and a press on a button in a disabled
+ * fieldset's first legend, which is no disabled control, taken by its
+ * widget. */
 static void fi_fieldset_press(bool modern) {
     if (!modern) return;
     char name[240];
     static const char head[]="<style>html,body{margin:0}input,button{display:block;width:100px;height:25px;margin:0;"
-        "border:0;padding:0}fieldset{margin:0;padding:0;border:0}</style><input id=f>"
-        "<fieldset disabled><button id=b onclick=\"L('click')\">b</button></fieldset><p id=log></p>";
+        "border:0;padding:0}fieldset,legend{margin:0;padding:0;border:0}</style><input id=f>"
+        "<fieldset disabled><button id=b>b</button></fieldset>"
+        "<fieldset disabled><legend><button id=lb>l</button></legend></fieldset><p id=log></p>";
     static const char script[]="<script>"
         "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
         "const f=document.getElementById('f');f.addEventListener('focus',()=>L('focus f'));"
-        "f.addEventListener('blur',()=>L('blur f'))</script>";
+        "f.addEventListener('blur',()=>L('blur f'));"
+        "document.getElementById('b').addEventListener('click',()=>L('click'))</script>";
     for (int scripted=1;scripted>=0;scripted--) {
         char child[1024];
         snprintf(child,sizeof(child),"%s%s",head,scripted ? script : "");
@@ -2605,6 +2622,17 @@ static void fi_fieldset_press(bool modern) {
                   fi_name(name,sizeof(name),"the field hears its blur, and the button no click"));
             if (!fi_log_is(a,"focus f|blur f")) fi_report("fieldset-disabled press in a frame",a);
         }
+        /* A button in a disabled fieldset's first legend is no disabled
+         * control: its widget takes the press, the fieldset's attribute
+         * notwithstanding. */
+        FormWidget *lb=fi_widget(a,"lb");
+        fi_ui_button(true,110,115);
+        check(lb!=NULL && (g.ui.grab==lb->w || g.ui.focus==lb->w),
+              fi_name(name,sizeof(name),scripted ? "a frame's button in a disabled fieldset's first legend takes the press"
+                                                 : "a scriptless frame's button in a disabled fieldset's first legend "
+                                                   "takes the press"));
+        fi_ui_button(false,110,115);
+        fi_settle();
         frames_load_drop();
     }
 }

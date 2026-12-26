@@ -1372,11 +1372,11 @@ JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
     int visible = D_FOCUS_SCRIPT;
     if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");
-        JSValue member = JS_GetPropertyStr(ctx, argv[0], "focusVisible");
+        JSValue member = d_dictionary_get(ctx, argv[0], "focusVisible");
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) visible = JS_ToBool(ctx, member) ? D_FOCUS_SHOWN : D_FOCUS_HIDDEN;
         JS_FreeValue(ctx, member);
-        member = JS_GetPropertyStr(ctx, argv[0], "preventScroll");
+        member = d_dictionary_get(ctx, argv[0], "preventScroll");
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) (void)JS_ToBool(ctx, member);
         JS_FreeValue(ctx, member);
@@ -1972,7 +1972,7 @@ static JSValue history_event_construct(JSContext *ctx, JSValueConst new_target, 
     static const char *const kPop[] = {"hasUAVisualTransition", "state"};
     const char *const *names = hashchange ? kHash : kPop;
     for (int i = 0; i < 2; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         if (!JS_IsException(value)) {
             if (hashchange) {
                 JSValue text = JS_IsUndefined(value) ? JS_NewString(ctx, "") : JS_ToString(ctx, value);

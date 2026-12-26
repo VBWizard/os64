@@ -184,7 +184,7 @@ static void mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *visit)
 
 static int uint_option(JSContext *ctx, JSValueConst options, const char *name, bool required, uint32_t *out)
 {
-    JSValue value = JS_GetPropertyStr(ctx, options, name);
+    JSValue value = d_dictionary_get(ctx, options, name);
     if (JS_IsException(value)) return -1;
     if (required && JS_IsUndefined(value)) {
         JS_ThrowTypeError(ctx, "Missing AudioBuffer option %s", name);
@@ -255,7 +255,7 @@ static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueC
     if (uint_option(ctx, argv[0], "length", true, &length) < 0 ||
         uint_option(ctx, argv[0], "numberOfChannels", false, &channels) < 0)
         return JS_EXCEPTION;
-    JSValue value = JS_GetPropertyStr(ctx, argv[0], "sampleRate");
+    JSValue value = d_dictionary_get(ctx, argv[0], "sampleRate");
     if (JS_IsException(value)) return JS_EXCEPTION;
     double number;
     int rc = JS_ToFloat64(ctx, &number, value);

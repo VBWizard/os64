@@ -1318,11 +1318,37 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * rest. getComputedTextLength (SVG 2 § 11.10.2) is the same answer's
  * `length`: a text's, tspan's or link-in-text's advance with letter-spacing
  * and without positions, 0 for anything else and wherever the box is
- * zeros. */
-typedef struct { double x, y, width, height, length; } os64_dom_svg_box_t;
+ * zeros. The per-character members (SVG 2 § 11.10.2) are the same
+ * provider asked another `ask`: an element's characters are the UTF-16
+ * units of what its text's white space leaves, counted under it and
+ * placed in its text's user space, every unit of a cluster answering the
+ * cluster's place; `chars` is their count, 0 for anything else and for a
+ * text the provider does not lay out. For CHAR and SUBSTRING
+ * an `index` at or past `chars` is answered `none`, and nothing else; the
+ * binding throws IndexSizeError for it. */
+typedef enum {
+    OS64_DOM_SVG_BOX,       // the box and `length`
+    OS64_DOM_SVG_COUNT,     // `chars` alone
+    OS64_DOM_SVG_CHAR,      // character `index`: `start`, `end` and the box as its extent
+    OS64_DOM_SVG_SUBSTRING, // `length`: the advances of `count` characters from `index`, clamped at
+                            // the end, a cluster counted once and an advance that goes back as 0
+    OS64_DOM_SVG_AT,        // `at`: the first character whose extent holds (x, y), -1 for none
+} os64_dom_svg_ask_t;
+typedef struct {
+    os64_dom_svg_ask_t ask;
+    uint32_t index, count;
+    double x, y;
+} os64_dom_svg_query_t;
+typedef struct {
+    double x, y, width, height, length;
+    double start[2], end[2];
+    uint32_t chars;
+    bool none;
+    int32_t at;
+} os64_dom_svg_answer_t;
 typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
-    const os64_geometry_memory_t *, bool (*cancelled)(void *), void *, os64_dom_svg_box_t *box,
-    os64_dom_geometry_stats_t *cost);
+    const os64_dom_svg_query_t *, const os64_geometry_memory_t *, bool (*cancelled)(void *), void *,
+    os64_dom_svg_answer_t *, os64_dom_geometry_stats_t *cost);
 void os64_dom_set_svg_measure(os64_dom_t *, os64_dom_svg_measure_provider_t, void *);
 /* elementFromPoint's and elementsFromPoint's (CSSOM View § 5.1; RANGE.md
  * § 8): the elements under (x, y), CSS pixels in the viewport of the page's

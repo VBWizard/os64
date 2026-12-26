@@ -1421,11 +1421,14 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     };
     /* HTMLIFrameElement's is the frames row's (frames.c), with its members:
      * IFRAME.md's HTMLIFrameElement is one row. HTMLObjectElement's and
-     * HTMLEmbedElement's are the embedded content row's (frames.c), and
-     * HTMLMediaElement's, HTMLAudioElement's and HTMLVideoElement's the
-     * media row's (media.c, video.c), for the same reason. */
-    _Static_assert(sizeof(kInterfaces) / sizeof(kInterfaces[0]) == D_PROTO_COUNT - 6,
-                   "an interface object for each of the binding's prototypes but the frames, embedded and media rows'");
+     * HTMLEmbedElement's are the embedded content row's (frames.c),
+     * HTMLFrameElement's and HTMLFrameSetElement's the frameset row's
+     * (frames.c), and HTMLMediaElement's, HTMLAudioElement's and
+     * HTMLVideoElement's the media row's (media.c, video.c), for the same
+     * reason. */
+    _Static_assert(sizeof(kInterfaces) / sizeof(kInterfaces[0]) == D_PROTO_COUNT - 8,
+                   "an interface object for each of the binding's prototypes but the frames, embedded, frameset "
+                   "and media rows'");
     /* Each interface object made so far, by prototype kind, borrowed from
      * the global that holds it; the table names a parent before its
      * children. */

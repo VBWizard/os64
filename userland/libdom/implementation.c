@@ -824,7 +824,7 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst self, int argc, JS
     if (has_ns && ns.length == 0) has_ns = false;
     JSValue result = JS_UNDEFINED;
     if (argc > 2 && JS_IsObject(argv[2])) {
-        JSValue is = JS_GetPropertyStr(ctx, argv[2], "is");
+        JSValue is = d_dictionary_get(ctx, argv[2], "is");
         if (JS_IsException(is)) result = JS_EXCEPTION;
         else if (!JS_IsUndefined(is)) {
             DString ignored = {0};
