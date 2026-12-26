@@ -114,8 +114,10 @@ typedef struct os64_html_node {
      * zero on every other node. Set once, by os64_html_attach_shadow. */
     uint8_t shadow;
     /* The script binding's own bits (libdom's D_BINDING_*): zero at birth,
-     * kept across adoption, never read by libhtml. Only
-     * os64_html_set_binding changes them. */
+     * kept across adoption, left off a clone, never read by libhtml.
+     * os64_html_set_binding changes them, and a parser gives a script it
+     * makes the bits its host asked for (os64_html_parser_for_document) or
+     * OS64_HTML_BINDING_CUT. */
     uint8_t binding;
     /* An element's OS64_HTML_STATE_* bits (ELEMENT STATE, below), which
      * selectors read: zero at birth and on a clone. Only
@@ -359,8 +361,8 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * two appends. There is no encoding to sniff and a `<meta charset>` changes
  * nothing. Scripting is off: it never stops at a script, a `noscript` is
  * markup, and every HTML `script` element it makes outside a template's
- * contents is born with `created_binding` ORed into its binding bits, which
- * libhtml never reads.
+ * contents is born with `created_binding` ORed into its binding bits (a
+ * script the text ends inside of loses them: OS64_HTML_BINDING_CUT).
  *
  * Its status is its own, not the document's: `os64_html_parser_status`
  * answers its refusal, work, errors, input bytes and `quirks` (no-quirks
@@ -649,6 +651,12 @@ typedef uint64_t os64_html_pin_t;
  * detached subtree, so the node must not be read after release. Document
  * teardown refuses outstanding holds as well as live snapshot pins. */
 void os64_html_hold(const os64_html_document_t *doc, const os64_html_node_t *node);
+/* The one `binding` bit libhtml gives a meaning, set by any parser, the
+ * fragment parser included, on an HTML `script` whose input ended inside its
+ * text. No end tag ever handed that script over, so nobody ran it, and what
+ * it may do later is the binding's to say. The bits the script was born
+ * with (`created_binding`) are cleared with it. */
+#define OS64_HTML_BINDING_CUT 128u
 /* Sets the node's `binding` bits. No version moves: they are no part of
  * the tree. */
 void os64_html_set_binding(const os64_html_node_t *node, uint8_t bits);

@@ -83,6 +83,43 @@
     step('nested', 'async in a template, absent', function () { stage.setHTMLUnsafe(NEST); return stage.firstChild.content.firstChild.async; });
     step('nested', 'async in a declarative root, true', function () { stage.setHTMLUnsafe('<div><template shadowrootmode=open>' + mark('d') + '</template></div>', RUN); return stage.firstChild.shadowRoot.firstChild.async; });
     step('nested', 'async in a clonable declarative root, true', function () { stage.setHTMLUnsafe('<div><template shadowrootmode=open shadowrootclonable>' + mark('d') + '</template></div>', RUN); return stage.firstChild.shadowRoot.firstChild.async; });
+    // Markup that ends inside a script: what the script does connected, given
+    // text, and cloned. `open` is the markup's own text ("" for one with none).
+    function unclosed(name, f, open) {
+        step('unclosed', name, function () {
+            var got = f(open === undefined ? '<script>self.__ran+="u,";' : open), s;
+            if (got) stage.append(got);
+            s = (got && got.shadowRoot || stage).querySelector('script');
+            S.log('connected ' + self.__ran); s.append('self.__ran+="t,";'); S.log('given text ' + self.__ran);
+            stage.append(s.cloneNode(true)); S.log('cloned ' + self.__ran); return s.text;
+        });
+    }
+    unclosed('setHTMLUnsafe, true', function (h) { stage.setHTMLUnsafe(h, RUN); });
+    unclosed('setHTMLUnsafe, true, after one that is closed', function (h) { stage.setHTMLUnsafe('<script type=no><\/script><p>' + h, RUN); stage.firstChild.remove(); });
+    unclosed('setHTMLUnsafe, true, no text', function (h) { stage.setHTMLUnsafe(h, RUN); }, '<script>');
+    unclosed('setHTMLUnsafe, true, an end tag cut short', function (h) { stage.setHTMLUnsafe(h, RUN); }, '<script>self.__ran+="u,";<\/script');
+    unclosed('setHTMLUnsafe, true, an svg script', function (h) { stage.setHTMLUnsafe('<svg>' + h, RUN); });
+    unclosed('setHTMLUnsafe, absent', function (h) { stage.setHTMLUnsafe(h); });
+    unclosed('appendHTMLUnsafe, true', function (h) { stage.appendHTMLUnsafe(h, RUN); });
+    unclosed('innerHTML', function (h) { stage.innerHTML = h; });
+    unclosed('detached setHTMLUnsafe, true', function (h) { var d = el('div'); d.setHTMLUnsafe(h, RUN); return d; });
+    unclosed('createContextualFragment', function (h) { var r = document.createRange(); r.selectNodeContents(stage); return r.createContextualFragment(h); });
+    unclosed('parseHTMLUnsafe, true', function (h) { return Document.parseHTMLUnsafe('<body>' + h, RUN).body.firstChild; });
+    unclosed('parseHTMLUnsafe, absent', function (h) { return Document.parseHTMLUnsafe('<body>' + h).body.firstChild; });
+    unclosed('DOMParser', function (h) { return new DOMParser().parseFromString('<body>' + h, 'text/html').body.firstChild; });
+    unclosed('a made document, written', function (h) { var d = document.implementation.createHTMLDocument('x'); d.open(); d.write('<body>' + h); d.close(); return d.body.firstChild; });
+    unclosed('in a template, setHTMLUnsafe, true', function (h) { stage.setHTMLUnsafe('<template>' + h, RUN); return stage.firstChild.content; });
+    unclosed('in a template, DOMParser', function (h) { return new DOMParser().parseFromString('<body><template>' + h, 'text/html').body.firstChild.content; });
+    unclosed('in a declarative root, true', function (h) { var d = el('div'); d.setHTMLUnsafe('<div><template shadowrootmode=open>' + h, RUN); return d.firstChild; });
+    function framed(h) { var i = stage.appendChild(el('iframe')), d = i.contentDocument; d.open(); d.write('<body>' + h); d.close(); return d.body.firstChild; }
+    unclosed('a frame\'s document, written', function (h) { return framed(h); });
+    step('unclosed', 'a frame\'s document, written, given text there', function () {
+        var s = framed('<script>parent.__ran+="u,";'); s.append('parent.__ran+="t,";'); S.log('given text ' + self.__ran);
+        s.after(s.cloneNode(true)); S.log('cloned ' + self.__ran); });
+    step('unclosed', 'a script still being read, moved, then read to its end', function () {
+        var i = stage.appendChild(el('iframe')), d = i.contentDocument, s; d.open(); d.write('<body><p></p><script>parent.__ran+="u,";');
+        s = d.querySelector('script'); d.body.prepend(s); S.log('moved ' + self.__ran); stage.append(s); S.log('moved here ' + self.__ran);
+        d.querySelector('p').after(s); S.log('moved back ' + self.__ran); d.write('parent.__ran+="w,";<\/script>'); S.log('read ' + self.__ran); d.close(); return s.text; });
     step('order', 'the getters read', function () { var log = []; stage.setHTMLUnsafe('x', {get sanitizer() { log.push('sanitizer'); }, get runScripts() { log.push('runScripts'); return true; }, get other() { log.push('other'); }}); return log.join(','); });
     step('order', 'parseHTMLUnsafe\'s getters read', function () { var log = []; Document.parseHTMLUnsafe('x', {get sanitizer() { log.push('sanitizer'); }, get runScripts() { log.push('runScripts'); return true; }}); return log.join(','); });
     step('order', 'a getter that throws', function () { return tried(function () { stage.setHTMLUnsafe(mark('x'), {get runScripts() { throw new RangeError('mine'); }}); }) + stage.childNodes.length; });

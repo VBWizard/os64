@@ -67,8 +67,8 @@ is filled where it stands (below). Whitespace is not empty.
 
 ## A connected script filled later
 
-HTML prepares a script again while it waits: connected, not started, and no
-parser still reading its text (`d_script_waiting`). What prepares it, and
+HTML prepares a script again while it waits: connected, not started, and not
+its parser's (`d_script_waiting`, `script_held`). What prepares it, and
 where that is asked:
 
 | what happens to the waiting script | prepared | the door |
@@ -88,6 +88,15 @@ in it, it goes on waiting; otherwise it is started for good. A script
 is made, one inside a template of the markup too, so neither filling it nor
 moving it runs anything. A range's `insertNode` that splits a
 Text child of a waiting script prepares it once, at the insertion.
+
+**A script is its parser's** until its end tag hands it over: moved or
+filled while it is still being read it runs nothing, and runs once, whole, at
+its end tag. One the markup ends inside of is its parser's for good
+(`OS64_HTML_BINDING_CUT`, a bit libhtml leaves on the node), so nothing
+prepares it. A clone of one a document's parse left so runs, as in Chrome
+(HTML and Firefox 161 have it started, so its clone does not); one a
+fragment's markup left so is started, `runScripts` or not, and so are its
+clones.
 
 **The page's parser** passes by a script it has read to its end with
 nothing to run (`os64_dom_script_parsed`, asked by yonder's `stream_stop`,

@@ -222,6 +222,10 @@ and holds every row to these files.
               scripts in a template's contents each parse leaves able to
               run once they are moved out; Firefox starts DOMParser's and
               parseHTMLUnsafe's too, and Chrome does not.
+              Its `unclosed` rows are markup that ends inside a script:
+              Firefox 161 runs no clone of one, where Chrome runs a clone of
+              one a document's parse left (parseHTMLUnsafe, DOMParser, a
+              written document).
   prepare     A connected script that has not started, and each thing that
               prepares it. Firefox 161 also prepares one for a change of a
               child's data and for a removal, prepares it at an empty

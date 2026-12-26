@@ -154,7 +154,8 @@ done:
  * at its end. */
 static void tt_html_unfinished(void)
 {
-    static const char *const kFill[] = {"b.append(document.createComment('c'))", "b.src='never.js';b.removeAttribute('src')"};
+    static const char *const kFill[] = {"b.append(document.createComment('c'))", "b.src='never.js';b.removeAttribute('src')",
+                                        "document.body.prepend(b)"};
     for (size_t i = 0; i < sizeof(kFill) / sizeof(kFill[0]); i++) {
         char first[400];
         snprintf(first, sizeof(first), "<p id=out>-</p><script>self.runs=0;setTimeout(function(){var b=document.getElementById('b');"
@@ -168,6 +169,17 @@ static void tt_html_unfinished(void)
         if (!probe_text_is("out", "1,1,2,0self.x=1;")) fprintf(stderr, "  %s: %s\n", kFill[i], probe_text_of("out"));
         load_drop();
     }
+    /* One the page ends inside of is run by nothing, moved or filled; its
+     * clone is a script like another. */
+    load_open("<p id=out>-</p><div id=h></div><script>self.log=[];function fill(){var z=document.getElementById('z');"
+              "h.append(z);z.append(';log.push(\"t\")');z.src='never.js';z.removeAttribute('src');var n=log.length;"
+              "h.append(z.cloneNode(true));document.getElementById('out').textContent=n+'|'+log.join()}</script>"
+              "<script id=z>log.push('u')");
+    fload_settle();
+    check(frames_js("fill()") && probe_text_is("out", "0|u,t") && nscript_jobs == 0,
+          "tt html: a script the page ends inside of runs only as its clone");
+    if (!probe_text_is("out", "0|u,t")) fprintf(stderr, "  %s\n", probe_text_of("out"));
+    load_drop();
 }
 
 /* An empty script the page's parser made and passed by: text appended after

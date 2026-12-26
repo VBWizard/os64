@@ -593,9 +593,14 @@ struct DTimer {
  * when its async attribute is set or removed through libdom's door (a
  * removal that finds no attribute changes nothing), and set on a parser's
  * script with no `async` when its parser is done with it
- * (os64_dom_script_parsed). */
+ * (os64_dom_script_parsed). OS64_HTML_BINDING_CUT is libhtml's, on a script
+ * its parse ended inside of: such a script is prepared by nothing
+ * (window.c, script_held), and a clone of it is an ordinary script. One a
+ * fragment parse cut is STARTED too, so its clones are (d_members_made,
+ * d_script_mark_tree). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
        D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
+_Static_assert(OS64_HTML_BINDING_CUT > D_BINDING_FORCE_ASYNC * 2 - 1, "libhtml's binding bit is none of libdom's");
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -2591,7 +2596,9 @@ int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
 /* The scripts a parse made under `root` marked started, those in its shadow
  * roots and, with `templates`, in its templates' contents too: a fragment's
  * parse takes both (innerHTML's scripts never run), and DOMParser's leaves
- * the contents, as Chrome does (tools/tt_captures, the runscripts page). */
+ * the contents, as Chrome does (tools/tt_captures, the runscripts page),
+ * and a script its markup ended inside of, which its parser holds and a
+ * clone of which runs. */
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates);
 /* The node after `at` among everything a parse or a clone made under
  * `root`: tree order, a shadow root's or a template's contents before the
@@ -2607,7 +2614,8 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
 /* HTML prepares a script again while it waits: connected, not started, and
- * no parser still reading its text (an open one prepares it at its end).
+ * not its parser's (script_held: an open one is prepared at its end, one
+ * the input ended inside of never).
  * What prepares it is a child put into it or a `src` given it, never a
  * removal or a change of a child's data, which is Chrome's rule
  * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is
@@ -3989,7 +3997,8 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * prepares a waiting script given a `src` (d_script_filled: the host is
  * told, and no script runs inside); d_members_made, for an element
  * or subtree libdom makes at a script's asking, since HTML gives every
- * script so made FORCE ASYNC, where the parser makes its own without;
+ * script so made FORCE ASYNC, where the parser makes its own without, and
+ * a script a fragment's markup ended inside of ALREADY STARTED;
  * d_members_cloned, after a clone, which carries each nonce slot a script
  * set from `from`'s tree to `to`'s (the two have one shape, what
  * d_clone_walk_next visits). */

@@ -234,6 +234,55 @@ none|window|nested|async in a declarative root, true|result|ok boolean true
 none|window|nested|async in a declarative root, true|ran|d,
 none|window|nested|async in a clonable declarative root, true|result|ok boolean true
 none|window|nested|async in a clonable declarative root, true|ran|d,
+none|window|unclosed|setHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, after one that is closed|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true, after one that is closed|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, no text|result|ok string self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true, no text|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, an end tag cut short|result|ok string self.__ran+="u,";</scriptself.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true, an end tag cut short|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, an svg script|result|ok undefined undefined
+none|window|unclosed|setHTMLUnsafe, true, an svg script|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|setHTMLUnsafe, true, an svg script|ran|u,t,
+none|window|unclosed|setHTMLUnsafe, absent|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, absent|calls|connected  ; given text  ; cloned 
+none|window|unclosed|appendHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|appendHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|innerHTML|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|innerHTML|calls|connected  ; given text  ; cloned 
+none|window|unclosed|detached setHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|detached setHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|createContextualFragment|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|createContextualFragment|calls|connected  ; given text  ; cloned 
+none|window|unclosed|parseHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|parseHTMLUnsafe, true|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|parseHTMLUnsafe, true|ran|u,t,
+none|window|unclosed|parseHTMLUnsafe, absent|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|parseHTMLUnsafe, absent|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|parseHTMLUnsafe, absent|ran|u,t,
+none|window|unclosed|DOMParser|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|DOMParser|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|DOMParser|ran|u,t,
+none|window|unclosed|a made document, written|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|a made document, written|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|a made document, written|ran|u,t,
+none|window|unclosed|in a template, setHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|in a template, setHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|in a template, DOMParser|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|in a template, DOMParser|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|in a template, DOMParser|ran|u,t,
+none|window|unclosed|in a declarative root, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|in a declarative root, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|a frame's document, written|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|a frame's document, written|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|a frame's document, written|ran|u,t,
+none|window|unclosed|a frame's document, written, given text there|result|ok undefined undefined
+none|window|unclosed|a frame's document, written, given text there|calls|given text  ; cloned u,t,
+none|window|unclosed|a frame's document, written, given text there|ran|u,t,
+none|window|unclosed|a script still being read, moved, then read to its end|result|ok string parent.__ran+="u,";parent.__ran+="w,";
+none|window|unclosed|a script still being read, moved, then read to its end|calls|moved  ; moved here  ; moved back  ; read u,w,
+none|window|unclosed|a script still being read, moved, then read to its end|ran|u,w,
 none|window|order|the getters read|result|ok string runScripts,sanitizer
 none|window|order|parseHTMLUnsafe's getters read|result|ok string sanitizer
 none|window|order|a getter that throws|result|ok string throws RangeError: mine sync -0

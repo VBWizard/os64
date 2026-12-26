@@ -179,7 +179,7 @@ static void t_made_input(void)
           "and they change nothing: the input has not ended");
     check(os64_html_parser_finish(p) == doc, "close");
     const char *after_close = "#document[<html>[<head><body>[<div id='q' class='ab'>[\"t&u\n\"]<script>[\"window.ran=1\"]"
-                              "<p id='after'>[<noscript>[<b id='ns'>[\"x\"]]<meta charset='windows-1252'>\"\xc3\xa9\"]]]]";
+                              "<p id='after'>[<template id='tm'>{<script>[\"1\"]}<noscript>[<b id='ns'>[\"x\"]]<meta charset='windows-1252'>\"\xc3\xa9\"]]]]";
     expect_tree(made, after_close, "the whole made document after close");
     // Arguments.
     os64_html_parser_t *page = os64_html_parser_new(NULL);
@@ -206,6 +206,36 @@ static void t_made_input(void)
     check(first->byte_offset == 23, "its offset is its '>' in the text appended (%zu, %s)", first->byte_offset,
           first->name);
     os64_html_parser_abandon(p);
+    os64_html_document_free(doc);
+}
+
+static void t_made_cut(void)
+{
+    // A script the input ends inside of is marked by whatever parser read
+    // it, and by that alone: the bits a made parser gave it go.
+    os64_html_options_t opt = os64_html_options_default();
+    os64_html_document_t *doc = parse_with("<!doctype html><body><script id=a>1</script><div id=host></div><script id=b>2", &opt);
+    check(by_id(doc->document, "a")->binding == 0 && by_id(doc->document, "b")->binding == OS64_HTML_BINDING_CUT,
+          "a page's: the last script, whose end tag never came");
+    HNode *made = made_document(doc);
+    os64_html_parser_t *p = made_parser(doc, made, 0x40);
+    check(made_append(p, "<script id=c>1</script><script id=d>2</scri") == OS64_HTML_OK && by_id(made, "d")->binding == 0x40,
+          "a made document's, while more may come: its maker's bits");
+    check(os64_html_parser_finish(p) == doc && by_id(made, "c")->binding == 0x40 &&
+          by_id(made, "d")->binding == OS64_HTML_BINDING_CUT, "a made document's, once the text has ended");
+    static const char *const kEnds[] = {"<p><script>1</script><script id=e>2", "<template><script>1</script><script id=e>2",
+                                        "<p><script id=e>"};
+    for (size_t i = 0; i < sizeof(kEnds) / sizeof(kEnds[0]); i++) {
+        int64_t status = -1;
+        HNode *part = os64_html_parse_fragment(doc, by_id(doc->document, "host"), kEnds[i], strlen(kEnds[i]), true, &status);
+        HNode *in = part ? part->first_child : NULL;
+        if (in && in->template_contents) in = in->template_contents;
+        check(in && in->last_child->binding == OS64_HTML_BINDING_CUT &&
+              (in->last_child == in->first_child || in->first_child->binding == 0), "a fragment's (%zu)", i);
+    }
+    int64_t status = -1;
+    HNode *style = os64_html_parse_fragment(doc, by_id(doc->document, "host"), "<style>p", 8, true, &status);
+    check(style && style->first_child->binding == 0, "no other element whose text is cut");
     os64_html_document_free(doc);
 }
 
@@ -625,6 +655,7 @@ static void t_made(void)
 {
     t_made_status();
     t_made_input();
+    t_made_cut();
     t_made_moves();
     t_made_beside_page();
     t_made_allocations();

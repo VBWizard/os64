@@ -1935,6 +1935,8 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
         }
         if (t->type == H_END_INPUT) {
             h_error(p, "eof-in-text");
+            HNode *cut = h_current(p);
+            if (named(cut, "script")) cut->binding = (uint8_t)((cut->binding & ~p->created_binding) | OS64_HTML_BINDING_CUT);
             pop(p);
             p->mode = p->original_mode;
             return true;

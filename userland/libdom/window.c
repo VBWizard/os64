@@ -2564,7 +2564,9 @@ const os64_html_node_t *d_made_walk_next(const os64_html_node_t *root, const os6
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates)
 {
     for (const os64_html_node_t *at = root; at != NULL; at = subtree_next(root, at, templates ? WALK_ALL : WALK_CONNECTS))
-        if (html_element(at, OS64_HTML_TAG_SCRIPT) && d_script_mark(dom, at) < 0) return -1;
+        if (html_element(at, OS64_HTML_TAG_SCRIPT) && (templates || (at->binding & OS64_HTML_BINDING_CUT) == 0) &&
+            d_script_mark(dom, at) < 0)
+            return -1;
     return 0;
 }
 
@@ -2628,10 +2630,17 @@ bool os64_dom_script_parsed(const os64_html_node_t *node)
         !script_empty(node, os64_html_attr(node, "src") != NULL);
 }
 
+/* A script its parser has not handed over: it is still being read, or its
+ * parse ended inside it (OS64_HTML_BINDING_CUT). HTML has nothing but the
+ * parser prepare such a script, so being moved or filled runs nothing. */
+static bool script_held(const os64_html_node_t *script)
+{
+    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script);
+}
+
 bool d_script_waiting(const os64_html_node_t *node)
 {
-    return html_element(node, OS64_HTML_TAG_SCRIPT) && !script_marked(node) && d_connected(node) &&
-        !os64_html_text_unfinished(node);
+    return html_element(node, OS64_HTML_TAG_SCRIPT) && !script_marked(node) && d_connected(node) && !script_held(node);
 }
 
 int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node)
@@ -2803,7 +2812,7 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
  * window, a script is marked started and runs nowhere, then or after it is
  * moved into the page (HTML's "prepare the script element": scripting is
  * disabled for it). A script with no `src` and no text is neither marked
- * nor told (script_empty). */
+ * nor told (script_empty), nor is one its parser holds (script_held). */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
@@ -2811,7 +2820,7 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
         os64_dom_script_kind_t kind = os64_dom_script_kind(script);
         if (kind == OS64_DOM_SCRIPT_NONE) continue;
         bool src = os64_html_attr(script, "src") != NULL;
-        if (script_empty(script, src)) continue;
+        if (script_empty(script, src) || script_held(script)) continue;
         os64_dom_t *owner = d_owner(dom, script);
         if (d_in_window_tree(owner, script) && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
             /* Started and never offered: HTML's "prepare the script

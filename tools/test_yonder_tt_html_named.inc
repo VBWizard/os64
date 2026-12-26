@@ -1,6 +1,8 @@
 /* test_yonder_tt_html.inc's named differences. */
 #define TT_HTML_MESSAGE "yonder's own words: Chrome's prefix is not given to a DOMException or to a conversion the engine refuses"
 #define TT_HTML_XML "DEBTS.md, \"Script-visible XML documents remain separate work\": DOMParser takes no XML"
+#define TT_HTML_SVG "libdom runs HTML scripts alone (TRUSTED_TYPES.md, the row SVG script href)"
+#define TT_HTML_NO_FRAME "throws TypeError: cannot read property 'open' of null"
 {"outer", "place|the document element|result", false,
  "ok string throws NoModificationAllowedError: This element's parent is a Document, which may not be modified. html",
  TT_HTML_MESSAGE},
@@ -24,5 +26,16 @@
 {"runscripts", "what|in an iframe srcdoc|ran", true, NULL, "frames are off"},
 {"runscripts", "what|document.write inside|result", false, "ok string sync w, answered string null",
  "DEBTS.md, \"`open()` on the root's document after its parse has ended is refused\""},
+{"runscripts", "unclosed|setHTMLUnsafe, true, an svg script|calls", false, "connected  ; given text  ; cloned ", TT_HTML_SVG},
+{"runscripts", "unclosed|setHTMLUnsafe, true, an svg script|ran", false, NULL, TT_HTML_SVG},
+{"runscripts", "unclosed|a frame's document, written|result", true, TT_HTML_NO_FRAME, "frames are off"},
+{"runscripts", "unclosed|a frame's document, written|calls", true, NULL, "frames are off"},
+{"runscripts", "unclosed|a frame's document, written|ran", true, NULL, "frames are off"},
+{"runscripts", "unclosed|a frame's document, written, given text there|result", true, TT_HTML_NO_FRAME, "frames are off"},
+{"runscripts", "unclosed|a frame's document, written, given text there|calls", true, NULL, "frames are off"},
+{"runscripts", "unclosed|a frame's document, written, given text there|ran", true, NULL, "frames are off"},
+{"runscripts", "unclosed|a script still being read, moved, then read to its end|result", true, TT_HTML_NO_FRAME, "frames are off"},
+{"runscripts", "unclosed|a script still being read, moved, then read to its end|calls", true, NULL, "frames are off"},
+{"runscripts", "unclosed|a script still being read, moved, then read to its end|ran", true, NULL, "frames are off"},
 {"prepare", "door|its data, then a child moved within|result", false,
  "ok string at once - answered string throws TypeError: 'moveBefore' is not a function", "there is no moveBefore"},
