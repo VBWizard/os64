@@ -167,6 +167,9 @@ enum {
     /* HTMLObjectElement's and HTMLEmbedElement's, the embedded content
      * row's (frames.c). */
     D_PROTO_OBJECT, D_PROTO_EMBED,
+    /* HTMLFrameElement's and HTMLFrameSetElement's, the frameset row's
+     * (frames.c). */
+    D_PROTO_FRAME, D_PROTO_FRAMESET,
     /* MathMLElement's, under Element as SVGElement's is. */
     D_PROTO_MATHML, D_PROTO_COUNT
 };
@@ -314,6 +317,8 @@ typedef struct DValueMore {
     /* Canvas bitmap and stable context identity belong to the element entry. */
     canvas_context_t *canvas;
     DValue *canvas_object;
+    /* What getContext was asked for willReadFrequently (canvas.c). */
+    bool canvas_read_frequently;
     canvas_gradient_t *canvas_gradient;
     struct DPath2D *canvas_path2d;
     bool canvas_reset_pending;
@@ -2963,6 +2968,9 @@ int d_frames_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * HTMLEmbedElement over D_PROTO_OBJECT and D_PROTO_EMBED, and their
  * members. */
 int d_embedded_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* The frameset row (frames.c): HTMLFrameElement and HTMLFrameSetElement
+ * over D_PROTO_FRAME and D_PROTO_FRAMESET, and their members. */
+int d_frameset_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The media row (media.c): HTMLMediaElement, HTMLAudioElement, MediaError,
  * TimeRanges, Audio, and the media events' handlers, then, with the
  * media_source switch, Media Source Extensions (d_mse_install), then
@@ -3625,10 +3633,26 @@ void d_kept_free_all(os64_dom_t *dom);
  * caller's) with `type` (taken). */
 JSValue d_blob_new_kept(JSContext *ctx, DKept *body, char *type);
 bool d_form_data_is(JSValueConst value);
-/* A FileList (blob.c): a new, empty one, and whether a value is one. A
+/* A FileList (blob.c): a new, empty one; a new one listing the File items
+ * of the DataTransfer `owner` (held), live; and whether a value is one. A
  * document with no FileList interface throws TypeError. */
 JSValue d_file_list_new(os64_dom_t *dom, JSContext *ctx);
+JSValue d_file_list_of(os64_dom_t *dom, JSContext *ctx, JSValueConst owner);
 bool d_file_list_is(JSValueConst value);
+/* DataTransfer (data_transfer.c): the Modern Web's row; whether a value is
+ * one; how many File items `owner` holds and the index'th of them (a new
+ * reference, or null past the end). */
+int d_data_transfer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+bool d_data_transfer_is(JSValueConst value);
+uint32_t d_data_transfer_file_count(JSValueConst owner);
+JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);
+/* The index'th item of `owner`'s store as the store holds it, for the DOM
+ * host: its kind, its type as kept (`type_length` bytes, the store's own)
+ * and a new reference to its string or File, or undefined past the end.
+ * No script getter reads an item's string as it is kept: getData
+ * normalizes the format it is given, and getAsString answers in a task. */
+JSValue d_data_transfer_entry(JSContext *ctx, JSValueConst owner, uint32_t index, bool *file, const char **type,
+                              size_t *type_length);
 /* A FormData as multipart/form-data (HTML § 4.10.21.8), its type naming
  * the boundary. -1 with an exception pending. */
 int d_form_data_encode(os64_dom_t *dom, JSContext *ctx, JSValueConst form, DBytes *out);

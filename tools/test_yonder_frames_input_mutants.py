@@ -383,6 +383,11 @@ mutants = [
     ('frame-door-scripting-only', FRAMES,
      '        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL',
      '        if (names == 0 || !c->scripting || c->load != NULL', CASES),
+    # A press at a frame's control its fieldset disables is a disabled
+    # press, with the frame's scripts and without (fi_fieldset_press).
+    ('frame-press-attribute-only', POINTER,
+     '            if (fw->w->hidden || pointer_disabled_at(c, n) || element_at_in(c, x, y) != node)',
+     '            if (fw->w->hidden || os64_html_attr(n, "disabled") || element_at_in(c, x, y) != node)', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

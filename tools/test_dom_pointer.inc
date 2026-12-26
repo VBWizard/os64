@@ -169,7 +169,10 @@ static void pointer_click2_cases(void)
         "assert(log.join()==='pointerover:bd<bd,mouseover:bd<bd','after the removal: '+log.join());log=[];",
         "pointer c2: the next move owes the fallback its over, in both families");
     pointer_send_ran(&f, "sa", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
-    dom_script(&f, "log=[];var sa=document.getElementById('sa');sa.onmouseout=()=>{sa.onmouseout=null;sa.remove()};",
+    /* sa's own mouseleave listener hears what a document listener cannot:
+     * an event sent at a node out of the document. */
+    dom_script(&f, "log=[];var sa=document.getElementById('sa');sa.onmouseout=()=>{sa.onmouseout=null;sa.remove()};"
+        "sa.onmouseleave=()=>log.push('sa heard its own mouseleave');",
         "pointer c2: a mouseout listener removes the element left");
     pointer_send_ran(&f, "sb", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
     dom_script(&f, POINTER_ASSERT
@@ -502,8 +505,20 @@ static void dom_pointer_cases(void)
         "assert(rows.join()==='pointerdown 0 1 1,mousedown 0 1 1,gotpointercapture -1 0 1,pointermove -1 0 1,"
         "mousemove 0 1 1,pointerup 0 1 0,mouseup 0 1 0,click 0 1 0,pointerover 0 1 0,mouseover 0 1 0',"
         "'left held, captured, then over b after the release: '+rows.join());rows=[];"
-        "document.getElementById('a').onpointerdown=null;",
+        "document.getElementById('a').onpointerdown=e=>e.target.setPointerCapture(e.pointerId);",
         "pointer: left held");
+    /* A capture taken at a press and given at the release that follows it
+     * with no move between: gotpointercapture still reports none, not the
+     * release's button. */
+    pointer_send(&f,"a",OS64_DOM_POINTER_DOWN,0,1);
+    pointer_send(&f,"a",OS64_DOM_POINTER_UP,0,0);
+    dom_script(&f, POINTER_ASSERT
+        "var got=rows.filter(r=>r.startsWith('gotpointercapture'));"
+        "assert(got.join()==='gotpointercapture -1 0 0','gotpointercapture at the release: '+rows.join());rows=[];"
+        "document.getElementById('a').onpointerdown=null;",
+        "pointer: gotpointercapture at a release reports none");
+    pointer_send(&f,"b",OS64_DOM_POINTER_MOVE,-1,0);
+    dom_script(&f, POINTER_ASSERT "rows=[];", "pointer: back over b");
     /* A move with the secondary held makes the boundary events with none in
      * the pointer family and the held one in the mouse family (B3). */
     pointer_send(&f,"b",OS64_DOM_POINTER_DOWN,2,2);
@@ -514,6 +529,20 @@ static void dom_pointer_cases(void)
         "'right held: '+over.join());",
         "pointer: right held");
     pointer_send(&f,"a",OS64_DOM_POINTER_UP,2,0);
+    /* A cancel owed when a release arrives makes its boundary events as a
+     * cancel, not as that release or the press before it: no button (-1
+     * in the pointer family, 0 in the mouse family), the held set emptied. */
+    dom_script(&f, POINTER_ASSERT
+        "rows=[];for(let n of ['pointerout','mouseout'])document.addEventListener(n,e=>rows.push(n+' '+e.button+' '+e.buttons));",
+        "pointer: a cancel's boundary setup");
+    pointer_send(&f,"b",OS64_DOM_POINTER_DOWN,2,2);
+    dom_script(&f, POINTER_ASSERT "rows=[];", "pointer: the press's own rows let go");
+    os64_dom_pointer_cancel(f.binding);
+    pointer_send(&f,"b",OS64_DOM_POINTER_UP,2,0);
+    dom_script(&f, POINTER_ASSERT
+        "var out=rows.filter(r=>r.indexOf('out ')>=0);"
+        "assert(out.join()==='pointerout -1 0,mouseout 0 0','a cancel\\'s out events: '+rows.join());",
+        "pointer: a cancel's boundary events report no button");
     fixture_free(&f);
     // Refuse early down and capture-transition allocations. Teardown must
     // release persistent capture, transition snapshots and ancestor paths.
