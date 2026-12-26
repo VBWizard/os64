@@ -5069,16 +5069,15 @@ static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e,
     return mark_reached(c, el, got);
 }
 
-// THE STATE GATE (FOCUS.md § 6): a change of an element's focus bits
+// THE STATE GATE (FOCUS.md § 6): a change of an element's user action bits
 // marks only what the rules' reads of those bits can turn
 // (garb_selector_dependencies_t's state masks, mark_state). Any other
 // STATE change, a bit :fullscreen reads or one that names no bits (custom
 // state, adopted sheets), is not gated, and marks the element's subtree as
 // it always has.
-#define STATE_GATED (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)
 static bool state_gated(const os64_html_change_entry_t *e)
 {
-    return e->kind == OS64_HTML_CHANGE_STATE && e->state_moved != 0 && (e->state_moved & ~STATE_GATED) == 0;
+    return os64_html_change_user_action(e);
 }
 
 static bool body_hint(const os64_html_change_entry_t *e, const os64_html_document_t *doc)
@@ -5355,6 +5354,14 @@ static bool mark_state(garb_cascade_t *c, const os64_html_change_entry_t *e, con
     if (touched) touched->own_touched = true;
     c->mark_now = GARB_MARK_HAS;
     return marked && (!(moved & c->dependencies.state_has) || mark_has(c, el, false));
+}
+
+bool garb_cascade_state_may_read(const garb_cascade_t *c, const os64_html_change_entry_t *e)
+{
+    if (c == NULL || !state_gated(e)) return true;
+    const garb_selector_dependencies_t *d = &c->dependencies;
+    return (e->state_moved & (d->state_left | d->state_subject | d->state_slotted | d->state_counted |
+                              d->state_has | STATE_UA_SUBJECT)) != 0;
 }
 
 uint64_t garb_cascade_generation(const garb_cascade_t *c) { return c ? c->generation : 0; }
@@ -6281,6 +6288,7 @@ bool garb_cascade_advance(garb_cascade_t *c)
     c->update_failed = true;
     if (count < 0) { c->refusal = GARB_UPDATE_HISTORY; return false; }
     for (const os64_html_change_entry_t *e = changes; e; e = e->next) {
+        if (!garb_cascade_state_may_read(c, e)) continue;
         const Slot *s = e->kind == OS64_HTML_CHANGE_ATTR && e->attr_name && !e->attr_ns &&
                         os64_streq(e->attr_name, "style") && is_el(e->target)
                         ? slot_for(c, e->target, false) : NULL;

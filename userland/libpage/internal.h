@@ -146,11 +146,11 @@ bool p_state_normalize(os64_page_t *page);
 int64_t p_state_choose(os64_page_t *page, int32_t control, int32_t option, bool on);
 void p_state_reset(os64_page_t *page, int32_t form);
 bool p_stale(const os64_page_t *page);
-// The document's version as libpage counts it (page.h): beyond the focus's
-// state bits, which nothing here reads.
+// The document's version as libpage counts it (page.h): beyond the state
+// bits, which nothing here reads.
 static inline uint64_t p_version(const os64_html_document_t *doc)
 {
-    return os64_html_version_beyond_focus(doc);
+    return os64_html_version_beyond_state(doc);
 }
 
 // Node to index, and string to index. Open addressing over a power-of-two
