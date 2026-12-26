@@ -539,8 +539,9 @@ uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *ele
  * origin, and the binding's table keeps it, one row an iframe, until the
  * host takes it (os64_dom_frame_blob_take). A row is made only for a src
  * that is a blob: address the take finds, so a frame of any other address
- * costs a compare of its scheme and a look through the rows (at most
- * D_FRAME_BLOBS_MAX) for its own, and allocates nothing.
+ * costs a resolve of its src (the resolver's scratch, freed before it
+ * returns) and a look through the rows (at most D_FRAME_BLOBS_MAX) for its
+ * own, and keeps nothing.
  *
  * A row's element is BORROWED, as the Window's name index borrows its
  * elements (window_index.inc), and safely so: an element leaves the tree
@@ -586,30 +587,20 @@ static bool frame_blob_room(os64_dom_t *dom)
     return true;
 }
 
-/* Whether `value` begins, past the URL parser's leading C0 controls and
- * spaces, with the blob scheme in any case: the compare that keeps every
- * other src from a resolve. */
-static bool frame_blob_address(const char *value)
-{
-    while (*value != '\0' && (uint8_t)*value <= 0x20) value++;
-    static const char scheme[] = "blob:";
-    for (size_t i = 0; i < sizeof(scheme) - 1; i++)
-        if ((value[i] | 0x20) != scheme[i]) return false;
-    return true;
-}
-
 /* The row of a connected iframe whose src or srcdoc was set or removed, or
  * that was connected: its old entry let go, and the entry its src names now
- * taken, when it has no srcdoc and the take finds one and there is room. */
+ * taken, when it has no srcdoc and the take finds one and there is room.
+ * The src is resolved first, by the resolver the frame's navigation uses,
+ * so any spelling it reads as a blob: address (a scheme in capitals,
+ * leading spaces, a tab or a newline inside it) is the one tested here. */
 static void frame_blob_note(os64_dom_t *dom, const os64_html_node_t *element)
 {
     os64_dom_blob_t *blob = NULL;
     const os64_html_attr_t *src = os64_html_attr_ns(element, NULL, "src");
-    if (src && dom->options.blobs && !dom->departure_finished && frame_blob_address(src->value) &&
-        !os64_html_attr_ns(element, NULL, "srcdoc")) {
+    if (src && dom->options.blobs && !dom->departure_finished && !os64_html_attr_ns(element, NULL, "srcdoc")) {
         char url[OS64_DOM_URL_MAX];
         if (os64_dom_resolve(dom->document, d_fallback_base(dom), src->value, url, sizeof(url)))
-            blob = d_blob_url_take(dom, url);
+            blob = d_blob_url_take(dom, url); // which answers any other scheme NULL, unlocked
     }
     size_t i = frame_blob_row(dom, element);
     if (i < dom->frame_blobs.count) {

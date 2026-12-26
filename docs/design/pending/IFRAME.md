@@ -3038,7 +3038,11 @@ URL cannot be opened as a page").
   short table (`os64_dom_t.frame_blobs`, one row an iframe, at most
   `D_FRAME_BLOBS_MAX` (`WAY_FRAME_TREE_MAX`) rows) until the host takes it
   (`os64_dom_frame_blob_take`, dom/frames.h § A FRAME'S BLOB ADDRESS). A
-  row is made only for a `blob:` address the take finds; a row's element
+  row is made only for a `blob:` address the take finds, the `src`
+  resolved first by the resolver the navigation uses, so a spelling the
+  URL parser reads as one (the scheme in capitals, spaces around it, a
+  tab or a newline inside it) is kept as Chrome 159 keeps it
+  (`chrome_f316_spell.txt` in the frames-f3 kit); a row's element
   is borrowed and the row dropped by the record that removes it. A row
   goes too when nothing will follow its `src`: the host refuses the frame
   (bounds, recursion, too long), a navigation of the frame or a
@@ -3051,7 +3055,8 @@ URL cannot be opened as a page").
   no encoding takes its parent's when it is of the parent's origin, as
   HTML's container document rule says, for a frame of any scheme but a
   srcdoc (judged in `frame_open`: an HTML body through libhtml's
-  `inherited_charset`, under its own `<meta>`; a text body's set there,
+  `inherited_charset`, under its own `<meta>`, which a kept window's
+  arrival parser takes as the page parser does; a text body's set there,
   a UTF-16 parent's passed over): a blob: of the page's origin decodes as
   the page does, a data: one, or one under a sandbox refusing an origin,
   as windows-1252 (Chrome 159, `chrome_f316e.txt` in the frames-f3 kit,

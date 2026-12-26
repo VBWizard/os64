@@ -746,8 +746,35 @@ static void t_reopen_out_of_memory(void)
     }
 }
 
+// A reopen's text arrives decoded (os64_html_parser_append takes UTF-8), so
+// no encoding is chosen and the container's (inherited_charset) is unread:
+// windows-1252 named there leaves C3 A9 one character, and the arena's
+// charset is the document's own, unmoved.
+static void t_reopen_inherited(void)
+{
+    os64_html_document_t *doc = parse("");
+    const char *before = doc->charset;
+    int64_t status = -1;
+    os64_html_options_t opt = os64_html_options_default();
+    opt.inherited_charset = "windows-1252";
+    os64_html_parser_t *p = os64_html_parser_for_reopen(doc, &opt, &status);
+    check(p && status == OS64_HTML_OK, "a reopen parser with an inherited charset is made");
+    if (p) {
+        reopen_empty(doc);
+        check(os64_html_document_promote(doc, p) == OS64_HTML_OK, "and promoted");
+        check(reopen_append(p, "<p id=t>\xc3\xa9") == OS64_HTML_OK && os64_html_parser_end(p) == OS64_HTML_OK,
+              "and fed");
+        os64_html_parser_finish(p);
+    }
+    HNode *t = by_id(doc->document, "t");
+    check(t && t->first_child && strlen(t->first_child->text) == 2 && doc->charset == before,
+          "a reopen reads its text as given, the inherited charset unread");
+    os64_html_document_free(doc);
+}
+
 static void t_reopen(void)
 {
+    t_reopen_inherited();
     t_reopen_construction();
     t_reopen_emptying();
     t_reopen_promote();

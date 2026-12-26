@@ -1329,6 +1329,27 @@ const char *os64_html_namespace_uri(const os64_html_node_t *node)
     }
     return NULL;
 }
+/* THE PAGE PARSER'S OPTIONS, one door for a parser of a document of its
+ * own and an arrival's: every field of `asked` but the four limits, which
+ * stay `p`'s own (a page parser's are its document's, an arrival's its
+ * arena's), and the charset label copied into the parser's buffer. A field
+ * os64_html_options_t gains therefore reaches both without a line here.
+ * false on no memory, with p->opt.charset NULL. */
+static bool parser_options(os64_html_parser_t *p, const os64_html_options_t *asked)
+{
+    const os64_html_options_t limits = p->opt;
+    p->opt = *asked;
+    p->opt.max_bytes = limits.max_bytes;
+    p->opt.max_work = limits.max_work;
+    p->opt.max_depth = limits.max_depth;
+    p->opt.max_arena_bytes = limits.max_arena_bytes;
+    p->declarative = asked->declarative;
+    p->opt.charset = NULL;
+    if (asked->charset && !h_buf_bytes(p, &p->charset_label, asked->charset, h_len(asked->charset)))
+        return false;
+    p->opt.charset = asked->charset ? p->charset_label.s : NULL;
+    return true;
+}
 os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
 {
     os64_html_options_t opt = options ? *options : os64_html_options_default();
@@ -1357,8 +1378,7 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     p->status = &d->pub;
     p->root = &d->root;
     p->html = &d->html;
-    p->opt = opt;
-    p->declarative = opt.declarative;
+    p->opt = opt; // its limits; the rest is parser_options', below
     p->frameset_ok = true;
     p->utf16_byte = -1;
     d->root.kind = OS64_HTML_DOCUMENT;
@@ -1374,12 +1394,9 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     d->parser = p;
     d_ref(d, &d->root, true, true);
     d_ref(d, &d->html, true, true);
-    if (opt.charset) {
-        if (!h_buf_bytes(p, &p->charset_label, opt.charset, h_len(opt.charset))) {
-            os64_html_document_free(&d->pub);
-            return NULL;
-        }
-        p->opt.charset = p->charset_label.s;
+    if (!parser_options(p, &opt)) {
+        os64_html_document_free(&d->pub);
+        return NULL;
     }
     return p;
 }
@@ -1470,9 +1487,9 @@ os64_html_parser_t *os64_html_parser_for_document_declarative(os64_html_document
 /* AN ARRIVAL: a second parser with the page parser's behaviour, for a
  * document that comes to a window whose arena already holds one. It makes
  * its document node here, so no caller can hand it one already used, and
- * its encoding, scripting, declarative policy and srcdoc flag are
- * `options`' as the page parser's are; its
- * limits are the arena's. One at a time, and only once the arena's own
+ * its options are `options`', through the page parser's door
+ * (parser_options); its limits are the arena's. One at a time, and only
+ * once the arena's own
  * parse is over: the promote makes it the arena's parser. */
 os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
                                                  int64_t *status)
@@ -1487,7 +1504,7 @@ os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, cons
     os64_html_options_t asked = options ? *options : os64_html_options_default();
     HNode *document = d_node_new(d, OS64_HTML_DOCUMENT, &why);
     os64_html_parser_t *p = document ? second_parser(d, document, &why) : NULL;
-    if (p && asked.charset && !h_buf_bytes(p, &p->charset_label, asked.charset, h_len(asked.charset))) {
+    if (p && !parser_options(p, &asked)) {
         why = p->status->refusal ? p->status->refusal : OS64_HTML_NO_MEMORY;
         release(p);
         p = NULL;
@@ -1501,10 +1518,6 @@ os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, cons
             *status = why;
         return NULL;
     }
-    p->opt.charset = asked.charset ? p->charset_label.s : NULL;
-    p->opt.scripting = asked.scripting;
-    p->opt.declarative = p->declarative = asked.declarative;
-    p->opt.srcdoc = asked.srcdoc;
     d->arrival = p;
     if (status)
         *status = OS64_HTML_OK;
@@ -1536,7 +1549,10 @@ os64_html_parser_t *os64_html_parser_for_reopen(os64_html_document_t *doc, const
         return NULL;
     }
     p->reopen = true;
-    /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass. */
+    /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass.
+     * So no encoding is ever chosen here, and the options that choose one
+     * (charset, inherited_charset) are not taken: only the two that act on
+     * text already decoded. */
     p->started = true;
     p->opt.scripting = asked.scripting;
     p->opt.declarative = p->declarative = asked.declarative;

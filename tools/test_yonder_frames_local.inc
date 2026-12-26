@@ -523,6 +523,60 @@ static void frames_local_cases(void) {
           "frames local: its same-origin blob document is shown in the window it was born with");
     frames_load_drop();
 
+    /* The kept window takes the parent's encoding too: its parser is the
+     * arrival's (os64_html_parser_for_arrival), which once dropped the
+     * inherited charset, so a UTF-8 parent's unlabelled blob read C3 A9 as
+     * two windows-1252 characters there (chrome_f316e.txt E1). */
+    frames_load_page("<meta charset=utf-8>" LOCAL_MK "<p id=out>-</p>","https://fixture.test/page",true);
+    check(frames_js("var f=document.createElement('iframe');f.id='a';f.src=mk('<p id=y>\\u00e9</p>');"
+                    "document.body.appendChild(f);var w=f.contentWindow;w.expando='e1';window.kept=w"),
+          "frames local: a frame inserted with a non-ASCII blob: address and touched");
+    const char *kept_e=keep_read("");
+    const char *kept_y=frames_text_in(frames_of(&g.page,"a"),"y");
+    check(keep_is(kept_e,"true|e1|blob:https://fixture.test/") && kept_y!=NULL && os64_streq(kept_y,"\xc3\xa9"),
+          "frames local: a kept window's unlabelled blob: of the page's origin decodes as the UTF-8 page does");
+    frames_load_drop();
+
+    /* chrome_f316_spell.txt: a blob: src in any spelling the URL parser
+     * reads as one, set on a connected frame (set) or before its insertion
+     * (ins) and revoked in the same script, shows the document, since
+     * libdom takes the entry by the address resolved as the navigation
+     * resolves it. Revoked before the src is set, nothing kept it (late). */
+    static const struct { const char *row, *js; } spells[] = {
+        {"plain", "u"}, {"upper", "'BLOB:'+u.slice(5)"}, {"mixed", "'bLoB:'+u.slice(5)"}, {"lead", "'  '+u"},
+        {"trail", "u+'  '"}, {"leadc0", "'\\x01\\x1f'+u"}, {"tab", "'bl\\tob:'+u.slice(5)"},
+        {"nl", "'bl\\nob:'+u.slice(5)"}, {"cr", "'b\\rlob:'+u.slice(5)"}, {"tabafter", "'blob:\\t'+u.slice(5)"},
+    };
+    static const char *const spell_modes[] = {"set", "ins"};
+    char spell_js[8192];
+    size_t spell_n = (size_t)snprintf(spell_js, sizeof(spell_js), "var h=document.getElementById('host'),f,u;");
+    for (size_t m = 0; m < 2; m++)
+        for (size_t i = 0; i < sizeof(spells) / sizeof(spells[0]); i++)
+            spell_n += (size_t)snprintf(spell_js + spell_n, sizeof(spell_js) - spell_n,
+                                        "u=mk('<p id=y>%s.%s</p>');f=document.createElement('iframe');f.id='%s_%s';"
+                                        "%sf.src=%s;%sURL.revokeObjectURL(u);",
+                                        spell_modes[m], spells[i].row, spell_modes[m], spells[i].row,
+                                        m == 0 ? "h.appendChild(f);" : "", spells[i].js, m == 1 ? "h.appendChild(f);" : "");
+    spell_n += (size_t)snprintf(spell_js + spell_n, sizeof(spell_js) - spell_n,
+                                "u=mk('<p id=y>late</p>');URL.revokeObjectURL(u);f=document.createElement('iframe');"
+                                "f.id='late';f.src=u;h.appendChild(f);");
+    frames_load_page(LOCAL_MK "<p id=out>-</p><div id=host></div>", "https://fixture.test/page", true);
+    check(spell_n < sizeof(spell_js) && frames_js(spell_js), "frames local: the spellings' frames are made");
+    frames_scripts_settle();
+    for (size_t m = 0; m < 2; m++)
+        for (size_t i = 0; i < sizeof(spells) / sizeof(spells[0]); i++) {
+            char id[32], want[32], what[256];
+            snprintf(id, sizeof(id), "%s_%s", spell_modes[m], spells[i].row);
+            snprintf(want, sizeof(want), "%s.%s", spell_modes[m], spells[i].row);
+            snprintf(what, sizeof(what), "frames local: a blob: src spelled %s, %s and revoked in the same script, "
+                     "shows its document (chrome_f316_spell.txt %s)", spells[i].row,
+                     m == 0 ? "set on a connected frame" : "set before the insertion", want);
+            check(local_is(frames_text_in(frames_of(&g.page, id), "y"), want, id), what);
+        }
+    check(os64_streq(frames_text_in(frames_of(&g.page, "late"), "y"), ""),
+          "frames local: a blob: src revoked before it was set shows nothing (chrome_f316_spell.txt late.plain)");
+    frames_load_drop();
+
     /* W0 to W5 (chrome_f316b.txt): an iframe written while the page parses,
      * into a reopened frame document, by innerHTML, insertAdjacentHTML, a
      * plain insertion, and a detached tree appended, each revoked in the
