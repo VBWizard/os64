@@ -7,6 +7,7 @@
 typedef struct {
     os64_font_family_t family;
     uint32_t size, style;
+    os64_font_hint_t hint;
     os64_text_font_t *fonts[OS64_FONT_ROLE_FONTS_MAX];
     size_t count;
 } family_entry;
@@ -24,11 +25,11 @@ struct os64_font_family_cache {
 };
 
 static os64_font_status_t source_open(os64_text_context_t *text,
-    const os64_font_source_t *source, uint32_t size, os64_text_font_t **out)
+    const os64_font_source_t *source, uint32_t size, os64_font_hint_t hint, os64_text_font_t **out)
 {
     if (source->kind == OS64_FONT_SOURCE_BUILTIN)
         return os64_text_font_bitmap(text, out);
-    os64_font_face_options_t options = {size, OS64_FONT_HINT_NORMAL};
+    os64_font_face_options_t options = {size, hint};
     return os64_text_font_open(text, source->bytes, source->length, &options, out);
 }
 static void entry_release(family_entry *entry)
@@ -105,7 +106,7 @@ os64_font_status_t os64_font_family_cache_create(os64_text_context_t *text,
                  * defer a bad configured path/face until a page happens to use it. */
                 os64_text_font_t *probe = NULL;
                 os64_font_source_t check = {OS64_FONT_SOURCE_OUTLINE, copy, in->length};
-                status = source_open(text, &check, 16, &probe);
+                status = source_open(text, &check, 16, OS64_FONT_HINT_NORMAL, &probe);
                 if (!status) os64_memcpy(file_names[i], probe->info.family, OS64_FONT_NAME_CAP);
                 os64_text_font_release(probe);
                 if (status) goto fail;
@@ -142,7 +143,7 @@ static os64_font_status_t entry_open(os64_font_family_cache_t *cache, family_ent
     if (!builtin) sources[count++] = &bitmap;
     for (size_t i = 0; i < count; ++i) {
         os64_font_status_t status = source_open(cache->text, sources[i], entry->size,
-                                               &entry->fonts[entry->count]);
+                                               entry->hint, &entry->fonts[entry->count]);
         if (status) return status;
         ++entry->count;
     }
@@ -173,6 +174,13 @@ os64_font_status_t os64_font_family_open(os64_font_family_cache_t *cache,
     const os64_font_family_list_t *families, bool bold, bool italic,
     uint32_t size, os64_font_role_view_t *out)
 {
+    return os64_font_family_open_hinted(cache, families, bold, italic, size,
+                                        OS64_FONT_HINT_NORMAL, out);
+}
+os64_font_status_t os64_font_family_open_hinted(os64_font_family_cache_t *cache,
+    const os64_font_family_list_t *families, bool bold, bool italic,
+    uint32_t size, os64_font_hint_t hint, os64_font_role_view_t *out)
+{
     if (out) *out = (os64_font_role_view_t){0};
     if (!cache) return OS64_FONT_BAD_ARGUMENT;
     /* Separate publication storage makes the next-call lifetime observable
@@ -181,7 +189,8 @@ os64_font_status_t os64_font_family_open(os64_font_family_cache_t *cache,
     cache->borrowed = NULL;
     if (!families || !out || families->generic < OS64_FONT_FAMILY_SERIF ||
         families->generic >= OS64_FONT_FAMILY_COUNT || (families->count && !families->names) ||
-        !size || size > OS64_FONT_PIXEL_MAX) return OS64_FONT_BAD_ARGUMENT;
+        !size || size > OS64_FONT_PIXEL_MAX ||
+        (hint != OS64_FONT_HINT_NORMAL && hint != OS64_FONT_HINT_NONE)) return OS64_FONT_BAD_ARGUMENT;
     for (uint32_t k = 0; k < families->count; ++k)
         if (families->names[k].len && !families->names[k].name) return OS64_FONT_BAD_ARGUMENT;
     uint32_t style = (bold ? 1u : 0u) + (italic ? 2u : 0u);
@@ -195,7 +204,7 @@ os64_font_status_t os64_font_family_open(os64_font_family_cache_t *cache,
     size_t index = 0;
     while (index < cache->count) {
         family_entry *e = &cache->entries[index];
-        if (e->family == chosen && e->style == style && e->size == size) break;
+        if (e->family == chosen && e->style == style && e->size == size && e->hint == hint) break;
         ++index;
     }
     family_entry entry = {0};
@@ -206,7 +215,7 @@ os64_font_status_t os64_font_family_open(os64_font_family_cache_t *cache,
     } else {
         if (cache->count == OS64_FONT_FAMILY_CACHE_MAX) evict(cache);
         for (;;) {
-            entry = (family_entry){.family = chosen, .style = style, .size = size};
+            entry = (family_entry){.family = chosen, .style = style, .size = size, .hint = hint};
             os64_font_status_t status = entry_open(cache, &entry);
             if (!status) break;
             entry_release(&entry);

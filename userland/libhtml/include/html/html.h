@@ -611,6 +611,16 @@ uint32_t os64_html_decode_windows_1252(uint8_t byte);
  * document while one is held, or releasing what is not held (a pin let go
  * already, or one taken on another document), ends the program
  * (OS64_HTML_FATAL_EXIT): the holder is about to read freed memory.
+ * A pin keeps what its document's tree held when it was taken: replaced
+ * strings and attribute records, and removed subtrees, stay until no pin
+ * that may be reading them is left. In a lifetime group a replaced block is
+ * held by the pins of the document it was retired from, and a removed
+ * subtree by the pins of the document that owns it when it is let go; both
+ * are also held by the pins of any member a node has left for another
+ * member since that pin was taken, unless that node was alone and could
+ * not have been read: never linked, hanging off no host, no landmark,
+ * carrying nothing, a template's empty contents counting as nothing (a
+ * node made in one member and put in another).
  * `os64_html_retired_bytes` counts individually owned blocks kept by pins,
  * including unheld retired subtrees. Permanent chunks remain charged.
  *
@@ -972,6 +982,13 @@ typedef struct {
     const os64_html_node_t *added, *removed;
     size_t nadded, nremoved;
     const os64_html_node_t *previous_sibling, *next_sibling;
+    /* CHILDREN: the document the added nodes belonged to before this
+     * insertion adopted them into the parent's (DOM § 4.2.3, insert adopts
+     * a node of another document), and NULL when they were the parent's
+     * document's already or nothing was added. A node a parser makes for
+     * the parent is the parent's document's from the start, as HTML makes
+     * it there. */
+    const os64_html_node_t *adopted_from;
     /* ATTR: the qualified name, the namespace URI (NULL for none), the
      * local name, and the value before the change: NULL when it was
      * absent, and not NUL-terminated. */

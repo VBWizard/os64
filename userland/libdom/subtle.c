@@ -322,7 +322,7 @@ static int text_of(JSContext *ctx, JSValueConst value, DText *out, bool parsed)
 /* A dictionary member: [[Get]], or for a parsed JWK the own property. */
 static JSValue jwk_member(JSContext *ctx, JSValueConst object, const char *name, bool parsed)
 {
-    if (!parsed) return JS_GetPropertyStr(ctx, object, name);
+    if (!parsed) return d_dictionary_get(ctx, object, name);
     JSAtom atom = JS_NewAtom(ctx, name);
     if (atom == JS_ATOM_NULL) return JS_EXCEPTION;
     JSPropertyDescriptor desc;
@@ -579,12 +579,12 @@ static void params_free(JSContext *ctx, SubtleParams *p)
  * is a dictionary with only its name). */
 static JSValue member(JSContext *ctx, JSValueConst object, const char *name)
 {
-    return JS_IsObject(object) ? JS_GetPropertyStr(ctx, object, name) : JS_UNDEFINED;
+    return JS_IsObject(object) ? d_dictionary_get(ctx, object, name) : JS_UNDEFINED;
 }
 
 static int name_of(JSContext *ctx, JSValueConst algorithm, char **text, size_t *length)
 {
-    JSValue name = JS_GetPropertyStr(ctx, algorithm, "name");
+    JSValue name = d_dictionary_get(ctx, algorithm, "name");
     if (JS_IsException(name)) return -1;
     if (JS_IsUndefined(name)) {
         JS_ThrowTypeError(ctx, "An algorithm needs a name");
@@ -1985,9 +1985,9 @@ static JSValue settle_drain(JSContext *ctx, JSValueConst self, int argc, JSValue
  * failure pending), its answer queued for the settle queue's task, `dom`'s
  * and made in `dom`'s realm, which is queued too when none is: so a refusal
  * the member's realm made settles though that realm has retired. When no
- * task can be had (the page's own timers hold the whole quota, or memory),
- * the promise is settled on the call instead: the answer all the same,
- * only sooner. */
+ * task can be had (the page's own timers hold the whole quota, or memory,
+ * or `dom` has retired), the promise is settled on the call instead: the
+ * answer all the same, only sooner. */
 static JSValue settle_later(os64_dom_t *dom, JSContext *ctx, JSValue result)
 {
     bool rejected = JS_IsException(result);
@@ -2001,16 +2001,23 @@ static JSValue settle_later(os64_dom_t *dom, JSContext *ctx, JSValue result)
     }
     JSValue settle = resolving[rejected ? 1 : 0];
     JS_FreeValue(ctx, resolving[rejected ? 0 : 1]);
-    if (!dom->subtle_drain_queued) {
+    /* A retired window has no task to give, and refuses nothing: the
+     * operation settles now and goes on, so no quiet act (d_owner_look). */
+    bool retired = !dom->subtle_drain_queued && d_owner_look(dom, ctx).is == D_OWNER_INERT;
+    if (!dom->subtle_drain_queued && !retired) {
         JSValue fn_data[1] = {dom->anchor->value};
         JSContext *queue = d_receiver_realm(dom, ctx);
         JSValue drain = JS_NewCFunctionData(queue, settle_drain, 0, 0, 1, fn_data);
-        dom->subtle_drain_queued = !JS_IsException(drain) && d_timer_add(dom, queue, drain, 0) != 0;
+        uint32_t timer = 0;
+        d_owner_t owner = {D_OWNER_THROWN};
+        if (!JS_IsException(drain)) owner = d_timer_add(dom, queue, drain, 0, &timer);
+        dom->subtle_drain_queued = owner.is == D_OWNER_LIVE;
+        retired = owner.is == D_OWNER_INERT;
     }
     if (!dom->subtle_drain_queued) {
         JSValue done = JS_EXCEPTION;
-        if (d_exception_catchable(ctx)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
+        if (retired || d_exception_catchable(ctx)) {
+            if (!retired) JS_FreeValue(ctx, JS_GetException(ctx));
             done = JS_Call(ctx, settle, JS_UNDEFINED, 1, (JSValueConst *)&value);
         }
         JS_FreeValue(ctx, settle);

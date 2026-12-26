@@ -57,6 +57,25 @@ static Status style_status(const svg_style_t *s)
         return SVG_UNSUPPORTED;
     return SVG_OK;
 }
+static bool bounds_valid(const svg_bounds_t *b)
+{
+    return b->empty || (isfinite(b->min_x) && isfinite(b->min_y) && isfinite(b->max_x) &&
+                        isfinite(b->max_y) && b->min_x <= b->max_x && b->min_y <= b->max_y);
+}
+static Status glyphs_status(const svg_glyphs_t *g, size_t limit)
+{
+    if (!isfinite(g->scale) || g->scale < 0 || (g->count && !g->glyphs) || !bounds_valid(&g->box))
+        return SVG_PROVIDER_ERROR;
+    if (g->count > limit)
+        return SVG_LIMIT;
+    for (size_t i = 0; i < g->count; ++i) {
+        const svg_glyph_t *glyph = &g->glyphs[i];
+        if (!glyph->outline || !isfinite(glyph->x) || !isfinite(glyph->y) ||
+            (glyph->outline->count && !glyph->outline->commands))
+            return SVG_PROVIDER_ERROR;
+    }
+    return SVG_OK;
+}
 static Map compose(Map a, Map b)
 {
     return (Map){a.a * b.a + a.c * b.b,          a.b * b.a + a.d * b.b,
@@ -87,6 +106,7 @@ static void free_scene(Context *c, svg_scene_t *scene)
         svg_free(c, (void *)scene->items[i].style.stroke.linear);
         svg_free(c, (void *)scene->items[i].style.fill.radial);
         svg_free(c, (void *)scene->items[i].style.stroke.radial);
+        svg_free(c, (void *)scene->items[i].glyphs.glyphs);
     }
     svg_free(c, scene->items);
     if (scene->pinned)
@@ -118,6 +138,7 @@ Status svg_scene_prepare(Context *c, const svg_provider_t *provider, svg_mode_t 
     *scene = (svg_scene_t){.owner = c, .provider = *provider, .mode = mode};
     Frame *stack = NULL;
     double *pending_dash = NULL;
+    svg_glyph_t *pending_glyphs = NULL;
     void *pending_gradient[2] = {0};
     size_t capacity = 0, depth = 0, visits = 0;
     uint64_t root = 0;
@@ -209,7 +230,8 @@ Status svg_scene_prepare(Context *c, const svg_provider_t *provider, svg_mode_t 
         if (status != SVG_OK)
             break;
         if (node.kind != SVG_NODE_GROUP && node.kind != SVG_NODE_PATH &&
-            node.kind != SVG_NODE_SHAPE && node.kind != SVG_NODE_USE) {
+            node.kind != SVG_NODE_SHAPE && node.kind != SVG_NODE_USE &&
+            node.kind != SVG_NODE_GLYPHS) {
             status = node.kind == SVG_NODE_UNSUPPORTED ? SVG_UNSUPPORTED : SVG_PROVIDER_ERROR;
             break;
         }
@@ -309,10 +331,39 @@ Status svg_scene_prepare(Context *c, const svg_provider_t *provider, svg_mode_t 
             path->in_scene = true;
             item.path = path;
             status = SVG_OK; /* Prefix diagnostics remain attached to this item. */
+        } else if (node.kind == SVG_NODE_GLYPHS) {
+            svg_glyphs_t glyphs = {.box = {.empty = true}};
+            request.parent_style = parent == SIZE_MAX ? NULL : &scene->items[parent].style;
+            if (!provider->glyphs) {
+                status = SVG_PROVIDER_ERROR;
+                break;
+            }
+            if (!svg_spend(c, 1)) {
+                status = c->why;
+                break;
+            }
+            status = provider_status(
+                provider->glyphs(provider->context, scene->snapshot, &request, &glyphs));
+            if (status == SVG_OK)
+                status = glyphs_status(&glyphs, c->options.limits.path_commands);
+            if (status != SVG_OK)
+                break;
+            if (glyphs.count) {
+                pending_glyphs = svg_alloc(c, glyphs.count * sizeof(*pending_glyphs));
+                if (!pending_glyphs || !svg_spend(c, glyphs.count)) {
+                    status = c->why;
+                    break;
+                }
+                for (size_t i = 0; i < glyphs.count; ++i)
+                    pending_glyphs[i] = glyphs.glyphs[i];
+            }
+            glyphs.glyphs = pending_glyphs;
+            item.glyphs = glyphs;
         }
         size_t index = scene->count;
         scene->items[scene->count++] = item;
         pending_dash = NULL;
+        pending_glyphs = NULL;
         pending_gradient[0] = pending_gradient[1] = NULL;
         if (provider->clip) {
             svg_clip_source_t clip = {0};
@@ -372,6 +423,7 @@ Status svg_scene_prepare(Context *c, const svg_provider_t *provider, svg_mode_t 
     }
 done:
     svg_free(c, pending_dash);
+    svg_free(c, pending_glyphs);
     svg_free(c, pending_gradient[0]);
     svg_free(c, pending_gradient[1]);
     svg_free(c, stack);

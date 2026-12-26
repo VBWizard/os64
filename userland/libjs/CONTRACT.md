@@ -327,6 +327,14 @@ does not isolate its parent from shared-runtime failures.
 runtime wrapper's storage and current allocator charge. It is an owner-thread
 snapshot, usable inside callbacks and after failure, with no allocation, GC
 or failure observation. A positive number does not certify runtime health.
+`os64_js_heap_used` reports what the engine's blocks hold now (each block
+given out and not freed, garbage not yet collected included), at most
+`os64_js_heap_bytes`, which also pays for what the engine holds beyond its
+live blocks (the room free in its arenas, its own bookkeeping);
+`os64_js_heap_limit` reports the engine's memory limit, the runtime's
+`memory_bytes` less its own storage. Neither enters the engine or
+allocates, and both are readable after failure (see "The engine's own
+count").
 `os64_js_realm_preflight` checks the ABI, runtime health, available slot and
 a positive caller-supplied headroom requirement. An insufficient allowance
 returns non-sticky `OS64_JS_ADMISSION_REFUSED`; a full table returns REALM_LIMIT.
@@ -1490,6 +1498,24 @@ script is on it: the asking script's context of the three above, which
 such a forward must ask too, since the context it runs in is a builtin's
 when another window's builtin read.
 
+### A get no census hears (patch 0069)
+
+`JS_GetPropertyUnheard(ctx, obj, atom)` and
+`JS_GetPropertyStrUnheard(ctx, obj, name)` are `JS_GetProperty` and
+`JS_GetPropertyStr` whose own miss is told to no handler, global or
+member: for a host reading members of an object a caller handed it, a
+WebIDL dictionary, which is the page's object read for what it holds and
+no page's reach for a member. The answer is the engine's own and the same.
+Only that lookup is unheard: a getter (the page's or the host's) or a
+proxy's trap it runs makes lookups of its own, each heard as any is; an exotic
+object's `get_property` hook is called without the flag, so a host's
+forward (a window proxy's, `Location`'s) and any hearing of its own are as
+for any read. Underneath,
+`JS_GetPropertyInternal`'s last argument is flags:
+`JS_GET_PROPERTY_THROW_REF_ERROR` (upstream's `throw_ref_error`) and
+`JS_GET_PROPERTY_UNHEARD`. libdom's dictionary reads use it
+(`d_dictionary_get`).
+
 ### Explicit browser questions and listings
 
 Patch 0063 adds to the census of a script's lookups a census of its
@@ -1767,6 +1793,20 @@ runs these same functions; under the v8 dialect an element whose
 callee (`number 5 is not a function`). It adds no export. A context is
 freed with no join in progress, which `JS_FreeContext` asserts: the join's
 function object holds its realm for the whole call.
+
+### The engine's own count
+
+Patch 0068 counts the bytes the engine's blocks hold as they are given
+out and freed: a small block at its size class, a large one at the host's
+usable size. It exports `JS_GetMallocUsed` (the count, which
+`os64_js_heap_used` reads), `JS_WalkMallocSmallUsed` (the small blocks'
+count beside a walk of the arenas, for tests) and
+`JS_SetMallocUsedAtTeardown` (where `JS_FreeRuntime` reports what is still
+counted once everything is freed). libjs's runtime asks for that report
+on every runtime it makes; it is never an abort in a shipped program, and
+a build with `OS64_JS_TEARDOWN_CHECK` (libjs's and the DOM host's suites)
+stops with `jsport_fatal` on a nonzero remainder from a teardown that
+leaked nothing of its own.
 
 ### Named "not a function"
 

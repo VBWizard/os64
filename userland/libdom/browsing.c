@@ -144,10 +144,27 @@ static const JSJobPayloadClass scheduled_job_class = {scheduled_run, scheduled_f
 static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst function)
 {
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
-    if (!d_scheduled_capture(dom, ctx, function, &callback)) return JS_EXCEPTION;
-    if (!d_require_active(dom, ctx)) goto fail;
-    /* A callback that can never run (d_capture_retired) is not queued. */
+    if (!d_scheduled_capture(dom, ctx, function, &callback)) {
+        /* A retired window's queueMicrotask called by its own code, whose
+         * incumbent no capture holds: taken, and nothing queued, as Chrome
+         * 159 takes it (frames-f3 kit chrome_f36_k4.txt, gmicro). What the
+         * capture threw is that refusal and goes unseen. */
+        if (d_owner_look(dom, ctx).is != D_OWNER_INERT || !d_exception_catchable(ctx)) return JS_EXCEPTION;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        d_quiet_act(dom);
+        return JS_UNDEFINED;
+    }
+    /* A retired window's queueMicrotask goes on (below), so its door
+     * answer is no quiet act. */
+    d_owner_t door = d_owner_look(dom, ctx);
+    if (door.is == D_OWNER_THROWN) {
+        d_scheduled_clear(dom, &callback);
+        return JS_EXCEPTION;
+    }
+    /* A callback that can never run (d_capture_retired) is not queued, a
+     * quiet act. */
     if (d_capture_retired(callback.entry, &callback.captured)) {
+        d_quiet_act(dom);
         d_scheduled_clear(dom, &callback);
         return JS_UNDEFINED;
     }
@@ -160,10 +177,19 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
         JS_FreeValue(ctx, JS_GetException(ctx));
         owner = ctx;
     }
-    JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
+    /* A retired window's microtask is queued as its callback's window's
+     * (`report`, the callback's own window): it runs when that window lives
+     * and, at the call, when its incumbent does, as Chrome 159 runs it
+     * (frames-f3 kit chrome_f36w_mq.txt). Queued as the retired window's,
+     * the engine's host-job row and the delivery check would both refuse
+     * it. The queue it joins is the same either way: the engine appends a
+     * job to the current group whatever its activity, so it keeps its place
+     * among the page's own microtasks. */
+    os64_dom_t *queued = door.is == D_OWNER_INERT ? report : dom;
+    JSContext *activity = os64_js_query_realm_context(&queued->query, queued->realm);
     JSContext *report_context = os64_js_query_realm_context(&report->query, report->realm);
     if (!activity || !report_context) goto fail;
-    ScheduledJob job = {dom, report, callback, script};
+    ScheduledJob job = {queued, report, callback, script};
     /* Enqueueing takes the capture; a refusal leaves it here. */
     if (JS_EnqueueJobPayload(report_context, owner, activity, &scheduled_job_class, &job, sizeof(job)) < 0)
         goto fail;
@@ -369,7 +395,12 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
             return JS_ThrowTypeError(ctx, "queueMicrotask needs a function");
         if (d_settings(dom, scheduled)) return queue_callback(dom, ctx, argv[0]);
-        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        /* A cluster made without scheduled callback settings (a host that
+         * did not ask os64_dom_cluster_create_with_scheduled_settings for
+         * them) captures none to queue the callback as its own window's,
+         * so a retired window answers its row and queues nothing. */
+        d_owner_t door = d_owner_live(dom, ctx);
+        if (door.is != D_OWNER_LIVE) return d_owner_refusal(ctx, door, D_INERT_WINDOW_QUEUEMICROTASK);
         os64_dom_t *report_owner;
         uint32_t script = d_callback_record(dom, ctx, argv[0], &report_owner);
         if (script == D_SCRIPT_FAILED) return JS_EXCEPTION;

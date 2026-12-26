@@ -502,7 +502,7 @@ static int option(JSContext *ctx, int argc, JSValueConst *argv, int at, const ch
 {
     int dictionary = d_dictionary(ctx, argc, argv, at);
     if (dictionary <= 0) return dictionary;
-    JSValue value = JS_GetPropertyStr(ctx, argv[at], name);
+    JSValue value = d_dictionary_get(ctx, argv[at], name);
     if (JS_IsException(value)) return -1;
     int truth = JS_ToBool(ctx, value);
     JS_FreeValue(ctx, value);

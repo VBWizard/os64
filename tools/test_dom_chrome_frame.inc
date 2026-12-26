@@ -149,8 +149,8 @@ static void dom_chrome_frame_cases(void)
         chrome_frame_says(before.realm, kFirefox, "chrome frame: the earlier frame, back");
         /* A frame that has departed, its navigator and screen kept by the
          * top window: the top window's member answers as their own does,
-         * which is a refusal where the member asks the departed document's
-         * host and the answer where it does not. */
+         * which is the retired window's inert row where the member asks
+         * the departed document's host and the answer where it does not. */
         if (after.state == OS64_DOM_CHILD_ACTIVE) {
             JSContext *later = os64_js_realm_context(after.realm, OS64_JS_ABI_ID, &out);
             global = JS_GetGlobalObject(top);
@@ -170,7 +170,7 @@ static void dom_chrome_frame_cases(void)
                 "c[2].forEach(function(n){var own=got(function(){return c[0][n]}),"
                 "borrowed=got(function(){return d(c[1],n).get.call(c[0])});"
                 "assert(borrowed===own,n+': '+own+' / '+borrowed);seen[n]=own;});});"
-                "assert(seen.userAgent==='throws InvalidStateError'&&seen.width==='throws InvalidStateError',"
+                "assert(seen.userAgent===''&&seen.width===0,"
                 "'the host\\'s: '+seen.userAgent+' / '+seen.width);"
                 "assert(seen.appName==='Netscape'&&seen.onLine===true&&seen.languages!==navigator.languages&&"
                 "seen.plugins!==navigator.plugins&&seen.mediaSession!==navigator.mediaSession&&"

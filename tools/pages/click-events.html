@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Clicks: what a person's click makes</title>
+<!--
+  CLICK-1, judged by eye with a real mouse. The steps are on the page, in
+  a person's words, each with its verdict beside it and, small beneath
+  it, what it checks against Chrome 159's answer, one line a check. The
+  step to do next is marked. "Start over" clears every verdict.
+-->
+<style>
+html{background:#fff}
+body{margin:0 0 0 60px;font:16px sans-serif;color:#222}
+h1{font-size:22px;margin:16px 0 6px}
+.intro{margin:0 0 12px;max-width:640px}
+#box{background:#eee;padding:10px 14px;width:520px}
+.row{margin:0 0 12px}
+iframe{width:320px;height:70px;border:1px solid #999}
+#steps{margin:14px 0;padding:0;list-style:none;max-width:760px}
+#steps li{margin:0 0 10px;padding:6px 10px;border-left:6px solid transparent}
+#steps li.next{border-left-color:#c80;background:#fff6e0}
+.num{display:inline-block;width:28px;font-weight:bold}
+.do{font-weight:bold}
+.verdict{float:right;margin-left:16px;font-weight:bold}
+.detail{display:block;margin:3px 0 0 28px;font-size:13px;color:#777}
+.detail.fail{color:#b00}
+.pass{color:#060}.fail{color:#b00}.wait{color:#777}
+.now{color:#c80}
+#again{margin:6px 0 0;font:15px sans-serif}
+</style>
+<h1>What a person's click makes</h1>
+<p class="intro">Do the steps below in order, with the real mouse. The
+step to do next is marked in orange. Each step's verdict appears beside
+it: <b>pass</b> once every check under it has passed, or <b>FAIL</b>
+with what was heard on the check that failed.</p>
+<div id="box">
+<div class="row"><label><input type="checkbox" id="c"> the checkbox</label></div>
+<form id="f" class="row" onsubmit="return false">
+<input name="q" value="typed"> <button id="send">Send</button> <button id="clear" type="reset">Clear</button>
+</form>
+<div class="row"><iframe id="fr" srcdoc="<!doctype html><body style='margin:0;font:14px sans-serif'><p style='margin:20px 10px'>click here, inside the frame</p><script>
+  addEventListener('focus', function (e) { if (e.target === window) parent.postMessage({frame: 'focus', ctor: e.constructor.name, composed: e.composed, bubbles: e.bubbles}, '*'); });
+</script>"></iframe></div>
+</div>
+<ol id="steps"></ol>
+<button id="again">Start over</button>
+<script>
+var lines = {};
+// Each step: what a person does, and the checks it answers (Chrome 159's
+// answer for each).
+var steps = [
+  {todo: 'Move the pointer over the white margin left of the grey box, with no button held.',
+   checks: ['margin', 'move', 'over']},
+  {todo: 'Click the checkbox.', checks: ['input', 'change']},
+  {todo: 'Click Send.', checks: ['submit']},
+  {todo: 'Click Clear.', checks: ['reset']},
+  {todo: 'Click inside the frame (the box with a border), then click the white margin again.',
+   checks: ['framefocus', 'focus']}
+];
+var label = {
+  input: 'the checkbox\'s input: trusted and composed',
+  change: 'the checkbox\'s change: trusted, not composed',
+  submit: 'Send\'s submit: trusted, composed, its submitter Send',
+  reset: 'Clear\'s reset: trusted, not composed',
+  margin: 'a move over the margin is heard at <html>, never the window',
+  focus: 'this window\'s focus: a plain Event, not composed, not bubbling',
+  framefocus: 'the frame\'s window\'s focus: a plain Event, not composed',
+  move: 'a move with no button held: button 0, which 0, buttons 0',
+  over: 'an over with no button held: button 0, which 0, buttons 0'
+};
+function draw() {
+  var out = document.getElementById('steps');
+  out.textContent = '';
+  var passed = 0, counted = 0, marked = false;
+  steps.forEach(function (s, i) {
+    var done = 0, failed = false;
+    s.checks.forEach(function (k) {
+      counted++;
+      if (lines[k] === true) { done++; passed++; }
+      else if (lines[k] !== undefined) failed = true;
+    });
+    var v = failed ? false : done === s.checks.length ? true : undefined;
+    var li = document.createElement('li');
+    var next = v === undefined && !marked;
+    if (next) { marked = true; li.className = 'next'; }
+    var verdict = document.createElement('span');
+    verdict.className = 'verdict ' + (v === undefined ? (next ? 'now' : 'wait') : v ? 'pass' : 'fail');
+    verdict.textContent = v === undefined ? (next ? 'do this now' : 'waiting') : v ? 'pass' : 'FAIL';
+    li.appendChild(verdict);
+    var num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = (i + 1) + '.';
+    li.appendChild(num);
+    var what = document.createElement('span');
+    what.className = 'do';
+    what.textContent = s.todo;
+    li.appendChild(what);
+    s.checks.forEach(function (k) {
+      var c = lines[k];
+      var detail = document.createElement('span');
+      detail.className = 'detail' + (c !== undefined && c !== true ? ' fail' : '');
+      detail.textContent = (c === undefined ? 'checks: ' : c === true ? 'passed: ' : 'FAILED: ') + label[k] +
+          (c !== undefined && c !== true ? ' [heard: ' + c + ']' : '');
+      li.appendChild(detail);
+    });
+    out.appendChild(li);
+  });
+  document.title = 'Clicks: ' + passed + '/' + counted;
+}
+// A line keeps its first verdict, except that a FAIL is never overwritten
+// by a later pass: one wrong event is the thing to report.
+function say(k, ok, saw) {
+  if (lines[k] === undefined || (lines[k] === true && !ok)) lines[k] = ok ? true : saw;
+  console.log((ok ? 'pass ' : 'FAIL ') + k + (ok ? '' : ' [' + saw + ']'));
+  draw();
+}
+function facts(e) { return 'trusted ' + e.isTrusted + ' composed ' + e.composed; }
+var c = document.getElementById('c'), f = document.getElementById('f');
+c.addEventListener('input', function (e) { say('input', e.isTrusted && e.composed, facts(e)); });
+c.addEventListener('change', function (e) { say('change', e.isTrusted && !e.composed, facts(e)); });
+f.addEventListener('submit', function (e) {
+  var by = e.submitter ? e.submitter.id : 'null';
+  say('submit', e.isTrusted && e.composed && by === 'send', facts(e) + ' submitter ' + by);
+});
+f.addEventListener('reset', function (e) { say('reset', e.isTrusted && !e.composed, facts(e)); });
+addEventListener('mousemove', function (e) {
+  if (e.target === window) { say('margin', false, 'the window'); return; }
+  if (e.target === document.documentElement) say('margin', true);
+  if (e.buttons === 0) say('move', e.button === 0 && e.which === 0, 'button ' + e.button + ' which ' + e.which);
+});
+addEventListener('mouseover', function (e) {
+  if (e.buttons === 0) say('over', e.button === 0 && e.which === 0, 'button ' + e.button + ' which ' + e.which);
+});
+addEventListener('focus', function (e) {
+  if (e.target !== window) return;
+  say('focus', e.constructor.name === 'Event' && !e.composed && !e.bubbles,
+      e.constructor.name + ' composed ' + e.composed + ' bubbles ' + e.bubbles);
+});
+addEventListener('message', function (e) {
+  var d = e.data;
+  if (d && d.frame === 'focus')
+    say('framefocus', d.ctor === 'Event' && !d.composed && !d.bubbles, d.ctor + ' composed ' + d.composed + ' bubbles ' + d.bubbles);
+});
+// Start over: every verdict cleared and the checkbox as it loaded.
+document.getElementById('again').addEventListener('click', function () {
+  lines = {};
+  c.checked = false;
+  console.log('start over');
+  draw();
+});
+draw();
+</script>

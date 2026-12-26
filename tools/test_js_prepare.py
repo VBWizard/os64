@@ -50,7 +50,7 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, '
                       'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n        return;\n    }\n', source)
         self.assertIn('                                                        JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n}\n\n'
-                      'JSValue JS_GetPropertyInternal(', source)
+                      '/* os64: `flags` is JS_GET_PROPERTY_THROW_REF_ERROR', source)
         self.assertIn('js_hear_global_miss(ctx, obj, obj, atom); \\\n                            val = JS_UNDEFINED;',
                       source)
         # 0052 hears a marked object's miss inside 0008's hearing, behind
@@ -365,12 +365,82 @@ class PrepareTests(unittest.TestCase):
                       'fail:\n    js_join_leave(ctx, &frame);\n', source)
         self.assertIn('    assert(js_rc(ctx)->ref_count == 0);\n    /* os64: a join\'s function object holds its realm',
                       source)
+        # 0068: the engine counts its blocks as they go, a small one at its
+        # size class in each of the three paths, a large one at the host's
+        # usable size, and reports what is left at teardown where asked.
+        self.assertIn('            ar->n_used_blocks++;\n            s->used_small += block_size;\n', source)
+        self.assertIn('        /* os64: the size class the block\'s header names */\n'
+                      '        s->used_small -= block_size;\n', source)
+        self.assertIn('            s->used_large -= js_malloc_large_bytes(s, lb);\n'
+                      '            s->mf.js_free(&s->malloc_state, lb);\n', source)
+        self.assertIn('            s->used_large += js_malloc_large_bytes(s, new_lb) - old_bytes;\n', source)
+        self.assertIn('    if (rt->malloc_ctx.used_at_teardown)\n        *rt->malloc_ctx.used_at_teardown = '
+                      'rt->malloc_ctx.used_small + rt->malloc_ctx.used_large;\n', source)
+        # 0069: the end-of-walk hearing is skipped for an unheard get and
+        # the ReferenceError is upstream's own bit; the Str form is the
+        # unheard get through an atom.
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && tag == JS_TAG_OBJECT &&\n'
+                      '        !(flags & JS_GET_PROPERTY_UNHEARD))\n'
+                      '        js_hear_global_miss(ctx, obj, this_obj, prop);\n'
+                      '    if (unlikely(flags & JS_GET_PROPERTY_THROW_REF_ERROR)) {\n', source)
+        self.assertIn('    ret = JS_GetPropertyUnheard(ctx, this_obj, atom);\n', source)
+        # OP_get_var passes `opcode - OP_get_var_undef` as the flags, which
+        # is the throw bit only while get_var follows get_var_undef and the
+        # throw bit is 1.
+        self.assertIn('opcode - OP_get_var_undef);', source)
+        opcodes = (self.lib / 'upstream/quickjs-opcode.h').read_text()
+        self.assertRegex(opcodes, r'DEF\(\s*get_var_undef,[^\n]*\nDEF\(\s*get_var,')
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
                       source)
         header = (self.root / 'prepared/quickjs.h').read_text()
         self.assertIn('JS_BOOL JS_IsError(JSContext *ctx, JSValueConst val);\n/* os64: what a console asks', header)
+        for name in ('size_t JS_GetMallocUsed(JSRuntime *rt);',
+                     'void JS_WalkMallocSmallUsed(JSRuntime *rt, size_t *counted, size_t *walked);',
+                     'void JS_SetMallocUsedAtTeardown(JSRuntime *rt, size_t *out);',
+                     '#define JS_GET_PROPERTY_THROW_REF_ERROR (1 << 0)',
+                     '#define JS_GET_PROPERTY_UNHEARD (1 << 1)',
+                     'return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, JS_GET_PROPERTY_UNHEARD);',
+                     'JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,'):
+            self.assertIn(name, header)
+        # 0065: both native calls return through the strict answer, and its
+        # include takes a blank line's place.
+        self.assertIn('#include "allocator.h"\n#endif\n#include "strict_native.h"\n#define OPTIMIZE', source)
+        self.assertIn('    return JS_NATIVE_ANSWER(ctx, result, s->func, s->magic);\n}\n\n'
+                      'JSValue JS_NewCFunctionData(', source)
+        self.assertIn('    return JS_NATIVE_ANSWER(ctx, ret_val, func.generic, p->u.cfunc.magic);\n}\n\n'
+                      'static JSValue js_call_bound_function(', source)
+
+    def test_strict_native_off_is_the_engine_unpatched(self):
+        # 0065 compiles to nothing without OS64_JS_STRICT_NATIVE: the engine
+        # object, debug information included, is the same bytes with and
+        # without the patch.
+        def prepared(name):
+            result = self.prepare()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            where = self.root / name
+            shutil.copytree(self.root / 'prepared', where)
+            return where
+        patched = prepared('patched')
+        self.manifest['patches'] = [entry for entry in self.manifest['patches']
+                                    if not entry['path'].startswith('patches/0065-')]
+        unpatched = prepared('unpatched')
+        self.assertIn('JS_NATIVE_ANSWER', (patched / 'quickjs.c').read_text())
+        self.assertNotIn('JS_NATIVE_ANSWER', (unpatched / 'quickjs.c').read_text())
+        flags = ['-O2', '-g', '-std=gnu11', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
+                 '-DOS64_JS_TARGET', '-U__linux__', '-DCONFIG_VERSION="2026-06-04"', '-w']
+        for path in ['userland/libjs/port/compat', 'userland/libjs/port', 'userland/libjs/include',
+                     'userland/libmath/include', 'userland/libos64/include', 'abi/include']:
+            flags += ['-I' + str(ROOT / path)]
+        builds = [subprocess.Popen(['cc', *flags, '-fdebug-prefix-map=%s=.' % where, '-I.',
+                                    '-c', 'quickjs.c', '-o', 'quickjs.o'], cwd=where,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  for where in (patched, unpatched)]
+        for build in builds:
+            output = build.communicate()[0]
+            self.assertEqual(build.returncode, 0, output)
+        self.assertEqual((patched / 'quickjs.o').read_bytes(), (unpatched / 'quickjs.o').read_bytes())
 
     def test_engine_identity(self):
         # The identity a bytecode blob is tied to follows the prepared

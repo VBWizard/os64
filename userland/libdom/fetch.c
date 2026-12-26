@@ -149,17 +149,20 @@ DRequest *d_request_find(os64_dom_t *dom, uint32_t token)
     return NULL;
 }
 
-DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer)
+d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer,
+                          DRequest **started)
 {
-    if (!d_require_active(dom, ctx)) return NULL;
+    static const d_owner_t thrown = {D_OWNER_THROWN};
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner;
     if (dom->network.start == NULL) {
         JS_ThrowTypeError(ctx, "This page cannot fetch");
-        return NULL;
+        return thrown;
     }
     DRequest *r = d_alloc(dom, sizeof(*r));
     if (r == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM request quota exceeded");
-        return NULL;
+        return thrown;
     }
     if (++dom->request_token == 0) dom->request_token = 1;
     r->token = dom->request_token;
@@ -169,7 +172,10 @@ DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
     r->depart = NULL;
     r->headed = r->asked = r->cut = false;
     for (int i = 0; i < 3; i++) r->held[i] = JS_UNDEFINED;
-    if (!d_provider_begin(dom, ctx)) { d_free(dom, r); return NULL; }
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+        d_free(dom, r);
+        return owner;
+    }
     r->id = r->network.start(r->network.opaque, request, r->token);
     if (!d_delivery_active(dom)) {
         /* The producer may have accepted work before marking retirement.
@@ -177,18 +183,18 @@ DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
         if (r->id != 0 && r->network.cancel != NULL) r->network.cancel(r->network.opaque, r->id);
         d_provider_leave(dom);
         d_free(dom, r);
-        d_require_active(dom, ctx);
-        return NULL;
+        return d_owner_live(dom, ctx);
     }
     d_provider_leave(dom);
     if (r->id == 0) {
         d_free(dom, r);
         JS_ThrowTypeError(ctx, "Failed to fetch");
-        return NULL;
+        return thrown;
     }
     r->next = dom->requests;
     dom->requests = r;
-    return r;
+    *started = r;
+    return owner;
 }
 
 /* A value the request keeps until it ends (drain releases it). */
@@ -1552,7 +1558,7 @@ static void init_free(JSContext *ctx, Init *init)
 
 static int init_member(JSContext *ctx, JSValueConst init, const char *name, JSValue *out)
 {
-    *out = JS_GetPropertyStr(ctx, init, name);
+    *out = d_dictionary_get(ctx, init, name);
     if (JS_IsException(*out)) return -1;
     return JS_IsUndefined(*out) ? 0 : 1;
 }
@@ -2762,10 +2768,13 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     os64_dom_request_t host;
     host_request(q, headers, headers_length, referrer, &host);
     /* A start the host refuses rejects as a network error does, with an
-     * error of the realm that called fetch (fetch_answered says why). */
-    DRequest *out = d_request_start(dom, ctx, &host, fetch_answered);
+     * error of the realm that called fetch (fetch_answered says why), and
+     * so does a retired window's, as Chrome's does. */
+    DRequest *out = NULL;
+    d_owner_t owner = d_request_start(dom, ctx, &host, fetch_answered, &out);
     js_free(ctx, headers);
-    if (out == NULL) {
+    if (owner.is == D_OWNER_INERT) JS_ThrowTypeError(ctx, "Failed to fetch");
+    if (owner.is != D_OWNER_LIVE) {
         JSValue error = JS_GetException(ctx);
         JSValue done = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &error);
         JS_FreeValue(ctx, done);

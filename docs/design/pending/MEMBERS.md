@@ -490,7 +490,7 @@ Each family's reason:
 | The seven `aria...Element(s)` element reflections | Moved by R3: built for real in slice 2, for every agent (§ The aria element reflections); they are attribute reflection, which needs no accessibility tree |
 | `evaluate`, `createExpression`, `createNSResolver` | XPath. Nothing in the specification fails: a page calls `evaluate` and uses its result. An XPath engine is its own arc |
 | `caretPositionFromPoint`, `caretRangeFromPoint` | Hit testing to a text position, which yonder's layout does not answer |
-| `getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the nine SVGTextContentElement methods, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
+| `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories but `createSVGRect` and `createSVGPoint`, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SMIL and the SVG value types (SVGMatrix and the rest are name-only interfaces in yonder; SVGRect and SVGPoint have their members). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
 | `attachInternals` | Form-associated custom elements: ElementInternals does not exist |
 | `computedStyleMap` | CSS Typed OM |
 | `setHTML` (Element, ShadowRoot), and the safe partial updates off the sampled set | The safe form needs a sanitizer (R6, question 4); Element's throw NotSupportedError under a Chrome agent (§ The sampled set) |
@@ -552,7 +552,7 @@ members already have the same shape where nothing else is said.
 | Which prototype | The interface's: a GlobalEventHandlers member on HTMLElement, SVGElement and Document (and window itself); an HTMLOrSVGElement member on HTMLElement and SVGElement; ARIAMixin's on Element | The interface's, except where yonder already places the whole family elsewhere (the list below): the new GlobalEventHandlers rows go where yonder's existing handlers are, on Element.prototype |
 | Accessor descriptor | `{get, set, enumerable: true, configurable: true}`; no setter for a readonly attribute | `d_accessor`'s, the same |
 | Getter and setter names and lengths | `get alt`/0 and `set alt`/1 | the same (`d_accessor`) |
-| Method descriptor | `{value, writable, enumerable, configurable}`, all true; `name` and `length` as the IDL | `d_method`'s: name and length the same, **not enumerable** (an existing difference, listed below) |
+| Method descriptor | `{value, writable, enumerable, configurable}`, all true; `name` and `length` as the IDL | `d_method`'s, the same |
 | A wrong receiver (a plain object) | TypeError "Illegal invocation" from the getter, the setter and a method | TypeError, with libdom's message |
 | The prototype as receiver | TypeError, as a plain object | the same |
 | A receiver of another element kind | TypeError | TypeError: a row is brand-checked against its interface (below) |
@@ -567,9 +567,10 @@ These are not fixed here (the brief's rule). Each is a later slice or a
 DEBTS row; the capture test's expectation file names each one, so none
 can change unnoticed:
 
-1. **Methods are not enumerable.** `d_method` defines a method writable
-   and configurable only; WebIDL and both browsers make it enumerable.
-   485 methods of interfaces both have differ only in this.
+1. ~~**Methods are not enumerable.**~~ Paid 2026-12-25: `d_method`
+   defines an operation writable, enumerable and configurable, as WebIDL
+   and both browsers do (DEBTS, "WebIDL operations are not enumerable").
+   485 methods of interfaces both have had differed only in this.
 2. **`Function.prototype.toString` is QuickJS's three-line form.** Chrome
    prints one line; Firefox prints three lines and omits `get `.
 3. **The wrong-receiver message** is libdom's ("Expected a node from this
@@ -1493,9 +1494,11 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
 #### As built: the rest of the slice
 
 - **The uncounted range** is § Handler types beyond the mask as written:
-  event.c's `kUncounted` names 50 types past `D_EVENT_COUNT` (the 31
-  standard names, Pointer Lock's two, the body's nine, window's four, the
-  media elements' four), each with two flags, whether an `on<type>`
+  event.c's `kUncounted` names 49 types past `D_EVENT_COUNT` (the 31
+  standard names but `pointerrawupdate`, which the pointer raises and so
+  is a counted kind, `D_EVENT_POINTERRAWUPDATE`, since CLICK-2; Pointer
+  Lock's two, the body's nine, window's four, the media elements' four),
+  each with two flags, whether an `on<type>`
   content attribute is a handler for it and whether it is a
   WindowEventHandlers name and no GlobalEventHandlers one (window's and a
   body's, below). A record's kind is `type_kind`'s, found once a dispatch
@@ -1649,12 +1652,13 @@ what follows is what the code does.
   the page's verbs act on a host the parser still holds open: removed or
   moved, the parse goes on into it where it is; adopted into a document of
   the page's own arena, the same. Adopted into another frame's document,
-  the later links are left out (DEBTS.md, a parser does not build into
-  another frame's arena); adopted there before its template's start tag,
-  the host is no declarative host, as `attachShadow`'s rule for another
-  arena's host has it, so the template is an ordinary one and is left out
-  too. The page's first script may be the root's: the script binding made
-  then associates the page's inert template document, which takes ordinary
+  the same too: each later link is that document's insert (libhtml tree.c,
+  attach). Adopted there before its template's start tag, the host is no
+  declarative host, as `attachShadow`'s rule for another arena's host has
+  it, so the template is an ordinary one, linked under the host there
+  (DEBTS.md books the root other browsers make). The page's first script
+  may be the root's: the script binding made then associates the page's
+  inert template document, which takes ordinary
   templates' contents and leaves the open root, and what is parsed into
   it, in the page's document. `attachShadow` on the open host hands back the
   root emptied, and the parse goes on into it. `document.write` inside

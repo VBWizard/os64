@@ -204,6 +204,9 @@ typedef struct {
     // built, at the view's size. NULL: a script's measurement throws.
     os64_dom_geometry_provider_t geometry;
     os64_dom_svg_hit_provider_t svg_hit;
+    // getBBox's measure provider (dom.h), given `opaque`. NULL: getBBox
+    // throws InvalidStateError.
+    os64_dom_svg_measure_provider_t svg_measure;
     // elementFromPoint's hit provider (dom.h), given `opaque`. NULL: every
     // point answers null.
     os64_dom_hit_provider_t hit;
@@ -696,6 +699,9 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
 // os64_dom_cluster_frames_removed); 0 with no runtime. A host that saw the
 // same number last time has no removed frame to look for.
 uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *scripts);
+// The root's cluster's count of acts answered quietly because a window had
+// retired (frames.h, os64_dom_cluster_quiet_acts); 0 with no runtime.
+uint64_t yonder_scripts_quiet_acts(const yonder_scripts_t *scripts);
 // A frame's finish said the runtime failed: the root is to be retired
 // (yonder_scripts_depart) at the window's next safe moment.
 bool yonder_scripts_frames_failed(const yonder_scripts_t *scripts);
@@ -832,6 +838,10 @@ os64_js_status_t yonder_scripts_pointer(yonder_scripts_t *, const os64_dom_point
                                         os64_dom_pointer_default_t, void *, bool *ran, os64_js_outcome_t *);
 void yonder_scripts_pointer_cancel(yonder_scripts_t *);
 bool yonder_scripts_pointer_active(const yonder_scripts_t *);
+// libdom's answer to whether a press at `node` is a disabled form control's
+// or inside one (os64_dom_pointer_press_disabled), in *disabled; false when
+// the page has no live binding to ask.
+bool yonder_scripts_press_disabled(const yonder_scripts_t *, const os64_html_node_t *node, bool *disabled);
 
 os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                          const os64_dom_event_t *event, bool *prevented,

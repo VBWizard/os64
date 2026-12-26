@@ -119,6 +119,21 @@ which it fetches; after some seconds, its two hook lines should read 0
 and its calls lost 0, with the calls the JavaScript engine answers
 otherwise listed apart. When the fetch fails, as it does from a local
 file in other browsers, it compares nothing and says so.</li>
+<li><a href="svg-measure.html">svg-measure.html</a>: SVG's
+<code>getBBox()</code>. Every shape is outlined in magenta by the box it
+answers, and each outline should hug its shape's geometry, inside a thick
+stroke and around a curve's real top; the rotated group's outline turns
+with it. The frame on the right is measured from the page. Below, a table
+puts each box beside Chrome 159's, and a row that differs is pink; a
+second table does the same for what the drawing refuses, each row marked
+Chrome's or booked. It reads the same served or as a file.</li>
+<li><a href="performance-memory.html">performance-memory.html</a>:
+<code>performance.memory</code>'s three numbers, live, climbing and
+falling as the page builds a pile of objects and lets it go, with eight
+lines checking its shape, that its numbers move, and that a same-origin
+and a sandboxed frame read it. Served: other browsers round its numbers
+for a local file, and its line saying the used number grows fails
+there.</li>
 </ul>
 
 <h2>The frames these build on</h2>
@@ -153,5 +168,12 @@ navigate which, across two origins. Served, on ports 8768 and 8769.</li>
 reach the frame they are in; it says what to press.</li>
 <li><a href="frames-forms.html">frames-forms.html</a>: form controls
 inside frames, typed in and tabbed through; it says what to press.</li>
+<li><a href="click-events.html">click-events.html</a>: what a person's
+click makes: trusted events from a checkbox and a form, the target over
+the page's margin, the windows' focus, the buttons a move reports; it says
+what to do.</li>
+<li><a href="enter-events.html">enter-events.html</a>: what a person's
+Enter makes at a field, a held Enter, a checkbox, a textarea, a button and
+a link, and where a key's click says it is; it says what to press.</li>
 </ul>
 </main>

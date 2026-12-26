@@ -210,7 +210,10 @@ Use these alongside the normative event-flag and button tables; they are
 observable tests, not an invitation to dispatch each event as a new task.
 
 1. Pending capture is processed before the next applicable pointer event;
-   transfer reports lost on the old target before got on the new one.
+   transfer reports lost on the old target before got on the new one. A
+   move's `pointerrawupdate` comes before that processing, at the pending
+   target, as Chrome 159 sends it (kit `frames-f3/click/CLICK2_STATE.md`
+   § B14).
 2. Implicit release follows up/cancel. Explicit release or transfer can
    report lost before a later move, without waiting for up. Preserve the
    capture-used-at-release snapshot for click/auxclick target selection.

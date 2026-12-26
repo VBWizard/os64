@@ -593,3 +593,55 @@ bits and keeps three; `_Static_assert`s hold the flags' word and
 `sizeof(JSObject)`. No public structure changes, so the ABI identifier
 stays. Covered by the DOM host suite's member-miss and frames-door cases
 and yonder's diagnostics case, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0065 returns `js_call_c_function`'s and `js_c_function_data_call`'s
+answer through `JS_NATIVE_ANSWER`, which `port/strict_native.h` defines.
+Under `OS64_JS_STRICT_NATIVE` it aborts, naming the native by its
+symbolized address and magic, when the answer is `JS_EXCEPTION` and
+`JS_HasException` is false; without the macro it is the value. The
+include replaces the blank line after the `allocator.h` block, so no line
+of the engine moves and `assert`'s line numbers stay. Only the DOM host's
+sanitized profile defines the macro. `tools/test_js_prepare.py` pins both
+returns and compiles the prepared engine with and without the patch to
+the same object bytes, debug information included. No public structure
+changes, so the ABI identifier stays.
+
+Patch 0068 counts the bytes the engine's blocks hold, as they are given
+out and taken back, in two counters on the malloc context. A small block
+adds its size class where the arena hands it out and subtracts, where it
+is freed, the size class its own header names (`block_size_idx`), so the
+two always agree; a large block adds and subtracts the host's usable size
+of the whole block (`js_malloc_usable_size` of the large header, 0 without
+the hook), read before it is freed and, for a resize, before and after the
+host's realloc, so a failed resize moves nothing. The zero-size block is
+never counted. One add in each of the three paths and no branch beyond
+the host hook's. `JS_GetMallocUsed` reads the sum (performance.memory's
+`usedJSHeapSize`); `JS_WalkMallocSmallUsed` gives the small counter beside
+a walk of every arena's used blocks, for the tests; and
+`JS_SetMallocUsedAtTeardown` names a place where `JS_FreeRuntime` writes
+what is still counted once it has freed everything. The teardown is
+REPORTED, never asserted: a shipped program reads it and carries on, and
+libjs's runtime and the DOM host's suites stop on a nonzero remainder
+(runtime.c's `OS64_JS_TEARDOWN_CHECK`). Under ASan every block is large,
+and the walk reads 0 beside a count of 0. No public structure changes, so
+the ABI identifier stays. Covered by the runtime host suite's heap case
+(the counter against the walk after churn and after a collection, a large
+block both ways, and the remainder at every teardown) and pinned by
+`tools/test_js_prepare.py`.
+
+Patch 0069 turns `JS_GetPropertyInternal`'s `throw_ref_error` into flags:
+bit 0 (`JS_GET_PROPERTY_THROW_REF_ERROR`) is upstream's meaning, so every
+caller passing 0, 1, `FALSE` or the interpreter's `opcode -
+OP_get_var_undef` passes the same thing, and bit 1
+(`JS_GET_PROPERTY_UNHEARD`) skips patch 0008's hearing at the end of the
+walk. It is read nowhere else: the inline field read's hearing is a
+separate site no flag reaches, and a getter, an exotic object's
+`get_property` (whose call upstream already marks as not passing the
+flag) or a proxy's trap is called with lookups of its own, so only the
+lookup the flag was passed to goes unheard. `JS_GetPropertyUnheard`
+(inline) and `JS_GetPropertyStrUnheard` (beside `JS_GetPropertyStr`) pass
+it. The prototype's parameter type changes from `JS_BOOL` to `int`, both
+`int`, so no caller and no ABI changes. Covered by the DOM host suite's
+member-miss cases (a platform object handed as a dictionary is not heard
+for the dictionary's members; a getter on it reading a missing member of
+another platform object is) and pinned by `tools/test_js_prepare.py`.

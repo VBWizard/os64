@@ -86,10 +86,285 @@ static void pointer_cancel_clock(void)
         "pointer clock: a cancel is stamped as it is made");
     fixture_free(&f);
 }
+/* CLICK-2's rows (kit frames-f3/click CLICK2_STATE.md, Chrome 159's c2
+ * capture): the document in a chain from and to nothing (B1, B2), a press's
+ * boundary button (B4), the over owed after a removal (B6), no boundary
+ * event at a node a listener took out (B7), a disabled control's press
+ * (B13) and pointerrawupdate (B14). */
+static char pointer_defaults[256];
+static bool pointer_record_default(void *opaque, const os64_html_node_t *node, const os64_dom_event_t *event,
+                                   bool prevented)
+{
+    (void)opaque; (void)node; (void)prevented;
+    size_t used = strlen(pointer_defaults);
+    snprintf(pointer_defaults + used, sizeof(pointer_defaults) - used, "%s%s", used ? "," : "", event->type);
+    return true;
+}
+/* pointer_send with the recording default; *ran says whether a task ran. */
+static void pointer_send_ran(DomFixture *f, const char *id, os64_dom_pointer_action_t action, int button,
+                             unsigned buttons, bool *ran)
+{
+    os64_dom_pointer_sample_t sample = {.action = action,
+        .hit = id ? native_id(f->document->document, id) : NULL,
+        .event = {.page_coordinates = true, .button = button, .buttons = buttons}};
+    os64_js_outcome_t out;
+    check(os64_dom_pointer_dispatch(f->binding, &sample, pointer_record_default, NULL, ran, &out) == OS64_JS_OK,
+          "pointer: native packet completes");
+}
+#define POINTER_LOG \
+    "var log=[];function n(t){return !t?'null':t===document?'doc':t.id||t.localName}" \
+    "for(let t of ['pointerover','pointerout','pointerenter','pointerleave','mouseover','mouseout','mouseenter'," \
+    "'mouseleave'])document.addEventListener(t,e=>log.push(t+':'+n(e.target)+'<'+n(e.relatedTarget)),true);"
+static void pointer_click2_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT POINTER_LOG
+        "document.body.innerHTML='<div id=a></div><div id=b></div><div id=w><div id=r></div></div>"
+        "<div id=orw><div id=oa></div><div id=ob></div></div><div id=sw><div id=sa></div><div id=sb></div></div>';",
+        "pointer c2: setup");
+    pointer_send_ran(&f, "a", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerover:a<null,pointerenter:doc<null,pointerenter:html<null,pointerenter:body<null,"
+        "pointerenter:a<null,mouseover:a<null,mouseenter:doc<null,mouseenter:html<null,mouseenter:body<null,"
+        "mouseenter:a<null','into the page: '+log.join());log=[];",
+        "pointer c2: entering the page enters the document, outermost first (B1)");
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerout:a<b,pointerleave:a<b,pointerover:b<a,pointerenter:b<a,"
+        "mouseout:a<b,mouseleave:a<b,mouseover:b<a,mouseenter:b<a','within: '+log.join());log=[];",
+        "pointer c2: a move within the page sends nothing at the document");
+    pointer_send_ran(&f, NULL, OS64_DOM_POINTER_BOUNDARY, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerout:b<null,pointerleave:b<null,pointerleave:body<null,pointerleave:html<null,"
+        "pointerleave:doc<null,mouseout:b<null,mouseleave:b<null,mouseleave:body<null,mouseleave:html<null,"
+        "mouseleave:doc<null','out of the page: '+log.join());log=[];"
+        "globalThis.btn=[];for(let t of ['pointerover','mouseover','pointerenter','mouseenter'])"
+        "document.addEventListener(t,e=>{if(e.target===a)btn.push(t+' '+e.button+' '+e.which+' '+e.buttons)},true);",
+        "pointer c2: leaving the page leaves the document, last (B2)");
+    pointer_send_ran(&f, "a", OS64_DOM_POINTER_DOWN, 0, 1, NULL);
+    pointer_send_ran(&f, "a", OS64_DOM_POINTER_UP, 0, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(btn.join()==='pointerover 0 1 1,pointerenter 0 1 1,mouseover 0 1 1,mouseenter 0 1 1',"
+        "'a press arriving: '+btn.join());btn=[];",
+        "pointer c2: a press's boundary events report its button in both families (B4)");
+    pointer_send_ran(&f, "r", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "log=[];document.getElementById('r').remove();", "pointer c2: the hovered element removed");
+    pointer_send_ran(&f, "w", OS64_DOM_POINTER_BOUNDARY, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerover:w<w,mouseover:w<w','owed: '+log.join());log=[];",
+        "pointer c2: the over owed after a removal names the fallback as related (B6)");
+    pointer_send_ran(&f, "oa", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "log=[];var oa=document.getElementById('oa');"
+        "oa.onmouseout=()=>{oa.onmouseout=null;document.getElementById('orw').remove()};",
+        "pointer c2: a mouseout listener removes the common ancestor");
+    pointer_send_ran(&f, "ob", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerout:oa<ob,pointerleave:oa<ob,pointerover:ob<oa,pointerenter:ob<oa,mouseout:oa<ob',"
+        "'detached: '+log.join());log=[];",
+        "pointer c2: no boundary event at a node a listener took out (B7)");
+    dom_script(&f, "document.body.id='bd';", "pointer c2: the body named");
+    pointer_send_ran(&f, "bd", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerover:bd<bd,mouseover:bd<bd','after the removal: '+log.join());log=[];",
+        "pointer c2: the next move owes the fallback its over, in both families");
+    pointer_send_ran(&f, "sa", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "log=[];var sa=document.getElementById('sa');sa.onmouseout=()=>{sa.onmouseout=null;sa.remove()};",
+        "pointer c2: a mouseout listener removes the element left");
+    pointer_send_ran(&f, "sb", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerout:sa<sb,pointerleave:sa<sb,pointerover:sb<sa,pointerenter:sb<sa,"
+        "mouseout:sa<sb,mouseover:sb<sa,mouseenter:sb<sa','the left one removed: '+log.join());log=[];",
+        "pointer c2: the element left, removed by its mouseout, hears no leave");
+    pointer_send_ran(&f, "sb", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT "assert(log.join()==='','nothing owed: '+log.join());",
+        "pointer c2: a removal the walk left behind owes no over");
+    /* B14: a move's pointerrawupdate, first, at the hit or the capture
+     * target; and the cost: a move makes its event only when heard. */
+    dom_script(&f, POINTER_ASSERT
+        "assert('onpointerrawupdate' in window&&HTMLElement.prototype.hasOwnProperty('onpointerrawupdate'),"
+        "'a secure page has the handler');"
+        "globalThis.raw=e=>log.push('raw:'+n(e.target)+' '+e.button+' '+e.buttons+' '+e.cancelable+' '+e.bubbles+' '+"
+        "(e instanceof PointerEvent));document.addEventListener('pointerrawupdate',raw);"
+        "document.onpointermove=e=>log.push('move:'+n(e.target));"
+        "document.ongotpointercapture=e=>log.push('got:'+n(e.target));"
+        "document.onlostpointercapture=e=>log.push('lost:'+n(e.target));",
+        "pointer c2: rawupdate listener");
+    pointer_send_ran(&f, "a", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log[0]==='raw:a -1 0 false true true'&&log[1]==='pointerout:sb<a'&&log[log.length-1]==='move:a',"
+        "'raw first: '+log.join());log=[];document.getElementById('a').onpointerdown=e=>e.target.setPointerCapture(1);",
+        "pointer c2: pointerrawupdate comes before the move's boundary events (B14)");
+    pointer_send_ran(&f, "a", OS64_DOM_POINTER_DOWN, 0, 1, NULL);
+    dom_script(&f, "log=[];", "pointer c2: capture pending");
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 1, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log[0]==='raw:a -1 1 false true true'&&log[1]==='got:a'&&log.indexOf('move:a')>1,"
+        "'at the pending capture target, before capture changes hands: '+log.join());log=[];",
+        "pointer c2: the move after a capture is asked sends pointerrawupdate to its target (B14)");
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 1, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='raw:a -1 1 false true true,move:a','at the capture target: '+log.join());log=[];"
+        "document.getElementById('a').releasePointerCapture(1);",
+        "pointer c2: a captured move's pointerrawupdate is at the capture target");
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 1, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log[0]==='raw:b -1 1 false true true'&&log[1]==='lost:a'&&log[log.length-1]==='move:b',"
+        "'a release asked: '+log.join());log=[];",
+        "pointer c2: the move after a release is asked sends pointerrawupdate to the hit, before the lost (B14)");
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_UP, 0, 0, NULL);
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_DOWN, 0, 1, NULL);
+    pointer_send_ran(&f, "b", OS64_DOM_POINTER_UP, 0, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(!log.some(x=>x.startsWith('raw:')),'a press and a release send none: '+log.join());log=[];",
+        "pointer c2: only a move sends pointerrawupdate");
+    size_t heard[3];
+    for (int i = 0; i < 3; i++) {
+        if (i == 1) dom_script(&f, "document.removeEventListener('pointerrawupdate',raw);", "pointer c2: unheard");
+        if (i == 2) dom_script(&f, "document.addEventListener('pointerrawupdate',raw);", "pointer c2: heard again");
+        pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+        size_t before = dom_attempts;
+        pointer_send_ran(&f, "b", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+        heard[i] = dom_attempts - before;
+    }
+    check(heard[1] < heard[0] && heard[2] == heard[0],
+          "pointer c2: an unheard pointerrawupdate makes nothing a move must allocate");
+    if (!(heard[1] < heard[0] && heard[2] == heard[0]))
+        fprintf(stderr, "pointer c2: allocations a move, heard %zu, unheard %zu, heard again %zu\n",
+                heard[0], heard[1], heard[2]);
+    fixture_free(&f);
+    /* A listener takes the element under the pointer out in the middle of a
+     * move (Chrome 159: kit frames-f3/click reports/chrome-c2r-20261225-130415).
+     * Its own pointerover removing it: the mouse walk, made after, goes to the
+     * removed node, so it leaves up to the document and enters nothing, and
+     * no move is sent to it; the next move owes the pointer family's over at
+     * the ancestor the walk kept, and the mouse family enters from nothing.
+     * (Chrome's mouseover there names the removed node as related: DEBTS.) A
+     * pointerrawupdate listener removing it: the move goes on at its parent. */
+    f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT POINTER_LOG
+        "document.body.innerHTML='<div id=ow><div id=ra></div><div id=rb></div></div>"
+        "<div id=rw><div id=rc></div><div id=rd></div></div>';"
+        "var rb=document.getElementById('rb'),rd=document.getElementById('rd'),armed=false;"
+        "rb.addEventListener('pointerover',()=>rb.remove());"
+        "rb.onpointermove=()=>log.push('pm:rb');rb.onmousemove=()=>log.push('mm:rb');"
+        "document.addEventListener('pointerrawupdate',e=>{if(armed&&e.target===rd)rd.remove()});"
+        "document.addEventListener('pointermove',e=>log.push('pm:'+n(e.target)),true);"
+        "document.addEventListener('mousemove',e=>log.push('mm:'+n(e.target)),true);",
+        "pointer c2: removals mid-move");
+    pointer_send_ran(&f, "ra", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "log=[];", "pointer c2: at ra");
+    pointer_send_ran(&f, "rb", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerout:ra<rb,pointerleave:ra<rb,pointerover:rb<ra,mouseout:ra<rb,mouseleave:ra<rb,"
+        "mouseleave:ow<rb,mouseleave:body<rb,mouseleave:html<rb,mouseleave:doc<rb','over removes: '+log.join());log=[];",
+        "pointer c2: a target its pointerover removes gets no mouse boundary event and no move");
+    pointer_send_ran(&f, "ow", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerover:ow<ow,mouseover:ow<null,mouseenter:doc<null,mouseenter:html<null,"
+        "mouseenter:body<null,mouseenter:ow<null,pm:ow,mm:ow','after: '+log.join());log=[];",
+        "pointer c2: the next move owes the pointer's over at the ancestor kept, the mouse's from nothing");
+    pointer_send_ran(&f, "rc", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "log=[];armed=true;", "pointer c2: at rc");
+    pointer_send_ran(&f, "rd", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT
+        "assert(log.join()==='pointerout:rc<rw,pointerleave:rc<rw,pointerover:rw<rc,mouseout:rc<rw,mouseleave:rc<rw,"
+        "mouseover:rw<rc,pm:rw,mm:rw','rawupdate removes: '+log.join());",
+        "pointer c2: a hit its pointerrawupdate removes: the move goes on at its parent");
+    fixture_free(&f);
+    /* An over owed after a removal that nothing heard is not sent to a
+     * listener added later. */
+    f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, "document.body.innerHTML='<div id=w2><div id=r2></div></div>';", "pointer c2: unheard page");
+    pointer_send_ran(&f, "r2", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "document.getElementById('r2').remove();", "pointer c2: unheard removal");
+    pointer_send_ran(&f, "w2", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    pointer_send_ran(&f, "w2", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "globalThis.overs=[];for(let t of ['pointerover','mouseover'])"
+        "document.addEventListener(t,e=>overs.push(t));", "pointer c2: a listener comes");
+    pointer_send_ran(&f, "w2", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT "assert(overs.length===0,'stale: '+overs.join());",
+        "pointer c2: an over owed and unheard is not sent to a later listener");
+    fixture_free(&f);
+    /* B13: a disabled control's press. */
+    f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT "function n(t){return t===document?'doc':t.id||t.localName}"
+        "document.body.innerHTML='<button id=db disabled><span id=ds>x</span></button>"
+        "<fieldset id=fs disabled><legend><button id=lb>l</button></legend><button id=fb>f</button>"
+        "<span id=fp>p</span></fieldset><button id=aria aria-disabled=true>a</button>';globalThis.presses=[];"
+        "for(let t of ['pointerdown','pointerup','mousedown','mouseup','click','auxclick'])"
+        "document.addEventListener(t,e=>presses.push(t+':'+n(e.target)));",
+        "pointer c2: disabled controls");
+    static const struct { const char *id, *events, *defaults; } kDisabled[] = {
+        {"db", "pointerdown:db,pointerup:db", "mousedown,mouseup"},
+        {"ds", "pointerdown:ds,pointerup:ds", "mousedown,mouseup"},
+        {"fb", "pointerdown:fb,pointerup:fb", "mousedown,mouseup"},
+        {"lb", "pointerdown:lb,mousedown:lb,pointerup:lb,mouseup:lb,click:lb", "mousedown,mouseup,click"},
+        {"fp", "pointerdown:fp,mousedown:fp,pointerup:fp,mouseup:fp,click:fp", "mousedown,mouseup,click"},
+        {"fs", "pointerdown:fs,mousedown:fs,pointerup:fs,mouseup:fs,click:fs", "mousedown,mouseup,click"},
+        {"aria", "pointerdown:aria,mousedown:aria,pointerup:aria,mouseup:aria,click:aria", "mousedown,mouseup,click"},
+    };
+    for (size_t i = 0; i < sizeof(kDisabled) / sizeof(kDisabled[0]); i++) {
+        pointer_send_ran(&f, kDisabled[i].id, OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+        dom_script(&f, "presses=[];", "pointer c2: clear");
+        pointer_defaults[0] = 0;
+        pointer_send_ran(&f, kDisabled[i].id, OS64_DOM_POINTER_DOWN, 0, 1, NULL);
+        pointer_send_ran(&f, kDisabled[i].id, OS64_DOM_POINTER_UP, 0, 0, NULL);
+        char script[256];
+        snprintf(script, sizeof(script), POINTER_ASSERT "assert(presses.join()==='%s','%s: '+presses.join());",
+                 kDisabled[i].events, kDisabled[i].id);
+        dom_script(&f, script, "pointer c2: a disabled control's press is no mouse press (B13)");
+        if (strcmp(pointer_defaults, kDisabled[i].defaults) != 0)
+            fprintf(stderr, "pointer c2: %s's defaults: %s\n", kDisabled[i].id, pointer_defaults);
+        check(strcmp(pointer_defaults, kDisabled[i].defaults) == 0,
+              "pointer c2: a disabled press's default runs for its press and release, not its click");
+    }
+    /* The middle button: no auxclick either, and no default for it. */
+    pointer_send_ran(&f, "db", OS64_DOM_POINTER_MOVE, -1, 0, NULL);
+    dom_script(&f, "presses=[];", "pointer c2: clear");
+    pointer_defaults[0] = 0;
+    pointer_send_ran(&f, "db", OS64_DOM_POINTER_DOWN, 1, 4, NULL);
+    pointer_send_ran(&f, "db", OS64_DOM_POINTER_UP, 1, 0, NULL);
+    dom_script(&f, POINTER_ASSERT "assert(presses.join()==='pointerdown:db,pointerup:db','middle: '+presses.join());",
+               "pointer c2: a disabled control's middle press is no mouse press and no auxclick (B13)");
+    if (strcmp(pointer_defaults, "mousedown,mouseup") != 0)
+        fprintf(stderr, "pointer c2: the middle press's defaults: %s\n", pointer_defaults);
+    check(strcmp(pointer_defaults, "mousedown,mouseup") == 0,
+          "pointer c2: a disabled middle press's default runs for its press and release, not its auxclick");
+    fixture_free(&f);
+    /* B14 on a page that is no secure context: no handler, no event, no task. */
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "http://example.test/pointer";
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT
+        "assert(!('onpointerrawupdate' in window)&&!HTMLElement.prototype.hasOwnProperty('onpointerrawupdate'),"
+        "'no handler on an insecure page');globalThis.log=[];"
+        "document.addEventListener('pointerrawupdate',e=>log.push('raw'));",
+        "pointer c2: an insecure page");
+    bool ran = true;
+    pointer_send_ran(&f, "box", OS64_DOM_POINTER_MOVE, -1, 0, &ran);
+    dom_script(&f, POINTER_ASSERT "assert(log.length===0,log.join());", "pointer c2: no pointerrawupdate there");
+    check(!ran, "pointer c2: a pointerrawupdate listener on an insecure page opens no task");
+    fixture_free(&f);
+    f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    pointer_send_ran(&f, "box", OS64_DOM_POINTER_MOVE, -1, 0, &ran);
+    check(!ran, "pointer c2: a page listening for nothing opens no task");
+    dom_script(&f, "document.addEventListener('pointerrawupdate',()=>{});", "pointer c2: rawupdate alone");
+    pointer_send_ran(&f, "one", OS64_DOM_POINTER_MOVE, -1, 0, &ran);
+    check(ran, "pointer c2: a pointerrawupdate listener alone is heard on a secure page");
+    fixture_free(&f);
+}
+#undef POINTER_LOG
 static void dom_pointer_cases(void)
 {
     pointer_capture_callbacks();
     pointer_cancel_clock();
+    pointer_click2_cases();
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, POINTER_ASSERT
@@ -192,6 +467,53 @@ static void dom_pointer_cases(void)
     dom_script(&f, POINTER_ASSERT
         "assert(moves===32&&ups===1&&cancels===0&&enters>600,[moves,ups,cancels,enters].join());",
         "pointer: deep boundary expansion cannot overflow a full native batch");
+    fixture_free(&f);
+    /* Chrome 159's button and which (kit frames-f3/click DESIGN_STATE.md
+     * § C1.D and CLICK2_STATE.md §§ B3 to B5, from the c1 and c2
+     * captures): which is the event's button plus one, MouseEvent's button
+     * never below 0, mousemove's button the held one or none, a boundary
+     * event a move made none in the pointer family and the held one in the
+     * mouse family, one a press or a release made that sample's button,
+     * pointermove's the one its sample changed. The held set, buttons, is
+     * the sample's on every event of both twins. */
+    f=fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, POINTER_ASSERT
+        "document.body.innerHTML='<div id=a></div><div id=b></div>';globalThis.rows=[];"
+        "for(let n of ['pointerover','mouseover','pointermove','mousemove','pointerdown','mousedown',"
+        "'gotpointercapture','pointerup','mouseup','click'])"
+        "document.addEventListener(n,e=>rows.push(n+' '+e.button+' '+e.which+' '+e.buttons));"
+        "assert(new MouseEvent('mouseover').which===1&&new PointerEvent('pointermove').which===1,"
+        "'a constructed event\\'s which is its button plus one');"
+        "var po=new PointerEvent('pointerover',{button:-1});assert(po.button===-1&&po.which===0,'button -1: which 0');",
+        "pointer: button and which setup");
+    pointer_send(&f,"a",OS64_DOM_POINTER_MOVE,-1,0);
+    dom_script(&f, POINTER_ASSERT
+        "assert(rows.join()==='pointerover -1 0 0,mouseover 0 0 0,pointermove -1 0 0,mousemove 0 0 0',"
+        "'no button held: '+rows.join());rows=[];document.getElementById('a').onpointerdown="
+        "e=>e.target.setPointerCapture(e.pointerId);",
+        "pointer: no button held");
+    pointer_send(&f,"a",OS64_DOM_POINTER_DOWN,0,1);
+    pointer_send(&f,"b",OS64_DOM_POINTER_MOVE,-1,1);
+    pointer_send(&f,"b",OS64_DOM_POINTER_UP,0,0);
+    /* The over at b comes after the capture's release, made by the release:
+     * the release's button in both families (CLICK2_STATE.md § B5). */
+    dom_script(&f, POINTER_ASSERT
+        "assert(rows.join()==='pointerdown 0 1 1,mousedown 0 1 1,gotpointercapture -1 0 1,pointermove -1 0 1,"
+        "mousemove 0 1 1,pointerup 0 1 0,mouseup 0 1 0,click 0 1 0,pointerover 0 1 0,mouseover 0 1 0',"
+        "'left held, captured, then over b after the release: '+rows.join());rows=[];"
+        "document.getElementById('a').onpointerdown=null;",
+        "pointer: left held");
+    /* A move with the secondary held makes the boundary events with none in
+     * the pointer family and the held one in the mouse family (B3). */
+    pointer_send(&f,"b",OS64_DOM_POINTER_DOWN,2,2);
+    pointer_send(&f,"a",OS64_DOM_POINTER_MOVE,-1,2);
+    dom_script(&f, POINTER_ASSERT
+        "var over=rows.filter(r=>r.startsWith('pointerover')||r.startsWith('mouseover')||r.indexOf('move')>=0);"
+        "assert(over.join()==='pointerover -1 0 2,mouseover 2 3 2,pointermove -1 0 2,mousemove 2 3 2',"
+        "'right held: '+over.join());",
+        "pointer: right held");
+    pointer_send(&f,"a",OS64_DOM_POINTER_UP,2,0);
     fixture_free(&f);
     // Refuse early down and capture-transition allocations. Teardown must
     // release persistent capture, transition snapshots and ancestor paths.

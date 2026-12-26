@@ -382,6 +382,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_chrome_frame.inc"
+#include "test_dom_script_elsewhere.inc"
 #include "test_dom_frame_write.inc"
 #include "test_dom_members.inc"
 #include "test_dom_name_only.inc"
@@ -829,6 +830,66 @@ static void dom_member_miss_cases(void)
               "h[t]=function(...a){traps.push(t);return Reflect[t](...a)};"
               "assert(new Proxy(c,h).noSuchG===undefined&&traps.join()==='get','the page\\'s own trap alone: '+traps);",
               "","member miss: the language's instances, a page's subclass and a page's Proxy are not heard");
+    /* A platform object handed as a dictionary is read for what it holds
+     * (libjs patch 0069, d_dictionary_get): the members it lacks are not
+     * heard, whoever reads it (DOMPointInit, DOMRectInit, DOMMatrixInit,
+     * DOMMatrix2DInit, an event's init), and the page's own lookups around
+     * it are heard as ever. */
+    miss_form(&f,&m,"var r=new DOMRect(1,2,3,4),q=new DOMPoint(5,6);"
+              "assert(DOMPoint.fromPoint(r).x===1&&DOMRect.fromRect(q).x===5);"
+              "assert(new DOMPoint(1,2).matrixTransform(r).x===1);"
+              "document.createElement('canvas').getContext('2d').setTransform(q);"
+              "assert(new CustomEvent('x',new URL('https://a.test/')).detail===null);"
+              "assert(r.noSuchH===undefined);",
+              "DOMRect.noSuchH|","member miss: a platform object handed as a dictionary is not heard for its members");
+    /* Only the dictionary's own lookup goes unheard: a getter on that object
+     * is the page's code, and its reach for another platform object's
+     * missing member is heard, as is a read after a getter that threw. */
+    miss_form(&f,&m,"var p=new DOMPoint(7,8);"
+              "Object.defineProperty(p,'x',{get(){return navigator.noSuchI===undefined?9:0;}});"
+              "assert(DOMRect.fromRect(p).x===9);"
+              "try{DOMRect.fromRect({get height(){throw Error('h')}});}catch(e){}"
+              "assert(screen.noSuchJ===undefined);",
+              "Navigator.noSuchI|Screen.noSuchJ|",
+              "member miss: a getter on a dictionary reaching for another object's missing member is heard");
+    /* A dictionary read that throws partway leaves the next one as it was:
+     * the next platform object handed as a dictionary is still read unheard,
+     * and the page's own miss after it is heard. */
+    miss_form(&f,&m,"var t=new DOMPoint(1,2);"
+              "Object.defineProperty(t,'x',{get(){throw Error('x')}});"
+              "var threw=false;try{DOMRect.fromRect(t);}catch(e){threw=e.message==='x';}"
+              "assert(threw,'the getter\\'s error reaches the page');"
+              "assert(DOMRect.fromRect(new DOMPoint(3,4)).x===3);"
+              "assert(screen.noSuchK===undefined);",
+              "Screen.noSuchK|","member miss: a dictionary read that throws changes nothing for the next");
+    /* A Proxy's own lookup, flag or none, answers through its hook and is
+     * never heard; what it forwards is heard as the same forward is for the
+     * page's own read. A trap's Reflect.get reads the DOMPoint behind it as
+     * its own receiver, so its misses of DOMRectInit's height and width are
+     * heard. With no trap the forward keeps the Proxy as its receiver, which
+     * no census names, so neither the page's own miss through it nor the
+     * dictionary's is heard. That target, an object over DOMPoint's
+     * prototype holding its own x and y (a DOMPoint's accessors refuse the
+     * Proxy as their receiver), is a DOMPoint instance to the census, so
+     * handed as a dictionary itself it is read unheard. */
+    miss_form(&f,&m,"var trapped=new Proxy(new DOMPoint(5,6),{get(t,k){return Reflect.get(t,k);}});"
+              "assert(DOMRect.fromRect(trapped).y===6);"
+              "var o=Object.create(DOMPoint.prototype,{x:{value:7},y:{value:8}}),bare=new Proxy(o,{});"
+              "assert(bare.noSuchP===undefined);"
+              "assert(DOMRect.fromRect(bare).y===8);"
+              "assert(DOMRect.fromRect(o).x===7);",
+              "DOMPoint.height|DOMPoint.width|",
+              "member miss: a Proxy's forward is heard as the page's own read through it is");
+    /* The window itself, its location and its document handed as an event's
+     * init are read unheard: the window's misses go unheard by the global
+     * census as the others' do by the member census, and the page's own read
+     * of the window after them is heard. (Another window's proxy is not
+     * this: DEBTS.md books it.) */
+    os64_dom_set_global_miss(f.binding,heard_miss,&m);
+    miss_form(&f,&m,"new Event('x',window);new Event('x',location);new Event('x',document);"
+              "assert(window.noSuchQ===undefined);",
+              "noSuchQ|","member miss: the window, its location and its document handed as a dictionary");
+    os64_dom_set_global_miss(f.binding,ignore_global,NULL);
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);
@@ -1311,6 +1372,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--document-all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);printf("DOM document.all probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--members")){dom_members_cases();printf("DOM members probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--script-elsewhere")){dom_script_elsewhere_cases();printf("DOM script elsewhere probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom")){dom_custom_cases();printf("DOM custom probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--modern")){dom_modern_cases();dom_storage_cases();dom_base64_cases();dom_encoding_cases();dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();dom_screen_cases();dom_performance_cases();dom_performance_observer_cases();dom_url_cases();dom_storage_engine_cases();dom_fetch_cases();printf("DOM modern probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1447,6 +1509,7 @@ int main(int argc, char **argv)
     if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}
     if(dom_part("pointer")){dom_pointer_cases();}
     if(dom_part("custom")){dom_custom_cases();}
+    if(dom_part("script-elsewhere")){dom_script_elsewhere_cases();}
     if(dom_part("observer")){dom_observer_cases();}
     if(dom_part("view")){dom_view_cases();}
     if(dom_part("inner-text")){dom_inner_text_cases();}

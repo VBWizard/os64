@@ -128,12 +128,16 @@ static void dom_synchronous_settings_cases(void)
                              "synchronous settings: getter retirement filter captured");
                 /* The callback's realm (B) or its incumbent (A) retired is
                  * Chrome's "no longer runnable" Error (report.c
-                 * d_synchronous_live); another role's, InvalidStateError. */
+                 * d_synchronous_live); the native code's (C),
+                 * InvalidStateError; the tree's (D), nothing: a retired
+                 * document's walk goes on and calls the live filter. */
                 realm_script(ce_realms[4],mode<9
                     ? "let caught=false;try{A.walk.nextNode()}catch(e){caught=e.name==='Error'&&e.message==='The provided callback is no longer runnable.'}assert(caught)"
-                    : "let caught=false;try{A.walk.nextNode()}catch(e){caught=e.name==='InvalidStateError'}assert(caught)",
-                             "synchronous settings: getter cannot enter a retired role");
-                check(sync_calls[2]==1&&!sync_calls[1]&&!sync_calls[3],
+                    : mode==9 ? "let caught=false;try{A.walk.nextNode()}catch(e){caught=e.name==='InvalidStateError'}assert(caught)"
+                    : "assert(A.walk.nextNode()!==null)",
+                             "synchronous settings: getter retirement answers by the retired role");
+                check(mode==10 ? sync_calls[2]==1&&sync_calls[1]==1&&sync_calls[3]==1
+                               : sync_calls[2]==1&&!sync_calls[1]&&!sync_calls[3],
                       "synchronous settings: eligibility rechecked after interface getter");
             } else if(mode==11) {
                 realm_script(ce_realms[1],"Object.defineProperty(filterObject,'acceptNode',{value:17})",

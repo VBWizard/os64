@@ -470,6 +470,15 @@ typedef struct {
     // Optional CSS-page coordinates captured with the event, before callbacks.
     bool page_coordinates;
     double page_x, page_y;
+    /* MOUSE and POINTER: a click no pointer placed (a key's), whose
+     * offsetX and offsetY read 0, as Chrome's do. Its client, screen and
+     * page coordinates are the host's to give: Chrome's are 0, 0 and the
+     * view's scroll. */
+    bool positionless;
+    /* KEY: the key is held and this down is its repeat. */
+    bool repeat;
+    /* INPUT: the edit's inputType (Input Events § 4.1); NULL reads "". */
+    const char *input_type;
     /* POINTER adds identity and pressure to the mouse coordinate record. */
     int32_t pointer_id;
     const char *pointer_type;
@@ -1283,6 +1292,50 @@ typedef os64_geometry_status_t (*os64_dom_svg_hit_provider_t)(void *,
     const os64_html_node_t *, double x, double y, const os64_geometry_memory_t *,
     bool (*cancelled)(void *), void *, bool *inside, os64_dom_geometry_stats_t *cost);
 void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
+/* getBBox's (SVG 2 § 5.4.1): the element's bounding box in its own user
+ * space, its geometry with no stroke, from the layout its drawing is made
+ * from (laid out first when stale). An element that is display: none, or
+ * under one, detached, or under no laid-out svg is answered OK with the
+ * box all zeros, as other browsers answer it; the binding answers zeros
+ * without asking for an element of a document whose window has gone (its
+ * frame removed, even in the task that removed it). Memory, cancellation,
+ * cost, borrowing and refusals as the fill query's; the binding throws
+ * QuotaExceededError for LIMIT and NO_MEMORY, InvalidStateError for the
+ * rest. getComputedTextLength (SVG 2 § 11.10.2) is the same answer's
+ * `length`: a text's, tspan's or link-in-text's advance with letter-spacing
+ * and without positions, 0 for anything else and wherever the box is
+ * zeros. The per-character members (SVG 2 § 11.10.2) are the same
+ * provider asked another `ask`: an element's characters are the UTF-16
+ * units of what its text's white space leaves, counted under it and
+ * placed in its text's user space, every unit of a cluster answering the
+ * cluster's place; `chars` is their count, 0 for anything else and for a
+ * text the provider does not lay out. For CHAR and SUBSTRING
+ * an `index` at or past `chars` is answered `none`, and nothing else; the
+ * binding throws IndexSizeError for it. */
+typedef enum {
+    OS64_DOM_SVG_BOX,       // the box and `length`
+    OS64_DOM_SVG_COUNT,     // `chars` alone
+    OS64_DOM_SVG_CHAR,      // character `index`: `start`, `end` and the box as its extent
+    OS64_DOM_SVG_SUBSTRING, // `length`: the advances of `count` characters from `index`, clamped at
+                            // the end, a cluster counted once and an advance that goes back as 0
+    OS64_DOM_SVG_AT,        // `at`: the first character whose extent holds (x, y), -1 for none
+} os64_dom_svg_ask_t;
+typedef struct {
+    os64_dom_svg_ask_t ask;
+    uint32_t index, count;
+    double x, y;
+} os64_dom_svg_query_t;
+typedef struct {
+    double x, y, width, height, length;
+    double start[2], end[2];
+    uint32_t chars;
+    bool none;
+    int32_t at;
+} os64_dom_svg_answer_t;
+typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
+    const os64_dom_svg_query_t *, const os64_geometry_memory_t *, bool (*cancelled)(void *), void *,
+    os64_dom_svg_answer_t *, os64_dom_geometry_stats_t *cost);
+void os64_dom_set_svg_measure(os64_dom_t *, os64_dom_svg_measure_provider_t, void *);
 /* elementFromPoint's and elementsFromPoint's (CSSOM View § 5.1; RANGE.md
  * § 8): the elements under (x, y), CSS pixels in the viewport of the page's
  * document, topmost first: the one the pointer's hit test finds there (a
@@ -2297,8 +2350,16 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * importmap);
  * it reads attributes only and works without a binding. start marks a script
  * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
- * node not of its document. A script parsed by innerHTML, or copied from a started
- * one, is born started; a started script never runs again wherever it moves.
+ * node its document does not own. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
+ * the binding's lifetime group is for a parser of the binding's document
+ * handing over the script it stopped at, which a script had moved there:
+ * start marks it and answers 0 and does nothing else (no fetch, no run,
+ * no event, no sandbox question), as HTML's prepare steps end there. The
+ * mark is the node's, so that script never runs wherever it is moved
+ * next. One HTML's prepare leaves unmarked (no `src` and no text, not
+ * connected, or of no script type) is left unmarked and answers -1. A
+ * script parsed by innerHTML, or copied from a started one, is born
+ * started; a started script never runs again wherever it moves.
  * In a document whose sandbox refuses it scripts (options.sandbox has
  * WAY_SANDBOX_SCRIPTS) start marks the script, answers 0 and tells the
  * host's sandbox_refused once. A host MUST NOT run a script it was answered

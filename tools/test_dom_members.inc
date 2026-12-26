@@ -277,7 +277,9 @@ static void members_computed_departed_cases(void)
             "assert(got(()=>String(keptCs))==='[object CSSStyleDeclaration]','String(): '+got(()=>String(keptCs)));"
             "assert(got(()=>keptCs.mine)===7&&got(()=>keptCs.then)===undefined,'an expando and a then probe');"
             "var now=got(()=>typeof keptCs.color);"
-            "assert(before==='string'&&now==='throws InvalidStateError','a name asks the binding: '+before+' / '+now);",
+            /* The departed window has no style provider and is retired: its
+             * door answers the row, "" (libdom view.c no_style). */
+            "assert(before==='string'&&now==='string'&&got(()=>keptCs.color)==='','a name asks the binding: '+before+' / '+now);",
             "members: a departed frame's computed declaration");
     }
     child_install_close(&f, policy);
@@ -378,7 +380,7 @@ static void members_undrawn_table_cases(void)
         check(strstr(kUndrawn[i], "transition") == NULL || strstr(kUndrawn[i], "view-transition") != NULL,
               "members: no transition name is undrawn");
     }
-    check(count == 387, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
+    check(count == 384, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
                         "names libgarb has learned since");
     check(unsorted == 0, "members: the undrawn table is in strcmp's order, each name once");
     check(known == 0, "members: libgarb knows no undrawn name");

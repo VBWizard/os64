@@ -29,6 +29,9 @@ idlharness.window.html	ResizeObserver interface: existence and properties of int
 idlharness.window.html	ResizeObserver interface: observer must inherit property "disconnect()" with the proper type
 idlharness.window.html	ResizeObserver interface: observer must inherit property "observe(Element, optional ResizeObserverOptions)" with the proper type
 idlharness.window.html	ResizeObserver interface: observer must inherit property "unobserve(Element)" with the proper type
+idlharness.window.html	ResizeObserver interface: operation disconnect()
+idlharness.window.html	ResizeObserver interface: operation observe(Element, optional ResizeObserverOptions)
+idlharness.window.html	ResizeObserver interface: operation unobserve(Element)
 idlharness.window.html	ResizeObserver must be primary interface of observer
 idlharness.window.html	ResizeObserverEntry creator
 idlharness.window.html	ResizeObserverEntry interface object length

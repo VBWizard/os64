@@ -21,9 +21,10 @@ worktree's copy of its file, the cases are run with the frames switch on
 navigation cases, =modules the module cases, =all the document.all
 cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
 the srcdoc cases, =events the frame event cases, =blank the asked
-about:blank cases, =sandbox the sandbox cases, =blob the blob URL cases;
-YONDER_WINDOWS_ONLY the windows a script opens, a sandboxed frame's
-handle on them among them; YONDER_WORKERS_ONLY a page's workers),
+about:blank cases, =sandbox the sandbox cases, =blob the blob URL cases,
+=csp the response sandbox cases; YONDER_WINDOWS_ONLY the windows a
+script opens, a sandboxed frame's handle on them among them;
+YONDER_WORKERS_ONLY a page's workers),
 and the
 file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
@@ -863,8 +864,8 @@ mutants = [
     # An opaque frame's requests carry its https ancestor's prohibition of
     # mixed content.
     ('sandbox-mixed-ancestors-ignored', YONDER,
-     '        if (way_origin_prohibits_mixed(&o))\n            return true;',
-     '        if (way_origin_prohibits_mixed(&o) && o.opaque)\n            return true;', SANDBOX),
+     '            if (way_origin_prohibits_mixed(&o))\n                return true;',
+     '            if (way_origin_prohibits_mixed(&o) && o.opaque)\n                return true;', SANDBOX),
     # THE SANDBOX'S NAVIGATION RULE (F3.3b's review): one rule, asked by
     # the frames' gate, a handle's navigate and close, and a frame's close
     # of its top; an origin-sandboxed document names no Referer for its
@@ -910,9 +911,10 @@ mutants = [
     ('frame-refused-navigation-removal', SCRIPTS,
      '    (void)frame_step(f, false, &busy);', '    (void)frame_step(f, true, &busy);', LOAD),
     # A page tree's blob URLs (BLOB_URLS.md § 6): the windows under a frame
-    # that navigates or is kept end with their entries, all the way down.
+    # that navigates end with their entries, all the way down.
     ('frame-windows-kept-blobs', YONDER,
-     '        frames_windows_end(k);\n        frames_going(k, false);', '        frames_going(k, false);', BLOB),
+     '        frames_windows_end(k);\n        frames_going(k, false);',
+     '        (void)frames_windows_end;\n        frames_going(k, false);', BLOB),
     ('frame-windows-end-shallow', YONDER,
      '    os64_dom_blob_revoke_own(yonder_frame_binding(c->frame_host));\n'
      '    for (Page *k = c->first_child; k != NULL; k = k->next_sibling)\n        frames_windows_end(k);\n',
@@ -926,8 +928,12 @@ mutants = [
      '    } else if (s->blob_as_kept) {\n        as = s->blob_as;\n', '    } else if (false) {\n', BLOB),
     ('blob-as-unkept-at-retire', SCRIPTS,
      '    children_end(s);\n    blob_as_keep(s);\n', '    children_end(s);\n', BLOB),
-    ('blob-as-unkept-at-member-end', SCRIPTS,
-     '    blob_as_keep(m);\n    storage_unlist(m);', '    storage_unlist(m);', BLOB),
+    # No mutant takes the keep out of member_end: a member's door without
+    # it falls to the requester's origin, the one the member's binding was
+    # bound with (frame_origin gives an opaque one an identity), which is
+    # the origin that binding names its URLs as, so no case can tell the
+    # two apart (a file: page's srcdoc frame and its file: frame were
+    # tried).
     # A sandboxed root's one identity: minted with its word, and the one its
     # binding is given.
     ('root-sandbox-identity-unminted', YONDER,
@@ -945,7 +951,8 @@ mutants = [
      '        os64_dom_drain(s->dom);\n', WORKERS),
     ('worker-import-any-origin', YONDER,
      'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as, NULL)',
-     'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, &(way_origin_t){.opaque = true}, NULL)', WORKERS),
+     'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as != NULL ? &(way_origin_t){.opaque = true} : NULL, NULL)',
+     WORKERS),
 ]
 # Nor has windows_ask's creator compared as bound (page_bound_origin, not
 # page_origin): the two differ only for a file: page, which no COOP header

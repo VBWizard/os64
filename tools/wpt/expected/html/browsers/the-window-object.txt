@@ -140,6 +140,9 @@ window-properties.https.html	Constructor Property: SyntaxError
 window-properties.https.html	Constructor Property: TypeError
 window-properties.https.html	Constructor Property: URIError
 window-properties.https.html	EventTarget interface
+window-properties.https.html	EventTarget method: addEventListener
+window-properties.https.html	EventTarget method: dispatchEvent
+window-properties.https.html	EventTarget method: removeEventListener
 window-properties.https.html	Function Properties of the Global Object
 window-properties.https.html	Function Property: eval
 window-properties.https.html	Function Property: isFinite
@@ -227,6 +230,31 @@ window-properties.https.html	Window attribute: onwaiting
 window-properties.https.html	Window attribute: opener
 window-properties.https.html	Window attribute: status
 window-properties.https.html	Window interface
+window-properties.https.html	Window method: alert
+window-properties.https.html	Window method: atob
+window-properties.https.html	Window method: blur
+window-properties.https.html	Window method: btoa
+window-properties.https.html	Window method: clearInterval
+window-properties.https.html	Window method: clearTimeout
+window-properties.https.html	Window method: close
+window-properties.https.html	Window method: confirm
+window-properties.https.html	Window method: focus
+window-properties.https.html	Window method: getComputedStyle
+window-properties.https.html	Window method: getSelection
+window-properties.https.html	Window method: matchMedia
+window-properties.https.html	Window method: moveBy
+window-properties.https.html	Window method: moveTo
+window-properties.https.html	Window method: open
+window-properties.https.html	Window method: postMessage
+window-properties.https.html	Window method: prompt
+window-properties.https.html	Window method: queueMicrotask
+window-properties.https.html	Window method: resizeBy
+window-properties.https.html	Window method: resizeTo
+window-properties.https.html	Window method: scroll
+window-properties.https.html	Window method: scrollBy
+window-properties.https.html	Window method: scrollTo
+window-properties.https.html	Window method: setInterval
+window-properties.https.html	Window method: setTimeout
 window-properties.https.html	Window readonly attribute: frameElement
 window-properties.https.html	Window readonly attribute: history
 window-properties.https.html	Window readonly attribute: localStorage

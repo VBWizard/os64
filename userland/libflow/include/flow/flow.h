@@ -159,6 +159,15 @@ typedef struct {
     uint32_t nwritten;
 } flow_family_list_t;
 
+// A declared `font-family` value as the list above, by the rule an HTML
+// element's declaration follows: the names in order, the first generic
+// keyword written, else a generic guessed from the first name. `names` and
+// `written` each hold `v->nitems` entries; the list points into them and
+// into the value. False, and `out` untouched, for a value with no items.
+struct garb_val;
+bool flow_family_from_value(const struct garb_val *v, flow_family_name_t *names,
+                            flow_family_written_t *written, flow_family_list_t *out);
+
 typedef enum { FLOW_FONT_NORMAL = 0, FLOW_FONT_ITALIC } flow_font_style_t;
 
 typedef enum {

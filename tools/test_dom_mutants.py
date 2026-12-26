@@ -40,7 +40,8 @@ window's view and its computed style (`view`, against the --scroll probe,
 test_dom_view.inc); and document.all with the named properties, deletion
 and definition every collection shares (`collections`, against the
 --document-all probe, test_dom_all.inc, LIBDOM.md § Objects and
-collections).
+collections); and the SVG measuring members with SVGRect and SVGPoint
+(`measure`, against the --canvas probe, test_dom_svg_measure.inc).
 """
 import argparse
 import os
@@ -68,6 +69,7 @@ parser.add_argument('--names',action='store_true',help="run the mutants of the n
 parser.add_argument('--members',action='store_true',help="run the mutants of the members other browsers have")
 parser.add_argument('--view',action='store_true',help="run the mutants of the window's view and its computed style")
 parser.add_argument('--collections',action='store_true',help="run the mutants of document.all and the collections' named properties")
+parser.add_argument('--measure',action='store_true',help="run the mutants of the SVG measuring members, SVGRect and SVGPoint")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -79,7 +81,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members','scroll':'--scroll','jobs':'--browser-jobs','view':'--scroll','collections':'--document-all'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members','scroll':'--scroll','jobs':'--browser-jobs','view':'--scroll','collections':'--document-all','measure':'--canvas'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -273,7 +275,7 @@ mutants = [
     ('round6-attr-view-owner', 'realms', 'attr', '    dom = d_creation_owner(dom, element);\n    DAttr *rec = record_for(dom, element, a);', '    DAttr *rec = record_for(dom, element, a);'),
     ('round6-map-owner', 'realms', 'attr', '    dom = owner->dom;\n    os64_js_outcome_t access;', '    os64_js_outcome_t access;'),
     ('round6-attr-child-list', 'realms', 'attr', 'static JSValue empty_child_nodes(os64_dom_t *dom, JSContext *ctx, DAttr *rec)\n{\n    dom = rec->entry->dom;', 'static JSValue empty_child_nodes(os64_dom_t *dom, JSContext *ctx, DAttr *rec)\n{'),
-    ('round5-scroll-owner', 'realms', 'view', '    dom = d_owner(dom, element);\n    int owner = scroll_owner(dom, ctx, element);', '    int owner = scroll_owner(dom, ctx, element);'),
+    ('round5-scroll-owner', 'realms', 'view', '    dom = d_owner(dom, element);\n', ''),
     ('round5-activation-after-owner', 'realms', 'window', '                       const DActivation *saved)\n{\n    dom = d_owner(dom, node);', '                       const DActivation *saved)\n{'),
     ('round5-submit-after-owner', 'realms', 'window', '    dom = d_owner(dom, form);\n    if (valid > 0 && result > 0', '    if (valid > 0 && result > 0'),
     ('round5-submit-after-connected', 'realms', 'window', 'valid > 0 && result > 0 && d_window_document(dom, form) && d_connected(form)', 'valid > 0 && result > 0 && d_window_document(dom, form)'),
@@ -314,17 +316,14 @@ mutants = [
     ('turn-image-room-unmade', 'turn', 'node', '        !d_turn_list_room(dom, &dom->images, dom->nimages, &dom->images_cap, dom->nimages + 1)) {', '        false) {'),
     ('turn-image-made-unmoved', 'turn', 'node', '        d_images_moved(dom);\n    }\n    return JS_DupValue(ctx, entry->value);', '    }\n    return JS_DupValue(ctx, entry->value);'),
     ('turn-source-change-unmoved', 'turn', 'canvas_image', '    if(!same)d_image_decodes_changed(e);\n    d_images_moved(dom);\n}', '    if(!same)d_image_decodes_changed(e);\n}'),
-    # A verb that stops reporting a move across documents: the turn's image
-    # list is not marked and no kept decode is adopted; a catch by a check of
-    # either counts.
-    ('turn-insertion-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, before, &moved);\n', '    moved = (DMoved){0};\n'),
-    ('turn-documents-moved-never', 'turn', 'node', '    if (!node || !parent || os64_html_node_document(node) == os64_html_node_document(parent)) return;', '    if (parent || !parent) return;'),
-    ('turn-replace-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, old != NULL ? old->next : NULL, &moved);\n', '    moved = (DMoved){0};\n'),
-    ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement, NULL, &moved);\n', '    moved = (DMoved){0};\n'),
-    # The move's report itself, without the verbs: the turn rule alone.
-    ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (from != dom) d_images_moved(from);', '    if (from != dom) d_images_moved(from);'),
+    # An insertion's change that stops handing its adopted nodes to the
+    # adopting steps: the turn's image list is not marked and no kept decode
+    # is adopted; a catch by a check of either counts.
+    ('turn-insertion-across-documents-unmoved', 'turn', 'custom', '        if (c->adopted_from != NULL) d_documents_adopted(dom, n, c->adopted_from, document);\n', ''),
+    # The adopting steps themselves, without the doors: the turn rule alone.
+    ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (was != NULL && was != dom) d_images_moved(was);', '    if (was != NULL && was != dom) d_images_moved(was);'),
     ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', '        (void)moved;\n'),
-    ('turn-adoption-unmoved', 'turn', 'implementation', '        d_images_moved(dom);\n        d_custom_adopted(dom, node, from, document);', '        d_custom_adopted(dom, node, from, document);'),
+    ('turn-adoption-unmoved', 'turn', 'implementation', '    if (from != document) d_documents_adopted(dom, node, from, document);', '    (void)from;'),
     ('turn-key-ignores-answers', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(1^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-key-ignores-serial', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(answers^(0*serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-quiet-after-a-find', 'turn', 'canvas_image', '    if(owed||stop)return owed;', '    if(owed||stop){dom->image_quiet=quiet;return owed;}'),
@@ -515,7 +514,6 @@ mutants = [
     ('port-ship-tail-stale', 'messages', 'message', '        dom->messages_last = kept;', '        (void)kept;'),
     ('made-guard', 'made', 'implementation', '    if (writer != NULL && writer->writing) {', '    if (false) {'),
     ('made-xml-throws', 'made', 'implementation', '    if (d_document_type(owner, document) != D_DOCUMENT_HTML) {', '    if (false) {'),
-    ('made-departed-refused', 'made', 'implementation', '    if (!d_require_active(owner, ctx)) return false;\n    if (d_document_type', '    if (d_document_type'),
     ('made-write-during-close-opens', 'made', 'implementation', '    if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);', '    if (writer == NULL) writer = writer_open(owner, ctx, document, writer);'),
     ('made-close-refinds-by-generation', 'made', 'implementation', '        writer = writer_again(owner, document, generation);\n    }\n    /* Done,', '        writer = writer_find(owner, document);\n    }\n    /* Done,'),
     ('made-refused-ignores-later', 'made', 'implementation', '    if (writer != NULL && !writer->refused) {', '    if (writer != NULL) {'),
@@ -538,7 +536,7 @@ mutants = [
     ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
     ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),
     ('made-compat-mode', 'made', 'document', '(window ? dom->document->quirks : d_made_quirks(dom, document))', '(dom->document->quirks)'),
-    ('made-departure-abandons', 'made', 'core', 'so nothing reopens what this closes. */\n    d_writers_abandon(dom);', 'so nothing reopens what this closes. */'),
+    ('made-departure-abandons', 'made', 'core', '     * reopens what this closes. */\n    d_writers_abandon(dom);', '     * reopens what this closes. */'),
     ('made-drain-abandons', 'made', 'core', '&closed);\n    }\n    d_writers_abandon(dom);', '&closed);\n    }'),
     ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    for (DQuery *query', '    for (DQuery *query'),
     ('made-refused-open-mode-kept', 'made', 'implementation',
@@ -561,8 +559,8 @@ mutants = [
     # The name-only interfaces (name_only.c, svg_geometry.c's tags; LIBDOM.md
     # § The name-only interfaces), held to the SVG capture, and the census
     # that names them.
-    ('svg-tag-neighbour', 'names', 'svg_geometry', 'const DValue *proto = dom->name_only[dom->svg_tag_rows[mid]];',
-     'const DValue *proto = dom->name_only[dom->svg_tag_rows[mid + 1 < D_SVG_TAGS ? mid + 1 : mid]];'),
+    ('svg-tag-neighbour', 'names', 'svg_geometry', 'if (order == 0) return dom->svg_tag_rows[mid];',
+     'if (order == 0) return dom->svg_tag_rows[mid + 1 < D_SVG_TAGS ? mid + 1 : mid];'),
     ('svg-tag-case-folded', 'names', 'svg_geometry', 'int order = os64_strcmp(n->name, kTags[mid].tag);',
      'int order = os64_streq_nocase(n->name, kTags[mid].tag) ? 0 : os64_strcmp(n->name, kTags[mid].tag);'),
     ('name-only-wrong-parent', 'names', 'name_only', '{"SVGCircleElement", "SVGGeometryElement", NULL},',
@@ -834,8 +832,8 @@ mutants = [
      '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
      '    return body;'),
     ('members-decodes-unadopted', 'members', 'node',
-     '        d_image_decodes_adopted(moved->from, at);',
-     '        (void)at;'),
+     '    d_image_decodes_adopted(was, root);',
+     '    (void)root;'),
     # The HTML family (test_dom_members_html.inc): parseHTMLUnsafe and its
     # document's writes make declarative roots, the setHTMLUnsafe members
     # place what their fragment parse made, getHTML picks the roots it
@@ -1059,6 +1057,68 @@ mutants = [
      '        if (supplied)\n            return JS_DefineProperty(', '        if (false && supplied)\n            return JS_DefineProperty('),
     ('docall-define-refreshes', 'collections', 'collection',
      '    int supplied = !refresh(query, ctx) ? -1 : d_all_supplied(query, name) ? 1 : 0;', '    int supplied = d_all_supplied(query, name) ? 1 : 0;'),
+    # getBBox, getComputedTextLength, the per-character members,
+    # createSVGRect, createSVGPoint, SVGRect and SVGPoint (svg_geometry.c;
+    # SVG_MEASURE's slice 1a, SVG_TEXT.md § 9), against a fake measure
+    # provider; what a real layout answers is
+    # test_yonder_svg_measure_mutants.py's.
+    ('measure-bbox-any-svg-element', 'measure', 'svg_geometry',
+     '{"getBBox", "SVGGraphicsElement",', '{"getBBox", "SVGElement",'),
+    ('measure-create-rect-any-graphics', 'measure', 'svg_geometry',
+     'd_name_only_inherits(tag_row(dom, n), "SVGSVGElement")) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    const double zeros[4]',
+     'd_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement")) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    const double zeros[4]'),
+    ('measure-create-point-any-graphics', 'measure', 'svg_geometry',
+     'd_name_only_inherits(tag_row(dom, n), "SVGSVGElement")) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    const double zeros[2]',
+     'd_name_only_inherits(tag_row(dom, n), "SVGGraphicsElement")) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    const double zeros[2]'),
+    ('measure-created-point-not-zeros', 'measure', 'svg_geometry', 'const double zeros[2] = {0, 0};', 'const double zeros[2] = {0, 1};'),
+    ('measure-inherits-own-row-only', 'measure', 'name_only',
+     '        row = kRows[row].parent != NULL ? d_name_only_row(kRows[row].parent) : -1;', '        row = -1;'),
+    # Doubles held, and every conversion to the storage a double's.
+    ('measure-floats-held-as-doubles', 'measure', 'svg_geometry', 'typedef float SvgFloat;', 'typedef double SvgFloat;'),
+    ('measure-rect-takes-past-halfway', 'measure', 'svg_geometry', 'fabs(v) >= 0x1.ffffffp+127', 'fabs(v) >= 0x1p+128'),
+    ('measure-rect-takes-non-finite', 'measure', 'svg_geometry', 'if (!isfinite(v) || fabs(v)', 'if (false || fabs(v)'),
+    ('measure-rect-unbranded-read', 'measure', 'svg_geometry',
+     '    if (r == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    int which',
+     '    if (r == NULL) return JS_UNDEFINED;\n    int which'),
+    ('measure-float-wrong-slot', 'measure', 'svg_geometry', '    f[which] = (SvgFloat)v;', '    f[which ^ 1] = (SvgFloat)v;'),
+    ('measure-rect-read-only', 'measure', 'svg_geometry',
+     'd_accessor(dom,ctx,rect,kRectNames[i],svg_rect_member,i,true)', 'd_accessor(dom,ctx,rect,kRectNames[i],svg_rect_member,i,false)'),
+    ('measure-no-provider-zeros', 'measure', 'svg_geometry',
+     'return d_error(ctx, "InvalidStateError", "No SVG geometry provider");', 'return JS_UNDEFINED;'),
+    ('measure-refusal-answered', 'measure', 'svg_geometry',
+     '    if (result != OS64_GEOMETRY_OK)\n        return d_error(ctx,', '    if (false)\n        return d_error(ctx,'),
+    ('measure-limit-not-quota', 'measure', 'svg_geometry',
+     'result == OS64_GEOMETRY_LIMIT || result == OS64_GEOMETRY_NO_MEMORY ? "QuotaExceededError"', 'false ? "QuotaExceededError"'),
+    ('measure-box-crossed', 'measure', 'svg_geometry',
+     'const double box[4] = {answer.x, answer.y,', 'const double box[4] = {answer.y, answer.x,'),
+    ('measure-created-rect-not-zeros', 'measure', 'svg_geometry',
+     'const double zeros[4] = {0, 0, 0, 0};', 'const double zeros[4] = {0, 0, 0, 1};'),
+    ('measure-length-a-double', 'measure', 'svg_geometry',
+     'case TEXT_SUBSTRING: return JS_NewFloat64(ctx, (double)(float)a.length);',
+     'case TEXT_SUBSTRING: return JS_NewFloat64(ctx, a.length);'),
+    ('measure-text-any-svg-element', 'measure', 'svg_geometry',
+     'if (!d_name_only_inherits(tag_row(dom, n), how->brand))', 'if (!d_name_only_inherits(tag_row(dom, n), "SVGElement"))'),
+    ('measure-arguments-optional', 'measure', 'svg_geometry', '    if (argc < how->indices)\n', '    if (false)\n'),
+    ('measure-count-unconverted', 'measure', 'svg_geometry', 'for (int i = 0; i < how->indices; i++)', 'for (int i = 0; i < how->indices && i < 1; i++)'),
+    ('measure-point-unread', 'measure', 'svg_geometry', '    if (how->point) {', '    if (false) {'),
+    ('measure-index-past-answered', 'measure', 'svg_geometry',
+     'how->ask == OS64_DOM_SVG_SUBSTRING) && a.none)', 'how->ask == OS64_DOM_SVG_SUBSTRING) && false)'),
+    ('measure-start-is-end', 'measure', 'svg_geometry', 'case TEXT_START: return svg_point_new(ctx, a.start);',
+     'case TEXT_START: return svg_point_new(ctx, a.end);'),
+    ('measure-extent-crossed', 'measure', 'svg_geometry', 'const double box[4] = {a.x, a.y, a.width, a.height};',
+     'const double box[4] = {a.x, a.y, a.height, a.width};'),
+    ('measure-hit-off-by-one', 'measure', 'svg_geometry', 'case TEXT_AT: return JS_NewInt32(ctx, a.at);',
+     'case TEXT_AT: return JS_NewInt32(ctx, a.at + 1);'),
+    ('measure-select-unchecked', 'measure', 'svg_geometry',
+     '[TEXT_SELECT] = {"selectSubString", "SVGTextContentElement", OS64_DOM_SVG_SUBSTRING, 2, false}',
+     '[TEXT_SELECT] = {"selectSubString", "SVGTextContentElement", OS64_DOM_SVG_COUNT, 2, false}'),
+    ('measure-point-unbranded-read', 'measure', 'svg_geometry',
+     '    if (p == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");', '    if (p == NULL) return JS_UNDEFINED;'),
+    ('measure-point-read-only', 'measure', 'svg_geometry',
+     'd_accessor(dom,ctx,point,kPointNames[i],svg_point_member,i,true)', 'd_accessor(dom,ctx,point,kPointNames[i],svg_point_member,i,false)'),
+    ('measure-matrix-transform-accepts', 'measure', 'svg_geometry',
+     "    return JS_ThrowTypeError(ctx, \"Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.\");",
+     '    return JS_DupValue(ctx, self);'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -1074,7 +1134,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'members' if args.members else 'view' if args.view else 'collections' if args.collections else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'members' if args.members else 'view' if args.view else 'collections' if args.collections else 'measure' if args.measure else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -1093,7 +1153,8 @@ if args.objects is None:
         said=[l for l in (args.logs/'objects.log').read_text(errors='replace').splitlines()
               if l.startswith('DOM host artifacts: ')]
         if built.returncode or not said: raise SystemExit(f'the DOM host suite did not build its objects; see {args.logs}/objects.log')
-        kept=pathlib.Path(said[-1].split(': ',1)[1])
+        # The line names the folder, then says in parentheses when it is swept.
+        kept=pathlib.Path(said[-1].split(': ',1)[1].split(' (',1)[0])
         note.write_text(str(kept))
         suite_probes={' '.join(shlex.split(SUITE)[2:])}
     args.objects=kept

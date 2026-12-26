@@ -334,10 +334,14 @@ static JSValue import_run(os64_dom_t *dom, JSContext *ctx, const char *asked, co
     return JS_Throw(ctx, error);
 }
 
-/* The script at `url` had from the host, run, and given back. */
+/* The script at `url` had from the host, run, and given back. A retired
+ * worker's import loads nothing, and fails as a load does. */
 static JSValue import_one(os64_dom_t *dom, JSContext *ctx, const char *url)
 {
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is == D_OWNER_INERT)
+        return import_refused(dom, ctx, "NetworkError", "The script at ", url, " failed to load.");
+    if (owner.is != D_OWNER_LIVE) return JS_EXCEPTION;
     os64_dom_workers_t host = dom->workers;
     os64_dom_import_t script = {0};
     bool got = host.import != NULL && host.import(host.opaque, url, d_task_stop, dom, &script);
@@ -345,7 +349,11 @@ static JSValue import_one(os64_dom_t *dom, JSContext *ctx, const char *url)
     if (!got) return import_refused(dom, ctx, "NetworkError", "The script at ", url, " failed to load.");
     /* Run outside the loan: the script may import too, and the host keeps
      * the source until it is given back. */
-    JSValue result = d_require_active(dom, ctx) ? import_run(dom, ctx, url, &script) : JS_EXCEPTION;
+    owner = d_owner_live(dom, ctx);
+    JSValue result = owner.is == D_OWNER_LIVE  ? import_run(dom, ctx, url, &script)
+                     : owner.is == D_OWNER_INERT ? import_refused(dom, ctx, "NetworkError", "The script at ", url,
+                                                                  " failed to load.")
+                                                 : JS_EXCEPTION;
     d_provider_hold(dom);
     if (host.import_release != NULL) host.import_release(host.opaque, &script);
     d_provider_leave(dom);
@@ -502,18 +510,18 @@ static bool worker_options_read(os64_dom_t *dom, JSContext *ctx, JSValueConst op
 {
     static const char *const kCredentials[] = {"same-origin", "omit", "include"};
     static const char *const kTypes[] = {"classic", "module"};
-    JSValue value = JS_GetPropertyStr(ctx, options, "credentials");
+    JSValue value = d_dictionary_get(ctx, options, "credentials");
     int index = JS_IsException(value) ? -2 : JS_IsUndefined(value) ? 0
               : enum_value(dom, ctx, value, kCredentials, 3, "RequestCredentials");
     JS_FreeValue(ctx, value);
     if (index < 0) return false;
     *credentials = index == 1 ? OS64_DOM_CREDENTIALS_OMIT
                  : index == 2 ? OS64_DOM_CREDENTIALS_INCLUDE : OS64_DOM_CREDENTIALS_SAME_ORIGIN;
-    value = JS_GetPropertyStr(ctx, options, "name");
+    value = d_dictionary_get(ctx, options, "name");
     bool named = !JS_IsException(value) && (JS_IsUndefined(value) || d_string_text(dom, ctx, value, name, false));
     JS_FreeValue(ctx, value);
     if (!named) return false;
-    value = JS_GetPropertyStr(ctx, options, "type");
+    value = d_dictionary_get(ctx, options, "type");
     index = JS_IsException(value) ? -2 : JS_IsUndefined(value) ? 0 : enum_value(dom, ctx, value, kTypes, 2, "WorkerType");
     JS_FreeValue(ctx, value);
     *module = index == 1;

@@ -194,11 +194,11 @@ mutants = [
      'request.asked_us = 0;', DOM_DOOR),
     # A removed frame's now() keeps ticking (libdom).
     ('removed-frame-clock-stops', PERFORMANCE,
-     'bool read = d_delivery_active(dom) ? current_time(dom, ctx, &time) : retired_time(dom, ctx, &time);',
-     'bool read = ((void)retired_time, current_time(dom, ctx, &time));', YONDER_FRAMES_CLOCK + ' && ' + DOM_RETIREMENT),
+     'if (owner.is == D_OWNER_INERT) *time = retired_time(dom);',
+     'if (owner.is == D_OWNER_INERT) *time = ((void)retired_time, 0);', YONDER_FRAMES_CLOCK + ' && ' + DOM_RETIREMENT),
     ('retired-time-reads-its-own-host', PERFORMANCE,
-     '*time = d_performance_at(dom, d_host_now_us(cluster->members[i]));',
-     '*time = d_performance_at(dom, d_host_now_us(dom));', YONDER_FRAMES_CLOCK),
+     'return d_performance_at(dom, d_host_now_us(cluster->members[i]));',
+     'return d_performance_at(dom, d_host_now_us(dom));', YONDER_FRAMES_CLOCK),
     # A kept window takes the origin of an arrival begun after it (libdom).
     ('reorigin-keeps-origin', PERFORMANCE,
      '    dom->time_origin_us = origin_us;\n',

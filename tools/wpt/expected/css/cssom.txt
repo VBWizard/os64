@@ -2187,6 +2187,7 @@ idlharness.html	CSSRuleList interface: existence and properties of interface obj
 idlharness.html	CSSRuleList interface: existence and properties of interface prototype object
 idlharness.html	CSSRuleList interface: existence and properties of interface prototype object's "constructor" property
 idlharness.html	CSSRuleList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.html	CSSRuleList interface: operation item(unsigned long)
 idlharness.html	CSSRuleList interface: sheet.cssRules must inherit property "item(unsigned long)" with the proper type
 idlharness.html	CSSRuleList interface: sheet.cssRules must inherit property "length" with the proper type
 idlharness.html	CSSRuleList must be primary interface of sheet.cssRules
@@ -2224,6 +2225,11 @@ idlharness.html	CSSStyleDeclaration interface: getComputedStyle(svg_element) mus
 idlharness.html	CSSStyleDeclaration interface: getComputedStyle(svg_element) must inherit property "parentRule" with the proper type
 idlharness.html	CSSStyleDeclaration interface: getComputedStyle(svg_element) must inherit property "removeProperty(CSSOMString)" with the proper type
 idlharness.html	CSSStyleDeclaration interface: getComputedStyle(svg_element) must inherit property "setProperty(CSSOMString, CSSOMString, optional CSSOMString)" with the proper type
+idlharness.html	CSSStyleDeclaration interface: operation getPropertyPriority(CSSOMString)
+idlharness.html	CSSStyleDeclaration interface: operation getPropertyValue(CSSOMString)
+idlharness.html	CSSStyleDeclaration interface: operation item(unsigned long)
+idlharness.html	CSSStyleDeclaration interface: operation removeProperty(CSSOMString)
+idlharness.html	CSSStyleDeclaration interface: operation setProperty(CSSOMString, CSSOMString, optional CSSOMString)
 idlharness.html	CSSStyleDeclaration interface: sheet.cssRules[2].style must inherit property "cssText" with the proper type
 idlharness.html	CSSStyleDeclaration interface: sheet.cssRules[2].style must inherit property "getPropertyPriority(CSSOMString)" with the proper type
 idlharness.html	CSSStyleDeclaration interface: sheet.cssRules[2].style must inherit property "getPropertyValue(CSSOMString)" with the proper type
@@ -2269,6 +2275,10 @@ idlharness.html	CSSStyleSheet interface: existence and properties of interface o
 idlharness.html	CSSStyleSheet interface: existence and properties of interface prototype object
 idlharness.html	CSSStyleSheet interface: existence and properties of interface prototype object's "constructor" property
 idlharness.html	CSSStyleSheet interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.html	CSSStyleSheet interface: operation deleteRule(unsigned long)
+idlharness.html	CSSStyleSheet interface: operation insertRule(CSSOMString, optional unsigned long)
+idlharness.html	CSSStyleSheet interface: operation replace(USVString)
+idlharness.html	CSSStyleSheet interface: operation replaceSync(USVString)
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "cssRules" with the proper type
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "deleteRule(unsigned long)" with the proper type
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "insertRule(CSSOMString, optional unsigned long)" with the proper type
@@ -2358,6 +2368,7 @@ idlharness.html	StyleSheetList interface: existence and properties of interface 
 idlharness.html	StyleSheetList interface: existence and properties of interface prototype object
 idlharness.html	StyleSheetList interface: existence and properties of interface prototype object's "constructor" property
 idlharness.html	StyleSheetList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.html	StyleSheetList interface: operation item(unsigned long)
 idlharness.html	StyleSheetList must be primary interface of document.styleSheets
 idlharness.html	Window includes AnimationFrameProvider: member names are unique
 idlharness.html	Window includes GlobalEventHandlers: member names are unique
@@ -2366,6 +2377,7 @@ idlharness.html	Window includes WindowLocalStorage: member names are unique
 idlharness.html	Window includes WindowOrWorkerGlobalScope: member names are unique
 idlharness.html	Window includes WindowSessionStorage: member names are unique
 idlharness.html	Window interface: calling getComputedStyle(Element, optional CSSOMString?) on window with too few arguments must throw TypeError
+idlharness.html	Window interface: operation getComputedStyle(Element, optional CSSOMString?)
 idlharness.html	Window interface: window must inherit property "getComputedStyle(Element, optional CSSOMString?)" with the proper type
 idlharness.html	idl_test validation
 import-namespace-invalid-prelude.html	@import with empty prelude is dropped

@@ -11,7 +11,8 @@
  * checkbox and submit control under each input;
  * a frame's controls' widgets: their order and place, Tab and Shift+Tab
  * across a frame's edge and over a frame with none, in a frame inside a
- * frame, the events at the edge, a key, Enter and reset in a frame, and
+ * frame, the events at the edge, a key, Enter at each kind of control and
+ * reset in a frame, and
  * what they cost;
  * the frame element's border opening nothing, and a stand-in at the top
  * opening its source; the states let go when a frame goes, by script
@@ -169,6 +170,7 @@ static void fi_gesture_end(bool modern);
 static void fi_controls(bool modern);
 static void fi_widgets(bool modern);
 static void fi_widget_forms(bool modern);
+static void fi_enter(bool modern);
 static void fi_widget_cost(bool modern);
 static void fi_still(bool modern);
 static void fi_span_button(bool modern);
@@ -176,6 +178,7 @@ static void fi_scriptless(bool modern);
 static void fi_late_change(bool modern);
 static void fi_commit_going(bool modern);
 static void fi_press_in_focused(bool modern);
+static void fi_fieldset_press(bool modern);
 static void fi_script_takes(bool modern);
 static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
@@ -208,6 +211,7 @@ static void fi_round(bool modern) {
     fi_controls(modern);
     fi_widgets(modern);
     fi_widget_forms(modern);
+    fi_enter(modern);
     fi_widget_cost(modern);
     fi_still(modern);
     fi_span_button(modern);
@@ -215,6 +219,7 @@ static void fi_round(bool modern) {
     fi_late_change(modern);
     fi_commit_going(modern);
     fi_press_in_focused(modern);
+    fi_fieldset_press(modern);
     fi_script_takes(modern);
     fi_tab_admits(modern);
     fi_door_gesture(modern);
@@ -343,6 +348,23 @@ static void fi_hover(bool modern) {
           fi_name(name,sizeof(name),"out of a frame: the frame hears it left, the parent its element left"));
     if (!fi_log_is(a,"mouseover:t|mouseout:t")) fi_report("hover out",a);
     frames_load_drop();
+
+    if (modern) {
+        /* A frame's document is entered and left as a page's is: from and
+         * to nothing, the document too (kit frames-f3/click
+         * CLICK2_STATE.md §§ B1, B2, B12). */
+        child=FI_CHILD_HEAD "<script>for(const t of ['pointerenter','mouseenter','pointerleave','mouseleave'])"
+            "document.addEventListener(t,e=>{if(e.target===document)L(t+':doc')},true)</script>";
+        a=fi_page("","https://fixture.test/f.html",child,modern);
+        fi_move(50,20,0);
+        fi_move(150,80,0);
+        fi_move(160,85,0);
+        fi_move(500,400,0);
+        check(fi_log_is(a,"pointerenter:doc|mouseenter:doc|pointerleave:doc|mouseleave:doc"),
+              fi_name(name,sizeof(name),"a frame's document is entered from nothing and left for nothing"));
+        if (!fi_log_is(a,"pointerenter:doc|mouseenter:doc|pointerleave:doc|mouseleave:doc")) fi_report("frame document",a);
+        frames_load_drop();
+    }
 
     /* Two deep: the frame round the inner frame hears its frame element
      * entered at its own point, never at the inner frame's. */
@@ -1422,6 +1444,99 @@ static void fi_widgets(bool modern) {
     frames_load_drop();
 }
 
+/* ENTER'S DOOR IN A FRAME (kit frames-f3/click T5_STATE.md § 3a): the
+ * frame's document hears what the root's does (input_enter_door), through
+ * the one door and the one implicit submission: beforeinput at a text
+ * field, the default button's keyed click, positionless in the frame,
+ * then submit; a held Enter a whole Enter each repeat; a textarea nothing;
+ * a box a submission; a button clicked before its keyup; a link no
+ * keypress; a cancelled beforeinput or click stopping what follows; a
+ * submit button the click's listener puts first changing no submitter
+ * (input_enter_mutations has the rest of that table). Under
+ * the Modern Web, whose events carry what is read here. The keypress
+ * entries are dropped from what is compared: the root's case reads them. */
+static void fi_enter_key(bool down) {
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_KEY_DOWN : OS64_GUI_EVENT_KEY_UP,.key={.ascii='\r',.scancode=0x1c}};
+    window_event(NULL,&ev);
+    inputs_run();
+}
+static size_t fi_enter_focus(Page *a, const char *id) {
+    page_focus_in(a,probe_id_in(page_doc(a),id),OS64_DOM_FOCUS_KEY);
+    inputs_run();
+    return strlen(frames_text_in(a,"log"));
+}
+static const char *fi_enter_said(const Page *a, size_t from) {
+    const char *all=frames_text_in(a,"log");
+    size_t n=strlen(all);
+    return from<n ? all+from+(all[from]=='|') : "";
+}
+static void fi_enter(bool modern) {
+    if (!modern) return;
+    char name[240];
+    Page *a=fi_page("","https://fixture.test/f.html",
+        "<style>html,body{margin:0}input,button,textarea{display:block;height:8px;font-size:4px;padding:0;border:0;"
+        "margin:0}</style><form action=/s><input id=t name=t><textarea id=ta name=ta></textarea>"
+        "<input id=ck type=checkbox name=ck><input id=cbi name=cbi data-cancel=beforeinput>"
+        "<input id=pl type=button value=p><button id=go>g</button></form>"
+        "<form action=/s><input id=t2 name=t2><button id=go2 data-cancel=click>g</button></form>"
+        "<form action=/s><input id=t3 name=t3><button id=go3>g</button></form>"
+        "<a id=ln href=#x>l</a><p id=log></p>"
+        "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "document.getElementById('go3').addEventListener('click',e=>{var b=document.createElement('button');"
+        "b.id='in3';e.target.form.insertBefore(b,e.target)});"
+        "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
+        "for(const t in short)document.addEventListener(t,e=>{"
+        "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
+        "if(t==='keydown')s+=' '+e.repeat;if(t==='beforeinput')s+=' '+e.inputType;"
+        "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+' '+(e.pageY===scrollY)+' '+"
+        "e.offsetX+' '+e.pointerId;"
+        "if(t==='submit')e.preventDefault();"
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}L(s)},true)</script>",modern);
+    check(a!=NULL && a->tree!=NULL,fi_name(name,sizeof(name),"Enter's fixture lays out"));
+    if (a==NULL || a->tree==NULL) { frames_load_drop(); return; }
+    static const struct { const char *id, *said; int downs; } rows[]={
+        {"t","kd t false|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|ku t",1},
+        {"t","kd t false|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|"
+             "kd t true|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|ku t",2},
+        {"ta","kd ta false|bi ta insertLineBreak|ku ta",1},
+        {"ck","kd ck false|ck go true 0 0,0 true 0 -1|sb go|ku ck",1},
+        {"cbi","kd cbi false|bi cbi insertLineBreak X|ku cbi",1},
+        {"pl","kd pl false|ck pl true 0 0,0 true 0 -1|ku pl",1},
+        {"go","kd go false|ck go true 0 0,0 true 0 -1|sb go|ku go",1},
+        {"t2","kd t2 false|bi t2 insertLineBreak|ck go2 true 0 0,0 true 0 -1 X|ku t2",1},
+        /* The default button's click put another submit button before it:
+         * the submission is still the clicked one's (button_activate). */
+        {"t3","kd t3 false|bi t3 insertLineBreak|ck go3 true 0 0,0 true 0 -1|sb go3|ku t3",1},
+        {"ln","kd ln false|ku ln",1},
+    };
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char what[120];
+        size_t at=fi_enter_focus(a,rows[i].id);
+        for (int k=0;k<rows[i].downs;k++) fi_enter_key(true);
+        fi_enter_key(false);
+        snprintf(what,sizeof(what),"Enter at the frame's #%s%s does what Chrome's does",rows[i].id,
+                 rows[i].downs>1 ? ", held" : "");
+        const char *got=fi_enter_said(a,at);
+        char plain[1024];
+        size_t n=0;
+        for (const char *s=got;*s;) {
+            const char *bar=strchr(s,'|');
+            size_t len=bar!=NULL ? (size_t)(bar-s) : strlen(s);
+            if (strncmp(s,"kp ",3)!=0 && n+len+2<sizeof(plain)) {
+                if (n>0) plain[n++]='|';
+                memcpy(plain+n,s,len); n+=len;
+            }
+            s+=len+(bar!=NULL);
+        }
+        plain[n]='\0';
+        check(os64_streq(plain,rows[i].said),fi_name(name,sizeof(name),what));
+        if (!os64_streq(plain,rows[i].said)) fprintf(stderr,"  got [%s]\n  want [%s]\n",got,rows[i].said);
+    }
+    check(!g.stream.active,fi_name(name,sizeof(name),"Enter in the frame sent nothing its listeners cancelled"));
+    frames_load_drop();
+}
+
 /* A frame's forms: Enter in a field whose form would submit fires submit
  * and is one record line however often it is pressed, as a submit
  * control's click is; a reset button resets its own document's form and
@@ -2320,6 +2435,43 @@ static void fi_press_in_focused(bool modern) {
     frames_load_drop();
 }
 
+/* A press on a frame's button its fieldset disables, the frame's field
+ * focused: the button's widget takes no press and the field lets go of the
+ * focus, as the root's does (kit frames-f3/click CLICK2_STATE.md § B13),
+ * in a frame with a binding, which answers, and in one without, whose page
+ * model answers. */
+static void fi_fieldset_press(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char head[]="<style>html,body{margin:0}input,button{display:block;width:100px;height:25px;margin:0;"
+        "border:0;padding:0}fieldset{margin:0;padding:0;border:0}</style><input id=f>"
+        "<fieldset disabled><button id=b onclick=\"L('click')\">b</button></fieldset><p id=log></p>";
+    static const char script[]="<script>"
+        "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "const f=document.getElementById('f');f.addEventListener('focus',()=>L('focus f'));"
+        "f.addEventListener('blur',()=>L('blur f'))</script>";
+    for (int scripted=1;scripted>=0;scripted--) {
+        char child[1024];
+        snprintf(child,sizeof(child),"%s%s",head,scripted ? script : "");
+        Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+        fi_ui_click(110,60);
+        check(a!=NULL && fi_focused(a,"f"),fi_name(name,sizeof(name),"a press focuses the frame's field"));
+        FormWidget *b=fi_widget(a,"b");
+        fi_ui_button(true,110,90);
+        check(b!=NULL && g.ui.grab!=b->w && g.ui.focus!=b->w && !fi_focused(a,"f"),
+              fi_name(name,sizeof(name),scripted ? "a press on a frame's fieldset-disabled button lets its field go"
+                                                 : "a press on a scriptless frame's fieldset-disabled button lets its field go"));
+        fi_ui_button(false,110,90);
+        fi_settle();
+        if (scripted) {
+            check(a!=NULL && fi_log_is(a,"focus f|blur f"),
+                  fi_name(name,sizeof(name),"the field hears its blur, and the button no click"));
+            if (!fi_log_is(a,"focus f|blur f")) fi_report("fieldset-disabled press in a frame",a);
+        }
+        frames_load_drop();
+    }
+}
+
 /* A script's focus() in the parent while a frame's field holds the focus:
  * the field is let go in its own document (it hears its blur) before the
  * parent's field takes the keyboard. */
@@ -2448,12 +2600,14 @@ static void fi_door_gesture(bool modern) {
  * and no submit, and no record line; with novalidate each fires submit and
  * is recorded. The classic DOM has no constraint validation (libdom
  * validates only in the Modern Web's): there submit fires, and the model's
- * validation sends nothing and records nothing, as at the root. */
+ * validation sends nothing and records nothing, as at the root. Enter's
+ * submission here is its default button's activation, clicked by the key
+ * (button_activate), so it is recorded as that control's. */
 static void fi_validate(bool modern) {
     char name[240];
     static const char *const by[]={"Enter in its empty required field","a key on its submit control",
                                    "a click on its submit control"};
-    static const char *const line[]={"form sent by Enter in a frame's field","submit control clicked in a frame",
+    static const char *const line[]={"submit control clicked in a frame","submit control clicked in a frame",
                                      "submit control clicked in a frame"};
     for (int nv=0;nv<2;nv++)
         for (int how=0;how<3;how++) {

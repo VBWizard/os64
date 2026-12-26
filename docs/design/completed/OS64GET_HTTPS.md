@@ -221,8 +221,10 @@ py '\\wsl$\Ubuntu-big2\home\yogi\src\os64\.worktrees\os64get-https\tools\test_os
 ```
 
 The output directory contains `roots.pem` and `expected.bin`. Copy the root to
-os64 as `/home/https-fixture-roots.pem`; keep `expected.bin` on the host for
-exact comparisons if you copy downloads back.
+os64 as `/home/https-fixture-roots.pem`, naming that destination on the
+os64get command line: a `roots.pem` fetched by name alone is routed to
+`/etc/certs`, where it would replace the system's trust store. Keep
+`expected.bin` on the host for exact comparisons if you copy downloads back.
 Select this controlled root with `trust_store = /home/https-fixture-roots.pem`
 in the `tls.conf` selected by your configuration ladder. Keep a copy of any
 previous configuration to restore after checkout. In `/home/hosts`, map the

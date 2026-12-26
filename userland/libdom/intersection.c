@@ -1192,16 +1192,16 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
     int present = d_dictionary(ctx, argc, argv, 1);
     if (present < 0) goto failed;
     JSValueConst init = present ? argv[1] : JS_UNDEFINED;
-    JSValue v = present ? JS_GetPropertyStr(ctx, init, "delay") : JS_UNDEFINED;
+    JSValue v = present ? d_dictionary_get(ctx, init, "delay") : JS_UNDEFINED;
     if (JS_IsException(v) || (!JS_IsUndefined(v) && JS_ToInt32(ctx, &delay, v) < 0))
         goto failed_value;
     JS_FreeValue(ctx, v);
-    v = present ? JS_GetPropertyStr(ctx, init, "root") : JS_UNDEFINED;
+    v = present ? d_dictionary_get(ctx, init, "root") : JS_UNDEFINED;
     if (JS_IsException(v) || read_root(dom, ctx, v, &root) < 0) goto failed_value;
     JS_FreeValue(ctx, v);
     static const char *const kMargins[] = {"rootMargin", "scrollMargin"};
     for (int m = 0; m < 2; m++) {
-        v = present ? JS_GetPropertyStr(ctx, init, kMargins[m]) : JS_UNDEFINED;
+        v = present ? d_dictionary_get(ctx, init, kMargins[m]) : JS_UNDEFINED;
         if (JS_IsException(v)) goto failed_value;
         if (!JS_IsUndefined(v)) {
             if (!d_string(dom, ctx, v, &margin_text[m])) goto failed_value;
@@ -1209,10 +1209,10 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
         }
         JS_FreeValue(ctx, v);
     }
-    v = present ? JS_GetPropertyStr(ctx, init, "threshold") : JS_UNDEFINED;
+    v = present ? d_dictionary_get(ctx, init, "threshold") : JS_UNDEFINED;
     if (JS_IsException(v) || read_thresholds(dom, ctx, v, &thresholds) < 0) goto failed_value;
     JS_FreeValue(ctx, v);
-    v = present ? JS_GetPropertyStr(ctx, init, "trackVisibility") : JS_UNDEFINED;
+    v = present ? d_dictionary_get(ctx, init, "trackVisibility") : JS_UNDEFINED;
     if (JS_IsException(v)) goto failed_value;
     if (!JS_IsUndefined(v)) {
         int b = JS_ToBool(ctx, v);
@@ -1244,8 +1244,9 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
         prototype = JS_GetClassProto(ctx, s->observer_class);
     }
     /* A callback that can never run (d_capture_retired) is kept, and its
-     * delivery refused. */
-    if (!d_require_active(dom, ctx)) {
+     * delivery refused; a retired window's observer is made as a live
+     * one's is, and never delivers. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }
@@ -1392,7 +1393,7 @@ static JSValue init_rect(os64_dom_t *dom, JSContext *ctx, JSValueConst value, bo
         static const int kOrder[] = {3, 2, 0, 1};  /* height, width, x, y */
         static const char *const kNames[] = {"x", "y", "width", "height"};
         for (int j = 0; j < 4; j++) {
-            JSValue v = JS_GetPropertyStr(ctx, value, kNames[kOrder[j]]);
+            JSValue v = d_dictionary_get(ctx, value, kNames[kOrder[j]]);
             if (JS_IsException(v)) return v;
             int status = JS_IsUndefined(v) ? 0 : JS_ToFloat64(ctx, &r[kOrder[j]], v);
             JS_FreeValue(ctx, v);
@@ -1419,7 +1420,7 @@ static JSValue entry_constructor(JSContext *ctx, JSValueConst new_target, int ar
     for (int i = 0; i < E_FIELDS; i++) fields[i] = JS_UNDEFINED;
     bool ok = true;
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]) && ok; i++) {
-        JSValue v = JS_GetPropertyStr(ctx, argv[0], kMembers[i].name);
+        JSValue v = d_dictionary_get(ctx, argv[0], kMembers[i].name);
         if (JS_IsException(v)) { ok = false; break; }
         if (JS_IsUndefined(v)) {
             JS_ThrowTypeError(ctx, "IntersectionObserverEntryInit needs %s", kMembers[i].name);

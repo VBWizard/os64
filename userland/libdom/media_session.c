@@ -93,7 +93,7 @@ static int freeze(JSContext *ctx, JSValueConst object, const char *const *names,
 static JSValue string_member(JSContext *ctx, JSValueConst dict, const char *name, const char *fallback, bool required,
                              const char *what)
 {
-    JSValue v = JS_IsUndefined(dict) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, dict, name);
+    JSValue v = JS_IsUndefined(dict) ? JS_UNDEFINED : d_dictionary_get(ctx, dict, name);
     if (JS_IsException(v)) return v;
     if (JS_IsUndefined(v)) {
         if (required) return JS_ThrowTypeError(ctx, "%s needs its %s", what, name);
@@ -220,7 +220,7 @@ static JSValue metadata_constructor(JSContext *ctx, JSValueConst new_target, int
      * title; then the constructor's steps resolve the artwork. */
     JSValue album = string_member(ctx, init, "album", "", false, "MediaMetadata");
     JSValue artist = JS_IsException(album) ? JS_EXCEPTION : string_member(ctx, init, "artist", "", false, "MediaMetadata");
-    JSValue art_given = JS_IsException(artist) || JS_IsUndefined(init) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, init, "artwork");
+    JSValue art_given = JS_IsException(artist) || JS_IsUndefined(init) ? JS_UNDEFINED : d_dictionary_get(ctx, init, "artwork");
     JSValue raw = JS_IsException(artist) || JS_IsException(art_given) ? JS_EXCEPTION
                 : JS_IsUndefined(art_given) ? JS_NewArray(ctx) : images_read(dom, ctx, art_given);
     JS_FreeValue(ctx, art_given);
@@ -299,7 +299,7 @@ static int action_index(const char *text)
  * infinities, as a WebIDL double does. */
 static int position_member(JSContext *ctx, JSValueConst dict, const char *name, bool restricted, double *out)
 {
-    JSValue v = JS_GetPropertyStr(ctx, dict, name);
+    JSValue v = d_dictionary_get(ctx, dict, name);
     if (JS_IsException(v)) return -1;
     if (JS_IsUndefined(v)) return 0;
     int done = JS_ToFloat64(ctx, out, v);
@@ -364,9 +364,10 @@ static JSValue session_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         uint32_t script = 0;
         if (!clear) {
             if (!d_scheduled_capture(dom, ctx, argv[1], &callback)) return JS_EXCEPTION;
-            /* A handler that can never run (d_capture_retired) is kept, as
-             * Chrome keeps it, and its call refused (d_scheduled_call). */
-            if (!d_require_active(dom, ctx) ||
+            /* A handler that can never run (d_capture_retired), or one a
+             * retired window's session is given, is kept, as Chrome keeps
+             * it, and its call refused (d_scheduled_call). */
+            if (d_owner_look(dom, ctx).is == D_OWNER_THROWN ||
                 (script = d_callback_record(dom, ctx, argv[1], &owner)) == D_SCRIPT_FAILED) {
                 d_scheduled_clear(dom, &callback);
                 return JS_EXCEPTION;

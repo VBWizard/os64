@@ -2336,18 +2336,17 @@ static size_t r_live(void)
     return n;
 }
 // Once the walked document has joined a group as a later member, the first
-// member's pin borrows its retirements too: held, it protects what the walk
-// retired after the walk's version at `walk_first_pin_version` (0 for a pin
-// held across the join, which the join puts below everything).
+// member pins and unpins beside it. Nothing ever leaves the first member for
+// the walked document, so that pin protects none of the walk's retirements
+// (libhtml core.c, Pins and retirement).
 static bool walk_first_pin_held;
-static uint64_t walk_first_pin_version;
 static void r_collect(Snapshot *snaps, size_t nsnaps, uint64_t version, const uint64_t *pin_versions)
 {
     for (int i = 0; i < nall; i++) {
         R *r = all[i];
         if (!r->real || !r->candidate || r->parent || r->host || r_held(r)) continue;
         if (!r->retired_at) r->retired_at = version + (r->deferred ? 1 : 0);
-        bool protected = walk_first_pin_held && walk_first_pin_version < r->retired_at;
+        bool protected = false;
         for (size_t j = 0; j < nsnaps; j++)
             protected |= snaps[j].pin && pin_versions[j] < r->retired_at;
         if (!protected) r_forget(r);
@@ -2401,17 +2400,13 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
             check(joined && first && !os64_html_group_add(joined, first, 0), "step %u: the first member joins", step);
             first_pin = os64_html_pin(first);
             walk_first_pin_held = true;
-            walk_first_pin_version = 0;
             check(!os64_html_group_add(joined, doc, 1), "step %u: the walked document joins as a later member", step);
             // A pin held across the join holds every unit retired before it.
             for (size_t i = 0; i < H_ARRAY(snaps); i++)
                 if (snaps[i].pin) pin_versions[i] = 0;
         } else if (joined && !pick(16)) {
             if (walk_first_pin_held) os64_html_unpin(first, first_pin);
-            else {
-                first_pin = os64_html_pin(first);
-                walk_first_pin_version = os64_html_version(doc);
-            }
+            else first_pin = os64_html_pin(first);
             walk_first_pin_held = !walk_first_pin_held;
             r_collect(snaps, H_ARRAY(snaps), os64_html_version(doc), pin_versions);
         }
@@ -2693,8 +2688,8 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
                 pinned = true;
                 snapshot_check(&snaps[i], step);
             }
-        if (!pinned && !walk_first_pin_held)
-            check(os64_html_retired_bytes(doc) == 0, "step %u: bytes retired with no pin held", step);
+        if (!pinned)
+            check(os64_html_retired_bytes(doc) == 0, "step %u: bytes retired with no pin of its own held", step);
         if (joined)
             check(group_stamps_in_epoch(joined), "step %u (%s): a stamp past the group's epoch", step, did);
     }
@@ -3678,6 +3673,8 @@ static void t_reclaim_rules(void)
 #include "test_html_changes.inc"
 #include "test_html_ranges.inc"
 #include "test_html_ownership.inc"
+#include "test_html_pins_model.inc"
+#include "test_html_take_back.inc"
 #include "test_html_made.inc"
 #include "test_html_arrival.inc"
 #include "test_html_reopen.inc"
@@ -3708,10 +3705,20 @@ int main(int argc, char **argv)
         t_ownership_later_borrowers();
         t_ownership_adoption();
         t_ownership_templates();
+        t_pins_cases();
+        t_pins_model(1, 8, 2000);
+        t_take_back();
         printf("html ownership: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
 #ifdef HTML_RECLAIM_TEST
+    // --pins-model FIRST SEEDS STEPS: the pin rule's walk alone, seed after seed.
+    if (argc == 5 && !strcmp(argv[1], "--pins-model")) {
+        t_pins_model((uint32_t)strtoul(argv[2], NULL, 0), (unsigned)strtoul(argv[3], NULL, 0),
+                     (unsigned)strtoul(argv[4], NULL, 0));
+        printf("html pins model: %zu checks, %zu failed\n", checks_run, checks_failed);
+        return checks_failed ? 1 : 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--reclaim-cost")) {
         t_reclaim_cost();
         printf("html reclamation cost: %zu checks, %zu failed\n", checks_run, checks_failed);
@@ -3757,6 +3764,7 @@ int main(int argc, char **argv)
         t_reclaim_churn(216000, 0);
         t_reclaim_churn(216000, 1);
         t_reclaim_churn(216000, 2);
+        t_pins_model(1, 16, 2000);
         printf("html reclamation: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
@@ -3766,6 +3774,7 @@ int main(int argc, char **argv)
         t_ownership_later_borrowers();
         t_ownership_adoption();
         t_ownership_templates();
+        t_take_back();
         t_validity();
         t_structure();
         t_templates();

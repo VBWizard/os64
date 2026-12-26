@@ -79,19 +79,19 @@ static char *modern_chain_shape(DomFixture *f)
         "document.createElement('a'),document.createElement('script'),holder.firstChild,holder.firstChild.firstChild,"
         "document.createTextNode('t'),document.createComment('c'),document.createDocumentFragment(),"
         "document.doctype,document.implementation,document.implementation.createHTMLDocument('')];"
-        "var row=/(^constructor$|^isPointInFill$|^SVG_ZOOMANDPAN_|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
+        "var row=/(^constructor$|^(isPointInFill|getBBox|createSVGRect|createSVGPoint)$|^SVG_ZOOMANDPAN_|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
         "|^defaultView$|^(willValidate|validity|validationMessage|checkValidity|reportValidity|setCustomValidity)$"
         "|^(valueAsNumber|valueAsDate|stepUp|stepDown)$"
         "|^(text|link|vLink|aLink|bgColor|background|onpopstate|onhashchange|ononline|onoffline|onlanguagechange"
         "|onmessage|onmessageerror|onunhandledrejection|onrejectionhandled)$"
-        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel"
+        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|pointerrawupdate|animationstart|animationend|animationiteration|animationcancel"
         "|transitionrun|transitionstart|transitionend|transitioncancel"
         "|webkitanimationstart|webkitanimationend|webkitanimationiteration|webkittransitionend)$"
         /* MEMBERS.md's slice 3: the uncounted handler types (event.c's kUncounted) */
         "|^on(beforeinput|beforematch|beforetoggle|cancel|close|command|contentvisibilityautostatechange|contextlost"
         "|contextmenu|contextrestored|cuechange|dblclick|drag|dragend|dragenter|dragleave|dragover|dragstart|drop"
         "|formdata|scrollend|securitypolicyviolation|select|selectstart|selectionchange|toggle|wheel|copy|cut|paste"
-        "|pointerrawupdate|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload|pagehide|pageshow"
+        "|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload|pagehide|pageshow"
         "|storage|unload|gamepadconnected|gamepaddisconnected|pagereveal|pageswap|devicemotion|deviceorientation"
         "|encrypted|waitingforkey|enterpictureinpicture|leavepictureinpicture)$"
         "|^on(loadstart|progress|suspend|abort|emptied|stalled|loadedmetadata|loadeddata|canplay|canplaythrough|playing|waiting|seeking|seeked|ended|durationchange|timeupdate|play|pause|ratechange|volumechange)$"
@@ -368,12 +368,22 @@ static void dom_modern_cases(void)
         "assert(String(new MouseEvent('x'))==='[object MouseEvent]');"
         "var u=new UIEvent('u');assert(u.view===null&&u.detail===0&&u.which===0&&!u.bubbles,'UIEvent defaults');"
         "u=new UIEvent('u',{bubbles:true,view:window,detail:2**32+5,which:7});"
-        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===7,'UIEventInit');"
+        /* UIEventInit's which is never read: which is a mouse event's
+         * button plus one, a KeyboardEvent's keyCode, any other's 0 (Chrome
+         * 159: kit frames-f3/click T5_STATE.md § 1d). */
+        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===0,'UIEventInit');"
+        "assert(new KeyboardEvent('k',{which:7}).which===0&&new KeyboardEvent('k',{keyCode:9,which:7}).which===9&&"
+        "new KeyboardEvent('k',{charCode:5}).which===0&&new FocusEvent('f',{which:7}).which===0&&"
+        "new InputEvent('i',{which:7}).which===0&&new CompositionEvent('c',{which:7}).which===0,"
+        "'which: the keyCode, else 0');"
         "throws(()=>new UIEvent('u',{view:{}}),'a view is a window');throws(()=>new UIEvent('u',{view:document}));"
         "throws(()=>new UIEvent(),'a type');"
         "var m=new MouseEvent('m');"
         "assert(m.screenX===0&&m.clientX===0&&m.pageX===0&&m.button===0&&m.buttons===0&&m.relatedTarget===null&&"
-        "!m.ctrlKey&&m.which===0&&m.detail===0,'MouseEvent defaults');"
+        /* which is the button plus one (Chrome 159: kit frames-f3/click
+         * DESIGN_STATE.md § C1.D, new MouseEvent('mouseover') reads 1) */
+        "!m.ctrlKey&&m.which===1&&m.detail===0,'MouseEvent defaults');"
+        "assert(new MouseEvent('m',{which:7,button:2}).which===3,'a MouseEvent\\'s which is never its own');"
         "m=new MouseEvent('m',{clientX:1.5,clientY:-2,screenX:7,screenY:8,button:65537,buttons:-1,ctrlKey:true,"
         "modifierCapsLock:true,relatedTarget:document.body,detail:3});"
         "assert(m.clientX===1.5&&m.x===1.5&&m.clientY===-2&&m.pageX===1.5&&m.pageY===-2&&m.screenX===7&&"
@@ -388,7 +398,7 @@ static void dom_modern_cases(void)
         "var at=document.createAttribute('a');assert(new FocusEvent('f',{relatedTarget:at}).relatedTarget===at);"
         "var et=new EventTarget();assert(new FocusEvent('f',{relatedTarget:et}).relatedTarget===et,'a plain target');"
         "var order=[],init=new Proxy({},{get(t,k){if(typeof k==='string')order.push(k)}});new MouseEvent('m',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,altKey,ctrlKey,metaKey,modifierAltGraph,"
+        "assert(order.join()==='bubbles,cancelable,detail,view,altKey,ctrlKey,metaKey,modifierAltGraph,"
         "modifierCapsLock,modifierFn,modifierFnLock,modifierHyper,modifierNumLock,modifierScrollLock,modifierSuper,"
         "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,movementX,movementY,relatedTarget,"
         "screenX,screenY',"
@@ -397,7 +407,7 @@ static void dom_modern_cases(void)
         "assert(order.slice(order.indexOf('shiftKey')).join()==='shiftKey,charCode,code,isComposing,key,keyCode,location,"
         "repeat','KeyboardEventInit\\'s own, in order: '+order.join());"
         "order.length=0;new InputEvent('i',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,data,dataTransfer,inputType,isComposing,targetRanges',"
+        "assert(order.join()==='bubbles,cancelable,detail,view,data,dataTransfer,inputType,isComposing,targetRanges',"
         "'InputEventInit\\'s: '+order.join());"
         "var k=new KeyboardEvent('k',{key:'q',code:'KeyQ',location:3,repeat:true,isComposing:true,charCode:113,"
         "keyCode:81,which:81,shiftKey:true});"
@@ -453,10 +463,21 @@ static void dom_modern_cases(void)
         "form.addEventListener('submit',e=>{got.push(e);e.preventDefault()});"
         "btn.click();assert(got.length===2&&got[0]instanceof MouseEvent&&got[0].view===window&&got[0].detail===0&&"
         "!got[0].isTrusted,'click() is a MouseEvent');"
-        "assert(got[1]instanceof SubmitEvent&&got[1].submitter===btn&&!got[1].isTrusted,"
-        "'its submission\\'s submitter is the button');"
-        "form.requestSubmit();assert(got.length===3&&got[2].submitter===null,'requestSubmit() has none');"
-        "form.requestSubmit(btn);assert(got[3].submitter===btn,'requestSubmit(button)\\'s is the button');"
+        /* Chrome 159 (kit frames-f3/click, the c1c capture's T2 rows) */
+        "assert(got[0].pointerId===-1&&got[0].pointerType===''&&!got[0].isPrimary&&got[0].which===1,"
+        "'click()\\'s pointer: id -1, no type, not primary, which 1');"
+        /* Chrome 159 (kit frames-f3/click, chrome_c1_submit.txt): the
+         * submission's SubmitEvent is trusted whoever asked (its composed is
+         * read where shadow trees make it a member: test_dom_events.inc's
+         * ui-host-chrome.js). */
+        "assert(got[1]instanceof SubmitEvent&&got[1].submitter===btn&&got[1].isTrusted,"
+        "'its submission\\'s submitter is the button, trusted');"
+        "form.requestSubmit();assert(got.length===3&&got[2].submitter===null&&got[2].isTrusted,"
+        "'requestSubmit() has none, trusted');"
+        "form.requestSubmit(btn);assert(got[3].submitter===btn&&got[3].isTrusted,"
+        "'requestSubmit(button)\\'s is the button, trusted');"
+        "var resets=[];form.addEventListener('reset',e=>resets.push(e.isTrusted+' '+e.bubbles));"
+        "form.reset();assert(resets.join()==='true true','form.reset()\\'s reset is trusted: '+resets);"
         /* DOM § 2.9: a MouseEvent click a script dispatches activates its
          * target, or the nearest ancestor that has an activation behaviour. */
         "var sp=btn.appendChild(document.createElement('span'));got.length=0;"
@@ -471,8 +492,13 @@ static void dom_modern_cases(void)
         "var box=document.createElement('input');box.type='checkbox';form.append(box);var heard=[];"
         "box.addEventListener('click',e=>heard.push('click:'+box.checked));"
         "box.addEventListener('input',()=>heard.push('input'));box.addEventListener('change',()=>heard.push('change'));"
+        "var made=[];for(var t of ['input','change'])box.addEventListener(t,e=>made.push(e.type+' '+e.isTrusted));"
         "box.dispatchEvent(new MouseEvent('click'));"
         "assert(box.checked&&heard.join()==='click:true,input,change','pre-activation, then input and change: '+heard);"
+        /* Chrome 159 (kit frames-f3/click, the c1 capture's T6 rows): the
+         * events a script's click makes a checkbox fire are trusted (their
+         * composed: test_dom_events.inc's ui-host-chrome.js). */
+        "assert(made.join()==='input true,change true','its input and change are trusted: '+made);"
         "heard.length=0;box.addEventListener('click',e=>e.preventDefault(),{once:true});"
         "box.dispatchEvent(new MouseEvent('click',{cancelable:true}));"
         "assert(box.checked&&heard.join()==='click:false','a cancelled click puts the box back: '+heard);"

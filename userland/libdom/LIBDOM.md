@@ -37,7 +37,13 @@ The DOM host's `names` part sweeps every function a page can reach from
 the global for its name, and checks the lengths of those it lists:
 Chrome's for the Navigator's members and the functions the reference
 prints, and Chrome 159's for the ones libdom had wrong
-(`tools/test_dom_names.inc`).
+(`tools/test_dom_names.inc`). An operation `d_method` defines is
+writable, enumerable and configurable, as WebIDL defines a regular, static
+and namespace operation and as Chrome 159 has each kind, the window's and
+a worker scope's own included, so a for-in over the window or an element
+lists them; one standing in for a language built-in
+(`Function.prototype.toString` under the Chrome agent) is
+`d_language_method_held`'s, not enumerable, as ECMAScript's are.
 
 The cluster wrapper cache maps a native node to one strongly retained JS
 object. Native creation metadata selects its prototype realm even when its
@@ -819,7 +825,10 @@ JavaScript MIME essences, `module`, `importmap`; a type is trimmed only to
 be asked whether it is JavaScript's, so `type=" module "` is none of
 them), and every caller asks it. ALREADY
 STARTED is a held node in the binding's table: `os64_dom_script_start` marks
-a script the host runs, a script innerHTML parses is born started, and a
+a script the host runs, and a script of another document of the lifetime
+group that the host's parser stopped at after a script moved it there
+(HTML's prepare ends at "the parser document is not the element's"), which
+then never runs; a script innerHTML parses is born started, and a
 clone of a started script is started. When a verb connects a classic,
 module or import map script that has not started (an `appendChild` of a
 `createElement('script')`), the binding marks it and tells the host through
@@ -1005,8 +1014,12 @@ the end and fires `readystatechange` (interactive), `DOMContentLoaded` and
 `readystatechange` (complete) at the document before it returns, and no
 `load`: Firefox's order, and the binding follows Firefox where it and the
 standard differ. The writer is the record of the binding whose arena holds
-the document, whichever window's method was called; a binding that has
-departed or drained refuses with nothing touched, and a write to ANOTHER
+the document, whichever window's method was called. A retired binding (a
+removed frame's) still serves it, opened, written and closed as while the
+frame lived, as Chrome does, and what it opens after departure is freed
+when the cluster drains or the binding is freed; a closed or recovering
+binding throws. An XML document throws InvalidStateError from all four
+before anything else is asked, whoever owns it. A write to ANOTHER
 window's own document throws InvalidStateError (that window's methods
 write it). A write's text is handed over as QuickJS holds it, so a stream
 of small ASCII writes allocates nothing in the binding or the parser's
@@ -1708,9 +1721,13 @@ has but `SVGElement`, which `classic.c` makes and which is the rows' root.
   tag names in HTML text (`clippath` is `clipPath`); `createElementNS`
   takes the name as given.
 - **What else hangs on a row.** A row's prototype is reachable by name
-  (`d_name_only_prototype`), which is how `svg_geometry.c` puts
-  `isPointInFill` on SVGGeometryElement's: such a member lives in the
-  file of the feature that makes it work, on a row of the table.
+  (`d_name_only_prototype`), which is how `svg_geometry.c` puts SVG's
+  geometry members on their rows (`isPointInFill` on SVGGeometryElement's,
+  for one): such a member lives in the file of the feature that makes it
+  work, on a row of the table. A value interface given
+  members makes its objects as a class whose prototype is its row's
+  (`JS_SetClassProto`), so `instanceof`, the tag and the census stay the
+  row's.
 - **The census** names a row as it names every constructor on window
   (§ The member census): its prototype as `SVGCircleElement.x`, its
   interface as `SVGCircleElement::x`. A read on an element interface's
@@ -1822,7 +1839,12 @@ Timing's `mark`, `measure` (the L3 dictionary too), the entry lists and
 `clearMarks`/`clearMeasures`, `detail` a structured clone (§ P2b's rows;
 DataCloneError for what one refuses); the legacy `timing` and `navigation` objects
 and a `navigation` entry, which read the host's milestones whenever asked.
-The entry buffer is an engine object with no prototype that no page is
+A window's `memory` is a new MemoryInfo at each read (its prototype the
+realm's, with no interface object) holding the runtime's
+`os64_js_heap_used`, `os64_js_heap_bytes` and `os64_js_heap_limit`,
+a sample kept by the cluster and repeated for 50 ms on the host's clock,
+so every member reads one sample; a retired member's read is timed by a
+live member's clock, and with none live each read takes its own. The entry buffer is an engine object with no prototype that no page is
 handed, counted in C. Nothing else is recorded. `performance` and
 `screen.orientation` are plain event targets (§ Events).
 
@@ -2051,7 +2073,9 @@ QuotaExceededError), and
 `/dev/random`), written into the binding's scratch and copied into the
 array only when the host says every one is there: a host that refuses, or
 has no hook, is an OperationError, and the page never gets zeros or a
-short fill as randomness. A view is told by its class, and its buffer and
+short fill as randomness. A retired window's bytes are a live member of
+its cluster's host's, as Chrome fills for a removed frame
+(`d_crypto_entropy`). A view is told by its class, and its buffer and
 the buffer's resizability are read through the engine's own getters, taken
 before any page ran (a resizable buffer's view keeps the length it was made
 with in the engine's books, so it could not be filled whole), so nothing
@@ -2097,8 +2121,8 @@ and why an argument's buffer is read where it lies rather than copied. The BearS
 calls are linked into libdom.so privately (`library.mk`'s `LIBDOM_BEARSSL`,
 the same files `tools/subtle_bearssl.sh` lists for the host harnesses), so
 libtls.so exports nothing new. Its interfaces' members, and Crypto's, have
-WebIDL's shape (`d_idl_members`: operations enumerable, accessors named
-"get x"). `tools/test_subtle_core_host.sh` holds the core to FIPS 180-2's,
+WebIDL's shape (operations enumerable, as `d_method` makes them;
+accessors named "get x" by `d_idl_members`). `tools/test_subtle_core_host.sh` holds the core to FIPS 180-2's,
 NIST SP 800-38A's, the GCM paper's, RFC 4231's, RFC 3394's, RFC 5869's,
 RFC 6070's, RFC 6979's and RFC 5903's vectors and WPT's EC key fixtures; WPT's WebCryptoAPI holds the binding (`tools/wpt/expected/WebCryptoAPI.txt`).
 
@@ -2166,7 +2190,8 @@ and `d_origin_binding` for a question of origin, which a retired realm
 still answers until its page goes. `member_access` asks the second, so a
 retired caller is judged by its origin alone; each act it then reaches asks
 its own gate (`location_member`, `d_window_post_message`, the opened
-window's handle, the members' `d_require_active`).
+window's handle, the owner's door each member asks, `d_owner_live`, or
+`d_owner_look` for a member that goes on as a live window's).
 
 ### The media row
 

@@ -40,6 +40,7 @@ typedef struct {
      * are told apart (shadow.c's reported assignments). */
     uint32_t ordinal, serial;
 } HMeta;
+/* HMeta.flags' bits. The field is full: the next flag widens it. */
 #define H_NODE_PACKED 1u
 #define H_NODE_EMBEDDED 2u
 #define H_NODE_PENDING 4u
@@ -47,6 +48,7 @@ typedef struct {
 #define H_NODE_RETIRED 16u /* unheld candidate with its retirement stamp fixed */
 #define H_NODE_WAIT 64u    /* queued for an older snapshot to leave */
 #define H_NODE_FRESH 32u   /* detachment completed at the storage epoch */
+#define H_NODE_LINKED 128u /* has had a parent: no longer the node its maker made */
 static inline HMeta *h_meta(const HNode *n) { return (HMeta *)(n + 1); }
 /* A node slot on its arena's free list (HDoc.free_nodes) is POISONED in a
  * build with AddressSanitizer, all of it but the `next` that links the list.
@@ -109,7 +111,9 @@ struct HDoc {
      * what a reader can see, and once in each call of a parser that parses
      * anything. Pins store the separate group epoch (the local revision for
      * an ungrouped arena); zero marks a free slot. `retired` holds this
-     * arena's replaced blocks that a group snapshot may still point at. */
+     * arena's replaced blocks that a snapshot may still point at, each
+     * judged against the pins of the document it was retired from and
+     * every member's widened pins (d_retirement_held). */
     uint64_t version;
     /* The moves of `version` that a STATE change of the focus bits alone
      * made (os64_html_version_beyond_focus). */
@@ -118,6 +122,12 @@ struct HDoc {
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
     size_t retired_bytes;
+    /* An epoch past every pin this document held when a node a pin could
+     * have read last left it for another member (d_left), zero while none
+     * has. A pin of this
+     * document below it may be borrowing what is now another member's, so
+     * it holds that member's retirements too (d_retirement_held). */
+    uint64_t left_at;
     size_t records;     /* live form_owner records: a move with none skips its walk */
     /* Owned HTML inputs with an unnamespaced form attribute, including
      * detached nodes and template contents. Zero rules out explicit owners;
@@ -231,7 +241,13 @@ static inline HDoc *d_node_document_owner(const HNode *n)
 void d_ranges_adopted(HDoc *from, HDoc *to);
 void d_document_walk(HNode *root, HNode *document);
 void d_version_advance(HDoc *d);
-bool d_pinned_below(const HDoc *d, uint64_t epoch);
+/* Whether a pin may still be borrowing what was retired at epoch `stamp`
+ * from `from`, the document whose tree held it (core.c, Pins and
+ * retirement). */
+bool d_retirement_held(const HDoc *from, uint64_t stamp);
+/* A node has left `from`'s tree for another member's: every pin `from`
+ * holds now may be borrowing it (core.c, Pins and retirement). */
+void d_left(HDoc *from);
 _Static_assert(offsetof(HDoc, root_meta) == offsetof(HDoc, root) + sizeof(HNode) &&
                offsetof(HDoc, html_meta) == offsetof(HDoc, html) + sizeof(HNode),
                "an embedded node's private word must sit where h_word looks for it");
@@ -535,6 +551,9 @@ extern size_t h_reclaim_visits; /* host-only cost probe, absent from target buil
 /* The highest pin or block stamp of an arena (host-only, for the cases that
  * hold a group's stamps to its epoch). */
 uint64_t h_stamp_max(const HDoc *d);
+/* Each block on an arena's `retired` list, with the document it was retired
+ * from and its stamp (host-only, for the pin model's precision check). */
+void h_retired_each(const HDoc *d, void (*visit)(const HDoc *from, uint64_t stamp, void *context), void *context);
 #endif
 void d_unpin_collect(HDoc *d);
 void d_ref(HDoc *d, const HNode *node, bool parser, bool add);
@@ -576,8 +595,9 @@ void h_fragment_start(os64_html_parser_t *p);
  * until the last such pin lets go. Call it after d_version_advance. */
 void d_retire(HDoc *d, void *ptr);
 /* One more character on a TEXT node, which a snapshot taken between two
- * calls of the parser may be reading (core.c). */
-bool h_text_put(os64_html_parser_t *p, HNode *n, uint32_t cp);
+ * calls of the parser may be reading (core.c). Its bytes grow in arena `d`,
+ * the member whose node it is. */
+bool h_text_put(os64_html_parser_t *p, HDoc *d, HNode *n, uint32_t cp);
 /* Parse what is waiting, as far as the next stop (core.c). */
 void h_pump(os64_html_parser_t *p);
 /* UTF-8 as the Encoding Standard decodes it, and no NUL: the rule for text a
@@ -599,6 +619,9 @@ void h_moving(os64_html_parser_t *p);
  * with `d_parted`, naming the root of the tree the node began in
  * (`d_root`, asked before the move). */
 int64_t d_place(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps);
+/* The verbs' insertion test (os64_html_validate_insert), its walks counted
+ * in *steps. */
+int64_t d_may_insert(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps);
 void d_unlink(HDoc *d, HNode *node, uint64_t *steps);
 HNode *d_root(HNode *n, uint64_t *steps);
 void d_parted(HDoc *d, HNode *moved, HNode *old_root, uint64_t *steps);
@@ -621,8 +644,12 @@ typedef struct {
     HNode *from, *from_prev, *from_next; /* the parent a moved node left, its siblings there */
     HNode *first;                        /* a fragment's children: the first, how many */
     size_t count;
+    HNode *adopted_from;                 /* told as the change's adopted_from (html.h) */
 } HSeen;
 void d_seen(const HDoc *d, HNode *parent, HNode *node, HNode *before, HSeen *seen);
+/* `was`, the document a node belonged to before a placement under `parent`
+ * adopted it, when it is not the parent's document; NULL when it is. */
+HNode *d_adopted_from(const HNode *was, const HNode *parent);
 void d_tell_placed(HDoc *d, HNode *parent, HNode *node, HNode *before, HNode *replaced,
                    const HSeen *seen, bool log);
 void d_tell_removed(HDoc *d, HNode *parent, HNode *node, HNode *prev, HNode *next, bool log);
@@ -681,6 +708,8 @@ static inline HNode *h_adjusted_current(os64_html_parser_t *p)
     return p->fragment_context && p->stack.n == 1 ? (HNode *)p->fragment_context
                                                 : h_current(p);
 }
+/* The document the parser's new nodes are born into (h_node). */
+const HNode *h_birth_document(const os64_html_parser_t *p);
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind);
 void h_detach(HDoc *d, HNode *n);
 void h_unlink(HDoc *d, HNode *n);

@@ -80,7 +80,7 @@ static int rect_dictionary(JSContext *ctx, int argc, JSValueConst *argv, double 
     static const int kOrder[] = {R_HEIGHT, R_WIDTH, R_X, R_Y};
     for (int j = 0; j < 4; j++) {
         int i = kOrder[j];
-        JSValue v = JS_GetPropertyStr(ctx, argv[0], kNames[i]);
+        JSValue v = d_dictionary_get(ctx, argv[0], kNames[i]);
         if (JS_IsException(v)) return -1;
         int status = JS_IsUndefined(v) ? 0 : JS_ToFloat64(ctx, &out[i], v);
         JS_FreeValue(ctx, v);
@@ -184,7 +184,7 @@ static JSValue client_rects(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (node == NULL) return JS_EXCEPTION;
     if (node->kind != OS64_HTML_ELEMENT) return JS_ThrowTypeError(ctx, "Geometry requires an element");
     os64_dom_geometry_t box;
-    if (!d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box)) return JS_EXCEPTION;
+    if (d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN) return JS_EXCEPTION;
     JSValue list = JS_NewObjectClass(ctx, (int)os64_js_class_id(&list_slot));
     if (JS_IsException(list)) return list;
     uint32_t length = box.boxed ? 1 : 0;
