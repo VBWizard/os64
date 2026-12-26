@@ -114,6 +114,8 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict)
     case WAY_FRAME_LOCAL_REFUSED:   return "local-file-under-web-page";
     case WAY_FRAME_RECURSION:       return "recursion";
     case WAY_FRAME_UNSUPPORTED:     return "unsupported-scheme";
+    case WAY_FRAME_DATA:            return "data-address";
+    case WAY_FRAME_BLOB:            return "blob-address";
     }
     return "unknown";
 }
@@ -224,6 +226,10 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
             return WAY_FRAME_RECURSION;
     if (os64_streq(scheme, "javascript"))
         return WAY_FRAME_JAVASCRIPT;
+    if (os64_streq(scheme, "data"))
+        return WAY_FRAME_DATA;
+    if (os64_streq(scheme, "blob"))
+        return WAY_FRAME_BLOB;
     // A file is LOCAL only under documents that are each positively local,
     // their address present and a file's, and whose origin is no web
     // page's; anything the caller did not say counts against it.

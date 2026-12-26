@@ -363,6 +363,16 @@ const char *way_accept_compose(const char *pages, const char *pictures, char *ou
 // reply to a POST.
 typedef enum { WAY_BODY_HTML = 0, WAY_BODY_TEXT, WAY_BODY_IMAGE, WAY_BODY_MEDIA } way_body_t;
 
+// That judgement, of a media type alone, for way_open's head and for a body
+// a face reads from memory (a frame's data: or blob: document): `type`
+// lowercased, parameters off, as libfetch hands it; "" or text/html or
+// application/xhtml+xml is HTML; text/* and the application/ types that
+// are text in all but name (JSON, JavaScript, XML) are TEXT; a type
+// `pictures` names IMAGE and one `sounds` names MEDIA (each an Accept-style
+// list, NULL for none), neither for a reply to a POST (`posted`). False,
+// `*body` untouched, for anything else: no page.
+bool way_body_of_type(const char *type, const char *pictures, const char *sounds, bool posted, way_body_t *body);
+
 // The head, COPIED out of the fetch: os64_fetch_head_t is storage inside
 // the fetch and dies with it, and the note is written from the head after
 // the fetch is closed, on another thread.
