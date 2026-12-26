@@ -24235,6 +24235,8 @@ int main(void)
         svg_measure_limit_cases();
         svg_measure_key_cases();
         svg_measure_stream_cases();
+        svg_ctm_cases();
+        svg_out_cases();
         frames_svg_measure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"SVG: released text context");
@@ -24572,6 +24574,8 @@ int main(void)
     svg_measure_limit_cases();
     svg_measure_key_cases();
     svg_measure_stream_cases();
+    svg_ctm_cases();
+    svg_out_cases();
     geometry_pseudo_cases();
     geometry_body_cases();
     geometry_shadow_cases();

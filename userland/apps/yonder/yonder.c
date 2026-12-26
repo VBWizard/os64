@@ -30721,14 +30721,51 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     }
 }
 
-// getBBox's, getComputedTextLength's and the per-character members'
-// provider: the box, a text's length and its characters, from the page's
+// getScreenCTM's place on the page, into `m->chain`: the chain to the
+// root's content box, that box's corner where the page paints it (through
+// every transform drawn on the root and its ancestors, moved by every
+// scroll), in CSS pixels of the document's viewport. `p`'s view is where
+// its own tree is scrolled to; a page read from the tree measured beside
+// it is read unscrolled. Read at each read, since a scroll makes no new
+// table; what is not rendered stays identity.
+static svg_status_t svg_screen(const Page *p, const flow_tree_t *tree, uint32_t zoom, yonder_svg_ctm_t *m)
+{
+    const flow_box_t *rb = m->root != NULL ? flow_box_for(tree, m->root) : NULL;
+    if (rb == NULL)
+        return SVG_OK;
+    flow_point_t scroll = tree == p->tree ? page_scroll(p) : (flow_point_t){0, 0};
+    double place[6], z = (zoom != 0 ? zoom : 1000) / 1000.0;
+    if (!flow_box_doc_map(rb, scroll, place))
+        return SVG_LIMIT;
+    // The content box's corner and the chain's CSS pixels in the box's own
+    // device pixels, then taken out to the view's, then back to CSS pixels.
+    const double *c = m->chain;
+    double inner[6] = {z * c[0], z * c[1], z * c[2], z * c[3], z * c[4] + rb->content.x, z * c[5] + rb->content.y};
+    double out[6] = {
+        place[0] * inner[0] + place[2] * inner[1],
+        place[1] * inner[0] + place[3] * inner[1],
+        place[0] * inner[2] + place[2] * inner[3],
+        place[1] * inner[2] + place[3] * inner[3],
+        place[0] * inner[4] + place[2] * inner[5] + place[4] - scroll.x,
+        place[1] * inner[4] + place[3] * inner[5] + place[5] - scroll.y,
+    };
+    for (int i = 0; i < 6; i++) {
+        m->chain[i] = out[i] / z;
+        if (!isfinite(m->chain[i]))
+            return SVG_LIMIT;
+    }
+    return SVG_OK;
+}
+
+// getBBox's, getComputedTextLength's, the per-character members' and
+// getCTM's and getScreenCTM's provider: the box, a text's length, its
+// characters and the matrices, from the page's
 // current layout, through the Page's measure scenes (svg.h), made at its
 // first measuring read and charged to its SVG ledger; a text is laid out
 // with the page's fonts, as its inline drawing is, and the glyph cache is
 // neither asked nor made, since a measure places no glyph. A frame with
-// nothing laid out draws nothing and answers zeros and no characters, as
-// its fill query answers false.
+// nothing laid out draws nothing and answers zeros, no characters and
+// identity, as its fill query answers false.
 static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_node_t *node,
                                                  const os64_dom_svg_query_t *query,
                                                  const os64_geometry_memory_t *memory, bool (*cancelled)(void *),
@@ -30736,7 +30773,7 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
                                                  os64_dom_geometry_stats_t *cost)
 {
     const os64_html_document_t *doc = opaque;
-    *box = (os64_dom_svg_answer_t){.none = true, .at = -1};
+    *box = (os64_dom_svg_answer_t){.none = true, .at = -1, .matrix = {1, 0, 0, 1, 0, 0}};
     if (!os64_html_owns_node(doc, node))
         return OS64_GEOMETRY_BAD_ARGUMENT;
     flow_env_t env;
@@ -30759,12 +30796,20 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
     double answer[4], length = 0;
     yonder_svg_text_t text = {page_fonts_hinted, p, s_env.text, NULL};
     svg_status_t status;
-    if (query->ask == OS64_DOM_SVG_BOX) {
+    if (query->ask == OS64_DOM_SVG_CTM || query->ask == OS64_DOM_SVG_SCREEN) {
+        yonder_svg_ctm_t m;
+        status = yonder_svg_ctm(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node, memory, &text,
+                                cancelled, cancel_context, &m);
+        if (status == SVG_OK && query->ask == OS64_DOM_SVG_SCREEN)
+            status = svg_screen(p, tree, env.zoom, &m);
+        if (status == SVG_OK)
+            os64_memcpy(box->matrix, query->ask == OS64_DOM_SVG_CTM ? m.ctm : m.chain, sizeof(box->matrix));
+    } else if (query->ask == OS64_DOM_SVG_BOX) {
         status = yonder_svg_bbox(p->svg_measures, doc, env.cascade, tree, given, env.zoom, node, memory, &text,
                                  cancelled, cancel_context, answer, &length);
         if (status == SVG_OK)
             *box = (os64_dom_svg_answer_t){answer[0], answer[1], answer[2], answer[3], length, .none = true,
-                                           .at = -1};
+                                           .at = -1, .matrix = {1, 0, 0, 1, 0, 0}};
     } else {
         static const yonder_svg_ask_t asks[] = {
             [OS64_DOM_SVG_COUNT] = YONDER_SVG_COUNT, [OS64_DOM_SVG_CHAR] = YONDER_SVG_CHAR,
@@ -30781,7 +30826,7 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
         if (status == SVG_OK)
             *box = (os64_dom_svg_answer_t){c.extent[0], c.extent[1], c.extent[2], c.extent[3], c.length,
                                            {c.start[0], c.start[1]}, {c.end[0], c.end[1]}, (uint32_t)c.count,
-                                           c.none, (int32_t)c.at};
+                                           c.none, (int32_t)c.at, {1, 0, 0, 1, 0, 0}};
     }
     switch (status) {
     case SVG_OK:
