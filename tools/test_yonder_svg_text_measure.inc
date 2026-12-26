@@ -177,6 +177,12 @@ static void text_measure_box_cases(double a)
            near(s.box[1], t.box[1] - 10, 0.01));
     TextMeasure whole = text_measure("<text id=t x=10 y=50 font-size=20>H<tspan id=s dy=-10>HH</tspan></text>", "t");
     assert(near(whole.box[1], s.box[1], 0.01) && near(whole.box[3], h + 10, 0.01));
+    // A tspan's box is the union of all it holds: text, a tspan inside it,
+    // and text after, so it starts where its first character does.
+    TextMeasure o = text_measure("<text id=t x=10 y=50 font-size=20>H<tspan id=o>H<tspan id=i>HH</tspan>H</tspan>"
+                                 "</text>",
+                                 "o");
+    assert(o.status == SVG_OK && near(o.box[0], 10 + a, 0.4) && near(o.box[2], 4 * a, 0.5));
     // Spacing that goes back: one run's box covers where its pen went.
     TextMeasure back = text_measure("<text id=t x=100 y=50 font-size=20 letter-spacing=-20>HHH</text>", "t");
     assert(back.status == SVG_OK && back.length == 0 && back.box[2] > 0);

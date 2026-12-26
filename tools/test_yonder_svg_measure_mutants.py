@@ -172,7 +172,9 @@ mutants = [
     ('answer-hit-bottom-in', SVG, [('q->y < c->top + c->height', 'q->y <= c->top + c->height')], 'text'),
     ('answer-past-end-answered', SVG, [('q->index >= count) {', 'q->index > count) {')], 'text'),
     ('table-chars-at-zero', SVG, [('        l->base = nchars;', '        l->base = 0;')], 'text'),
-    ('table-chars-uncopied', SVG, [('            os64_memcpy(chars + l->base, l->chars, l->nchars * sizeof(*chars));\n', '')], 'text'),
+    ('table-chars-uncopied', SVG, [('        if (l->nchars)\n'
+                                    '            os64_memcpy(chars + l->base, l->chars, l->nchars * sizeof(*chars));\n', '')],
+     'text'),
     ('table-chars-uncharged', SVG, [('size_t bytes = kept * sizeof(MeasureEntry) + nchars * sizeof(TextChar);',
                                      'size_t bytes = kept * sizeof(MeasureEntry) + 0 * nchars * sizeof(TextChar);')], 'text'),
     ('table-text-first-zero', SVG, [('            entries[made].first = l->base;', '            entries[made].first = 0;')], 'text'),
