@@ -2399,6 +2399,14 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * it would have blocked goes on with the parse at once. */
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
+/* The first of HTML's prepare steps for a script a page's parser has read
+ * to its end, asked by the host before it does anything else with one:
+ * with no `async` attribute its `async` reads true from here, as in other
+ * browsers. False when it has no `src` and no text, or is of no script
+ * type: the host then does nothing with it and never marks it, and it runs
+ * if a script fills it, or connects it again, later. It needs no
+ * binding, so a host that has made none yet asks it too. */
+bool os64_dom_script_parsed(const os64_html_node_t *node);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
  * essence, before any `;` and without the white space around it, in any
  * case, is one of the same sixteen essences a script's type is judged by.

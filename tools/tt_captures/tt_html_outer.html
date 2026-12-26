@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>outerHTML's setter capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<div id="stage"></div>
+<script>
+// The outerHTML setter (HTML § 8.5.5), one row a case, mode none. nodes()
+// writes a parent's children one by one, so a text node beside another
+// shows.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], stage = document.getElementById('stage');
+    var NS = 'http://www.w3.org/2000/svg';
+    function nodes(p) {
+        return '[' + Array.prototype.map.call(p.childNodes, function (n) {
+            return n.nodeType === 1 ? '<' + (n.namespaceURI === NS ? 'svg:' : '') + n.localName + (n.id ? '#' + n.id : '') + '>' + (n.childNodes.length ? nodes(n) : '') : n.nodeName + ':' + n.data;
+        }).join(', ') + ']';
+    }
+    function step(section, name, f) { S.step(section, name, function () { stage.textContent = ''; return f(); }); }
+    function el(t, id) { var e = document.createElement(t); if (id) e.id = id; return e; }
+    function kid(p, t) { return p.appendChild(el(t || 'b')); }
+    function made(html) { var d = el('div'); d.innerHTML = html; return d; }
+    function set(e, v) { var r; try { e.outerHTML = v; r = ''; } catch (x) { r = 'throws ' + x.name + ': ' + x.message + ' '; } return r; }
+    // place
+    step('place', 'an element between two', function () { var d = made('<i></i><b></b><u></u>'), b = d.children[1]; set(b, '<p>1</p><p>2</p>'); return nodes(d) + ' parent=' + b.parentNode; });
+    step('place', 'nothing', function () { var d = made('<i></i><b></b><u></u>'); set(d.children[1], ''); return nodes(d); });
+    step('place', 'text beside text', function () { var d = made('one<b></b>two'); set(d.children[0], 'mid'); return nodes(d); });
+    step('place', 'text before an element, beside text', function () { var d = made('one<b></b>two'); set(d.children[0], 'mid<i></i>'); return nodes(d); });
+    step('place', 'text after an element, beside text', function () { var d = made('one<b></b>two'); set(d.children[0], '<i></i>mid'); return nodes(d); });
+    step('place', 'nothing between two texts', function () { var d = made('one<b></b>two'); set(d.children[0], ''); return nodes(d); });
+    step('place', 'elements between two texts', function () { var d = made('one<b></b>two'); set(d.children[0], '<i></i>'); return nodes(d); });
+    step('place', 'text beside text, the nodes', function () { var d = made('one<b></b>two'), a = d.firstChild, c = d.lastChild; set(d.children[0], 'mid'); return (d.firstChild === a) + ' ' + (d.lastChild === c) + ' ' + c.parentNode; });
+    step('place', 'no parent', function () { var e = el('b', 'x'); return set(e, '<p></p>') + e.outerHTML; });
+    step('place', 'no parent, a value whose toString is asked', function () { var e = el('b'), n = 0; set(e, {toString: function () { n++; return 'x'; }}); return n; });
+    step('place', 'no parent, a value whose toString throws', function () { return set(el('b'), {toString: function () { throw new RangeError('mine'); }}); });
+    step('place', 'the document element', function () { return set(document.documentElement, '<p></p>') + document.documentElement.localName; });
+    step('place', 'the document element, a value whose toString throws', function () { return set(document.documentElement, {toString: function () { throw new RangeError('mine'); }}); });
+    step('place', 'a fragment\'s child', function () { var f = document.createDocumentFragment(), e = kid(f); return set(e, '<td>a</td><p>b</p>') + nodes(f); });
+    step('place', 'a shadow root\'s child', function () { var h = kid(stage, 'div'), r = h.attachShadow({mode: 'open'}), e = kid(r); return set(e, '<tr><td>a</td></tr><p>b</p>') + nodes(r); });
+    step('place', 'a template\'s content\'s child', function () { var t = el('template'); t.innerHTML = '<b></b>'; return set(t.content.firstChild, '<p>a</p>') + nodes(t.content) + (t.content.firstChild.ownerDocument === t.content.ownerDocument); });
+    step('place', 'the parent is a template element', function () { var t = el('template'), e = kid(t); return set(e, '<p>a</p>') + nodes(t) + ' content ' + nodes(t.content); });
+    step('place', 'another document\'s element', function () { var d = document.implementation.createHTMLDocument('x'), e = kid(d.body); set(e, '<p>a</p>'); return nodes(d.body) + (d.body.firstChild.ownerDocument === d); });
+    step('place', 'another document\'s head', function () { var d = document.implementation.createHTMLDocument('x'); return set(d.head, '<title>t</title><p>q</p>') + nodes(d.documentElement); });
+    step('place', 'another document\'s body', function () { var d = document.implementation.createHTMLDocument('x'); return set(d.body, '<body id=n><p>q</p></body>') + nodes(d.documentElement); });
+    // context
+    step('context', 'a row in a tbody', function () { var t = made('<table><tbody><tr></tr></tbody></table>'); set(t.querySelector('tr'), '<tr><td>a</td></tr>'); return nodes(t); });
+    step('context', 'a cell in a row, given a cell', function () { var t = made('<table><tbody><tr><td></td></tr></tbody></table>'); set(t.querySelector('td'), '<th>a</th><p>b</p>'); return nodes(t); });
+    step('context', 'an option in a select', function () { var t = made('<select><option></option></select>'); set(t.querySelector('option'), '<option>a</option><p>b</p>'); return nodes(t); });
+    step('context', 'an svg child', function () { var t = made('<svg><g></g></svg>'); set(t.querySelector('g'), '<circle/><foreignObject><p>b</p></foreignObject>'); return nodes(t); });
+    step('context', 'a child of foreignObject', function () { var t = made('<svg><foreignObject><b></b></foreignObject></svg>'); set(t.querySelector('b'), '<circle/><p>b</p>'); return nodes(t); });
+    step('context', 'a child of a script', function () { var p = el('script'), e = kid(p); set(e, '<p>a</p>'); return nodes(p); });
+    step('context', 'a child of a textarea', function () { var p = el('textarea'), e = kid(p); set(e, '<p>a</p>'); return nodes(p); });
+    step('context', 'a child of an element in no namespace', function () { var p = document.createElementNS(null, 'x'), e = kid(p); set(e, '<p>a</p><td>'); return nodes(p); });
+    // xml
+    function xml(s) { return new DOMParser().parseFromString(s, 'text/xml'); }
+    step('xml', 'well formed', function () { var d = xml('<r xmlns:q="u:q"><a/></r>'); return set(d.documentElement.firstChild, '<q:z>t</q:z>u') + new XMLSerializer().serializeToString(d); });
+    step('xml', 'not well formed', function () { var d = xml('<r><a/></r>'); return set(d.documentElement.firstChild, '<p>') + new XMLSerializer().serializeToString(d); });
+    step('xml', 'the document element', function () { var d = xml('<r><a/></r>'); return set(d.documentElement, '<p/>'); });
+    // value
+    [null, undefined, 5].forEach(function (v) { step('value', String(v), function () { var d = made('<b></b>'); return set(d.firstChild, v) + nodes(d); }); });
+    step('value', 'a Symbol', function () { var d = made('<b></b>'); return set(d.firstChild, Symbol('s')) + nodes(d); });
+    step('value', 'TrustedHTML', function () { var d = made('<b></b>'); return set(d.firstChild, trustedTypes.createPolicy('o', {createHTML: function (s) { return s; }}).createHTML('<i>t</i>')) + nodes(d); });
+    step('value', 'its toString removes the element', function () { var d = made('<b></b><i></i>'), b = d.firstChild; return set(b, {toString: function () { b.remove(); return '<p></p>'; }}) + nodes(d); });
+    step('value', 'its toString moves the element', function () { var d = made('<b></b><i></i>'), o = el('div'), b = d.firstChild; return set(b, {toString: function () { o.appendChild(b); return '<p></p>'; }}) + nodes(d) + nodes(o); });
+    // what follows
+    step('after', 'scripts', function () { var e = kid(stage); set(e, '<script>self.__ran+="s,"<\/script>'); return nodes(stage); });
+    step('after', 'an event handler attribute', function () { var e = kid(stage); set(e, '<p onclick="self.__ran+=\'c,\'"></p>'); stage.firstChild.click(); return nodes(stage); });
+    step('after', 'the mutation records', function () {
+        var d = made('one<b></b>two'), o = new MutationObserver(function () {}); o.observe(d, {childList: true, subtree: true, characterData: true});
+        set(d.children[0], 'mid<i></i>');
+        return o.takeRecords().map(function (r) { return r.type + ' target=' + r.target.nodeName + ' +' + Array.prototype.map.call(r.addedNodes, function (n) { return n.nodeName; }) + ' -' + Array.prototype.map.call(r.removedNodes, function (n) { return n.nodeName; }) + ' prev=' + (r.previousSibling && r.previousSibling.nodeName) + ' next=' + (r.nextSibling && r.nextSibling.nodeName); }).join(' ; ');
+    });
+    step('after', 'the records of elements alone', function () {
+        var d = made('<u></u><b></b><s></s>'), o = new MutationObserver(function () {}); o.observe(d, {childList: true, subtree: true, characterData: true});
+        set(d.children[1], '<i></i><p></p>');
+        return o.takeRecords().map(function (r) { return r.type + ' +' + Array.prototype.map.call(r.addedNodes, function (n) { return n.nodeName; }) + ' -' + Array.prototype.map.call(r.removedNodes, function (n) { return n.nodeName; }) + ' prev=' + (r.previousSibling && r.previousSibling.nodeName) + ' next=' + (r.nextSibling && r.nextSibling.nodeName); }).join(' ; ');
+    });
+    step('after', 'custom elements', function () {
+        if (!customElements.get('tt-o')) customElements.define('tt-o', class extends HTMLElement { connectedCallback() { S.log('connected ' + this.parentNode.id); } disconnectedCallback() { S.log('disconnected'); } });
+        var e = stage.appendChild(el('tt-o')); set(e, '<tt-o></tt-o>'); return stage.firstChild instanceof customElements.get('tt-o');
+    });
+    step('after', 'a range inside', function () { var d = made('<i></i><b>text</b><u></u>'), r = document.createRange(); r.setStart(d.children[1].firstChild, 2); r.setEnd(d, 3); set(d.children[1], '<p></p>'); return r.startContainer.nodeName + ' ' + r.startOffset + ' ' + r.endContainer.nodeName + ' ' + r.endOffset; });
+    step('after', 'a declarative shadow root', function () { var e = kid(stage); set(e, '<div><template shadowrootmode=open>x</template></div>'); return nodes(stage) + ' root=' + stage.firstChild.shadowRoot; });
+    step('after', 'an iframe loads', function () { var e = kid(stage); set(e, '<iframe onload="TTS.log(\'frame loaded\')"></iframe>'); return nodes(stage) + stage.firstChild.contentWindow; });
+    step('after', 'the focused element', function () { var e = kid(stage, 'input'); e.focus(); set(e, '<input>'); return document.activeElement.localName; });
+    // shape
+    step('shape', 'the descriptor', function () { var d = Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML'); return typeof d.get + ' ' + d.set.name + ' ' + d.set.length + ' e=' + d.enumerable + ' c=' + d.configurable; });
+    step('shape', 'on another receiver', function () { return Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML').set.call({}, 'x'); });
+    step('shape', 'on no argument', function () { return Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML').set.call(el('b')); });
+    S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

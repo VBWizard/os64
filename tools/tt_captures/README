@@ -194,3 +194,31 @@ section:
               plain new Event in the same run obeys its init (the control).
   sink        The window's script.text, innerHTML and setTimeout take frame
               A's values, and A's innerHTML takes the window's.
+
+
+tt_html_*.html and chrome_html_*.txt
+------------------------------------
+
+Three pages with no policy in them, for what the sinks do to a document
+(served by tt_serve.py in mode none, PAGE=tt_html_outer.html and so on).
+tt_hand_steps.js runs each page's steps one after another, a task apart, and
+writes a row for what the step answered (result), what it logged (calls) and
+the marks its scripts left (ran); a mark logged or left after the step
+returned is the later part of its row. tt_hand_mark.js is a script with a
+`src` that leaves one. tools/test_yonder_tt_html.inc runs the pages whole in
+yonder's page loop and holds every row to these files.
+
+  outer       outerHTML's setter: where the new nodes go, the context the
+              markup parses in, which value it converts and when, what the
+              page sees afterwards. Firefox 161 differs in one thing beside
+              its messages: it does not join the text beside the
+              replacement to the text it put in.
+  runscripts  `runScripts` across setHTMLUnsafe and the five partials: each
+              member by each value, what runs and when, where the scripts
+              go that cannot run yet, the order of the options' getters,
+              and options made by a policy. Firefox 161 has no runScripts
+              and no createParserOptions.
+  prepare     A connected script that has not started, and each thing that
+              prepares it. Firefox 161 also prepares one for a change of a
+              child's data and for a removal, prepares it at an empty
+              `src`, and does not run a script insertAdjacentHTML filled.

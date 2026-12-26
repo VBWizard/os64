@@ -328,6 +328,9 @@ os64_html_node_t *os64_html_parser_script(const os64_html_parser_t *p);
  * part of its text, so whoever reads its text then reads a fragment: a
  * stylesheet taken from it now is a truncated sheet. */
 os64_html_node_t *os64_html_parser_open_text(const os64_html_parser_t *p);
+/* Whether `node` is that element for a parse of its own arena's documents
+ * still going on: the page's parser, or an arrival's or a reopen's. */
+bool os64_html_text_unfinished(const os64_html_node_t *node);
 int64_t os64_html_parser_resume(os64_html_parser_t *p);
 int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t len);
 int64_t os64_html_parser_end(os64_html_parser_t *p);

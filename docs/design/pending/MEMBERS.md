@@ -331,9 +331,8 @@ string as given, a NUL included (a script reads it back; no native text
 does), and a clone carries it as DOM says, into a clonable shadow root's
 copy and a template's contents too (Chrome carries less: DEBTS, "A clone
 carries every nonce slot"); a script made by a script, or copied by a
-clone, reads `async` true with no attribute (the force-async flag; a
-parsed script's is
-DEBTS, "A parsed script reads `async` false"). A set or removal of the
+clone, reads `async` true with no attribute (the force-async flag), and so
+does a parsed one once its parser is done with it. A set or removal of the
 `nonce` attribute in no namespace returns the slot to following it, and
 one of `async` clears the flag; both read only the attribute in no
 namespace. A removal of an attribute the element does not have does
@@ -603,8 +602,7 @@ can change unnoticed:
    to a wrong receiver in Chrome and throw in yonder.
 8. **A promise attribute throws instead of rejecting** on a wrong receiver
    (Animation's `finished` and `ready`).
-9. **Setters that Chrome has and yonder lacks**: `Element.outerHTML`
-   (a real setter in DOM Parsing), `Animation.timeline`, Document's
+9. **Setters that Chrome has and yonder lacks**: `Animation.timeline`, Document's
    `fullscreen`, `fullscreenEnabled` and `fullscreenElement`
    ([LegacyLenientSetter]), `StyleSheet.disabled`. **Setters yonder has
    and Chrome lacks**: `HTMLSelectElement.type`, `HTMLTextAreaElement.type`
@@ -1598,13 +1596,32 @@ what follows is what the code does.
   `<template shadowrootmode>` becomes its parent's shadow root; with the
   switch off a page has no ShadowRoot and gets innerHTML's parse, the
   template kept. Scripts in the markup are marked as innerHTML marks them,
-  roots included, and never run. The partials hand the parsed fragment to
+  roots included, and never run, unless the options say `runScripts`
+  (below). The partials hand the parsed fragment to
   the ChildNode and ParentNode verbs, so their records are those verbs'.
 - **The second argument.** `undefined`, `null`, or an options object with
   no `sanitizer` (or `sanitizer: undefined`) proceeds; any other sanitizer
   throws NotSupportedError before parsing. yonder has no Sanitizer, and
   ignoring the option would hand a page that asked for filtering
   unfiltered markup (DEBTS.md).
+- **`runScripts`** is read before `sanitizer`, by every member of the
+  family but parseHTMLUnsafe, and any true value counts. With it the
+  scripts parsed are left unstarted and `async` as made ones are, so the
+  verb runs each inline one inside the call, in tree order, once all the
+  markup is in; one that goes into a detached tree or a template's
+  contents runs when it is connected to the window's document. A policy's
+  `createParserOptions` hands its callback `{runScripts}` and keeps the
+  answer's (TRUSTED_TYPES.md § 3.2). `tools/tt_captures`'
+  tt_html_runscripts.html is the table: each member by each value, and what
+  runs when.
+- **outerHTML's setter** (`outer_html_set`, content.c) parses in the
+  parent's context, a body's under a fragment or a shadow root, and puts
+  what it made in the element's place by replaceChild's verb. With no
+  parent it converts its value and does nothing; under a Document it throws
+  NoModificationAllowedError. The parent is read after the conversion, which
+  may have moved the element. Text at the two edges joins the text beside
+  it, which is Chrome's alone: HTML has no such step and Firefox leaves the
+  nodes apart (tt_html_outer.html).
 - **getHTML** reads `serializableShadowRoots` then `shadowRoots` in WebIDL
   order and serializes with `os64_html_serialize_with`: a root is written
   as a `<template shadowrootmode>` when it is serializable and the option
@@ -1619,8 +1636,8 @@ what follows is what the code does.
   declarative root is handed back whatever init named, and a host with no
   root still throws it.
 - **Where yonder differs** from the captured Chrome 159 answers, each line
-  named in `tools/test_dom_members_html.inc` with its reason: no
-  `outerHTML` setter (difference 9); replace-all records; the sanitizer;
+  named in `tools/test_dom_members_html.inc` with its reason:
+  replace-all records; the sanitizer;
   manual slots; the template's slot assignment and registry attributes,
   ignored at parse and not written; a custom element in the parsed markup
   upgraded only once it is connected. In an XML document both

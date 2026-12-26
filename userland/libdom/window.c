@@ -2603,13 +2603,39 @@ size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframe
 
 /* HTML's "prepare the script element" returns at its step 5, before the
  * mark, for a script with no `src` whose text is empty, whatever its kind:
- * it waits unmarked, and runs if it is connected again with text. */
+ * it waits unmarked, and runs if it is filled (d_script_filled) or is
+ * connected again with text. */
 static bool script_empty(const os64_html_node_t *script, bool src)
 {
     if (src) return false;
     for (const os64_html_node_t *n = script->first_child; n != NULL; n = n->next)
         if (n->kind == OS64_HTML_TEXT && n->text_len != 0) return false;
     return true;
+}
+
+bool os64_dom_script_parsed(const os64_html_node_t *node)
+{
+    if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return false;
+    if (os64_html_attr(node, "async") == NULL)
+        os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_FORCE_ASYNC));
+    return os64_dom_script_kind(node) != OS64_DOM_SCRIPT_NONE &&
+        !script_empty(node, os64_html_attr(node, "src") != NULL);
+}
+
+bool d_script_waiting(const os64_html_node_t *node)
+{
+    return html_element(node, OS64_HTML_TAG_SCRIPT) && !script_marked(node) && d_connected(node) &&
+        !os64_html_text_unfinished(node);
+}
+
+int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    dom = d_owner(dom, node);
+    if (dom == NULL || dom->options.script_connected == NULL || !d_script_waiting(node)) return 0;
+    os64_html_hold(dom->document, node);
+    int result = d_script_connected(dom, &node, 1);
+    os64_html_release(dom->document, node);
+    return result;
 }
 
 static const char kNoTurn[] = "an inline script a verb connected was to run with no turn open";

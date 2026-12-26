@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>runScripts capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<div id="stage"></div>
+<script>
+// `runScripts` in the options of the HTMLUnsafe family (mode none): each
+// member by each value, then what runs, when and in what order. A script
+// marks __ran; "sync" is what had run when the member returned.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], stage = document.getElementById('stage');
+    function step(section, name, f) { S.step(section, name, function () { stage.textContent = ''; return f(); }); }
+    function el(t) { return document.createElement(t); }
+    function mark(m, at) { return '<script' + (at || '') + '>self.__ran+="' + m + ',"<\/script>'; }
+    function tried(f) { try { var r = f(); return 'sync ' + (self.__ran || '-') + (r === undefined ? '' : ' answered ' + S.str(r)); } catch (e) { return 'throws ' + e.name + ': ' + e.message + ' sync ' + (self.__ran || '-'); } }
+    var members = {
+        'Element.setHTMLUnsafe': function (h, o) { stage.setHTMLUnsafe(h, o); },
+        'Element.appendHTMLUnsafe': function (h, o) { stage.appendHTMLUnsafe(h, o); },
+        'Element.prependHTMLUnsafe': function (h, o) { stage.prependHTMLUnsafe(h, o); },
+        'Element.beforeHTMLUnsafe': function (h, o) { stage.appendChild(el('b')).beforeHTMLUnsafe(h, o); },
+        'Element.afterHTMLUnsafe': function (h, o) { stage.appendChild(el('b')).afterHTMLUnsafe(h, o); },
+        'Element.replaceWithHTMLUnsafe': function (h, o) { stage.appendChild(el('b')).replaceWithHTMLUnsafe(h, o); },
+        'Text.beforeHTMLUnsafe': function (h, o) { stage.appendChild(document.createTextNode('t')).beforeHTMLUnsafe(h, o); },
+        'Comment.replaceWithHTMLUnsafe': function (h, o) { stage.appendChild(document.createComment('t')).replaceWithHTMLUnsafe(h, o); },
+        'ShadowRoot.setHTMLUnsafe': function (h, o) { stage.appendChild(el('div')).attachShadow({mode: 'open'}).setHTMLUnsafe(h, o); },
+        'ShadowRoot.appendHTMLUnsafe': function (h, o) { stage.appendChild(el('div')).attachShadow({mode: 'open'}).appendHTMLUnsafe(h, o); },
+        'ShadowRoot.prependHTMLUnsafe': function (h, o) { stage.appendChild(el('div')).attachShadow({mode: 'open'}).prependHTMLUnsafe(h, o); },
+        'Document.parseHTMLUnsafe': function (h, o) { var d = Document.parseHTMLUnsafe(h, o); stage.appendChild(document.adoptNode(d.querySelector('script'))); }
+    };
+    var values = {
+        'absent': function (m) { m(mark('x')); }, 'undefined': function (m) { m(mark('x'), undefined); }, 'null': function (m) { m(mark('x'), null); },
+        '{}': function (m) { m(mark('x'), {}); }, 'true': function (m) { m(mark('x'), {runScripts: true}); }, 'false': function (m) { m(mark('x'), {runScripts: false}); },
+        '{runScripts: undefined}': function (m) { m(mark('x'), {runScripts: undefined}); }, '{runScripts: 1}': function (m) { m(mark('x'), {runScripts: 1}); },
+        '{runScripts: "false"}': function (m) { m(mark('x'), {runScripts: 'false'}); }, '{runScripts: null}': function (m) { m(mark('x'), {runScripts: null}); }
+    };
+    Object.keys(members).forEach(function (m) { Object.keys(values).forEach(function (v) { step('member', m + ' ' + v, function () { return tried(function () { values[v](members[m]); }); }); }); });
+    var RUN = {runScripts: true};
+    function put(name, html, f) { step('what', name, function () { return tried(function () { stage.setHTMLUnsafe(html, RUN); return f && f(); }); }); }
+    put('two, in order', mark('1') + mark('2'));
+    put('one sees what follows it', '<script>self.__ran+=document.getElementById("late")?"there,":"absent,"<\/script><p id=late></p>');
+    put('one sees the parent filled', '<script>self.__ran+=document.getElementById("stage").childNodes.length+","<\/script><p></p>');
+    put('currentScript', '<script id=me>self.__ran+=(document.currentScript&&document.currentScript.id)+","<\/script>');
+    put('src', mark('no', ' src="tt_hand_mark.js"'));
+    put('src then inline', '<script src="tt_hand_mark.js"><\/script>' + mark('inline'));
+    put('two src in order', '<script src="tt_hand_mark.js"><\/script><script src="tt_hand_mark.js?2"><\/script>');
+    put('src: async and defer as parsed', '<script src="tt_hand_mark.js"><\/script><script async src="tt_hand_mark.js"><\/script><script defer src="tt_hand_mark.js"><\/script>', function () { return Array.prototype.map.call(stage.children, function (s) { return s.async + '/' + s.defer; }).join(' '); });
+    put('a module', mark('m', ' type=module'));
+    put('type text/plain', mark('p', ' type=text/plain'));
+    put('nomodule', mark('n', ' nomodule'));
+    put('nested in an element', '<p><i>' + mark('in') + '</i></p>');
+    put('in a template', '<template>' + mark('t') + '</template>');
+    put('in a declarative shadow root', '<div><template shadowrootmode=open>' + mark('d') + '</template></div>');
+    put('in an svg, an svg script', '<svg><script>self.__ran+="svg,"<\/script></svg>');
+    put('in an iframe srcdoc', '<iframe srcdoc="<script>parent.__ran+=\'doc,\'<\/script>"></iframe>');
+    put('one removes the next', '<script>document.getElementById("two").remove();self.__ran+="1,"<\/script><script id=two>self.__ran+="2,"<\/script>');
+    put('one empties the parent', '<script>document.getElementById("stage").textContent="";self.__ran+="1,"<\/script>' + mark('2'), function () { return stage.childNodes.length; });
+    put('one that throws, then another', '<script>self.__ran+="1,";throw 5<\/script>' + mark('2'));
+    put('an empty script, then given text', '<script id=e><\/script>', function () { document.getElementById('e').appendChild(document.createTextNode('self.__ran+="later,"')); return self.__ran; });
+    put('a script that sets the same member', '<script>self.__ran+="1,";document.getElementById("stage").setHTMLUnsafe("<script>self.__ran+=\'2,\'<\\/script>",{runScripts:true})<\/script>' + mark('3'));
+    step('later', 'false, then cloned and connected', function () { stage.setHTMLUnsafe(mark('c'), {runScripts: false}); stage.appendChild(stage.firstChild.cloneNode(true)); return self.__ran; });
+    step('later', 'false, then moved', function () { stage.setHTMLUnsafe(mark('c'), {runScripts: false}); document.body.appendChild(stage.firstChild).remove(); return self.__ran; });
+    step('later', 'true on a detached element, then connected', function () { var d = el('div'); d.setHTMLUnsafe(mark('d'), RUN); var a = self.__ran; stage.appendChild(d); return 'detached ' + a + ' connected ' + self.__ran; });
+    step('later', 'false on a detached element, then connected', function () { var d = el('div'); d.setHTMLUnsafe(mark('d'), {runScripts: false}); stage.appendChild(d); return self.__ran; });
+    step('later', 'true on a template, its content then connected', function () { var t = el('template'); t.setHTMLUnsafe(mark('t'), RUN); var a = self.__ran; stage.appendChild(t.content); return 'before ' + a + ' after ' + self.__ran; });
+    step('later', 'false on a template, its content then connected', function () { var t = el('template'); t.setHTMLUnsafe(mark('t')); stage.appendChild(t.content); return self.__ran; });
+    step('later', 'true run once, then cloned', function () { stage.setHTMLUnsafe(mark('r'), RUN); stage.appendChild(stage.firstChild.cloneNode(true)); return self.__ran; });
+    step('later', 'true into a made document', function () { var d = document.implementation.createHTMLDocument('x'); d.body.setHTMLUnsafe(mark('m'), RUN); var a = self.__ran; stage.appendChild(d.body.firstChild); return 'there ' + a + ' here ' + self.__ran; });
+    step('order', 'the getters read', function () { var log = []; stage.setHTMLUnsafe('x', {get sanitizer() { log.push('sanitizer'); }, get runScripts() { log.push('runScripts'); return true; }, get other() { log.push('other'); }}); return log.join(','); });
+    step('order', 'parseHTMLUnsafe\'s getters read', function () { var log = []; Document.parseHTMLUnsafe('x', {get sanitizer() { log.push('sanitizer'); }, get runScripts() { log.push('runScripts'); return true; }}); return log.join(','); });
+    step('order', 'a getter that throws', function () { return tried(function () { stage.setHTMLUnsafe(mark('x'), {get runScripts() { throw new RangeError('mine'); }}); }) + stage.childNodes.length; });
+    step('order', 'the markup\'s toString, then the options', function () { var log = []; stage.setHTMLUnsafe({toString: function () { log.push('markup'); return 'x'; }}, {get runScripts() { log.push('runScripts'); }}); return log.join(','); });
+    step('order', 'mutation records and microtasks', function () {
+        var o = new MutationObserver(function (r) { S.log('records ' + r.length); o.disconnect(); }); o.observe(stage, {childList: true});
+        Promise.resolve().then(function () { S.log('micro'); });
+        self.note = function (x) { S.log(x); };
+        stage.setHTMLUnsafe('<script>note("one")<\/script><script>note("two")<\/script>', RUN); S.log('returned'); });
+    step('order', 'custom elements beside', function () {
+        if (!customElements.get('tt-r')) customElements.define('tt-r', class extends HTMLElement { connectedCallback() { S.log('connected ' + this.id); } });
+        self.note = function (x) { S.log(x); };
+        stage.setHTMLUnsafe('<tt-r id=a></tt-r><script>note("script")<\/script><tt-r id=b></tt-r>', RUN); });
+    step('compare', 'createContextualFragment', function () { var r = document.createRange(); r.selectNodeContents(stage); stage.appendChild(r.createContextualFragment(mark('1') + mark('2') + '<script src="tt_hand_mark.js"><\/script>')); return tried(function () {}) + ' async ' + stage.lastChild.async; });
+    // Options a policy made: what its callback is handed, and which of the
+    // input's and the answer's runScripts the sink goes by.
+    function policy(name, input, cb, after) {
+        step('policy', name, function () {
+            var p = trustedTypes.createPolicy('r' + (policy.n = (policy.n || 0) + 1), {createHTML: String, createParserOptions: cb}), o;
+            return tried(function () { o = p.createParserOptions(input); if (after) after(); stage.setHTMLUnsafe(mark('p'), o); });
+        });
+    }
+    if (self.trustedTypes && TrustedTypePolicy.prototype.createParserOptions) {
+        function names(o) { return Object.getOwnPropertyNames(o).map(function (n) { return n + '=' + String(o[n]); }).join(); }
+        policy('input true, answered as given', RUN, function (o) { S.log(names(o)); return o; });
+        policy('input 1, answered as given', {runScripts: 1}, function (o) { S.log(names(o)); return o; });
+        policy('input null, answered as given', null, function (o) { S.log(names(o)); return o; });
+        policy('input true, answered {}', RUN, function () { return {}; });
+        policy('input true, answered null', RUN, function () { return null; });
+        policy('input {}, answered true', {}, function () { return {runScripts: true}; });
+        policy('input none, answered "false"', undefined, function () { return {runScripts: 'false'}; });
+        policy('an answer changed later', {}, function () { return self.kept = {runScripts: false}; }, function () { self.kept.runScripts = true; });
+        policy('an answer whose getter throws', {}, function () { return {get runScripts() { throw new RangeError('mine'); }}; });
+        policy('the getters read', {get sanitizer() { S.log('in sanitizer'); }, get runScripts() { S.log('in runScripts'); return true; }},
+            function (o) { S.log('called'); return {get sanitizer() { S.log('out sanitizer'); }, get runScripts() { S.log('out runScripts'); return true; }}; }, function () { S.log('made'); });
+        policy('trusted options as the input', trustedTypes.createPolicy('outer', {createParserOptions: function () { return RUN; }}).createParserOptions({}), function (o) { S.log(names(o)); return o; });
+        step('policy', 'own properties of the options object', function () { return names(trustedTypes.createPolicy('own', {createParserOptions: function () { return RUN; }}).createParserOptions(RUN)); });
+        step('policy', 'a runScripts property put on the options object', function () { var o = trustedTypes.createPolicy('put', {createParserOptions: function () { return {}; }}).createParserOptions({}); o.runScripts = true; return tried(function () { stage.setHTMLUnsafe(mark('p'), o); }); });
+        step('policy', 'parseHTMLUnsafe', function () { var o = trustedTypes.createPolicy('doc', {createParserOptions: function () { return RUN; }}).createParserOptions({}); var d; return tried(function () { d = Document.parseHTMLUnsafe(mark('p'), o); stage.appendChild(d.querySelector('script')); }); });
+    }
+    // Last: a write after the page's parser ended replaces the document.
+    put('document.write inside', '<script>self.__ran+="w,";document.write("<p id=written></p>")<\/script>', function () { return String(document.getElementById('written')); });
+    S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

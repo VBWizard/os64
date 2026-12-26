@@ -6958,7 +6958,8 @@ static bool frame_runs_own_scripts(const Page *c, uint32_t word)
 // or a module or an import map on a page without the Modern Web
 // surface, resume at once (the latter two a MISSING line on the root's
 // record); a script refused by the sandbox fetches and runs nothing and
-// never joins the frame. Any other script joins the frame (frame_join), a
+// never joins the frame, nor does one with nothing to run yet
+// (os64_dom_script_parsed). Any other script joins the frame (frame_join), a
 // module or an import map as a classic script does, and a frame whose first script
 // finds no member parses the rest of its document without scripts
 // (FrameLoad.scriptless). Otherwise its member decides
@@ -6975,7 +6976,7 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
         yonder_diag_missing(diag, "script", "module", 1);
     if (kind == OS64_DOM_SCRIPT_IMPORTMAP && !c->modern)
         yonder_diag_missing(diag, "script", "importmap", 1);
-    if (l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
+    if (!os64_dom_script_parsed(script) || l->scriptless ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !c->modern))
         return YONDER_STOP_RESUME;
     yonder_scripts_t *m = frame_join(c);
@@ -7592,7 +7593,7 @@ static int64_t frame_written_parsed(Page *c, int64_t r, os64_dom_written_t *out)
     FrameLoad *l = c->load;
     while (r == OS64_HTML_SCRIPT) {
         os64_html_node_t *script = os64_html_parser_script(l->parser);
-        if (frame_runs_own_scripts(c, c->sandbox) && !l->scriptless &&
+        if (frame_runs_own_scripts(c, c->sandbox) && !l->scriptless && os64_dom_script_parsed(script) &&
             os64_dom_script_kind(script) == OS64_DOM_SCRIPT_CLASSIC &&
             os64_html_attr(script, "src") == NULL) {
             if (frame_join(c) != NULL) {
@@ -33754,7 +33755,8 @@ static bool stream_host_make(void)
 }
 
 // The parser stopped at `script`: the page's host decides (scripts.h),
-// made at the first script that runs (stream_host_make).
+// made at the first script that runs (stream_host_make). One with nothing
+// to run yet is passed by (os64_dom_script_parsed).
 static yonder_stop_t stream_stop(os64_html_node_t *script)
 {
     // A module runs, and an import map registers, with the Modern Web
@@ -33766,7 +33768,7 @@ static yonder_stop_t stream_stop(os64_html_node_t *script)
         yonder_diag_missing(g.stream.diag, "script", "module", 1);
     if (g.stream.scripting && kind == OS64_DOM_SCRIPT_IMPORTMAP && !g.stream.modern)
         yonder_diag_missing(g.stream.diag, "script", "importmap", 1);
-    if (!stream_runs_scripts() || g.stream.scriptless || kind == OS64_DOM_SCRIPT_NONE ||
+    if (!stream_runs_scripts() || !os64_dom_script_parsed(script) || g.stream.scriptless ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !g.stream.modern))
         return YONDER_STOP_RESUME;
     if (!stream_host_make())

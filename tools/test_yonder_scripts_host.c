@@ -15149,6 +15149,9 @@ static void clipped_control_cases(void) {
 
 #include "test_yonder_requests.inc"
 #include "test_yonder_modules.inc"
+#ifndef YONDER_HOST_FAKES_ONLY
+#include "test_yonder_tt_html.inc"
+#endif
 #include "test_yonder_window.inc"
 #include "test_yonder_browser_jobs.inc"
 #include "test_yonder_document.inc"
@@ -24273,6 +24276,15 @@ int main(void)
         printf("Yonder inside (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
+    if (getenv("YONDER_TT_HTML_ONLY")) {
+        /* The pages of tools/tt_captures no policy is in, alone
+         * (test_yonder_tt_html.inc). */
+        tt_html_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"tt html: text released");
+        printf("Yonder tt html (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_WORKERS_ONLY")) {
         /* A page's dedicated workers alone (test_yonder_workers_page.inc). */
         worker_page_cases();
@@ -24529,6 +24541,7 @@ int main(void)
     fairness_cases();
     web_audio_page_cases();
     document_all_page_cases();
+    tt_html_cases();
     document_all_frame_cases();
     mse_switch_cases();
     media_failure_cases();

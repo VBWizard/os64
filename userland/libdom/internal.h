@@ -591,9 +591,9 @@ struct DTimer {
  * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
  * (HTML § 4.12.1), set on a script libdom makes for a script and cleared
  * when its async attribute is set or removed through libdom's door (a
- * removal that finds no attribute changes nothing); a parser's script
- * never has it (HTML sets it when one is prepared: DEBTS, "A parsed
- * script reads `async` false"). */
+ * removal that finds no attribute changes nothing), and set on a parser's
+ * script with no `async` when its parser is done with it
+ * (os64_dom_script_parsed). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
        D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
@@ -2055,10 +2055,11 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
 /* argv[1] as (SetHTMLUnsafeOptions or TrustedHTMLParserOptions), for
- * member `op` of `interface` (content.c): 0, or -1 thrown. */
-int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv);
+ * member `op` of `interface` (content.c): 0, or -1 thrown. `*run` is its
+ * `runScripts`; NULL for a member that does not read it. */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv, bool *run);
 /* The dictionary alone, `options` an object, undefined or null. */
-int d_html_options_value(JSContext *ctx, JSValueConst options);
+int d_html_options_value(JSContext *ctx, JSValueConst options, bool *run);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
 DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
@@ -2597,14 +2598,23 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
+/* HTML prepares a script again while it waits: connected, not started, and
+ * no parser still reading its text (an open one prepares it at its end).
+ * What prepares it is a child put into it or a `src` given it, never a
+ * removal or a change of a child's data, which is Chrome's rule
+ * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is that, for a door that put the child in without
+ * d_tree_change, or set the `src`: nothing for a node that is no such
+ * script, -1 as d_script_connected. */
+bool d_script_waiting(const os64_html_node_t *node);
+int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node);
 size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
                          const os64_html_node_t **out, size_t cap);
 /* THE BIRTH LOAD (birth_load.inc; html.h § THE BIRTH LOAD has the debt). An
  * HTML iframe that is owed its load and connected in the active document
  * of a context of a cluster with frames (os64_dom_frames_wanted) hears it
  * at its insertion: a verb's, after the move (d_tree_change, through
- * d_connected_run; innerHTML's and setHTMLUnsafe's, which replace the
- * children without it, through d_births_under); a written parse's, inside
+ * d_connected_run; innerHTML's, which replaces the children without it,
+ * through d_births_under); a written parse's, inside
  * write() and close() (d_births_nested); the document's own parser's, at
  * the host's next stop (os64_dom_births). The debt is taken first,
  * whatever happens next, and a door that stops early takes the rest it
@@ -3762,7 +3772,7 @@ bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrus
 /* Whether `value` is a TrustedHTMLParserOptions of any realm. Such an
  * object converts to no options: what its dictionary held was read when a
  * policy made it (trusted_types.c, createParserOptions). */
-bool d_trusted_parser_options(JSValueConst value);
+bool d_trusted_parser_options(JSValueConst value, bool *run);
 /* A TypeError from member `op` of `interface`: under the V8 dialect with
  * Blink's prefix, otherwise the reason alone. */
 JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);

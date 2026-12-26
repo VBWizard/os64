@@ -62,8 +62,45 @@ script under a call (CONTRACT.md § Host tasks). libjs is unchanged.
   run to their ends.
 
 An empty script with no `src` is neither marked nor told (HTML's step 5
-comes before the mark), so it runs when it is connected again with text.
-Whitespace is not empty.
+comes before the mark), so it runs when it is connected again with text, or
+is filled where it stands (below). Whitespace is not empty.
+
+## A connected script filled later
+
+HTML prepares a script again while it waits: connected, not started, and no
+parser still reading its text (`d_script_waiting`). What prepares it, and
+where that is asked:
+
+| what happens to the waiting script | prepared | the door |
+|---|---|---|
+| a child goes in: append, insertBefore, replaceChild, a range's insert and the rest | yes, once, after everything the verb puts in is there | `d_tree_change`, which turns the script before anything the verb connects |
+| textContent, text, innerHTML, set to something | yes | `d_content_set`, by `d_script_filled` |
+| innerText, insertAdjacentText, insertAdjacentHTML, the HTMLUnsafe family, a child's outerHTML | yes | `d_tree_change`, by the verb each is |
+| a child Text split | yes: the new node goes in | `text_member`, by `d_script_filled` |
+| `src` set to something, by any door an attribute has | yes, and the host takes it: no script runs inside the call | `d_members_attr_changed`, by `d_script_filled` |
+| `src` set empty | no; the script is prepared, and fails, when a child goes in | the same |
+| a child's data changed, a child removed, all children removed, `type` changed | no | none |
+| a child put into an element inside the script | no | none: the parent is not the script |
+
+A prepared script is then as any other: of no script type or with nothing
+in it, it goes on waiting; otherwise it is started for good. A script
+`innerHTML`, `outerHTML` or `insertAdjacentHTML` parsed is started when it
+is made, so filling it runs nothing. A range's `insertNode` that splits a
+Text child of a waiting script prepares it once, at the insertion.
+
+**The page's parser** passes by a script it has read to its end with
+nothing to run (`os64_dom_script_parsed`, asked by yonder's `stream_stop`,
+`frame_stop` and `frame_written_parsed` before anything else): no host is
+made for it, nothing waits, and it is left unmarked, to be filled. The same
+call gives a parsed script with no `async` attribute an `async` that reads
+true, as other browsers do.
+
+**Where Chrome and the standard differ, this is Chrome's** (the prepare
+page, `tools/tt_captures/tt_html_prepare.html`). HTML runs a script's
+children changed steps for a removal and for a change of a child's data
+too, and Firefox prepares it then; Chrome looks only at an insertion.
+Firefox also runs a script put inside a waiting script before the waiting
+one, and Chrome, as HTML has it, after.
 
 ## yonder
 
@@ -103,16 +140,17 @@ document after its parse (`WRITE_ENDED`). The outer script goes on.
 
 ## Not built
 
-Each is a DEBTS.md row:
+A DEBTS.md row:
 
-- A connected script given text or `src` later (HTML's "children changed"
-  and attribute steps) runs nothing.
 - A range's `insertNode` computes its new offset before the insert, as the
   standard does, so an inner script that changes the parent's children can
   make it throw IndexSizeError after the node is in.
 
 ## Proof
 
+- `tools/test_yonder_tt_html.inc` (`YONDER_TT_HTML_ONLY=1` runs it alone):
+  the prepare page whole in yonder's page loop, each row Chrome 159's or
+  named with its reason, and a script its parser is still reading.
 - `tools/test_dom_script_inside.inc` (`--script-inside`, part
   `script-inside`): every verb, the order, `currentScript`, errors, the
   removed and moved cases, nesting, the kinds that never run, empty scripts,
