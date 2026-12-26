@@ -735,7 +735,8 @@ so once; one refused after restaging its sheets keeps the new table and
 the requests it made and gives up its tree and cascade, which name the old
 table's sheets, so it draws nothing until a layout of it succeeds. A laid-out frame's sheet table
 is restaged at its next layout, the old table kept until the new cascade
-replaces the one naming its sheets. That wait is sound only where the
+replaces the one naming its sheets; a document moved only in its elements'
+state bits names the same sheets and keeps its table (HOVER.md § 4). That wait is sound only where the
 layout is sure to come: a frame no layout is sure to reach (`frame_stalled`:
 its box absent or empty, or a frame round it with no tree, no box, or its
 layout refused at what it reads now) is restaged at once and gives up its

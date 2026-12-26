@@ -4,7 +4,8 @@ record of a state bit's chain (libdom state_chain.c), the two states from the
 pointer's samples (pointer.c, and custom.c's fixup at a script call's end),
 the documents no binding is told of and a press in a frame (yonder's
 hover_input.inc and its hooks), and what a move of a user action's bits
-costs (libflow's pending verdict and reuse, libhtml's log), each against the
+costs (libflow's pending verdict and reuse, libhtml's log, a frame's
+gathering), each against the
 suites that can see it: a mutant is CAUGHT when they fail, MISSED when they
 pass, which means a test is missing and gets written. A build failure is
 neither. What a rule reads of the two bits is libgarb's, and broken in
@@ -34,6 +35,7 @@ POINTER = 'userland/libdom/pointer.c'
 CUSTOM = 'userland/libdom/custom.c'
 STATES = 'userland/apps/yonder/hover_input.inc'
 ROUTES = 'userland/apps/yonder/pointer_input.inc'
+YONDER = 'userland/apps/yonder/yonder.c'
 PENDING = 'userland/libflow/pending.inc'
 REUSE = 'userland/libflow/reuse_snapshot.inc'
 LOG = 'userland/libhtml/dom.c'
@@ -133,7 +135,22 @@ mutants = [
      '    if (!s_layout_profile ||\n        (ev->type', '    if ((ev->type', [WINDOW]),
     ('reading-counts-every-event-moved', STATES,
      '    s_moves.moved += changes != 0;\n', '    s_moves.moved++;\n', [WINDOW]),
+    ('frames-bits-owe-it-nothing', YONDER,
+     '    if (p != &g.page)\n        s_frames_owed = true;\n    return p == &g.page;\n', '    return p == &g.page;\n', [WINDOW]),
+    ('link-shown-past-its-model', YONDER,
+     '    if (g.hover_link >= 0)\n        g.hover_link = LINK_FORGOTTEN;\n', '    g.hover_link = -1;\n', [WINDOW]),
+    ('page-left-forgets-the-pointer', YONDER,
+     '    if (page_doc(&g.page) != NULL)\n        hover_states();\n', '', [WINDOW]),
     # What a move costs.
+    ('frame-gathered-for-its-bits', YONDER,
+     '    if (c->frame_gathered_at != 0 && beyond == c->frame_gathered_beyond) {\n', '    if (false) {\n', [WINDOW]),
+    ('frame-laid-out-unread', YONDER,
+     '    if (c->tree == NULL || flow_incomplete(c->tree) || c->cascade == NULL || c->sheets_changed || c->frame_owed ||\n',
+     '    if (true || c->tree == NULL || flow_incomplete(c->tree) || c->cascade == NULL || c->sheets_changed || c->frame_owed ||\n',
+     [WINDOW]),
+    ('frame-never-laid-out-for-its-bits', YONDER,
+     ' || !flow_pending_advance(c->tree, page_doc(c), c->cascade, NULL))\n        return false;\n', ')\n        return false;\n',
+     [WINDOW]),
     ('unread-move-laid-out', PENDING,
      '            if (!garb_cascade_state_may_read(cascade, e))\n                continue;', '            if (0)\n                continue;',
      [GRAFT, WINDOW]),
