@@ -353,6 +353,41 @@ static void frames_local_cases(void) {
           "frames local: the frame keeps the document it showed");
     check(local_is(local_loads(),"b2","B4 loads"),
           "frames local: its iframe heard its srcdoc's two loads and nothing for either other origin's blob");
+    /* B4 over a load still under way: the fetched document's load goes
+     * on, and it is what the frame shows. */
+    fake_answer(NULL,"https://fixture.test/slow.html",200,html_type,"<p id=y>slow</p>");
+    s_frames_slow_url="https://fixture.test/slow.html";
+    check(frames_js("var b=document.getElementById('b');b.removeAttribute('srcdoc');"
+                    "b.src='https://fixture.test/slow.html'"),
+          "frames local: the frame sent to a document that is slow to come");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    FrameLoad *under_way=b!=NULL?b->load:NULL;
+    snprintf(url,sizeof(url),"%s",frames_text_in(frames_of(&g.page,"m"),"x"));
+    snprintf(code,sizeof(code),"document.getElementById('b').src='%s'",url);
+    check(under_way!=NULL && frames_js(code),"frames local: another origin's blob asked while that load is under way");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && b->load==under_way,"frames local: another origin's blob aborts no load under way");
+    s_frames_slow_url=NULL;
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"y"),"slow"),"frames local: and the load under way arrives");
+    /* The same answers at a frame's first navigation, its src set before
+     * it is connected (chrome_f316.txt D11octet, B4: loads 0, about:blank):
+     * an octet-stream data: address, another origin's blob. */
+    snprintf(code,sizeof(code),
+             "function mkf(id,src){var f=document.createElement('iframe');f.id=id;"
+             "f.addEventListener('load',function(){var C=window.L||(window.L={});C[id]=(C[id]||0)+1});"
+             "f.src=src;document.body.appendChild(f)}"
+             "mkf('q','data:application/octet-stream,abc');mkf('r','%s')",url);
+    check(frames_js(code),"frames local: two frames born with addresses that navigate nothing");
+    frames_scripts_settle();
+    Page *fq=frames_of(&g.page,"q"), *fr=frames_of(&g.page,"r");
+    check(fq!=NULL && fr!=NULL && fq->load==NULL && fr->load==NULL && !fq->frame_failed && !fr->frame_failed &&
+          os64_streq(fq->way.url,"about:blank") && os64_streq(fr->way.url,"about:blank"),
+          "frames local: each born with an address that navigates nothing stays at about:blank");
+    check(local_is(local_loads(),"b3","B4first loads"),"frames local: and neither iframe hears a load");
     frames_load_drop();
 
     /* B5nestsb: an opaque maker's blob framed by that maker: loaded, of a
@@ -406,6 +441,60 @@ static void frames_local_cases(void) {
           frames_record_has(" is application/octet-stream, not a page, and a frame saves nothing"),
           "frames local: an octet-stream blob navigates nothing");
     check(os64_streq(frames_text_in(frames_of(&g.page,"big"),"y"),"big"),"frames local: an 8 MB blob loads");
+    frames_load_drop();
+
+    /* E: a document whose type names no encoding takes its parent's when
+     * it is of the parent's origin (chrome_f316e.txt E1, E3, E4): a blob:
+     * of the page's, UTF-8 as the page is; a data: one, and a blob: in a
+     * sandbox without allow-same-origin, windows-1252. Each holds C3 A9. */
+    frames_load_page("<meta charset=utf-8>" LOCAL_MK "<p id=out>-</p><iframe id=b></iframe>"
+                     "<iframe id=d src='data:text/html,<p id=y>%C3%A9'></iframe>"
+                     "<iframe id=s sandbox></iframe><script>"
+                     "document.getElementById('b').src=mk('<p id=y>\\u00e9');"
+                     "document.getElementById('s').src=mk('<p id=y>\\u00e9')</script>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    const char *eb=frames_text_in(frames_of(&g.page,"b"),"y"), *ed=frames_text_in(frames_of(&g.page,"d"),"y"),
+               *es=frames_text_in(frames_of(&g.page,"s"),"y");
+    check(eb!=NULL && strlen(eb)==2 && ed!=NULL && strlen(ed)==4 && es!=NULL && strlen(es)==4,
+          "frames local: a blob: of the page's origin decodes as the page does; a data: or opaque one as windows-1252");
+    frames_load_drop();
+
+    /* A blob: src past the tree's bound is refused by the bounds and never
+     * read: the entry libdom kept for it goes at the refusal. */
+    char many[512];
+    snprintf(many,sizeof(many),LOCAL_MK "<p id=out>-</p><div id=many></div><script>"
+             "var d=document.getElementById('many');"
+             "for(var i=0;i<%d;i++)d.appendChild(document.createElement('iframe'));"
+             "var f=document.createElement('iframe');f.id='over';d.appendChild(f);f.src=mk('<p>over')</script>",
+             WAY_FRAME_TREE_MAX);
+    frames_load_page(many,"https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *overp=frames_of(&g.page,"over");
+    const os64_html_node_t *over=overp!=NULL?overp->frame:NULL;
+    const os64_html_attr_t *over_src=over!=NULL?os64_html_attr(over,"src"):NULL;
+    os64_dom_blob_t *left=over_src!=NULL
+        ? os64_dom_frame_blob_take(yonder_scripts_binding(page_realm(&g.page)),over,over_src->value) : NULL;
+    check(over_src!=NULL && left==NULL && frames_record_has("too-many"),
+          "frames local: a blob: frame the bounds refuse lets its kept entry go");
+    os64_dom_blob_release(left);
+    frames_load_drop();
+
+    /* B6gif's picture is the entry its navigation took: revoked in the
+     * same script, and in a sandbox whose image document has an opaque
+     * origin no take could answer, its picture is still served. */
+    frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=g sandbox></iframe><script>"
+                     "var u=URL.createObjectURL(new Blob([Uint8Array.from(atob('" LOCAL_GIF "'),"
+                     "function(c){return c.charCodeAt(0)})],{type:'image/gif'}));"
+                     "document.getElementById('g').src=u;URL.revokeObjectURL(u)</script>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *gp=frames_of(&g.page,"g");
+    os64_dom_blob_t *seen=gp!=NULL?picture_blob(gp,gp->way.url):NULL;
+    check(gp!=NULL && local_has_tag(gp->way.doc,"img") && gp->frame_origin.opaque &&
+          seen!=NULL && os64_dom_blob_length(seen)==42,
+          "frames local: a revoked blob's image document in a sandbox shows the entry its navigation took");
+    os64_dom_blob_release(seen);
     frames_load_drop();
 
     /* A sandbox without allow-same-origin: the page's blob is of an opaque

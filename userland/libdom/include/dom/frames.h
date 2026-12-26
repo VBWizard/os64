@@ -402,7 +402,9 @@ uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *ele
  * script writes), as the blob origin of `holder`'s document
  * (os64_dom_blob_origin), and keeps it for the iframe until the host takes
  * it here, its src or srcdoc changes, the iframe leaves the document, the
- * hook refuses it, or `holder` departs or closes. This hands the host that
+ * hook refuses it, a navigation of the frame or a document.open() in it
+ * unmarks the src, `holder`'s document is replaced by a kept window's
+ * arrival, or `holder` departs or closes. This hands the host that
  * entry, a reference it releases, when it is the one `url` names (fragment
  * apart), and lets it go and answers NULL when it is another; NULL too when
  * libdom keeps none for the iframe: no blob: src, none found then, a

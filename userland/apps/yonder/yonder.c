@@ -1309,7 +1309,11 @@ typedef struct Page {
     // (FrameLoad.memory), whose referrer is judged against that address
     // (frame_document_of). Both written at each commit (frame_commit_facts);
     // a reopened document is neither, its address the opener's
-    // (frame_reopen_commit).
+    // (frame_reopen_commit). `frame_picture`: the blob a memory-fed image
+    // document shows, held from its commit (frame_load_step) until the
+    // document goes (frame_document_drop), so its picture is the entry its
+    // navigation took, whoever revoked it since and whatever the image
+    // document's origin (picture_blob), not one taken again late.
     // THE SANDBOX (IFRAME.md § Sandbox): `sandbox`, the document's word
     // (way/sandbox.h): a frame's is the snapshot its navigation took
     // (frame_sandbox_snapshot) with its response's Content-Security-Policy
@@ -1332,6 +1336,7 @@ typedef struct Page {
     way_origin_t frame_origin, sandbox_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
     bool frame_memory;
+    os64_dom_blob_t *frame_picture;
     int32_t frames_count;
     uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
@@ -5504,7 +5509,7 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // for a srcdoc load inheriting its parent's, a
 // frame with a window keeping its window object (yonder_frame_navigate).
 // The body is parsed a slice at a time, one fetched frame's slice a pass
-// and every running srcdoc load's beside it
+// and every running srcdoc, data: and blob: load's beside it
 // (frames_load_turn); at its end the load is done and its slot goes to the
 // next QUEUED. The parse stops at a classic script the frame runs
 // (frame_stop), the frame joining its root's cluster at its first
@@ -6519,6 +6524,11 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     if (verdict == WAY_FRAME_ALLOWED && !too_long)
         verdict = srcdoc != NULL ? WAY_FRAME_SRCDOC : way_frame_address(resolved ? url : NULL, urls, origins, depth);
     const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
+    // A blob: src refused here (the bounds, the recursion check) is never
+    // read from memory, so the entry libdom kept for it goes now, not with
+    // the element (a take lets its row go whatever it answers).
+    if (address == NULL && verdict != WAY_FRAME_BLOB)
+        os64_dom_blob_release(os64_dom_frame_blob_take(yonder_scripts_binding(page_realm(c->parent)), c->frame, asked));
     char line[64 + OS64_FETCH_URL_MAX];
     // The frame's birth keeping the about:blank it is born with: its
     // iframe's birth load is libdom's, fired at the insertion or taken
@@ -7061,7 +7071,8 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
 }
 
 // The frame's head is in: a parser for its body (the page's own rules:
-// body_options; `first` the sniffed bytes of a text body, which it is then
+// body_options, with its parent's encoding where an HTML body of the
+// parent's origin names none; `first` the sniffed bytes of a text body, which it is then
 // fed; an iframe srcdoc document's for a srcdoc load), whose document the
 // frame commits, of the final address's origin, or inheriting its
 // parent's for a srcdoc load: in the window it was born with when it
@@ -7078,6 +7089,15 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     way_origin_of(l->head.url, 0, &origin);
     os64_html_options_t opt = body_options(&l->head, frame_runs_own_scripts(c, l->sandbox), first, n, &l->text_utf8);
     opt.srcdoc = l->srcdoc;
+    // An HTML document whose bytes and type name no encoding takes its
+    // parent's when it is of the parent's origin (html.h inherited_charset);
+    // a sandbox without allow-same-origin makes it of none. Chrome 159:
+    // chrome_f316e.txt E1, E3, E4, E6, E9.
+    way_origin_t parent_origin;
+    page_origin(c->parent, &parent_origin);
+    if (l->head.body == WAY_BODY_HTML && !l->srcdoc && !(l->sandbox & WAY_SANDBOX_ORIGIN) &&
+        way_origin_same(&origin, &parent_origin) && c->parent->way.doc != NULL)
+        opt.inherited_charset = c->parent->way.doc->charset;
     const char *why;
     os64_html_parser_t *parser = frame_keep(c, &opt, l->srcdoc ? NULL : &origin, &why);
     if (why != NULL)
@@ -7668,6 +7688,10 @@ static void frame_load_step(Page *c)
                 return;
             }
             image_page(l->parser, l->head.url);
+            // A blob's picture is the entry this navigation took
+            // (Page.frame_picture); a data: one is its own address.
+            c->frame_picture = l->blob;
+            l->blob = NULL;
             frame_parse_over(c);
             frame_load_end(c, true);
             return;
@@ -8243,6 +8267,8 @@ static void frame_document_drop(Page *c)
     preloads_free(c);
     image_sources_free(c);
     pictures_free(c);
+    os64_dom_blob_release(c->frame_picture);
+    c->frame_picture = NULL;
     webfonts_table_free(c);
     for (int32_t i = 0; i < c->nbox_scrolls; i++)
         os64_html_release(page_doc(c), c->box_scrolls[i].node);
@@ -14502,6 +14528,17 @@ static void picture_failed(Page *p, const char *url, const yonder_picture_t *pro
                            const char *asked);
 static void picture_fact(const Page *p, const Picture *pic, const char *what);
 
+// The entry a picture of `p` at blob: address `url` reads, held for the
+// caller: a memory-fed image document's own picture is the entry its
+// navigation took (Page.frame_picture), any other the store's answer to
+// the page's take now. NULL: no entry.
+static os64_dom_blob_t *picture_blob(Page *p, const char *url)
+{
+    if (p->frame_picture != NULL && os64_streq(url, p->way.url))
+        return os64_dom_blob_hold(p->frame_picture);
+    return yonder_scripts_blob_take(page_host(p), url, NULL);
+}
+
 // Hands picture `index` to the pool: its job, asked to cover `cover_w` x
 // `cover_h` device pixels (0 x 0: whole), a resample of one already had when
 // `resample`. Its id, or 0 with `*why` saying why it was not taken; the job
@@ -14553,7 +14590,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
         // later than the standard parses it, booked in DEBTS (BLOB_URLS.md
         // § 1.3); a page that revokes in onload is served.
         if (!job->source)
-            job->blob = yonder_scripts_blob_take(page_host(p), pic->url, NULL);
+            job->blob = picture_blob(p, pic->url);
     }
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;

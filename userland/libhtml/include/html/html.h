@@ -73,6 +73,13 @@ typedef struct {
      * or one that would ask for quirks or limited quirks, leaves it in no
      * quirks mode, and a missing doctype is no parse error. */
     bool srcdoc;
+    /* The encoding a document takes when no byte order mark, `charset`
+     * nor `<meta>` names one, ahead of the default (HTML § 13.2.3.2,
+     * determining the character encoding, step 8: its container
+     * document's, when that is of its origin; the caller judges that). A
+     * label os64_html_encoding_for_label reads; UTF-16, or one it does
+     * not read, is passed over. NULL: windows-1252. */
+    const char *inherited_charset;
 } os64_html_options_t;
 
 typedef struct os64_html_attr {

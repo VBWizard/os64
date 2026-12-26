@@ -1256,7 +1256,7 @@ os64_html_options_t os64_html_options_default(void)
      * parser work. Refusal tests use smaller explicit limits
      * (tools/test_html_driver.c); measured costs are recorded in LIBHTML.md. */
     return (os64_html_options_t){NULL, 8u * 1024u * 1024u, 64u * 1024u * 1024u, 512, 100000000,
-                                 false, NULL, false};
+                                 false, NULL, false, NULL};
 }
 /* Where HDoc.id comes from: a count of the documents the program has begun.
  * It does not come round. A mark given out twice could sit on two live

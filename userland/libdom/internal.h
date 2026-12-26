@@ -69,6 +69,7 @@ typedef struct DMutationConsumer {
 void d_mutation_register(os64_dom_t *, DMutationConsumer *,
                          void (*)(os64_dom_t *, const os64_html_change_t *));
 void d_mutation_start(os64_dom_t *);
+void d_mutation_stop(os64_dom_t *);
 
 /* A row of a binding's held frame blob entries (os64_dom_t.frame_blobs):
  * the iframe, borrowed (browsing_context.inc says why that is sound), and
@@ -79,7 +80,6 @@ typedef struct {
     os64_dom_blob_t *blob;
 } DFrameBlob;
 #define D_FRAME_BLOBS_MAX WAY_FRAME_TREE_MAX
-void d_mutation_stop(os64_dom_t *);
 int64_t d_non_negative(const char *);
 JSValue d_computed_property(os64_dom_t *,JSContext *,const os64_html_node_t *,int32_t,const char *);
 JSValue d_computed_color(os64_dom_t *, JSContext *, const os64_html_node_t *);
@@ -1605,10 +1605,11 @@ struct os64_dom {
      * src naming a blob: entry the take found, the element borrowed and the
      * entry held, until the host takes it (os64_dom_frame_blob_take), its
      * src or srcdoc changes, the element leaves the document, the hook
-     * refuses it, or the rows are let go (d_frame_blobs_release: the
-     * listener's stop, the departure's finish, the binding's free). `few` in
+     * refuses it, the src is unmarked (d_frame_unmark), or the rows are let
+     * go (d_frame_blobs_release). `few` in
      * place, then one block grown by doubling up to D_FRAME_BLOBS_MAX rows;
-     * `at` is NULL before the first row, then `few` or that block. */
+     * `at` is NULL before the first row and again once the rows are let go,
+     * `few` or that block between. */
     struct {
         DFrameBlob few[4];
         DFrameBlob *at;
@@ -1799,6 +1800,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 /* Lets go of every row of the binding's held frame blob entries
  * (os64_dom_t.frame_blobs) and the block that held them. */
 void d_frame_blobs_release(os64_dom_t *dom);
+/* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
+ * navigate mark cleared, and the blob entry its holder kept for that `src`
+ * let go, since the host will not follow it. */
+void d_frame_unmark(DBrowsingContext *context);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 /* Whether the binding is closed, or its cluster poisoned or drained: what
  * d_context refuses first, for a member that answers without it. */

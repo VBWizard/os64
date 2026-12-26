@@ -373,7 +373,7 @@ const char *way_delayed_refresh(const way_page_t *page)
 
 // ── A load's pure judgements ────────────────────────────────────────────
 //
-// way_load makes these inline; yonder's window makes them on its own once
+// way_load calls these on its worker; yonder's window calls them itself once
 // the body has crossed from the worker (DOM_D4.md), or for a body it reads
 // from memory. They live here, with no network under them, so
 // tools/test_way_host.sh holds each sentence.

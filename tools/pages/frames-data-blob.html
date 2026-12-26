@@ -104,8 +104,8 @@ function finish() {
             var revoked = readText('r', '#mark');
             line('a blob: address revoked before the src was set shows no document of it (it read: ' + revoked + ')',
                  !heard.r && revoked !== 'revoked document');
-            line('a blob of plain text is shown as text (it read: ' + readText('t', 'pre') + ')',
-                 readText('t', 'pre') === 'plain words');
+            line('a blob of plain text is shown as text (it read: ' + readText('t', 'body') + ')',
+                 readText('t', 'body') === 'plain words');
             var where;
             try { where = el('o').contentWindow.location.href; } catch (e) { where = e.name; }
             line('a blob of octet-stream navigates nothing: the frame stays at about:blank (it is at ' + where + ')',

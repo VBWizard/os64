@@ -3021,7 +3021,8 @@ URL cannot be opened as a page").
   `os64_dom_frame_nav_request_t.blob`); the one libdom kept for the
   iframe (below); else a take at the host's turn as the asker's origin.
   An entry of another origin navigates NOTHING, aborts nothing and fires
-  no `load`, with a line saying whose it is; no entry at all (never made,
+  no `load`, with a line saying it is another origin's than the asker's
+  (the address it quotes names which); no entry at all (never made,
   revoked) fails the frame. The type (an empty one is `text/plain`) is
   judged by libway's `way_body_of_type`, the rule a fetched head's body
   is judged by: HTML a document, text a text document, a picture an image
@@ -3038,9 +3039,26 @@ URL cannot be opened as a page").
   `D_FRAME_BLOBS_MAX` (`WAY_FRAME_TREE_MAX`) rows) until the host takes it
   (`os64_dom_frame_blob_take`, dom/frames.h § A FRAME'S BLOB ADDRESS). A
   row is made only for a `blob:` address the take finds; a row's element
-  is borrowed and the row dropped by the record that removes it. Past the
-  cap, or with no memory for a row, nothing is kept and the host takes at
-  its turn, so an address revoked in the same script fails that frame.
+  is borrowed and the row dropped by the record that removes it. A row
+  goes too when nothing will follow its `src`: the host refuses the frame
+  (bounds, recursion, too long), a navigation of the frame or a
+  `document.open()` in it unmarks the `src` (`d_frame_unmark`), or a kept
+  window's arrival replaces the document holding the iframe
+  (`keep_settle`). Past the cap, or with no memory for a row, nothing is
+  kept and the host takes at its turn, so an address revoked in the same
+  script fails that frame.
+- **Its encoding.** An HTML document whose bytes and type name no
+  encoding takes its parent's when it is of the parent's origin, as
+  HTML's container document rule says, for a frame of any scheme but a
+  srcdoc (libhtml's `inherited_charset`, judged in `frame_open`; a text
+  document keeps its own sniff): a blob: of the page's
+  origin decodes as the page does, a data: one, or one under a sandbox
+  refusing an origin, as windows-1252 (Chrome 159, `chrome_f316e.txt` in
+  the frames-f3 kit, E1 to E9).
+- **An image document's picture** is the entry its navigation took
+  (`Page.frame_picture`, from the commit until the document goes), not
+  one taken again at the picture pass, so a revoked address, or an image
+  document of an opaque origin, still shows it.
 - **The document.** A data: document's origin is a new opaque one; a
   blob: document's is its entry's, a new opaque one when the entry's is
   opaque, opaque too under a sandbox refusing an origin. Its address is

@@ -389,13 +389,16 @@ static void context_change_ended(os64_dom_cluster_t *cluster)
  * at most the cluster's 65 records; the walk follows its own links. A
  * removed context that asked for a window has ended, and each window takes
  * the blob URLs it named with it now, at the removal, as Chrome revokes a
- * removed frame's (BLOB_URLS.md § 6). */
+ * removed frame's (BLOB_URLS.md § 6). A navigation waiting on a removed
+ * context is never performed, so it is cancelled here, letting go of the
+ * entry it holds. */
 static void frame_remove_subtree(DBrowsingContext *top)
 {
     DBrowsingContext *at = top;
     for (;;) {
         if (!at->frame_removed) at->cluster->frames_removed++;
         at->frame_removed = true;
+        d_navigation_cancel(at);
         os64_dom_blob_revoke_own(at->active);
         context_end_windows(at);
         if (at->first_child) { at = at->first_child; continue; }
@@ -536,13 +539,16 @@ uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *ele
  * origin, and the binding's table keeps it, one row an iframe, until the
  * host takes it (os64_dom_frame_blob_take). A row is made only for a src
  * that is a blob: address the take finds, so a frame of any other address
- * costs a compare and allocates nothing.
+ * costs a compare of its scheme and a look through the rows (at most
+ * D_FRAME_BLOBS_MAX) for its own, and allocates nothing.
  *
  * A row's element is BORROWED, as the Window's name index borrows its
  * elements (window_index.inc), and safely so: an element leaves the tree
- * only by a change whose record names it or a subtree holding it, and that
- * record drops the row (frame_blob_follow), and the rows go when the
- * listener stops (d_frame_blobs_release, from d_mutation_stop). A node hold
+ * by a change whose record names it or a subtree holding it, and that
+ * record drops the row (frame_blob_follow); or with its whole document, at
+ * a kept window's promote, which tells the listener nothing and lets every
+ * row go (keep_settle); and the rows go when the listener stops
+ * (d_frame_blobs_release). A node hold
  * would have to be let go inside that record, where it could reclaim the
  * removed subtree under the consumers still reading it. */
 
@@ -640,6 +646,17 @@ void d_frame_blobs_release(os64_dom_t *dom)
     if (dom->frame_blobs.at && dom->frame_blobs.at != dom->frame_blobs.few) d_free(dom, dom->frame_blobs.at);
     dom->frame_blobs.at = NULL;
     dom->frame_blobs.capacity = 0;
+}
+
+void d_frame_unmark(DBrowsingContext *context)
+{
+    const os64_html_node_t *element = context->frame_element;
+    if (!element) return;
+    os64_html_iframe_navigate_clear(element);
+    os64_dom_t *holder = context->parent ? context->parent->active : NULL;
+    if (!holder) return;
+    size_t i = frame_blob_row(holder, element);
+    if (i < holder->frame_blobs.count) frame_blob_drop_at(holder, i);
 }
 
 os64_dom_blob_t *os64_dom_frame_blob_take(os64_dom_t *holder, const os64_html_node_t *element, const char *url)

@@ -7259,6 +7259,29 @@ static void door_frame_blob_cases(door_settled_fn settled)
     door_check(door_frame_blob_length(&page, "room") == 4,
         "frames door frame blob: the removal let the full table's rows go");
 
+    /* A kept window's promote tells the listener nothing, so the rows its
+     * old document's iframes held, which no removal record will name, go
+     * at the commit. */
+    DoorBlank blank = door_blank(&page, "two");
+    door_run(blank.child.realm,
+        "globalThis.f=document.createElement('iframe');f.id='kept';document.body.appendChild(f);"
+        "f.src=URL.createObjectURL(new Blob(['kept']));",
+        "frames door frame blob: a blank's iframe given a blob: src");
+    const os64_html_node_t *kept = blank.document ? door_find(blank.document->document, "kept") : NULL;
+    char kept_url[128] = "";
+    if (kept) snprintf(kept_url, sizeof(kept_url), "%s", os64_html_attr(kept, "src")->value);
+    os64_dom_keep_arrival_t arrival = {"https://a.test/kept", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE,
+                                       NULL, NULL, 0};
+    os64_dom_keep_t *keep = blank.context
+        ? os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out) : NULL;
+    os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door frame blob: the blank kept for its first document");
+    if (parser) door_arrival_feed(parser, door_arrived_html);
+    /* The old document lives on in the script's `f`; its row does not. */
+    door_check(kept && os64_dom_frame_blob_take(blank.child.binding, kept, kept_url) == NULL,
+        "frames door frame blob: the promote lets the old document's row go");
+
     /* A frame navigation request to a blob: address carries the entry. */
     os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
     os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding,
@@ -7284,8 +7307,27 @@ static void door_frame_blob_cases(door_settled_fn settled)
     carried = 9;
     door_check(os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 0,
         "frames door frame blob: a web address carries none");
-    door_run(page.realm, "frames[0].location.href=mk('held');",
-        "frames door frame blob: an ask left for the teardown");
+    /* A navigation of the frame unmarks a src set and not yet followed, and
+     * the entry kept for that src goes with the mark. */
+    door_run(page.realm,
+        "const u=mk('unmarked');document.getElementById('one').src=u;URL.revokeObjectURL(u);"
+        "frames[0].location.href='https://a.test/web2';",
+        "frames door frame blob: a blob: src set, then the frame's location set");
+    door_check(door_frame_blob_length(&page, "one") == 0,
+        "frames door frame blob: the location's ask lets the src's row go");
+    carried = 9;
+    door_check(os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 0,
+        "frames door frame blob: the location's request carries none");
+
+    /* A request waiting on a removed frame is never performed: the removal
+     * cancels it and lets go of its entry. */
+    door_run(page.realm,
+        "const u=mk('held');frames[0].location.href=u;URL.revokeObjectURL(u);"
+        "document.getElementById('one').remove();",
+        "frames door frame blob: an ask, then its iframe removed");
+    carried = 9;
+    door_check(!os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 9,
+        "frames door frame blob: the removal cancelled the request");
     door_close(&page);
     os64_dom_blob_store_free(door_blobs);
     door_blobs = NULL;
