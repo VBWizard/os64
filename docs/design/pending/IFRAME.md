@@ -3047,14 +3047,15 @@ URL cannot be opened as a page").
   (`keep_settle`). Past the cap, or with no memory for a row, nothing is
   kept and the host takes at its turn, so an address revoked in the same
   script fails that frame.
-- **Its encoding.** An HTML document whose bytes and type name no
-  encoding takes its parent's when it is of the parent's origin, as
+- **Its encoding.** An HTML or text document whose bytes and type name
+  no encoding takes its parent's when it is of the parent's origin, as
   HTML's container document rule says, for a frame of any scheme but a
-  srcdoc (libhtml's `inherited_charset`, judged in `frame_open`; a text
-  document keeps its own sniff): a blob: of the page's
-  origin decodes as the page does, a data: one, or one under a sandbox
-  refusing an origin, as windows-1252 (Chrome 159, `chrome_f316e.txt` in
-  the frames-f3 kit, E1 to E9).
+  srcdoc (judged in `frame_open`: an HTML body through libhtml's
+  `inherited_charset`, under its own `<meta>`; a text body's set there,
+  a UTF-16 parent's passed over): a blob: of the page's origin decodes as
+  the page does, a data: one, or one under a sandbox refusing an origin,
+  as windows-1252 (Chrome 159, `chrome_f316e.txt` in the frames-f3 kit,
+  E1 to E10 and E12).
 - **An image document's picture** is the entry its navigation took
   (`Page.frame_picture`, from the commit until the document goes), not
   one taken again at the picture pass, so a revoked address, or an image
