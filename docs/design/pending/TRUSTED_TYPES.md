@@ -56,13 +56,16 @@ The feature is finished when all of these hold, and not before:
   is named there with its reason.
 - **(b) Chrome's capture.** Every row of the Chrome 159 capture
   (`tools/tt_captures/`, § 2) is a case that yonder's answer is held to.
-- **(c) A page a person can try.** `tests/pages/trusted-types.html` shows
-  its steps on the page, in a person's words: make a policy and use its
-  value; assign a plain string under an enforcing response and see it
-  refused; see the violation the refusal raised.
+- **(c) A page a person can try.** `tools/pages/trusted-types.html`
+  (`/tests/pages/trusted-types.html` on the image) shows its steps on the
+  page, in a person's words: make a policy and use its value; assign a
+  plain string under an enforcing response and see it refused; see the
+  violation the refusal raised.
 
 **Two slices, stacked** (§ 4). TT-1 is the API with nothing enforced; TT-2
-is enforcement, built on TT-1's branch. Each gets its own Codex rounds.
+is enforcement, built on TT-1's branch. TT-1's pull request is based on
+the integration branch and TT-2's on TT-1's branch, so each shows only its
+own diff. Each gets its own Codex rounds.
 Neither merges into the integration branch until both are clean, and then
 they merge together, so the feature never ships half-made.
 
@@ -86,6 +89,28 @@ them again:
 
 A later run without `--update` holds the branch to that file.
 
+**What the harness can and cannot serve.** So that day one's number is
+neither flattered nor starved, every page of the directory is run and none
+is left out of the count:
+
+- A `.https.` page is loaded from `https://wpt.test/`, as WPT's runner
+  loads one, so it runs as a secure context. Trusted Types is not a
+  secure-context feature, so these pages run like the others.
+- A `.headers` sidecar answers a script's requests with its headers. A
+  page's own document reads only `Last-Modified` from it. On TT-1 a page
+  whose sidecar sends a policy therefore runs without it, which is what
+  TT-1 is: nothing enforced. TT-2 delivers the page's
+  `Content-Security-Policy` and `Content-Security-Policy-Report-Only`
+  sidecar headers with the document, where its policy reader finds them.
+- A request that only a WPT handler could answer (a `.py` file, a
+  `pipe=header(...)` query) is answered as a network error, as the harness
+  answers it for every directory. A test that needs one fails, and its
+  line in the expectation file names that reason.
+- Day one's report gives two numbers for the passes: those on pages whose
+  sidecar or `<meta>` sends a policy, and the rest. A pass on a page with
+  a policy, while nothing is enforced, is a pass TT-2 must keep for the
+  right reason, so it is counted where it can be seen.
+
 ### 1.3 Where Chrome 159 and the specification differ
 
 | # | What Chrome does | What the specification says | Capture |
@@ -95,6 +120,8 @@ A later run without `--update` holds the branch to that file.
 | D3 | A default policy that CHANGES its input is refused for eval and Function (EvalError), even under Report-Only | to be read in TT-2's design | `chrome_extra_secure.txt` |
 | D4 | A `javascript:` URL in a frame does not run under enforcement, even with the parent's default policy: it runs in the child document, whose factory has none. Firefox ran it through the parent's default policy | to be read in TT-2's design | `req` rows, sink `iframe.src javascript:` |
 | D5 | The 364 event-handler attributes Chrome knows are the attributes `getAttributeType` answers TrustedScript for | the specification asks the element's event-handler content attributes | `chrome_type_mapping.json` |
+| D6 | A SecurityPolicyViolationEvent a script constructs has `bubbles` true, `cancelable` false and `composed` true, whatever its init says. A plain `new Event` in the same run obeys its init | EventInit's members, false unless given | `chrome_hand_realms.txt`, section `spve` |
+| D7 | `Function`, and the generator, async and async-generator constructors, read each TrustedScript argument's text from its slot: a replaced `TrustedScript.prototype.toString` is never called. Other arguments go through ToString, left to right | ECMA-262's CreateDynamicFunction converts each argument with ToString, as this document reads it; to be confirmed against the text in TT-2's design | `chrome_hand_realms.txt`, sections `tostring` and `order` |
 
 The specification has TrustedHTMLParserOptions and `createParserOptions`
 (Window only), as Chrome does; Firefox 161 does not. They are not a
@@ -125,22 +152,49 @@ into `tools/tt_captures/` beside a README:
   lines in events), so only the secure run is kept. Trusted Types is not a
   secure-context feature;
 - `chrome_type_mapping.json`: Chrome's whole `getTypeMapping()`, from which
-  the type table is generated.
+  the type table is generated, written by the one-off page
+  `tt_hand_mapping.html`; `tt_hand_parseroptions.html` and
+  `tt_hand_clone.html` are the one-off pages for createParserOptions with
+  its option given and for cloning, whose answers the README records;
+- `tt_hand_realms.html` (with the frame it loads, `tt_hand_empty.html`,
+  and the worker it starts, `tt_hand_w.js`) and `chrome_hand_realms.txt`: a
+  hand page and its capture in modes `none` and `req`, for what the probe
+  does not reach:
+  values and eval across realms, the `trustedTypes` descriptor and its
+  listing, a replaced `toString` at each kind of sink, the order in which
+  `Function` converts its arguments, and SecurityPolicyViolationEvent's
+  constructor beside a plain Event as the control.
 
-TT-1 brings the `none` rows (1,782; the capture has no policy there) and
-the rows every mode shares for the API. TT-2 brings every other mode's rows.
-That way each branch commits the rows it is held to.
+TT-1 brings the `none` rows (1,782; the capture has no policy there), the
+rows every mode shares for the API, and the hand capture. TT-2 brings every
+other mode's rows. That way each branch commits the rows it is held to.
 
-What the capture says is in the kit's design state. The parts that decide
-the design follow.
+`tools/tt_captures/README` says how each file was taken and what it shows,
+section by section. The parts that decide the design follow.
 
 - **The names.** A window has TrustedHTML, TrustedScript, TrustedScriptURL,
   TrustedTypePolicy, TrustedTypePolicyFactory, TrustedHTMLParserOptions,
-  SecurityPolicyViolationEvent and `trustedTypes`. `trustedTypes` is an
-  accessor with no setter that answers the same object on every read. A
-  worker has the same set without TrustedHTMLParserOptions, its policies
-  have no `createParserOptions`, and its `trustedTypes` is on
-  WorkerGlobalScope.prototype. No interface can be constructed.
+  SecurityPolicyViolationEvent and `trustedTypes`. A worker has the same
+  set without TrustedHTMLParserOptions, and its policies have no
+  `createParserOptions`.
+  - `trustedTypes` is an accessor `get trustedTypes` with no setter,
+    enumerable and configurable. In a window it is the global's own
+    property, absent from Window.prototype; `Object.keys(window)` and
+    for-in both list it. In a worker it is WorkerGlobalScope.prototype's,
+    absent from the global and from DedicatedWorkerGlobalScope.prototype,
+    so for-in lists it and `Object.keys(self)` does not.
+  - It answers the same object on every read. Its getter called on another
+    window answers that window's factory.
+  - No interface can be constructed but SecurityPolicyViolationEvent.
+    `new SecurityPolicyViolationEvent(type)` makes one with every member
+    "" or 0 and `disposition` "enforce"; a `disposition` outside its enum
+    throws TypeError; `bubbles`, `cancelable` and `composed` are true,
+    false and true whatever the init says (D6).
+- **Realms.** A trusted value is accepted across the realms of one agent:
+  `isScript` in window B is true for a value made in frame A (though
+  `instanceof B.TrustedScript` is false), and B's sinks take A's values.
+  eval evaluates in the eval function's own realm: `A.eval(v)` called from
+  B runs in A, whoever made v.
 - **The API with no policy.**
   - Policies, values, `isX`, the empty values, `getAttributeType` and
     `getPropertyType` answer as the specification says.
@@ -154,9 +208,18 @@ the design follow.
   - No default policy is ever called (0 calls in mode `none`, against 32 in
     the window in `req`).
   - No violation fires.
-  - The one thing that is not plain stringification: **eval(TrustedScript)
-    evaluates its text** (HostGetCodeForEval), while eval of any other
-    object returns it unevaluated.
+  - What is not plain stringification: **eval(TrustedScript) evaluates its
+    text** (HostGetCodeForEval), while eval of any other object returns it
+    unevaluated.
+  - **Every sink reads a trusted value's text from the value itself.**
+    With `TrustedScript.prototype.toString` and
+    `TrustedHTML.prototype.toString` replaced, eval, Function, a string
+    timer, script.text and innerHTML all use the value's own text; only
+    `String(v)` sees the replacement.
+  - `Function` and its generator, async and async-generator kin convert
+    their arguments left to right: a trusted value gives its text with no
+    call, any other object's toString runs in argument order, and a
+    toString that throws ends the conversion there (D7).
 - **Under `require-trusted-types-for 'script'`.**
   - Each sink takes one kind of value. A string or a value of the wrong
     kind goes to the default policy, and with no default policy it is
@@ -195,10 +258,53 @@ helper, `d_trusted_text(ctx, value, kind, sink)`:
 - anything else goes through the conversion that runs there today.
 
 In TT-1 that is all the helper does. In TT-2 the enforcement check goes
-inside the same helper, so no sink is touched twice. The kit's design state
-§ 2 lists the sinks, each with its entry, its current conversion and where
-TT-2's check goes. The table moves into this document with TT-2, beside the
-code it describes.
+inside the same helper, so no sink is touched twice.
+
+libdom's two conversion helpers, `d_string` and `d_string_text`, do not
+know which sink called them, so the check cannot live inside them. It lives
+at each binding entry, before its conversion, or at one shared entry where
+one exists.
+
+The sinks, against libdom. Kind is H (TrustedHTML), S (TrustedScript) or U
+(TrustedScriptURL); the sink name is the one Chrome gives the default
+policy, from the capture. An entry written `a`, then `b` is a binding entry
+that hands its value to a shared function.
+
+| # | sink | kind, Chrome's sink name | libdom entry, today's conversion | TT-1 | TT-2 check site |
+|---|---|---|---|---|---|
+| 1 | Element.innerHTML | H, `Element innerHTML` | `node.c` property, then `d_content_set` (`d_string`, then parse) | `d_trusted_text` H, in `d_content_set` for innerHTML only: it also serves textContent, nodeValue, data and script.text | the same place, by member |
+| 2 | Element.outerHTML set | H, `Element outerHTML` | absent: libdom has the getter only | nothing | its entry, the day the setter is built |
+| 3 | insertAdjacentHTML | H, `Element insertAdjacentHTML` | `mixin.c` `insert_adjacent`, `d_string` | `d_trusted_text` H | the entry |
+| 4 | ShadowRoot.innerHTML | H, `ShadowRoot innerHTML` | `shadow.c` `shadow_member`, then `d_content_set` | as row 1 | as row 1 |
+| 5 | setHTMLUnsafe, Element and ShadowRoot | H, `Element setHTMLUnsafe`, `ShadowRoot setHTMLUnsafe` | `members.c` `member`, then `d_html_member` (`d_string`), which serves every *HTMLUnsafe method | `d_trusted_text` H, for the two setHTMLUnsafe verbs | `d_html_member`, for those two verbs (whether the other *HTMLUnsafe methods are sinks is a capture owed, § 4) |
+| 6 | Document.parseHTMLUnsafe | H, `Document parseHTMLUnsafe` | `implementation.c` `parse_html_unsafe`, `d_string` | `d_trusted_text` H | the entry |
+| 7 | DOMParser.parseFromString | H, `DOMParser parseFromString` | `implementation.c` `parse_from_string`, `d_string` | `d_trusted_text` H | the entry (whether Chrome checks before judging the type is a capture owed) |
+| 8 | Range.createContextualFragment | H, `Range createContextualFragment` | `range.c` `range_member`, `d_string` | `d_trusted_text` H | the entry |
+| 9 | document.write, writeln | H, `Document write` | `window.c` `window_member`, then one of three writers (a live document's, a made document's, a retired window's) | `d_trusted_text` H, per argument, in `window_member` | once in `window_member`, on the joined text |
+| 10 | execCommand('insertHTML') | H, `Document execCommand` | absent: libdom has no execCommand | nothing | its entry, the day it is built |
+| 11 | iframe.srcdoc | H, `HTMLIFrameElement srcdoc` | `frames.c` `frame_member`, then `d_reflection_set` (`d_string`), which serves every string reflection | `d_trusted_text` H, at `frame_member`'s srcdoc row | the same row; never in `d_reflection_set` |
+| 12 | setAttribute, setAttributeNS, toggleAttribute, setAttributeNode, Attr.value, for an attribute the type table names | the type table's kind; `Element onclick`, `HTMLIFrameElement srcdoc`, `HTMLScriptElement src`, and so on | `node.c` attribute; `attr.c` `set_attribute_ns`, `set_attribute_node`, `attr_member`, then `attr_value_set`; all store through `attr.c` `door` | `d_trusted_text` with the kind the type table answers for (element, namespace, name); no kind, today's conversion | one function every entry calls before its conversion. setAttributeNode and an attached Attr.value pass the Attr's string, which is why Chrome refuses a TrustedScript there |
+| 13 | script.text | S, `HTMLScriptElement text` | `elements.c` `element_member` (`JS_ToString`), then `d_content_set` | `d_trusted_text` S, at the entry | the entry |
+| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set` | `d_trusted_text` S in `d_content_set`, when the node is a script | the same place |
+| 15 | script.innerText, outerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, for a script element | the entry |
+| 16 | a script's text at prepare | S, `HTMLScriptElement text` | libdom-inserted: `window.c` `d_script_connected`; yonder's: `scripts.c` `inline_source` and `yonder_scripts_connected` | nothing: the text slot is TT-2's | each script element keeps a text slot that the Script sinks above write; at prepare, child text that differs from the slot asks the default policy, and with no answer the script does not run. A parser-inserted script is trusted |
+| 17 | script.src | U, `HTMLScriptElement src` | `mixin.c` `reflect`, the script-src row (shared with a and link href); the attribute through row 12 | `d_trusted_text` U, at that row | the same row |
+| 18 | SVG script href | U, `SVGScriptElement href` | SVGScriptElement exists as a name with no members, and libdom runs only HTML scripts | the attribute through row 12 | the attribute through row 12; the member when it is built |
+| 19 | embed.src, object.data | U, `HTMLEmbedElement src`, `HTMLObjectElement data` | `frames.c` `embedded_member`, then `d_reflection_set` | `d_trusted_text` U, at those rows | the same rows |
+| 20 | object.codeBase | U | absent | the attribute through row 12 | the attribute through row 12 |
+| 21 | an event handler attribute's compile | S | `event.c` `d_handler_attribute_set`, compiled at first use by `slot_compile_body` through the Function constructor | nothing: the value was converted at its set (row 12) | at the set, as Chrome does: a refused set stores nothing. The compile is not checked again, so it passes TT-2's engine check exempt |
+| 22 | eval, indirect eval | S, `eval` | **the engine's**: `JS_EvalObject`, which returns a non-string unevaluated | the 0071 callback reads the slot (§ 3.4) | TT-2's engine check, before compiling |
+| 23 | Function, and the generator, async and async-generator constructors | S, `Function` | **the engine's**: `js_function_constructor`, which converts each argument with ToString into one source | the extended 0071 callback reads each trusted argument's slot, left to right (§ 3.4, D7) | TT-2's engine check, on the assembled source |
+| 24 | setTimeout, setInterval with a string | S, `Window setTimeout`, `Window setInterval`, `WorkerGlobalScope setTimeout`, `WorkerGlobalScope setInterval` | **libdom's**: `timer.c` `timer_set`, `d_string`; the kept text is compiled when it fires | `d_trusted_text` S, at the entry (Chrome's timer reads the slot: the hand capture's `tostring` section) | the entry; the default policy's result is what is kept |
+| 25 | new Worker | U, `Worker constructor` | `worker.c` `worker_constructor`, `d_string_text` | `d_trusted_text` U | the entry |
+| 26 | importScripts | U, `WorkerGlobalScope importScripts` | `worker.c` `import_scripts`, then `d_url_parse` (shared with fetch and XHR) | `d_trusted_text` U, per argument | the entry, per argument |
+| 27 | SharedWorker, ServiceWorker | U | absent | nothing | their entries, the day they are built |
+| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page; a frame's `javascript:` src and `window.open` run nothing | nothing: an address is a string | `yonder_scripts_address`, before decoding, with the target document's own factory and default policy (D4) |
+| 29 | Element.setHTML, the stream*HTMLUnsafe methods, XSLT | — | absent | nothing | their entries, the day they are built |
+
+- A sink libdom does not have needs no check. Each gets its check the day it
+  is built, and that is a line in its design.
+- Rows 1 and 12 depend on the type table (§ 3.2).
 
 ### 3.2 One type table
 
@@ -208,13 +314,37 @@ reads the same table. So the answer a script reads and the check yonder
 makes cannot disagree. A test fails if the table and the capture disagree,
 as `tools/test_gpu_tables.py` does for the WebGL family.
 
+The table is Chrome's constant, taken whole: it holds all 364 event-handler
+attributes Chrome knows (D5), including handlers for events yonder never
+fires. Nobody trims it to what yonder supports. A page reads the same answer
+from `getAttributeType` as it does in Chrome, and under enforcement the
+same attribute sets are refused, whether or not the event can ever fire.
+
 ### 3.3 Lazy from birth
 
-The window's eight names and the worker's seven are host autoinits (libjs
-patch 0070, LIBDOM.md § The families). The first touch of any one of them
-makes the family: every interface, and the realm's factory. A page that
-never asks pays only for the property slots. The family is one row of
-`families.c`'s table.
+The seven interface names, in a window, and the worker's six are host
+autoinits (libjs patch 0070, LIBDOM.md § The families). The first touch of
+any one of them makes the family: every interface of it. The family is one
+row of `families.c`'s table.
+
+`trustedTypes` keeps Chrome's descriptor, which an autoinit cannot give: it
+is an accessor, and an autoinit is a data property until it is touched. So:
+
+- The getter, `get trustedTypes`, is a plain accessor made with the global:
+  the window's own property, enumerable and configurable, with no setter;
+  in a worker, WorkerGlobalScope.prototype's. Making it costs one function
+  and makes nothing else.
+- Its first call makes the realm's factory, and making the factory makes
+  the family (the factory's prototype is one of its interfaces). Every
+  later call answers the same factory.
+- Called with `this` another window of the same agent, it answers that
+  window's factory, making it there if it is the first call.
+- The capture's rows hold it to Chrome's: the descriptor, the listings
+  (`Object.keys(window)` lists it, `Object.keys(self)` in a worker does
+  not, for-in lists it in both), and the same object on every read.
+
+A page that never asks pays for the property slots and the getter, nothing
+more.
 
 The window-proxy listing debt applies to this family as it does to WebGL's:
 with `frames = on`, the first listing of `window` makes it (DEBTS). The
@@ -222,15 +352,47 @@ proxy-listing slice's cure covers both.
 
 ### 3.4 The engine's hook for eval
 
-`eval(TrustedScript)` must evaluate the value's text. That is Chrome's
-behaviour even with no policy, so TT-1 is wrong without it. The hook is a
-libjs patch, the smallest that does the job:
+`eval(TrustedScript)` must evaluate the value's text, and
+`Function(TrustedScript)` must compile it, read from the value's slot (D7).
+That is Chrome's behaviour even with no policy, so TT-1 is wrong without
+it. The hook is libjs patch 0071, `JS_SetHostCodeForEval`, and its
+contract is written once, here and in libjs's CONTRACT.md, for both places
+the engine asks it:
 
-- In `JS_EvalObject`, a non-string object is offered to a host callback,
-  which may answer the text the object stands for.
-- With no callback installed, the engine behaves byte for byte as upstream
-  does.
-- It has a test case each way, and a line in UPSTREAM_REVIEW.md.
+- **The callback.** One per runtime:
+  `JSValue cb(JSContext *ctx, JSValueConst obj, void *opaque)`. It is
+  asked about an object and answers what source text the object stands
+  for: a string; any other value for "not mine"; or `JS_EXCEPTION`, which
+  throws.
+- **Whose realm.** `ctx` is the realm of the eval function or the
+  constructor being called (QuickJS calls a C function with its own
+  realm), never the caller's. `A.eval(v)` called from B asks with A's
+  realm and evaluates in A, as Chrome does.
+- **It reads, and runs nothing.** The callback reads a slot. It calls no
+  script, so it cannot throw a page's exception or change what the
+  conversion does to the other arguments.
+- **eval** (`JS_EvalObject`: direct eval, indirect eval, another window's
+  eval). A non-string argument is offered to the callback. A string answer
+  is evaluated; "not mine" returns the object unevaluated, as upstream does.
+- **Function and its kin** (`js_function_constructor`, which serves
+  Function and the generator, async and async-generator constructors).
+  Left to right, each object argument is offered to the callback before
+  its ToString. An answer is that argument's text; "not mine" falls through
+  to ToString, which may call the page's toString.
+- **No callback installed:** both places behave byte for byte as upstream
+  does. `tools/test_js_prepare.py` pins the patched text, and a runtime
+  case runs each place with no callback.
+
+The order of effects, from the hand capture's `order` section, which the
+runtime cases replay with plain toString recorders:
+
+| call | toString calls Chrome makes | result |
+|---|---|---|
+| `Function(plain1, trusted2, plain3, trustedBody)` | plain 1, plain 3 | compiles; the trusted arguments give their slots |
+| `Function(trusted1, plainBody)` | plain body | compiles |
+| `Function(trustedBody)`, the body made by frame A's policy | none | compiles, from A's value's slot |
+| the same three for the generator, async and async-generator constructors | the same | the same |
+| `Function(throwingPlain1, trustedBody)` | the thrower | the thrower's RangeError; nothing after it is converted |
 
 TT-2 adds a second patch, a host check before compiling a string, which is
 reviewed then.
@@ -239,10 +401,11 @@ reviewed then.
 
 | thing | made | holds | lives until | freed by |
 |---|---|---|---|---|
-| factory, one per realm | the family's first touch | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
+| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
 | policy | createPolicy, after every option is read and every check has passed | its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
 | TrustedHTMLParserOptions | createParserOptions | the converted dictionary (marked) | garbage | its finalizer |
+| the eval hook's registration | yonder's and the workers' runtime setup, once per runtime, before any realm is made (`JS_SetHostCodeForEval`) | the callback; no state of its own | the runtime | the runtime's teardown: nothing to free |
 | TT-2: a document's policy list | the response's commit, and each meta the parser meets | the parsed directives and the original text | the document | the document's teardown |
 
 A value holds a string, never a node or a document, so a value kept across
@@ -270,13 +433,17 @@ most one entry per policy made. No new cap is proposed.
 - The factory, policies and values as the capture's `api` rows show,
   including the "default"-twice refusal and the type table (§ 3.2).
 - Every sink as in mode `none`, through `d_trusted_text` (§ 3.1).
-- The eval hook (§ 3.4).
-- SecurityPolicyViolationEvent waits for TT-2, where something fires it.
+- The eval hook, for eval and for Function and its kin (§ 3.4).
+- SecurityPolicyViolationEvent as an interface: constructible, its members
+  and defaults, and D6's event flags. Nothing fires one until TT-2.
 - The DEBTS row of § 1.2.
 - The WPT directory added to `tools/wpt_fetch.sh`, its expectation file,
   and the two numbers of § 1.2.
 - **Cases:**
   - the capture's `none` rows, replayed in yonder's five realms;
+  - the hand capture's rows: realms, the descriptor and listings, a replaced
+    toString at each sink, `Function`'s order, and the violation event's
+    constructor beside its control;
   - the API rows;
   - a refusal sweep over every make-then-commit step;
   - the family's cost, measured with diagnostics off, as the WebGL
@@ -293,7 +460,7 @@ most one entry per policy made. No new cap is proposed.
 - Report-Only, and the script element's text slot (a text-node script does
   not run).
 - The engine's compile check.
-- SecurityPolicyViolationEvent, fired with the capture's fields.
+- SecurityPolicyViolationEvent fired, with the capture's fields.
 - The DEBTS row deleted.
 - The page of § 1.2 (c).
 - **Captures owed before TT-2's code:**

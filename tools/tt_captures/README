@@ -1,0 +1,159 @@
+Trusted Types: Chrome 159's behaviour, captured
+===============================================
+
+These files are what docs/design/pending/TRUSTED_TYPES.md holds yonder to.
+Every page and script here is ours; every server is ours, on 127.0.0.1.
+The not-secure runs reach the same server as a.test, mapped to 127.0.0.1
+in Chrome's host rules. Chrome 159 is the pinned headless build
+(Chrome for Testing), always run under `timeout` with
+--password-store=basic and --use-mock-keychain. Firefox 161 ran beside it
+for the rows TRUSTED_TYPES.md § 1.3 compares.
+
+
+The probe
+---------
+
+tt_serve.py      The server. GET /<mode>/<file> sends the policy that its
+                 MODES table names for <mode>, on every answer: the page,
+                 its frames and the worker's script all get it, since a
+                 worker takes its policy from its own response. The meta_*
+                 modes write the policy into a <meta http-equiv> in the page
+                 instead of a header.
+
+tt_page.html     Runs tt_probe.js in five realms: the window, a same-origin
+                 frame, a sandboxed frame (allow-scripts only, so an opaque
+                 origin), a srcdoc frame, and a dedicated worker. The worker
+                 is started from a frame served under mode none, so it sees
+                 only its own response's policy.
+
+tt_probe.js      Writes rows in five sections:
+                   shape      every global, member and descriptor (mode
+                              none only)
+                   api        the factory and policies, names and
+                              duplicates, values, isX
+                   types      getAttributeType and getPropertyType over a
+                              table of elements and attributes
+                   sink       each sink given a string, then each of the
+                              three trusted kinds, then a string again after
+                              a default policy is made (where the mode
+                              allows that name): what was thrown, what the
+                              default policy was called with, whether the
+                              script ran
+                   violation  each securitypolicyviolation event's fields
+
+tt_cap.sh        Chrome's run. PAGE=<file> picks the page (tt_page.html
+                 unless given); CAPDIR=<scratch directory> is required and
+                 holds the profile, the server's log and the report.
+                 One run per mode; Chrome is stopped once that mode's report
+                 has come.
+
+tt_table.py      <capture> [realm]: condenses a capture to one line a sink.
+
+A capture is one row a line: mode|realm|section|key|detail|value.
+
+
+The modes
+---------
+
+  none                no policy
+  req                 require-trusted-types-for 'script'
+  req_ro              the same, Report-Only
+  meta_req            the same, in a meta element
+  list                trusted-types one two
+  list_req            require-trusted-types-for 'script'; trusted-types one two default
+  list_req_nodefault  the same without default
+  dup                 trusted-types one two 'allow-duplicates'
+  none_kw             trusted-types 'none'
+  empty               trusted-types (no names)
+  star                trusted-types *
+  two                 two enforced headers: trusted-types one two default,
+                      and trusted-types two three default
+  list_ro             Report-Only require-trusted-types-for 'script'; trusted-types one
+  req_and_ro          an enforced list and a Report-Only list
+
+
+chrome159_tt.txt
+----------------
+
+The probe's capture over http://127.0.0.1 (a secure context). The run over
+a.test (not secure) is the same row for row, apart from how often a
+setInterval fired and the source lines in events, so it is not kept:
+Trusted Types is not a secure-context feature. TT-1 commits the none rows
+and the rows every mode shares for the API; TT-2 commits the rest.
+
+Rows that come from how the probe was built, not from Trusted Types:
+  - in the srcdoc realm the probe runs before the srcdoc document has a
+    body, so its Range, write and execCommand rows throw in every mode;
+  - in the sandboxed realm an opaque origin reaches neither its child
+    frame's document nor a worker script;
+  - in every realm, "document.write (a frame)" and "iframe.src javascript:"
+    act in a child about:blank document, which inherits the policy and has
+    its own factory with no default policy: they are the capture of
+    inheritance, not of the sink.
+
+
+chrome_type_mapping.json
+------------------------
+
+Chrome's whole trustedTypes.getTypeMapping(), written by
+tt_hand_mapping.html, run headless from file:// with --dump-dom. The type
+table is generated from it, all of it (TRUSTED_TYPES.md § 3.2).
+
+
+The one-off pages
+-----------------
+
+tt_hand_parseroptions.html   createParserOptions with its option given: the
+    callback is called with one argument, the options as a new dictionary;
+    its result is converted to a SetHTMLUnsafeOptions dictionary (a number
+    throws TypeError "not of type 'SetHTMLUnsafeOptions'") and wrapped in a
+    TrustedHTMLParserOptions with no own keys. Window only.
+
+tt_hand_clone.html           Trusted values do not clone: postMessage and
+    structuredClone throw DataCloneError.
+
+Both run headless from file:// with --dump-dom.
+
+
+tt_hand_realms.html and chrome_hand_realms.txt
+----------------------------------------------
+
+A hand page for what the probe does not reach, served by tt_serve.py in
+modes none and req (PAGE=tt_hand_realms.html). It loads tt_hand_empty.html
+as frame A and starts tt_hand_w.js as its worker. 68 rows a mode, by
+section:
+
+  realm       A value made by frame A's policy is accepted in the window:
+              isScript is true, instanceof the window's TrustedScript is
+              false, and the window's sinks take it.
+  eval        eval evaluates in the eval function's own realm: A.eval(v)
+              called from the window runs in A, whoever made v; the
+              window's direct and indirect eval run in the window. Function
+              takes the other realm's value too.
+  descriptor  trustedTypes is an accessor `get trustedTypes`, no setter,
+              enumerable and configurable; the window's own property; in
+              the worker WorkerGlobalScope.prototype's. The getter called
+              on frame A answers A's factory.
+  listing     Object.keys(window) lists trustedTypes; Object.keys(self) in
+              the worker does not; for-in lists it in both. The same object
+              on every read.
+  tostring    With TrustedScript.prototype.toString and
+              TrustedHTML.prototype.toString replaced, eval, Function, a
+              string timer (the replacement kept until the timer fired),
+              script.text and innerHTML all use the value's own text;
+              String(v) gives the replacement.
+  order       Function, GeneratorFunction, AsyncFunction and
+              AsyncGeneratorFunction given (plain, trusted, plain, trusted
+              body): the plain arguments' toString runs, left to right, and
+              no trusted one's. (trusted, plain body): the body's only.
+              A body made by frame A: no call. A plain first argument whose
+              toString throws: its RangeError, and nothing after it is
+              converted. Under req every compile row is an EvalError and
+              the thrower's row is still the RangeError.
+  spve        new SecurityPolicyViolationEvent(type) constructs: every
+              member "" or 0 and disposition "enforce"; a disposition
+              outside its enum throws TypeError; bubbles, cancelable and
+              composed are true, false and true whatever the init says. A
+              plain new Event in the same run obeys its init (the control).
+  sink        The window's script.text, innerHTML and setTimeout take frame
+              A's values, and A's innerHTML takes the window's.
