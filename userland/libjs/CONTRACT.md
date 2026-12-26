@@ -1527,10 +1527,12 @@ made or freed. It must therefore outlive every context in which a property
 points at it. libdom's records live in the binding, which is freed after
 the engine.
 
-A property already on `obj` is refused (TypeError, -1). `flags` are its
-writable, enumerable and configurable bits, and they stay exactly those
-while it is unmade: `JS_DefineProperty` makes an autoinit before it
-redefines one.
+`obj` must be an ordinary extensible object: an exotic object answers for
+its properties through its own hooks, which would not see this one. Any
+other object, or a property already on `obj`, is refused (TypeError, -1).
+`flags` are its writable, enumerable and configurable bits, and they stay
+exactly those while it is unmade: `JS_DefineProperty` makes an autoinit
+before it redefines one.
 
 The init runs in the realm that defined the property, whichever realm
 touched it. It is given the object and the name, and must not change the
@@ -1540,8 +1542,8 @@ before the init runs. An exception leaves the property an autoinit that
 asks again at its next touch.
 
 What asks:
-- a get, including Object.values and Object.entries, which get each
-  enumerable value;
+- a get, including Object.values, Object.entries, a spread and
+  Object.assign, which get each enumerable value;
 - a define;
 - a read of its descriptor, including Object.getOwnPropertyDescriptors,
   which must make every one;
@@ -1553,11 +1555,15 @@ What asks:
 What does not ask:
 - `in`;
 - the name listings (getOwnPropertyNames, Reflect.ownKeys);
-- for-in, a spread and Object.assign, which filter on its enumerable flag
-  first;
+- for-in, and a spread or Object.assign of a non-enumerable one, which
+  filter on its enumerable flag first;
 - Object.keys and JSON.stringify. They read the flag from the property's
   shape where upstream reads a descriptor, so an enumerable one is listed
   unmade.
+
+An exotic object whose own-property hook forwards to the object holding
+one (a window proxy) is upstream's: its listings read each name's
+descriptor through the hook, and so make it.
 
 A delete removes it unasked.
 

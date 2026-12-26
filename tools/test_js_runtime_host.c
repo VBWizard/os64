@@ -1782,13 +1782,9 @@ static void error_dialect_cases(void)
     os64_js_destroy(runtime);
 }
 
-/* A SCRIPT COMPILED UNDER A NUMBER (`js 1` compiles a file named 1 under
- * its name): the engine keeps an integer name as a tagged atom, which has
- * no string of its own, and an Error's stack, its frames and the outcome
- * name the script by the number in either dialect. */
 /* A HOST'S AUTOINIT (libjs patch 0070): the property costs nothing until
  * something asks for its value, then the host's init makes it. A refused
- * init or a refused global reference leaves it an autoinit to ask again,
+ * init leaves it an autoinit to ask again,
  * the engine never reads the descriptor except to call its init, and the
  * realm the property was defined in is the one the init runs in. A raw
  * engine, so nothing but the engine stands between the host and the
@@ -1945,6 +1941,30 @@ static void host_autoinit_cases(void)
           listed.calls == 0, "autoinit: the keys list an enumerable one and make nothing");
     check(host_autoinit_says(ctx, "''+Object.values(e)+Object.entries(e)", "101lazyE,101") && listed.calls == 1,
           "autoinit: values and entries make it by their get");
+    HostAutoInit spread = {.host = {host_autoinit}}, assigned = {.host = {host_autoinit}};
+    JSValue s1 = JS_NewObject(ctx), s2 = JS_NewObject(ctx);
+    check(host_autoinit_define_flags(ctx, s1, "lazyS", &spread, JS_PROP_C_W_E) == 0 &&
+          host_autoinit_define_flags(ctx, s2, "lazyA", &assigned, JS_PROP_C_W_E) == 0 &&
+          JS_SetPropertyStr(ctx, global, "s1", s1) >= 0 && JS_SetPropertyStr(ctx, global, "s2", s2) >= 0,
+          "autoinit: enumerable ones to spread and assign");
+    check(host_autoinit_says(ctx, "var listed='';for(var k in s1)listed+=k;listed", "lazyS") && spread.calls == 0,
+          "autoinit: for-in lists an enumerable one and asks nothing");
+    check(host_autoinit_says(ctx, "''+({...s1}).lazyS+Object.assign({},s2).lazyA", "101101") &&
+          spread.calls == 1 && assigned.calls == 1, "autoinit: a spread and Object.assign make an enumerable one");
+    /* Only an ordinary extensible object takes one: an exotic object's own
+     * hooks would never see it. */
+    HostAutoInit refused_kind = {.host = {host_autoinit}};
+    JSValue sealed = JS_Eval(ctx, "Object.preventExtensions({})", 28, "autoinit.js", JS_EVAL_TYPE_GLOBAL);
+    JSValue exotic = JS_Eval(ctx, "new Proxy({},{})", 16, "autoinit.js", JS_EVAL_TYPE_GLOBAL);
+    JSValue array = JS_Eval(ctx, "[1,2]", 5, "autoinit.js", JS_EVAL_TYPE_GLOBAL);
+    check(host_autoinit_define(ctx, sealed, "lazyX", &refused_kind) < 0 &&
+          host_autoinit_define(ctx, exotic, "lazyX", &refused_kind) < 0 &&
+          host_autoinit_define(ctx, array, "lazyX", &refused_kind) < 0 && refused_kind.calls == 0,
+          "autoinit: an object not extensible, a proxy and an array are refused");
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, sealed);
+    JS_FreeValue(ctx, exotic);
+    JS_FreeValue(ctx, array);
     /* Each name is looked up when its turn comes, so what an earlier getter
      * of the same walk did is what counts: a name it deleted is skipped, a
      * name it made is a value. */
@@ -2046,10 +2066,14 @@ static void host_autoinit_cases(void)
     JS_FreeRuntime(engine);
     check(plain.calls == 1 && again.calls == 2 && global_again.calls == 2 && foreign.calls == 1 && bound.calls == 2 &&
           keyed.calls == 0 && listed.calls == 1 && walk_gone.calls == 0 && walk_early.calls == 1 && redefined.calls == 1 &&
-          deleted.calls == 0,
+          deleted.calls == 0 && spread.calls == 1 && assigned.calls == 1,
           "autoinit: teardown asks no init");
 }
 
+/* A SCRIPT COMPILED UNDER A NUMBER (`js 1` compiles a file named 1 under
+ * its name): the engine keeps an integer name as a tagged atom, which has
+ * no string of its own, and an Error's stack, its frames and the outcome
+ * name the script by the number in either dialect. */
 static void numeric_name_cases(void)
 {
     static const char *const kNames[] = {"123", "0"};

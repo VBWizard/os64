@@ -11,8 +11,9 @@
 # the global object's reference first and calls the init before freeing
 # anything, so a refused init leaves the property an autoinit to ask again.
 # The reference's own allocation failing returns before anything changes;
-# the engine's arenas serve that block, so no test reaches the branch and
-# it is checked by reading alone. The engine never frees the descriptor.
+# the suite does not drive that branch, and it is checked by reading. The
+# engine never frees the descriptor. A property the object has, and an
+# object that is exotic or not extensible, are refused.
 # The listings that take enumerable names alone (Object.keys, values,
 # entries, JSON) list every own name and read each one's descriptor to see
 # that it is still enumerable, which would make every host autoinit; for
@@ -113,7 +114,7 @@
      func = js_autoinit_func_table[id];
      /* 'func' shall not modify the object properties 'pr' */
      val = func(realm, p, prop, pr->u.init.opaque);
-@@ -13591,13 +13637,36 @@
+@@ -13591,13 +13637,42 @@
      if (unlikely(!pr))
          return -1;
      pr->u.init.realm_and_id = (uintptr_t)JS_DupContext(ctx);
@@ -134,12 +135,18 @@
 +                                  int flags)
 +{
 +    JSProperty *pr;
++    JSObject *p;
 +
 +    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
 +        JS_ThrowTypeErrorNotAnObject(ctx);
 +        return -1;
 +    }
-+    if (find_own_property(&pr, JS_VALUE_GET_OBJ(obj), prop)) {
++    p = JS_VALUE_GET_OBJ(obj);
++    if (p->is_exotic || !p->extensible) {
++        JS_ThrowTypeError(ctx, "not an ordinary extensible object");
++        return -1;
++    }
++    if (find_own_property(&pr, p, prop)) {
 +        JS_ThrowTypeErrorAtom(ctx, "property '%s' already exists", prop);
 +        return -1;
 +    }
@@ -152,7 +159,7 @@
  /* shortcut to add or redefine a new property value */
  int JS_DefinePropertyValue(JSContext *ctx, JSValueConst this_obj,
                             JSAtom prop, JSValue val, int flags)
-@@ -44419,17 +44488,31 @@
+@@ -44419,17 +44494,31 @@
          JSAtom atom = atoms[i].atom;
          if (flags & JS_GPN_ENUM_ONLY) {
              JSPropertyDescriptor desc;
@@ -195,24 +202,28 @@
          default:
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1248,6 +1248,29 @@
+@@ -1248,6 +1248,33 @@
  int JS_DefinePropertyGetSet(JSContext *ctx, JSValueConst this_obj,
                              JSAtom prop, JSValue getter, JSValue setter,
                              int flags);
 +/* os64: a property whose value the host makes the first time anything
-+   asks for it: a get (Object.values and entries among them), a define, a
-+   read of its descriptor, and, on the global object, a script that names
-+   it, when that script starts. `in`, the name listings and for-in do not
++   asks for it: a get (Object.values and entries, a spread and
++   Object.assign among them, for an enumerable one), a define, a read of
++   its descriptor, and, on the global object, a script that names it,
++   when that script starts. `in`, the name listings and for-in do not
 +   ask, nor do Object.keys and JSON.stringify, which take its
 +   enumerability from its flags; a delete removes it unasked. Until then
-+   it costs a property slot and no allocation. `flags` are its JS_PROP_C_W_E. `host` is the host's and
-+   is never freed by the engine, but the property points at it until it
-+   is touched or freed, so it must outlive every context.
-+   init runs in the context that defined the property, with `obj` and the
-+   atom; it must not change `obj`'s properties. What it returns becomes
-+   the property's value. An exception leaves the property as it was, to
-+   ask again on the next touch. A property `obj` already has is refused
-+   (TypeError, -1); 0 on success. */
++   it costs a property slot and no allocation. `flags` are its
++   JS_PROP_C_W_E. `host` is the host's and is never freed by the engine,
++   but the property points at it until it is touched or freed, so it
++   must outlive every context. init runs in the context that defined the
++   property, with `obj` and the atom; it must not change `obj`'s
++   properties. What it returns becomes the property's value. An
++   exception leaves the property as it was, to ask again on the next
++   touch. `obj` must be an ordinary extensible object (an exotic object
++   answers for its properties through its own hooks) that does not have
++   the property: anything else is refused (TypeError, -1); 0 on
++   success. */
 +typedef struct JSAutoInitHost JSAutoInitHost;
 +typedef JSValue JSAutoInitHostFunc(JSContext *ctx, JSValueConst obj,
 +                                   JSAtom atom, JSAutoInitHost *host);
