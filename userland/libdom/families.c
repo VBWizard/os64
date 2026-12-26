@@ -110,11 +110,54 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DGpuInterface *r
     return -1;
 }
 
+/* A FAMILY IS PUBLISHED WHOLE OR NOT AT ALL. Its make is a sequence of
+ * steps into the engine, each judged by d_step_failed against `entry`,
+ * whether an exception was pending when the make began. Nothing is
+ * retained, counted or answered until every step has passed; on a failure
+ * every object made so far is freed (each is held by `made` or by the step
+ * that failed) and the exception is left pending for the init to throw.
+ *
+ * | step                  | engine call                        | fails silently?      | discarded on failure   |
+ * |-----------------------|------------------------------------|----------------------|------------------------|
+ * | the holder `made`     | JS_NewObjectProto                  | no                   | nothing                |
+ * | a prototype           | JS_NewObject / JS_NewObjectProto   | no                   | the parent read for it |
+ * | its parent, read back | JS_GetPropertyUint32 on `made`     | no                   | the prototype          |
+ * | its interface object  | d_interface_tagged: the function   | yes: `length` and    | the function, the      |
+ * |                       | constructor, then defines that say | `name`, defined      | prototype              |
+ * |                       |                                    | unsaid               |                        |
+ * | a member              | d_method / d_accessor: the         | yes: `length` and    | interface and          |
+ * |                       | function constructor, then defines | `name`, defined      | prototype              |
+ * |                       | that say                           | unsaid               |                        |
+ * | a constant            | JS_DefinePropertyValueStr          | no                   | interface and          |
+ * |                       |                                    |                      | prototype              |
+ * | the pair into `made`  | JS_DefinePropertyValueUint32       | no                   | the pair, `made` and   |
+ * |                       |                                    |                      | all it holds           |
+ * | the publish           | d_retain (the binding's quota)     | no                   | `made`, freed by       |
+ * |                       |                                    |                      | d_retain               |
+ *
+ * What a pending exception means, pending at entry against pending after,
+ * to the make's steps and to the engine judging the init's answer (libjs
+ * patch 0070, its CONTRACT.md § Host autoinits). The two read the same
+ * comparison, so they give one answer to one touch:
+ *
+ * | at entry | after   | a step of the make           | the engine, given a value       |
+ * |----------|---------|------------------------------|---------------------------------|
+ * | none     | none    | judged by its answer         | keeps it                        |
+ * | none     | pending | failed, whatever it answered | refuses it: freed, still asks   |
+ * | pending  | pending | judged by its answer; a      | keeps it; the same silent       |
+ * |          |         | silent failure cannot be     | failure cannot be told apart    |
+ * |          |         | told apart                   |                                 |
+ * | pending  | none    | judged by its answer (no     | keeps it                        |
+ * |          |         | step here takes an exception)|                                 |
+ *
+ * A make that fails answers JS_EXCEPTION, which the engine refuses in
+ * every row, leaving the name an autoinit to ask again. */
+
 /* One interface of a family: its prototype over its parent's, its
  * interface object over its parent's interface, and its members. The pair
  * goes into `made`, row r's interface object at 2r and its prototype at
  * 2r + 1. 0, or -1 with an exception pending. */
-static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, int row)
+static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, int row, bool entry)
 {
     const DGpuInterface *r = &kGpuInterfaces[row];
     JSValue prototype, parent_interface = JS_UNDEFINED;
@@ -128,28 +171,33 @@ static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, in
     } else {
         int parent = row_named(r->parent);
         JSValue parent_prototype = JS_GetPropertyUint32(ctx, made, (uint32_t)(2 * parent + 1));
-        prototype = JS_IsException(parent_prototype) ? JS_EXCEPTION : JS_NewObjectProto(ctx, parent_prototype);
+        prototype = d_value_failed(ctx, entry, parent_prototype) ? JS_EXCEPTION
+            : JS_NewObjectProto(ctx, parent_prototype);
         JS_FreeValue(ctx, parent_prototype);
-        parent_interface = JS_GetPropertyUint32(ctx, made, (uint32_t)(2 * parent));
+        parent_interface = d_value_failed(ctx, entry, prototype) ? JS_EXCEPTION
+            : JS_GetPropertyUint32(ctx, made, (uint32_t)(2 * parent));
     }
-    JSValue interface = JS_IsException(prototype) || JS_IsException(parent_interface) ? JS_EXCEPTION
+    JSValue interface = d_value_failed(ctx, entry, prototype) || d_value_failed(ctx, entry, parent_interface)
+        ? JS_EXCEPTION
         : d_interface_tagged(ctx, dom->family_tag, r->name, r->length,
                              r->constructs ? constructor_of(r->name) : NULL, prototype, parent_interface);
     JS_FreeValue(ctx, parent_interface);
-    bool failed = JS_IsException(interface);
+    bool failed = d_value_failed(ctx, entry, interface);
     for (int i = 0; !failed && i < r->count; i++)
-        failed = member_define(dom, ctx, r, prototype, interface, &kGpuMembers[r->first + i]) < 0;
+        failed = d_step_failed(ctx, entry,
+                               member_define(dom, ctx, r, prototype, interface, &kGpuMembers[r->first + i]));
     if (failed) {
         JS_FreeValue(ctx, interface);
         JS_FreeValue(ctx, prototype);
         return -1;
     }
     /* Each define takes its value, whether it succeeds or not. */
-    if (JS_DefinePropertyValueUint32(ctx, made, (uint32_t)(2 * row), interface, 0) < 0) {
+    if (d_step_failed(ctx, entry, JS_DefinePropertyValueUint32(ctx, made, (uint32_t)(2 * row), interface, 0))) {
         JS_FreeValue(ctx, prototype);
         return -1;
     }
-    return JS_DefinePropertyValueUint32(ctx, made, (uint32_t)(2 * row + 1), prototype, 0) < 0 ? -1 : 0;
+    return d_step_failed(ctx, entry, JS_DefinePropertyValueUint32(ctx, made, (uint32_t)(2 * row + 1), prototype, 0))
+        ? -1 : 0;
 }
 
 /* Families made, by every binding of the process: the DOM host counts a
@@ -157,15 +205,19 @@ static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, in
 uint64_t d_families_made;
 
 /* Makes every interface of `family`, each after its parent, into one object
- * the binding holds. Nothing is published until all of it is made, so a
- * refusal leaves the family UNMADE. 0, or -1 with an exception pending. */
+ * the binding holds, by the steps of the table above. 0, or -1 with an
+ * exception pending. */
 static int family_make(os64_dom_t *dom, JSContext *ctx, DFamily *family)
 {
+    bool entry = JS_HasException(ctx);
     /* No prototype, so no read of a row can reach what a page put on one. */
     JSValue made = JS_NewObjectProto(ctx, JS_NULL);
-    if (JS_IsException(made)) return -1;
+    if (d_value_failed(ctx, entry, made)) {
+        JS_FreeValue(ctx, made);
+        return -1;
+    }
     for (int row = 0; row < GPU_ROWS; row++) {
-        if (kGpuInterfaces[row].family == family->id && interface_make(dom, ctx, made, row) < 0) {
+        if (kGpuInterfaces[row].family == family->id && interface_make(dom, ctx, made, row, entry) < 0) {
             JS_FreeValue(ctx, made);
             return -1;
         }

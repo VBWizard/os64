@@ -182,29 +182,90 @@ static void gpu_window_cases(const char *capture, size_t capture_length, const c
     fixture_free(&f);
 }
 
-/* Each allocation of a first touch refused in turn, the binding's and the
- * engine's: a refused touch throws, makes nothing and leaves the name to
- * ask again; the next touch makes the family. */
+/* Whether every name of the family is a whole interface: a function named
+ * for its name, with a prototype whose constructor it is, and every other
+ * function on that prototype named for its key. A function whose `name`
+ * could not be defined reads Function.prototype's empty one. */
+static const char kGpuWhole[] =
+    "Object.getOwnPropertyNames(globalThis).filter(n=>/^WebGL/.test(n)).every(n=>{"
+    "const C=globalThis[n];if(typeof C!=='function'||C.name!==n||typeof C.prototype!=='object')return false;"
+    "return Object.getOwnPropertyNames(C.prototype).every(k=>{if(k==='constructor')return C.prototype.constructor===C;"
+    "const d=Object.getOwnPropertyDescriptor(C.prototype,k);"
+    "return (typeof d.value!=='function'||d.value.name===k)&&(typeof d.get!=='function'||d.get.name==='get '+k);});})"
+    "||(()=>{throw Error('a half-made family');})()";
+
+/* The global's own names that begin "WebGL", counted by a listing that
+ * makes nothing; -1 when the listing fails. */
+static int gpu_family_names(JSContext *ctx, JSValueConst global)
+{
+    JSPropertyEnum *names = NULL;
+    uint32_t count = 0;
+    if (JS_GetOwnPropertyNames(ctx, &names, &count, global, JS_GPN_STRING_MASK) < 0) return -1;
+    int found = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = JS_AtomToCString(ctx, names[i].atom);
+        if (name != NULL && strncmp(name, "WebGL", 5) == 0) found++;
+        if (name != NULL) JS_FreeCString(ctx, name);
+    }
+    JS_FreePropertyEnum(ctx, names, count);
+    return found;
+}
+
+/* Asked of the engine directly: a refused host allocation leaves the
+ * runtime's own runner refusing every later script, which is the
+ * runner's rule and not the family's. */
+static bool gpu_family_whole(JSContext *ctx)
+{
+    JSValue whole = JS_Eval(ctx, kGpuWhole, sizeof(kGpuWhole) - 1, "gpu sweep: whole", JS_EVAL_TYPE_GLOBAL);
+    bool ok = JS_IsBool(whole) && JS_ToBool(ctx, whole);
+    if (JS_IsException(whole)) {
+        JSValue error = JS_GetException(ctx);
+        const char *text = JS_ToCString(ctx, error);
+        fprintf(stderr, "gpu sweep: whole: %s\n", text != NULL ? text : "(unreadable)");
+        if (text != NULL) JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, error);
+    }
+    JS_FreeValue(ctx, whole);
+    return ok;
+}
+
+/* Each allocation of a first touch refused in turn: the binding's, the
+ * engine's, and the engine's again with an object over
+ * Function.prototype held before the touch, which is what lets the
+ * engine's function constructors return a function with an exception
+ * pending (its `length` or `name` not defined). A refused touch throws,
+ * makes nothing, leaves the name an autoinit and nothing pending; the next
+ * touch, with memory restored, makes the whole family. */
 static void gpu_sweep_cases(void)
 {
-    for (int engine_side = 0; engine_side < 2; engine_side++) {
+    static const char *const kSide[] = {"binding", "engine", "engine, Function.prototype held,"};
+    for (int side = 0; side < 3; side++) {
         size_t refused = 0;
         for (size_t cut = 1; cut < 4096; cut++) {
             DomFixture f = fixture_new(NULL);
             if (!fixture_ready(&f)) return;
+            if (side == 2 && !dom_script(&f, "globalThis.held=Object.create(Function.prototype)",
+                                         "gpu sweep: an object over Function.prototype held")) {
+                fixture_free(&f);
+                return;
+            }
             JSContext *ctx = gpu_context(&f);
             JSValue global = JS_GetGlobalObject(ctx);
             uint64_t before = d_families_made;
-            if (engine_side) cut_arm(&engine_cut, attempts + cut);
+            int names = gpu_family_names(ctx, global);
+            if (side != 0) cut_arm(&engine_cut, attempts + cut);
             else cut_arm(&binding_cut, dom_attempts + cut);
             JSValue value = JS_GetPropertyStr(ctx, global, "WebGLTexture");
-            bool met = engine_side ? cut_end(&engine_cut) : cut_end(&binding_cut);
+            bool met = side != 0 ? cut_end(&engine_cut) : cut_end(&binding_cut);
             bool threw = JS_IsException(value);
             if (threw) JS_FreeValue(ctx, JS_GetException(ctx));
+            check(!JS_HasException(ctx), "gpu sweep: a touch leaves no exception pending");
             JS_FreeValue(ctx, value);
             if (threw) {
                 refused++;
                 check(d_families_made == before, "gpu sweep: a refused touch makes nothing");
+                check(names > 0 && gpu_family_names(ctx, global) == names,
+                      "gpu sweep: a refused touch leaves every name");
                 JSValue again = JS_GetPropertyStr(ctx, global, "WebGLTexture");
                 check(JS_IsFunction(ctx, again) && d_families_made == before + 1,
                       "gpu sweep: the next touch makes the family");
@@ -212,12 +273,12 @@ static void gpu_sweep_cases(void)
             } else {
                 check(d_families_made == before + 1, "gpu sweep: a touch that succeeds makes it");
             }
+            check(gpu_family_whole(ctx), "gpu sweep: the family made is whole");
             JS_FreeValue(ctx, global);
             fixture_free(&f);
             if (!met) break;
         }
-        printf("gpu sweep: a first touch's %s allocations refused %zu times\n", engine_side ? "engine" : "binding",
-               refused);
+        printf("gpu sweep: a first touch's %s allocations refused %zu times\n", kSide[side], refused);
         check(refused > 0, "gpu sweep: a first touch was refused");
     }
 }

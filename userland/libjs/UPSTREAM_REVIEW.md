@@ -656,7 +656,11 @@ engine update:
   between them.
 - `JS_AutoInitProperty` hands the host's id to `js_autoinit_host` before
   upstream's path. Upstream's path frees the autoinit and stores undefined
-  before it looks at the init's answer.
+  before it looks at the init's answer. `js_autoinit_host` also refuses a
+  value answered with an exception the init left pending, which rests on
+  upstream's `js_function_set_properties` ignoring its defines' failures:
+  if upstream starts returning those, the check still holds but its reason
+  moves.
 - `JS_GetOwnPropertyNames2`'s recheck. Upstream lists every own name
   (`flags & ~JS_GPN_ENUM_ONLY`) and reads each one's descriptor to see
   that it is still enumerable, because a getter run earlier in the same
