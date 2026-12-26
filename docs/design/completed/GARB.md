@@ -399,7 +399,7 @@ center`, a 400px line cut at its 120px `overflow: hidden` box, and a
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| ~~`:hover`, `:focus`, `:active`~~ (paid: FOCUS.md, HOVER.md); `:target`, `:indeterminate`; `:checked` after a click | a tick a person makes lives in libpage's model, which `:checked` does not read, so `input:checked + label` does not follow a click | pile 1 proven, and a page whose menus only exist on hover |
+| ~~`:hover`, `:focus`, `:active`~~ (paid: FOCUS.md, HOVER.md); `:target`, `:indeterminate`; `:checked` after a click | a tick a person makes lives in libpage's model, which `:checked` does not read, so `input:checked + label` does not follow a click | a page that shows a part only by one of them |
 | `@layer` (Cascade 5) | Level 4 first; a layer is an order within an origin | the first page whose sheets use it |
 | `:has()` by brute force | each candidate scans its subtree or its following siblings, a whole page for `:root:has(…)` | a page whose cascade is slow, measured |
 | A bound on a page's sheets together | each sheet's parse is held to `GARB_ARENA_MAX` and its text to `GARB_SHEET_MAX`, and a face keeps as many sheets as it takes (yonder, 64), so what a page's parses hold has no bound of its own; what a cascade reads of them has (`GARB_CASCADE_READ_MAX`) | the next sheet work in yonder, or a page measured holding too much in its sheets |
