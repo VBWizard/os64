@@ -573,6 +573,14 @@ page's script can see them.
   (libdom `performance.c`), so the about:blank's entry, held by a script
   across the keep, answers with the arriving document's milestones,
   where other browsers' old entry keeps its own values.
+- **`HTMLLinkElement.as` answers for six destinations.** It reflects `fetch`,
+  `font`, `image`, `script`, `style` and `track`, their case folded, and
+  reads `""` for anything else, as Chrome 159 does
+  (`tools/members/chrome159_link_as.txt`), because a page reads it back to
+  learn what a preload may be for. WPT's `preload/reflected-as-value.html`
+  asks for `audio`, `video`, `json` and `text` too, and Firefox 161
+  answers them (`firefox161_link_as.txt`). The attribute keeps what was
+  written, and it is the attribute the loaders read.
 
 ## The console's text (libjs, CHROME_LIKE.md CL.37)
 

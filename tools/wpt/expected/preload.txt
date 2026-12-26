@@ -2,6 +2,10 @@
 # tools/test_yonder_wpt_host.c says what each section means. [required] and
 # [excluded] are written by hand; tools/test_yonder_wpt_host.sh preload --update
 # rewrites [passing].
+#
+# reflected-as-value.html's audio, video, json and text fail here on
+# purpose: HTMLLinkElement.as reads "" for them, as in Chrome 159
+# (DIVERGENCES.md).
 [required]
 [excluded]
 [passing]

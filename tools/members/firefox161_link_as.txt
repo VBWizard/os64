@@ -1,0 +1,27 @@
+# What HTMLLinkElement.as answers in Firefox 161 for each value of the attribute, from the frames-f3
+# kit's f37jas_probe.html served on 127.0.0.1 on 2026-12-26. value<TAB>answer. No test reads it: yonder
+# answers as Chrome does (DIVERGENCES.md).
+audio	audio
+video	video
+track	track
+document	
+embed	
+object	
+worker	
+audioworklet	
+foobar	
+Image	image
+json	json
+text	text
+manifest	
+report	
+xslt	
+serviceworker	
+sharedworker	
+paintworklet	
+style	style
+script	script
+font	font
+fetch	fetch
+image	image
+	
