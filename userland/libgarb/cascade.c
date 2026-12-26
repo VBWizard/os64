@@ -4956,10 +4956,10 @@ static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool
 // enters and leaves, so an ask adds a bounded amount whatever the sheet
 // holds: at most READERS_SCANNED readers' filters, and a search for each of
 // at most TOKEN_CLASSES classes and four tokens more in each moved bit's
-// run and in that of the readers of every key. A run longer than the scans left is not asked at all: what its
-// readers reach together is marked, as if each had passed, which is a
-// superset. An element with more classes than that takes the bit's whole
-// run as one.
+// run and in that of the readers of every key. A run longer than the scans
+// left is not asked at all: what its readers reach together is marked, as
+// if each had passed, which is a superset. An element with more classes
+// than that takes the bit's whole run as one.
 //
 // THE 16 bounds what an ask may add where its mark would have been cheap, a
 // link's or an empty box's; it is not where scanning stops paying. By
