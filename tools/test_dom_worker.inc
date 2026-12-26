@@ -146,6 +146,9 @@ static void dom_worker_cases(void)
         "assert(typeof document==='undefined'&&typeof window==='undefined'&&typeof Node==='undefined'&&"
         "typeof alert==='undefined'&&typeof localStorage==='undefined'&&typeof Window==='undefined','no document');"
         "assert(typeof UIEvent==='undefined'&&typeof InputDeviceCapabilities==='undefined','no UI events');"
+        /* Chrome 159 exposes the interface to a worker and gives its
+         * navigator no member (kit frames-f3/click CLICK3_STATE.md, U1). */
+        "assert(typeof UserActivation==='function'&&!('userActivation' in navigator),'UserActivation, no member');"
         "var D=DedicatedWorkerGlobalScope,W=WorkerGlobalScope;"
         "assert(Object.getPrototypeOf(globalThis)===D.prototype&&Object.getPrototypeOf(D.prototype)===W.prototype&&"
         "Object.getPrototypeOf(W.prototype)===EventTarget.prototype&&Object.getPrototypeOf(D)===W&&"

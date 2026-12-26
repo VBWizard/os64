@@ -774,6 +774,7 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
     case D_RECEIVER_SELECTION: return dom->selection;
     case D_RECEIVER_CRYPTO: return dom->crypto;
     case D_RECEIVER_SUBTLE: return dom->subtle;
+    case D_RECEIVER_USER_ACTIVATION: return dom->user_activation_object;
     default: return dom->navigator;
     }
 }
@@ -829,7 +830,8 @@ os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst sel
         [D_RECEIVER_NAVIGATOR] = "Expected a Navigator", [D_RECEIVER_SCREEN] = "Expected a Screen",
         [D_RECEIVER_PLUGINS] = "Expected a PluginArray", [D_RECEIVER_MIME_TYPES] = "Expected a MimeTypeArray",
         [D_RECEIVER_HISTORY] = "Illegal invocation", [D_RECEIVER_SELECTION] = "Expected a Selection",
-        [D_RECEIVER_CRYPTO] = "Expected a Crypto", [D_RECEIVER_SUBTLE] = "Expected a SubtleCrypto"};
+        [D_RECEIVER_CRYPTO] = "Expected a Crypto", [D_RECEIVER_SUBTLE] = "Expected a SubtleCrypto",
+        [D_RECEIVER_USER_ACTIVATION] = "Expected a UserActivation"};
     if (d_same_object(self, receiver_object(dom, kind))) return dom;
     os64_dom_t *owner = NULL;
     for (size_t i = 0; dom->cluster && i < dom->cluster->count; ++i) {
@@ -2040,6 +2042,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->hit = NULL; dom->hit_opaque = NULL;
     dom->text_rects = NULL; dom->text_rects_opaque = NULL;
     dom->user_agent = NULL; dom->user_agent_opaque = NULL;
+    os64_memset(&dom->user_activation, 0, sizeof(dom->user_activation));
     os64_memset(&dom->cookies, 0, sizeof(dom->cookies));
     os64_memset(&dom->view, 0, sizeof(dom->view));
     dom->computed = NULL; dom->computed_opaque = NULL;
