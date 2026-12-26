@@ -22387,7 +22387,7 @@ static void keys_turn(void)
                                                   action == OS64_DOM_MEDIA_SESSION_PAUSE ||
                                                   action == OS64_DOM_MEDIA_SESSION_STOP)));
         if (acts)
-            yonder_scripts_activate(host);
+            yonder_scripts_activation_notify(host);
         os64_js_outcome_t out;
         const os64_html_document_t *doc = page_doc(&g.page);
         int64_t began = task_begin(host);
@@ -33434,7 +33434,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     // The person navigated to the sound, which is the activation it plays
     // with (AUDIO_YONDER.md § Autoplay).
     if (g.stream.head.body == WAY_BODY_MEDIA)
-        yonder_scripts_activate(g.stream.scripts);
+        yonder_scripts_activation_notify(g.stream.scripts);
     fresh.scripts = g.stream.scripts;
     fresh.state = g.stream.state;
     fresh.serial = fresh.identity = g.stream.serial;

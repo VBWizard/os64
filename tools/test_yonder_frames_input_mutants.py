@@ -3,7 +3,8 @@
 F.10.1's and F.10.2's as-built paragraphs; yonder's frames_input.inc, the
 frame paths of pointer_input.inc and yonder.c, a frame's controls'
 widgets in yonder.c's forms section, and the counters libpage and libhtml
-keep of states and documents moved, which gate the frames' compare), against the scripted-page host's frames
+keep of states and documents moved, which gate the frames' compare, and
+the page's activation across its windows in scripts.c), against the scripted-page host's frames
 input cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 Each verdict names the first case that failed, so a catch says which rule's
@@ -34,6 +35,7 @@ POINTER = 'userland/apps/yonder/pointer_input.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 LIBPAGE_STATE = 'userland/libpage/state.c'
 LIBHTML_CORE = 'userland/libhtml/core.c'
+SCRIPTS = 'userland/apps/yonder/scripts.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule input in a frame
@@ -383,6 +385,33 @@ mutants = [
     ('frame-door-scripting-only', FRAMES,
      '        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL',
      '        if (names == 0 || !c->scripting || c->load != NULL', CASES),
+    # The activation notification and consumption across the page's
+    # windows, as Chrome 159 has them (CLICK-3, fi_user_activation): the
+    # windows above the one the input reached, the same-origin ones and no
+    # others, a frame with no host notifying its same-origin windows, every window's
+    # transient activation used up together, a modifier alone activating
+    # nothing, and each binding asking its own host.
+    ('ua-notify-no-ancestors', SCRIPTS,
+     '    if (s->context != NULL)\n        for (os64_dom_context_t *c = os64_dom_context_parent(s->context);',
+     '    if (false)\n        for (os64_dom_context_t *c = os64_dom_context_parent(s->context);', CASES),
+    ('ua-notify-no-same-origin', SCRIPTS,
+     '        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))',
+     '        if (f->state == FRAME_LIVE && f->own != NULL && false)', CASES),
+    ('ua-notify-any-origin', SCRIPTS,
+     '        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))',
+     '        if (f->state == FRAME_LIVE && f->own != NULL)', CASES),
+    ('ua-hostless-frame-alone', FRAMES,
+     '    if (c->frame_host == NULL || !yonder_frame_serves(c->frame_host)) {\n        way_origin_t origin;',
+     '    if (false) {\n        way_origin_t origin;', CASES),
+    ('ua-consume-one-host', SCRIPTS,
+     '    t->activated_us = -1;\n    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)\n'
+     '        if (f->own != NULL)\n            f->own->activated_us = -1;',
+     '    (void)t;', CASES),
+    ('ua-modifiers-activate', SCRIPTS,
+     '{"Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"}', '{"Escape"}', CASES),
+    ('ua-no-provider', SCRIPTS,
+     '    os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){',
+     '    if (false) os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){', CASES),
     # A press at a frame's control its fieldset disables is a disabled
     # press, with the frame's scripts and without (fi_fieldset_press).
     ('frame-press-attribute-only', POINTER,

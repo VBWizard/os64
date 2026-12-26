@@ -162,6 +162,7 @@ static void fi_treeless(bool modern);
 static void fi_out_place(bool modern);
 static void fi_lost(bool modern);
 static void fi_activation(bool modern);
+static void fi_user_activation(bool modern);
 static void fi_going(bool modern);
 static void fi_removed_in_task(bool modern);
 static void fi_focus_rule(bool modern);
@@ -203,6 +204,7 @@ static void fi_round(bool modern) {
     fi_out_place(modern);
     fi_lost(modern);
     fi_activation(modern);
+    fi_user_activation(modern);
     fi_going(modern);
     fi_removed_in_task(modern);
     fi_focus_rule(modern);
@@ -870,6 +872,141 @@ static void fi_activation(bool modern) {
     check(gp!=NULL && yonder_scripts_activated(page_host(a)) && yonder_scripts_activated(page_host(gp)),
           fi_name(name,sizeof(name),"the hosts the press made are born with its activation, the parent's realm too"));
     frames_load_drop();
+}
+
+/* The activation notification and consumption across a page's windows,
+ * as Chrome 159 has them (kit frames-f3/click CLICK3_STATE.md, the rows
+ * each check names): the top, two same-origin frames, a cross-origin one
+ * and two sandboxed ones from one address, each with a script so each has
+ * a host from its load; then a same-origin frame with no script beside
+ * one with a script. */
+#define FI_UA_CHILD "<style>html,body{margin:0}</style><div id=t style=height:50px>t</div><script>0</script>"
+#define FI_UA_FRAME(id, extra, src, left) "<iframe id=" id extra " src=" src \
+    " style=left:" left "px;top:300px;width:100px;height:50px;border:0></iframe>"
+static const char *const kUaFrames[] = {"same", "same2", "cross", "sb1", "sb2"};
+static bool fi_out_ends(const char *tail);
+static bool s_ua_loaded;
+static void fi_ua_page(void) {
+    if (s_ua_loaded) frames_load_drop();
+    s_ua_loaded=true;
+    fake_answer(NULL,"https://fixture.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    fake_answer(NULL,"https://other.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    frames_load_page(FI_PARENT FI_UA_FRAME("same","","ua.html","0") FI_UA_FRAME("same2","","ua.html","120")
+                     FI_UA_FRAME("cross","","https://other.test/ua.html","240")
+                     FI_UA_FRAME("sb1"," sandbox=allow-scripts","ua.html","360")
+                     FI_UA_FRAME("sb2"," sandbox=allow-scripts","ua.html","480"),
+                     "https://fixture.test/page",true);
+    fi_settle();
+}
+/* Each window's activation, top first then kUaFrames: A transient, H
+ * sticky, `-` for neither; `??` for a frame with no host. */
+static const char *fi_ua_state(void) {
+    static char out[64];
+    size_t n=0;
+    for (int i=-1;i<5;i++) {
+        const Page *p=i<0 ? &g.page : frames_of(&g.page,kUaFrames[i]);
+        yonder_scripts_t *h=p!=NULL ? page_host(p) : NULL;
+        n+=(size_t)snprintf(out+n,sizeof(out)-n,"%s%s",i<0 ? "" : " ",
+                            h==NULL ? "??" : yonder_scripts_activation_transient(h) ?
+                            (yonder_scripts_activated(h) ? "AH" : "A-") : (yonder_scripts_activated(h) ? "-H" : "--"));
+    }
+    return out;
+}
+/* A key pressed at frame `id`'s block, as its input reaches the frame. */
+static void fi_ua_key(const char *id, const char *key) {
+    Page *p=frames_of(&g.page,id);
+    os64_dom_event_t ev={.type="keydown",.bubbles=true,.cancelable=true,.kind=OS64_DOM_EVENT_KEY,.key=key};
+    os64_js_outcome_t out;
+    bool prevented=false;
+    if (p!=NULL && p->frame_host!=NULL)
+        (void)yonder_frame_input_fire(p->frame_host,probe_id_in(p->way.doc,"t"),&ev,&prevented,&out);
+}
+static void fi_ua_check(const char *want, const char *what) {
+    char name[240];
+    const char *got=fi_ua_state();
+    check(os64_streq(got,want),fi_name(name,sizeof(name),what));
+    if (!os64_streq(got,want)) fprintf(stderr,"%s: [%s], want [%s]\n",what,got,want);
+}
+static void fi_user_activation(bool modern) {
+    char name[240];
+    if (!modern) return;
+    fi_ua_page();
+    fi_ua_check("-- -- -- -- -- --","userActivation: nobody has touched the page (U1)");
+    check(frames_js("L(navigator.userActivation.isActive+' '+navigator.userActivation.hasBeenActive+' '+"
+                    "document.getElementById('same').contentWindow.navigator.userActivation.hasBeenActive)") &&
+          fi_out_is("false false false"),
+          fi_name(name,sizeof(name),"userActivation: the top and a frame read false before any input"));
+    fi_click(50,325);
+    fi_ua_check("AH AH AH -- -- --","userActivation: a press in a same-origin frame reaches it, the top and its "
+                "same-origin sibling (U5)");
+    check(frames_js("var u=document.getElementById('same2').contentWindow.navigator.userActivation;"
+                    "L(navigator.userActivation.isActive+' '+u.isActive+' '+u.hasBeenActive)") &&
+          fi_out_ends("true true true"),
+          fi_name(name,sizeof(name),"userActivation: the windows' own objects read what their hosts hold"));
+    check(yonder_scripts_activation_consume(page_host(frames_of(&g.page,"same2")),(int64_t)yonder_now_us()),
+          fi_name(name,sizeof(name),"userActivation: a frame uses its activation up"));
+    fi_ua_check("-H -H -H -- -- --","userActivation: using it up clears every window's transient activation (U10)");
+    check(!yonder_scripts_activation_consume(g.page.scripts,(int64_t)yonder_now_us()),
+          fi_name(name,sizeof(name),"userActivation: the top has none left to use"));
+
+    fi_ua_page();
+    fi_click(290,325);
+    fi_ua_check("AH -- -- AH -- --","userActivation: a press in a cross-origin frame reaches it and the top (U6)");
+    fi_ua_page();
+    fi_click(700,100);
+    fi_ua_check("AH AH AH -- -- --","userActivation: a press in the top reaches its same-origin frames (U7)");
+    fi_ua_page();
+    fi_click(410,325);
+    fi_ua_check("AH -- -- -- AH --","userActivation: a press in a sandboxed frame reaches it and the top, not its "
+                "sandboxed sibling from the same address (U13)");
+    (void)yonder_scripts_activation_consume(g.page.scripts,(int64_t)yonder_now_us());
+    fi_click(700,100);
+    fi_ua_check("AH AH AH -- -H --","userActivation: a press in the top reaches no sandboxed frame (U13)");
+
+    /* U3: which keys. */
+    fi_ua_page();
+    const char *const nots[]={"Shift","Control","Alt","AltGraph","Meta","CapsLock","Escape"};
+    for (size_t i=0;i<sizeof nots/sizeof nots[0];i++)
+        fi_ua_key("same",nots[i]);
+    fi_ua_check("-- -- -- -- -- --","userActivation: Escape and a modifier pressed alone activate nothing (U3)");
+    fi_ua_key("same","c");
+    fi_ua_check("AH AH AH -- -- --","userActivation: a key in a frame notifies as a press does (U3, U8)");
+    fi_ua_page();
+    fi_ua_key("cross","Tab");
+    fi_ua_check("AH -- -- AH -- --","userActivation: Tab is an activating key (U3)");
+
+    /* U5 for a frame no script hears: no door dispatches its press, and its
+     * same-origin sibling and the top are notified all the same. */
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    fake_answer(NULL,"https://fixture.test/bare.html",200,FI_HTML_TYPE,
+                "<style>html,body{margin:0}</style><div id=t style=height:50px>t</div>");
+    frames_load_page(FI_PARENT FI_UA_FRAME("same","","ua.html","0") FI_UA_FRAME("bare","","bare.html","120"),
+                     "https://fixture.test/page",true);
+    fi_settle();
+    fi_click(170,325);
+    {
+        Page *bare=frames_of(&g.page,"bare"), *same=frames_of(&g.page,"same");
+        check(bare!=NULL && bare->frame_host==NULL && same!=NULL && page_host(same)!=NULL &&
+              yonder_scripts_activation_transient(page_host(same)) && yonder_scripts_activated(page_host(same)) &&
+              yonder_scripts_activation_transient(g.page.scripts),
+              fi_name(name,sizeof(name),"userActivation: a press in a frame with no script reaches its same-origin "
+                      "sibling and the top (U5)"));
+    }
+    s_ua_loaded=true;
+
+    /* U14: a removed frame's kept object reads false. */
+    fi_ua_page();
+    fi_click(50,325);
+    check(frames_js("var f=document.getElementById('same');window.k=f.contentWindow.navigator.userActivation;f.remove()"),
+          fi_name(name,sizeof(name),"userActivation: the top keeps a frame's object and removes the frame"));
+    fi_settle();
+    (void)yonder_scripts_activation_consume(g.page.scripts,(int64_t)yonder_now_us());
+    fi_click(700,100);
+    check(frames_js("L(k.isActive+' '+k.hasBeenActive)") && fi_out_ends("false false"),
+          fi_name(name,sizeof(name),"userActivation: a removed frame's kept object reads false (U14)"));
+    frames_load_drop();
+    s_ua_loaded=false;
 }
 
 /* Whether the root's log ends with `tail`. */

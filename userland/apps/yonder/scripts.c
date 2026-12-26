@@ -193,11 +193,12 @@ struct yonder_scripts {
     // that has not moved since has no iframe placed to look for.
     uint64_t births_placed;
     // HTML's sticky activation: a person's key, press or click has reached
-    // the page (yonder_scripts_activated).
+    // this window, or a window whose notification reaches it
+    // (activation_notify; yonder_scripts_activated).
     bool activated;
     // When the last of those arrived (yonder_now_us), for the transient
     // activation the Fullscreen API uses up and a navigation reads; -1 for
-    // none since the last use.
+    // none since the last use in any window of the page.
     int64_t activated_us;
     // A root's: the person said No to a window it asked for
     // (yonder_scripts_say_no).
@@ -1633,9 +1634,20 @@ static bool frame_media_activated(void *opaque)
     return yonder_scripts_activated(opaque);
 }
 
+// navigator.userActivation's answers: this host's own activation, which
+// the page-wide notification and consumption keep (activation_notify,
+// yonder_scripts_activation_consume).
+static bool user_activation_state(void *opaque, bool *active, bool *been)
+{
+    const yonder_scripts_t *s = opaque;
+    *been = yonder_scripts_activated(s);
+    *active = yonder_scripts_activation_transient(s);
+    return true;
+}
+
 // The providers of the document's presentation: its layout's answers, its
-// canvases' sources, CSS animations and Web Audio, plus a root's media
-// elements, full screen and history.
+// canvases' sources, CSS animations, Web Audio and its activation, plus a
+// root's media elements, full screen and history.
 static void binding_presenters(yonder_scripts_t *s)
 {
     bool root = s->frame == NULL;
@@ -1671,6 +1683,9 @@ static void binding_presenters(yonder_scripts_t *s)
             .opaque=s, .activated=frame_media_activated
         });
     }
+    os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){
+        .opaque = s, .state = user_activation_state
+    });
     os64_dom_set_text(s->dom,&s->options.canvas_text);
     if (root && s->options.history.update != NULL)
         os64_dom_set_history(s->dom, &s->options.history);
@@ -2097,6 +2112,37 @@ static yonder_scripts_t *host_of_binding(yonder_scripts_t *s, const os64_dom_t *
         if (f->state == FRAME_LIVE && f->binding == binding)
             return f->own;
     return NULL;
+}
+
+// One window's sticky and transient activation, from `now`.
+static void activation_mark(yonder_scripts_t *h, int64_t now)
+{
+    h->activated = true;
+    h->activated_us = now;
+}
+
+// The activation notification, for the person's input that reached `s`'s
+// window now, as Chrome 159 spreads it (HTML's reaches the same-origin
+// windows below the document alone): that window, each window above it
+// whatever its origin, and every window of the page whose origin is the
+// same as its own (compared as origins, so an opaque origin matches only
+// itself and two sandboxed siblings never activate each other). Only LIVE frames' hosts
+// are marked: a removed or departing frame's window is no longer the
+// page's, and its kept navigator.userActivation reads false through its
+// detached binding.
+static void activation_notify(yonder_scripts_t *s)
+{
+    int64_t now = (int64_t)yonder_now_us();
+    activation_mark(s, now);
+    yonder_scripts_t *t = top(s);
+    if (s->context != NULL)
+        for (os64_dom_context_t *c = os64_dom_context_parent(s->context); c != NULL;
+             c = os64_dom_context_parent(c)) {
+            yonder_scripts_t *h = host_of_binding(t, os64_dom_context_active(c, os64_dom_context_generation(c)));
+            if (h != NULL)
+                activation_mark(h, now);
+        }
+    yonder_scripts_activation_notify_origin(t, &s->origin);
 }
 
 bool yonder_scripts_activation_transient(const yonder_scripts_t *s)
@@ -4208,10 +4254,8 @@ os64_js_status_t yonder_scripts_pointer(yonder_scripts_t *s, const os64_dom_poin
     // A press is the mousedown and the mouse's pointerdown HTML counts as
     // activation, whether or not the page listens. The sample carries only
     // where and which button: the event types are libdom's to give.
-    if (s != NULL && sample->action == OS64_DOM_POINTER_DOWN) {
-        s->activated = true;
-        s->activated_us = yonder_now_us();
-    }
+    if (s != NULL && sample->action == OS64_DOM_POINTER_DOWN)
+        activation_notify(s);
     if (!s || s->dead || !s->options.modern) return OS64_JS_OK;
     s->task_address = NULL; s->task_us = -1; s->written = 0;
     if (!ensure_runtime(s, out)) { retire(s); return out->status; }
@@ -5672,10 +5716,26 @@ bool yonder_scripts_activated(const yonder_scripts_t *s)
 
 void yonder_scripts_activate(yonder_scripts_t *s)
 {
-    if (s != NULL) {
-        s->activated = true;
-        s->activated_us = yonder_now_us();
-    }
+    if (s != NULL)
+        activation_mark(s, (int64_t)yonder_now_us());
+}
+
+void yonder_scripts_activation_notify(yonder_scripts_t *s)
+{
+    if (s != NULL)
+        activation_notify(s);
+}
+
+void yonder_scripts_activation_notify_origin(yonder_scripts_t *t, const way_origin_t *origin)
+{
+    if (t == NULL || origin == NULL)
+        return;
+    int64_t now = (int64_t)yonder_now_us();
+    if (way_origin_same(&t->origin, origin))
+        activation_mark(t, now);
+    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))
+            activation_mark(f->own, now);
 }
 
 void yonder_scripts_activate_since(yonder_scripts_t *s, int64_t at_us)
@@ -5691,7 +5751,14 @@ bool yonder_scripts_activation_consume(yonder_scripts_t *s, int64_t now_us)
 {
     if (s == NULL || s->activated_us < 0 || now_us - s->activated_us > YONDER_ACTIVATION_US)
         return false;
+    // HTML's consume user activation: every window of the page loses its
+    // transient activation, whichever one used it up.
+    yonder_scripts_t *t = top(s);
     s->activated_us = -1;
+    t->activated_us = -1;
+    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)
+        if (f->own != NULL)
+            f->own->activated_us = -1;
     return true;
 }
 
@@ -5731,23 +5798,35 @@ bool yonder_scripts_fullscreen_allowed(const yonder_scripts_t *s, const os64_htm
     return s != NULL && !s->dead && s->dom != NULL && os64_dom_fullscreen_allowed(s->dom, node);
 }
 
-// HTML's activation-triggering input events: a key other than Escape
-// pressed, a button pressed, a click. Each one is also the moment of the
-// transient activation (activated_us).
+// A key whose press is no activation: Escape, and a modifier pressed alone
+// (Chrome 159; kit frames-f3/click CLICK3_STATE.md, U3). A key pressed
+// with a modifier held is the key's own press and counts.
+static bool key_activates(const char *key)
+{
+    static const char *const kNot[] = {"Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"};
+    if (key == NULL)
+        return true;
+    for (size_t i = 0; i < sizeof kNot / sizeof kNot[0]; i++)
+        if (os64_streq(key, kNot[i]))
+            return false;
+    return true;
+}
+
+// HTML's activation-triggering input events: a key's press (key_activates),
+// a button pressed, a click. Each one notifies the page (activation_notify)
+// and is the moment of the transient activation (activated_us).
 static void activation_note(yonder_scripts_t *s, const os64_dom_event_t *event)
 {
     if (event->type == NULL)
         return;
     bool now = false;
     if (event->kind == OS64_DOM_EVENT_KEY)
-        now = os64_streq(event->type, "keydown") && !(event->key != NULL && os64_streq(event->key, "Escape"));
+        now = os64_streq(event->type, "keydown") && key_activates(event->key);
     else if (event->kind == OS64_DOM_EVENT_MOUSE || event->kind == OS64_DOM_EVENT_POINTER)
         now = os64_streq(event->type, "mousedown") || os64_streq(event->type, "pointerdown") ||
               os64_streq(event->type, "click");
-    if (now) {
-        s->activated = true;
-        s->activated_us = yonder_now_us();
-    }
+    if (now)
+        activation_notify(s);
 }
 
 bool yonder_scripts_images_pending(const yonder_scripts_t *s)

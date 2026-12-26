@@ -77,6 +77,8 @@ DOM_MODERN = 'tools/test_dom_host.sh --modern'
 # The parts that hold a click's, a key's and a pointer's event cases, for the
 # same reason.
 DOM_CLICK = 'tools/test_dom_host.sh --part events,focus,members,modern,pointer'
+# A frame's objects read from its parent.
+DOM_CHILD = 'tools/test_dom_host.sh --part child-install'
 PAGE = 'tools/test_libpage_host.sh'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 HTML = 'tools/test_html_fragment_host.sh'
@@ -1182,6 +1184,22 @@ mutants = [
     ('submit-composed-always', EVENT_C, '    event->composed = submitter != NULL;', '    event->composed = true;', (DOM_CLICK,)),
     ('host-submit-composed-never', EVENT_C, '    if (kind == D_UI_SUBMIT) return JS_IsObject(event->detail[U_RELATED]);',
      '    if (kind == D_UI_SUBMIT) return (void)event, false;', (DOM_CLICK, SCRIPTS)),
+    # navigator.userActivation (CLICK-3): one object a window, its getters
+    # answering for their receiver's window and asking the provider at
+    # every read.
+    ('ua-object-each-read', WINDOW_C,
+     '    return dom->user_activation_object != NULL ? JS_DupValue(ctx, dom->user_activation_object->value)',
+     '    return dom->user_activation_object != NULL ? JS_NewObjectClass(ctx, (int)os64_js_class_id(&activation_slot))',
+     (DOM_CLICK,)),
+    ('ua-getter-any-this', WINDOW_C, '    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_USER_ACTIVATION);',
+     '    (void)self;', (DOM_CLICK, DOM_CHILD)),
+    ('ua-navigator-own-window', WINDOW_C, '    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);\n'
+     '    if (dom == NULL) return JS_EXCEPTION;\n    return dom->user_activation_object',
+     '    (void)self;\n    if (dom == NULL) return JS_EXCEPTION;\n    return dom->user_activation_object',
+     (DOM_CLICK, DOM_CHILD)),
+    ('ua-decline-ignored', WINDOW_C,
+     '        if (!dom->user_activation.state(dom->user_activation.opaque, &active, &been)) active = been = false;',
+     '        (void)dom->user_activation.state(dom->user_activation.opaque, &active, &been);', (DOM_CLICK,)),
     # The window's own focus and blur are plain Events, whatever the host named.
     ('window-focus-focusevent', EVENT_C, '        window_focus.kind = OS64_DOM_EVENT_PLAIN;',
      '        window_focus.kind = ev->kind;', (DOM_CLICK,)),

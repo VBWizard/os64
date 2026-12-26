@@ -871,6 +871,20 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
  * identity; install/replace outside callbacks. */
 void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaque), void *opaque);
 
+/* Owner-thread provider for navigator.userActivation (HTML § 6.4.3):
+ * `state` writes the window's transient activation (`active`) and its
+ * sticky one (`been`) and returns true, or returns false to answer false
+ * for both. It is asked at every read of isActive or hasBeenActive, from
+ * inside a script, so it answers from what the host already holds. No
+ * provider, a NULL `state`, or a window whose document no longer delivers
+ * answers false for both. The struct is copied; NULL removes the
+ * provider; install/replace outside callbacks. */
+typedef struct {
+    void *opaque;
+    bool (*state)(void *opaque, bool *active, bool *been);
+} os64_dom_user_activation_t;
+void os64_dom_set_user_activation(os64_dom_t *dom, const os64_dom_user_activation_t *provider);
+
 /* Owner-thread cookie provider for document.cookie (HTML § Cookies): `get`
  * writes the cookie-string the page's script may read into `out`, at most
  * `cap` bytes with the NUL, answers the length written, and sets `*whole`
