@@ -782,6 +782,9 @@ os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *, os64_html_d
     os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
     const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
 void os64_dom_set_audio_graph(os64_dom_t *, const os64_dom_audio_graph_t *);
+// Window diagnostic hook. Snapshot the selected graph transition before
+// script can retire the context. The handle is borrowed for this call.
+void os64_dom_set_audio_render_observer(os64_dom_t *, void (*observer)(void *handle, int status));
 void os64_dom_set_audio_decode(os64_dom_t *, const os64_dom_audio_decode_t *);
 void os64_dom_set_audio_source_duration(os64_dom_t *, os64_dom_audio_source_duration_fn);
 /* Host task selection: one cleanup, DOM reports and microtasks share its

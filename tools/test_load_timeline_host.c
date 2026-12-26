@@ -64,7 +64,7 @@ static void test_spread_across_slices(void)
     // A 7 s script step from 4 s: 1 s in slice 0, 5 s in slice 1, 1 s in
     // slice 2, and its 3.5 s of tasks and 0.7 s of drawing in the same shares.
     yonder_lt_step_begin(&t, YONDER_LT_SCRIPTS, BASE + 4 * S);
-    yonder_lt_task(&t, BASE + 10 * S, "frame", 3500000, 0, 0);
+    yonder_lt_task(&t, BASE + 10 * S, "frame", 3500000, 0, 0, "");
     yonder_lt_inside(&t, YONDER_LT_IN_DRAWING, 700000);
     yonder_lt_step_end(&t, BASE + 11 * S);
     CHECK(t.slices[0].step_us[YONDER_LT_SCRIPTS] == 1 * S);
@@ -105,9 +105,9 @@ static void test_layouts_and_tasks_inside_a_step(void)
     yonder_lt_step_begin(&t, YONDER_LT_SCRIPTS, BASE + 1 * S);
     yonder_lt_layout(&t, BASE + 1 * S + 100, 300000, READ, NULL);
     yonder_lt_layout(&t, BASE + 6 * S, 200000, REBUILD, NULL);  // slice 1
-    yonder_lt_task(&t, BASE + 2 * S, "timer a", 400000, 1, 300000);
-    yonder_lt_task(&t, BASE + 7 * S, "animation-frame b", 900000, 3, 700000);
-    yonder_lt_task(&t, BASE + 7 * S, "event c", 100000, 0, 0);  // shorter: not the step's longest
+    yonder_lt_task(&t, BASE + 2 * S, "timer a", 400000, 1, 300000, "; displaced");
+    yonder_lt_task(&t, BASE + 7 * S, "animation-frame b", 900000, 3, 700000, "; winner");
+    yonder_lt_task(&t, BASE + 7 * S, "event c", 100000, 0, 0, "");  // shorter: not the step's longest
     yonder_lt_step_end(&t, BASE + 8 * S);
     // Layouts count where they began, by who asked; what tasks forced,
     // where each ended.
@@ -126,6 +126,9 @@ static void test_layouts_and_tasks_inside_a_step(void)
     CHECK(l->why_n[READ] == 1 && l->why_n[REBUILD] == 1);
     CHECK(l->in_us[YONDER_LT_IN_TASKS] == 1400000);
     CHECK(l->forced == 4 && l->forced_us == 1000000);
+    char line[4096];
+    yonder_lt_long_line(&t, 0, line, sizeof(line));
+    CHECK(strstr(line, "; winner") && !strstr(line, "displaced"));
     CHECK(strcmp(l->task, "animation-frame b") == 0 && l->task_us == 900000 && l->task_layouts == 3);
     // Outside a step a layout counts in its slice, and in the grid's column
     // past the steps; a reason out of range is no reason.
@@ -301,7 +304,7 @@ static void test_the_end(void)
     yonder_lt_step_begin(&t, YONDER_LT_SCRIPTS, end + 5 * S);
     yonder_lt_step_end(&t, end + 9 * S);
     yonder_lt_layout(&t, end + 5 * S, 1000, READ, NULL);
-    yonder_lt_task(&t, end + 5 * S, "late", 1000, 0, 0);
+    yonder_lt_task(&t, end + 5 * S, "late", 1000, 0, 0, "");
     yonder_lt_parse(&t, end + 5 * S, 1000, "late feed");
     yonder_lt_broad(&t, end + 5 * S, 99, kSubtree, "late broad");
     yonder_lt_back(&t, end + 5 * S, 1, 1, 1);
@@ -376,7 +379,7 @@ static void test_lines(void)
     yonder_lt_bytes(&t, BASE + 2 * S, 65536);
     yonder_lt_step_begin(&t, YONDER_LT_SCRIPTS, BASE + 4500000);
     yonder_lt_layout(&t, BASE + 4600000, 120000, READ, NULL);
-    yonder_lt_task(&t, BASE + 4900000, "timer https://x/y.js", 300000, 2, 120000);
+    yonder_lt_task(&t, BASE + 4900000, "timer https://x/y.js", 300000, 2, 120000, "");
     yonder_lt_step_begin(&t, YONDER_LT_INPUT, BASE + 4995000);
     yonder_lt_step_end(&t, BASE + 5 * S);
     yonder_lt_slice_line(&t, 0, line, sizeof(line));
@@ -426,7 +429,7 @@ static void test_lines(void)
     name[sizeof(name) - 1] = '\0';
     yonder_lt_step_begin(&t, YONDER_LT_PAINT, BASE + 6 * S);
     yonder_lt_inside(&t, YONDER_LT_IN_DRAWING, 250000);
-    yonder_lt_task(&t, BASE + 6 * S, name, 300000, 0, 0);
+    yonder_lt_task(&t, BASE + 6 * S, name, 300000, 0, 0, "");
     yonder_lt_step_end(&t, BASE + 7 * S);
     // A second long, it lists after the stream's 3.5 s.
     CHECK(t.longs[1].at_us == 6 * S && strlen(t.longs[1].task) == YONDER_LT_TASK_MAX - 1);

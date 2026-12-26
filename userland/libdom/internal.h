@@ -857,6 +857,7 @@ struct os64_dom {
     os64_dom_web_audio_provider_t web_audio;
     const os64_dom_audio_live_t *audio_live;
     const os64_dom_audio_graph_t *audio_graph;
+    void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     struct DAudioDecode *audio_jobs;

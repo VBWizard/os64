@@ -115,6 +115,7 @@ struct yonder_scripts {
     // binding when ensure_runtime makes it. JSON, owned; NULL for none.
     char *entry_state;
     os64_js_runtime_t *runtime;
+    uint64_t measured_runtime;
     os64_dom_t *dom;
     // The page's blob URL store (BLOB_URLS.md), handed to every binding the
     // page makes and to the doors that take its entries; NULL when there
@@ -1640,6 +1641,8 @@ static void binding_presenters(yonder_scripts_t *s)
 {
     bool root = s->frame == NULL;
     os64_dom_set_audio_graph(s->dom, s->options.audio_graph);
+    if (s->options.audio_render_observer)
+        os64_dom_set_audio_render_observer(s->dom, s->options.audio_render_observer);
     os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
     if (root) {
         os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
@@ -1760,6 +1763,13 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID,
                                      &s->runtime, out) != OS64_JS_OK)
         return false;
+    if (s->options.task_marker) {
+        // A replacement runtime can reuse the same allocation.
+        static uint64_t serial;
+        if (os64_js_marker_set(s->runtime, s->options.task_marker, s->options.task_phase) == OS64_JS_OK &&
+            os64_js_marker_measure(s->runtime, s->options.task_metrics) == OS64_JS_OK)
+            s->measured_runtime = ++serial;
+    }
     // The ledger from the first compile on; one that cannot be had leaves
     // the page unmeasured, never unrun.
     if (s->options.ledger)
@@ -5069,6 +5079,16 @@ const os64_js_runtime_t *yonder_scripts_ledger(const yonder_scripts_t *s)
     os64_js_ledger_totals_t totals;
     os64_js_runtime_t *runtime = s != NULL ? runtime_of(s) : NULL;
     return runtime != NULL && os64_js_ledger_totals(runtime, &totals) ? runtime : NULL;
+}
+
+yonder_slow_counters_t yonder_scripts_slow_counters(const yonder_scripts_t *s)
+{
+    if (!s || !runtime_of(s) || !top(s)->measured_runtime) return (yonder_slow_counters_t){0};
+    os64_js_collector_t c;
+    os64_js_collector(runtime_of(s), &c);
+    if (!c.limit) return (yonder_slow_counters_t){0};
+    return (yonder_slow_counters_t){top(s)->measured_runtime, c.runs, c.ticks,
+                                    os64_js_marker_overflows(runtime_of(s))};
 }
 
 void yonder_scripts_collector(const yonder_scripts_t *s, os64_js_collector_t *out)

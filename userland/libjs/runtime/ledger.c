@@ -22,6 +22,12 @@ static void copy_place(ledger_place_t *to, const ledger_place_t *from)
 
 static int callee_row(ledger_t *l, const void *function, int magic);
 
+void ledger_profile_clear(ledger_profile_t *profile)
+{
+    clear(profile->index, sizeof(profile->index));
+    profile->count = 0;
+}
+
 void ledger_reset(ledger_t *l, uint64_t now)
 {
     /* Open frames survive a reset with their clocks restarted, so a window
@@ -32,7 +38,10 @@ void ledger_reset(ledger_t *l, uint64_t now)
     unsigned kept = depth < LEDGER_DEPTH ? depth : LEDGER_DEPTH;
     for (unsigned i = 0; i < kept; i++)
         stack[i] = l->stack[i];
+    ledger_profile_t *profile = l->profile;
     clear(l, sizeof(*l));
+    l->profile = profile;
+    if (profile) ledger_profile_clear(profile);
     l->depth = depth;
     l->resets = resets;
     for (unsigned i = 0; i < kept; i++) {
@@ -155,7 +164,7 @@ static bool same_function(const ledger_place_t *a, const ledger_place_t *b)
            && same_text(a->name, b->name) && same_text(a->file, b->file);
 }
 
-bool ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const ledger_place_t *caller)
+ledger_sample_t *ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const ledger_place_t *caller)
 {
     uint64_t live = ledger_engine_live(l, now);
     uint64_t charge = live > l->engine_marked ? live - l->engine_marked : 0;
@@ -166,19 +175,26 @@ bool ledger_sample(ledger_t *l, uint64_t now, const ledger_place_t *at, const le
     copy_place(&from, caller);
     uint64_t h = ((uint64_t)(uintptr_t)here.function * 31u + (uint64_t)(uintptr_t)from.function)
                  * 0x9E3779B97F4A7C15ull;
-    for (unsigned probe = 0; probe < LEDGER_SAMPLES; probe++) {
-        ledger_sample_t *s = &l->profile[(unsigned)((h >> 32) + probe) % LEDGER_SAMPLES];
-        if (!s->used) {
-            s->used = true;
-            s->at = here;
-            s->caller = from;
-        } else if (!same_function(&s->at, &here) || !same_function(&s->caller, &from)) {
-            continue;
+    ledger_profile_t *p = l->profile;
+    for (unsigned probe = 0; p && probe < LEDGER_SLOTS; probe++) {
+        unsigned slot = ((unsigned)(h >> 32) + probe) % LEDGER_SLOTS;
+        unsigned row = p->index[slot];
+        ledger_sample_t *s;
+        if (!row) {
+            if (p->count == LEDGER_SAMPLES) break;
+            s = &p->rows[p->count++];
+            p->index[slot] = (uint16_t)p->count;
+            // Reset discards the index. Initialise reused rows on insertion.
+            *s = (ledger_sample_t){.at = here, .caller = from};
+        } else {
+            s = &p->rows[row - 1];
+            if (!same_function(&s->at, &here) || !same_function(&s->caller, &from))
+                continue;
         }
         s->samples++;
         s->ticks += charge;
-        return true;
+        return s;
     }
     l->samples_lost++;
-    return false;
+    return NULL;
 }

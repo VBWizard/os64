@@ -656,6 +656,27 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- **Sample coverage.** A runtime can record 4,096 distinct function and
+  caller pairs per span. Repeated observations of a pair reuse its row.
+  The report ranks all recorded pairs by interpreter time. It names the
+  costliest twenty and totals the other recorded pairs' time and samples
+  together. A nonempty profile ends with the number of recorded pairs
+  and the number of unplaced samples. Once the table fills, a sample
+  for a new pair is unplaced. Existing pairs continue accumulating.
+  The headline sample count includes unplaced samples. Their interpreter
+  time stays in the ledger total and is absent from the ranked rows and
+  the remainder.
+
+- **The departure record keeps the final ledger span.** When the root
+  script runtime retires, Yonder captures `script ledger` and
+  `script ledger calls`, plus `script profile` if profiling is enabled.
+  This can happen at the next navigation's parse while the old page is
+  still visible. The file is written after teardown. With no manual
+  reading, these lines cover the runtime from startup through retirement.
+  Otherwise they cover the span since the last successful reading.
+  Numbered readings stay in the record. A final span with no samples
+  can legitimately report `0 samples`.
+
 - With `ledger = profile`, **`canvas drawImage reading N`** groups the
   visible document's calls by the area of the destination paint box in bitmap
   pixels, after transform and clipping, including any retained raster fringe.
@@ -884,6 +905,130 @@ names a `diagnostics` directory, each reading adds five lines:
   always: one addition per object a run walks, two counter reads per run.
   The checks' count is libdom's, kept always too: one addition per check.
   libdom counts the timer list only while the sites are on.
+
+### Slow Window tasks (slow_task.h and slow_observer.h)
+
+With a usable diagnostics directory, the paint reading, slow turns and
+load timeline carry extra detail beside their longest task if that task
+lasted at least 100 ms. A long turn made of short tasks can have no such
+detail. The name identifies the dispatch. It can cover several callbacks
+and their promise reactions. Frames run on this Window thread too. A
+message from a dedicated Worker measures delivery here.
+
+**Elapsed time.** The fields after `task us` are in microseconds unless
+otherwise marked. Selection includes setup before the first instrumented
+entry, which can include constructing the runtime. Callback includes
+delivery and execution. Finish covers checkpoints, including promise
+jobs, and the tail after execution. A listener after a checkpoint resumes
+callback time. Close measures native audio graph teardown excluding its
+thread join. Join measures that wait separately. Other covers time with
+no observed phase. These six fields partition elapsed time. Forced
+layouts and the runtime's collector ticks overlap that partition. Runtime
+deltas require the same instrumented runtime at both ends.
+
+**Microtasks.** A task can drain several queues before returning. For
+example, `microtasks 33 discarded 0 estimated us 53000 longest #3 40000`
+means that the Window ran 33 ordinary jobs across its checkpoints and
+discarded none as ineligible. They took about 53 ms together. The third
+job accounted for about 40 ms. The ordinal counts executed jobs starting
+at one. These include promise reactions and can include other engine jobs.
+Grouped setup work and finalization tasks are separate.
+
+The job clock surrounds execution, including any calls into the host.
+A nested drain counts its jobs and leaves their time in the enclosing job.
+Queue selection and checkpoint cleanup lie outside the measured calls.
+Job time overlaps the six phases above. Two counter reads per outer job
+are scaled by the dispatch's elapsed microseconds and counter ticks.
+A backwards or inconsistent clock can leave the times unavailable. A
+runtime created during the task can contribute jobs. Losing or replacing
+an identified runtime makes the measurement unavailable.
+
+**Script profile.** With `ledger = profile`, a slow task with eligible
+samples also reports `profile polls`. These reuse the profiler's existing
+interrupt checks and sampling period. The count `in jobs` is a subset.
+The following three counts partition the samples.
+
+- `bytecode` means the engine was on top of the ledger and the current
+  frame identified a JavaScript function.
+- `C frame` means the engine was on top with a non-bytecode frame. This
+  can include a built-in or an unmarked host call.
+- `other` covers missing frames and samples outside the engine category.
+
+`busiest bytecode pair` counts the most observations of one function
+and its immediate caller in this dispatch. `unplaced` counts bytecode
+samples that could not be grouped, for example when the profile table
+filled. The reading's script profile lists functions over a wider span.
+A long operation can go without a poll. An absent poll summary gives no
+evidence about the mix of work. Sample counts are neither durations nor
+call counts. They can include the first 100 ms, before the separate
+observer below starts sampling.
+
+Without diagnostics, the job path skips the extra clock reads and
+dispatch accounting. The ledger remains independently selectable. Its
+profile table and lookup index use about 1.77 MiB of host memory per
+profiled runtime. A plain ledger needs neither. The runtime allocates
+this storage when profiling is first enabled, reuses it across readings
+and releases it with the ledger. Sampling uses the existing engine polls
+without allocating rows on the heap during a poll.
+
+**Offline worker.** Each running segment ends at suspension or completion.
+The frame count is the requested output length. Worker elapsed time runs
+from its first quantum of the segment to publication of the transition.
+It can include work on other graphs or descheduling. Deliberate pauses
+and the wait for Window delivery fall outside it. It is separate from
+the receiving task.
+
+**Sampling.** One observer requests 50 ms waits while idle and 10 ms
+waits while sampling. Dispatch can be late. After the
+first 100 ms of a task, adjacent observations share their measured gap
+equally, with an odd microsecond assigned to the later one. The prefix,
+tail, missed intervals and gaps over 30 ms stay unsampled. Time outside a
+known marker is unclassified. Fewer than two observations yield no
+duration estimates. Periodic work can line up with the poll interval and
+bias the estimates. A marker describes the enclosing operation even while
+descheduled. Engine includes built-ins and compilation. Generic native
+covers instrumented native calls and can include implicit script reentry.
+GC marks cycle collection. Marker overflow contributes to unclassified
+time. The ledger and its profile setting are independent of this observer.
+
+**Thread CPU.** At startup the observer requires an unambiguous Window
+thread ID. The first eligible poll and the end of a sampled task each
+open that thread's procfs status. Offsets are the midpoints of the open
+calls relative to task start. The final open follows the frozen task end.
+The record gives the open widths and total read cost. Within this interval
+charged time splits into user and system, with syscall and fault time
+included in system when available. The remainder estimates off-CPU time,
+which includes both blocked time and runnable time awaiting dispatch.
+Kernel accounting can lag. Missing, inconsistent or ambiguous readings
+leave the estimate unavailable. Neither the sample weights nor the CPU
+interval should be added to elapsed time.
+
+For a local check, open `/tests/pages/slow-tasks.html` with scripts,
+modern mode, diagnostics and Web Audio enabled. Compare the page's
+completion listener and promise continuation with the two render records.
+The host observer suite also checks generation changes, sparse coverage,
+counter validity and periodic sampling bias.
+
+To check profile coverage, open `/tests/pages/profile-width.html` with
+scripts, modern mode, diagnostics and `ledger = profile`. After PASS,
+close the page. Check the final profile for the late `finalLoop` function,
+more than 640 recorded pairs and zero unplaced samples. The workload
+keeps 640 distinct functions alive. Sample counts vary with timing.
+
+For a repeatable cost comparison, open `/tests/pages/task-cost.html`
+with scripts and modern mode on. Compare the same page across builds
+with both settings absent, with just a diagnostics directory, and with
+that directory plus `ledger = profile`. Check for `PASS`. The page reports
+animation frame gaps, then three rounds of arithmetic, promise chains,
+string and regular expression work, and clock reads. The missed-frame
+count assumes 60 Hz. These are elapsed times and can vary with scheduling.
+A fast run can finish each dispatch below the reporting threshold.
+
+Build the separate guest control with `tools/slow_observer/build_guest.sh`.
+Run `/tests/slowcpu` to compare three busy intervals with three sleeps
+while another thread stays busy. The last pair starts the observer with
+more than one thread present. It should still sample but decline CPU
+accounting. The test prints its verdict and exits.
 
 ### Built differently from the brief, and why
 

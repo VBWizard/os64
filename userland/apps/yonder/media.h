@@ -26,6 +26,9 @@
 extern const os64_dom_audio_decode_t yonder_audio_decode_ops;
 void yonder_audio_decode_init(int64_t window, uint32_t bit);
 void yonder_audio_decode_shutdown(void);
+#include "slow_task.h"
+void yonder_audio_graph_trace(yonder_audio_trace_t trace);
+void yonder_audio_graph_selected(void *handle, int status);
 extern const os64_dom_audio_graph_t yonder_audio_graph_ops;
 void yonder_audio_graph_init(void (*notify)(void));
 struct os64_media_output *yonder_media_shared_output(void);

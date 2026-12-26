@@ -28,6 +28,7 @@
 #include <dom/windows.h>
 
 #include "diag.h"
+#include "slow_task.h"
 #include "census.h"
 #include "script_job.h"
 #include "storage.h"
@@ -287,6 +288,10 @@ typedef struct {
     const os64_dom_web_audio_provider_t *web_audio;
     const os64_dom_audio_live_t *audio_live;
     const os64_dom_audio_graph_t *audio_graph;
+    uint8_t *task_marker;
+    struct os64_js_task_metrics *task_metrics;
+    void (*task_phase)(bool finishing);
+    void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     os64_dom_fed_provider_t fed;
@@ -1073,6 +1078,9 @@ bool yonder_scripts_ledger_running(const yonder_scripts_t *s);
 void yonder_scripts_ledger_layout(yonder_scripts_t *s, bool begin);
 void yonder_scripts_ledger_reset(yonder_scripts_t *s);
 const os64_js_runtime_t *yonder_scripts_ledger(const yonder_scripts_t *s);
+// Paired readings need the same instrumented runtime. A zero identity
+// means the runtime or its execution marker was unavailable.
+yonder_slow_counters_t yonder_scripts_slow_counters(const yonder_scripts_t *);
 // What the runtime's collector has cost since it was made
 // (os64_js_collector), with or without the ledger; zeroed with no runtime.
 void yonder_scripts_collector(const yonder_scripts_t *s, os64_js_collector_t *out);

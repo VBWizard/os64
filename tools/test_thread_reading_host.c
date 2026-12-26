@@ -144,9 +144,9 @@ static int64_t busy_turn(int64_t at, int64_t task, const char *name)
     yonder_tr_call(&t, YONDER_TR_DISPATCH, at);
     at += 1 * MS;
     yonder_tr_call(&t, YONDER_TR_TASK, at);
-    yonder_tr_task(&t, "short", 1 * MS, 0, 0);
+    yonder_tr_task(&t, "short", 1 * MS, 0, 0, "; first");
     yonder_tr_inside(&t, YONDER_TR_IN_LAYOUTS, 3 * MS);
-    yonder_tr_task(&t, name, (uint64_t)(task - 1) * MS, 1, 3 * MS);
+    yonder_tr_task(&t, name, (uint64_t)(task - 1) * MS, 1, 3 * MS, "; winner");
     at += task * MS;
     yonder_tr_call(&t, YONDER_TR_PAINT, at);
     yonder_tr_inside(&t, YONDER_TR_IN_DRAWING, 4 * MS);
@@ -175,14 +175,14 @@ static void slow_cases(void)
     at = busy_turn(at + 10 * MS, 150, "a timer set at tick");    // 155 ms
     at = busy_turn(at, 2, "tiny");                                  // 7 ms
     // Its two tasks took the same time: the first keeps the name.
-    CHECK(t.turn_open && strcmp(t.turn.task, "short") == 0);
+    CHECK(t.turn_open && strcmp(t.turn.task, "short") == 0 && strcmp(t.turn.detail, "; first") == 0);
     yonder_tr_call(&t, YONDER_TR_WAIT, at);
     CHECK(t.turns_ended == 4 && t.slow_n == 2);
     yonder_tr_slow_line(&t, MS, line, sizeof(line));
     CHECK(strstr(line, "2 of 4 turns took 100 ms or more, 362.0 ms in all; they began at 111, 328 ms;") != NULL);
     CHECK(strstr(line, "; (2) 155.0 ms from 328 ms: scripts: a task found and run 150.0 ms, paint: the paint 4.0 ms, "
                        "input: the dispatcher's turn 1.0 ms; inside: layouts 1 in 3.0 ms, drawing 1 in 4.0 ms; its "
-                       "longest task a timer set at tick 149.0 ms, forcing 1 layout in 3.0 ms") != NULL);
+                       "longest task a timer set at tick 149.0 ms, forcing 1 layout in 3.0 ms; winner") != NULL);
     // A turn under way is not in the line.
     yonder_tr_call(&t, YONDER_TR_DISPATCH, at + 1 * MS);
     yonder_tr_call(&t, YONDER_TR_TASK, at + 2 * MS);
@@ -228,6 +228,9 @@ static void slow_cases(void)
     memset(&t, 0, sizeof(t));
     yonder_tr_reset(&t, 0, NULL, NULL);
     yonder_tr_slow(&t, 100 * MS, 100);
+    char detail[YONDER_SLOW_TEXT];
+    memset(detail, 'm', sizeof(detail) - 1);
+    detail[sizeof(detail) - 1] = 0;
     char longest[YONDER_TR_TASK_TEXT + 40];
     memset(longest, 'x', sizeof(longest) - 1);
     longest[sizeof(longest) - 1] = '\0';
@@ -237,7 +240,7 @@ static void slow_cases(void)
             yonder_tr_call(&t, (yonder_tr_call_t)c, at);
             for (int in = 0; in < YONDER_TR_INS; in++)
                 yonder_tr_inside(&t, (yonder_tr_in_t)in, 1 * MS);
-            yonder_tr_task(&t, longest, 999 * MS, 99, 99 * MS);
+            yonder_tr_task(&t, longest, 999 * MS, 99, 99 * MS, detail);
             at += (c + 2) * MS;
         }
         yonder_tr_call(&t, YONDER_TR_WAIT, at);
@@ -247,7 +250,7 @@ static void slow_cases(void)
     yonder_tr_slow_line(&t, MS, big, sizeof(big));
     const char *sixth = strstr(big, "; (6) ");
     CHECK(t.nslow == YONDER_TR_SLOW_KEPT && strlen(big) + 1 < sizeof(big) && sixth != NULL &&
-          strstr(sixth, "; its longest task ") != NULL && strstr(sixth, ", forcing 99 layouts in 99.0 ms") != NULL);
+          strstr(sixth, detail) != NULL && strstr(sixth, "; its longest task ") != NULL && strstr(sixth, ", forcing 99 layouts in 99.0 ms") != NULL);
     // A kept turn names four calls, then the rest summed: the commas
     // before its inside are the four calls'.
     const char *first = strstr(big, "(1) "), *inside = first ? strstr(first, "; inside: ") : NULL;
@@ -297,13 +300,13 @@ static void slow_cases(void)
     // and a name too long for the entry is cut to fit.
     memset(&t, 0, sizeof(t));
     yonder_tr_reset(&t, 0, NULL, NULL);
-    yonder_tr_task(&t, "outside", 5 * MS, 0, 0);
+    yonder_tr_task(&t, "outside", 5 * MS, 0, 0, "");
     yonder_tr_call(&t, YONDER_TR_DISPATCH, 0);
     CHECK(t.turn.task[0] == '\0');
     char longname[400];
     memset(longname, 'n', sizeof(longname) - 1);
     longname[sizeof(longname) - 1] = '\0';
-    yonder_tr_task(&t, longname, 5 * MS, 0, 0);
+    yonder_tr_task(&t, longname, 5 * MS, 0, 0, "");
     CHECK(strlen(t.turn.task) == YONDER_TR_TASK_TEXT - 1);
     yonder_tr_call(&t, YONDER_TR_WAIT, 500 * MS);
     CHECK(t.turns_ended == 1 && t.slow_n == 0);

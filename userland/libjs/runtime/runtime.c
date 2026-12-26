@@ -109,6 +109,13 @@ struct JSOwnerRuntimeScope {
     os64_js_realm_t *realm;
     JSOwnerLoan loan;
 };
+typedef struct {
+    uint8_t *byte;
+    void (*phase)(bool finishing);
+    uint64_t overflows;
+    os64_js_task_metrics_t *metrics;
+    uint8_t saved[LEDGER_DEPTH + 1];
+} ExecutionMarker;
 struct os64_js_runtime {
     JSRuntime *engine;
     JSPortAllocator allocator;
@@ -151,10 +158,10 @@ struct os64_js_runtime {
     /* The ledger (os64_js_ledger_*), NULL while off; samples every
      * ledger_period ticks once ledger_profile, the last at ledger_sampled. */
     ledger_t *ledger;
-    bool ledger_profile;
+    bool ledger_profile, ledger_entered;
+    unsigned observer_depth;
     uint64_t ledger_period, ledger_sampled, ledger_since;
-    /* This activation opened the ledger's ENGINE frame (ledger_activate). */
-    bool ledger_entered;
+    ExecutionMarker *marker;
 };
 
 uint64_t js_owner_runtime_incarnation(const os64_js_runtime_t *runtime)
@@ -494,12 +501,10 @@ static bool observe(os64_js_runtime_t *runtime)
     return runtime->failure != OS64_JS_OK;
 }
 
-/* ── The ledger's doors (os64_js_ledger_*, js_engine.h) ─────────────────
- * The engine's hooks (patch 0045) and the runtime's own frames (its
- * activation, its compiles) each push a frame on the clock below and pop it
- * when the work ends. The engine keeps the hooks it opened a bracket with
- * until the bracket closes, so a hook finds the ledger gone if it was
- * disabled inside one, and does nothing. */
+/* The engine's hooks (patch 0045) and runtime activation serve the
+ * execution marker and the ledger independently. The ledger also times
+ * compiles. A marker alone needs no clock. The engine closes each bracket
+ * with the hooks that opened it, even if the ledger was disabled inside. */
 JS_PUBLIC uint64_t os64_js_ledger_now(void)
 {
     uint32_t lo, hi;
@@ -507,9 +512,50 @@ JS_PUBLIC uint64_t os64_js_ledger_now(void)
     return ((uint64_t)hi << 32) | lo;
 }
 
+/* A host task can alternate listeners and checkpoints. Report the
+ * admitted boundary each time so the next listener resumes callback time. */
+static void marker_phase(os64_js_runtime_t *runtime, bool finishing)
+{
+    if (runtime->marker != NULL && runtime->marker->phase != NULL)
+        runtime->marker->phase(finishing);
+}
+
+static inline os64_js_task_metrics_t *dispatch_metrics(os64_js_runtime_t *runtime)
+{
+    os64_js_task_metrics_t *m = runtime->marker ? runtime->marker->metrics : NULL;
+    return m && m->active ? m : NULL;
+}
+
+/* Track shared hook nesting even with just the ledger attached. A raw
+ * JS_Call can open brackets outside a runtime activation. Do not attach
+ * either observer partway through one. The extra saved byte restores the
+ * enclosing category after the entire overflow region unwinds. */
+static void marker_push(os64_js_runtime_t *runtime, uint8_t category)
+{
+    unsigned at = runtime->observer_depth++;
+    ExecutionMarker *marker = runtime->marker;
+    if (marker == NULL) return;
+    if (at >= LEDGER_DEPTH) {
+        marker->overflows++;
+        if (at > LEDGER_DEPTH) return;
+        category = OS64_JS_MARK_UNKNOWN;
+    }
+    marker->saved[at] = __atomic_load_n(marker->byte, __ATOMIC_RELAXED);
+    __atomic_store_n(marker->byte, category, __ATOMIC_RELAXED);
+}
+
+static void marker_pop(os64_js_runtime_t *runtime)
+{
+    unsigned at = --runtime->observer_depth;
+    ExecutionMarker *marker = runtime->marker;
+    if (marker != NULL && at <= LEDGER_DEPTH)
+        __atomic_store_n(marker->byte, marker->saved[at], __ATOMIC_RELAXED);
+}
+
 static void ledger_native_enter(void *opaque, JSCFunctionData *function, int magic)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_push(runtime, OS64_JS_MARK_NATIVE);
     if (runtime->ledger != NULL)
         ledger_push(runtime->ledger, LEDGER_NATIVE, os64_js_ledger_now(), (const void *)function, magic);
 }
@@ -517,6 +563,7 @@ static void ledger_native_enter(void *opaque, JSCFunctionData *function, int mag
 static void ledger_script_enter(void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_push(runtime, OS64_JS_MARK_ENGINE);
     if (runtime->ledger != NULL)
         ledger_push(runtime->ledger, LEDGER_ENGINE, os64_js_ledger_now(), NULL, 0);
 }
@@ -524,6 +571,7 @@ static void ledger_script_enter(void *opaque)
 static void ledger_collector_enter(void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_push(runtime, OS64_JS_MARK_GC);
     if (runtime->ledger != NULL)
         ledger_push(runtime->ledger, LEDGER_COLLECTOR, os64_js_ledger_now(), NULL, 0);
 }
@@ -531,6 +579,7 @@ static void ledger_collector_enter(void *opaque)
 static void ledger_leave(void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_pop(runtime);
     if (runtime->ledger != NULL)
         ledger_pop(runtime->ledger, os64_js_ledger_now());
 }
@@ -560,6 +609,7 @@ static void ledger_end(os64_js_runtime_t *runtime)
  * (os64_js_ledger_enable); one disabled during a call has nothing to close. */
 static void ledger_activate(os64_js_runtime_t *runtime)
 {
+    if (runtime->marker != NULL) marker_push(runtime, OS64_JS_MARK_ENGINE);
     if (runtime->ledger != NULL && !runtime->ledger_entered) {
         ledger_push(runtime->ledger, LEDGER_ENGINE, os64_js_ledger_now(), NULL, 0);
         runtime->ledger_entered = true;
@@ -568,6 +618,7 @@ static void ledger_activate(os64_js_runtime_t *runtime)
 
 static void ledger_deactivate(os64_js_runtime_t *runtime)
 {
+    if (runtime->marker != NULL) marker_pop(runtime);
     if (runtime->ledger_entered && runtime->ledger != NULL)
         ledger_pop(runtime->ledger, os64_js_ledger_now());
     runtime->ledger_entered = false;
@@ -595,12 +646,39 @@ static void ledger_profile_sample(os64_js_runtime_t *runtime)
     runtime->ledger_sampled = now;
     JSFrameLocation at, caller;
     ledger_place_t here = {0}, from = {0};
-    if (!JS_GetFrameLocation(runtime->realms[0].context, 0, &at))
+    os64_js_task_metrics_t *m = dispatch_metrics(runtime);
+    if (m) {
+        m->polls++;
+        if (m->in_job) m->job_polls++;
+    }
+    if (!JS_GetFrameLocation(runtime->realms[0].context, 0, &at)) {
+        if (m) m->other++;
         return;
+    }
     ledger_place_of(&at, &here);
     if (JS_GetFrameLocation(runtime->realms[0].context, 1, &caller))
         ledger_place_of(&caller, &from);
-    ledger_sample(runtime->ledger, now, &here, &from);
+    ledger_sample_t *row = ledger_sample(runtime->ledger, now, &here, &from);
+    if (!m) return;
+    // Classify ENGINE polls by the profiler's existing frame identity.
+    // A C frame can also be an unmarked host operation.
+    ledger_t *l = runtime->ledger;
+    if (!l->depth || l->depth > LEDGER_DEPTH || l->stack[l->depth - 1].kind != LEDGER_ENGINE) {
+        m->other++;
+    } else if (!here.function) {
+        m->c_frame++;
+    } else {
+        m->bytecode++;
+        if (!row || !m->serial) {
+            m->missed++;
+            return;
+        }
+        if (row->dispatch != m->serial) {
+            row->dispatch = m->serial;
+            row->hits = 0;
+        }
+        if (++row->hits > m->hottest_pair) m->hottest_pair = row->hits;
+    }
 }
 
 static int interrupt(JSRuntime *engine, void *opaque)
@@ -1256,6 +1334,34 @@ static bool job_eligible(os64_js_runtime_t *runtime, const JSJobInfo *info, JSJo
            job_context_eligible(runtime, info->activity, false, false);
 }
 
+// Keep timing state out of the ordinary job path. Grouped setup jobs and
+// finalization tasks have separate lifetimes. A nested drain sharing this
+// dispatch counts its own jobs, with time included in the enclosing job.
+static __attribute__((noinline)) int marked_job(os64_js_runtime_t *runtime)
+{
+    os64_js_task_metrics_t *m = dispatch_metrics(runtime);
+    if (!m) return JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+    uint64_t index = ++m->jobs;
+    if (m->in_job) return JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+
+    m->in_job = true;
+    uint64_t start = os64_js_ledger_now();
+    int result = JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+    uint64_t end = os64_js_ledger_now();
+    m->in_job = false;
+    if (end < start || end - start > UINT64_MAX - m->job_ticks) {
+        m->clock_invalid = true;
+    } else {
+        uint64_t elapsed = end - start;
+        m->job_ticks += elapsed;
+        if (!m->longest_index || elapsed > m->longest_ticks) {
+            m->longest_ticks = elapsed;
+            m->longest_index = index;
+        }
+    }
+    return result;
+}
+
 /* One visit: 2 discarded, 1 executed, -1 exception, 0 empty/limited.
  * Manual, task and candidate drains charge live execution after eligibility. */
 static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JSContext **context, JSContext **report_context)
@@ -1263,6 +1369,8 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     JSJobInfo info;
     if (!(task ? JS_PeekFinalizationTask : JS_PeekJobGroup)(runtime->engine, group, &info)) return 0;
     if (!job_eligible(runtime, &info, group, task)) {
+        os64_js_task_metrics_t *m = !task && !group ? dispatch_metrics(runtime) : NULL;
+        if (m) m->discarded++;
         (task ? JS_DiscardFinalizationTask : JS_DiscardJobGroup)(runtime->engine, group);
         runtime->discarded_jobs++;
         return 2;
@@ -1284,7 +1392,11 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     /* Admit queries under the existing job guard. Prepared neutral reactions
      * have no entry; their invoked code can still supply current/incumbent. */
     if (prepared) runtime->settings_calls = &settings;
-    int result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
+    int result;
+    if (!task && !group && runtime->marker)
+        result = marked_job(runtime);
+    else
+        result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
     if (prepared) runtime->settings_calls = settings.previous;
     if (runtime->failure_records_enabled) runtime->failure_job = previous;
     *context = report ? report : info.owner != NULL ? info.owner : info.context;
@@ -3160,7 +3272,9 @@ static os64_js_status_t execute_body(os64_js_realm_t *realm, const char *source_
         runtime->deadline = now + (int64_t)(runtime->limits.execution_ms * 1000);
         runtime->turn = true;
         runtime->turn_owner = realm;
+        marker_phase(runtime, false);
         invoke_body(realm, body, opaque, scoped, outcome);
+        marker_phase(runtime, true);
     }
     return OS64_JS_OK;
 }
@@ -3249,6 +3363,7 @@ JS_PUBLIC os64_js_status_t os64_js_drain_jobs(os64_js_runtime_t *runtime,
         return refuse(runtime, outcome, OS64_JS_BUSY, "a task is open; its checkpoints drain jobs");
     if (!runtime->turn && JS_IsJobPending(runtime->engine))
         jsport_fatal("jobs outside a runtime turn", __FILE__, __LINE__);
+    if (runtime->turn) marker_phase(runtime, true);
     uint64_t count = 0;
     while (JS_IsJobPending(runtime->engine) && count < slice_jobs && !observe(runtime)) {
         count++;
@@ -3783,6 +3898,7 @@ static os64_js_status_t begin_task(os64_js_runtime_t *runtime, os64_js_realm_t *
     runtime->turn_owner = realm;
     runtime->task = true;
     realm->evaluated = true;
+    marker_phase(runtime, false);
     return OS64_JS_OK;
 }
 
@@ -3854,6 +3970,7 @@ static os64_js_status_t realm_call(os64_js_realm_t *realm, const char *caller_ab
     }
     JSValue value = JS_EXCEPTION;
     if (callback_context != NULL) {
+        marker_phase(runtime, false);
         if (entry != NULL || runtime->host_settings_enabled)
             value = host_settings(entry ? entry : realm, incumbent, call_body, &call, outcome);
         else
@@ -3902,6 +4019,7 @@ JS_PUBLIC os64_js_status_t os64_js_callback_call(os64_js_realm_t *report,
  * with runnable jobs it could not run. */
 static void checkpoint(os64_js_runtime_t *runtime, os64_js_outcome_t *outcome)
 {
+    marker_phase(runtime, true);
     while (JS_IsJobPending(runtime->engine) && !observe(runtime)) {
         JSContext *context = NULL, *report = NULL;
         if (step_job_group(runtime, NULL, &context, &report) < 0) {
@@ -4100,22 +4218,68 @@ _Static_assert((int)OS64_JS_LEDGER_ENGINE == (int)LEDGER_ENGINE && (int)OS64_JS_
                (int)OS64_JS_LEDGER_LAYOUT == (int)LEDGER_LAYOUT && (int)OS64_JS_LEDGER_KINDS == (int)LEDGER_KINDS,
                "os64_js_ledger_kind_t and ledger_kind_t disagree");
 
+JS_PUBLIC os64_js_status_t os64_js_marker_set(os64_js_runtime_t *runtime, uint8_t *marker,
+                                              void (*phase)(bool finishing))
+{
+    if (runtime == NULL || runtime->engine == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (runtime->active || runtime->observer_depth != 0) return OS64_JS_BUSY;
+    if (marker == NULL) {
+        if (runtime->marker != NULL) {
+            if (runtime->ledger == NULL) JS_SetLedgerHooks(runtime->engine, NULL, NULL);
+            os64_free(runtime->marker);
+            runtime->marker = NULL;
+        }
+        return OS64_JS_OK;
+    }
+    if (runtime->marker == NULL) {
+        runtime->marker = os64_malloc(sizeof(*runtime->marker));
+        if (runtime->marker == NULL) return OS64_JS_HOST_FAILURE;
+        JS_SetLedgerHooks(runtime->engine, &ledger_hooks, runtime);
+    }
+    *runtime->marker = (ExecutionMarker){.byte = marker, .phase = phase};
+    return OS64_JS_OK;
+}
+
+JS_PUBLIC os64_js_status_t os64_js_marker_measure(os64_js_runtime_t *runtime, os64_js_task_metrics_t *metrics)
+{
+    if (runtime == NULL || runtime->marker == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (runtime->active || runtime->observer_depth) return OS64_JS_BUSY;
+    runtime->marker->metrics = metrics;
+    return OS64_JS_OK;
+}
+
+JS_PUBLIC uint64_t os64_js_marker_overflows(const os64_js_runtime_t *runtime)
+{
+    return runtime != NULL && runtime->marker != NULL ? runtime->marker->overflows : 0;
+}
+
 JS_PUBLIC os64_js_status_t os64_js_ledger_enable(os64_js_runtime_t *runtime, unsigned flags, uint64_t sample_ticks)
 {
     if (runtime == NULL || runtime->engine == NULL || (flags & ~OS64_JS_LEDGER_PROFILE) != 0 ||
         ((flags & OS64_JS_LEDGER_PROFILE) && sample_ticks == 0))
         return OS64_JS_BAD_ARGUMENT;
-    if (runtime->ledger == NULL && runtime->active)
+    if (runtime->ledger == NULL && (runtime->active || runtime->observer_depth != 0))
         /* A ledger started inside a call would see the engine close brackets
          * it never saw open. */
         return OS64_JS_BUSY;
-    if (runtime->ledger == NULL) {
-        /* The host's own memory: the ledger measures the engine's heap, so
-         * it is not charged to it. */
-        runtime->ledger = os64_malloc(sizeof(*runtime->ledger));
-        if (runtime->ledger == NULL)
+    /* Allocate on the host before publishing hooks or changing an existing
+     * ledger. The interrupt handler can then sample without allocating. */
+    ledger_t *l = runtime->ledger;
+    if (!l) {
+        l = os64_malloc(sizeof(*l));
+        if (!l) return OS64_JS_HOST_FAILURE;
+        os64_memset(l, 0, sizeof(*l));
+    }
+    if ((flags & OS64_JS_LEDGER_PROFILE) && !l->profile) {
+        l->profile = os64_malloc(sizeof(*l->profile));
+        if (!l->profile) {
+            if (!runtime->ledger) os64_free(l);
             return OS64_JS_HOST_FAILURE;
-        os64_memset(runtime->ledger, 0, sizeof(*runtime->ledger));
+        }
+        ledger_profile_clear(l->profile);
+    }
+    if (!runtime->ledger) {
+        runtime->ledger = l;
         JS_SetLedgerHooks(runtime->engine, &ledger_hooks, runtime);
         runtime->ledger_since = os64_js_ledger_now();
     }
@@ -4129,8 +4293,9 @@ JS_PUBLIC void os64_js_ledger_disable(os64_js_runtime_t *runtime)
 {
     if (runtime == NULL || runtime->ledger == NULL)
         return;
-    if (runtime->engine != NULL)
+    if (runtime->engine != NULL && runtime->marker == NULL)
         JS_SetLedgerHooks(runtime->engine, NULL, NULL);
+    if (runtime->ledger->profile) os64_free(runtime->ledger->profile);
     os64_free(runtime->ledger);
     runtime->ledger = NULL;
     runtime->ledger_entered = false;
@@ -4208,18 +4373,14 @@ JS_PUBLIC bool os64_js_ledger_sample(const os64_js_runtime_t *runtime, size_t *c
 {
     if (runtime == NULL || runtime->ledger == NULL || cursor == NULL || out == NULL)
         return false;
-    for (; *cursor < LEDGER_SAMPLES; (*cursor)++) {
-        const ledger_sample_t *s = &runtime->ledger->profile[*cursor];
-        if (!s->used)
-            continue;
-        ledger_place_out(&s->at, &out->at);
-        ledger_place_out(&s->caller, &out->caller);
-        out->samples = s->samples;
-        out->ticks = s->ticks;
-        (*cursor)++;
-        return true;
-    }
-    return false;
+    const ledger_profile_t *p = runtime->ledger->profile;
+    if (!p || *cursor >= p->count) return false;
+    const ledger_sample_t *s = &p->rows[(*cursor)++];
+    ledger_place_out(&s->at, &out->at);
+    ledger_place_out(&s->caller, &out->caller);
+    out->samples = s->samples;
+    out->ticks = s->ticks;
+    return true;
 }
 
 JS_PUBLIC size_t os64_js_heap_headroom(const os64_js_runtime_t *runtime)
@@ -5445,6 +5606,7 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
     if (observe(runtime)) return leave(runtime, outcome);
     module->run = true;
     realm->evaluated = true;
+    marker_phase(runtime, false);
     /* The realm is the run's backup incumbent. A classic script needs none:
      * all of it runs inside its own script frame. A module's root is async,
      * and the engine does the root's continuation work after the root's
@@ -5557,6 +5719,7 @@ JS_PUBLIC void os64_js_destroy_report(os64_js_runtime_t *runtime,
     if (report != NULL) os64_memset(report, 0, sizeof(*report));
     if (runtime == NULL) return;
     if (runtime->active) jsport_fatal("destroy during an active runtime call", __FILE__, __LINE__);
+    if (runtime->marker != NULL) os64_js_marker_set(runtime, NULL, NULL);
     runtime->active = true;
     runtime->destroying = true;
     runtime->failure = OS64_JS_FAILED_RUNTIME;

@@ -226,6 +226,11 @@ static bool ended(os64_dom_t *dom, DAudioContext *c, DAudioSource *s)
     return !dom->audio_graph->edit(c->handle, &cmd) && cmd.result != 0;
 }
 
+void os64_dom_set_audio_render_observer(os64_dom_t *dom, void (*observer)(void *, int))
+{
+    if (dom) dom->audio_render_observer = observer;
+}
+
 void os64_dom_set_audio_graph(os64_dom_t *dom, const os64_dom_audio_graph_t *provider)
 {
     if (dom && !dom->audio_contexts) dom->audio_graph = provider;
@@ -329,6 +334,7 @@ static bool render_fire(os64_dom_t *dom, DAudioContext *c, os64_js_outcome_t *ou
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
     if (ctx) {
         int status = c->status;
+        if (dom->audio_render_observer && c->handle) dom->audio_render_observer(c->handle, status);
         c->status = 0;
         JSValue complete = JS_DupValue(ctx, c->complete);
         JSValue buffer = status == 1 ? JS_DupValue(ctx, c->output) : JS_NULL;
