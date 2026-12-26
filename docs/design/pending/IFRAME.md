@@ -3175,6 +3175,33 @@ address is unchanged (DECLINED.md).
   the document says it is of the parent's origin (rows Mwrs, Ntwice and
   O); yonder and Firefox answer the document of a string over a string.
 
+### Where a javascript: string is taken to be run
+
+Every such string becomes code in one function, `address_queue`
+(`apps/yonder/scripts.c`): it is handed the address still
+percent-encoded, decodes it, and queues it as a task of the document whose
+host it is given (`MODE_ADDRESS`). Two functions there call it, each
+called from one place in `apps/yonder/yonder.c`:
+
+- `yonder_scripts_address`, from `follow_link_asked`: a link or area of
+  the page on screen, followed by a person or by a script's `click()`. It
+  runs in the page's document, whatever its `target` names, a frame
+  included (rows J10), and its string is dropped.
+- `yonder_scripts_address_string`, from `frame_js_ask`: a frame's address.
+  It runs in the frame's document. `frame_navigate_to` asks it, for:
+  - the iframe's `src`, at the birth or set later, asked by the parent
+    document (`frame_navigate`, no `PageAsk`);
+  - the frame's `location` (`href`, `assign()`, `replace()`), asked by the
+    document whose script set it (libdom `context_navigate`, then
+    `frames_navigation_perform` and `page_navigate`; `PageAsk` carries the
+    asker's origin and address).
+
+These take a `javascript:` string and run nothing: the page's own
+`location`, an address typed and a form's `action` (libway refuses the
+scheme, `way_judge` in `session.c`); a link inside a frame (`frame_click_record`, rows J9; DEBTS.md);
+`window.open` and another window's `location` (`links_open` and
+`links_navigate`, `apps/yonder/links.c`).
+
 Cases: `YONDER_FRAMES_ONLY=javascript tools/test_yonder_scripts_host.sh`
 (`tools/test_yonder_frames_javascript.inc`, with frames off too), the DOM
 host's navigation authority part (the SecurityError and the same-origin
