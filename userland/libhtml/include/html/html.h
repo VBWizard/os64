@@ -73,6 +73,14 @@ typedef struct {
      * or one that would ask for quirks or limited quirks, leaves it in no
      * quirks mode, and a missing doctype is no parse error. */
     bool srcdoc;
+    /* The encoding a document takes when no byte order mark, `charset`
+     * nor `<meta>` names one, ahead of the default (HTML § 13.2.3.2,
+     * determining the character encoding, step 8: its container
+     * document's, when that is of its origin; the caller judges that). A
+     * label os64_html_encoding_for_label reads; UTF-16, or one it does
+     * not read, is passed over. NULL: windows-1252. Borrowed, and read
+     * when the encoding is chosen. */
+    const char *inherited_charset;
 } os64_html_options_t;
 
 typedef struct os64_html_attr {
@@ -399,8 +407,9 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  *
  * `os64_html_parser_for_arrival` makes a new DOCUMENT node in `doc`'s
  * arena and a parser that builds it with the page parser's behaviour:
- * `options`' charset label (copied), scripting and declarative policy
- * (borrowed, as the page parser's is), the sniff, the prescan
+ * every one of `options`' fields but the limits, as the page parser takes
+ * them (the charset label copied; the declarative policy and the
+ * inherited charset borrowed), the sniff, the prescan
  * and a late meta, and stops at a script; its limits are the arena's own
  * parser's, counted from zero, and its nodes are charged to the arena's
  * budget. OS64_HTML_BAD_ARGUMENT for an XML arena, a fragment's staging

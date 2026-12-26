@@ -14,6 +14,7 @@
 #include <dom/windows.h>
 #include <html/html.h>
 #include <page/page.h>
+#include <way/frame_policy.h>
 #include <way/origin.h>
 #include <way/sandbox.h>
 #include <os64/js.h>
@@ -510,6 +511,20 @@ static void door_secure_cases(door_settled_fn settled)
         "frames door secure: an about:blank inheriting from nobody keeps the address's answer");
     door_run(page_http.realm, "assert(isSecureContext===false,'its address');",
         "frames door secure: an http page by its address, as before");
+    /* A data: or blob: document by its origin (Chrome 159, the frames-f3
+     * kit's chrome_f316.txt D1.secure and B1.secure). */
+    os64_dom_child_t data = door_child_showing(&page, &opaque, "data:text/html,x", blank, NULL);
+    os64_dom_child_t blob_tls = door_child_showing(&page, &page.a, "blob:https://a.test/0b", blank, NULL);
+    os64_dom_child_t blob_http = door_child_showing(&page, &http, "blob:http://c.test/0b", blank, NULL);
+    os64_dom_child_t blob_none = door_child_showing(&page, &opaque, "blob:null/0b", blank, NULL);
+    door_run(data.realm, "assert(isSecureContext===false,'opaque');",
+        "frames door secure: a data: document, of an opaque origin, is not a secure context");
+    door_run(blob_tls.realm, "assert(isSecureContext===true,'https');",
+        "frames door secure: a blob: document of an https origin is one");
+    door_run(blob_http.realm, "assert(isSecureContext===false,'http');",
+        "frames door secure: a blob: document of an http origin is not");
+    door_run(blob_none.realm, "assert(isSecureContext===false,'opaque');",
+        "frames door secure: a blob: document of an opaque origin is not");
     door_close(&page);
     door_check(settled(), "frames door secure: teardown returns every allocation");
 }
@@ -7101,6 +7116,224 @@ static void door_blob_owner_cases(door_settled_fn settled)
     door_check(settled(), "frames door host token: teardown returns every allocation");
 }
 
+/* A FRAME'S BLOB ADDRESS (frames.h, os64_dom_frame_blob_take; IFRAME.md
+ * § data: and blob: frames): while the cluster has a hook, the entry an
+ * iframe's blob: src names is taken where the src is set on it connected,
+ * or where it is connected with one, by every door a script has (Chrome
+ * 159 serves each of them revoked in the same script, the frames-f3 kit's
+ * chrome_f316b.txt rows W2 to W5), and kept until the host takes it; the
+ * written parses' rows (W0, W1) are the scripted host's, which writes into
+ * a parsing page. A frame navigation request to a blob: address carries
+ * the entry taken at its ask. */
+static size_t door_frame_blob_length(DoorPage *page, const char *id)
+{
+    const os64_html_node_t *element = door_find(page->document->document, id);
+    const os64_html_attr_t *src = element ? os64_html_attr(element, "src") : NULL;
+    os64_dom_blob_t *blob = src ? os64_dom_frame_blob_take(page->binding, element, src->value) : NULL;
+    size_t length = blob ? os64_dom_blob_length(blob) : 0;
+    os64_dom_blob_release(blob);
+    return length;
+}
+static void door_blob_consume(void *opaque, const os64_dom_frame_nav_request_t *request)
+{
+    size_t *length = opaque;
+    *length = request->blob ? os64_dom_blob_length(request->blob) + 1 : 0;
+}
+
+static void door_frame_blob_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_blobs = os64_dom_blob_store_new(0);
+    door_check(door_blobs && door_open(&page, true, true) && door_root(&page),
+        "frames door frame blob: a page with a store");
+    door_run(page.realm,
+        "globalThis.mk=(s)=>URL.createObjectURL(new Blob([s],{type:'text/html'}));"
+        "globalThis.f=document.createElement('iframe');f.id='early';document.body.appendChild(f);"
+        "const u=mk('a');f.src=u;URL.revokeObjectURL(u);",
+        "frames door frame blob: a src set and revoked before the hook");
+    door_check(door_frame_blob_length(&page, "early") == 0, "frames door frame blob: no hook, nothing kept");
+    door_check(os64_dom_frames_wanted(page.cluster, door_act_wanted, NULL, &out) == OS64_JS_OK,
+        "frames door frame blob: the hook");
+
+    door_run(page.realm,
+        "const a=document.createElement('iframe');a.id='bysrc';document.body.appendChild(a);"
+        "const u=mk('<p>src</p>');a.src=u;URL.revokeObjectURL(u);"
+        "const b=document.createElement('iframe');b.id='byattr';document.body.appendChild(b);"
+        "const v=mk('<p>attr</p>');b.setAttribute('src',v);URL.revokeObjectURL(v);"
+        "const c=document.createElement('iframe');c.id='inserted';const w=mk('<p>insert</p>');c.src=w;"
+        "document.body.appendChild(c);URL.revokeObjectURL(w);"
+        "const x=mk('<p>innerHTML</p>');const d=document.createElement('div');document.body.appendChild(d);"
+        "d.innerHTML='<iframe id=inner src='+x+'></iframe>';URL.revokeObjectURL(x);"
+        "const y=mk('<p>adjacent</p>');document.body.insertAdjacentHTML('beforeend','<iframe id=adjacent src='+y+'></iframe>');"
+        "URL.revokeObjectURL(y);"
+        "const z=mk('<p>detached</p>');const e=document.createElement('div');"
+        "e.innerHTML='<iframe id=detached src='+z+'></iframe>';document.body.appendChild(e);URL.revokeObjectURL(z);",
+        "frames door frame blob: each door's src revoked in the same script");
+    door_check(door_frame_blob_length(&page, "bysrc") == 10 && door_frame_blob_length(&page, "byattr") == 11 &&
+        door_frame_blob_length(&page, "inserted") == 13 && door_frame_blob_length(&page, "inner") == 16 &&
+        door_frame_blob_length(&page, "adjacent") == 15 && door_frame_blob_length(&page, "detached") == 15,
+        "frames door frame blob: src, setAttribute, an insertion, innerHTML, insertAdjacentHTML and a detached "
+        "tree appended each keep the entry");
+    door_check(door_frame_blob_length(&page, "bysrc") == 0, "frames door frame blob: taken once");
+
+    /* A later src replaces the row; another scheme, a srcdoc and a take
+     * naming another address each leave none. */
+    door_run(page.realm,
+        "globalThis.r=document.createElement('iframe');r.id='again';document.body.appendChild(r);"
+        "const u=mk('first');r.src=u;const v=mk('second!');r.src=v;URL.revokeObjectURL(u);URL.revokeObjectURL(v);",
+        "frames door frame blob: two blob: srcs in a row");
+    door_check(door_frame_blob_length(&page, "again") == 7, "frames door frame blob: the later src's entry is kept");
+    door_run(page.realm,
+        "const u=mk('x');r.src=u;r.src='https://a.test/web';URL.revokeObjectURL(u);",
+        "frames door frame blob: a blob: src, then a web one");
+    door_check(door_frame_blob_length(&page, "again") == 0, "frames door frame blob: another scheme leaves none");
+    door_run(page.realm,
+        "const u=mk('x');r.src=u;r.srcdoc='<p>s</p>';URL.revokeObjectURL(u);",
+        "frames door frame blob: a blob: src under a srcdoc set after");
+    door_check(door_frame_blob_length(&page, "again") == 0, "frames door frame blob: a srcdoc leaves none");
+    door_run(page.realm,
+        "r.removeAttribute('srcdoc');globalThis.kept=mk('x');r.src=kept;",
+        "frames door frame blob: a blob: src left alive");
+    const os64_html_node_t *again = door_find(page.document->document, "again");
+    os64_dom_blob_t *other = again ? os64_dom_frame_blob_take(page.binding, again, "blob:https://a.test/other") : NULL;
+    door_check(other == NULL && door_frame_blob_length(&page, "again") == 0,
+        "frames door frame blob: a take naming another address answers NULL and lets the row go");
+    door_run(page.realm,
+        "const u=mk('x');r.src=u+'#frag';URL.revokeObjectURL(u);",
+        "frames door frame blob: a blob: src with a fragment");
+    os64_dom_blob_t *fragment = again ? os64_dom_frame_blob_take(page.binding, again, os64_html_attr(again, "src")->value) : NULL;
+    door_check(fragment != NULL && os64_dom_blob_length(fragment) == 1,
+        "frames door frame blob: the fragment apart, the address names its entry");
+    os64_dom_blob_release(fragment);
+
+    /* The iframe removed: its row goes at the removal, whoever still holds
+     * the element; a src set while it is out is no take. */
+    const os64_html_node_t *held = door_find(page.document->document, "again");
+    door_run(page.realm, "const u=mk('x');r.src=u;r.remove();URL.revokeObjectURL(u);",
+        "frames door frame blob: a src set, then the iframe removed");
+    door_check(held && os64_dom_frame_blob_take(page.binding, held,
+        os64_html_attr(held, "src")->value) == NULL,
+        "frames door frame blob: a removed iframe's row goes with it");
+    door_run(page.realm, "globalThis.late=mk('x');r.src=late;",
+        "frames door frame blob: a src set while the iframe is out");
+    door_check(os64_dom_frame_blob_take(page.binding, held, os64_html_attr(held, "src")->value) == NULL,
+        "frames door frame blob: a disconnected iframe keeps none");
+    door_run(page.realm, "document.body.appendChild(r);URL.revokeObjectURL(late);",
+        "frames door frame blob: connected again with its blob: src");
+    door_check(door_frame_blob_length(&page, "again") == 1, "frames door frame blob: the connection takes it");
+    door_run(page.realm, "const u=mk('x');r.src=u;URL.revokeObjectURL(u);r.parentNode.removeChild(r);",
+        "frames door frame blob: a removal by its parent");
+    door_check(os64_dom_frame_blob_take(page.binding, held, os64_html_attr(held, "src")->value) == NULL,
+        "frames door frame blob: removeChild lets the row go too");
+
+    /* A src naming no entry, or another origin's, keeps nothing. */
+    door_run(page.realm,
+        "const g=document.createElement('iframe');g.id='gone';const u=mk('x');URL.revokeObjectURL(u);g.src=u;"
+        "document.body.appendChild(g);",
+        "frames door frame blob: a src revoked before it was set");
+    door_check(door_frame_blob_length(&page, "gone") == 0, "frames door frame blob: a revoked address keeps nothing");
+
+    /* WAY_FRAME_TREE_MAX rows a binding: the next iframe has none, and the
+     * host takes its address late. */
+    static const char many[] =
+        "const d=document.createElement('div');d.id='many';document.body.appendChild(d);const u=mk('many');"
+        "for(let i=0;i<70;i++){const m=document.createElement('iframe');m.id='m'+i;m.src=u;d.appendChild(m);}"
+        "URL.revokeObjectURL(u);";
+    door_run(page.realm, many, "frames door frame blob: seventy iframes given one blob: address");
+    door_check(door_frame_blob_length(&page, "m64") == 0 && door_frame_blob_length(&page, "m63") == 4,
+        "frames door frame blob: the 65th iframe has no row, the 64th has");
+    char id[8];
+    size_t rows = 1; /* m63's, taken above */
+    for (int i = 0; i < 70; i++) {
+        snprintf(id, sizeof(id), "m%d", i);
+        rows += door_frame_blob_length(&page, id) == 4;
+    }
+    door_check(rows == WAY_FRAME_TREE_MAX, "frames door frame blob: at most WAY_FRAME_TREE_MAX rows a binding");
+    door_run(page.realm, "document.getElementById('many').remove();", "frames door frame blob: the seventy removed");
+    door_run(page.realm, many, "frames door frame blob: seventy more, the table full again");
+    door_run(page.realm,
+        "document.getElementById('many').remove();const u=mk('room');const m=document.createElement('iframe');"
+        "m.id='room';m.src=u;document.body.appendChild(m);URL.revokeObjectURL(u);",
+        "frames door frame blob: those removed, one more");
+    door_check(door_frame_blob_length(&page, "room") == 4,
+        "frames door frame blob: the removal let the full table's rows go");
+
+    /* A kept window's promote tells the listener nothing, so the rows its
+     * old document's iframes held, which no removal record will name, go
+     * at the commit. */
+    DoorBlank blank = door_blank(&page, "two");
+    door_run(blank.child.realm,
+        "globalThis.f=document.createElement('iframe');f.id='kept';document.body.appendChild(f);"
+        "f.src=URL.createObjectURL(new Blob(['kept']));",
+        "frames door frame blob: a blank's iframe given a blob: src");
+    const os64_html_node_t *kept = blank.document ? door_find(blank.document->document, "kept") : NULL;
+    char kept_url[128] = "";
+    if (kept) snprintf(kept_url, sizeof(kept_url), "%s", os64_html_attr(kept, "src")->value);
+    os64_dom_keep_arrival_t arrival = {"https://a.test/kept", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE,
+                                       NULL, NULL, 0};
+    os64_dom_keep_t *keep = blank.context
+        ? os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out) : NULL;
+    os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door frame blob: the blank kept for its first document");
+    if (parser) door_arrival_feed(parser, door_arrived_html);
+    /* The old document lives on in the script's `f`; its row does not. */
+    door_check(kept && os64_dom_frame_blob_take(blank.child.binding, kept, kept_url) == NULL,
+        "frames door frame blob: the promote lets the old document's row go");
+
+    /* A frame navigation request to a blob: address carries the entry. */
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding,
+        door_find(page.document->document, "one"), "first", &out).context;
+    uint64_t asked[2] = {0, 0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = asked, .snapshot = door_act_snapshot, .allow = door_act_allow};
+    door_check(c1 && os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door frame blob: a child and a policy that allows");
+    door_run(page.realm, "const u=mk('nav');frames[0].location.href=u;URL.revokeObjectURL(u);",
+        "frames door frame blob: a location set to a blob: address, then revoked");
+    size_t carried = 0;
+    door_check(os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 4,
+        "frames door frame blob: the request carries the entry taken at its ask");
+    door_run(page.realm,
+        "const u=mk('one'),v=mk('three');frames[0].location.href=u;frames[0].location.href=v;"
+        "URL.revokeObjectURL(u);URL.revokeObjectURL(v);",
+        "frames door frame blob: two asks, the second replacing the first");
+    carried = 0;
+    door_check(os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 6,
+        "frames door frame blob: the replacing ask's entry is the one carried");
+    door_run(page.realm, "frames[0].location.href='https://a.test/web';",
+        "frames door frame blob: a location set to a web address");
+    carried = 9;
+    door_check(os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 0,
+        "frames door frame blob: a web address carries none");
+    /* A navigation of the frame unmarks a src set and not yet followed, and
+     * the entry kept for that src goes with the mark. */
+    door_run(page.realm,
+        "const u=mk('unmarked');document.getElementById('one').src=u;URL.revokeObjectURL(u);"
+        "frames[0].location.href='https://a.test/web2';",
+        "frames door frame blob: a blob: src set, then the frame's location set");
+    door_check(door_frame_blob_length(&page, "one") == 0,
+        "frames door frame blob: the location's ask lets the src's row go");
+    carried = 9;
+    door_check(os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 0,
+        "frames door frame blob: the location's request carries none");
+
+    /* A request waiting on a removed frame is never performed: the removal
+     * cancels it and lets go of its entry. */
+    door_run(page.realm,
+        "const u=mk('held');frames[0].location.href=u;URL.revokeObjectURL(u);"
+        "document.getElementById('one').remove();",
+        "frames door frame blob: an ask, then its iframe removed");
+    carried = 9;
+    door_check(!os64_dom_context_navigation_dispatch(c1, door_blob_consume, &carried, &out) && carried == 9,
+        "frames door frame blob: the removal cancelled the request");
+    door_close(&page);
+    os64_dom_blob_store_free(door_blobs);
+    door_blobs = NULL;
+    door_check(settled(), "frames door frame blob: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -7165,4 +7398,5 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_sandbox_door_cases(settled, cut, cut_end);
     door_sandbox_handler_keep_cases(settled);
     door_blob_owner_cases(settled);
+    door_frame_blob_cases(settled);
 }

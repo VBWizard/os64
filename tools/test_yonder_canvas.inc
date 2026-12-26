@@ -60,6 +60,8 @@ static void canvas_image_reading_cases(void)
         "var ctx=document.getElementById('c').getContext('2d');"
         "ctx.drawImage(src,0,0,240,180);ctx.drawImage(src,40,40,50,50);"
         "ctx.drawImage(src,2,2,4,4);ctx.drawImage(src,900,900);"
+        "ctx.drawImage(src,-2,0);ctx.globalAlpha=.5;ctx.drawImage(src,8,8);"
+        "ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;ctx.drawImage(src,0,0,8,8);"
         "ctx.drawImage(new Image(),0,0);</script>";
     yonder_ledger_t saved = s_ledger;
     for (unsigned enabled = 0; enabled <= 1; enabled++) {
@@ -72,10 +74,15 @@ static void canvas_image_reading_cases(void)
         diag_paint_reading(&g.page, 1);
         const char *line = yonder_diag_fact_value(g.page.diag, "canvas drawImage reading 1");
         if (enabled) {
-            check(line && strstr(line, "1-1024 px: 1 calls") && strstr(line, "1025-16384 px: 1 calls") &&
+            check(line && strstr(line, "1-1024 px: 4 calls") && strstr(line, "1025-16384 px: 1 calls") &&
                   strstr(line, "over 16384 px: 1 calls, 43200 box pixels") &&
                   strstr(line, "no coverage box: 1 calls") && strstr(line, "source unavailable: 1 calls"),
                   "drawImage: scaled background, sprites, outside and unavailable sources counted apart");
+            check(line && strstr(line, "texel stored 3, texel blended 1, scaled 0, general 0") &&
+                  strstr(line, "texel stored 0, texel blended 0, scaled 0, general 1") &&
+                  s_cost.image_draws[IMAGE_NO_BOX].routes[DRAW2D_IMAGE_NONE]==1 &&
+                  s_cost.image_draws[IMAGE_UNAVAILABLE].routes[DRAW2D_IMAGE_NONE]==1,
+                  "drawImage: aligned, negative, nearest and faded copies count apart from filtered draws");
             const ImageDrawCost *large = &s_cost.image_draws[IMAGE_LARGE];
             check(large->source && large->outline && large->mask && large->paint &&
                   large->total >= large->source + large->outline + large->mask + large->paint,
@@ -94,10 +101,68 @@ static void canvas_image_reading_cases(void)
     }
     s_ledger = saved;
 }
+#ifndef YONDER_HOST_FAKES_ONLY
+static char *classic_source(const char *directory, const char *name);
+static bool frames_js(const char *code);
+
+static void canvas_copy_page(void)
+{
+    char *html = classic_source("tools/pages", "canvas-copy.html");
+    if (!html) return;
+    uint64_t saved_now = now_ms;
+    yonder_ledger_t saved = s_ledger;
+    s_ledger = YONDER_LEDGER_PROFILE;
+    probe_page(html,true);
+    free(html);
+    frame_close();
+    script_turn();
+    static const struct { const char *button; draw2d_image_route_t route; } cases[] = {
+        {NULL,DRAW2D_IMAGE_TEXEL_STORE}, {NULL,DRAW2D_IMAGE_TEXEL_STORE},
+        {"shift",DRAW2D_IMAGE_GENERAL}, {"shift",DRAW2D_IMAGE_TEXEL_STORE},
+        {"alpha",DRAW2D_IMAGE_TEXEL_BLEND}, {"alpha",DRAW2D_IMAGE_TEXEL_STORE},
+        {"scale",DRAW2D_IMAGE_GENERAL}, {"smooth",DRAW2D_IMAGE_TEXEL_STORE}
+    };
+    for (size_t i=0; i<sizeof(cases)/sizeof(*cases); ++i) {
+        if (cases[i].button) {
+            char code[96];
+            snprintf(code,sizeof(code),"document.getElementById('%s').click()",cases[i].button);
+            check(frames_js(code),"Canvas copy page: dispatch button");
+        }
+        cost_reset();
+        now_ms += i==1 ? 1100 : 20;
+        host_frame();script_turn();
+        const ImageDrawCost *large=&s_cost.image_draws[IMAGE_LARGE];
+        check(large->calls==2 && large->routes[cases[i].route]==2,
+              "Canvas copy page: two full layers on the selected route");
+        if (i==1) {
+            const char *meter=probe_text_of("meter");
+            check(meter && strstr(meter,"fps") && strstr(meter,"ms per drawImage"),
+                  "Canvas copy page: frame and call timings displayed");
+        }
+        motion_painted();frame_close();
+    }
+    probe_drop();
+    now_ms=saved_now;
+    s_ledger=saved;
+}
+#endif
+
 static void canvas_window_cases(void)
 {
+#ifndef YONDER_HOST_FAKES_ONLY
+    canvas_copy_page();
+#endif
     canvas_image_reading_cases();
     canvas_damage_cases();canvas_shadow_damage_cases();
+    probe_page("<!doctype html><canvas id=c style='color:red'></canvas><p id=result></p>"
+        "<script>var c=document.getElementById('c'),x=c.getContext('2d');"
+        "x.fillStyle='red';x.fillStyle='currentColor';var first=x.fillStyle;"
+        "c.style.color='blue';x.fillStyle='currentColor';"
+        "document.getElementById('result').textContent=first+','+x.fillStyle;</script>",true);
+    script_turn();
+    check(probe_text_is("result","#ff0000,#0000ff"),
+          "Canvas: currentColor follows a style change between identical assignments");
+    probe_drop();
     probe_page("<!doctype html><style>body{margin:0;background:white}canvas{display:block;width:400px;height:200px;border:2px solid black}</style>"
         "<canvas id=c width=200 height=100></canvas><canvas id=b width=200 height=100></canvas>"
         "<script>var c=document.getElementById('c'),x=c.getContext('2d'),b=document.getElementById('b').getContext('2d');"

@@ -10,6 +10,11 @@
 # undefined before looking at what the init returned, the host's id makes
 # the global object's reference first and calls the init before freeing
 # anything, so a refused init leaves the property an autoinit to ask again.
+# An init that answers a value with an exception pending that was not
+# pending before it ran is refused the same way, its value freed: the
+# engine's function constructors leave one pending when a function's
+# `length` or `name` could not be defined. An exception pending before
+# the init ran is the caller's, and the init is judged by its answer.
 # The reference's own allocation failing returns before anything changes;
 # the suite does not drive that branch, and it is checked by reading. The
 # engine never frees the descriptor. A property the object has, and an
@@ -61,7 +66,7 @@
  }
  
  static void js_autoinit_free(JSRuntime *rt, JSProperty *pr)
-@@ -10633,6 +10640,43 @@
+@@ -10633,6 +10640,53 @@
      js_error_stack_autoinit, /* JS_AUTOINIT_ID_ERROR_STACK */
  };
  
@@ -69,23 +74,33 @@
 +   that can fail comes before anything is freed: the global object's
 +   reference is made first, then the host's init runs, and on a failure of
 +   either the property is left the autoinit it was, so the next touch asks
-+   again. The init must not change `p`'s properties, upstream's rule for
-+   its own inits. */
++   again. The init has failed when it answers JS_EXCEPTION, and also when
++   nothing was pending before it ran and an exception is pending after:
++   upstream's function constructors return a function whose `length` or
++   `name` could not be defined, the exception left pending, and a host that
++   missed it would otherwise make a half-made value permanent. Its value is
++   then freed and the exception is the reader's. An exception pending
++   before the init ran is the caller's, and the init is judged by its
++   answer alone. The init must not change `p`'s properties, upstream's rule
++   for its own inits. */
 +static int js_autoinit_host(JSContext *ctx, JSObject *p, JSAtom prop,
 +                            JSProperty *pr, JSShapeProperty *prs)
 +{
 +    JSAutoInitHost *host = pr->u.init.opaque;
 +    JSVarRef *var_ref = NULL;
 +    JSValue val;
++    BOOL pending;
 +
 +    if (p->class_id == JS_CLASS_GLOBAL_OBJECT) {
 +        var_ref = js_create_var_ref(ctx, FALSE);
 +        if (!var_ref)
 +            return -1;
 +    }
++    pending = JS_HasException(ctx);
 +    val = host->init(js_autoinit_get_realm(pr), JS_MKPTR(JS_TAG_OBJECT, p),
 +                     prop, host);
-+    if (JS_IsException(val)) {
++    if (JS_IsException(val) || (!pending && JS_HasException(ctx))) {
++        JS_FreeValue(ctx, val);
 +        free_var_ref(ctx->rt, var_ref);
 +        return -1;
 +    }
@@ -105,7 +120,7 @@
  /* warning: 'prs' is reallocated after it */
  static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
                                 JSProperty *pr, JSShapeProperty *prs)
-@@ -10647,6 +10691,8 @@
+@@ -10647,6 +10701,8 @@
  
      realm = js_autoinit_get_realm(pr);
      id = js_autoinit_get_id(pr);
@@ -114,7 +129,7 @@
      func = js_autoinit_func_table[id];
      /* 'func' shall not modify the object properties 'pr' */
      val = func(realm, p, prop, pr->u.init.opaque);
-@@ -13591,13 +13637,42 @@
+@@ -13591,13 +13647,42 @@
      if (unlikely(!pr))
          return -1;
      pr->u.init.realm_and_id = (uintptr_t)JS_DupContext(ctx);
@@ -159,7 +174,7 @@
  /* shortcut to add or redefine a new property value */
  int JS_DefinePropertyValue(JSContext *ctx, JSValueConst this_obj,
                             JSAtom prop, JSValue val, int flags)
-@@ -44419,17 +44494,31 @@
+@@ -44419,17 +44504,31 @@
          JSAtom atom = atoms[i].atom;
          if (flags & JS_GPN_ENUM_ONLY) {
              JSPropertyDescriptor desc;

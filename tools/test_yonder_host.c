@@ -1685,6 +1685,55 @@ static void scale_reference_cases(void)
            yonder_scale_part(&sample, 1, center, 3, 3, &source) && sample == 0xff000140, "");
 }
 
+// Smoothed canvas presentation, including repeated source rows across a
+// colour change, a partially transparent row against a changing backdrop,
+// and a last pixel with no readable padding. Use the scalar four-tap
+// reference, independent of the two-row reuse and the vector arithmetic.
+static void canvas_enlargement_cases(void)
+{
+    static const struct { int sw, sh, w, h, cut; } cases[] = {
+        {800,600,1606,1204,0}, {800,600,1600,1200,11},
+        {1,1,259,17,0}, {1,8,7,31,0}, {7,1,517,9,5},
+        {13,9,25,19,0}, {13,9,26,25,3}, {9,8,16,19,0},
+        {128,17,256,39,0}, {129,17,257,39,0}, {130,17,258,39,0}, {131,17,259,39,0},
+        {271,5,39,17,4}, {257,7,258,8,0}, {2,2,4,3,0}, {5,3,5,769,0}
+    };
+    uint32_t state = 9467;
+    for (size_t c = 0; c < sizeof(cases)/sizeof(*cases); ++c) {
+        int sw = cases[c].sw, sh = cases[c].sh, w = cases[c].w, h = cases[c].h;
+        int stride = sw + 3, pitch = w + 7, cut = cases[c].cut;
+        size_t count = (size_t)(sh - 1)*stride + sw, size = (size_t)pitch*(h+2);
+        uint32_t *src = malloc(count*4), *got = malloc(size*4), *want = malloc(size*4);
+        if (!src || !got || !want) abort();
+        draw2d_surface_t surface = {src, sw, sh, stride*4, count*4, DRAW2D_ARGB8_PREMULTIPLIED};
+        os64_gui_rect_t box = {1-cut,1-cut,w,h}, clip = {1,1,w-cut,h-cut};
+        for (unsigned mode = 0; mode < 4; ++mode) {
+            for (int y = 0; y < sh; ++y) {
+                for (int x = 0; x < sw; ++x) {
+                    uint32_t p = 0xff000000u | (scale_random(&state) & 0xffffff);
+                    if (mode == 1) p = scale_pixel(&state, true);
+                    if (mode >= 2) {
+                        p = 0xff000000u | ((x*0x807f01u + (y/4)*0xffc183u) & 0xffffff);
+                        if (x == sw-1 && y == 2) p ^= 1;
+                        if (mode == 3 && x == sw/2) p = 0x80400071;
+                        if (mode == 3 && x == sw-1) p = 0x00000000;
+                    }
+                    src[y*stride+x] = p;
+                }
+            }
+            for (size_t i = 0; i < size; ++i)
+                got[i] = want[i] = 0xff000000u | (scale_random(&state) & 0xffffff);
+            bool ok = yonder_draw_surface(got,pitch,clip,box,true,&surface) &&
+                      ref_draw_surface(want,pitch,clip,box,true,&surface) &&
+                      memcmp(got,want,size*4) == 0;
+            char name[128];
+            snprintf(name,sizeof(name),"scale: canvas %dx%d to %dx%d, cut %d, mode %u",sw,sh,w,h,cut,mode);
+            expect(name,ok,NULL);
+        }
+        free(src); free(got); free(want);
+    }
+}
+
 // KEPT CANVAS PICTURES (canvas_keep.h): a canvas drawn through the keep
 // writes what yonder_draw_surface writes, to the bit, whether its pixels
 // were scaled now, kept now or found — on two targets, at cuts whose edges
@@ -1910,6 +1959,7 @@ static void canvas_keep_cases(void)
 static void scale_cases(void)
 {
     scale_reference_cases();
+    canvas_enlargement_cases();
     canvas_keep_cases();
     uint32_t premul[] = {0x80800000, 0, 0xdeadbeef, 0xff00ff00, 0xff0000ff};
     draw2d_surface_t surface = {premul, 2, 2, 12, sizeof(premul), DRAW2D_ARGB8_PREMULTIPLIED};

@@ -4467,6 +4467,46 @@ static void input_hid_arrows(void)
     probe_drop();
 }
 
+/* An uncanceled arrow reaches the view on each repeat. The listener keeps
+ * the count in JS so the page itself needs no paint during the hold. */
+static void input_scroll_edges(void)
+{
+    probe_page("<body style='margin:0'><div id=log style='height:605px'>-</div><script>"
+        "var rights=0;document.addEventListener('keydown',function(e){if(e.key==='ArrowRight')rights++});"
+        "document.addEventListener('keyup',function(e){if(e.key==='ArrowRight')"
+        "document.getElementById('log').textContent='released '+rights});</script>", true);
+    script_turn();
+    g.running = true;
+    g.root.bounds = g.view.bounds;
+    g.view.cls = &kViewClass;
+    os64_ui_set_focus(&g.ui, &g.view);
+    inputs_run();
+    uint32_t marks = s_damage_since.whole[WHOLE_SCROLL];
+    for (int i = 0; i < 16; i++)
+        hid_arrow_press(0x4f, 'C');
+    check(g.sx == 0 && g.sy == 0 && s_damage_since.whole[WHOLE_SCROLL] == marks,
+          "HID arrows: holding right on a page that fits across requests no scroll paints");
+    hid_arrow_release(0x4f);
+    check(probe_text_is("log","released 16") && g.seq == 0,
+          "HID arrows: the page sees the repeats and release at the scroll limit");
+    marks = s_damage_since.whole[WHOLE_SCROLL];
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_release(0x51);
+    check(g.sy == 5 && s_damage_since.whole[WHOLE_SCROLL] == marks + 1,
+          "HID arrows: the short step to the bottom repaints once, the repeat stays put");
+    os64_gui_event_t wheel = {.type=OS64_GUI_EVENT_MOUSE_WHEEL, .mouse={.x=10,.y=10,.dy=1}};
+    window_event(NULL, &wheel);
+    check(g.sy == 5 && s_damage_since.whole[WHOLE_SCROLL] == marks + 1,
+          "wheel: the bottom edge needs no further scroll paint");
+    wheel.mouse.dy = -1;
+    window_event(NULL, &wheel);
+    check(g.sy == 0 && s_damage_since.whole[WHOLE_SCROLL] == marks + 2,
+          "wheel: the first step away from the edge repaints");
+    g.running = false;
+    probe_drop();
+}
+
 static void input_forms(void) {
     probe_page("<form id=f action=/send><input id=field name=q><input id=tick type=checkbox name=t>"
         "<button id=send>send</button><button id=undo type=reset>undo</button></form><p id=log>-</p>"
@@ -5122,6 +5162,7 @@ static void input_cases(void) {
     input_enter_mutations();
     input_window_keys();
     input_hid_arrows();
+    input_scroll_edges();
     input_ui_events();
     focus_cases();
     input_script_buttons();
@@ -15497,6 +15538,88 @@ static void file_reader_case(void)
     loop_drop();
 }
 
+#ifndef YONDER_HOST_FAKES_ONLY
+/* A burst straddles the boundary between two groups of 30 frames, then
+ * scrolls out of the ring. Each blank is 10 ms apart. */
+static void frame_pacing_case(Page *p)
+{
+    char dir[sizeof(s_diag.dir)];
+    memcpy(dir, s_diag.dir, sizeof(dir));
+    snprintf(s_diag.dir, sizeof(s_diag.dir), "/tmp/diag");
+    frame_plan_t saved = s_frames;
+    uint64_t clock_was = now_ms;
+    unsigned requests = host_frame_requests;
+    s_frames = (frame_plan_t){0};
+    cost_reset();
+    s_cost.from_us = 1000000;
+    unsigned number = 1, blank = 1000;
+    for (int i = 0; i <= 75; ++i) {
+        bool gap = i >= 31 && i <= 40;
+        /* The first smooth span gets one lookup, the slow one three.
+         * Later work must not change either span. */
+        if (i == 5 || i == 35 || i == 70)
+            check(frames_js(i == 35 ? "for(var j=0;j<3;j++)document.getElementById('out')" :
+                                      "document.getElementById('out')"), "frame pacing: host call ran");
+        now_ms = blank + (gap && i <= 35 ? 10 : 9);
+        s_frames.asked = true;
+        s_frames.chained = i > 0;
+        frame_ask();
+        if (i > 0) {
+            unsigned steps = i == 40 ? 3 : gap ? 2 : 1;
+            number += steps;
+            blank += 10 * steps;
+            unsigned gaps = i < 31 ? 0 : i <= 40 ? i - 30 : 10;
+            s_tr.call_ticks[YONDER_TR_FRAMES] = 4 * (i + gaps);
+            s_tr.call_ticks[YONDER_TR_PAINT] = 3 * i;
+            s_tr.call_ticks[YONDER_TR_WAIT] = 2 * i;
+        }
+        os64_gui_event_t ev = {.type=OS64_GUI_EVENT_FRAME,
+            .frame={.number_lo=number, .blank_lo=blank*1000, .period_ns=10000000}};
+        frame_answered(&ev);
+        frame_close();
+    }
+    diag_paint_reading(p, 3);
+    const char *line = yonder_diag_fact_value(p->diag, "frame pacing reading 3");
+    check(line && has(line, "75 chained intervals, 10 with skips (5 asked at least a period after blank)") &&
+          has(line, "most skipped in one interval 2") &&
+          has(line, "worst 30 intervals skipped 11 refreshes in 10 gaps (5 asked late) from 100 to 510 ms"),
+          "frame pacing: a rolling span retains the burst and separates late requests");
+    check(s_cadence.end.animations - s_cadence.start.animations == 160 &&
+          s_cadence.end.paint - s_cadence.start.paint == 90 && s_cadence.end.wait - s_cadence.start.wait == 60,
+          "frame pacing: the costs cover the same intervals as the skips");
+    const char *smooth = line ? strstr(line, " | first 30 intervals without skips from 0 to 300 ms") : NULL;
+    const char *calls = line ? strstr(line, "getElementById 3 calls") : NULL;
+    check(smooth && calls && calls < smooth && has(smooth,"getElementById 1 calls") &&
+          has(line,"mean blank to request 9166 us") && has(smooth,"mean blank to request 9000 us"),
+          "frame pacing: the slow and smooth spans each keep their own calls and request times");
+    DiagText report = {0};
+    s_cadence.end.overflow = true;
+    frame_calls_text(&report, &s_cadence.start, &s_cadence.end, 1000);
+    check(has(report.s,"call breakdown omitted") && !has(report.s,"getElementById"),
+          "frame pacing: a full table reports totals without misleading per-call deltas");
+    os64_free(report.s);
+    report = (DiagText){0};
+    s_cadence.end.ledger.resets++;
+    frame_calls_text(&report, &s_cadence.start, &s_cadence.end, 1000);
+    check(has(report.s,"no matching script ledger"),
+          "frame pacing: a ledger reset across a span suppresses subtraction");
+    os64_free(report.s);
+    cost_reset();
+    for (unsigned i = 0; i < 40; ++i) {
+        s_frames.blank_us += 10000;
+        s_cost.frame_skipped++;
+        frame_interval(i != 20, 1);
+    }
+    check(s_cadence.intervals == 38 && s_cadence.end.skipped == 0,
+          "frame pacing: a reading boundary and a break in requests each start a fresh run");
+    cost_reset();
+    s_frames = saved;
+    now_ms = clock_was;
+    host_frame_requests = requests;
+    memcpy(s_diag.dir, dir, sizeof(dir));
+    tr_restart();
+}
+
 /* The JS ledger in yonder (`ledger` in yonder.conf): each run of a page's
  * script is a frame on its runtime's ledger and all of them close; a size
  * script reads after changing the page forces a layout, which the ledger
@@ -15562,6 +15685,7 @@ static void ledger_case(void)
         check(second != NULL && !strncmp(second, "0 samples", 9),
               "ledger profile: a reading after the reset is its own span, here with nothing sampled");
         printf("  profile reading 1: %.200s\n", first ? first : "(none)");
+        frame_pacing_case(p);
     }
     loop_drop();
     s_ledger = YONDER_LEDGER_OFF;
@@ -15572,6 +15696,7 @@ static void ledger_case(void)
     check(yonder_scripts_ledger(host) == NULL, "ledger: off, a page's runtime keeps none");
     loop_drop();
 }
+#endif
 
 /* The one download job blob_download_case hands the pool. */
 static yonder_download_job_t *door_download;
@@ -23931,6 +24056,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_frames_into.inc"
 int main(void)
@@ -23951,9 +24077,10 @@ int main(void)
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules, its navigations, its srcdoc documents, the
-         * about:blank a script asks for, its sandbox, the abort of its
-         * document at a navigation's start and the page's parser building
-         * into it alone; =abort that abort alone;
+         * about:blank a script asks for, its sandbox, its blob URLs, its
+         * data: and blob: documents, the abort of its document at a
+         * navigation's start and the page's parser building into it, and
+         * getBBox answered from the layout, alone; =abort that abort alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23966,7 +24093,8 @@ int main(void)
          * srcdoc document, =blank an about:blank a script asks a frame
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
-         * tree of frames, =events a frame's load and its
+         * tree of frames, =local a frame given a data: or blob: address,
+         * =svg getBBox answered from the layout, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -24006,6 +24134,8 @@ int main(void)
             csp_sandbox_cases();
         } else if (os64_streq(only,"blob")) {
             frames_blob_cases();
+        } else if (os64_streq(only,"local")) {
+            frames_local_cases();
         } else if (os64_streq(only,"svg")) {
             frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
@@ -24060,6 +24190,7 @@ int main(void)
             frames_sandbox_cases();
             csp_sandbox_cases();
             frames_blob_cases();
+            frames_local_cases();
             frames_svg_measure_cases();
             frames_abort_cases();
             frames_into_cases();
@@ -24547,6 +24678,7 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     frames_blob_cases();
+    frames_local_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
     frames_into_cases();

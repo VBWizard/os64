@@ -301,9 +301,10 @@ static const DModernRow kModern[] = {
     /* Import maps: HTMLScriptElement.supports, a member of the interfaces
      * row's HTMLScriptElement and none of window's (as P1-Da's row). */
     {(const char *const[]){NULL}, d_import_map_install, NULL},
-    /* 0f's P8: the UI event interfaces, which inherit Event. */
+    /* 0f's P8: the UI event interfaces, which inherit Event, and the
+     * InputDeviceCapabilities their sourceCapabilities carry. */
     {(const char *const[]){"UIEvent", "MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent", "CompositionEvent",
-                           "SubmitEvent", "PointerEvent", "WheelEvent", NULL},
+                           "SubmitEvent", "PointerEvent", "WheelEvent", "InputDeviceCapabilities", NULL},
      d_ui_events_install, NULL},
     {(const char *const[]){"onpointerdown", "onpointerup", "onpointermove", "onpointerover", "onpointerout",
         "onpointerenter", "onpointerleave", "onpointercancel", "ongotpointercapture", "onlostpointercapture",
@@ -359,9 +360,9 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (!dom->options.modern) return 0;
     bool worker = d_is_worker(dom);
-    /* A row that leaves an exception pending failed, whatever it answered:
-     * the engine's function constructors define `length` and `name`
-     * without saying when that ran out of memory. */
+    /* A row that leaves an exception pending failed, whatever it answered
+     * (d_step_failed). */
+    bool entry = JS_HasException(ctx);
     for (size_t i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++) {
         if ((worker ? kModern[i].worker : kModern[i].names) == NULL) continue;
         /* Shadow trees' surface has a switch of its own beside this one
@@ -371,18 +372,18 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
          * runs: Element's slot, a slot's name and a root's innerHTML are
          * among them. */
         if (kModern[i].install == d_custom_install && dom->options.shadow_trees &&
-            (d_shadow_install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+            d_step_failed(ctx, entry, d_shadow_install(dom, ctx, global)))
             return -1;
         /* DOM Range has its switch too (options.ranges, range.c). */
         if (kModern[i].install == d_custom_install && dom->options.ranges &&
-            (d_ranges_install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+            d_step_failed(ctx, entry, d_ranges_install(dom, ctx, global)))
             return -1;
-        if (kModern[i].install != NULL && (kModern[i].install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+        if (kModern[i].install != NULL && d_step_failed(ctx, entry, kModern[i].install(dom, ctx, global)))
             return -1;
     }
     if (dom->web_audio.reserve_samples &&
-        (d_audio_buffer_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
-    if (dom->web_audio.reserve_samples && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
+        d_step_failed(ctx, entry, d_audio_buffer_install(dom, ctx, global))) return -1;
+    if (dom->web_audio.reserve_samples && d_step_failed(ctx, entry, d_audio_context_install(dom, ctx, global))) return -1;
     return 0;
 }
 

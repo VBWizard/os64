@@ -33,7 +33,7 @@
  void JS_SetCanBlock(JSRuntime *rt, BOOL can_block)
  {
      rt->can_block = can_block;
-@@ -41339,13 +41349,28 @@
+@@ -41349,13 +41359,28 @@
  static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,
                               JSValueConst val, int flags, int scope_idx)
  {

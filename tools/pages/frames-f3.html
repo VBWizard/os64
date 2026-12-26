@@ -55,6 +55,12 @@ attribute. After about two seconds it shows six lines; below them are
 three links to pages sandboxed by themselves, each saying what it should
 show. As a local file no line is sent, and its one line says it was not
 checked.</li>
+<li><a href="frames-data-blob.html">frames-data-blob.html</a>
+(<i>served</i>): frames given <code>data:</code> and <code>blob:</code>
+addresses, read from the address or from this page's own bytes instead of
+a server. After about three seconds it shows ten lines. As a local file
+it shows two of them and two lines saying what was not checked; with
+<code>frames = off</code> one line says nothing was checked.</li>
 <li><a href="frames-born-load.html">frames-born-load.html</a>: an
 iframe with no address (none, empty, spaces or <code>about:blank</code>)
 hears its blank document's load where it is inserted, one inserted with an

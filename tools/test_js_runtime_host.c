@@ -1793,6 +1793,7 @@ typedef struct {
     JSAutoInitHost host;   /* first, so the engine's pointer is the record's */
     JSContext *realm;      /* the context each call ran in */
     int calls, refuse;     /* calls made; calls to refuse before answering */
+    int leave;             /* calls to answer a value with an exception left pending */
 } HostAutoInit;
 
 static JSValue host_autoinit(JSContext *ctx, JSValueConst obj, JSAtom atom, JSAutoInitHost *host)
@@ -1804,6 +1805,10 @@ static JSValue host_autoinit(JSContext *ctx, JSValueConst obj, JSAtom atom, JSAu
     if (record->refuse > 0) {
         record->refuse--;
         return JS_ThrowTypeError(ctx, "refused");
+    }
+    if (record->leave > 0) {
+        record->leave--;
+        JS_FreeValue(ctx, JS_ThrowTypeError(ctx, "left"));
     }
     return JS_NewInt32(ctx, 100 + record->calls);
 }
@@ -2022,6 +2027,36 @@ static void host_autoinit_cases(void)
           global_again.calls == 1, "autoinit: a global's refusal is the touch's");
     check(host_autoinit_says(ctx, "''+lazyGlobal+globalThis.lazyGlobal+(lazyGlobal=7)+'.'+lazyGlobal", "1021027.7") &&
           global_again.calls == 2, "autoinit: a global asks again, then is a writable variable");
+    /* A value answered with an exception the init left pending is a
+     * refusal: the value freed, the property still an autoinit, the
+     * exception the touch's. One pending before the init ran is the
+     * caller's, and the init's value is kept. */
+    HostAutoInit left = {.host = {host_autoinit}, .leave = 1};
+    check(host_autoinit_define(ctx, global, "lazyLeft", &left) == 0, "autoinit: a global whose init leaves one");
+    check(host_autoinit_says(ctx, "try{globalThis.lazyLeft;'made'}catch(e){e.message}", "left") && left.calls == 1,
+          "autoinit: a value answered with an exception the init left is refused, the exception the touch's");
+    check(host_autoinit_says(ctx, "''+Object.getOwnPropertyNames(globalThis).includes('lazyLeft')+lazyLeft+lazyLeft",
+                             "true102102") && left.calls == 2,
+          "autoinit: after it the name is still there to ask, and the next touch makes it");
+    HostAutoInit caller = {.host = {host_autoinit}, .leave = 1};
+    JSValue third = JS_NewObject(ctx);
+    check(host_autoinit_define(ctx, third, "lazy", &caller) == 0, "autoinit: one touched under the caller's exception");
+    JS_FreeValue(ctx, JS_ThrowRangeError(ctx, "caller"));
+    JSValue under = JS_GetPropertyStr(ctx, third, "lazy");
+    JSValue pending_now = JS_GetException(ctx);
+    const char *pending_text = JS_ToCString(ctx, pending_now);
+    JSValue made_again = JS_GetPropertyStr(ctx, third, "lazy");
+    int32_t under_value = 0, again_value = 0;
+    JS_ToInt32(ctx, &under_value, under);
+    JS_ToInt32(ctx, &again_value, made_again);
+    check(under_value == 101 && again_value == 101 && caller.calls == 1 && pending_text != NULL &&
+              strstr(pending_text, "left") != NULL && !JS_HasException(ctx),
+          "autoinit: under the caller's exception the init is judged by its answer, its value kept");
+    if (pending_text) JS_FreeCString(ctx, pending_text);
+    JS_FreeValue(ctx, pending_now);
+    JS_FreeValue(ctx, under);
+    JS_FreeValue(ctx, made_again);
+    JS_FreeValue(ctx, third);
     /* A script that names a global binds the name when it starts, before
      * any of its code runs (upstream's closure of the global variables):
      * an untaken branch's name is made, and a refused init is the

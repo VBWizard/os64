@@ -228,6 +228,141 @@ void yonder_tile_picture(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os
     }
 }
 
+// A vertically enlarged canvas uses the same source row in several
+// destination rows. Keep two horizontally filtered rows for this run of
+// columns. Consecutive source rows occupy opposite slots, including when
+// the bottom row of one pair becomes the top of the next.
+//
+// SSE2 is part of the x86-64 target. Use the compiler's vector types and
+// builtins because the target lacks the stdlib.h included by <emmintrin.h>.
+typedef char ChannelBytes __attribute__((vector_size(16)));
+typedef uint16_t Channels __attribute__((vector_size(16)));
+typedef short SignedChannels __attribute__((vector_size(16)));
+typedef int Sums __attribute__((vector_size(16)));
+typedef uint32_t Pixels __attribute__((vector_size(16), aligned(1), may_alias));
+
+typedef struct {
+    SignedChannels pairs[SCALE_COLUMNS / 2];
+    const uint32_t *source;
+} FilteredRow;
+
+static inline Channels expand_pair(uint32_t x, uint32_t y)
+{
+    ChannelBytes pixels = (ChannelBytes)(Pixels){x, y, 0, 0};
+    return (Channels)__builtin_shufflevector(pixels, (ChannelBytes){0},
+        0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+}
+
+static const SignedChannels *filter_row(FilteredRow *slot, const uint32_t *src,
+                                         const Tap *taps, const Channels *weights, int32_t n)
+{
+    if (slot->source != src) {
+        slot->source = src;
+        for (int32_t k = 0; k < n; k += 2) {
+            Channels a = expand_pair(src[taps[k].i], src[taps[k + 1].i]);
+            Channels b = expand_pair(src[taps[k].next], src[taps[k + 1].next]);
+            // Unsigned lanes compute 256*a + fx*(b-a) modulo 65536.
+            // The result is in [0,65280]. Center it for signed pmaddwd.
+            Channels sum = (a << 8) + (b - a) * weights[k / 2];
+            slot->pairs[k / 2] = (SignedChannels)(sum ^ 32768u);
+        }
+    }
+    return slot->pairs;
+}
+
+static inline SignedChannels vertical_pair(SignedChannels a, SignedChannels b, SignedChannels weights)
+{
+    SignedChannels lo = __builtin_shufflevector(a, b, 0, 8, 1, 9, 2, 10, 3, 11);
+    SignedChannels hi = __builtin_shufflevector(a, b, 4, 12, 5, 13, 6, 14, 7, 15);
+    // Restore the center (32768 * 256) and round the four-tap sum once.
+    Sums x = (__builtin_ia32_pmaddwd128(lo, weights) + 0x808000) >> 16;
+    Sums y = (__builtin_ia32_pmaddwd128(hi, weights) + 0x808000) >> 16;
+    return __builtin_ia32_packssdw128(x, y);
+}
+
+// Repeated rows in opaque artwork can reuse the final horizontal
+// interpolation. Bound the scan by the output width to avoid excess work
+// when a reduction in width steps over much of the source.
+static bool same_opaque_row(const uint32_t *a, const uint32_t *b, uint32_t n)
+{
+    Pixels different = {0};
+    Pixels opaque = {~0u, ~0u, ~0u, ~0u};
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        Pixels p = *(const Pixels *)(a + i);
+        different |= p ^ *(const Pixels *)(b + i);
+        opaque &= p;
+    }
+    if (__builtin_ia32_pmovmskb128((ChannelBytes)((different | (~opaque >> 24)) == 0)) != 0xffff)
+        return false;
+    for (; i < n; ++i)
+        if (a[i] != b[i] || (a[i] >> 24) != 255)
+            return false;
+    return true;
+}
+
+// Keep the two rows and their weights off the native-size copy's stack.
+static __attribute__((noinline)) void enlarge_canvas(
+    uint32_t *dst, uint32_t pitch, int32_t n, int32_t height, const uint32_t *src,
+    size_t stride, uint32_t sh, int32_t bh, uint32_t first_y, const Tap *taps)
+{
+    FilteredRow rows[2];
+    rows[0].source = rows[1].source = NULL;
+    int32_t full = n - n % 4;
+    Channels weights[SCALE_COLUMNS / 2];
+    for (int32_t k = 0; k < full; k += 2) {
+        uint16_t a = taps[k].f, b = taps[k + 1].f;
+        weights[k / 2] = (Channels){a, a, a, a, b, b, b, b};
+    }
+    uint32_t first = taps[0].i, width = taps[n - 1].next - first + 1;
+    const uint32_t *last_top = NULL, *last_bottom = NULL;
+    bool repeat = false;
+    for (int32_t y = 0; y < height; ++y) {
+        Tap r = tap_at(first_y + y, sh, bh);
+        const uint32_t *top = src + (size_t)r.i * stride;
+        const uint32_t *bottom = src + (size_t)r.next * stride;
+        uint32_t *out = dst + (size_t)y * pitch;
+        // Two equal opaque rows make the vertical weight irrelevant.
+        // Reuse the preceding output when both pairs have that property
+        // and share a row. Translucency could expose a different backdrop.
+        bool reuse = repeat && (last_top == top || last_bottom == top);
+        if (top != last_top) {
+            repeat = width <= (uint32_t)n && same_opaque_row(top + first, bottom + first, width);
+            last_top = top;
+            last_bottom = bottom;
+        }
+        if (repeat && reuse) {
+            const uint32_t *prev = out - pitch;
+            for (int32_t k = 0; k < full; k += 4)
+                *(Pixels *)(out + k) = *(const Pixels *)(prev + k);
+            for (int32_t k = full; k < n; ++k)
+                out[k] = prev[k];
+            continue;
+        }
+        const SignedChannels *a = filter_row(&rows[r.i & 1], top, taps, weights, full);
+        const SignedChannels *b = filter_row(&rows[r.next & 1], bottom, taps, weights, full);
+        short fy = r.f, inv = 256 - fy;
+        SignedChannels wy = {inv, fy, inv, fy, inv, fy, inv, fy};
+        for (int32_t k = 0; k < full; k += 4) {
+            SignedChannels lo = vertical_pair(a[k / 2], b[k / 2], wy);
+            SignedChannels hi = vertical_pair(a[k / 2 + 1], b[k / 2 + 1], wy);
+            Pixels p = (Pixels)__builtin_ia32_packuswb128(lo, hi);
+            // Store four opaque pixels directly. For the rest put()
+            // skips rounded zero alpha even with stray colour channels.
+            if (__builtin_ia32_pmovmskb128((ChannelBytes)((p >> 24) == 255)) == 0xffff)
+                *(Pixels *)(out + k) = p;
+            else {
+                put(out + k, p[0], true);
+                put(out + k + 1, p[1], true);
+                put(out + k + 2, p[2], true);
+                put(out + k + 3, p[3], true);
+            }
+        }
+        for (int32_t k = full; k < n; ++k)
+            put(out + k, mix(top, bottom, taps[k], r.f, true), true);
+    }
+}
+
 bool yonder_draw_surface(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os64_gui_rect_t box,
                           bool smooth, const draw2d_surface_t *source)
 {
@@ -268,6 +403,11 @@ bool yonder_draw_surface(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os
                 taps[k] = tap_at(u, sw, box.w);
             else    // the source column whose span covers this one's middle
                 at[k] = (uint32_t)(((int64_t)u * 2 + 1) * sw / ((int64_t)box.w * 2));
+        }
+        if (smooth && premultiplied && (uint32_t)box.h > sh && n >= 4 && y1 > y0) {
+            enlarge_canvas(dst + (size_t)y0 * pitch + cx, pitch, n, y1 - y0, src, stride, sh, box.h,
+                           (uint32_t)((int64_t)y0 - box.y), taps);
+            continue;
         }
         for (int32_t y = y0; y < y1; y++) {
             uint32_t v = (uint32_t)((int64_t)y - box.y);

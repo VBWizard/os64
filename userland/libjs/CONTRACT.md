@@ -1541,6 +1541,26 @@ object the value becomes a global variable, and its reference is allocated
 before the init runs. An exception leaves the property an autoinit that
 asks again at its next touch.
 
+The init has failed when it answers JS_EXCEPTION, and also when it answers
+a value while an exception is pending that was not pending when it was
+called: the engine's function constructors return a function whose
+`length` or `name` could not be defined and leave the exception pending,
+so an init that misses the check fails rather than making a half-made
+value permanent. The value it answered is freed, the property stays an
+autoinit, and the pending exception is the one the reader sees. An
+exception already pending when the init was called is the caller's, and
+the init is judged by its answer alone, so what cannot be told apart is
+an init that failed silently while the caller's exception was pending: its
+value is kept.
+
+| pending when called | pending after | the init answered | the property |
+|---|---|---|---|
+| no | no | a value | made with it |
+| no | yes | a value | still an autoinit; the value freed, the exception the reader's |
+| yes | yes | a value | made with it (a silent failure cannot be told apart) |
+| yes | no | a value | made with it |
+| either | either | JS_EXCEPTION | still an autoinit |
+
 What asks:
 - a get, including Object.values, Object.entries, a spread and
   Object.assign, which get each enumerable value;

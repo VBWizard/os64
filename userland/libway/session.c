@@ -371,12 +371,15 @@ const char *way_delayed_refresh(const way_page_t *page)
     return refresh->url.url;
 }
 
-// ── A load's two pure judgements ────────────────────────────────────────
+// ── A load's pure judgements ────────────────────────────────────────────
 //
-// way_load makes these inline; yonder's window makes them on its own once
-// the body has crossed from the worker (DOM_D4.md). They live here, with
-// no network under them, so tools/test_way_host.sh holds each sentence.
+// way_load calls these on its worker; yonder's window calls them itself once
+// the body has crossed from the worker (DOM_D4.md), or for a body it reads
+// from memory. They live here, with no network under them, so
+// tools/test_way_host.sh holds each sentence.
 
+// A media type from libfetch is already lowercased, so these compare
+// verbatim.
 static bool ends_with(const char *s, const char *tail)
 {
     size_t n = os64_strlen(s), t = os64_strlen(tail);
@@ -386,6 +389,45 @@ static bool ends_with(const char *s, const char *tail)
 bool way_type_is_json(const char *type)
 {
     return os64_streq(type, "application/json") || ends_with(type, "+json");
+}
+
+// A body a person reads as it is: text/*, and the application/ types that
+// are text in all but name — JSON (what an API, and httpbin, answers a
+// form with), JavaScript, and XML — which a browser shows rather than
+// offering to save.
+static bool type_is_text(const char *type)
+{
+    return (type[0] == 't' && type[1] == 'e' && type[2] == 'x' && type[3] == 't'
+            && type[4] == '/')
+           || way_type_is_json(type) || os64_streq(type, "application/javascript")
+           || os64_streq(type, "application/xml") || ends_with(type, "+xml");
+}
+
+bool way_body_of_type(const char *type, const char *pictures, const char *sounds, bool posted, way_body_t *body)
+{
+    if (type[0] == '\0' || os64_streq(type, "text/html") || os64_streq(type, "application/xhtml+xml")) {
+        *body = WAY_BODY_HTML;
+        return true;
+    }
+    if (type_is_text(type)) {
+        *body = WAY_BODY_TEXT;
+        return true;
+    }
+    // A PICTURE ASKED FOR BY ITSELF is shown as a browser shows one, on a
+    // page of its own, by a face that can; a POST's reply is not, since the
+    // face's own fetch of the picture would be a GET of another thing. Only
+    // a kind the face says it shows: any other picture is a file to save, as
+    // it always was, not a page showing a broken picture.
+    if (!posted && way_accept_names(pictures, type)) {
+        *body = WAY_BODY_IMAGE;
+        return true;
+    }
+    // A SOUND ASKED FOR BY ITSELF likewise, on a page that plays it.
+    if (!posted && way_accept_names(sounds, type)) {
+        *body = WAY_BODY_MEDIA;
+        return true;
+    }
+    return false;
 }
 
 const char *way_accept_compose(const char *pages, const char *pictures, char *out, size_t cap)

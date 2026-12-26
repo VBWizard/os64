@@ -447,7 +447,7 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
     DBrowsingContext *context = window->browsing_context;
     if (context && context->parent) {
         d_navigation_cancel(context);
-        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);
+        d_frame_unmark(context);
     }
     d_handlers_erase(window, document);
     d_window_handlers_erase(window);

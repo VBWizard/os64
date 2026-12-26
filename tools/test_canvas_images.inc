@@ -1,5 +1,25 @@
+static void canvas_layers(void)
+{
+    Owner o={0};
+    canvas_context_t *src=drawing(&o), *dst=drawing(&o);
+    OK(canvas_set_fill(src,0xffff0000));OK(canvas_fill_rect(src,0,0,1,1));
+    OK(canvas_set_fill(src,0x8000ff00));OK(canvas_fill_rect(src,1,0,1,1));
+    canvas_bitmap_t b=bitmap(src);
+    draw2d_surface_t layer={(void *)b.pixels,b.width,b.height,b.stride,b.capacity,DRAW2D_ARGB8_PREMULTIPLIED};
+    OK(canvas_set_fill(dst,0xff0000ff));OK(canvas_fill_rect(dst,0,0,32,32));
+    OK(canvas_draw_image(dst,&layer,true,0,0,3,1,0,0,3,1));
+    pixel(dst,0,0,0xffff0000);pixel(dst,1,0,0xff00807f);pixel(dst,2,0,0xff0000ff);
+    OK(canvas_draw_image(dst,&layer,true,0,0,3,1,-1,1,3,1));
+    pixel(dst,0,1,0xff00807f);pixel(dst,1,1,0xff0000ff);
+    OK(canvas_set_smoothing(dst,false,0));
+    OK(canvas_draw_image(dst,&layer,true,0,0,3,1,0,2,6,2));
+    pixel(dst,1,3,0xffff0000);pixel(dst,2,3,0xff00807f);pixel(dst,3,2,0xff00807f);pixel(dst,4,2,0xff0000ff);
+    OK(canvas_destroy(src));OK(canvas_destroy(dst));CHECK(!o.live);
+}
+
 static void images(void)
 {
+    canvas_layers();
     Owner o={0};canvas_context_t *c=drawing(&o);
     uint32_t src[]={0xffff0000,0xff00ff00,0xff0000ff,0x00000000};
     draw2d_surface_t image={src,2,2,8,sizeof(src),DRAW2D_ARGB8_STRAIGHT};

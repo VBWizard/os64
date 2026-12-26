@@ -155,14 +155,13 @@ boundaries live.
   which is the carve-from-frontier case as today. A request never meets a
   block smaller than itself. The walk the P5 measured becomes a bitmap
   word and at most one short bin.
-- *Largest free*: retain the maximum pointer and conservative other-block
-  bound from the [2026-11-01 bookkeeping change](HEAP_MAXIMUM_REVIEW.md).
-  They certify replacement maxima without a walk when possible. When a
-  replacement remains unresolved, the highest set bit names the bin; scan
-  that bin alone. `free_list_rescan_largest` keeps its name and its work
-  becomes proportional to that bin's population. This addresses the remaining
-  scan pattern where a maximum at the list head is split below a nearby
-  runner-up, then restored by the next free.
+- *Largest free*: retain the [maximum, runner-up and conservative
+  bound](../completed/MALLOC.md#exact-maximum-without-repeated-intermediate-scans--2026-11-01).
+  If both tracked blocks have been removed and no replacement can be
+  proved, the highest set bit names the bin to scan. Rebuild both
+  identities from that bin. When it holds a single block, the bound must
+  also cover the lower occupied bins, for example by using the upper edge
+  of the next occupied bin and leaving the runner-up unset.
 
 **The report** (`abi/include/os64/heap.h`, version 1 → 2, appended fields,
 the kernel validates the version before reading them): `walk_steps`, free

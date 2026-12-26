@@ -181,10 +181,12 @@ _Static_assert(sizeof(heap_dedicated_t) == HEAP_DEDICATED_ALIGN &&
 static heap_region_t *gRegions;      // the ledger, newest first
 static heap_region_t *gLastRegion;   // successful containment lookup, under the heap lock
 static heap_free_t   *gFreeList;     // one list, first-fit (Chris's ruling)
-// An exact maximum and an upper bound on the other free blocks. Removing
-// the maximum leaves it unresolved until a replacement meets that bound
-// or report_end scans the list. The report's generation is odd meanwhile.
+// gOtherFreeUpper bounds the payloads of free blocks other than the
+// tracked maximum. When present, gRunnerUp is a distinct linked block
+// attaining that bound, so it can succeed the maximum without a scan.
+// Both pointers serve as identities. Unlink compares them by address.
 static heap_free_t   *gLargestFree;
+static heap_free_t   *gRunnerUp;
 static uint64_t       gOtherFreeUpper;
 static bool           gInited;
 static bool           gCheckAlways;  // HEAPCHECK=1 in the environment
@@ -452,12 +454,16 @@ static void free_list_insert(heap_free_t *f)
 	}
 	else if (payload > gReport.largest_free)
 	{
+		gRunnerUp = gLargestFree;
 		gOtherFreeUpper = gReport.largest_free;
 		gLargestFree = f;
 		gReport.largest_free = payload;
 	}
-	else if (payload > gOtherFreeUpper)
+	else if (payload >= gOtherFreeUpper)
+	{
+		gRunnerUp = f;
 		gOtherFreeUpper = payload;
+	}
 }
 
 // Resolve the maximum before publishing an even report generation. The
@@ -466,6 +472,7 @@ static void free_list_rescan_largest(void)
 {
 	uint64_t largest = 0;
 	gLargestFree = NULL;
+	gRunnerUp = NULL;
 	gOtherFreeUpper = 0;
 
 	for (heap_free_t *f = gFreeList; f != NULL; f = f->next)
@@ -473,12 +480,16 @@ static void free_list_rescan_largest(void)
 		uint64_t s = block_size(&f->hdr) - sizeof(heap_block_t);
 		if (s > largest)
 		{
+			gRunnerUp = gLargestFree;
 			gOtherFreeUpper = largest;
 			largest = s;
 			gLargestFree = f;
 		}
 		else if (s > gOtherFreeUpper)
+		{
+			gRunnerUp = f;
 			gOtherFreeUpper = s;
+		}
 	}
 	gReport.largest_free = largest;
 }
@@ -498,7 +509,16 @@ static void free_list_remove(heap_free_t *f)
 	gReport.blocks_free--;
 	gReport.bytes_free -= payload;
 	if (f == gLargestFree)
-		gLargestFree = NULL;
+	{
+		// The bound still covers the survivors after promotion. Without a
+		// runner-up, an insertion can resolve the maximum before report_end.
+		gLargestFree = gRunnerUp;
+		gRunnerUp = NULL;
+		if (gLargestFree)
+			gReport.largest_free = gOtherFreeUpper;
+	}
+	else if (f == gRunnerUp)
+		gRunnerUp = NULL;
 }
 
 // ── Regions ─────────────────────────────────────────────────────────────────
@@ -885,7 +905,7 @@ static uint64_t heap_verify_locked(void)
 	uint64_t problems = 0;
 	uint64_t free_count = 0, largest = 0, other_largest = 0;
 	uint64_t tracked_payload = 0;
-	bool tracked_found = false;
+	bool tracked_found = false, runner_found = false;
 
 	for (heap_region_t *r = gRegions; r != NULL; r = r->next)
 	{
@@ -971,8 +991,13 @@ static uint64_t heap_verify_locked(void)
 					tracked_found = true;
 					tracked_payload = payload;
 				}
-				else if (payload > other_largest)
-					other_largest = payload;
+				else
+				{
+					if (payload > other_largest)
+						other_largest = payload;
+					if ((heap_free_t *)b == gRunnerUp && payload == gOtherFreeUpper)
+						runner_found = true;
+				}
 				uint64_t footer = *(uint64_t *)((char *)b + size - sizeof(uint64_t));
 				if (footer != size)
 				{
@@ -1017,6 +1042,11 @@ static uint64_t heap_verify_locked(void)
 		if (other_largest > gOtherFreeUpper)
 		{
 			heap_complain("other-free bound is below a free block", &gOtherFreeUpper, other_largest);
+			problems++;
+		}
+		if (gRunnerUp && !runner_found)
+		{
+			heap_complain("cached runner-up disagrees with pool walk", gRunnerUp, gOtherFreeUpper);
 			problems++;
 		}
 	}

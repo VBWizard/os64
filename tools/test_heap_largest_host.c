@@ -63,17 +63,78 @@ static void check_verifier(void *live)
     gLargestFree = smaller;
     expect_cache_problem("cached largest free block");
     gLargestFree = saved;
+    heap_free_t *runner = gRunnerUp;
+    gRunnerUp = saved;
+    expect_cache_problem("cached runner-up");
+    gRunnerUp = (heap_free_t *)(uintptr_t)1;
+    expect_cache_problem("cached runner-up");
+    gRunnerUp = (heap_free_t *)((char *)live - sizeof(heap_block_t));
+    expect_cache_problem("cached runner-up");
+    gRunnerUp = smaller;
+    gOtherFreeUpper = UINT64_MAX;
+    expect_cache_problem("cached runner-up");
+    gRunnerUp = NULL;
     gOtherFreeUpper = 0;
     expect_cache_problem("other-free bound");
     gOtherFreeUpper = UINT64_MAX;
     CHECK(os64_heap_verify() == 0, "conservative bound was rejected");
     gOtherFreeUpper = bound;
+    gRunnerUp = runner;
     gReport.blocks_free++;
     expect_cache_problem("free-block count");
     gReport.blocks_free--;
     CHECK(os64_heap_verify() == 0, "restored cache was rejected");
     gDiagnosticLength = 0;
     gDiagnostic[0] = '\0';
+}
+
+static void check_runner(void)
+{
+    /* Occupy the coalesced space left by the previous case. Guards keep
+     * two large free blocks apart, with the larger first in search order. */
+    void *held = os64_malloc(gReport.largest_free);
+    CHECK(!gFreeList, "expected a fresh frontier for runner-up fixture");
+    void *small = os64_malloc(60*1024), *left = os64_malloc(64);
+    void *big = os64_malloc(64*1024), *right = os64_malloc(64);
+    os64_free(small);
+    os64_free(big);
+    heap_free_t *runner = (heap_free_t *)((char *)small - sizeof(heap_block_t));
+    heap_free_t *top = (heap_free_t *)((char *)big - sizeof(heap_block_t));
+    CHECK(gLargestFree == top && gRunnerUp == runner, "new maximum retains its predecessor");
+    check_largest();
+    /* Inspect the transition before report_end could hide a missing
+     * promotion by repairing the maximum with a full scan. */
+    heap_lock();
+    report_begin();
+    free_list_remove(top);
+    bool promoted = gLargestFree == runner && !gRunnerUp && gReport.largest_free == 60*1024;
+    free_list_insert(top);
+    report_end();
+    heap_unlock();
+    CHECK(promoted, "unlink promotes the runner-up before the fallback scan");
+    check_largest();
+    for (int i = 0; i < 32; ++i) {
+        void *part = os64_malloc(8192);
+        CHECK(part == big && gLargestFree == runner && gReport.largest_free == 60*1024,
+              "split below runner-up preserves first fit and reports the surviving maximum");
+        check_largest();
+        os64_free(part);
+        CHECK(gLargestFree == top && gRunnerUp == runner, "coalescing restores the pair");
+        check_largest();
+    }
+    /* Consume the promoted maximum too. Its smaller successor must be
+     * rediscovered before the report is published. */
+    void *part = os64_malloc(8192);
+    void *whole = os64_malloc(60*1024);
+    CHECK(whole == small && gReport.largest_free == 56*1024 - sizeof(heap_block_t),
+          "consecutive removals fall back to the surviving remainder");
+    check_largest();
+    os64_free(whole);
+    os64_free(part);
+    os64_free(left);
+    os64_free(right);
+    os64_free(held);
+    check_largest();
 }
 
 static void check_region_lookup(void)
@@ -110,7 +171,23 @@ int main(void)
     void *b = os64_malloc(8192), *g2 = os64_malloc(64);
     os64_free(a); check_largest();
     os64_free(b); check_largest();
+    CHECK(gRunnerUp && gRunnerUp != gLargestFree && gOtherFreeUpper == 8192,
+          "equal maximum supplies a runner-up");
+    /* A rescan discovers the same tie starting at the list head. */
+    heap_lock();
+    report_begin();
+    free_list_rescan_largest();
+    heap_free_t *head = gFreeList;
+    bool tied = gLargestFree == head && gRunnerUp == head->next;
+    free_list_remove(head);
+    bool promoted = gLargestFree == gFreeList && !gRunnerUp && gReport.largest_free == 8192;
+    free_list_insert(head);
+    report_end();
+    heap_unlock();
+    CHECK(tied && promoted, "rescan and promotion preserve a tie");
+    check_largest();
     b = os64_malloc(6144); check_largest();
+    CHECK(!gRunnerUp, "splitting the runner-up retires it before reuse");
     check_verifier(g2);
     gCheckAlways = true;
     a = os64_malloc(4096); check_largest();
@@ -120,6 +197,7 @@ int main(void)
     os64_free(g1); check_largest();
     os64_free(a); check_largest();
     os64_free(g2); check_largest();
+    check_runner();
 
     /* Vary the order and size of splits, coalesces, realloc growth/shrink,
      * dedicated regions and a pool return at teardown; audit each public call. */

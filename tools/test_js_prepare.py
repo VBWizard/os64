@@ -399,7 +399,9 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('_Static_assert(JS_MALLOC_ALIGN >= 8, "an autoinit\'s id needs three clear bits");', source)
         self.assertIn('    return (JSContext *)(pr->u.init.realm_and_id & ~(uintptr_t)7);', source)
         self.assertIn('    if (id == JS_AUTOINIT_ID_HOST)\n        return js_autoinit_host(ctx, p, prop, pr, prs);', source)
-        self.assertIn('    if (JS_IsException(val)) {\n        free_var_ref(ctx->rt, var_ref);\n        return -1;\n    }\n'
+        self.assertIn('    pending = JS_HasException(ctx);\n', source)
+        self.assertIn('    if (JS_IsException(val) || (!pending && JS_HasException(ctx))) {\n'
+                      '        JS_FreeValue(ctx, val);\n        free_var_ref(ctx->rt, var_ref);\n        return -1;\n    }\n'
                       '    js_autoinit_free(ctx->rt, pr);', source)
         self.assertIn('            if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT &&\n'
                       '                js_autoinit_get_id(pr) == JS_AUTOINIT_ID_HOST) {\n'
