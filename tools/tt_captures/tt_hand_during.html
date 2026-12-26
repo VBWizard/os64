@@ -46,6 +46,7 @@
     during('a script at prepare: connected again inside', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(!depth++)document.body.appendChild(s);};document.body.appendChild(s);return calls;');
     during('a script at prepare: connected again inside, two deep', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(depth++<2)document.body.appendChild(s);};document.body.appendChild(s);return calls;');
     during('a script at prepare: connected again inside, refused outside', 'var s=script("parent.TTS.log(\'ran\')");act=function(){if(!depth++){document.body.appendChild(s);answer=null;}};document.body.appendChild(s);act=function(){};answer=undefined;document.body.appendChild(s);return calls;');
+    during('a script at prepare: connected again inside, without end', 'var ran=0;self.mark=function(){ran++;};addEventListener("error",function(e){S.log("error event "+e.message);});var s=script("mark()");act=function(){document.body.appendChild(s);};try{document.body.appendChild(s);}finally{S.log("ran "+(ran>1?"many":ran)+" once a call "+(ran===calls)+" connected "+s.isConnected);}act=function(){};var before=calls;document.body.appendChild(s);return "asked when connected once more "+(calls>before);');
     during('innerHTML: its own iframe removed', 'var d=put("div");' + GONE + 'd.innerHTML="x";return d.innerHTML;');
     during('innerHTML: its own iframe removed, null answered', 'var d=put("div");answer=null;' + GONE + 'd.innerHTML="x";return d.innerHTML;');
     during('eval: its own iframe removed', GONE + 'return eval("1+1");');

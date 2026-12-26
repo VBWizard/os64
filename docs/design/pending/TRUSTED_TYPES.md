@@ -995,6 +995,20 @@ one. Every run is a prepare that asked the policy and was answered, so none
 is half done. Each prepare hands the host its own text, so the host's queue
 takes the same element twice.
 
+What bounds the depth is the engine's stack guard, and nothing else. A
+callback that connects the script without end reaches it: the innermost call
+throws RangeError, which that prepare drops as it drops any policy's throw,
+and every prepare outside it that was answered runs. Nothing reaches the
+page's `appendChild`. libdom's own frames are on the same stack the guard
+measures, so a round costs the guard their size too.
+
+After the outermost prepare returns, the script is started, once: marking is
+setting a bit, and a second mark finds it set. Its slot's entry went at the
+first mark, and a later one finds none. Cases: the three depths (1, 2, and 1
+with the outer refused, that one with its count of violations), the endless
+one in the sanitized build, and after each the bit and the entry read back
+and the script connected once more, which asks nothing.
+
 ### 5.11 The violation event
 
 | | |

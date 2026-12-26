@@ -24,6 +24,8 @@ req|window|during|a script at prepare: connected again inside, two deep|result|o
 req|window|during|a script at prepare: connected again inside, two deep|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later ran ; later ran ; later answer: number 3
 req|window|during|a script at prepare: connected again inside, refused outside|result|ok undefined undefined
 req|window|during|a script at prepare: connected again inside, refused outside|calls|later script(parent.TTS.log('ran')) ; later script(parent.TTS.log('ran')) ; later ran ; later answer: number 2 ; later heard HTMLScriptElement text\pparent.TTS.log('ran')
+req|window|during|a script at prepare: connected again inside, without end|result|ok undefined undefined
+req|window|during|a script at prepare: connected again inside, without end|calls|later script(mark()) ; later script(mark()) ; later script(mark()) ; later script(mark()) ; later script(mark()) ; later ran many once a call true connected true ; later answer: string asked when connected once more false
 req|window|during|innerHTML: its own iframe removed|result|ok undefined undefined
 req|window|during|innerHTML: its own iframe removed|calls|later html(x) ; later answer: string x!
 req|window|during|innerHTML: its own iframe removed, null answered|result|ok undefined undefined
