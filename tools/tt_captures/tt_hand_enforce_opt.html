@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt parser options enforcement capture</title></head><body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// The parser options half of enforcement: which sinks ask the default
+// policy's createParserOptions, with what, and what its answer does. One
+// default policy a document, so each kind of it has a frame of its own
+// (?d=<kind>), run one after another; the outer page posts their rows.
+(function () {
+    var mode = location.pathname.split('/')[1], kind = new URLSearchParams(location.search).get('d');
+    if (!kind) {
+        var kinds = ['nodefault', 'html_only', 'options_only', 'both', 'both_empty', 'both_scripts', 'both_null', 'both_undefined', 'both_throw', 'both_number', 'both_trusted'], all = [], f;
+        var next = function () {
+            if (!kinds.length) { fetch('/report?c=' + mode, {method: 'POST', body: all.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); return; }
+            f = document.createElement('iframe'); f.src = location.pathname + '?d=' + kinds.shift(); document.body.appendChild(f);
+        };
+        addEventListener('message', function (e) { all = all.concat(e.data.rows); f.remove(); next(); });
+        setTimeout(next, 500);
+        return;
+    }
+    var S = TTS, tt = trustedTypes;
+    S.hear(document);
+    var P = tt.createPolicy('hand', {createHTML: function (s) { return s; }, createParserOptions: function (o) { return o; }});
+    function show(o) {
+        if (!o) return S.str(o);
+        return Object.prototype.toString.call(o) + '{' + Object.keys(o).map(function (k) { return k + ':' + (o[k] instanceof Sanitizer ? 'Sanitizer ' + JSON.stringify(o[k].get()).length : S.str(o[k])); }).join(',') + '}';
+    }
+    function html(s, t, k) { S.log('html(' + s + ', ' + t + ', ' + k + ')'); return s; }
+    var strip = new Sanitizer({elements: ['b']});
+    function options(o, t, k) {
+        S.log('options(' + show(o) + ', ' + t + ', ' + k + ', ' + arguments.length + ')');
+        switch (kind) {
+        case 'both_empty': return {};
+        case 'both_scripts': return {runScripts: true};
+        case 'both_null': return null;
+        case 'both_undefined': return undefined;
+        case 'both_throw': throw new RangeError('mine');
+        case 'both_number': return 7;
+        case 'both_trusted': return P.createParserOptions({});
+        default: return {sanitizer: strip};
+        }
+    }
+    if (kind !== 'nodefault')
+        tt.createPolicy('default', kind === 'html_only' ? {createHTML: html} : kind === 'options_only' ? {createParserOptions: options} : {createHTML: html, createParserOptions: options});
+    var M = "<b>b</b><u>u</u><script>self.__ran+='s,'<\/script>";
+    function el() { return document.createElement('div'); }
+    function run(d) { var h = d.innerHTML; document.body.appendChild(d); d.remove(); return h; }
+    var OPTS = {
+        none: function () { return []; }, undef: function () { return [undefined]; }, empty: function () { return [{}]; }, 'default': function () { return [{sanitizer: 'default'}]; },
+        'sanitizer {}': function () { return [{sanitizer: {}}]; }, 'new Sanitizer({})': function () { return [{sanitizer: new Sanitizer({})}]; },
+        'elements u': function () { return [{sanitizer: {elements: ['u']}}]; }, 'runScripts true': function () { return [{runScripts: true}]; },
+        'runScripts false': function () { return [{runScripts: false}]; }, trusted: function () { return [P.createParserOptions({})]; },
+        'trusted u': function () { return [P.createParserOptions({sanitizer: {elements: ['u']}})]; }
+    };
+    ['string', 'trusted'].forEach(function (v) {
+        function m() { return v === 'string' ? M : P.createHTML(M); }
+        function s(n, f) { S.step(kind, n + ' (' + v + ')', f); }
+        s('innerHTML', function () { var d = el(); d.innerHTML = m(); return run(d); });
+        s('shadow innerHTML', function () { var d = el().attachShadow({mode: 'open'}); d.innerHTML = m(); return d.innerHTML; });
+        s('outerHTML', function () { var d = el(), c = d.appendChild(el()); c.outerHTML = m(); return run(d); });
+        s('insertAdjacentHTML', function () { var d = el(); d.insertAdjacentHTML('beforeend', m()); return run(d); });
+        s('createContextualFragment', function () { var d = el(); d.appendChild(document.createRange().createContextualFragment(m())); return run(d); });
+        s('parseFromString text/html', function () { return new DOMParser().parseFromString(m(), 'text/html').body.innerHTML; });
+        s('parseFromString text/xml', function () { return new DOMParser().parseFromString(v === 'string' ? '<a/>' : P.createHTML('<a/>'), 'text/xml').documentElement.outerHTML; });
+        s('innerHTML in an XML document', function () { var x = document.implementation.createDocument(null, 'r').documentElement; x.innerHTML = v === 'string' ? '<a/>' : P.createHTML('<a/>'); return x.innerHTML; });
+        s('innerHTML in a template', function () { var t = document.createElement('template'); t.innerHTML = m(); return t.innerHTML; });
+        s('iframe srcdoc', function () { var f = document.createElement('iframe'); f.srcdoc = m(); return f.srcdoc; });
+        Object.keys(OPTS).forEach(function (o) {
+            s('setHTMLUnsafe ' + o, function () { var d = el(); d.setHTMLUnsafe.apply(d, [m()].concat(OPTS[o]())); return run(d); });
+        });
+        ['none', 'elements u', 'runScripts true', 'trusted'].forEach(function (o) {
+            s('parseHTMLUnsafe ' + o, function () { return Document.parseHTMLUnsafe.apply(Document, [m()].concat(OPTS[o]())).body.innerHTML; });
+            s('appendHTMLUnsafe ' + o, function () { var d = el(); d.appendHTMLUnsafe.apply(d, [m()].concat(OPTS[o]())); return run(d); });
+            s('streamHTMLUnsafe ' + o, function () { var d = el(); d.streamHTMLUnsafe.apply(d, OPTS[o]()); return 'made'; });
+        });
+        s('setHTML', function () { var d = el(); d.setHTML(M); return run(d); });
+        s('document.write', function () { var f = document.createElement('iframe'); document.body.appendChild(f); try { f.contentDocument.write(m()); f.contentDocument.close(); return f.contentDocument.body.innerHTML; } finally { f.remove(); } });
+    });
+    S.go('window', function (rows) { parent.postMessage({rows: rows}, '*'); });
+})();
+</script>
+<script>if (!location.search) { var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1]; }</script>
+</body></html>

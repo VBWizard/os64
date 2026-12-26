@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt policies frame</title></head><body>
+<script>
+// One case of tt_hand_policies.html: this response's policies (its query),
+// asked the same questions every time.
+(function () {
+    var out = [];
+    document.addEventListener('securitypolicyviolation', function (e) {
+        out.push('event ' + e.disposition + ' ' + e.effectiveDirective + ' sample=' + e.sample + ' policy=[' + e.originalPolicy + ']');
+    });
+    var names = ['one', 'one', 'two', 'three', 'One', 'a!b', 'a-b#c=d_e/f@g.h%i', 'caf\u00e9', '', 'none', "'none'", '*', 'default'];
+    out.push(names.map(function (n) { try { trustedTypes.createPolicy(n, {}); return JSON.stringify(n) + ' made'; } catch (e) { return JSON.stringify(n) + ' ' + e.name; } }).join(', '));
+    function t(n, f) { try { f(); out.push(n + ' allowed'); } catch (e) { out.push(n + ' ' + e.name + ': ' + e.message); } }
+    t('innerHTML', function () { document.createElement('div').innerHTML = 'q'; });
+    t('eval', function () { (0, eval)('1'); });
+    if (/script-src/.test(decodeURIComponent(location.search))) {
+        var P; try { P = trustedTypes.createPolicy('ev', {createScript: function (s) { return s; }}); } catch (e) {}
+        if (P) { t('eval trusted', function () { (0, eval)(P.createScript('1')); }); t('Function trusted', function () { Function(P.createScript('1')); }); }
+    }
+    setTimeout(function () { parent.postMessage({rows: out}, '*'); }, 40);
+})();
+</script></body></html>

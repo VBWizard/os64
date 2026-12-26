@@ -175,3 +175,48 @@ section:
               plain new Event in the same run obeys its init (the control).
   sink        The window's script.text, innerHTML and setTimeout take frame
               A's values, and A's innerHTML takes the window's.
+
+
+The enforcement pages
+---------------------
+
+Four pages, served by tt_serve.py and captured with tt_cap.sh (PAGE=), for
+what the probe's one default policy cannot show. tt_hand_steps.js runs
+their steps one after another, two tasks apart, and writes a row for what
+each step answered or threw (result), the default policy's calls (calls),
+the violation events it raised with when each was heard (events), and what
+its scripts ran (ran). A key with nothing to say is left out. "later" on a
+call means after the step returned.
+
+tt_hand_enforce.html (chrome_hand_enforce.txt; modes none, req, req_ro)
+    Every step runs with no default policy and then, its name ending
+    "(default)", with one that answers its input. Sections: method, attr,
+    value, sample, realm, compile, slot, jsurl, load, event, inherit,
+    write; answer gives the default policy each kind of answer (throw,
+    null, undefined, a number, "", an object, an object whose toString
+    throws, a changed string) at each kind of sink. The worker's steps
+    (tt_hand_enforce_w.js) are under tt_hand_whost.html, a frame with no
+    policy, so making the worker is not itself refused. Two enforcing
+    policies, or one of each disposition (modes req_twice,
+    req_and_req_ro), change one thing: each violation is raised once a
+    policy.
+
+tt_hand_enforce_opt.html (chrome_hand_enforce_opt.txt; the same modes)
+    createParserOptions at the markup sinks. A document has one default
+    policy, so each kind of it has a frame of its own, and the section is
+    the kind: nodefault; html_only and options_only, with that callback
+    alone; both; and both with createParserOptions answering {}, null,
+    undefined, a number, a TrustedHTMLParserOptions, {runScripts: true},
+    or throwing.
+
+tt_hand_policies.html (chrome_hand_policies.txt; mode none)
+    The policies' grammar: one frame a case (tt_hand_policies_f.html, its
+    policies in its query), each asked to make the same names and to use
+    innerHTML and eval; then <meta> policies, by where they are and what is
+    changed after; then report-uri and report-to with the reports the
+    server was sent (their rows come first, in the order they arrived).
+
+tt_hand_inherit.html (chrome_hand_inherit.txt; mode none)
+    Whose policies a local document or worker takes: blob: made in one
+    frame and loaded in the other, about:blank navigated by each, srcdoc,
+    document.open, and a page that gains a <meta> policy half-way.

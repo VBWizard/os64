@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt inherited policies capture</title></head>
+<body>
+<iframe id="freeframe" src="/none/tt_hand_empty.html"></iframe>
+<iframe id="heldframe" src="/req/tt_hand_empty.html"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script>
+// Whose policies a local document or worker takes, and when they are copied.
+// Load it under /none/: "free" has no policy, "held" requires Trusted
+// Types, "ours" is this page, which gains a meta policy half-way.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], free, held, n = 0;
+    var ASK = "var r;try{document.createElement('div').innerHTML='q';r='allowed'}catch(e){r='refused'}top.postMessage({ask:NAME+' '+r},'*')";
+    var WASK = "var r;try{eval('1');r='allowed'}catch(e){r='refused'}postMessage(r)";
+    addEventListener('message', function (e) { if (e.data && e.data.ask) S.log(e.data.ask); });
+    function name(s, x) { return s.replace('NAME', JSON.stringify(x)); }
+    function page(x) { return '<script>' + name(ASK, x) + '<\/script>'; }
+    function blob(w, x) { return w.URL.createObjectURL(new w.Blob([page(x)], {type: 'text/html'})); }
+    function frame(w, build) { var f = w.document.createElement('iframe'); build(f); w.document.body.appendChild(f); return f; }
+    function sink(d) { try { d.createElement('div').innerHTML = 'q'; return 'allowed'; } catch (e) { return 'refused'; } }
+    function worker(w, u) { var k = new w.Worker(w.trustedTypes.createPolicy('w' + n++, {createScriptURL: function (s) { return s; }}).createScriptURL(u)); k.onmessage = function (e) { S.log('worker ' + e.data); }; }
+    function both(what, a) { S.step('inherit', what + ': free makes, held loads', function () { return a(free, held); }); S.step('inherit', what + ': held makes, free loads', function () { return a(held, free); }); }
+    setTimeout(function () {
+        free = document.getElementById('freeframe').contentWindow; held = document.getElementById('heldframe').contentWindow;
+        both('a blob: address in an iframe', function (m, l) { var u = blob(m, 'blob'); frame(l, function (f) { f.src = u; }); });
+        both('a blob: worker', function (m, l) { worker(l, m.URL.createObjectURL(new m.Blob([WASK]))); });
+        S.step('inherit', 'about:blank child of free, sent to about:blank by held', function () {
+            var f = frame(free, function (f) { f.name = 'kid' + n; f.src = '/none/tt_hand_empty.html'; });
+            setTimeout(function () { var s = held.document.createElement('script'); s.text = held.trustedTypes.createPolicy('s' + n++, {createScript: function (x) { return x; }}).createScript('parent.frames[0].frames[parent.frames[0].frames.length-1].location="about:blank"'); held.document.body.appendChild(s); }, 120);
+            setTimeout(function () { S.log(sink(f.contentDocument)); }, 330);
+        });
+        S.step('inherit', 'about:blank child of held, sent to about:blank by free', function () {
+            var f = frame(held, function (f) { f.src = '/none/tt_hand_empty.html'; });
+            setTimeout(function () { var s = free.document.createElement('script'); s.text = 'parent.frames[1].frames[parent.frames[1].frames.length-1].location="about:blank"'; free.document.body.appendChild(s); }, 120);
+            setTimeout(function () { S.log(sink(f.contentDocument)); }, 330);
+        });
+        S.step('inherit', 'srcdoc of held set by free', function () { var f = held.document.createElement('iframe'); f.srcdoc = held.trustedTypes.createPolicy('d', {createHTML: function (s) { return s; }}).createHTML('<script>try{document.createElement("div").innerHTML="q";top.postMessage({ask:"srcdoc allowed"},"*")}catch(e){top.postMessage({ask:"srcdoc refused"},"*")}<\/script>'); held.document.body.appendChild(f); });
+        S.step('inherit', 'document.open of held\'s child by free', function () { var f = frame(held, function () {}); var d = f.contentDocument; var s = free.document.createElement('script'); free.__d = d; s.text = '__d.open();__d.close()'; free.document.body.appendChild(s); return sink(f.contentDocument); });
+        S.step('inherit', 'document.open of free\'s child by held', function () { var f = frame(free, function () {}); held.__d = f.contentDocument; var s = held.document.createElement('script'); s.text = held.trustedTypes.createPolicy('o', {createScript: function (x) { return x; }}).createScript('__d.open();__d.close()'); held.document.body.appendChild(s); return sink(f.contentDocument); });
+        var before, bw;
+        S.step('inherit', 'ours: a blob: made and a srcdoc set before our meta', function () { before = blob(window, 'blob before the meta'); bw = document.createElement('iframe'); bw.srcdoc = page('srcdoc set before the meta'); });
+        S.step('inherit', 'ours: a meta', function () { var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = "require-trusted-types-for 'script'"; document.head.appendChild(m); return sink(document); });
+        S.step('inherit', 'ours: that blob: loaded after the meta', function () { frame(window, function (f) { f.src = before; }); });
+        S.step('inherit', 'ours: that srcdoc connected after the meta', function () { document.body.appendChild(bw); });
+        S.step('inherit', 'ours: a frame of the server, after the meta', function () { frame(window, function (f) { f.src = '/none/tt_hand_empty.html'; f.onload = function () { S.log('server ' + sink(f.contentDocument)); }; }); });
+        S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+    }, 1500);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

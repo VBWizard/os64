@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt policies: grammar, metas, reports</title></head>
+<body>
+<p>The policy hand capture (README, § tt_hand_policies.html). Run in mode none: each case is a frame with a policy of its own.</p>
+<script>
+(function () {
+    var mode = location.pathname.split('/')[1], rows = [], waiting = null;
+    var T = 'trusted-types ', R = "require-trusted-types-for ";
+    // header cases: what the frame's response sends. Each is asked for the
+    // same names, whether innerHTML of a string is refused, and its events.
+    var H = [
+        ['no policy', []],
+        ['names', [T + 'one two']],
+        ['names, any whitespace', [T + '  one\ttwo  ']],
+        ['directive name upper case', ['TRUSTED-TYPES one']],
+        ['directive name mixed, require', ['Require-Trusted-Types-For \'script\'']],
+        ['names keep their case', [T + 'One']],
+        ['no value', ['trusted-types']],
+        ["'none'", [T + "'none'"]],
+        ["'NONE'", [T + "'NONE'"]],
+        ["'none' and a name", [T + "'none' one"]],
+        ["a name and 'none'", [T + "one 'none'"]],
+        ["'none' and 'allow-duplicates'", [T + "'none' 'allow-duplicates'"]],
+        ['star', [T + '*']],
+        ['star and none', [T + "* 'none'"]],
+        ['star and dups', [T + "* 'allow-duplicates'"]],
+        ["'allow-duplicates' and a name", [T + "'allow-duplicates' one"]],
+        ["'ALLOW-DUPLICATES' and a name", [T + "'ALLOW-DUPLICATES' one"]],
+        ["'allow-duplicates' alone", [T + "'allow-duplicates'"]],
+        ['an unknown keyword and a name', [T + "'foo' one"]],
+        ['a name outside the grammar', [T + 'one a!b two']],
+        ['the grammar\'s punctuation', [T + 'a-b#c=d_e/f@g.h%i']],
+        ['a non-ASCII name', [T + 'caf\u00e9 one']],
+        ['first of two directives', [T + 'one; trusted-types two']],
+        ['two policies on one line', [T + 'one, ' + T + 'one two']],
+        ['two lines', [T + 'one two', T + 'two']],
+        ['empty policies', [', ;; ,' + T + 'one']],
+        ['require', [R + "'script'"]],
+        ['require, SCRIPT', [R + "'SCRIPT'"]],
+        ['require, no quotes', [R + 'script']],
+        ['require, no value', ['require-trusted-types-for']],
+        ['require, unknown', [R + "'style'"]],
+        ['require, unknown and script', [R + "'style' 'script'"]],
+        ['require, wildcard', [R + '*']],
+        ['require, first of two', [R + "'style'; " + R + "'script'"]],
+        ['require twice', [R + "'script'", R + "'script'"]],
+        ['require and names', [R + "'script'; " + T + 'one']],
+        ['originalPolicy\'s whitespace', ['  ' + R + "  'script' ;  " + T + 'one ; img-src \t* ;; ']],
+        ['script-src with no unsafe-eval, and require', ["script-src 'unsafe-inline' 'self'; " + R + "'script'"]],
+        ["script-src 'trusted-types-eval', and require", ["script-src 'unsafe-inline' 'self' 'trusted-types-eval'; " + R + "'script'"]],
+        ["script-src 'trusted-types-eval' alone", ["script-src 'unsafe-inline' 'self' 'trusted-types-eval'"]],
+        ['sandbox and require', ["sandbox allow-scripts allow-same-origin; " + R + "'script'"]],
+        ['report-only names', [], [T + 'one']],
+        ['report-only require', [], [R + "'script'"]],
+        ['enforce and report-only require', [R + "'script'"], [R + "'script'"]],
+        ['enforce names, report-only other names', [T + 'one two'], [T + 'two']]
+    ];
+    function headerSrc(c) {
+        return 'tt_hand_policies_f.html?' + (c[1] || []).map(function (p) { return 'csp=' + encodeURIComponent(p); })
+            .concat((c[2] || []).map(function (p) { return 'ro=' + encodeURIComponent(p); })).join('&');
+    }
+    // meta cases: a srcdoc document of its own under a parent with no policy.
+    var M = '<meta http-equiv="Content-Security-Policy" content="' + R + "'script'" + '">';
+    var A = "var out=[];function ask(n){var r;try{document.createElement('div').innerHTML='q';r='allowed'}catch(e){r='refused'}out.push(n+' '+r)}" +
+            "document.addEventListener('securitypolicyviolation',function(e){out.push('event '+e.disposition+' '+e.sample+' status '+e.statusCode+' uri '+e.documentURI+' policy '+e.originalPolicy)});" +
+            "function add(where,c,he){var m=document.createElement('meta');m.httpEquiv=he||'Content-Security-Policy';m.content=c;where.appendChild(m);return m}" +
+            "function end(){setTimeout(function(){parent.postMessage({rows:out},'*')},60)}var REQ=\"" + R + "'script'\";";
+    function doc(head, body) { return '<!DOCTYPE html><html><head><script>' + A + '<\/script>' + head + '</head><body>' + body + '<script>end()<\/script></body></html>'; }
+    function s(x) { return '<script>' + x + '<\/script>'; }
+    var ME = [
+        ['in the head, a script each side', doc(s("ask('before')") + M + s("ask('after')"), '')],
+        ['in the body', doc('', M + s("ask('after')"))],
+        ['http-equiv in another case', doc('<meta http-equiv="content-security-POLICY" content="' + R + "'script'" + '">' + s("ask('after')"), '')],
+        ['Report-Only in a meta', doc('<meta http-equiv="Content-Security-Policy-Report-Only" content="' + R + "'script'" + '">' + s("ask('after')"), '')],
+        ['no content', doc('<meta http-equiv="Content-Security-Policy">' + s("ask('after')"), '')],
+        ['two metas', doc(M + '<meta http-equiv="Content-Security-Policy" content="trusted-types one">' + s("ask('after');try{trustedTypes.createPolicy('two',{});out.push('two made')}catch(e){out.push('two refused')}"), '')],
+        ['two policies in one meta', doc('<meta http-equiv="Content-Security-Policy" content="trusted-types one, ' + R + "'script'" + '">' + s("ask('after');try{trustedTypes.createPolicy('two',{});out.push('two made')}catch(e){out.push('two refused')}"), '')],
+        ['a script puts one in the head', doc('', s("add(document.head,REQ);ask('after')"))],
+        ['a script puts one in the body', doc('', s("add(document.body,REQ);ask('after')"))],
+        ['a script puts one in a div in the head', doc('', s("var d=document.createElement('div');document.head.appendChild(d);add(d,REQ);ask('after')"))],
+        ['a script connects one, then gives it content', doc('', s("var m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';document.head.appendChild(m);ask('connected');m.content=REQ;ask('content set')"))],
+        ['a script connects one, then gives it http-equiv', doc('', s("var m=document.createElement('meta');m.content=REQ;document.head.appendChild(m);ask('connected');m.httpEquiv='Content-Security-Policy';ask('http-equiv set')"))],
+        ['its content changed afterwards', doc('', s("var m=add(document.head,\"img-src *\");ask('added');m.content=REQ;ask('content changed')"))],
+        ['removed afterwards', doc('', s("var m=add(document.head,REQ);m.remove();ask('removed')"))],
+        ['connected twice: two events?', doc('', s("var m=add(document.head,REQ);m.remove();document.head.appendChild(m);ask('twice')"))],
+        ['the head\'s innerHTML', doc('', s("document.head.insertAdjacentHTML('beforeend','<meta http-equiv=Content-Security-Policy content=\"" + R.replace(/"/g, '') + "\\'script\\'\">');ask('after')"))],
+        ['document.write in the head', doc(s("document.write('<meta http-equiv=Content-Security-Policy content=\"" + R + "\\'script\\'\">');ask('at once')") + s("ask('next script')"), '')],
+        ['an about:blank child made before it', doc('', s("var f=document.body.appendChild(document.createElement('iframe'));add(document.head,REQ);ask('parent');try{f.contentDocument.createElement('div').innerHTML='q';out.push('child allowed')}catch(e){out.push('child refused')}"))],
+        ['an about:blank child made after it', doc('', s("add(document.head,REQ);var f=document.body.appendChild(document.createElement('iframe'));try{f.contentDocument.createElement('div').innerHTML='q';out.push('child allowed')}catch(e){out.push('child refused')}"))],
+        ['document.open on the child of a policy', doc('', s("add(document.head,REQ);var f=document.body.appendChild(document.createElement('iframe'));var d=f.contentDocument;d.open();d.close();try{d.createElement('div').innerHTML='q';out.push('child allowed')}catch(e){out.push('child refused')}"))],
+        ['a made document\'s head', doc('', s("var d=document.implementation.createHTMLDocument('');add(d.head,REQ);ask('ours');try{d.createElement('div').innerHTML='q';out.push('made allowed')}catch(e){out.push('made refused')}"))],
+        ['a handler set before it, fired after', doc('', s("var p=document.createElement('p');p.setAttribute('onclick','out.push(\"fired\")');add(document.head,REQ);p.click()"))],
+        ['a timer string set before it, due after', doc('', s("setTimeout('out.push(\"timer ran\")',0);add(document.head,REQ)"))],
+        ['a script given text before it, connected after', doc('', s("var e=document.createElement('script');e.text='out.push(\"ran\")';add(document.head,REQ);document.body.appendChild(e)"))],
+        ['a text-node script made before it, connected after', doc('', s("var e=document.createElement('script');e.appendChild(document.createTextNode('out.push(\"ran\")'));add(document.head,REQ);document.body.appendChild(e)"))],
+        ['policy names taken before it', doc('', s("trustedTypes.createPolicy('one',{});add(document.head,'trusted-types one');try{trustedTypes.createPolicy('one',{});out.push('one again made')}catch(e){out.push('one again refused')}"))],
+        ['the parser\'s own later script', doc(M, s("out.push('inline script ran')"))]
+    ];
+    // report cases: what a browser sends for report-uri and report-to.
+    var base = location.origin + '/csp_report?c=';
+    var RE = [
+        ['report-uri', 'csp=' + encodeURIComponent(R + "'script'; report-uri /csp_report?c=uri")],
+        ['report-uri, report-only', 'ro=' + encodeURIComponent(R + "'script'; report-uri /csp_report?c=uri_ro")],
+        ['report-to', 'csp=' + encodeURIComponent(R + "'script'; report-to ep") + '&h=' + encodeURIComponent('Reporting-Endpoints: ep="' + base + 'to"')],
+        ['report-to and report-uri', 'csp=' + encodeURIComponent(R + "'script'; report-to ep; report-uri /csp_report?c=both_uri") + '&h=' + encodeURIComponent('Reporting-Endpoints: ep="' + base + 'both_to"')],
+        ['trusted-types and report-uri', 'csp=' + encodeURIComponent(T + 'none1; report-uri /csp_report?c=tt_uri')]
+    ];
+    var cases = H.map(function (c) { return ['header', c[0], headerSrc(c)]; })
+        .concat(ME.map(function (c) { return ['meta', c[0], null, c[1]]; }))
+        .concat(RE.map(function (c) { return ['report', c[0], 'tt_hand_policies_f.html?' + c[1]]; }));
+    function next() {
+        if (!cases.length) {
+            setTimeout(function () { fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'}); }, 8000);
+            return;
+        }
+        var c = cases.shift(), f = document.createElement('iframe'), over = false;
+        function done(r) {
+            if (over) return; over = true;
+            r.forEach(function (x, i) { rows.push(['hand', 'policies', c[0], c[1], i, String(x).replace(/\\/g, '\\\\').replace(/\|/g, '\\p').replace(/\n/g, '\\n').split(location.origin).join('<origin>')].join('|')); });
+            if (c[0] !== 'report') f.remove();
+            setTimeout(next, 0);
+        }
+        waiting = done;
+        setTimeout(function () { done(['no answer']); }, 3000);
+        if (c[2]) f.src = c[2]; else f.srcdoc = c[3];
+        document.body.appendChild(f);
+    }
+    addEventListener('message', function (e) { if (e.data && e.data.rows) waiting(e.data.rows); });
+    setTimeout(next, 500);       // not at load, which the held image below keeps back
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>
