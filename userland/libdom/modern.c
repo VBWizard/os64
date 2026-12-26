@@ -338,6 +338,13 @@ static const DModernRow kModern[] = {
      * EventTarget.prototype is made to inherit EventTarget. */
     {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install,
      (const char *const[]){"EventTarget", NULL}},
+    /* The families (families.c), after the targets row, which reads every
+     * global's value and so would make each family; a family's parents
+     * come from its own table. */
+    {(const char *const[]){"WebGLObject", "WebGLBuffer", "WebGLFramebuffer", "WebGLProgram", "WebGLQuery",
+                           "WebGLRenderbuffer", "WebGLSampler", "WebGLShader", "WebGLSync", "WebGLTexture",
+                           "WebGLTransformFeedback", "WebGLVertexArrayObject", "WebGLContextEvent", NULL},
+     d_families_install, kSame},
     /* MutationObserver and MutationRecord (CUSTOM_ELEMENTS.md, the third
      * cut), fed by the document's listener the custom elements row installs. */
     {(const char *const[]){"MutationObserver", "MutationRecord", NULL}, d_observers_install, NULL},

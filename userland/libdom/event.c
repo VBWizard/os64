@@ -166,8 +166,9 @@ typedef struct {
      * lastEventId strings, ports a frozen array); a StorageEvent's (HTML
      * § 12.2.4): its key, oldValue, newValue, url and storageArea as
      * detail[0] to [4] (the first three a string or null, url a string,
-     * storageArea a Storage or null). Traced with the event. */
-    bool error_event, rejection_event, message_event, storage_event;
+     * storageArea a Storage or null); a WebGLContextEvent's: its
+     * statusMessage as detail[0], a string. Traced with the event. */
+    bool error_event, rejection_event, message_event, storage_event, webgl_context_event;
     uint32_t lineno, colno;
     JSValue detail[D_EVENT_DETAILS];
     /* A CustomEvent's (DOM § 2.4): its detail, null until set. Traced with
@@ -4139,6 +4140,49 @@ int d_storage_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     JS_FreeValue(ctx, event_interface);
     if (JS_IsException(interface)) return -1;
     return JS_DefinePropertyValueStr(ctx, global, "StorageEvent", interface, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+}
+
+/* WEBGLCONTEXTEVENT (WebGL 1.0 § 5.15): an Event with a statusMessage, a
+ * family's interface (families.c), which makes its prototype and calls
+ * these for its constructor and its member. Nothing of yonder's fires one,
+ * as there is no WebGL context; a page may make one. */
+
+JSValue d_webgl_context_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                     JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (event == NULL || !event->webgl_context_event) return d_throw_receiver(ctx, "Expected a WebGLContextEvent");
+    return JS_DupValue(ctx, event->detail[0]);
+}
+
+/* new WebGLContextEvent(type, init): WebGLContextEventInit's statusMessage
+ * after EventInit's members, a DOMString, "" by default. */
+JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return JS_EXCEPTION;
+    JSValue own = d_family_prototype(dom, ctx, "WebGLContextEvent");
+    if (JS_IsException(own)) return own;
+    JSValue object = constructed_event(dom, ctx, new_target, argc, argv, own);
+    JS_FreeValue(ctx, own);
+    if (JS_IsException(object)) return object;
+    JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "statusMessage") : JS_UNDEFINED;
+    JSValue message = JS_IsException(value) ? JS_EXCEPTION
+                    : JS_IsUndefined(value) ? JS_NewString(ctx, "")
+                                            : JS_ToString(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (JS_IsException(message)) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    DEvent *event = JS_GetOpaque(object, dom->event_class);
+    event->webgl_context_event = true;
+    JS_FreeValue(ctx, event->detail[0]);
+    event->detail[0] = message;
+    return object;
 }
 
 /* UI EVENTS (UI Events § 3 to 5 and its legacy § 8; HTML § 4.10.21.3's

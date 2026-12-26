@@ -142,7 +142,10 @@ the language's own, the only constructors there before a page runs), and
 `navigator`, `screen`, `performance`, `history`, `location` and the
 document, as `Navigator`, `Screen`, `Performance`, `History`, `Location`
 and `Document`, those of them the window has (a classic page's has no
-`screen` and no `performance`). A lookup on a watched object itself that
+`screen` and no `performance`). Reading every constructor on window makes
+each of libdom's families (LIBDOM.md § The families), so a window's
+memory measured with diagnostics on includes every family: the saving
+the families make is measured with diagnostics off. A lookup on a watched object itself that
 runs off the end of its chain is heard with the object, at the same two
 ends of a lookup as a global miss and behind the same one test, so with
 diagnostics off the lookup path costs what it did. With the frames'
