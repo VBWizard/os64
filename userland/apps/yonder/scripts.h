@@ -485,14 +485,16 @@ typedef struct {
     const char *referrer;   // document.referrer, copied, as the host judged it; NULL for none
     // HTML's fallback base URL when the document takes its creator's (an
     // about:blank document of its parent's origin, or the base a script
-    // that asked for an about:blank had at its ask), copied: what its
+    // that asked for an about:blank had at its ask), or the replaced
+    // document's when a javascript: address made it, copied: what its
     // scripts and its binding resolve relative references against before
     // its own `<base href>`, as the host read it now. NULL: its address.
     const char *base;
     // Its cookies are of the address its holder's are of, though it is
     // bound with an origin of its own rather than inheriting its holder's:
     // an about:blank a script asked for, of the asker's origin, which may
-    // be the holder's (the holder's own ask) or another. The host's cookie
+    // be the holder's (the holder's own ask) or another, or the document a
+    // javascript: address made of a srcdoc one. The host's cookie
     // door gives such a document none while its origin is not that
     // address's.
     bool cookies_of_holder;
@@ -863,6 +865,9 @@ yonder_address_queue_t yonder_scripts_address_string(yonder_scripts_t *scripts, 
 // Whether the address queued as `token` waits to run: false once it has
 // run, been cancelled, or gone with a retired host.
 bool yonder_scripts_address_waiting(const yonder_scripts_t *scripts, uint32_t token);
+// Whether the address queued as `token` is the task running now: asked by
+// what its own code calls.
+bool yonder_scripts_address_running(const yonder_scripts_t *scripts, uint32_t token);
 // The address queued as `token` never runs, if it waits: a navigation of
 // its frame began first. It hears nothing (options.address_string).
 void yonder_scripts_address_cancel(yonder_scripts_t *scripts, uint32_t token);

@@ -4233,6 +4233,11 @@ bool yonder_scripts_address_waiting(const yonder_scripts_t *s, uint32_t token)
            s->items[token - 1].state == STATE_READY;
 }
 
+bool yonder_scripts_address_running(const yonder_scripts_t *s, uint32_t token)
+{
+    return s != NULL && !s->dead && token != 0 && s->running == (int32_t)(token - 1);
+}
+
 void yonder_scripts_address_cancel(yonder_scripts_t *s, uint32_t token)
 {
     if (!yonder_scripts_address_waiting(s, token))

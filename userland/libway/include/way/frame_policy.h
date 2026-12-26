@@ -128,9 +128,8 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 //     as spelled. It is asked after BLANK, where HTML asks it before: an
 //     about:blank frame fetches nothing, so it cannot recurse, and other
 //     browsers nest about:blank frames.
-//   - javascript: JAVASCRIPT. HTML would run the script in the frame;
-//     this browser runs none from an address and fetches nothing, and the
-//     frame keeps the document it has.
+//   - javascript: JAVASCRIPT. Nothing is fetched: the address's code runs
+//     in the document the frame shows, which is the caller's to do.
 //   - data: DATA, and blob: BLOB, under any chain (a web page's, a
 //     file's, an opaque or a sandboxed document's): each is read from
 //     memory with no request, the data: address's own bytes or the blob

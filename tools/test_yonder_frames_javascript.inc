@@ -1,11 +1,12 @@
-/* A FRAME'S javascript: ADDRESS (IFRAME.md § F.12.5, as built; yonder.c
- * § A frame's javascript: address): the code runs as a task of the frame's
+/* A FRAME'S javascript: ADDRESS (IFRAME.md and yonder.c, § A frame's
+ * javascript: address): the code runs as a task of the frame's
  * document, and a string it leaves becomes the frame's next document.
- * Values are Chrome 159's and Firefox's, which agree on every row here
- * (the frames-f3 kit's chrome_f37j.txt and chrome_f37k.txt, rows J and K);
- * where yonder differs the row says so and DEBTS.md books it. With frames
- * off an iframe is no frame and its address runs nothing. Included by
- * test_yonder_scripts_host.c after the load events' helpers it uses. */
+ * Values are Chrome 159's (the frames-f3 kit's chrome_f37j.txt to
+ * chrome_f37q.txt, rows J to Q); Firefox's are beside them and differ on
+ * some rows. Where yonder differs from Chrome the row says so and
+ * DEBTS.md books it. With frames off an iframe is no frame and its address
+ * runs nothing. Included by test_yonder_scripts_host.c after the load
+ * events' helpers it uses. */
 
 /* The strings the frames' addresses answer, read from the page by
  * `javascript:parent.S` and its siblings: a string primitive, and no `%`
@@ -359,6 +360,176 @@ static void frames_javascript_cases(void) {
           !fjs_record_has("javascript"),
           "frames javascript (d): scripts off, nothing runs and nothing is said");
     frames_load_drop();
+
+    /* A frame its page touches in the task that made it is born, and
+     * admitted for its code, inside the touch: it is admitted once, its
+     * code runs, and it can navigate and go. */
+    fake_answer(NULL, "http://fixture.test/a.html", 200, html_type, "<p id=x>a</p>");
+    load_open(FJS_PAGE);
+    fload_settle();
+    fjs_check(frames_js("var j=document.createElement('iframe');j.id='j';j.src='javascript:parent.S';"
+                        "document.body.appendChild(j);hear('j');j.contentWindow.g=1"),
+              "frames javascript touched birth: the page makes j and touches its window");
+    born = frames_of(load_root(), "j");
+    fjs_check(born != NULL && born->frame_host != NULL && !born->frame_refused && born->js_token != 0 &&
+              !fjs_record_has("not admitted"), "frames javascript touched birth: admitted once, its code asked");
+    fload_settle();
+    fjs_check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "page,j") &&
+              load_count_true(load_root()) && s_frames_js == 0,
+              "frames javascript touched birth: the string is its document, one load");
+    fjs_check(frames_js("document.getElementById('j').src='a.html'"), "frames javascript touched birth: then a.html");
+    fload_settle();
+    fjs_check(os64_streq(fjs_text("j", "x"), "a") && os64_streq(load_log(), "page,j,j"),
+              "frames javascript touched birth: the frame navigates on");
+    fjs_check(frames_js("document.getElementById('j').remove()"), "frames javascript touched birth: then removed");
+    fload_settle();
+    fjs_check(frames_of(load_root(), "j") == NULL && load_count_true(load_root()),
+              "frames javascript touched birth: and goes");
+    load_drop();
+
+    /* M, O (chrome_f37m.txt, chrome_f37n.txt): document.open() on the
+     * frame's document. By the code itself: the written document owes the
+     * birth's one load, or none while it is open, and a string answered
+     * after it navigates over it, open or not (Chrome; Firefox drops it). */
+#define FJS_WRITE "parent.ran='ran';document.open();document.write('%3Cp id=x%3Ewr%3C/p%3E');"
+    fjs_birth(NULL, "javascript:" FJS_WRITE "document.close();void 0", "j,page", "wr", NULL,
+              "the code writes its document (Mwr)");
+    fjs_birth(NULL, "javascript:" FJS_WRITE "document.close();parent.S", "j,j,page", "hi", NULL,
+              "the code writes its document, then answers a string (Mwrs)");
+    fjs_birth(NULL, "javascript:" FJS_WRITE "parent.S", "j,page", "hi", NULL,
+              "the code leaves its document open, then answers a string (Mwos)");
+    load_open(FJS_PAGE "<iframe id=j src=\"javascript:" FJS_WRITE "void 0\"></iframe><script>hear('j')</script>");
+    fload_settle();
+    j = frames_of(load_root(), "j");
+    fjs_check(j != NULL && !j->loaded && os64_streq(fjs_text("j", "x"), "wr") && os64_streq(load_log(), "-") &&
+              s_frames_js == 0 && load_count_true(load_root()),
+              "frames javascript Mwo: left open, no load comes, the frame's nor the page's");
+    fjs_check(frames_js("frames[0].document.close()"), "frames javascript Mwo: then the page closes it");
+    fload_settle();
+    fjs_check(os64_streq(load_log(), "j,page"), "frames javascript Mwo: and both loads come");
+    load_drop();
+
+    /* By the page, before the code runs: the code never runs. */
+    static const struct { const char *code, *end, *log, *what; } opened[] = {
+        {"parent.ran='ran';void 0", "d.close();", "page,j,not run", "written to its end (Mpw)"},
+        {"parent.ran='ran';parent.S", "d.close();", "page,j,not run", "written to its end, the code with a string (Mpws)"},
+        {"parent.ran='ran';parent.S", "", "page,not run", "left open (Mpos)"},
+    };
+    for (size_t i = 0; i < sizeof opened / sizeof opened[0]; i++) {
+        char code[500], name[200];
+        load_open(FJS_PAGE);
+        fload_settle();
+        snprintf(code, sizeof(code), "var j=document.createElement('iframe');j.id='j';j.src=\"javascript:%s\";"
+                 "document.body.appendChild(j);hear('j');var d=j.contentDocument;d.open();"
+                 "d.write('<p id=x>pw</p>');%s", opened[i].code, opened[i].end);
+        snprintf(name, sizeof(name), "frames javascript: the born frame's document is %s", opened[i].what);
+        fjs_check(frames_js(code), name);
+        fload_settle();
+        snprintf(name, sizeof(name), "frames javascript: its document %s, the code never runs", opened[i].what);
+        fjs_check(frames_js("note(ran)") && os64_streq(fjs_text("j", "x"), "pw") &&
+                  os64_streq(load_log(), opened[i].log) && s_frames_js == 0 && load_count_true(load_root()), name);
+        load_drop();
+    }
+    fake_answer(NULL, "http://fixture.test/a.html", 200, html_type, "<p id=x>a</p>");
+    load_open(FJS_PAGE "<iframe id=j src=a.html></iframe><iframe id=k></iframe><script>hear('j')</script>");
+    fload_settle();
+    fjs_check(frames_js("frames[0].location.href=\"javascript:" FJS_WRITE "document.close();parent.S\""),
+              "frames javascript Owritestr: a loaded frame's code writes, then answers a string");
+    fload_settle();
+    fjs_check(os64_streq(fjs_text("j", "x"), "hi") && os64_streq(load_log(), "j,page,j,j") && s_frames_js == 0,
+              "frames javascript Owritestr: two loads more, the string shown");
+    fjs_check(fjs_in_frame("k", "parent.document.getElementById('j').src=\"javascript:parent.ran='again';parent.T\""),
+              "frames javascript Oparentwritestr: frame k asks j for code");
+    frames_turn();
+    fjs_check(frames_js("var d=frames[0].document;d.open();d.write('<p id=x>pw</p>');d.close()"),
+              "frames javascript Oparentwritestr: then the page writes j, before j's turn");
+    fload_settle();
+    fjs_check(frames_js("note(ran)") && os64_streq(fjs_text("j", "x"), "pw") &&
+              os64_streq(load_log(), "j,page,j,j,j,ran") && s_frames_js == 0 && load_count_true(load_root()),
+              "frames javascript Oparentwritestr: the code never runs, and the writing's load comes");
+    load_drop();
+
+    /* N (chrome_f37m.txt): the string's document keeps the fallback base
+     * and the encryption the replaced document had, the base as it was
+     * then; an about:blank's string's cookies are about:blank's, which has
+     * none (Chrome), so the jar is not asked; a srcdoc document's are the
+     * page's, the jar told the address and the transport they are of. */
+#define FJS_BASE "<base href=/dir/>" FLOAD_LOG "<script>var S='<p id=x>s</p><a href=x.html>l</a><script>document" \
+    ".cookie=\"js=1\"<\\/script>';function base(i){var d=frames[i].document;note(d.links[0].href+' '+d.baseURI)}</script>"
+    const char *dir = "http://fixture.test/dir/x.html http://fixture.test/dir/";
+    fake_cookie_set[0] = '\0';
+    load_open(FJS_BASE "<iframe id=j src='javascript:parent.S'></iframe>"
+              "<iframe id=k srcdoc='<base href=/other/><p id=x>sd</p>'></iframe>");
+    fload_settle();
+    fake_cookie_url[0] = '\0';      /* the page's record has asked the jar for the page's own */
+    fjs_check(frames_js("log=[];base(0)") && os64_streq(load_log(), dir),
+              "frames javascript Nbirth: a born blank's string resolves against the base its page had");
+    fjs_check(fake_cookie_set[0] == '\0' && frames_js("log=[];note('['+frames[0].document.cookie+']')") &&
+              os64_streq(load_log(), "[]") && fake_cookie_url[0] == '\0',
+              "frames javascript Nbirth: it has no cookies, and its script sets none");
+    load_root()->encrypted = true;
+    fjs_check(frames_js("frames[1].location.href='javascript:parent.S'"),
+              "frames javascript Nsrcdocbase: a srcdoc frame with a base of its own, the page encrypted");
+    fload_settle();
+    fjs_check(frames_js("log=[];base(1)") && os64_streq(load_log(), dir),
+              "frames javascript Nsrcdocbase: its string has the page's base, not the old document's");
+    fjs_check(os64_streq(fake_cookie_set, "js=1") && os64_streq(fake_cookie_url, "http://fixture.test/final") &&
+              fake_cookie_encrypted == 1,
+              "frames javascript Nsrcdocbase: and the page's cookies, as encrypted as the document it replaced");
+    fjs_check(frames_js("log=[];document.querySelector('base').href='/later/';base(0)") && os64_streq(load_log(), dir) &&
+              frames_js("log=[];base(1)") && os64_streq(load_log(), dir),
+              "frames javascript Nlaterbase: the page's base moving later moves neither");
+    load_root()->encrypted = false;
+    fake_cookie_url[0] = '\0';
+    fjs_check(frames_js("frames[1].location.href='javascript:parent.S'"), "frames javascript Ntwice: again");
+    fload_settle();
+    fjs_check(frames_js("log=[];base(1)") && os64_streq(load_log(), dir) &&
+              os64_streq(fake_cookie_url, "http://fixture.test/final") && fake_cookie_encrypted == 1,
+              "frames javascript Ntwice: a string over a string keeps what the first was given");
+    load_drop();
+
+    /* Q (chrome_f37q.txt): code asked of a frame already loaded, by the
+     * page's last script or its DOMContentLoaded, runs before the page's
+     * load, and so does the load of the document its string makes. Asked
+     * by the frame's location it comes after the page's load here, as an
+     * http address so asked does (DEBTS.md: Chrome's page waits for both). */
+    static const struct { const char *ask, *log, *what; } late[] = {
+        {"j.src=JS+'parent.S'", "j,ran,j,page", "asks for a string by src (Qlastsrcjs)"},
+        {"j.src=JS+'void 0'", "j,ran,page", "asks by src for no string (Qlastsrcvoid)"},
+        {"document.addEventListener('DOMContentLoaded',function(){j.src=JS+'parent.S'})", "j,ran,j,page",
+         "has DOMContentLoaded ask for a string by src (Qdcl)"},
+        {"j.contentWindow.location.href=JS+'parent.S'", "j,page,ran,j", "asks for a string by location (Qlast)"},
+        {"j.contentWindow.location.href='a.html'", "j,page,j", "asks for a.html by location (Qlasthttp)"},
+    };
+    fake_answer(NULL, "http://fixture.test/a.html", 200, html_type, "<p id=x>a</p>");
+    for (size_t i = 0; i < sizeof late / sizeof late[0]; i++) {
+        char html[1500], name[200];
+        snprintf(html, sizeof(html), "%s<iframe id=j onload=\"note('j')\"></iframe><script>var j=document."
+                 "getElementById('j'),JS=\"javascript:parent.note('ran');\";%s</script>", FJS_PAGE, late[i].ask);
+        load_open(html);
+        fload_settle();
+        snprintf(name, sizeof(name), "frames javascript: the loads' order when the page's last script %s", late[i].what);
+        fjs_check(os64_streq(load_log(), late[i].log) && s_frames_js == 0 && load_count_true(load_root()), name);
+        load_drop();
+    }
+
+    /* An ask whose document a commit has replaced (the count moved by
+     * hand) is over at once: an ask of the new document, before the
+     * frames' turn has seen that, runs. */
+    load_open(FJS_PAGE "<iframe id=j></iframe><script>hear('j')</script>");
+    fload_settle();
+    fjs_check(frames_js("var j=document.getElementById('j');j.contentWindow.g=1;j.src='javascript:parent.S'"),
+              "frames javascript stale: code asked of j");
+    frames_turn();
+    j = frames_of(load_root(), "j");
+    fjs_check(j != NULL && j->js_token != 0, "frames javascript stale: it waits");
+    if (j != NULL) j->frame_commits++;
+    fjs_check(frames_js("document.getElementById('j').src='javascript:parent.T'"),
+              "frames javascript stale: j's document replaced, then code asked of the new one");
+    fload_settle();
+    fjs_check(os64_streq(fjs_text("j", "x"), "two") && s_frames_js == 0 && load_count_true(load_root()),
+              "frames javascript stale: the second ask is the one that shows");
+    load_drop();
 
     /* REFUSAL: allocations from the ask to the string's document, refused
      * in turn: the frame shows the string or is left as it was (a
