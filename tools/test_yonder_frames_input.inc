@@ -2451,19 +2451,22 @@ static void fi_press_in_focused(bool modern) {
  * focused: the button's widget takes no press and the field lets go of the
  * focus, as the root's does (kit frames-f3/click CLICK2_STATE.md § B13),
  * in a frame with a binding, which answers, and in one without, whose page
- * model answers; and a press on a button in a disabled fieldset's first
- * legend, which is no disabled control, taken by its widget. */
+ * model answers (its document holds no handler attribute, which would
+ * admit a binding at the press); and a press on a button in a disabled
+ * fieldset's first legend, which is no disabled control, taken by its
+ * widget. */
 static void fi_fieldset_press(bool modern) {
     if (!modern) return;
     char name[240];
     static const char head[]="<style>html,body{margin:0}input,button{display:block;width:100px;height:25px;margin:0;"
         "border:0;padding:0}fieldset,legend{margin:0;padding:0;border:0}</style><input id=f>"
-        "<fieldset disabled><button id=b onclick=\"L('click')\">b</button></fieldset>"
+        "<fieldset disabled><button id=b>b</button></fieldset>"
         "<fieldset disabled><legend><button id=lb>l</button></legend></fieldset><p id=log></p>";
     static const char script[]="<script>"
         "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
         "const f=document.getElementById('f');f.addEventListener('focus',()=>L('focus f'));"
-        "f.addEventListener('blur',()=>L('blur f'))</script>";
+        "f.addEventListener('blur',()=>L('blur f'));"
+        "document.getElementById('b').addEventListener('click',()=>L('click'))</script>";
     for (int scripted=1;scripted>=0;scripted--) {
         char child[1024];
         snprintf(child,sizeof(child),"%s%s",head,scripted ? script : "");
