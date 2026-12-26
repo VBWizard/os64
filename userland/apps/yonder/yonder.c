@@ -10812,6 +10812,7 @@ static forced_phases_t s_task_phases;
 
 typedef struct {
     uint64_t calls, pixels, untimed, total, source, outline, mask, paint;
+    uint64_t routes[DRAW2D_IMAGE_ROUTE_COUNT];
 } ImageDrawCost;
 
 enum { IMAGE_UNAVAILABLE, IMAGE_NO_BOX, IMAGE_SMALL, IMAGE_MEDIUM, IMAGE_LARGE, IMAGE_SHADOW, IMAGE_GROUPS };
@@ -10914,6 +10915,27 @@ static struct {
     uint64_t from_cycles;
     int64_t from_us;
 } s_cost;
+
+// A dropped refresh can make a game stutter without a single slow turn.
+// Sample cumulative counters at display answers. Keep one more endpoint
+// than intervals so a new sample can be filled in place before comparison.
+// Sorting and resolving the host calls' names wait until the reading.
+#define FRAME_SPAN 30
+#define FRAME_CALLEES 64
+typedef struct {
+    uint64_t blank_us, skipped, gaps, late, animations, paint, wait, request_us;
+    os64_js_ledger_totals_t ledger;
+    os64_js_ledger_callee_t calls[FRAME_CALLEES];
+    unsigned ncalls;
+    bool measured, overflow;
+} FramePoint;
+
+static struct {
+    FramePoint ring[FRAME_SPAN + 1], start, end, smooth_start, smooth_end;
+    unsigned next, count;
+    uint64_t intervals, gaps, late, most_skipped, request_us;
+    bool asked_late, smooth;
+} s_cadence;
 
 // A layout the profile timed, into the task's and the reading's forced
 // layouts by phase when a script's read asked for it (read_asked) and it
@@ -11540,6 +11562,7 @@ static void cost_reset(void)
     effects_reset();
     planes_counts_restart();
     videos_glass_reading_restart();
+    os64_memset(&s_cadence, 0, sizeof(s_cadence));
     os64_memset(&s_cost, 0, sizeof(s_cost));
     os64_memset(&s_needed_reading, 0, sizeof(s_needed_reading));
     os64_memset(&s_sizes_reading, 0, sizeof(s_sizes_reading));
@@ -12634,17 +12657,39 @@ static int32_t device_px(double v)
     return v >= (double)INT32_MAX ? INT32_MAX : v <= (double)INT32_MIN ? INT32_MIN : (int32_t)v;
 }
 
-static void scroll_to(int32_t x, int32_t y)
+static bool root_scroll_set(int32_t x, int32_t y)
 {
+    flow_point_t was = scroll_now();
     g.sx = x;
     g.sy = y;
     clamp_scroll();
+    return g.sx != was.x || g.sy != was.y;
+}
+
+static void scroll_refresh(void)
+{
     sync_bars();
     mark_whole(WHOLE_SCROLL, false);
     forms_place_scrolled();
     pictures_schedule();
     // The page moved under a pointer that did not: what it rests on now.
     hover(g.pointer_x, g.pointer_y);
+}
+
+// A history traversal can already have restored the coordinates, and a
+// fragment can have moved a nested box without moving the root view.
+static void scroll_to(int32_t x, int32_t y)
+{
+    (void)root_scroll_set(x, y);
+    scroll_refresh();
+}
+
+// Keys and wheels that reach the root view have just its scroll to move.
+// At an edge, a held key can otherwise force a whole paint on each repeat.
+static void scroll_input(int32_t x, int32_t y)
+{
+    if (root_scroll_set(x, y))
+        scroll_refresh();
 }
 
 // Where the person is, as libway keeps it for the history: the scroll, in
@@ -18087,6 +18132,7 @@ static void count_image_draw(void *document, const os64_dom_image_draw_t *draw)
     ImageDrawCost *cost = &s_cost.image_draws[group];
     cost->calls++;
     cost->pixels += trace->pixels;
+    cost->routes[trace->route]++;
     // Skipped stages have no timestamp. A counter that reversed anywhere
     // along this draw cannot give disjoint durations for it.
     uint64_t outline_start = trace->outline_start ? trace->outline_start : draw->acquired;
@@ -18128,6 +18174,12 @@ static void diag_image_draw_reading(Page *p, uint32_t n)
                LEDGER_MS(ledger_tenths(c->total, rate)), LEDGER_MS(ledger_tenths(c->source, rate)),
                LEDGER_MS(ledger_tenths(c->outline, rate)), LEDGER_MS(ledger_tenths(c->mask, rate)), LEDGER_MS(ledger_tenths(c->paint, rate)),
                LEDGER_MS(ledger_tenths(other, rate)));
+        if (c->calls != c->routes[DRAW2D_IMAGE_NONE])
+            dt_put(&t, ", texel stored %lu, texel blended %lu, scaled %lu, general %lu",
+                   (unsigned long)c->routes[DRAW2D_IMAGE_TEXEL_STORE],
+                   (unsigned long)c->routes[DRAW2D_IMAGE_TEXEL_BLEND],
+                   (unsigned long)c->routes[DRAW2D_IMAGE_SCALED],
+                   (unsigned long)c->routes[DRAW2D_IMAGE_GENERAL]);
         if (c->untimed)
             dt_put(&t, ", %lu draws untimed (clock reversed)", (unsigned long)c->untimed);
     }
@@ -18135,6 +18187,150 @@ static void diag_image_draw_reading(Page *p, uint32_t n)
     os64_snprintf(key, sizeof(key), "canvas drawImage reading %u", (unsigned)n);
     yonder_diag_reading_fact(p->diag, key, t.short_of_memory ? "not written: no memory for the draw breakdown" :
                            t.s ? dt_text(&t) : "no draws");
+    if (t.short_of_memory)
+        yonder_diag_short(p->diag);
+    os64_free(t.s);
+}
+
+// Adjacent answers bound an interval only when the window asked again
+// as the previous frame closed. A rest or a fresh reading starts a new
+// run. The busiest run of skips survives even when play smooths out.
+static void frame_interval(bool chained, uint64_t skipped)
+{
+    if (!chained)
+        s_cadence.count = 0;
+    if (s_cadence.count) {
+        s_cadence.intervals++;
+        if (skipped) {
+            s_cadence.gaps++;
+            s_cadence.late += s_cadence.asked_late;
+            if (skipped > s_cadence.most_skipped)
+                s_cadence.most_skipped = skipped;
+        }
+    }
+    FramePoint *now = &s_cadence.ring[s_cadence.next];
+    now->blank_us = s_frames.blank_us;
+    now->skipped = s_cost.frame_skipped;
+    now->gaps = s_cadence.gaps;
+    now->late = s_cadence.late;
+    now->request_us = s_cadence.request_us;
+    now->animations = s_tr.call_ticks[YONDER_TR_FRAMES];
+    now->paint = s_tr.call_ticks[YONDER_TR_PAINT];
+    now->wait = s_tr.call_ticks[YONDER_TR_WAIT];
+    const os64_js_runtime_t *rt = yonder_scripts_ledger(page_scripts(&g.page));
+    now->measured = os64_js_ledger_totals(rt, &now->ledger);
+    now->ncalls = 0;
+    now->overflow = false;
+    if (now->measured) {
+        size_t cursor = 0;
+        os64_js_ledger_callee_t row;
+        while (os64_js_ledger_callee(rt, &cursor, &row)) {
+            if (now->ncalls == FRAME_CALLEES) {
+                now->overflow = true;
+                break;
+            }
+            now->calls[now->ncalls++] = row;
+        }
+    }
+    s_cadence.next = (s_cadence.next + 1) % (FRAME_SPAN + 1);
+    const FramePoint *old = &s_cadence.ring[s_cadence.next];
+    if (s_cadence.count < FRAME_SPAN)
+        s_cadence.count++;
+    else if (now->skipped - old->skipped > s_cadence.end.skipped - s_cadence.start.skipped) {
+        s_cadence.start = *old;
+        s_cadence.end = *now;
+    } else if (!s_cadence.smooth && now->skipped == old->skipped) {
+        s_cadence.smooth_start = *old;
+        s_cadence.smooth_end = *now;
+        s_cadence.smooth = true;
+    }
+}
+
+// The calls cover the shown page's runtime between the two answers,
+// including timer and input tasks in that span. New callees can appear
+// anywhere in table order. Match by the ledger's key before subtracting.
+static void frame_calls_text(DiagText *t, const FramePoint *a, const FramePoint *b, uint64_t rate)
+{
+    if (!a->measured || !b->measured || a->ledger.since != b->ledger.since || a->ledger.resets != b->ledger.resets ||
+        a->ledger.open || b->ledger.open) {
+        dt_put(t, ", no matching script ledger");
+        return;
+    }
+    os64_js_ledger_totals_t span = b->ledger;
+    for (unsigned k = 0; k < OS64_JS_LEDGER_KINDS; k++) {
+        span.self[k] -= a->ledger.self[k];
+        span.count[k] -= a->ledger.count[k];
+    }
+    span.frames_lost -= a->ledger.frames_lost;
+    span.callees_lost -= a->ledger.callees_lost;
+    span.samples_lost -= a->ledger.samples_lost;
+    dt_put(t, ", script: ");
+    ledger_kinds(t, &span, rate);
+    if (a->overflow || b->overflow) {
+        dt_put(t, ", call breakdown omitted (over %u callees)", FRAME_CALLEES);
+        return;
+    }
+    os64_js_ledger_callee_t rows[FRAME_CALLEES];
+    unsigned n = 0;
+    for (unsigned i = 0; i < b->ncalls; ++i) {
+        os64_js_ledger_callee_t c = b->calls[i];
+        for (unsigned j = 0; j < a->ncalls; ++j) {
+            const os64_js_ledger_callee_t *was = &a->calls[j];
+            if (was->function == c.function && was->magic == c.magic) {
+                c.calls -= was->calls;
+                c.self -= was->self;
+                break;
+            }
+        }
+        // Rank by own time. Forced layout is separate in ledger_kinds.
+        c.forced_ticks = 0;
+        if (c.calls)
+            rows[n++] = c;
+    }
+    ledger_callees_top(rows, n, LEDGER_CALLEES_SHOWN);
+    for (unsigned i = 0; i < n && i < LEDGER_CALLEES_SHOWN; ++i) {
+        const char *name = os64_dom_host_function_name(rows[i].function, rows[i].magic);
+        dt_put(t, ", %s %lu calls %lu.%lu ms", name ? name : "unnamed", (unsigned long)rows[i].calls,
+               LEDGER_MS(ledger_tenths(rows[i].self, rate)));
+    }
+}
+
+static void frame_span_text(DiagText *t, const FramePoint *a, const FramePoint *b, uint64_t rate)
+{
+    if (s_cost.from_us >= 0 && a->blank_us >= (uint64_t)s_cost.from_us && b->blank_us > a->blank_us)
+        dt_put(t, " from %lu to %lu ms", (unsigned long)((a->blank_us - s_cost.from_us) / 1000),
+               (unsigned long)((b->blank_us - s_cost.from_us) / 1000));
+    dt_put(t, ", animation step %lu.%lu ms, paint %lu.%lu ms, waiting %lu.%lu ms, mean blank to request %lu us",
+           LEDGER_MS(ledger_tenths(b->animations - a->animations, rate)),
+           LEDGER_MS(ledger_tenths(b->paint - a->paint, rate)),
+           LEDGER_MS(ledger_tenths(b->wait - a->wait, rate)),
+           (unsigned long)((b->request_us - a->request_us) / FRAME_SPAN));
+    frame_calls_text(t, a, b, rate);
+}
+
+static void diag_frame_reading(Page *p, uint32_t n)
+{
+    if (s_ledger != YONDER_LEDGER_PROFILE || !s_tr.on || !s_cadence.intervals)
+        return;
+    DiagText t = {0};
+    dt_put(&t, "%lu chained intervals, %lu with skips (%lu asked at least a period after blank), "
+           "most skipped in one interval %lu", (unsigned long)s_cadence.intervals,
+           (unsigned long)s_cadence.gaps, (unsigned long)s_cadence.late, (unsigned long)s_cadence.most_skipped);
+    const FramePoint *a = &s_cadence.start, *b = &s_cadence.end;
+    if (b->skipped > a->skipped) {
+        dt_put(&t, ", worst %u intervals skipped %lu refreshes in %lu gaps (%lu asked late)",
+               FRAME_SPAN, (unsigned long)(b->skipped - a->skipped), (unsigned long)(b->gaps - a->gaps),
+               (unsigned long)(b->late - a->late));
+        uint64_t rate = ledger_sample_ticks();
+        frame_span_text(&t, a, b, rate);
+        if (s_cadence.smooth) {
+            dt_put(&t, " | first %u intervals without skips", FRAME_SPAN);
+            frame_span_text(&t, &s_cadence.smooth_start, &s_cadence.smooth_end, rate);
+        }
+    }
+    char key[48];
+    os64_snprintf(key, sizeof(key), "frame pacing reading %u", (unsigned)n);
+    yonder_diag_reading_fact(p->diag, key, t.short_of_memory ? "not written: no memory for frame pacing" : dt_text(&t));
     if (t.short_of_memory)
         yonder_diag_short(p->diag);
     os64_free(t.s);
@@ -18519,6 +18715,7 @@ static void diag_paint_reading(Page *p, uint32_t n)
     diag_ledger_reading(p, n);
     diag_profile_reading(p, n);
     diag_image_draw_reading(p, n);
+    diag_frame_reading(p, n);
     diag_thread_reading(p, n);
     if (s_layout_profile) {
         char needed[768], nkey[40];
@@ -19368,6 +19565,14 @@ static uint64_t idle_render_due(uint64_t now_ms, uint64_t now_us)
 // is a window the GUI no longer knows, and leaves none out.
 static void frame_ask(void)
 {
+    // Sample just before the request. The display may still miss a
+    // refresh after a timely request, so this is a timing split only.
+    if (s_ledger == YONDER_LEDGER_PROFILE && s_tr.on && s_frames.chained) {
+        uint64_t now = yonder_now_us();
+        uint64_t elapsed = now >= s_frames.blank_us ? now - s_frames.blank_us : 0;
+        s_cadence.request_us += elapsed;
+        s_cadence.asked_late = s_frames.period_us && elapsed >= s_frames.period_us;
+    }
     if (os64_gui_frame_request(g.win, 0) != 0)
         frame_plan_refused(&s_frames);
     else
@@ -19378,12 +19583,16 @@ static void frame_ask(void)
 // what the counts keep of it.
 static void frame_answered(const os64_gui_event_t *ev)
 {
+    bool chained = s_frames.chained;
     uint64_t skipped = s_frames.skipped, time_us;
     if (!frame_plan_answer(&s_frames, os64_gui_frame_number(ev), os64_gui_frame_blank_us(ev), ev->frame.period_ns,
                            &time_us))
         return;
     s_cost.frame_answers++;
-    s_cost.frame_skipped += s_frames.skipped - skipped;
+    uint64_t missed = s_frames.skipped - skipped;
+    s_cost.frame_skipped += missed;
+    if (s_ledger == YONDER_LEDGER_PROFILE && s_tr.on)
+        frame_interval(chained, missed);
 }
 
 // The turn's paint is done: an open frame closes, and the look after it
@@ -37694,7 +37903,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         // never the document beneath it (the design state's B.5), unless
         // the element is the root, which is the document.
         if (!wheel_box(ev->mouse.x, ev->mouse.y, dx, dy) && !fs_layer())
-            scroll_to(g.sx + dx, g.sy + dy);
+            scroll_input(g.sx + dx, g.sy + dy);
         return true;
     }
     case OS64_GUI_EVENT_MOUSE_BUTTON_DOWN:
@@ -37763,15 +37972,15 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
             return key != KEY_NONE || g.seq != 0;
         }
         switch (key) {
-        case KEY_UP: scroll_to(g.sx, g.sy - line_step()); return true;
-        case KEY_DOWN: scroll_to(g.sx, g.sy + line_step()); return true;
-        case KEY_LEFT: scroll_to(g.sx - line_step(), g.sy); return true;
-        case KEY_RIGHT: scroll_to(g.sx + line_step(), g.sy); return true;
-        case KEY_PGUP: scroll_to(g.sx, g.sy - page); return true;
+        case KEY_UP: scroll_input(g.sx, g.sy - line_step()); return true;
+        case KEY_DOWN: scroll_input(g.sx, g.sy + line_step()); return true;
+        case KEY_LEFT: scroll_input(g.sx - line_step(), g.sy); return true;
+        case KEY_RIGHT: scroll_input(g.sx + line_step(), g.sy); return true;
+        case KEY_PGUP: scroll_input(g.sx, g.sy - page); return true;
         case KEY_PGDN:
-        case KEY_SPACE: scroll_to(g.sx, g.sy + page); return true;
-        case KEY_HOME: scroll_to(0, 0); return true;
-        case KEY_END: scroll_to(g.sx, page_height()); return true;
+        case KEY_SPACE: scroll_input(g.sx, g.sy + page); return true;
+        case KEY_HOME: scroll_input(0, 0); return true;
+        case KEY_END: scroll_input(g.sx, page_height()); return true;
         case KEY_POSITIONING: toggle_positioning(); return true;
         default: return g.seq != 0;
         }

@@ -12,6 +12,15 @@
 #include <page/page.h>
 #include <math.h>
 #include <garb/timing.h>
+#include <garb/garb.h>
+
+/* Count the binding's CSS parses independently of host timing. */
+static size_t dom_value_parses;
+garb_status_t dom_host_parse_values_limited(const char *s, size_t n, size_t limit, garb_parsed_t *out)
+{
+    dom_value_parses++;
+    return garb_parse_values_limited(s, n, limit, out);
+}
 
 /* Internal allocator seam: a retained record can be released by a sibling. */
 void *dom_host_private_alloc(os64_dom_t *, size_t);
