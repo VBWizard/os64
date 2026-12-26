@@ -2230,6 +2230,191 @@ static void eval_code_cases(void)
     JS_FreeRuntime(engine);
 }
 
+/* WHETHER A STRING MAY BE COMPILED (libjs patch 0072): the host's callback
+ * is asked by eval and by the Function constructor's kin, and by nothing
+ * else, before the parse and in the realm of the function called. It may run
+ * script and collect; what compiles is the string it was asked about. The
+ * callback here keeps what it was handed and does as `how` says. A raw
+ * engine. */
+typedef struct {
+    int calls, kind, deep;
+    bool trusted, string;
+    char source[200];
+    JSContext *realm;
+    enum { COMPILE_YES, COMPILE_NO, COMPILE_SCRIPT, COMPILE_NEST, COMPILE_ENDLESS, COMPILE_COLLECT } how;
+    const char *script;
+} CanCompile;
+
+static int can_compile(JSContext *ctx, JSValueConst source, int kind, JS_BOOL trusted, void *opaque)
+{
+    CanCompile *record = opaque;
+    record->calls++;
+    record->kind = kind;
+    record->trusted = trusted;
+    record->string = JS_IsString(source);
+    record->realm = ctx;
+    const char *text = JS_ToCString(ctx, source);
+    if (text == NULL) return -1;
+    snprintf(record->source, sizeof(record->source), "%s", text);
+    JS_FreeCString(ctx, text);
+    switch (record->how) {
+    case COMPILE_YES: return 0;
+    case COMPILE_NO: JS_ThrowRangeError(ctx, "not compiled"); return -1;
+    case COMPILE_COLLECT: JS_RunGC(JS_GetRuntime(ctx)); return 0;
+    case COMPILE_NEST:
+        if (record->deep != 0) return 0;
+        break;
+    case COMPILE_SCRIPT:
+    case COMPILE_ENDLESS: break;
+    }
+    record->deep++;
+    JSValue answer;
+    if (record->how == COMPILE_SCRIPT) {
+        answer = JS_Eval(ctx, record->script, strlen(record->script), "<callback>", JS_EVAL_TYPE_GLOBAL);
+    } else {
+        JSValue global = JS_GetGlobalObject(ctx);
+        JSValue again = JS_GetPropertyStr(ctx, global, kind == JS_HOST_COMPILE_EVAL ? "Function" : "eval");
+        JSValue inner = JS_NewString(ctx, "globalThis.inner=(globalThis.inner||0)+1");
+        answer = JS_Call(ctx, again, JS_UNDEFINED, 1, (JSValueConst *)&inner);
+        JS_FreeValue(ctx, inner);
+        JS_FreeValue(ctx, again);
+        JS_FreeValue(ctx, global);
+    }
+    record->deep--;
+    bool threw = JS_IsException(answer);
+    JS_FreeValue(ctx, answer);
+    return threw ? -1 : 0;
+}
+
+static void can_compile_cases(void)
+{
+    JSRuntime *engine = JS_NewRuntime();
+    JSContext *ctx = engine ? JS_NewContext(engine) : NULL;
+    JSContext *other = ctx ? JS_NewContext(engine) : NULL;
+    if (!other) {
+        check(false, "can compile: an engine with two contexts");
+        if (ctx) JS_FreeContext(ctx);
+        if (engine) JS_FreeRuntime(engine);
+        return;
+    }
+    JSValue global = JS_GetGlobalObject(ctx);
+    JS_SetPropertyStr(ctx, global, "O", JS_GetGlobalObject(other));
+    JS_FreeValue(ctx, global);
+    /* The four constructors, and how each spells the function it assembles. */
+    static const struct {
+        const char *maker, *source;
+    } kKin[] = {
+        {"Function", "(function anonymous(a,b\n) {\nreturn 1\n})"},
+        {"(function*(){}).constructor", "(function* anonymous(a,b\n) {\nreturn 1\n})"},
+        {"(async function(){}).constructor", "(async function anonymous(a,b\n) {\nreturn 1\n})"},
+        {"(async function*(){}).constructor", "(async function* anonymous(a,b\n) {\nreturn 1\n})"},
+    };
+    static const char kUse[] = "''+eval('1+1')+(0,eval)('2+1')+eval(...['2+2'])+(function(){var x=5;return eval('x')})()+"
+                               "Function('return 6')()+[...(function*(){}).constructor('yield 7')()]+eval('')";
+    check(host_autoinit_says(ctx, kUse, "234567undefined"), "can compile: with no callback everything compiles");
+
+    CanCompile record = {.how = COMPILE_YES};
+    JS_SetHostCodeForEval(engine, eval_code_for, &(EvalCode){0});
+    JS_SetHostCanCompile(engine, can_compile, &record);
+    check(host_autoinit_says(ctx, kUse, "234567undefined") && record.calls == 7,
+          "can compile: one that says yes changes nothing, and each is asked about once");
+    static const struct {
+        const char *call, *want, *source;
+        bool trusted;
+    } kEval[] = {
+        {"''+eval('6*7')", "42", "6*7", false},
+        {"''+(0,eval)('6*7')", "42", "6*7", false},
+        {"''+eval(...['6*7'])", "42", "6*7", false},
+        {"''+eval('')", "undefined", "", false},
+        {"''+eval({code:'6*7'})", "42", "6*7", true},
+        {"''+(0,eval)({code:'6*7'})", "42", "6*7", true},
+        {"''+eval('6*'+'7'.repeat(1))", "42", "6*7", false},
+    };
+    for (size_t i = 0; i < sizeof(kEval) / sizeof(kEval[0]); i++) {
+        record = (CanCompile){.how = COMPILE_YES};
+        check(host_autoinit_says(ctx, kEval[i].call, kEval[i].want) && record.calls == 1 &&
+                  record.kind == JS_HOST_COMPILE_EVAL && record.trusted == kEval[i].trusted && record.string &&
+                  strcmp(record.source, kEval[i].source) == 0 && record.realm == ctx,
+              "can compile: eval asks once, with the string it will compile and whether an object stood for it");
+    }
+    record = (CanCompile){.how = COMPILE_NO};
+    check(host_autoinit_says(ctx, "var p={};''+eval(5)+eval(null)+eval()+(eval(p)===p)+eval(...[])",
+                             "5nullundefinedtrueundefined") && record.calls == 0,
+          "can compile: eval of what is no code asks nothing");
+    check(host_autoinit_says(ctx, "var e=O.eval;''+(function(eval){return eval('1',2)})((a,b)=>a+b)", "12") && record.calls == 0,
+          "can compile: a call of something else named eval asks nothing");
+    for (size_t i = 0; i < sizeof(kKin) / sizeof(kKin[0]); i++) {
+        char call[300];
+        record = (CanCompile){.how = COMPILE_YES};
+        snprintf(call, sizeof(call), "typeof (%s)('a',{code:'b'},{code:'return 1'})", kKin[i].maker);
+        check(host_autoinit_says(ctx, call, "function") && record.calls == 1 && record.kind == JS_HOST_COMPILE_FUNCTION &&
+                  !record.trusted && record.string && strcmp(record.source, kKin[i].source) == 0,
+              "can compile: a constructor of the Function kin asks once, with the whole function, trusted never");
+        record = (CanCompile){.how = COMPILE_NO};
+        snprintf(call, sizeof(call), "try{(%s)('return 1');'compiled'}catch(e){e.name+' '+e.message}", kKin[i].maker);
+        check(host_autoinit_says(ctx, call, "RangeError not compiled") && record.calls == 1,
+              "can compile: refused, the callback's error is the constructor's");
+    }
+    record = (CanCompile){.how = COMPILE_YES};
+    check(host_autoinit_says(ctx, "typeof Function()", "function") && record.calls == 1 &&
+              strcmp(record.source, "(function anonymous(\n) {\n\n})") == 0,
+          "can compile: Function with no arguments is asked about too");
+    /* A refusal comes before the parse, and nothing has run. */
+    static const char *const kRefused[] = {
+        "var ran=0;try{eval('ran=1');'c'}catch(e){e.name+ran}",
+        "var ran=0;try{(0,eval)('ran=1');'c'}catch(e){e.name+ran}",
+        "var ran=0;try{eval(...['ran=1']);'c'}catch(e){e.name+ran}",
+        "var ran=0;try{eval({code:'ran=1'});'c'}catch(e){e.name+ran}",
+        "var ran=0;try{eval('}{');'c'}catch(e){e.name+ran}",
+        "var ran=0;try{Function('}{');'c'}catch(e){e.name+ran}",
+        "var ran=0;try{Function({toString(){ran=0;return '('}},'');'c'}catch(e){e.name+ran}",
+    };
+    for (size_t i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        record = (CanCompile){.how = COMPILE_NO};
+        check(host_autoinit_says(ctx, kRefused[i], "RangeError0") && record.calls == 1,
+              "can compile: refused, the callback's error is what is thrown, a syntax error or not, and nothing ran");
+    }
+    /* The realm is the function's own, whoever calls it. */
+    record = (CanCompile){.how = COMPILE_YES};
+    check(host_autoinit_says(ctx, "''+O.eval('typeof O')", "undefined") && record.realm == other,
+          "can compile: another realm's eval asks in its own realm");
+    record = (CanCompile){.how = COMPILE_YES};
+    check(host_autoinit_says(ctx, "''+O.Function('return typeof O')()", "undefined") && record.realm == other,
+          "can compile: and its Function constructor");
+    /* The callback runs script: itself eval and Function, once and with no
+     * end; what was eval's argument changed under it; a collection when the
+     * engine alone holds the source. */
+    record = (CanCompile){.how = COMPILE_NEST};
+    check(host_autoinit_says(ctx, "inner=0;''+eval('6*7')+Function('return inner')()", "421") && record.calls == 4,
+          "can compile: a callback that compiles is asked again, and the outer string then compiles");
+    record = (CanCompile){.how = COMPILE_ENDLESS};
+    check(host_autoinit_says(ctx, "try{eval('1');'compiled'}catch(e){e.name+': '+e.message}", "InternalError: stack overflow") && record.calls > 4,
+          "can compile: one that compiles without end is stopped by the engine's own stack check");
+    record = (CanCompile){.how = COMPILE_ENDLESS};
+    check(host_autoinit_says(ctx, "try{Function('1');'compiled'}catch(e){e.name+': '+e.message}", "InternalError: stack overflow"),
+          "can compile: from the Function constructor too");
+    record = (CanCompile){.how = COMPILE_SCRIPT, .script = "globalThis.s='\"after\"';0"};
+    check(host_autoinit_says(ctx, "globalThis.s='\"be'+'fore\"';eval(s)+eval(...[s])+s", "beforeafter\"after\""),
+          "can compile: the string asked about is the one compiled, whatever the callback did to where it came from");
+    record = (CanCompile){.how = COMPILE_SCRIPT, .script = "globalThis.seen=typeof hidden;0"};
+    check(host_autoinit_says(ctx, "(function(){var hidden=3;return eval('hidden')+seen})()", "3undefined"),
+          "can compile: a direct eval's source sees the caller's variables, and the callback does not");
+    record = (CanCompile){.how = COMPILE_COLLECT};
+    check(host_autoinit_says(ctx, "''+eval('6'+'*7'.slice(0))+(0,eval)(['6','7'].join('+'))+"
+                                  "eval({get code(){return ['7','7'].join('*')}})+Function('return '+[8].join())()",
+                             "4213498") && record.calls == 4,
+          "can compile: a collection inside the callback leaves the source");
+
+    record = (CanCompile){.how = COMPILE_NO};
+    JS_SetHostCanCompile(engine, NULL, NULL);
+    check(host_autoinit_says(ctx, kUse, "234567undefined") && record.calls == 0,
+          "can compile: with the callback taken away nothing is asked");
+    JS_SetHostCodeForEval(engine, NULL, NULL);
+    JS_FreeContext(other);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(engine);
+}
+
 /* A SCRIPT COMPILED UNDER A NUMBER (`js 1` compiles a file named 1 under
  * its name): the engine keeps an integer name as a tagged atom, which has
  * no string of its own, and an Error's stack, its frames and the outcome
@@ -6695,6 +6880,7 @@ int main(int argc, char **argv)
     error_dialect_cases();
     host_autoinit_cases();
     eval_code_cases();
+    can_compile_cases();
     numeric_name_cases();
     error_cost_cases();
     v8_edge_cases();

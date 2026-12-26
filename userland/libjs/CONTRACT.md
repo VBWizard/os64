@@ -1619,6 +1619,34 @@ A string, and a primitive that is not one, are never asked about, in
 either place. Passing NULL takes the callback away, and both places are
 upstream's again. With no callback the patch changes nothing.
 
+### Whether a string may be compiled as code (patch 0072)
+
+`JS_SetHostCanCompile(rt, callback, opaque)` is ECMA-262's
+HostEnsureCanCompileStrings, for the whole runtime. The callback is asked
+about a string that is about to be compiled, before it is parsed, and is
+given the realm of the eval function or constructor being called. 0 lets it
+compile. Nonzero, with an exception pending, refuses it, and that exception
+is what eval or the constructor throws, a syntax error in the string never
+being reached. It cannot change the string.
+
+- **eval**, direct or indirect (`JS_HOST_COMPILE_EVAL`): asked about its
+  argument when that is a string, the empty one too, or about the code
+  patch 0071's callback gave for an object, `trusted` then being true. eval
+  of anything else compiles nothing and asks nothing.
+- **The Function constructor** and its generator, async and async-generator
+  kin (`JS_HOST_COMPILE_FUNCTION`): asked about the whole function they
+  assembled, after every argument has been converted, with `trusted` false
+  whatever the arguments were.
+
+Unlike 0071's, **this callback may run script**, compiling included: it is
+then asked about that too, and one with no end stops at the engine's stack
+check. The string asked about is held by the engine across the call and is
+the one compiled.
+
+`JS_Eval` and its kin do not ask: a host's own compile is the host's to
+judge. Passing NULL takes the callback away, and with none everything
+compiles as upstream does.
+
 ### Explicit browser questions and listings
 
 Patch 0063 adds to the census of a script's lookups a census of its

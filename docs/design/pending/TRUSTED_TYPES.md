@@ -323,7 +323,7 @@ that hands its value to a shared function.
 | 19 | embed.src, object.data | U, `HTMLEmbedElement src`, `HTMLObjectElement data` | `frames.c` `embedded_member`, then `d_reflection_set` | `d_trusted_text` U, at those rows | the same rows |
 | 20 | object.codeBase | U | absent | the attribute through row 12 | the attribute through row 12 |
 | 21 | an event handler attribute's compile | S | `event.c` `d_handler_attribute_set`, compiled at first use by `slot_compile_body` through the Function constructor | nothing: the value was converted at its set (row 12) | at the set, as Chrome does: a refused set stores nothing. The compile is not checked again, so it passes TT-2's engine check exempt |
-| 22 | eval, indirect eval | S, `eval` | **the engine's**: `JS_EvalObject`, which returns a non-string unevaluated | the 0071 callback reads the slot (§ 3.4) | TT-2's engine check, before compiling |
+| 22 | eval, indirect eval | S, `eval` | **the engine's**: `js_eval_value` (0071 and 0072), whose `JS_EvalObject` returns a non-string unevaluated | the 0071 callback reads the slot (§ 3.4) | TT-2's engine check, before compiling |
 | 23 | Function, and the generator, async and async-generator constructors | S, `Function` | **the engine's**: `js_function_constructor`, which converts each argument with ToString into one source | the 0071 callback reads each trusted argument's slot, left to right (§ 3.4, D7) | TT-2's engine check, on the assembled source |
 | 24 | setTimeout, setInterval with a string | S, `Window setTimeout`, `Window setInterval`, `WorkerGlobalScope setTimeout`, `WorkerGlobalScope setInterval` | **libdom's**: `timer.c` `timer_set`, `d_string`; the kept text is compiled when it fires | `d_trusted_text` S, at the entry (Chrome's timer reads the slot: the hand capture's `tostring` section) | the entry; the default policy's result is what is kept |
 | 25 | new Worker | U, `Worker constructor` | `worker.c` `worker_constructor`, `d_string_text` | `d_trusted_text` U | the entry |
@@ -450,7 +450,7 @@ the engine asks it:
 - **It reads, and runs nothing.** The callback reads a slot. It calls no
   script, so it cannot throw a page's exception or change what the
   conversion does to the other arguments.
-- **eval** (`JS_EvalObject`: direct eval, indirect eval, another window's
+- **eval** (`js_eval_value`: direct eval, indirect eval, another window's
   eval). A non-string argument is offered to the callback. A string answer
   is evaluated; "not mine" returns the object unevaluated, as upstream does.
 - **Function and its kin** (`js_function_constructor`, which serves
@@ -473,8 +473,9 @@ runtime cases replay with plain toString recorders:
 | the same three for the generator, async and async-generator constructors | the same | the same |
 | `Function(throwingPlain1, trustedBody)` | the thrower | the thrower's RangeError; nothing after it is converted |
 
-TT-2 adds a second patch, a host check before compiling a string, which is
-reviewed then.
+TT-2 adds a second patch, 0072, a host check before compiling a string
+(§ 5.9). It also moves this patch's question for eval out of
+`JS_EvalObject` into `js_eval_value`, which asks both.
 
 ### 3.5 Lifecycle
 
@@ -598,7 +599,7 @@ Pure, like `sandbox.c`: spans in, a value out, no document.
 reads it. Each entry is:
 
 - its text, trimmed, exactly as sent (`originalPolicy`);
-- its disposition, and whether a `<meta>` made it;
+- its disposition;
 - `requires`: its first `require-trusted-types-for` holds `'script'`;
 - `limits`, and the span of its first `trusted-types` value in the text.
 
@@ -633,16 +634,18 @@ each policy that `limits`:
 | bound | past it |
 |---|---|
 | a response's head: 64 KiB (`HTTP_HEAD_MAX`), its fields 128 | the load fails, as today |
-| one header line: `HTTP_LINE_MAX`. A longer one is heard by name with no value | enforce line, a document: `way_csp_sandbox_hear` already answers it with every sandbox flag, so the document runs no script and there is nothing left to enforce. Enforce line, a worker's response: the worker does not start and its `error` fires. Report-only line: ignored, and said in the page's diagnostics |
+| one header line: `HTTP_LINE_MAX`. A longer one is heard by name with no value | enforce line: the list becomes `closed`. A document: `way_csp_sandbox_hear` already answers it with every sandbox flag, so the document runs no script and there is nothing left to enforce. Enforce line, a worker's response: the worker does not start and its `error` fires. Report-only line: ignored, and said in the page's diagnostics |
 | `<meta>` policies: 64 KiB of text a document (`WAY_CSP_META_MAX`), counting the text of KEPT policies alone. A meta naming neither directive adds nothing, however often it is set | the list becomes `closed` |
-| memory, making or copying a list | the list becomes `closed` |
+| memory, making a list | the list becomes `closed` |
+| memory, copying one for a worker | the copy is refused, and § 5.3 says what the worker does |
 
 A **closed** list answers as one more enforce policy that requires
-`'script'` and admits no name, with an empty `originalPolicy`. It needs no
-memory (a flag). It is the cautious direction: a page that asked for a
-policy yonder could not keep gets refusals, never silence. Closed is for the
-document's life: no later policy and no removal opens it, and a child that
-takes the list takes it closed.
+`'script'` and admits no name, with an empty `originalPolicy`. It is a flag on the list, so the policies heard
+before still answer; for want of memory it is one list the reader holds
+ready, closed and empty. It is the cautious direction: a page that asked for
+a policy yonder could not keep gets refusals, never silence. Closed is for
+the document's life: no later policy and no removal opens it, and a child
+that takes the list takes it closed.
 
 **Its host test**, `tools/test_way_csp_host.sh`, in `test_way_sandbox_host`'s
 shape: the header cases of `chrome_hand_policies.txt` replayed against
@@ -885,8 +888,8 @@ sticky, as everywhere.
   the text and a runtime case runs each place without one.
 
 Upstream's constructor compiles through `JS_EvalObject`, the function eval
-uses. The check therefore sits in the two callers (a helper the direct and
-indirect evals share, and `js_function_constructor`), never in
+uses. The check therefore sits in the two callers (`js_eval_value`, which
+the direct and indirect evals share, and `js_function_constructor`), never in
 `JS_EvalObject`, or Function would be asked twice.
 
 | what compiles | asked |
@@ -911,7 +914,7 @@ before a `<meta>` policy fires after it; `eval` and `Function` inside a
 handler's body are refused; and a body that is not a function body leaves
 the flag down (the next `Function` is refused).
 
-**Its runtime cases** (`runtime_probe.c`, sanitized), beside a case a row of
+**Its runtime cases** (`tools/test_js_runtime_host.c`, sanitized), beside a case a row of
 the table above:
 
 - the callback throws: its error is what eval and each constructor throw,
