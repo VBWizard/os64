@@ -1442,11 +1442,13 @@ typedef struct Page {
     os64_dom_timing_t frame_timing, frame_next;
     // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
     // version its sheets were last looked for at, and the version its model
-    // and pictures were last gathered at, 0 for never; `frame_owed`, a sheet
+    // and pictures were last gathered at, 0 for never, with that gathering's
+    // version beyond the state bits (os64_html_version_beyond_state), which
+    // alone can change what is gathered; `frame_owed`, a sheet
     // or a picture of its own arrived since it was last laid out.
     // `frame_model_said`, its record has said its model was refused for
     // memory.
-    uint64_t frame_sheets_at, frame_gathered_at;
+    uint64_t frame_sheets_at, frame_gathered_at, frame_gathered_beyond;
     bool frame_owed, frame_model_said;
     // A FRAME'S LAYOUT (§ A frame's layout): the version its tree was laid
     // out from, 0 for none; its parent's `tree_given` when it last looked
@@ -2422,9 +2424,10 @@ static int32_t scale_zoom(int32_t v, uint32_t to, uint32_t from)
 
 static bool page_model_refresh(Page *p);
 // Whether `p`'s model stands for its document as it is: built at its
-// version, or at a version the focus's state bits alone have moved since
+// version, or at a version its elements' state bits alone have moved since
 // (model_beyond). A model is built from the tree and never reads those
-// bits, so a focus move leaves it standing, with no rebuild.
+// bits, so a focus's or a pointer's move leaves it standing, with no
+// rebuild.
 static bool model_current(const Page *p);
 // A Page's sheet table, and what is counted and named with it.
 typedef struct {
@@ -4340,8 +4343,11 @@ static struct {
     // across navigation, starting at the settings' default (yonder.conf),
     // which Ctrl+0 goes back to.
     uint32_t zoom, zoom_default;
+    // The link whose address the status line shows (hover), by its number in
+    // the page's model: -1 for none, LINK_FORGOTTEN for one of a model that
+    // has gone; and the link pressed on, -1 for none.
     int32_t hover_link, pressed_link;
-    int32_t chain;                  // refresh hops since a person last went anywhere
+    int32_t chain;                 // refresh hops since a person last went anywhere
 
     // The one navigation's job in flight: the fetch, on a worker. Zero
     // once it is reaped, which may be before the page it carried has been
@@ -4804,6 +4810,7 @@ static void frame_document_drop(Page *c);
 static void input_scrub(Page *c, bool freed);
 static void pointer_states_scrub(Page *p);
 static void press_states_end(void);
+static void hover_states(void);
 static void input_treeless(Page *c);
 static void input_going(Page *c);
 static void frame_forms_moved(Page *c);
@@ -4947,7 +4954,8 @@ static uint64_t s_frames_walks;
 // shape (s_frame_loads_owed): set by whatever can change what a frame's
 // Page must gather: a commit (frame_document_leave), a step of a frame's
 // load, a script task (any task may write into a same-origin frame's
-// document), and a sheet or a picture of a frame's arriving (frame_owes).
+// document), a sheet or a picture of a frame's arriving (frame_owes), and
+// state bits the host wrote itself into a frame's document (states_moved).
 // Each comes earlier in a pass than frames_resources (an arrival is heard
 // with the bells, a commit at the latest in the frames' turn), which
 // spends the mark and walks the frames only when it was set, so an idle
@@ -4956,6 +4964,26 @@ static uint64_t s_frames_walks;
 // do).
 static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
+
+// `p`'s document's version, 0 with no document.
+static uint64_t states_version(const Page *p)
+{
+    const os64_html_document_t *doc = page_doc(p);
+    return doc != NULL ? os64_html_version(doc) : 0;
+}
+
+// The host wrote state bits into `p`'s document itself, which was at
+// version `was` (states_version): whether that moved the document of the
+// page on screen, which the caller restyles. A frame's that moved is owed
+// its gathering here.
+static bool states_moved(const Page *p, uint64_t was)
+{
+    if (states_version(p) == was)
+        return false;
+    if (p != &g.page)
+        s_frames_owed = true;
+    return p == &g.page;
+}
 
 // WHAT MAY OWE A FRAME A LAYOUT (§ A frame's layout), the same shape: set
 // by any event that can change what a frame's layout reads (its parent's
@@ -8155,8 +8183,13 @@ static void frames_restage_inside(Page *p)
 // (frame_stalled), when it restages at once, giving up its tree and
 // cascade for it, frame_restage_now) and the pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
+// A document only whose state bits moved (a focus's, a pointer's) names
+// what it named, so its model, sheets and pictures stand: its tree is made
+// current with no layout where no rule reads those bits (frame_advance),
+// and otherwise laid out from the sheets it has, its cascade updated.
 // With its document unchanged, a frame the walk has judged whose form
 // state, zoom or settings moved since (frame_moved) sets the walk's mark.
+static bool frame_advance(Page *c, uint64_t version);
 static void frame_sheets_asked(Page *c);
 static void frame_gather(Page *c)
 {
@@ -8188,6 +8221,14 @@ static void frame_gather(Page *c)
         c->frame_model_said = true;
         return;
     }
+    uint64_t beyond = os64_html_version_beyond_state(doc);
+    if (c->frame_gathered_at != 0 && beyond == c->frame_gathered_beyond) {
+        if (!frame_advance(c, version)) {
+            c->frame_gathered_at = version;
+            s_frames_layout_owed = true;
+        }
+        return;
+    }
     if (c->frame_gathered_at == 0) {
         // The table its parser began keeps its entries: a `style` a script
         // changed after the parser took it is found by sheets_stale.
@@ -8207,8 +8248,27 @@ static void frame_gather(Page *c)
     }
     frame_sheets_asked(c);
     c->frame_gathered_at = version;
+    c->frame_gathered_beyond = beyond;
     pictures_start(c);
     s_frames_layout_owed = true;
+}
+
+// Frame `c`, only whose document's state bits have moved since it was
+// gathered, gathered and laid out at `version` as it stands: true when its
+// tree was current, owing nothing but this, and no rule reads the bits
+// (flow_pending_advance). What moves a layout with no change to the
+// document (its box, the zoom) is compared by the walk as ever. False
+// leaves it a layout to owe.
+static bool frame_advance(Page *c, uint64_t version)
+{
+    if (c->tree == NULL || flow_incomplete(c->tree) || c->cascade == NULL || c->sheets_changed || c->frame_owed ||
+        c->frame_restage_owed || c->frame_judged.refused || c->frame_laid_at != c->frame_gathered_at ||
+        laid_view_moved(c) != NULL || !flow_pending_advance(c->tree, page_doc(c), c->cascade, NULL))
+        return false;
+    if (c->frame_judged.doc == c->frame_gathered_at)
+        c->frame_judged.doc = version;
+    c->frame_gathered_at = c->frame_laid_at = version;
+    return true;
 }
 
 // The first layout's wait for its sheets ends SHEETS_WAIT_MS after the
@@ -8305,7 +8365,7 @@ static void frame_forms_moved(Page *c)
 // count) or its count did, in a frame that has controls, had some, or
 // holds a frame that has. A layout for what moved with the document
 // otherwise unchanged (a control's state: a person typing, a script
-// writing a value; a focus move) owes a place alone, as the root's layout
+// writing a value; a state bit) owes a place alone, as the root's layout
 // for its form state places its widgets and builds none.
 static void frame_forms_count(Page *c)
 {
@@ -13234,6 +13294,10 @@ static void page_departs(void)
     frames_loads_end(&g.page);
     frames_wait_end(&g.page);
     s_frames_hosts_moved = true;
+    // Its bindings cleared :hover as they closed, and the page is still
+    // under the pointer: a menu open on the link followed stays open.
+    if (page_doc(&g.page) != NULL)
+        hover_states();
 }
 
 // A milestone of a page's navigation timing (stream_mark's, for a page
@@ -16390,7 +16454,8 @@ static uint64_t s_webfonts_counted;
 // counts them again only if the document moved beyond its state bits: its
 // document is the shown tree's, alive since that tree was laid out, at or
 // before the layout that counted, so the pointer names the document the
-// count was made of, and a focus move kept that way walks nothing. Text a
+// count was made of, and a focus's or a pointer's move kept that way walks
+// nothing. Text a
 // page shows that is in no text node (generated content, a list marker, an image's
 // alt text, a control's value and placeholder, and what text-transform
 // makes of a character) is not read (DEBTS), so a face only such text
@@ -25637,7 +25702,7 @@ static bool change_svgs(const Page *p, const flow_tree_t *now, const garb_cascad
 
 // Whether the change script_rebuild just laid out can be painted in the
 // parts s_change holds (NULL), or why the whole view must be. `next` is
-// the staged page. A link the rebuild puts out (g.hover_link) is not a
+// the staged page. A link a new model forgets (g.hover_link) is not a
 // reason: the number drives the status line, and what a lit link paints
 // is its :hover or :active style, which the trees' compare sees. The
 // verdict is counted by change_said, once script_rebuild knows whether the
@@ -25769,6 +25834,17 @@ static bool rebuild_unchanged(Page *p)
     return true;
 }
 
+// The page on screen has another model, whose links' numbers are its own.
+// An address the status line shows stays until the pointer's next move
+// says what is under it (hover), even when that is no link.
+#define LINK_FORGOTTEN (-2)
+static void links_forgotten(void)
+{
+    if (g.hover_link >= 0)
+        g.hover_link = LINK_FORGOTTEN;
+    g.pressed_link = -1;
+}
+
 static bool script_rebuild(void)
 {
     Page *p = &g.page;
@@ -25786,7 +25862,7 @@ static bool script_rebuild(void)
             say_failed(g.page.diag, "page", "Out of memory rebuilding the page; actions wait for a current model.");
             return false;
         }
-        g.hover_link = g.pressed_link = -1;
+        links_forgotten();
         pictures_start(p);
         if (s_script_audit) {
             char line[128];
@@ -25880,11 +25956,10 @@ static bool script_rebuild(void)
         p->sheets_changed = next.sheets_changed;
         p->serial = next.serial;
         p->rendered_version = version;
-        // A link's number is its model's, so a press on one survives a
-        // tree laid out from the same model (a focus move's restyle, which
-        // the press itself may have made); a model rebuilt above has
-        // forgotten both already.
-        g.hover_link = -1;
+        // A link's number is its model's, so the one the status line shows
+        // and the one pressed on survive a tree laid out from the same
+        // model (a hover's restyle, which the move onto the link may have
+        // made); a model rebuilt above has forgotten both (links_forgotten).
         // A rebuild can finish a zoom whose relayout waited for this
         // DOM version. Publish its scroll position with its geometry.
         if (zoom_changed) {
@@ -29833,7 +29908,7 @@ static void page_rebase(Page *p)
     p->way.model = model;
     os64_page_free(old);
     if (p == &g.page)
-        g.hover_link = g.pressed_link = -1;
+        links_forgotten();
 }
 
 // What follows a page's address wherever it moved: its scripts' base, the
@@ -32646,9 +32721,9 @@ static void focus_state_sync(void)
         if (p->bare_doc == doc && p->bare_node == node && p->bare_pressed == s_focus_pressed &&
             p->bare_window == has && p->bare_version == os64_html_version(doc))
             continue;
-        uint64_t before = os64_html_version(doc);
+        uint64_t before = states_version(p);
         os64_dom_focus_bare(doc, node, s_focus_pressed, has);
-        bare_moved |= p == &g.page && os64_html_version(doc) != before;
+        bare_moved |= states_moved(p, before);
         p->bare_doc = doc;
         p->bare_node = node;
         p->bare_pressed = s_focus_pressed;
@@ -32659,8 +32734,8 @@ static void focus_state_sync(void)
         asks_perform(root, page_doc(&g.page), true);
     // A document with no binding has no rendering step to restyle it, so
     // the bits written into the shown one are restyled here; a covered
-    // window pays it when it is seen (window_seen), and a frame's walk
-    // gathers its own document again when it has moved.
+    // window pays it when it is seen (window_seen), and a frame's is owed
+    // its gathering (states_moved).
     else if (bare_moved && !g.covered && page_rebuild_owed(&g.page))
         (void)script_rebuild();
 }

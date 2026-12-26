@@ -39,9 +39,12 @@ answer is Chrome 159's, captured from our own probe pages (kit
 - Both are written before the first event of the sample that moved them, so
   a `mouseover` listener finds its target matching and a `mouseout` listener
   finds its own no longer matching.
-- **The pointer leaving the window** clears `:hover` at once. The window
-  losing the keyboard's focus changes nothing: the pointer has not moved.
-  (Chrome's answer to that one has no capture, DEBTS.md.)
+- **The pointer leaving the window** clears `:hover` at once, or once a
+  press held at the time is over: until then the document pressed in matches
+  at its root. The window losing the keyboard's focus changes nothing while
+  no button is down, since the pointer has not moved; with one down it
+  cancels the gesture (§ 2). (Chrome's answer to that one has no capture,
+  DEBTS.md.)
 - **Keys set neither.** Chrome's Space on a focused button sets `:active`
   there while it is down; DEBTS.md has the row.
 
@@ -68,15 +71,15 @@ can change under a chain that stands.
 | a second button down, or one of two up | follows the pointer | unchanged |
 | the last button up | follows the pointer | empty |
 | the gesture cancelled | follows the boundary the cancel sends | empty |
-| a recorded node removed | moved to the nearest ancestor left, at the end of the script call that removed it, beside the focus's fixup | the same |
+| a recorded node removed | moved to the nearest ancestor left, at the end of the script call that removed it, beside the focus's fixup; the host's own record, at the window's next pointer event | the same |
 | a node the host removed (the parser) | the same, before the next sample's first event | the same |
 | a recorded node adopted by another document | its bit cleared where it is now, by the record that holds it | the same |
 | the flat tree changed under it (a slot removed, a shadow root attached) | recorded again at the next sample | stands as written until it moves |
 | memory for the record refused | the old chain cleared, nothing written: no bit stands that no record names | the same |
 | the binding closed | cleared, the nodes released | the same |
 
-A chain is as long as the tree is deep, so its cap is libhtml's depth
-limit; the record's two buffers double as they fill and are counted in the
+A chain is as long as the tree is deep, with a control more for a label on
+it, so its cap is libhtml's depth limit; the record's two buffers double as they fill and are counted in the
 binding's budget.
 
 Bits that do not move are not written. A move on one element writes
@@ -93,7 +96,13 @@ two ways writes its states.
 - **By the host**, with a record for the document (`Page.pointer_bare`):
   scripts off or ended, the classic input, a frame no script has. The bits
   are the same, by the same code. The shown document's style is then brought
-  up to date after the event, since it has no rendering step to do it.
+  up to date after the event, since it has no rendering step to do it, and a
+  frame's in the frames' own steps later in the pass (`states_moved`).
+
+A page a navigation leaves stays on screen until the next one is laid out.
+Its bindings close when the reply starts to be parsed, and the host writes
+what the pointer is over from there (`page_departs`), so a menu open on the
+link followed does not shut.
 
 A binding's first sample takes the host's record away, and with it every bit
 it set, before writing its own, a press in progress included.
@@ -130,9 +139,16 @@ when it only paints, and a layout copies whatever the move did not restyle:
 the elements above the pointer are the page's largest boxes, and their
 state is no reason to lay them out again (`reuse_snapshot.inc`).
 
-**A document's log holds one entry for each element and set of bits moved**,
-however often the pointer crosses it (libhtml dom.c, MERGING), so a page
-that owes no layout for an hour of pointer movement still has its history.
+**A document's log holds one entry for each element and set of bits moved**
+since its last structural change, however often the pointer crosses it
+(libhtml dom.c, MERGING), so a page that owes no layout for an hour of
+pointer movement still has its history.
+
+**In a frame** the same two answers hold, by the frames' own steps: where no
+rule reads the bits the frame's tree is current as it stands
+(`frame_advance`), and where one does the frame is laid out from the sheets
+it has, its cascade updated. No restyle is kept in a frame's shown tree, so
+a colour that turns costs the frame a layout (DEBTS.md).
 
 A quirks-mode page with a hover rule is laid out whole at each move that
 turns it, as it is for any change (DEBTS.md).
@@ -141,8 +157,8 @@ turns it, as it is for any change (DEBTS.md).
 since the last one: the events, how many moved a bit and the changes logged,
 the elements marked, and how each was made current (restyled in place, with
 nothing restyled, laid out), with the time from the event. It reads the
-clock twice an event that owes a restyle and once for any other, and not at
-all with the layout profile off. `tools/hovercost_host.sh` and
+clock once an event and once more for each time the page is made current in
+it, and not at all with the layout profile off. `tools/hovercost_host.sh` and
 `/tests/hovercost` measure the cascade's part alone.
 
 ## 5. The tests

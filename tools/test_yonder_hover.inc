@@ -268,6 +268,101 @@ static void hover_frame_case(int way, bool cross, bool scripted) {
     }
 }
 
+/* What the bits do in a frame, each document told its own way: the rules'
+ * colours come and go in its shown tree, at one layout of the frame a move
+ * that turns them and from the sheets it has; with no rule nothing is laid
+ * out; and the frame follows its box still. */
+static void hover_frame_style_case(int way, bool scripted, bool rule) {
+    char child[600], name[300], tail[80];
+    snprintf(tail,sizeof(tail),"%s, a frame %s, %s",kHvWays[way],scripted?"with a script":"with none",rule?"a rule":"no rule");
+    snprintf(child,sizeof(child),"<!doctype html><style>html,body{margin:0}#t{height:100px;color:rgb(0,0,1)}%s</style><div id=t>t</div>%s",
+             rule ? "#t:hover{color:rgb(255,0,0)}#t:active{color:rgb(0,0,255)}" : "",scripted ? "<script>var x=1</script>" : "");
+    Page *a=hv_page("","https://fixture.test/f.html",child,way);
+    hv_move(500,400,0);
+    fi_settle();
+    if (a==NULL || a->tree==NULL) { check(false,"hover frame styles: the frame is laid out"); frames_load_drop(); return; }
+    const os64_html_node_t *t=probe_id_in(page_doc(a),"t");
+    const uint32_t off=0xff000001u, over=rule ? 0xffff0000u : off, down=rule ? 0xff0000ffu : off;
+    uint64_t laid=s_frames_laid, tables=g.pages_made;
+    const flow_tree_t *tree=a->tree;
+    struct { const char *what; uint32_t want; } step[4]={{"over it",over},{"pressed",down},{"released",over},{"off it",off}};
+    for (int i=0;i<4;i++) {
+        if (i==0) hv_move(150,80,0);
+        else if (i==1) hv_down(150,80);
+        else if (i==2) hv_up(150,80);
+        else hv_move(500,400,0);
+        fi_settle();
+        uint32_t is=flow_style_for(a->tree,t)->color;
+        snprintf(name,sizeof(name),"hover (%s): %s, the frame shows it",tail,step[i].what);
+        check((is&0xffffff)==(step[i].want&0xffffff) && a->frame_gathered_at==os64_html_version(page_doc(a)) &&
+              a->frame_laid_at==a->frame_gathered_at,name);
+        if ((is&0xffffff)!=(step[i].want&0xffffff)) fprintf(stderr,"%s: colour %06x\n",name,is&0xffffff);
+    }
+    snprintf(name,sizeof(name),"hover (%s): %s",tail,rule ? "a layout a move, from the sheets it has" : "nothing is laid out");
+    check(g.pages_made==tables && s_frames_laid-laid==(rule ? 4 : 0) && (rule || a->tree==tree),name);
+    if (g.pages_made!=tables || s_frames_laid-laid!=(rule ? 4 : 0))
+        fprintf(stderr,"%s: %llu layouts, %llu tables\n",name,(unsigned long long)(s_frames_laid-laid),(unsigned long long)(g.pages_made-tables));
+    hv_move(150,80,0);
+    int32_t wide=a->laid_width;
+    os64_html_set_attr(g.page.way.doc,probe_id("a"),"style","width:90px",10);
+    script_rebuild();
+    fi_settle();
+    snprintf(name,sizeof(name),"hover (%s): its box resized after a move, it follows",tail);
+    check(wide!=90 && a->laid_width==90,name);
+    frames_load_drop();
+}
+
+/* The status line shows the address of the link under the pointer, and
+ * stops when the pointer leaves it, whatever the move onto the link or a
+ * script made of the page in between. */
+static void hover_link_case(int way) {
+    char name[200];
+    probe_modern_off=way==HV_CLASSIC;
+    probe_page("<!doctype html><style>body{margin:0}a,p{display:block;margin:0;height:50px}a:hover{color:red}</style>"
+        "<a id=l href=https://fixture.test/there>l</a><p id=p>p</p>",way!=HV_OFF);
+    probe_modern_off=false;
+    script_turn();
+    script_rebuild();
+    for (int changed=0;changed<2;changed++) {
+        hv_move(5,75,0);
+        char rest[sizeof(g.status_text)];
+        os64_strcopy(rest,sizeof(rest),g.status_text);
+        hv_move(5,5,0);
+        snprintf(name,sizeof(name),"hover link (%s): its address on the status line",kHvWays[way]);
+        check(strstr(g.status_text,"https://fixture.test/there")!=NULL && !page_rebuild_owed(&g.page),name);
+        if (changed) {
+            os64_html_set_attr(g.page.way.doc,probe_id("p"),"title","t",1);
+            script_rebuild();
+        }
+        hv_move(5,76,0);
+        snprintf(name,sizeof(name),"hover link (%s): gone when the pointer leaves it%s",kHvWays[way],changed ? ", the page changed" : "");
+        check(os64_streq(g.status_text,rest),name);
+    }
+    probe_drop();
+}
+
+/* A page a navigation leaves is on screen until the next one is laid out,
+ * and keeps what the pointer is over. */
+static void hover_depart_case(int way) {
+    char name[200];
+    probe_modern_off=way==HV_CLASSIC;
+    probe_page("<!doctype html><style>body{margin:0}div{height:50px}#x:hover{color:rgb(255,0,0)}</style><div id=x>x</div><div id=y>y</div>",way!=HV_OFF);
+    probe_modern_off=false;
+    script_turn();
+    script_rebuild();
+    hv_move(5,5,0);
+    uint32_t over=flow_style_for(g.page.tree,probe_id("x"))->color;
+    page_departs();
+    script_turn();
+    snprintf(name,sizeof(name),"departed (%s)",kHvWays[way]);
+    hv_check(name,"the page left still matches :hover",NULL,"html body x|",NULL);
+    check(!page_rebuild_owed(&g.page) && flow_style_for(g.page.tree,probe_id("x"))->color==over && (over&0xffffff)==0xff0000,
+          "hover departed: and shows it");
+    hv_move(5,55,0);
+    hv_check(name,"and follows the pointer",NULL,"html body y|",NULL);
+    probe_drop();
+}
+
 /* A frame's binding born while a press in it is held: the host's record
  * has the states until the release, and the binding's own from the next
  * sample on. */
@@ -297,6 +392,8 @@ static void hover_cases(void) {
     for (int way=0;way<HV_WAYS;way++) {
         hover_page_case(way);
         hover_cost_case(way);
+        hover_link_case(way);
+        hover_depart_case(way);
     }
     hover_reading_case();
     if (!s_frames_switch) return;
@@ -305,5 +402,9 @@ static void hover_cases(void) {
         for (int cross=0;cross<2;cross++)
             for (int scripted=0;scripted<2;scripted++)
                 hover_frame_case(way,cross!=0,scripted!=0);
+    for (int way=0;way<HV_WAYS;way++)
+        for (int scripted=0;scripted<2;scripted++)
+            for (int rule=0;rule<2;rule++)
+                hover_frame_style_case(way,scripted!=0,rule!=0);
     hover_birth_case();
 }

@@ -69,18 +69,18 @@ static void press_states(const PageHit *h, const os64_html_node_t *inner)
 {
     if (s_pressed)
         return;
-    uint64_t was = os64_html_version(page_doc(&g.page));
     s_pressed = true;
     s_pressed_in = h->at[h->n - 1].page;
     for (int32_t k = 0; k < h->n; k++) {
         Page *p = h->at[k].page;
         const os64_html_node_t *node = k == h->n - 1 ? inner : h->at[k + 1].page->frame;
+        uint64_t was = states_version(p);
         if (!pointer_bound(p))
             os64_dom_pointer_bare_press(pointer_bare(p, node), node);
         else if (p != s_pressed_in)
             yonder_scripts_frame_press(page_host(p), node, true);
+        s_states_moved |= states_moved(p, was);
     }
-    s_states_moved |= os64_html_version(page_doc(&g.page)) != was;
 }
 
 // The last button up, or the press over without its release: no document
@@ -92,14 +92,13 @@ static void press_states_end(void)
         return;
     s_pressed = false;
     s_pressed_in = NULL;
-    const os64_html_document_t *doc = page_doc(&g.page);
-    uint64_t was = doc != NULL ? os64_html_version(doc) : 0;
     for (Page *p = &g.page; p != NULL; p = (Page *)frames_next_in(&g.page, p)) {
+        uint64_t was = states_version(p);
         os64_dom_pointer_bare_press(p->pointer_bare, NULL);
         if (pointer_bound(p))
             yonder_scripts_frame_press(page_host(p), NULL, false);
+        s_states_moved |= states_moved(p, was);
     }
-    s_states_moved |= doc != NULL && os64_html_version(doc) != was;
 }
 
 // Whether libui's grab is one of the window's own parts (a scroll bar, a
@@ -137,7 +136,6 @@ static void hover_states(void)
     page_hit_deep(x, y, &h);
     const os64_html_node_t *inner =
         pointer_hit_in(h.at[h.n - 1].page, element_deep(&h, NULL), !pointer_in_view(x, y));
-    uint64_t was = os64_html_version(page_doc(&g.page));
     for (Page *p = &g.page; p != NULL; p = (Page *)frames_next_in(&g.page, p)) {
         if (pointer_bound(p) || page_doc(p) == NULL || page_gone_for_input(p))
             continue;
@@ -147,9 +145,10 @@ static void hover_states(void)
                 continue;
             node = p == s_pressed_in ? pointer_hit_in(p, node, false) : NULL;
         }
+        uint64_t was = states_version(p);
         os64_dom_pointer_bare_hover(pointer_bare(p, node), node);
+        s_states_moved |= states_moved(p, was);
     }
-    s_states_moved |= os64_html_version(page_doc(&g.page)) != was;
 }
 
 // The window's event `ev` as the unbound documents' states, once it has
@@ -180,8 +179,8 @@ static void pointer_states(const os64_gui_event_t *ev)
 
 // The bits written here into the shown document restyled: a document with
 // no binding has no rendering step to do it. A covered window pays it when
-// it is seen (window_seen), and a frame's walk gathers its own document
-// again when it has moved (frame_gather).
+// it is seen (window_seen); a frame's document is owed its gathering where
+// its bits are written (states_moved).
 static void pointer_states_shown(void)
 {
     if (s_states_moved && !g.covered && page_doc(&g.page) != NULL && page_rebuild_owed(&g.page))
