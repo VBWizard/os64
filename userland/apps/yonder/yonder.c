@@ -32649,10 +32649,12 @@ static void button_activate(Page *p, const os64_html_node_t *button, const Input
 // the Modern Web, positionless (a keyed IN_BUTTON's, mouse_event), which a
 // cancel ends, then that button's activation (button_activate). A form
 // that submits itself, having no submit button, has no click: its
-// validation and its submit, none in a sandbox without allow-forms
-// (form_sandbox_refuses), then what nobody cancelled goes through the door
-// (form_send_as), which also says why a form that would not submit did
-// not. A form that would not submit fires nothing.
+// validation and its submit, then what nobody cancelled goes through the
+// door (form_send_as), which also says why a form that would not submit
+// did not. A form that would not submit fires nothing. A sandbox without
+// allow-forms refuses the submission alone (form_sandbox_refuses), before
+// it is validated: the button hears its click there, and one its listener
+// made a reset button resets (kit frames-f3/click c4_sbx.html).
 static void implicit_run(Page *p, const Input *in)
 {
     const InputHold hold = input_hold(p, in->doc);
@@ -32663,8 +32665,6 @@ static void implicit_run(Page *p, const Input *in)
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
     bool validated = false;
     if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {
-        if (form_sandbox_refuses(p, false))
-            return;
         const os64_page_control_t *button = os64_page_control(page_model(p), submitter);
         if (button != NULL) {
             // From the click on, the submission is that button's own
@@ -32685,7 +32685,7 @@ static void implicit_run(Page *p, const Input *in)
             activating_let_go(NULL);
             return;
         }
-        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
+        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
             !input_holds(&hold))
             return;
         control = os64_page_control_for(page_model(p), in->node);

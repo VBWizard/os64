@@ -330,8 +330,8 @@ mutants = [
      '            !input_holds(hold))',
      '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', CASES),
     ('frame-implicit-unvalidated', YONDER,
-     '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (control < 0 || !(validated = true) ||', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
     # A frame's form has the root's door: what the model refuses is said
     # in the frame and recorded nowhere, with scripts and without, and
     # every start reaches it.
@@ -366,8 +366,8 @@ mutants = [
      '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
      '            !input_holds(hold))', CASES),
     ('frame-implicit-sandbox-late', YONDER,
-     '        if (form_sandbox_refuses(p, false))\n            return;\n        const os64_page_control_t *button',
-     '        if (false)\n            return;\n        const os64_page_control_t *button', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CASES),
     # Enter in a frame: the default button's keyed click, which a cancel
     # ends, then the clicked button's own activation (fi_enter's row t3: a
     # click listener puts a submit button before it, and it still submits),

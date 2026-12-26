@@ -701,8 +701,8 @@ mutants = [
      '            !input_holds(hold))',
      '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (control < 0 || (false && !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)) ||',
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (form_sandbox_refuses(p, false) || (false && !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)) ||',
      (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'

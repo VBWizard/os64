@@ -440,6 +440,115 @@ static void csp_frame_cases(void) {
     frames_load_drop();
 }
 
+/* EVERY WAY ENTER'S IMPLICIT SUBMISSION ENDS (yonder.c implicit_run), with
+ * allow-forms and without: what the document hears, Chrome 159's rows (kit
+ * frames-f3/click c4_sbx.html, reports/chrome-c4sbx-20261226-173053). A
+ * sandbox without allow-forms refuses the submission alone, before it is
+ * validated, so the default button hears its click there and one its
+ * listener made a reset button resets. In a page its response sandboxes
+ * and, with frames on, in a frame its attribute does. The refusal is one
+ * line on the record, said at the form's door too for a form that would not
+ * have submitted (two fields, a disabled default button). */
+#define CSP_ENTER_BUTTON "<input type=submit id=s>"
+#define CSP_ENTER_CLICK(js) "<script>document.getElementById('s').addEventListener('click',function(e){var s=e.target;" js "})</script>"
+typedef struct {
+    const char *name, *field, *rest, *form, *after;
+    const char *forms, *none;   /* the events, with allow-forms and without */
+    bool typed, refused;        /* a key typed first; the refusal said */
+    const char *classic;        /* with allow-forms, where the Modern Web's
+                                 * validation is off; NULL as `forms` */
+} CspEnter;
+static const CspEnter csp_enter_rows[] = {
+    {"no button, an empty required field","required","","","","invalid f","",false,true,"submit F"},
+    {"no button","value=v","","","","submit F","",false,true,NULL},
+    {"no button, two fields","value=v","<input id=g name=g>","","","","",false,true,NULL},
+    {"no button, a novalidate form","required","","novalidate","","submit F","",false,true,NULL},
+    {"a button, an empty required field","required",CSP_ENTER_BUTTON,"","","click s|invalid f","click s",false,true,
+     "click s|submit F"},
+    {"a button","value=v",CSP_ENTER_BUTTON,"","","click s|submit F","click s",false,true,NULL},
+    {"a formnovalidate button","required","<input type=submit id=s formnovalidate>","","","click s|submit F","click s",
+     false,true,NULL},
+    {"an image button","value=v","<input type=image alt=go id=s>","","","click s|submit F","click s",false,true,NULL},
+    {"a disabled default button","value=v","<input type=submit id=s disabled><input type=submit id=t>","","","","",
+     false,true,NULL},
+    {"a reset button before it","value=v","<input type=reset id=r>" CSP_ENTER_BUTTON,"","","click s|submit F","click s",
+     false,true,NULL},
+    {"a click cancelled","value=v",CSP_ENTER_BUTTON,"",CSP_ENTER_CLICK("e.preventDefault()"),"click s","click s",
+     false,false,NULL},
+    {"a click that makes it a plain button","value=v",CSP_ENTER_BUTTON,"",CSP_ENTER_CLICK("s.type='button'"),"click s",
+     "click s",false,false,NULL},
+    {"a click that makes it a reset button","value=v",CSP_ENTER_BUTTON,"",CSP_ENTER_CLICK("s.type='reset'"),
+     "click s|reset F","click s|reset F",false,false,NULL},
+    {"a click that disables it","value=v",CSP_ENTER_BUTTON,"",CSP_ENTER_CLICK("s.setAttribute('disabled','')"),
+     "click s","click s",false,false,NULL},
+    {"a click that removes it","value=v",CSP_ENTER_BUTTON,"",CSP_ENTER_CLICK("s.remove()"),"click s","click s",
+     false,false,NULL},
+    {"a click that removes the field","value=v",CSP_ENTER_BUTTON,"",
+     CSP_ENTER_CLICK("document.getElementById('f').remove()"),"click s|submit F","click s",false,true,NULL},
+    {"an edited field, a button","value=v",CSP_ENTER_BUTTON,"","","change f|click s|submit F","change f|click s",
+     true,true,NULL},
+    {"an edited field, no button","value=v","","","","change f|submit F","change f",true,true,NULL},
+};
+static const char *csp_enter_page(const CspEnter *row) {
+    static char html[2048];
+    snprintf(html,sizeof(html),"<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;"
+             "border:0}</style><p id=out style=position:absolute;left:300px;top:0></p>"
+             "<form id=F action=/send %s><input id=f name=q %s>%s</form><script>"
+             "['change','click','invalid','submit','reset'].forEach(function(t){document.addEventListener(t,function(e){"
+             "if(t=='submit')e.preventDefault();if(t=='click'&&e.target.id=='f')return;"
+             "var o=document.getElementById('out');o.textContent+=(o.textContent?'|':'')+t+' '+e.target.id},true)})"
+             "</script>%s",row->form,row->field,row->rest,row->after);
+    return html;
+}
+static void csp_enter_cases(const char *mode) {
+    static const char *const line="FAILED sandbox: a form's submission (the sandbox has no allow-forms)";
+    char what[300];
+    for (int frame=0;frame<=(s_frames_switch ? 1 : 0);frame++)
+        for (int classic=0;classic<2;classic++)
+            for (int allow=0;allow<2;allow++)
+                for (size_t i=0;i<sizeof(csp_enter_rows)/sizeof(csp_enter_rows[0]);i++) {
+                    const CspEnter *row=&csp_enter_rows[i];
+                    const char *want=!allow ? row->none : classic && row->classic ? row->classic : row->forms;
+                    const char *heard="(no frame)";
+                    bool settled=true;
+                    if (frame) {
+                        char html[2048];
+                        fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,csp_enter_page(row));
+                        snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-scripts%s' src=f.html></iframe>",
+                                 allow ? " allow-forms" : "");
+                        probe_modern_off=classic;
+                        frames_load_page(html,"https://fixture.test/page",true);
+                        probe_modern_off=false;
+                        fi_settle();
+                        fi_settle();
+                    } else {
+                        uint32_t word=WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC|WAY_SANDBOX_ORIGIN);
+                        csp_classic=classic;
+                        csp_page(allow ? word & ~WAY_SANDBOX_FORMS : word,csp_enter_page(row));
+                        csp_classic=false;
+                        settled=csp_settled();
+                        fi_view();
+                    }
+                    unsigned long before=frames_record_times(line);
+                    if (frame) fi_ui_click(110,60); else fi_ui_click(50,12);
+                    if (row->typed) fi_key('x');
+                    fi_key('\r');
+                    if (frame) fi_settle(); else (void)csp_settled();
+                    unsigned long said=frames_record_times(line)-before;
+                    Page *a=frame ? frames_of(&g.page,"a") : NULL;
+                    if (!frame) heard=probe_text_of("out");
+                    else if (a!=NULL) heard=frames_text_in(a,"out");
+                    snprintf(what,sizeof(what),"csp sandbox (%s, %s, %s): Enter %s allow-forms, %s: hears [%s]%s",mode,
+                             classic ? "classic" : "modern",frame ? "a frame" : "the page",allow ? "with" : "without",
+                             row->name,want,!allow && row->refused ? ", refused in one line" : "");
+                    bool ok=settled && heard!=NULL && os64_streq(heard,want) && !g.stream.active &&
+                            said==(!allow && row->refused ? 1 : 0);
+                    check(ok,what);
+                    if (!ok) printf("%s: heard [%s], said %lu, stream %d\n",what,heard,said,g.stream.active);
+                    if (frame) frames_load_drop(); else loop_drop();
+                }
+}
+
 /* MIXED CONTENT FROM A PAGE ITS RESPONSE REFUSES AN ORIGIN (Mixed Content
  * § 4.3): judged by its address, as Blink judges an opaque origin by the
  * one it was made from, so an https page prohibits its sheet's, its
@@ -765,6 +874,7 @@ static void csp_root_download_case(const char *mode) {
 static void csp_sandbox_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     csp_root_cases(mode);
+    csp_enter_cases(mode);
     csp_root_door_cases(mode);
     csp_root_asks_cases(mode);
     csp_root_mixed_cases(mode);

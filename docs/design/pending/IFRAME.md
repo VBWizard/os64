@@ -1702,10 +1702,13 @@ frame-only steps once the head arrives:
   page (`windows_ask`; `allow-popups` alone is refused too, DEBTS.md).
   A person's submission of a form in a document whose word has no
   `allow-forms` is refused as a script's is, before its invalid and
-  `submit` events and at yonder's form door (`form_sandbox_refuses`), said
-  once on the record in libdom's words: where the frame's binding ran the
-  click's activation, libdom refused it and said so first, and the door
-  refuses it again without a second line. Autofocus in any sandboxed frame is refused
+  `submit` events and at yonder's form door (`form_sandbox_refuses`): the
+  submission alone, so the default button Enter clicks hears its click, and
+  one its listener made a reset button resets (`implicit_run`, Chrome 159's
+  rows). It is said once on the record in libdom's words: where the frame's
+  binding ran the click's activation, libdom refused it and said so first,
+  and the door refuses it again without a second line. Autofocus in any
+  sandboxed frame is refused
   (`autofocus_refused`, as Chrome 159 refuses it), and a sandboxed
   document whose word refuses an origin names no Referer for its own
   requests, pictures, fonts, sheets and its scripts' fetches
