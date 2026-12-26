@@ -11,6 +11,28 @@ static bool connected(os64_dom_t *dom, const os64_html_node_t *node)
 {
     return node && d_window_document(dom, node) && d_connected(node);
 }
+/* :hover's record asked to stand at `node`, and :active's (HOVER.md). Each
+ * is written before the first event of what moved it, so a listener for a
+ * boundary, a press or a release reads the state after it, as in Chrome 159
+ * (kit frames-f3/click reports/chrome-h1m2-20261225-160549). */
+static void hover_to(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    hold(dom, &dom->pointer.hover_at, node);
+    d_state_chain_move(dom, dom->document, &dom->pointer.hover, node);
+}
+static void active_to(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    hold(dom, &dom->pointer.active_at, node);
+    d_state_chain_move(dom, dom->document, &dom->pointer.active, node);
+}
+void d_pointer_fixup(os64_dom_t *dom)
+{
+    DPointer *p = &dom->pointer;
+    if (!p->state_owed) return;
+    p->state_owed = false;
+    d_state_chain_move(dom, dom->document, &p->hover, p->hover_at);
+    d_state_chain_move(dom, dom->document, &p->active, p->active_at);
+}
 static void changed(os64_dom_t *dom, const os64_html_change_t *record)
 {
     DPointer *p = &dom->pointer;
@@ -32,6 +54,16 @@ static void changed(os64_dom_t *dom, const os64_html_change_t *record)
         if (p->legacy && !connected(dom, p->legacy)) {
             hold(dom, &p->legacy, parent); p->mouse_over_owed = true;
         }
+        // The records' bits are written at the fixup: this listener may not
+        // change the document. A labelled control is on a record without
+        // being above its foot, so one held there may be what was removed.
+        if (p->hover_at && !connected(dom, p->hover_at)) {
+            hold(dom, &p->hover_at, parent); p->state_owed = true;
+        }
+        if (p->active_at && !connected(dom, p->active_at)) {
+            hold(dom, &p->active_at, parent); p->state_owed = true;
+        }
+        if (p->hover.controls || p->active.controls) p->state_owed = true;
     }
     if (p->pending && !connected(dom, p->pending)) hold(dom, &p->pending, NULL);
     if (p->capture && !connected(dom, p->capture)) hold(dom, &p->capture, dom->document->document);
@@ -71,7 +103,19 @@ void d_pointer_drain(os64_dom_t *dom)
     hold(dom, &p->pending, NULL); hold(dom, &p->capture, NULL);
     for (int i = 0; i < 3; i++) hold(dom, &p->down[i], NULL);
     p->buttons = 0; p->available = p->cancel_owed = p->suppress = false;
-    p->over_owed = p->mouse_over_owed = false;
+    p->over_owed = p->mouse_over_owed = p->state_owed = false;
+    hold(dom, &p->hover_at, NULL); hold(dom, &p->active_at, NULL);
+    d_state_chain_clear(dom->document, &p->hover);
+    d_state_chain_clear(dom->document, &p->active);
+    d_state_chain_free(dom, dom->document, &p->hover);
+    d_state_chain_free(dom, dom->document, &p->active);
+}
+void os64_dom_pointer_frame_press(os64_dom_t *dom, const os64_html_node_t *frame, bool down)
+{
+    if (!dom || dom->closed || !dom->options.modern) return;
+    if (!down) active_to(dom, NULL);
+    else if (d_delivery_active(dom) && frame && os64_html_owns_node(dom->document, frame) && connected(dom, frame))
+        active_to(dom, frame);
 }
 void os64_dom_pointer_cancel(os64_dom_t *dom)
 {
@@ -255,6 +299,7 @@ static bool boundary(Packet *q, const os64_html_node_t **slot, const os64_html_n
 {
     bool *owed = pointer ? &q->dom->pointer.over_owed : &q->dom->pointer.mouse_over_owed;
     bool again = *owed; *owed = false;
+    if (pointer) hover_to(q->dom, target);
     /* The over owed since the node under the pointer was taken out: from
      * the fallback to itself, so its relatedTarget is the fallback (B6). */
     if (*slot == target) return !again || !target ||
@@ -291,6 +336,7 @@ static bool boundary(Packet *q, const os64_html_node_t **slot, const os64_html_n
     }
     *owed = kept != target;
     hold(q->dom, slot, kept);
+    if (pointer) hover_to(q->dom, kept);
     path_drop(q->dom, &a); path_drop(q->dom, &b);
     return ok;
 }
@@ -322,6 +368,7 @@ static void cancel(Packet *q)
      * not at the last sample's instant. */
     q->event.at_us = 0;
     const os64_html_node_t *target = p->capture ? p->capture : p->effective;
+    active_to(q->dom, NULL);
     emit(q, "pointercancel", target, NULL, true, true, false, false, NULL);
     if (!p->suppress) emit(q, "mouseup", NULL, NULL, false, true, true, false, NULL);
     hold(q->dom, &p->pending, NULL);
@@ -360,6 +407,10 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
     if (!d_delivery_active(dom)) return OS64_JS_OK;
     if (d_provider_busy(dom)) return out->status = OS64_JS_BUSY;
     if (!dom->options.modern) return OS64_JS_OK;
+    /* A node the host took out since (the parser, a frame's own steps) is
+     * off the records before the sample's first event, as one a script took
+     * out is at its call's end (custom.c, focus_fixups). */
+    d_pointer_fixup(dom);
     /* Every sample moves the last position, the unheard ones too, so the
      * next move's movement is measured from where the pointer was. */
     p->movement_x = p->seen ? s->event.screen_x - p->seen_x : 0;
@@ -379,6 +430,7 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
             const os64_html_node_t *hit = connected(dom, s->hit) ? s->hit : NULL;
             p->available = true;
             hold(dom, &p->physical, hit); hold(dom, &p->effective, hit); hold(dom, &p->legacy, hit);
+            hover_to(dom, hit);
             /* An over owed since a removal is the sample's that follows
              * it: unheard here, it is not sent to a listener added later. */
             p->over_owed = p->mouse_over_owed = false;
@@ -450,6 +502,13 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
     if (down && button >= 0 && button < 3) hold(dom, &p->down[button], target);
     const char *type = down && !previous ? "pointerdown" : up && !p->buttons ? "pointerup" : "pointermove";
     bool prevented = false;
+    /* :active stands at what the first button pressed, wherever the pointer
+     * goes, until the last one is up; preventDefault() and a disabled
+     * control change nothing of it (active_to's capture, phases pd, md,
+     * disabled and held-drag). A target a boundary's listener took out
+     * leaves it to the node the boundary fell back to. */
+    if (down && !previous) active_to(dom, connected(dom, target) ? target : p->effective);
+    else if (!p->buttons) active_to(dom, NULL);
     if (emit(&q, type, target, NULL, true, true, true, false, &prevented)) {
         if (down && !previous && prevented) p->suppress = true;
         if (!p->suppress) emit(&q, down ? "mousedown" : up ? "mouseup" : "mousemove",

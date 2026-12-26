@@ -1822,6 +1822,9 @@ typedef struct Page {
     const os64_html_node_t *bare_node;
     uint64_t bare_version;
     bool bare_pressed, bare_window;
+    // What the pointer is over and has pressed in the page's document, when
+    // no binding of its own is told (hover_input.inc); NULL for none.
+    os64_dom_pointer_bare_t *pointer_bare;
     // Whether the fragment its address names now names an element of it
     // (HTML's target element), decided by page_target at each change of
     // that fragment; a new document starts with none. It keeps autofocus
@@ -2232,6 +2235,9 @@ static void page_clear(Page *p)
     }
     p->frames_wait_set = p->frames_wait_due = 0;
     p->frames_owed = false;
+    // Its nodes are the document's, let go while it still is.
+    os64_dom_pointer_bare_free(p->pointer_bare);
+    p->pointer_bare = NULL;
     page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
@@ -3432,6 +3438,66 @@ static const char *const *cascade_reason_names(void)
     return names;
 }
 
+// WHAT THE POINTER'S EVENTS COST THE PAGE ON SCREEN since the last reading
+// (`d`), which :hover and :active are most of: counted while the layout
+// profile is on, and with it off nothing is counted and no clock is read.
+// `events` the window's moves and buttons; `moved` those that changed an
+// element's state bits in the page's document, and `changes` how many
+// changes of them its log took; then what the restyles made inside those
+// events came to, whatever else a listener changed: `marked` the elements
+// their cascade updates marked, `kept` the shown tree restyled in place,
+// `advanced` made current with nothing restyled, `laid` laid out again, and
+// `fresh` the cascades built again, by reason (cascade_reason_names).
+// `us` is from the event's arrival to the page made current, over the
+// events that owed it that, less any the clock went back during
+// (`clock_errors`).
+static struct {
+    bool counting;
+    int64_t began;
+    uint64_t version, beyond;
+    uint32_t events, moved, kept, advanced, laid, fresh;
+    uint32_t why[YONDER_LAYOUT_CASCADE_REASONS];
+    uint64_t changes, marked, us, us_most, clock_errors;
+} s_moves;
+
+// A rebuild made inside a pointer's event is over, `made` its count.
+static void moves_rebuilt(uint32_t *made)
+{
+    if (!s_moves.counting)
+        return;
+    (*made)++;
+    uint64_t took = layout_elapsed(s_moves.began, &s_moves.clock_errors);
+    s_moves.us += took;
+    if (took > s_moves.us_most)
+        s_moves.us_most = took;
+}
+
+// The counts in words, for a reading, and counted again from nothing;
+// false, with nothing written, when no pointer event has been counted.
+static bool moves_line(char *out, size_t cap)
+{
+    if (s_moves.events == 0)
+        return false;
+    uint32_t made = s_moves.kept + s_moves.advanced + s_moves.laid;
+    size_t at = (size_t)os64_snprintf(out, cap,
+        "%u events, %u of them moved a state bit (%lu changes logged); %lu elements marked; made current %u times: "
+        "%u restyled in place, %u with nothing restyled, %u laid out; %lu us each from the event, at most %lu; "
+        "cascades built again %u",
+        (unsigned)s_moves.events, (unsigned)s_moves.moved, (unsigned long)s_moves.changes,
+        (unsigned long)s_moves.marked, (unsigned)made, (unsigned)s_moves.kept, (unsigned)s_moves.advanced,
+        (unsigned)s_moves.laid, (unsigned long)(made != 0 ? s_moves.us / made : 0), (unsigned long)s_moves.us_most,
+        (unsigned)s_moves.fresh);
+    for (int32_t i = 0; i < YONDER_LAYOUT_CASCADE_REASONS && at < cap; i++)
+        if (s_moves.why[i] != 0)
+            at += (size_t)os64_snprintf(out + at, cap - at, ", %s %u", cascade_reason_names()[i],
+                                        (unsigned)s_moves.why[i]);
+    if (s_moves.clock_errors != 0 && at < cap)
+        os64_snprintf(out + at, cap - at, "; %lu times not measured, the clock went back",
+                      (unsigned long)s_moves.clock_errors);
+    os64_memset(&s_moves, 0, sizeof(s_moves));
+    return true;
+}
+
 // --cascade-check's one check: the cascade just updated against one built
 // fresh from the same sheets, scopes and view, with the same limits.
 static void cascade_check(const Page *p, const garb_cascade_t *updated, const garb_sheet_in_t *in, int32_t n,
@@ -3608,6 +3674,12 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // (cascade_reason_names), then libgarb's.
     int32_t why = updated ? -1 : cascade == NULL ? 0 : !scoped ? 1 : fresh_sheets ? 2 : !matches ? 3
                 : 3 + (int32_t)garb_cascade_update_refusal(cascade);
+    if (s_moves.counting && updated) {
+        s_moves.marked += garb_cascade_update_marks(cascade).marked;
+    } else if (s_moves.counting) {
+        s_moves.fresh++;
+        if (why >= 0 && why < YONDER_LAYOUT_CASCADE_REASONS) s_moves.why[why]++;
+    }
     // A renewal for its bytes, read before the cascade is replaced: the
     // updates it lived and what it retained.
     uint64_t renew_updates = 0, renew_bytes = 0, renew_budget = 0;
@@ -4730,6 +4802,8 @@ static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_document_drop(Page *c);
 static void input_scrub(Page *c, bool freed);
+static void pointer_states_scrub(Page *p);
+static void press_states_end(void);
 static void input_treeless(Page *c);
 static void input_going(Page *c);
 static void frame_forms_moved(Page *c);
@@ -11582,6 +11656,7 @@ static void cost_reset(void)
     counted_at_reset(&s_script_parts);
     s_script_parts_area = 0;
     s_pending_lost = 0;
+    os64_memset(&s_moves, 0, sizeof(s_moves));
 }
 
 // Pointer hit testing follows published geometry, not every drawing operation.
@@ -18750,6 +18825,11 @@ static void diag_paint_reading(Page *p, uint32_t n)
         holders_text(p, holders, sizeof(holders));
         os64_snprintf(nkey, sizeof(nkey), "holders reading %u", (unsigned)n);
         yonder_diag_reading_fact(p->diag, nkey, holders);
+        char moves[640];
+        if (moves_line(moves, sizeof(moves))) {
+            os64_snprintf(nkey, sizeof(nkey), "pointer moves reading %u", (unsigned)n);
+            yonder_diag_reading_fact(p->diag, nkey, moves);
+        }
         // W0's two tables, each written when it holds anything and started
         // again for the next reading (WHOLE_REPAINTS.md).
         const struct { CountedAt *t; const char *key; } w0[] = {
@@ -25667,6 +25747,7 @@ static bool rebuild_unchanged(Page *p)
     if (p != &g.page || s_read_checking || !shown_advance())
         return false;
     s_damage_since.advanced++;
+    moves_rebuilt(&s_moves.advanced);
     unchanged_counted(p);
     if (s_geometry_check != 0 && ++s_unchanged_checked % s_geometry_check == 0) {
         // The page's own inputs, as page_lay_out sets them for a layout of it.
@@ -25830,6 +25911,7 @@ static bool script_rebuild(void)
         sync_bars();
         forms_place();
         pictures_schedule();
+        moves_rebuilt(tree_kept ? &s_moves.kept : &s_moves.laid);
         if (whole != NULL)
             mark_whole(WHOLE_SCRIPT, false);
         else
@@ -31898,6 +31980,8 @@ static void inputs_drop(void)
     g.ninputs = 0;
     hover_chain_clear(0);
     (void)gesture_end();
+    press_states_end();
+    pointer_states_scrub(&g.page);
     press_let_go();
     if (g.hover_node != NULL)
         os64_html_release(g.pointer_doc, g.hover_node);
@@ -41936,6 +42020,7 @@ static void ui_dispatch(const os64_gui_event_t *ev)
         s_focus_pressed = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN;
 }
 
+#include "hover_input.inc"
 #include "pointer_input.inc"
 
 // A person's press on the page, or a key the page has (its view or one of
@@ -42004,7 +42089,10 @@ static void window_event(void *user, const os64_gui_event_t *event)
     s_event_open = event->type == OS64_GUI_EVENT_KEY_DOWN || event->type == OS64_GUI_EVENT_KEY_UP ||
                    event->type == OS64_GUI_EVENT_MOUSE_MOVE || event->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN ||
                    event->type == OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+    uint64_t serial = g.page_serial;
+    moves_begin(event);
     window_event_handle(event);
+    moves_end(serial);
     s_event_open = false;
     s_event_tick = 0;
     if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
@@ -42119,8 +42207,10 @@ static void window_event_handle(const os64_gui_event_t *event)
         s_tab_moved = (ev.key.modifiers & OS64_GUI_MOD_SHIFT) != 0 ? -1 : 1;
         s_tab_first = NULL;
     }
+    pointer_states(&ev);
     // What the event became, as DOM events, now libui is done with it.
     inputs_run();
+    pointer_states_shown();
 }
 
 // yonder paints its window after the turn, with the page's work.

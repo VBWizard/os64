@@ -24041,6 +24041,7 @@ static void frames_navigation_review_cases(void) {
 }
 
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_hover.inc"
 #include "test_yonder_forms_paint.inc"
 #include "test_yonder_focus_frames.inc"
 #include "test_yonder_focus_frame_ring.inc"
@@ -24261,6 +24262,16 @@ int main(void)
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"focus: text released");
         printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_HOVER_ONLY")) {
+        /* :hover and :active in the window (HOVER.md), alone; over a frame
+         * too with YONDER_FRAMES=on. */
+        hover_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"hover: text released");
+        check(live==0,"hover: heap empty");
+        printf("Yonder hover (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
@@ -24668,6 +24679,7 @@ int main(void)
     dsd_document_cases();
     frames_navigation_review_cases();
     frames_input_cases();
+    hover_cases();
     forms_paint_cases();
     focus_frames_cases();
     focus_frame_ring_cases();

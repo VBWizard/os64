@@ -857,6 +857,10 @@ os64_js_status_t yonder_scripts_pointer(yonder_scripts_t *, const os64_dom_point
                                         os64_dom_pointer_default_t, void *, bool *ran, os64_js_outcome_t *);
 void yonder_scripts_pointer_cancel(yonder_scripts_t *);
 bool yonder_scripts_pointer_active(const yonder_scripts_t *);
+// The press in the document inside `frame`, an <iframe> of the page's, as
+// `:active` in the page (os64_dom_pointer_frame_press): `down` false ends
+// it, whatever `frame` is. No task, since no script runs.
+void yonder_scripts_frame_press(yonder_scripts_t *, const os64_html_node_t *frame, bool down);
 // libdom's answer to whether a press at `node` is a disabled form control's
 // or inside one (os64_dom_pointer_press_disabled), in *disabled; false when
 // the page has no live binding to ask.

@@ -629,9 +629,62 @@ typedef struct {
     char url[OS64_DOM_URL_MAX];
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
 } DNavigation;
+/* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
+ * written on, foot first, each held, so a move or a loss clears the chain
+ * it set even where the flat tree has since changed under it (a slot
+ * removed, an ancestor given a shadow root, fallback content replaced), a
+ * removal took part of it out or an adoption took it to another document:
+ * climbing the tree as it is now would miss those. No bit stands that the
+ * record does not name.
+ *
+ * d_state_chain_move writes the bit on `to` and its flat-tree ancestors as
+ * the tree stands, and clears it on the recorded nodes the new chain does
+ * not hold, the new ones first; a node on both is not written, so a tail
+ * the two chains share keeps its bit untouched. The same foot in a tree
+ * that has not moved beyond its state bits (`version`) costs the compare.
+ * A chain is as long as the tree is deep (libhtml's depth limit) and one
+ * that cannot be recorded for want of memory is not written: the old one
+ * is cleared and nothing stands. `labels`: a <label> on the chain brings
+ * its labelled control, without that control's ancestors (Chrome 159, kit
+ * frames-f3/click reports/chrome-h1m2-20261225-160549, phase label);
+ * `controls` is how many the record holds. `spare` is the second buffer a
+ * move builds the new chain in.
+ *
+ * d_state_chain_clear clears the recorded nodes' bits and forgets them;
+ * d_state_chain_free forgets them with their bits left (a document that
+ * ends) and gives the buffers back. `dom` is the binding whose storage the
+ * record is, NULL for a host's (dom/pointer.h's bare pointer). */
+typedef struct {
+    const os64_html_node_t **nodes, **spare;
+    size_t n, cap, controls;
+    uint64_t version;
+    uint8_t bit;
+    bool labels;
+} DStateChain;
+#define D_FOCUS_CHAIN  {.bit = OS64_HTML_STATE_FOCUS_WITHIN}
+#define D_HOVER_CHAIN  {.bit = OS64_HTML_STATE_HOVER, .labels = true}
+#define D_ACTIVE_CHAIN {.bit = OS64_HTML_STATE_ACTIVE, .labels = true}
+static inline const os64_html_node_t *d_state_chain_foot(const DStateChain *c)
+{
+    return c->n != 0 ? c->nodes[0] : NULL;
+}
+void d_state_chain_move(os64_dom_t *dom, const os64_html_document_t *doc, DStateChain *c,
+                        const os64_html_node_t *to);
+void d_state_chain_clear(const os64_html_document_t *doc, DStateChain *c);
+void d_state_chain_free(os64_dom_t *dom, const os64_html_document_t *doc, DStateChain *c);
+/* Turns `on` on and `off` off at an element, through the door that logs the
+ * change for the cascade; one whose bits stand already writes nothing. */
+void d_state_write(const os64_html_node_t *node, uint8_t on, uint8_t off);
 /* Native mouse state is held by the document, not by synthetic Event objects. */
 typedef struct {
     const os64_html_node_t *physical, *effective, *legacy, *pending, *capture, *down[3];
+    /* What :hover and :active match (HOVER.md): their records, and the node
+     * each is asked to stand at (held, or NULL), which a removal moves to
+     * the nearest ancestor left. `state_owed`: a removal the records do not
+     * show yet (d_pointer_fixup). */
+    DStateChain hover, active;
+    const os64_html_node_t *hover_at, *active_at;
+    bool state_owed;
     os64_dom_event_t last;
     /* The screen position of the last sample this binding was given and
      * whether there was one (`seen`, from the binding's birth on), and the
@@ -645,6 +698,11 @@ typedef struct {
 } DPointer;
 int d_pointer_install(os64_dom_t *, JSContext *, JSValueConst);
 void d_pointer_drain(os64_dom_t *);
+/* What a noted removal owes the records of :hover and :active: both moved
+ * to the node left. It writes state bits, so it runs where the document may
+ * change, never inside the mutation's own listener (which is what notes
+ * it): beside the focus's fixup. No events, and no script. */
+void d_pointer_fixup(os64_dom_t *);
 int d_event_in_task(os64_dom_t *, JSContext *, const os64_html_node_t *, const os64_dom_event_t *,
                     bool *, os64_js_outcome_t *);
 
@@ -1515,22 +1573,15 @@ struct os64_dom {
      * steps nested inside one that no person made (a listener's focus()
      * or blur()), each time putting back what it found. */
     bool focus_person;
-    /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
-     * (the recorded chain's foot, below, held there, or NULL); the focused
-     * element let go while the fixup was owed, whose blur that fixup sends
-     * (held, or NULL); and the focused element the owed fixup's removal
-     * took (held, or NULL), which the fixup lets go only while it is still
-     * the focus, so a focus made in between is never taken for it. */
-    const os64_html_node_t *focus_within, *focus_gone, *focus_taken;
-    /* Every node FOCUS_WITHIN was written on, foot first (each held), so a
-     * move or a loss clears the chain it set even where the flat tree has
-     * since changed under it (a slot removed, an ancestor given a shadow
-     * root, fallback content replaced) or a removal took part of it out:
-     * climbing the tree as it is now would miss those (focus.c
-     * within_move). `focus_spare` is the second buffer a move builds the
-     * new chain in. */
-    const os64_html_node_t **focus_chain, **focus_spare;
-    size_t focus_chain_n, focus_chain_cap;
+    /* The focused element let go while the fixup was owed, whose blur that
+     * fixup sends (held, or NULL); and the focused element the owed fixup's
+     * removal took (held, or NULL), which the fixup lets go only while it
+     * is still the focus, so a focus made in between is never taken for
+     * it. */
+    const os64_html_node_t *focus_gone, *focus_taken;
+    /* FOCUS_WITHIN's record: the focused element's flat-tree inclusive
+     * ancestors, moved by focus.c within_move. */
+    DStateChain focus_chain;
     /* The document version beyond its state bits
      * (os64_html_version_beyond_state) and the host's style generation the
      * focus step last judged the focused element and recorded its chain
