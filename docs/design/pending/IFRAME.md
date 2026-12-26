@@ -3155,8 +3155,10 @@ address is unchanged (DECLINED.md).
   204 has heard no load, so code its `src` then asks fires one too (Chrome;
   Firefox none, row Sdvoid); one inserted without an address had its birth
   load then, and hears no other from code that leaves no string, unless
-  its `src` was set before its turn (`os64_html_iframe_birth_loaded`; row
-  Sevoid, Firefox none). With a sandbox the table is Chrome's: `""` and
+  its `src` was set before its turn or it was born at `about:blank#x`,
+  which has no birth load (`os64_html_iframe_birth_loaded`; row Sevoid for
+  the first, Firefox none; the second not captured). With a sandbox the
+  table is Chrome's: `""` and
   `allow-scripts` alone fire no load, `allow-same-origin` alone fires the
   birth load and says the sandbox refused the script, both tokens show the
   string.
@@ -3164,7 +3166,7 @@ address is unchanged (DECLINED.md).
   turn with a load in hand is dropped; a frame performs only the last
   `src` set of a task; an address asked by `location`, any address, as
   the page finishes parsing does not hold the page's load; and a frame
-  whose first navigation was answered 204, then sent to code by its
+  inserted with an address that was answered 204, then sent to code by its
   `location`, hears no load when the code leaves no string, as in Firefox,
   where Chrome fires one (row Sdlocvoid). One Chrome answer is not
   copied: when a string replaces a string's document, or a written one, at

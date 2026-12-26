@@ -6934,9 +6934,11 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // birth's `load` for its run; but an iframe inserted with no address,
     // whose `src` was set between its turn and its frame's birth here, had
     // its birth load at that turn (os64_html_iframe_birth_loaded), so its
-    // document is loaded and owes none. A frame that kept its born document
-    // at a 204 is asked at its birth too, having heard no load from it, and
-    // leaves its parent's count by its release, which the ask outlasts.
+    // document is loaded and owes none; one born at about:blank#x, or given
+    // an address or a fragment before its turn, had none there and is owed
+    // it. A frame that kept its born document at a 204 is asked at its
+    // birth too, having heard no load from it, and leaves its parent's
+    // count by its release, which the ask outlasts.
     if (verdict == WAY_FRAME_JAVASCRIPT) {
         bool heard = birth && os64_html_iframe_birth_loaded(c->frame);
         if (heard && !c->frame_kept)
