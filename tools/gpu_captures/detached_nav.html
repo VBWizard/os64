@@ -1,0 +1,27 @@
+<!DOCTYPE html><html><head><title>nav</title></head><body>
+<pre id="out"></pre>
+<script>
+const rows = [];
+const reader = "(function(){var r=[];for(const n of ['WebGLContextEvent','GPUAdapter','Event','Node','ResizeObserver']){try{r.push(n+'='+typeof eval(n))}catch(e){r.push(n+'=THROW '+e.name)}}return r.join(' ')})";
+window.onload = () => {
+  const f = document.createElement('iframe');
+  f.src = 'detached_a.html';
+  f.onload = () => {
+    if (!window.g) {
+      window.g = f.contentWindow.eval(reader);
+      window.gTouched = f.contentWindow.eval("(function(){return typeof Event})");
+      gTouched();
+      window.g2 = f.contentWindow.eval(reader);
+      f.src = 'detached_b.html';
+      return;
+    }
+    rows.push('navigated-away ' + g2());
+    const g3 = f.contentWindow.eval(reader);
+    f.remove();
+    rows.push('removed ' + g3());
+    document.getElementById('out').textContent = rows.join('\n');
+    document.title = 'DONE';
+  };
+  document.body.appendChild(f);
+};
+</script></body></html>

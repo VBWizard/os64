@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>mp m2a2</title>
+<script src="mp_m2a2.js"></script></head>
+<body>
+<p id="st">running</p>
+<script>
+// M2a-2's capture (builder C, 12/25): the window's rows, a same-origin
+// frame's, a sandboxed frame's (allow-scripts) and a worker's, POSTed to
+// /report?c=mp then DONE; /hold keeps the load open until then.
+var all = [], want = {top: 1, frame: 1, sandbox: 1, worker: 1}, sent = false;
+function have(realm, rows) {
+    if (!want[realm]) return;
+    delete want[realm];
+    all = all.concat(rows);
+    if (Object.keys(want).length === 0) send();
+}
+function send() {
+    if (sent) return;
+    sent = true;
+    Object.keys(want).forEach(function (r) { all.push(r + '|error|realm||no rows'); });
+    var x = new XMLHttpRequest();
+    x.open('POST', '/report?c=mp');
+    x.onloadend = function () {
+        var y = new XMLHttpRequest();
+        y.open('POST', '/report?c=mp');
+        y.onloadend = function () { document.getElementById('st').textContent = 'DONE: ' + all.length + ' rows'; };
+        y.send('DONE');
+    };
+    x.send(all.join('\n'));
+}
+window.addEventListener('message', function (e) {
+    if (!e.data || !e.data.m2) return;
+    var realm = String(e.data.m2[0] || '').split('|')[0];
+    have(realm, e.data.m2);
+});
+M2.run('top', function (rows) { have('top', rows); });
+var f1 = document.createElement('iframe'); f1.src = 'mp_m2a2_frame.html#frame'; document.body.appendChild(f1);
+var f2 = document.createElement('iframe'); f2.setAttribute('sandbox', 'allow-scripts'); f2.src = 'mp_m2a2_frame.html#sandbox'; document.body.appendChild(f2);
+try {
+    var w = new Worker('mp_m2a2.js');
+    w.onmessage = function (e) { have('worker', e.data); };
+    w.onerror = function () { have('worker', ['worker|error|Worker||failed']); };
+} catch (e) { have('worker', ['worker|error|Worker||threw ' + e.name]); }
+setTimeout(send, 30000);
+</script>
+<img src="/hold?c=mp">
+</body></html>

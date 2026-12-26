@@ -645,3 +645,31 @@ it. The prototype's parameter type changes from `JS_BOOL` to `int`, both
 member-miss cases (a platform object handed as a dictionary is not heard
 for the dictionary's members; a getter on it reading a missing member of
 another platform object is) and pinned by `tools/test_js_prepare.py`.
+
+Patch 0070 adds a fifth autoinit id, `JS_AUTOINIT_ID_HOST`. It touches
+upstream's own encoding in three places, which are to be re-read at every
+engine update:
+- `realm_and_id` keeps the id in three low bits where upstream keeps it in
+  two. `js_autoinit_get_realm` masks 7, `js_autoinit_get_id` masks 7, and
+  `JS_DefineAutoInitProperty` asserts the context's address has them
+  clear, which `JS_MALLOC_ALIGN >= 8` and the port's allocator assert
+  between them.
+- `JS_AutoInitProperty` hands the host's id to `js_autoinit_host` before
+  upstream's path. Upstream's path frees the autoinit and stores undefined
+  before it looks at the init's answer. `js_autoinit_host` also refuses a
+  value answered with an exception the init left pending, which rests on
+  upstream's `js_function_set_properties` ignoring its defines' failures:
+  if upstream starts returning those, the check still holds but its reason
+  moves.
+- `JS_GetOwnPropertyNames2`'s recheck. Upstream lists every own name
+  (`flags & ~JS_GPN_ENUM_ONLY`) and reads each one's descriptor to see
+  that it is still enumerable, because a getter run earlier in the same
+  walk (Object.values, entries) may have deleted or redefined it. For a
+  property that is a host autoinit when its turn comes, the shape's flag
+  is read instead. That is sound because nothing changes an autoinit's
+  flags without making it first (`JS_DefineProperty`'s "Instantiate
+  property and retry"). A name a getter deleted is not found and goes
+  upstream's way; one it made is no longer an autoinit and goes upstream's
+  way too.
+If an update adds an id of upstream's own, changes the encoding, or gives
+the recheck another job, the patch is rebased by hand.
