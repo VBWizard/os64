@@ -1587,22 +1587,37 @@ descriptor through the hook, and so make it.
 
 A delete removes it unasked.
 
-### What an object handed to eval stands for (patch 0071)
+### What an object handed to eval or to the Function constructor stands for (patch 0071)
 
 `JS_SetHostCodeForEval(rt, callback, opaque)` is ECMA-262's
-HostGetCodeForEval, for the whole runtime. eval, direct or indirect,
-handed an object asks the callback, in the realm whose eval runs:
-- a string it answers is evaluated as the object's code, exactly as that
-  string handed to the same eval would be, direct eval's scope included;
-- any other value it answers, JS_UNDEFINED among them, gives the object
-  back unevaluated, as upstream does for every object;
-- an exception it throws is eval's.
+HostGetCodeForEval, for the whole runtime. The callback is asked what code
+an object stands for, and is given the realm of the eval function or
+constructor being called (the engine calls a C function in its own realm),
+never the caller's. It answers:
+- a string: the code the object stands for;
+- any other value, JS_UNDEFINED among them: "not mine";
+- an exception, which is thrown from the call that asked.
 
-A string, and a primitive that is not one, are never asked about. Nor is
-anything handed to the Function constructor, which makes one string of
-its arguments before it compiles. The callback may run script. Passing
-NULL takes it away, and eval is upstream's again. With no callback the
-patch changes nothing.
+The callback reads; it must run no script. It is asked in the middle of a
+conversion whose other steps call a page's code in a fixed order, and a
+callback that ran script would put its effects among them.
+
+Two places ask it, and nothing else does:
+- **eval**, direct or indirect, handed an object. A string answer is
+  evaluated exactly as that string handed to the same eval would be,
+  direct eval's scope included; "not mine" gives the object back
+  unevaluated, as upstream does for every object.
+- **The Function constructor** and its generator, async and async-generator
+  kin. Left to right, each argument that is an object is asked about
+  before its ToString. A string answer is that argument's text, and the
+  object's own toString is not called; "not mine" goes through ToString as
+  upstream's, which may call it. An exception, the callback's or a
+  toString's, ends the conversion there: no later argument is asked about
+  or converted.
+
+A string, and a primitive that is not one, are never asked about, in
+either place. Passing NULL takes the callback away, and both places are
+upstream's again. With no callback the patch changes nothing.
 
 ### Explicit browser questions and listings
 

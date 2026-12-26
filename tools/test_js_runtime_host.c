@@ -2146,6 +2146,8 @@ static void eval_code_cases(void)
     check(host_autoinit_says(ctx, "var o={code:'6*7',toString(){return '1+1'}};''+(eval(o)===o)+((0,eval)(o)===o)",
                              "truetrue"),
           "eval code: with no callback an object comes back itself, direct and indirect");
+    check(host_autoinit_says(ctx, "''+Function({code:'return 6',toString(){return 'return 7'}})()", "7"),
+          "eval code: with no callback the Function constructor converts an object with ToString");
 
     EvalCode record = {0};
     JS_SetHostCodeForEval(engine, eval_code_for, &record);
@@ -2162,15 +2164,67 @@ static void eval_code_cases(void)
           "eval code: a string or a primitive is not asked about");
     check(host_autoinit_says(ctx, "try{eval({boom:1});'no'}catch(e){e.message}", "refused") && record.calls == 5,
           "eval code: the callback's exception is eval's");
-    check(host_autoinit_says(ctx, "''+new Function({code:'x',toString(){return 'return 7'}})()", "7") &&
-              record.calls == 5,
-          "eval code: the Function constructor makes a string first and never asks");
     check(host_autoinit_says(other, "''+eval({code:'2+2'})", "4") && record.calls == 6 && record.realm == other,
           "eval code: the callback is given the realm whose eval ran");
+    JSValue global = JS_GetGlobalObject(ctx);
+    JS_SetPropertyStr(ctx, global, "O", JS_GetGlobalObject(other));
+    JS_FreeValue(ctx, global);
+    check(host_autoinit_says(ctx, "''+O.eval({code:'typeof O'})", "undefined") && record.calls == 7 &&
+              record.realm == other,
+          "eval code: another realm's eval, called from this one, is asked and evaluates in its own realm");
+
+    /* The Function constructor and its kin: each object argument, left to
+     * right, is asked before its ToString (TRUSTED_TYPES.md § 3.4's order,
+     * from the hand capture's `order` section). A plain object's toString
+     * records itself in `calls`; an object with `code` stands for code. */
+    static const char *const kKin[] = {
+        "Function", "(function*(){}).constructor", "(async function(){}).constructor",
+        "(async function*(){}).constructor",
+    };
+    for (size_t i = 0; i < sizeof(kKin) / sizeof(kKin[0]); i++) {
+        char source[640];
+        int before = record.calls;
+        snprintf(source, sizeof(source),
+                 "var calls=[];function plain(n,t){return {toString(){calls.push(n);return t}}}"
+                 "var f=(%s)(plain('p1','a'),{code:'b'},plain('p3','c'),{code:'return a+b+c'});"
+                 "var t=f.toString();calls.join()+'|'+(t.indexOf('anonymous(a,b,c')>=0&&t.indexOf('return a+b+c')>=0)",
+                 kKin[i]);
+        check(host_autoinit_says(ctx, source, "p1,p3|true") && record.calls == before + 4 && record.realm == ctx,
+              "eval code: a constructor of the Function kin takes the code a trusted argument stands for and "
+              "converts the others with ToString, left to right");
+    }
+    int asked = record.calls;
+    check(host_autoinit_says(ctx, "var calls=[];var f=Function({code:'x'},"
+                                  "{toString(){calls.push('body');return 'return x'}});calls.join()+'|'+f(9)",
+                             "body|9") &&
+              record.calls == asked + 2,
+          "eval code: a trusted parameter and a plain body: only the body's toString runs");
+    check(host_autoinit_says(ctx, "var calls=[];''+Function({code:'return 7',"
+                                  "toString(){calls.push('ts');return 'return 1'}})()+'|'+calls.join()",
+                             "7|") &&
+              record.calls == asked + 3,
+          "eval code: an argument the callback answers for is read without its toString");
+    check(host_autoinit_says(ctx, "var calls=[];try{Function({toString(){calls.push('thrower');throw RangeError('r')}},"
+                                  "{code:'return 1'});'no'}catch(e){e.name+'|'+calls.join()}",
+                             "RangeError|thrower") &&
+              record.calls == asked + 4,
+          "eval code: a toString that throws ends the conversion; nothing after it is asked about");
+    check(host_autoinit_says(ctx, "try{Function({boom:1});'no'}catch(e){e.message}", "refused") &&
+              record.calls == asked + 5,
+          "eval code: the callback's exception is the Function constructor's");
+    check(host_autoinit_says(ctx, "''+Function('a','return a*2')(4)+Function(5)()", "8undefined") &&
+              record.calls == asked + 5,
+          "eval code: a string or a primitive argument is not asked about");
+    check(host_autoinit_says(ctx, "''+O.Function({code:'return typeof O'})()", "undefined") &&
+              record.calls == asked + 6 && record.realm == other,
+          "eval code: another realm's Function constructor is asked in its own realm and compiles there");
 
     JS_SetHostCodeForEval(engine, NULL, NULL);
-    check(host_autoinit_says(ctx, "var q={code:'6*7'};''+(eval(q)===q)", "true") && record.calls == 6,
+    check(host_autoinit_says(ctx, "var q={code:'6*7'};''+(eval(q)===q)", "true") && record.calls == asked + 6,
           "eval code: with the callback taken away eval is upstream's again");
+    check(host_autoinit_says(ctx, "''+Function({code:'return 6',toString(){return 'return 7'}})()", "7") &&
+              record.calls == asked + 6,
+          "eval code: with the callback taken away the Function constructor is upstream's again");
     JS_FreeContext(other);
     JS_FreeContext(ctx);
     JS_FreeRuntime(engine);

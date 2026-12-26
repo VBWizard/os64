@@ -431,8 +431,8 @@
     },
     {
       "path": "patches/0071-host-code-for-eval.patch",
-      "sha256": "9a9ceb5cc4c52488bf862663aa890aed0afc87e31d9737c34a0d57137f22cd26",
-      "reason": "ECMA-262's HostGetCodeForEval for Trusted Types' TrustedScript: JS_SetHostCodeForEval gives the runtime a callback that eval, direct or indirect, asks when handed an object; a string it answers is evaluated as the object's code, any other answer returns the object unevaluated, and an exception it throws is eval's. With no callback, and for an argument that is a string or not an object, JS_EvalObject is upstream's. The Function constructor makes a string of its arguments first and never asks."
+      "sha256": "43586ac462713a0a34780ffa9035c951715b086a72dcdf46db1aaeff897805fa",
+      "reason": "ECMA-262's HostGetCodeForEval for Trusted Types' TrustedScript: JS_SetHostCodeForEval gives the runtime a callback that eval, direct or indirect, asks when handed an object; a string it answers is evaluated as the object's code, any other answer returns the object unevaluated, and an exception it throws is eval's. The Function constructor and its generator, async and async-generator kin ask the same callback for each object argument, left to right, before that argument's ToString: a string answer is the argument's text, anything else falls through to ToString. The callback is asked in the realm of the function called, and runs no script. With no callback, and for an argument that is a string or not an object, both are upstream's."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

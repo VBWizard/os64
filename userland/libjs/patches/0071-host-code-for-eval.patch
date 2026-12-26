@@ -1,12 +1,15 @@
-# What an object handed to eval stands for (Trusted Types' TrustedScript,
-# TRUSTED_TYPES.md § 3): ECMA-262's HostGetCodeForEval, as a runtime
-# callback. eval, direct or indirect, given an object asks the callback; a
-# string it answers is evaluated as that object's code, anything else it
-# answers returns the object unevaluated, and an exception it throws is
-# eval's. With no callback, and for every argument that is a string or not
-# an object, JS_EvalObject is upstream's. The Function constructor builds a
-# string from its arguments before it reaches JS_EvalObject, so it never
-# asks.
+# What an object handed to eval or to the Function constructor stands for
+# (Trusted Types' TrustedScript, TRUSTED_TYPES.md § 3.4): ECMA-262's
+# HostGetCodeForEval, as a runtime callback. eval, direct or indirect, given
+# an object asks the callback; a string it answers is evaluated as that
+# object's code, anything else it answers returns the object unevaluated,
+# and an exception it throws is eval's. The Function constructor (and its
+# generator, async and async-generator kin) asks the same callback for each
+# object argument, left to right, before that argument's ToString: a string
+# answer is the argument's text, anything else falls through to ToString.
+# The callback is asked in the realm of the function called. With no
+# callback, and for every argument that is a string or not an object, both
+# are upstream's.
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -378,6 +378,9 @@
@@ -66,17 +69,66 @@
      if (!str)
          return JS_EXCEPTION;
      ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", flags, scope_idx);
+@@ -45181,6 +45206,27 @@
+     return JS_UNDEFINED;
+ }
+ 
++/* os64: one argument of the Function constructor into its source.
++   HostGetCodeForEval as eval asks it (JS_SetHostCodeForEval): an object the
++   host says stands for code gives that code, read with no call into the
++   object; anything else the host answers, and any object with no host,
++   goes through ToString as upstream's. ctx is the constructor's own realm. */
++static int js_function_concat_arg(JSContext *ctx, StringBuffer *b,
++                                  JSValueConst v)
++{
++    JSValue code;
++
++    if (JS_IsObject(v) && ctx->rt->host_code_for_eval) {
++        code = ctx->rt->host_code_for_eval(ctx, v, ctx->rt->host_code_for_eval_opaque);
++        if (JS_IsException(code))
++            return string_buffer_set_error(b);
++        if (JS_IsString(code))
++            return string_buffer_concat_value_free(b, code);
++        JS_FreeValue(ctx, code);
++    }
++    return string_buffer_concat_value(b, v);
++}
++
+ /* XXX: add a specific eval mode so that Function("}), ({") is rejected */
+ static JSValue js_function_constructor(JSContext *ctx, JSValueConst new_target,
+                                        int argc, JSValueConst *argv, int magic)
+@@ -45208,12 +45254,12 @@
+         if (i != 0) {
+             string_buffer_putc8(b, ',');
+         }
+-        if (string_buffer_concat_value(b, argv[i]))
++        if (js_function_concat_arg(ctx, b, argv[i]))
+             goto fail;
+     }
+     string_buffer_puts8(b, "\n) {\n");
+     if (n >= 0) {
+-        if (string_buffer_concat_value(b, argv[n]))
++        if (js_function_concat_arg(ctx, b, argv[n]))
+             goto fail;
+     }
+     string_buffer_puts8(b, "\n})");
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1351,6 +1351,13 @@
+@@ -1351,6 +1351,19 @@
  /* return != 0 if the JS code needs to be interrupted */
  typedef int JSInterruptHandler(JSRuntime *rt, void *opaque);
  void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, void *opaque);
-+/* os64: HostGetCodeForEval. eval (direct or indirect) given an object
-+   asks this callback first: a string it answers is evaluated as the code
-+   the object stands for; JS_UNDEFINED (or any other non-string) leaves the
-+   object returned unevaluated, as with no callback; JS_EXCEPTION throws.
-+   With no callback set, eval behaves as upstream's. */
++/* os64: HostGetCodeForEval. The callback is asked what code an object
++   stands for, with ctx the realm of the eval function or constructor
++   called; it answers a string, any other value for "not mine", or
++   JS_EXCEPTION, which throws. It must run no script.
++   - eval (direct or indirect) given an object: a string answer is
++     evaluated; "not mine" returns the object unevaluated.
++   - Function and the generator, async and async-generator constructors:
++     each object argument, left to right, is asked before its ToString; a
++     string answer is that argument's text, "not mine" goes through
++     ToString.
++   With no callback set, both behave as upstream's. */
 +typedef JSValue JSHostCodeForEval(JSContext *ctx, JSValueConst obj, void *opaque);
 +void JS_SetHostCodeForEval(JSRuntime *rt, JSHostCodeForEval *cb, void *opaque);
  /* if can_block is TRUE, Atomics.wait() can be used */

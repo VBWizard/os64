@@ -414,6 +414,12 @@ class PrepareTests(unittest.TestCase):
                       '            return JS_DupValue(ctx, val);\n', source)
         self.assertIn('        if (!JS_IsString(code)) {\n            JS_FreeValue(ctx, code);\n'
                       '            return JS_DupValue(ctx, val);\n        }\n', source)
+        # 0071: each Function-constructor argument goes through the one
+        # helper, which asks the host only for an object with a callback set
+        # and otherwise takes upstream's ToString.
+        self.assertEqual(source.count('if (js_function_concat_arg(ctx, b, argv['), 2)
+        self.assertIn('    if (JS_IsObject(v) && ctx->rt->host_code_for_eval) {\n', source)
+        self.assertIn('        JS_FreeValue(ctx, code);\n    }\n    return string_buffer_concat_value(b, v);\n}\n', source)
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
