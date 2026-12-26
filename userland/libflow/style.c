@@ -5077,13 +5077,12 @@ static bool transitions_tick(const FTrOld *old, const FTrFate *fate, int32_t nol
 // after-change style; `now_moved` what its motion is at the layout's time
 // (TrNow), to whose `skip` the step joins what the tree on screen shows
 // because of an animation and what changed only because one's time moved
-// — and carried into the layout's
-// timeline, every one finished at once when the face says so; a layout
-// that does not compare
-// outdates each it leaves finished whose end is not `after`'s
-// (F_TR_OUTDATE). Its
-// pending and running ones
-// are `*live`, `*nlive` of them, first in its FMotion (FMotion.ntr).
+// — and carried into the layout's timeline, every one of the element's
+// finished at once when the face says so: of any element, or of one whose
+// motion ticks (flow_env_t.ticks_stopped; TrNow.ticks, transitions_tick).
+// A layout that does not compare outdates each it leaves finished whose end
+// is not `after`'s (F_TR_OUTDATE). Its pending and running ones are
+// `*live`, `*nlive` of them, first in its FMotion (FMotion.ntr).
 // `own_outline` is the outline's own width (own_outline_width), which a
 // style its animations made keeps where its rules alone give 0: compared
 // with such a style, the after-change style takes it too, or every

@@ -2134,8 +2134,10 @@ half the time — and then for a frame of the display, and a tick
 frame over MOTION_COST_MS stops the ticks as a layout over it stops the
 layouts. A frame of either half waiting for its paint is the only frame:
 no next one, of either half, is due until it is painted and its cost is
-whole, so no batch of events makes frames nobody sees. So a page whose layouts cost too much — danlegt's took 223 ms
-on the P5 — keeps its ticking animations moving. Each stopped half is
+whole, so no batch of events makes frames nobody sees. So a page whose
+layouts cost too much — danlegt's took 223 ms on the P5 — keeps its
+ticking CSS animations moving; its transitions are over at once, those
+that tick with them (TRANSITIONS.md § 10). Each stopped half is
 said by the status row's mode, naming its kind of frame — `SOME
 ANIMATIONS PAUSED: a layout's frame took 223 ms, over 200 | ` while the
 other half still has changes to show and runs, `ANIMATIONS PAUSED: …`

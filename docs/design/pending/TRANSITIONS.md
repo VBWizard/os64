@@ -337,7 +337,7 @@ sent before anything that replaced it.
 | The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | superseded: its end if unsent, no cancel | its cancel is still sent |
 | `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | superseded: its end if unsent, no cancel | sent |
 | `display: none` to shown, with a change | nothing starts (Chrome c07) | — | — | — | — | — |
-| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | one its clock took past its end, either way, is CANCELLED there: its cancel at the local time it held, unless a step saw it end, then nothing more (§ 7, Chrome t7 g06, t15 s05 to s07); one the host finished (born finished, the zoom, the switch) stays FINISHED | — |
+| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | one its clock took past its end, either way, is CANCELLED there: its cancel at the local time it held, unless a step saw it end, then nothing more (§ 7, Chrome t7 g06, t15 s05 to s07); one the host finished (born finished, the zoom, the switch, a stopped half) stays FINISHED | — |
 | The zoom changes | nothing starts | FINISHED at once: run, start, end (full duration) | FINISHED: start, end | FINISHED: end (full duration) | — | — |
 | The document goes away (navigation, a frame's document replaced) | — | the timeline goes with the page: no events | no events | no events | — | unsent events are dropped |
 | The window is covered, then shown | — | stays PENDING: no frame, no start | the clock runs on | the clock runs on; the first frame after shows its value now, and its update sends what was crossed, in order (for one finished while covered: start, end) | — | sent at the first frame |
@@ -760,9 +760,10 @@ transition of 1 s, linear unless said).
   finished leaves its object `finished`. The object's end follows the
   record, at the step's look (and at `getAnimations()`), which keeps the
   state each listing gives (`tr_listed`): a record the host finishes by
-  itself (a zoom, the animations turned off) finishes its object, running
-  or held, as `finish()` would, its finished promise resolved and nothing
-  cancelled (`tr_settle`); a record that goes, or is listed cancelled,
+  itself (a zoom, the animations turned off, a half the cost rule has
+  stopped, § 10) finishes its object, running or held, as `finish()`
+  would, its finished promise resolved and nothing cancelled
+  (`tr_settle`); a record that goes, or is listed cancelled,
   cancels its object unless the record was last listed ended, by its
   state or its clock (`css_vanish`). An object that had finished when the
   style cancelled its record stays `finished` (t13 r07: a transition
@@ -1018,8 +1019,12 @@ values are the same and nothing is sent.
 - **A read in a script** (`getComputedStyle` after the write) answers the
   end value on such a page, where one within the rule answers the start.
 - **A transition a script paused** (§ 9) is finished with the rest, as the
-  zoom finishes it. A script's own animations (`element.animate`) stay
-  paused with the CSS animations.
+  zoom finishes it; in a frame with nothing else moving, which the display's
+  frames do not ask, at the frame's next layout. A script's own animations
+  (`element.animate`) stay paused with the CSS animations.
+- **A page that starts a transition at each `transitionend`** has nothing
+  to pace it once its layouts have stopped: the end is sent at the next
+  frame, and each new start is a layout of the page. DEBTS.md has the row.
 - **The status row** says a pause for what stays paused: with transitions
   alone it says nothing.
 

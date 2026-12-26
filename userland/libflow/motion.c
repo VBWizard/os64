@@ -572,7 +572,7 @@ static double tr_progress(const FRecord *r, double now)
 }
 
 // Finished at `now`: its end is the layout's time, so a frame's update
-// sees it cross into after (§ 6, one rule for the three doors).
+// sees it cross into after (§ 6, one rule whatever asks).
 static void tr_finish(FRecord *r, double now)
 {
     r->state = F_TR_FINISHED;

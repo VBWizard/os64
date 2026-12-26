@@ -181,8 +181,7 @@ static void stopped_running_case(int way, bool framed, int by) {
              by==ST_BY_TICK ? "the CSS animation of the layouts' half goes on" : "the CSS animation stays where it stood");
     st_check(&t,(strstr(st_said(&t),by==ST_BY_TICK ? "tick" : "layout's frame")!=NULL)==(by!=ST_BY_TICK),
              "what is said to be paused is what is");
-    if (by!=ST_BY_TICK)
-        st_heard(&t,"xrun:0|xstart:0|wrun:0|wstart:0|xend:0.3|wend:0.3|","each ended once");
+    st_heard(&t,"xrun:0|xstart:0|wrun:0|wstart:0|xend:0.3|wend:0.3|","each ended once");
     st_close();
 }
 
@@ -207,29 +206,53 @@ static void stopped_waiting_case(int way, bool framed, bool delayed) {
     st_close();
 }
 
-/* A page whose layouts come to cost too much: its first frame for the
- * transition is its last, and the display's next frame shows the end, with
- * no word of a pause between. */
-static void stopped_by_cost_case(int way, bool framed) {
+/* A page whose layouts, or ticks, come to cost too much: its first frame
+ * for the transition is its last, and the display's next frame shows the
+ * end, with no word of a pause between. */
+static void stopped_by_cost_case(int way, bool framed, bool ticks) {
     StPage t;
     st_open(&t,way,framed,ST_BODY("still"));
     if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
-    st_class(&t,"w","on");
+    st_class(&t,ticks ? "x" : "w","on");
     motion_rate_pin();
-    cost_doc=page_doc(t.p); cost_us=ST_OVER_MS*1000;
+    if (ticks) cost_every_tick=true;
+    else cost_doc=page_doc(t.p);
+    cost_us=ST_OVER_MS*1000;
     bool said=false;
     int frames=0;
-    while (frames<4 && motion_stopped(t.p)==0) { st_pass(&t); said|=st_said(&t)[0]!='\0'; frames++; }
-    uint64_t cost=t.p->motion.layout.us;
-    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && cost>=ST_OVER_MS*1000ull && st_wide(&t,"w")<90,
-             "its layout's frame cost too much");
+    while (frames<6 && motion_stopped(t.p)==0) { st_pass(&t); said|=st_said(&t)[0]!='\0'; frames++; }
+    const MotionFrame *half=ticks ? &t.p->motion.tick : &t.p->motion.layout;
+    uint64_t cost=half->us;
+    st_check(&t,motion_stopped(t.p)==(ticks ? STOPPED_TICKS : STOPPED_LAYOUTS) && cost>=ST_OVER_MS*1000ull &&
+                (ticks ? st_back(&t)!=ST_RED : st_wide(&t,"w")<90),
+             ticks ? "its tick's frame cost too much" : "its layout's frame cost too much");
     st_pass(&t); said|=st_said(&t)[0]!='\0';
-    st_check(&t,st_wide(&t,"w")==90 && t.p->motion.layout.us==cost,"the display's next frame shows the end");
+    st_check(&t,(ticks ? st_back(&t)==ST_RED : st_wide(&t,"w")==90) && half->us==cost,
+             ticks ? "the display's next frame shows the ticks' end" : "the display's next frame shows the end");
     st_pass(&t); st_pass(&t); said|=st_said(&t)[0]!='\0';    /* and what its events' listener wrote is laid out */
     uint64_t trees=t.p->tree_given;
     st_pass(&t); st_pass(&t); said|=st_said(&t)[0]!='\0';
     st_check(&t,t.p->tree_given==trees && !said,"and no more is laid out for it, or said to be paused");
     motion_rate_unpin();
+    st_close();
+}
+
+/* A script's read after its write, in one task: the end on a stopped page,
+ * the start on one that is not. */
+static void stopped_read_case(bool framed, bool stopped) {
+    StPage t;
+    st_open(&t,HV_MODERN,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    if (stopped) st_stop(&t,ST_BY_FRAME);
+    char code[400];
+    snprintf(code,sizeof(code),"var d=%s;d.getElementById('x').className='on';"
+             "d.getElementById('log').title=d.defaultView.getComputedStyle(d.getElementById('x')).backgroundColor;",
+             framed ? "document.querySelector('iframe').contentWindow.document" : "document");
+    bool ran=frames_js(code);
+    const os64_html_node_t *log=probe_id_in(page_doc(t.p),"log");
+    const os64_html_attr_t *got=log!=NULL ? os64_html_attr(log,"title") : NULL;
+    st_check(&t,ran && got!=NULL && os64_streq(got->value,stopped ? "rgb(200, 0, 0)" : "rgb(0, 0, 200)"),
+             stopped ? "stopped, a read after the write answers the end" : "running, it answers the start");
     st_close();
 }
 
@@ -272,8 +295,13 @@ static void stopped_cases(void) {
             stopped_running_case(way,framed!=0,ST_BY_TICK);
             stopped_waiting_case(way,framed!=0,true);
             stopped_waiting_case(way,framed!=0,false);
-            stopped_by_cost_case(way,framed!=0);
+            stopped_by_cost_case(way,framed!=0,false);
+            stopped_by_cost_case(way,framed!=0,true);
             if (!framed) stopped_refused_case(way);
         }
+    for (int framed=0;framed<(s_frames_switch ? 2 : 1);framed++) {
+        stopped_read_case(framed!=0,true);
+        stopped_read_case(framed!=0,false);
+    }
     s_animations=was_animations;
 }

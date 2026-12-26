@@ -154,9 +154,10 @@ it has, its cascade updated. No restyle is kept in a frame's shown tree, so
 a colour that turns costs the frame a layout (DEBTS.md).
 
 **A hover rule on a property with a transition** starts one, and what that
-costs is TRANSITIONS.md § 10's. On a page or a frame whose layouts or ticks
-the cost rule has stopped (`MOTION_COST_MS`), the move's own layout shows
-the end value: a page too slow to fade still shows what is hovered.
+costs is TRANSITIONS.md § 10's. On a page or a frame where the cost rule
+(`MOTION_COST_MS`) has stopped what would move it, its layouts or its
+ticks, the move's own layout shows the end value: a page too slow to fade
+still shows what is hovered.
 
 A quirks-mode page with a hover rule is laid out whole at each move that
 turns it, as it is for any change (DEBTS.md).
