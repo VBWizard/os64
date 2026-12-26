@@ -540,16 +540,24 @@ static void frames_javascript_cases(void) {
     }
 
     /* S: the page waits for code asked of a frame whose first navigation
-     * was answered 204, asked before the frame's turn has let it go; the
-     * frame has heard no load yet, so the code's end gives it one, as in
-     * Chrome (Sdvoid; Firefox gives none). */
-    static const struct { const char *ask, *log, *x; } kept[] = {
-        {"javascript:parent.note('ran');void 0", "ran,j,page", ""},
-        {"javascript:parent.note('ran');parent.S", "ran,j,page", "hi"},
+     * was answered 204, asked before the frame's turn has let it go. One
+     * inserted with that address has heard no load yet, so the code's end
+     * gives it one, as in Chrome (Sdvoid; Firefox gives none); one inserted
+     * without it had its birth load then, and gets no other. */
+#define FJS_KEPT_SRC FJS_PAGE "<iframe id=j src=nc.php onload=\"note('j')\"></iframe>"
+#define FJS_KEPT_SET FJS_PAGE "<script>var f=document.createElement('iframe');f.id='j';" \
+    "f.onload=function(){note('j')};document.body.appendChild(f);f.src='nc.php';</script>"
+    static const struct { const char *html, *heard, *ask, *log, *x; } kept[] = {
+        {FJS_KEPT_SRC, "-", "javascript:parent.note('ran');void 0", "ran,j,page", ""},
+        {FJS_KEPT_SRC, "-", "javascript:parent.note('ran');parent.S", "ran,j,page", "hi"},
+        {FJS_KEPT_SET, "j", "javascript:parent.note('ran');void 0", "j,ran,page", ""},
+        {FJS_KEPT_SET, "j", "javascript:parent.note('ran');parent.S", "j,ran,j,page", "hi"},
     };
+#undef FJS_KEPT_SRC
+#undef FJS_KEPT_SET
     for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) {
         fake_answer(NULL, "http://fixture.test/nc.php", 204, "", "");
-        load_open(FJS_PAGE "<iframe id=j src=nc.php onload=\"note('j')\"></iframe>");
+        load_open(kept[i].html);
         (void)loop_settle();
         Page *j = NULL;
         for (int turn = 0; turn < 8 && (j == NULL || !(j->frame_events_owed & FRAME_OWES_RELEASE)); turn++) {
@@ -559,7 +567,7 @@ static void frames_javascript_cases(void) {
             j = frames_of(load_root(), "j");
         }
         fjs_check(j != NULL && (j->frame_events_owed & FRAME_OWES_RELEASE) && j->frame_counted &&
-                  os64_streq(load_log(), "-"), "frames javascript Sd: a frame answered 204 owes its release");
+                  os64_streq(load_log(), kept[i].heard), "frames javascript Sd: a frame answered 204 owes its release");
         /* The src is set by hand: a script's turn would drain the release. */
         fjs_check(j != NULL && os64_html_set_attr(frames_doc(load_root()), (os64_html_node_t *)j->frame, "src",
                                                   kept[i].ask, strlen(kept[i].ask)) == OS64_HTML_OK,

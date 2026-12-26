@@ -5388,10 +5388,10 @@ static bool s_frames_hosts_moved;
 // count moved) are marked going; each Page's frames follow its document;
 // the navigations its policy accepted are performed (frames_navigations,
 // one compare when none was); then the javascript: addresses whose runs
-// are over are acted on (frames_javascript, after the navigations so a
-// load one began is in hand to drop the result: § A frame's javascript:
-// address; one compare when no Page holds one); while any Page is going,
-// the going are settled. A navigation is performed from the address and origin its
+// are over are acted on (frames_javascript, after the navigations, which
+// cancel an ask not yet acted on: § A frame's javascript: address; one
+// compare when no Page holds one); while any Page is going, the going are
+// settled. A navigation is performed from the address and origin its
 // asker had at the ask, which the request carries, so an asker that this
 // turn's following empties or replaces, or its settling frees, changes
 // nothing about it (Firefox performs a removed asker's too). And a tree
@@ -6797,9 +6797,10 @@ static void frame_js_turn(Page *c)
     bool same = host == c->js_host && c->frame_commits == c->js_commits;
     if (!c->js_answered && same && yonder_scripts_address_waiting(host, c->js_token))
         return;
-    // A birth's `load` is still held unless another has replaced it: a
-    // navigation's, in hand or committed, or the document's own once the
-    // code has reopened it (Page.frame_written).
+    // A birth's `load` is still held unless another has replaced it: the
+    // document's own, once the code has reopened it (Page.frame_written).
+    // A navigation's replaces it too, and has forgotten the ask by now
+    // (frame_js_cancel); the load and the count are asked all the same.
     bool held = c->js_birth && c->load == NULL && c->frame_commits == c->js_commits && !c->frame_written;
     bool navigating = c->load != NULL && c->load->state != FRAME_LOAD_WRITTEN;
     os64_js_string_result_t r = c->js_result;
@@ -6934,10 +6935,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // whose `src` was set before its frame's birth here, had its birth load
     // at the insertion, so its document is loaded and owes none. (One whose
     // `src` an earlier iframe's birth load set, in the same insertion, had
-    // none and is owed none either, as in Firefox: DEBTS.md.)
+    // none and is owed none either, as in Firefox: DEBTS.md.) A frame that
+    // kept its born document at a 204 is asked at its birth too, having
+    // heard no load from it, and leaves its parent's count by its release,
+    // which the ask outlasts.
     if (verdict == WAY_FRAME_JAVASCRIPT) {
         bool heard = birth && !os64_html_iframe_addressed(c->frame);
-        if (heard)
+        if (heard && !c->frame_kept)
             frame_js_birth_settled(c, false);
         frame_js_ask(c, url, ask, birth && !heard);
         return;

@@ -3149,12 +3149,13 @@ address is unchanged (DECLINED.md).
   load fires (`chrome_f37l.txt`, `chrome_f37m.txt` and `chrome_f37s.txt`,
   Firefox the same), and none for a document left open or a navigation
   answered 204; anything else, a refusal included, fires the held load,
-  before the page's own. A frame that kept its born document at a 204 has
-  heard no load, so code its `src` then asks fires one too (Chrome;
-  Firefox none, row Sdvoid). With a sandbox the table is Chrome's: `""`
-  and `allow-scripts` alone fire no load, `allow-same-origin` alone fires
-  the birth load and says the sandbox refused the script, both tokens show
-  the string.
+  before the page's own. A frame inserted with an address that was answered
+  204 has heard no load, so code its `src` then asks fires one too (Chrome;
+  Firefox none, row Sdvoid); one inserted without an address had its birth
+  load then. With a sandbox the table is Chrome's: `""` and
+  `allow-scripts` alone fire no load, `allow-same-origin` alone fires the
+  birth load and says the sandbox refused the script, both tokens show the
+  string.
 - **Where yonder differs** (DEBTS.md): a string that reaches the frames'
   turn with a load in hand is dropped; a frame performs only the last
   `src` set of a task; an address asked by `location`, any address, as
