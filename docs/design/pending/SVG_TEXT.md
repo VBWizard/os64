@@ -420,8 +420,9 @@ tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
   CSS pixels of the document's viewport: a frame's is its own viewport. It
   is read at each read, since a scroll makes no new table.
 - What the measure refuses, getCTM refuses (DEBTS.md, the getBBox refusal
-  row): a CSS `transform-origin`, a root viewBox yonder cannot read, a
-  viewBox of zero width or height.
+  row): a CSS `transform-origin`, a root viewBox yonder cannot read.
+- A viewBox of zero width or height draws nothing, and a measure (getBBox,
+  the matrices, the fill query) reads it as no viewBox, as Chrome does.
 
 | Chrome 159, the kit's `svgt_slice3.html` and `svgt_ctm4.html` | Chrome | yonder |
 |---|---|---|
@@ -434,5 +435,5 @@ tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
 | a root viewBox of negative width | 1,0,0,1,0,0 | InvalidStateError (DEBTS.md) |
 | a rect translate(1 1) in a clipPath translate(5 6) | 2,0,0,2,12,14 | the same |
 | a nested svg x 1 y 2, scale(2), viewBox 0 0 10 10 at 20, under translate(7 8) | 8,0,0,8,18,24 | the same |
-| a root viewBox of zero width | identity | InvalidStateError (DEBTS.md) |
+| a rect translate(2 3) under a root viewBox of zero width (`svgt_zero.html`) | 1,0,0,1,2,3 | the same |
 | an HTML ancestor with CSS `zoom: 2` | 2,0,0,2,1700,1400 | the page without zoom, a property yonder does not know |

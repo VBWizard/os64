@@ -1375,10 +1375,12 @@ static svg_status_t nested_viewport(Adapter *a, const svg_style_request_t *r, co
     Map content;
     double uw, uh;
     status = viewport_map(n, w, h, &uw, &uh, &content);
-    if (status == SVG_PENDING) {
-        out->display = false;
+    if (status == SVG_PENDING && !a->measuring) {
+        out->display = false; // A zero viewBox draws nothing.
         return SVG_OK;
     }
+    if (status == SVG_PENDING)
+        status = SVG_OK; // A measure reads it as no viewBox, as Chrome does.
     if (status != SVG_OK)
         return status;
     // Scroll/auto require a scrolling or visibility policy beyond this static profile.
@@ -3774,8 +3776,10 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
             if(root)a->root=n;
             Map map;
             if(status==SVG_OK)status=viewport_map(n,w,h,&a->width,&a->height,&map);
+            /* A zero viewBox reads as none (Chrome's geometry and matrices):
+             * viewport_map has left the viewport's size and no mapping. */
+            if(status==SVG_PENDING)status=SVG_OK;
             if(status==SVG_OK && root)l->root_map=map;
-            if(status==SVG_PENDING)status=SVG_UNSUPPORTED;
             a->instances[instance].width=a->width;a->instances[instance].height=a->height;
         }
     }
@@ -4140,8 +4144,13 @@ static svg_status_t measure_build(yonder_svg_measures_t *m, MeasureScene *s, con
                  .root_spacing_px = box->style->letter_spacing / (double)FLOW_UNITS_PER_PX * 1000 / zoom};
     Map map;
     svg_status_t status = viewport(&a, box->content.w, box->content.h, zoom, &map);
-    if (status == SVG_PENDING)
-        return SVG_OK; // A zero viewBox draws nothing: the table is empty.
+    if (status == SVG_PENDING) {
+        // A zero viewBox draws nothing, and a measure reads it as no
+        // viewBox (Chrome's boxes and matrices): the viewport's own size
+        // and no mapping.
+        map = (Map){zoom / 1000.0, 0, 0, zoom / 1000.0, 0, 0};
+        status = SVG_OK;
+    }
     if (status != SVG_OK)
         return status;
     svg_context_t *c = NULL;
