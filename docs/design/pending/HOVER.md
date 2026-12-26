@@ -28,7 +28,8 @@ answer is Chrome 159's, captured from our own probe pages (kit
   control is, without the control's own ancestors.
 - **`:hover` follows the events' target**, so with a pointer captured
   (`setPointerCapture`) it stays at the capture's element while the pointer
-  is over something else, and it follows the element under a pointer that
+  is over something else, until the release, between its `mouseup` and its
+  `click`; and it follows the element under a pointer that
   has not moved when the page moves beneath it, because the re-hit CLICK-2
   makes once a display frame is a sample like any other.
 - **`:active`** stands on the chain of what the first button pressed, any
@@ -112,7 +113,9 @@ element while the pointer is inside. A press in a frame matches `:active` at
 the frame's element in each document round it as well; those hear no event of
 it, so the host says so (`os64_dom_pointer_frame_press`). While the button is
 held the frame keeps the pointer: dragged outside, the frame matches its root
-element, and the documents round it stay as they were until the release. A
+element, and the documents round it stay as they were until the release,
+which moves `:hover` to what the pointer is over (Chrome's waits for the
+next move). A
 frame removed or navigated while it is pressed takes its own record with it,
 and the documents round it keep `:active` until the release, wherever that
 comes.

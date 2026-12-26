@@ -113,9 +113,13 @@ static void dom_hover_rows_cases(void)
     pointer_send(&f, "leaf", OS64_DOM_POINTER_MOVE, -1, 0);     /* ends the cancel's drain */
     pointer_send(&f, "leaf", OS64_DOM_POINTER_DOWN, 0, 1);
     pointer_send(&f, "lab", OS64_DOM_POINTER_MOVE, -1, 1);
-    dom_script(&f, "is(H(),'html,body,outer,mid,leaf','held by the capture')", "hover: stays on the capture target");
+    dom_script(&f, "is(H(),'html,body,outer,mid,leaf','held by the capture');"
+                   "for(const n of ['pointerup','mouseup','click'])$('leaf')['on'+n]=e=>(window.K=window.K||[]).push(n+' '+H())",
+               "hover: stays on the capture target");
     pointer_send(&f, "lab", OS64_DOM_POINTER_UP, 0, 0);
-    dom_script(&f, "is(H(),'html,body,lab,cb','given back at the release');$('leaf').onpointerdown=null",
+    dom_script(&f, "is(H(),'html,body,lab,cb','given back at the release');"
+                   "is(K.join(';'),'pointerup html,body,outer,mid,leaf;mouseup html,body,outer,mid,leaf;click html,body,lab,cb',"
+                   "'between the mouseup and the click');for(const n of ['pointerdown','pointerup','mouseup','click'])$('leaf')['on'+n]=null",
                "hover: moves at the capture's release");
     fixture_free(&f);
 }

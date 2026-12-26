@@ -74,6 +74,8 @@ mutants = [
      '    if (pointer) hover_to(q->dom, kept);\n', '', [DOM]),
     ('hover-unheard-unwritten', POINTER,
      '            hover_to(dom, hit);\n', '', [DOM]),
+    ('hover-at-the-capture-in-its-click', POINTER,
+     '            if (captured && d_delivery_active(dom)) hover_to(dom, p->physical);\n', '', [DOM]),
     ('active-never', POINTER,
      '    if (down && !previous) active_to(dom,', '    if (false) active_to(dom,', [DOM]),
     ('active-at-every-button', POINTER,

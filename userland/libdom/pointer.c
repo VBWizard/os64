@@ -516,6 +516,10 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
         if (up && !p->buttons) {
             hold(dom, &p->pending, NULL);
             capture_pending(&q);
+            /* The click still goes to the capture's target, which :hover
+             * has left for what the pointer is over (Chrome 159, kit
+             * reports/chrome-h1a-20261225-160536, phase captured). */
+            if (captured && d_delivery_active(dom)) hover_to(dom, p->physical);
         }
         if (up && button >= 0 && button < 3 && p->down[button] && connected(dom, target)) {
             /* Capture was in force for this release, even after implicit release. */
