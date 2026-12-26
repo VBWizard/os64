@@ -6507,7 +6507,7 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // HTML's "navigate to a javascript: URL", for a frame: the code runs as a
 // task of the frame's document, and a string it leaves becomes the
 // frame's next document. Chrome 159 and Firefox were captured for every
-// rule (the f37j probe's J and K rows).
+// rule (the frames-f3 kit's f37j probes, rows J, K and L).
 //
 // - WHO MAY ASK: the asker's origin is the frame's current document's
 //   (frame_js_origin). The asker is the parent for a `src`, the asking
