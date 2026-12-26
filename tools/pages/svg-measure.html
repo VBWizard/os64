@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>SVG: getBBox</title>
+<html lang="en"><head><meta charset="utf-8"><title>SVG: getBBox and getScreenCTM</title>
 <style>
 body { margin:16px; background:#f4f1ea; color:#2c2a26; font:15px sans-serif; }
 h1 { margin:0 0 6px; font-size:22px; }
@@ -12,7 +12,7 @@ td, th { border:1px solid #d8d2c6; padding:2px 8px; text-align:left; }
 .differs { background:#ffd9d9; }
 .ic { fill:var(--c); }
 </style></head><body>
-<h1>SVG: getBBox</h1>
+<h1>SVG: getBBox and getScreenCTM</h1>
 <p>Each shape below is outlined in magenta by the box its own
 <code>getBBox()</code> answers, drawn in the shape's own coordinates, so
 an outline should hug its shape's geometry: around the fill, inside a thick
@@ -58,6 +58,24 @@ way from this page. Needs <code>scripts = on</code>.</p>
 </svg>
 </div><iframe id="fr" srcdoc='<svg xmlns="http://www.w3.org/2000/svg" width="150" height="100"><rect id="fr_rect" x="10" y="15" width="40" height="20" fill="#a0d8a8"/></svg>'></iframe><iframe id="gone" srcdoc='<svg xmlns="http://www.w3.org/2000/svg" width="150" height="60"><rect id="g_rect" x="3" y="4" width="10" height="12"/></svg>'></iframe>
 <table id="rows"><tr><th>element</th><th>getBBox here</th><th>Chrome 159</th></tr></table>
+<h2>getScreenCTM: a ring under the pointer</h2>
+<p><b>What to do:</b> move the pointer over the white box below, or click
+inside it. A red ring should sit right under the tip of the pointer
+wherever it goes, even though the grid is drawn turned and scaled inside
+the box. Scroll the page a little and try again: the ring should still
+follow the tip. The line under the box gives the pointer's place in the
+grid's own units.</p>
+<div style="background:white;border:1px solid #c9c2b4;display:inline-block">
+<svg id="track" xmlns="http://www.w3.org/2000/svg" width="360" height="240" viewBox="0 0 180 120" style="display:block">
+  <g id="grid" transform="translate(30 10) rotate(15) scale(1.5)">
+    <rect width="80" height="60" fill="#eef3fb" stroke="#7a8fb8" stroke-width="0.5"/>
+    <path d="M10 0V60M20 0V60M30 0V60M40 0V60M50 0V60M60 0V60M70 0V60M0 10H80M0 20H80M0 30H80M0 40H80M0 50H80"
+          stroke="#c3cfe6" stroke-width="0.3"/>
+    <circle id="ring" cx="-100" cy="-100" r="3" fill="none" stroke="#d01010" stroke-width="0.8"/>
+  </g>
+</svg>
+</div>
+<p id="trackSays">The pointer has not been over the box yet.</p>
 <h2>Where the drawing refuses</h2>
 <p>These are measured from an svg kept out of sight, because yonder does
 not draw several of them. Each case is a group <code>gN</code> holding a
@@ -220,6 +238,21 @@ function refusals() {
   document.getElementById('refuseSummary').textContent = same + ' rows are Chrome 159\'s, ' + booked +
     ' are booked gaps, ' + other + ' differ (pink), of ' + REFUSE.length + '.';
 }
+// The pointer's client place carried into the grid's own units through
+// the inverse of the grid's getScreenCTM, and the ring put there.
+function follow(e) {
+  var svg = document.getElementById('track'), grid = document.getElementById('grid'), ring = document.getElementById('ring');
+  var says = document.getElementById('trackSays');
+  try {
+    var p = svg.createSVGPoint();
+    p.x = e.clientX; p.y = e.clientY;
+    var q = p.matrixTransform(grid.getScreenCTM().inverse());
+    ring.setAttribute('cx', q.x); ring.setAttribute('cy', q.y);
+    says.textContent = 'In the grid: ' + r2(q.x) + ', ' + r2(q.y) + ' (the grid is 80 by 60).';
+  } catch (x) { says.textContent = 'getScreenCTM failed: ' + x.name; }
+}
+document.getElementById('track').addEventListener('mousemove', follow);
+document.getElementById('track').addEventListener('click', follow);
 window.addEventListener('load', run);
 </script>
 </body></html>
