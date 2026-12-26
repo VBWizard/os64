@@ -1786,6 +1786,270 @@ static void error_dialect_cases(void)
  * its name): the engine keeps an integer name as a tagged atom, which has
  * no string of its own, and an Error's stack, its frames and the outcome
  * name the script by the number in either dialect. */
+/* A HOST'S AUTOINIT (libjs patch 0070): the property costs nothing until
+ * something asks for its value, then the host's init makes it. A refused
+ * init or a refused global reference leaves it an autoinit to ask again,
+ * the engine never reads the descriptor except to call its init, and the
+ * realm the property was defined in is the one the init runs in. A raw
+ * engine, so nothing but the engine stands between the host and the
+ * property. */
+typedef struct {
+    JSAutoInitHost host;   /* first, so the engine's pointer is the record's */
+    JSContext *realm;      /* the context each call ran in */
+    int calls, refuse;     /* calls made; calls to refuse before answering */
+} HostAutoInit;
+
+static JSValue host_autoinit(JSContext *ctx, JSValueConst obj, JSAtom atom, JSAutoInitHost *host)
+{
+    (void)obj; (void)atom;
+    HostAutoInit *record = (HostAutoInit *)host;
+    record->calls++;
+    record->realm = ctx;
+    if (record->refuse > 0) {
+        record->refuse--;
+        return JS_ThrowTypeError(ctx, "refused");
+    }
+    return JS_NewInt32(ctx, 100 + record->calls);
+}
+
+static bool host_autoinit_says(JSContext *ctx, const char *source, const char *expected)
+{
+    JSValue value = JS_Eval(ctx, source, strlen(source), "autoinit.js", JS_EVAL_TYPE_GLOBAL);
+    const char *text = JS_IsException(value) ? NULL : JS_ToCString(ctx, value);
+    bool same = text != NULL && strcmp(text, expected) == 0;
+    if (!same) fprintf(stderr, "autoinit: `%s` answered %s, not %s\n", source, text ? text : "an exception", expected);
+    if (text) JS_FreeCString(ctx, text);
+    if (JS_IsException(value)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, value);
+    return same;
+}
+
+static bool host_autoinit_throws(JSContext *ctx, const char *source)
+{
+    JSValue value = JS_Eval(ctx, source, strlen(source), "autoinit.js", JS_EVAL_TYPE_GLOBAL);
+    bool threw = JS_IsException(value);
+    if (threw) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, value);
+    return threw;
+}
+
+static int host_autoinit_define_flags(JSContext *ctx, JSValueConst obj, const char *name, HostAutoInit *record,
+                                      int flags)
+{
+    JSAtom atom = JS_NewAtom(ctx, name);
+    int result = JS_DefineAutoInitHostProperty(ctx, obj, atom, &record->host, flags);
+    JS_FreeAtom(ctx, atom);
+    return result;
+}
+
+/* Writable and configurable, not enumerable: as libdom defines a family's
+ * names, and as Chrome 159 has every interface object on the global. */
+static int host_autoinit_define(JSContext *ctx, JSValueConst obj, const char *name, HostAutoInit *record)
+{
+    return host_autoinit_define_flags(ctx, obj, name, record, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+}
+
+/* The engine bytes one script leaves behind once the collector has run. */
+static long host_autoinit_bytes(JSContext *ctx, const char *source)
+{
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    JS_RunGC(rt);
+    size_t before = JS_GetMallocUsed(rt);
+    JS_FreeValue(ctx, JS_Eval(ctx, source, strlen(source), "bytes.js", JS_EVAL_TYPE_GLOBAL));
+    JS_RunGC(rt);
+    return (long)JS_GetMallocUsed(rt) - (long)before;
+}
+
+/* How many of a family's names one listing makes: `count` names defined
+ * as libdom defines a family's (writable, configurable, not enumerable,
+ * as Chrome 159 has every interface object on the global) on a fresh
+ * object `w`, the source run, and the inits counted. -1 when the source
+ * threw. */
+static int host_autoinit_listing(JSContext *ctx, const char *source, int count)
+{
+    HostAutoInit record = {.host = {host_autoinit}};
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue w = JS_NewObject(ctx);
+    char name[16];
+    for (int i = 0; i < count; i++) {
+        snprintf(name, sizeof(name), "Fam%d", i);
+        if (host_autoinit_define(ctx, w, name, &record) < 0) record.calls = -1000;
+    }
+    JS_SetPropertyStr(ctx, global, "w", w);
+    JS_FreeValue(ctx, global);
+    JSValue value = JS_Eval(ctx, source, strlen(source), "listing.js", JS_EVAL_TYPE_GLOBAL);
+    bool threw = JS_IsException(value);
+    if (threw) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, value);
+    /* `w` goes with the next listing's, and its names with it: the record
+     * is asked nothing more once this returns. */
+    JS_Eval(ctx, "w=undefined", 11, "listing.js", JS_EVAL_TYPE_GLOBAL);
+    return threw ? -1 : record.calls;
+}
+
+static void host_autoinit_cases(void)
+{
+    JSRuntime *engine = JS_NewRuntime();
+    JSContext *ctx = engine ? JS_NewContext(engine) : NULL;
+    JSContext *other = ctx ? JS_NewContext(engine) : NULL;
+    if (!other) {
+        check(false, "autoinit: an engine with two contexts");
+        if (ctx) JS_FreeContext(ctx);
+        if (engine) JS_FreeRuntime(engine);
+        return;
+    }
+    JSValue global = JS_GetGlobalObject(ctx);
+
+    /* The doors that ask and the doors that do not. */
+    HostAutoInit plain = {.host = {host_autoinit}};
+    JSValue object = JS_NewObject(ctx);
+    check(host_autoinit_define(ctx, object, "lazy", &plain) == 0 &&
+          JS_SetPropertyStr(ctx, global, "o", JS_DupValue(ctx, object)) >= 0, "autoinit: defined");
+    check(host_autoinit_says(ctx, "''+('lazy' in o)", "true") && plain.calls == 0, "autoinit: `in` makes nothing");
+    check(host_autoinit_says(ctx, "''+Object.getOwnPropertyNames(o)", "lazy") && plain.calls == 0,
+          "autoinit: listing the names makes nothing");
+    check(host_autoinit_says(ctx, "var n=0;for(var k in o)n++;''+n", "0") && plain.calls == 0,
+          "autoinit: for-in makes nothing");
+    check(host_autoinit_says(ctx, "''+delete o.nothing", "true") && plain.calls == 0,
+          "autoinit: a delete of another name makes nothing");
+    check(host_autoinit_says(ctx, "var d=Object.getOwnPropertyDescriptor(o,'lazy');"
+                                  "[d.value,d.writable,d.enumerable,d.configurable].join()", "101,true,false,true") &&
+          plain.calls == 1 && plain.realm == ctx, "autoinit: the descriptor asks once, in its realm, with the definer's flags");
+    check(host_autoinit_says(ctx, "''+o.lazy+o.lazy", "101101") && plain.calls == 1,
+          "autoinit: once made, a plain value");
+    /* What each listing of an object holding a family's names makes.
+     * Upstream lists every own name and asks each whether it is still
+     * enumerable, a descriptor read; a host autoinit's shape answers that
+     * instead (patch 0070), so a listing makes only what it gets. */
+    static const struct { const char *source; int makes; } listings[] = {
+        {"Object.keys(w)", 0}, {"Object.values(w)", 0}, {"Object.entries(w)", 0}, {"JSON.stringify(w)", 0},
+        {"({...w})", 0}, {"Object.assign({},w)", 0}, {"for(var k in w);", 0}, {"Object.getOwnPropertyNames(w)", 0},
+        {"Reflect.ownKeys(w)", 0}, {"Object.getOwnPropertyDescriptors(w)", 13},
+    };
+    for (size_t i = 0; i < sizeof(listings) / sizeof(listings[0]); i++) {
+        int makes = host_autoinit_listing(ctx, listings[i].source, 13);
+        if (makes != listings[i].makes) fprintf(stderr, "autoinit: %s made %d of 13\n", listings[i].source, makes);
+        check(makes == listings[i].makes, "autoinit: a listing makes what it gets and no more");
+    }
+    HostAutoInit keyed = {.host = {host_autoinit}};
+    check(host_autoinit_define(ctx, global, "lazyKeyed", &keyed) == 0 &&
+          host_autoinit_says(ctx, "''+Object.keys(globalThis).indexOf('lazyKeyed')", "-1") && keyed.calls == 0,
+          "autoinit: Object.keys of the global makes nothing and lists no name that is not enumerable");
+    /* An enumerable one: the keys list it unmade, and values and entries
+     * make it by their get. */
+    HostAutoInit listed = {.host = {host_autoinit}};
+    JSValue e = JS_NewObject(ctx);
+    check(host_autoinit_define_flags(ctx, e, "lazyE", &listed, JS_PROP_C_W_E) == 0 &&
+          JS_SetPropertyStr(ctx, global, "e", e) >= 0, "autoinit: an enumerable one");
+    check(host_autoinit_says(ctx, "Object.keys(e)+JSON.stringify(Object.keys(e))", "lazyE[\"lazyE\"]") &&
+          listed.calls == 0, "autoinit: the keys list an enumerable one and make nothing");
+    check(host_autoinit_says(ctx, "''+Object.values(e)+Object.entries(e)", "101lazyE,101") && listed.calls == 1,
+          "autoinit: values and entries make it by their get");
+    /* Each name is looked up when its turn comes, so what an earlier getter
+     * of the same walk did is what counts: a name it deleted is skipped, a
+     * name it made is a value. */
+    HostAutoInit walk_gone = {.host = {host_autoinit}}, walk_early = {.host = {host_autoinit}};
+    static const char kWalk[] = "({get a(){delete walked.lazyGone;return 'a'},get b(){return 'b'+walked.lazyEarly}})";
+    JSValue walk = JS_Eval(ctx, kWalk, strlen(kWalk), "autoinit.js", JS_EVAL_TYPE_GLOBAL);
+    check(host_autoinit_define_flags(ctx, walk, "lazyGone", &walk_gone, JS_PROP_C_W_E) == 0 &&
+          host_autoinit_define_flags(ctx, walk, "lazyEarly", &walk_early, JS_PROP_C_W_E) == 0 &&
+          JS_SetPropertyStr(ctx, global, "walked", walk) >= 0, "autoinit: a walk whose getters change it");
+    check(host_autoinit_says(ctx, "''+Object.values(walked)", "a,b101,101") && walk_gone.calls == 0 && walk_early.calls == 1,
+          "autoinit: a name an earlier getter deleted is skipped, one it made is a value");
+    /* No flag of an autoinit changes while it is one: a define makes it
+     * first, so the keys then read the value's flags. */
+    HostAutoInit redefined = {.host = {host_autoinit}};
+    JSValue r = JS_NewObject(ctx);
+    check(host_autoinit_define(ctx, r, "lazyR", &redefined) == 0 && JS_SetPropertyStr(ctx, global, "r", r) >= 0,
+          "autoinit: one to redefine");
+    check(host_autoinit_says(ctx, "Object.defineProperty(r,'lazyR',{enumerable:true});''+Object.keys(r)", "lazyR") &&
+          redefined.calls == 1, "autoinit: a define that changes a flag makes it first");
+    /* A delete removes one unasked. */
+    HostAutoInit deleted = {.host = {host_autoinit}};
+    check(host_autoinit_define(ctx, global, "lazyDeleted", &deleted) == 0 &&
+          host_autoinit_says(ctx, "''+delete globalThis.lazyDeleted+('lazyDeleted' in globalThis)", "truefalse") &&
+          deleted.calls == 0, "autoinit: a delete removes it unasked");
+    /* Upstream's own ids are untouched: a function's prototype, its
+     * autoinit, is still made by Object.keys, whose bytes stay behind; the
+     * same keys of a function whose prototype was made leave none. */
+    static const char kFunctions[] = "var unmade=function(){},made=function(){};made.prototype;Object.keys(made);";
+    JS_FreeValue(ctx, JS_Eval(ctx, kFunctions, strlen(kFunctions), "autoinit.js", JS_EVAL_TYPE_GLOBAL));
+    long unmade_bytes = host_autoinit_bytes(ctx, "Object.keys(unmade)");
+    long made_bytes = host_autoinit_bytes(ctx, "Object.keys(made)");
+    check(unmade_bytes > made_bytes, "autoinit: upstream's own autoinit is still made by Object.keys");
+    JSAtom lazy = JS_NewAtom(ctx, "lazy");
+    check(JS_DefineAutoInitHostProperty(ctx, object, lazy, &plain.host, 0) == -1 &&
+          host_autoinit_says(ctx, "''+o.lazy", "101"), "autoinit: an existing property is refused, and kept");
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    check(JS_DefineAutoInitHostProperty(ctx, JS_NewInt32(ctx, 1), lazy, &plain.host, 0) == -1,
+          "autoinit: a primitive is refused");
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeAtom(ctx, lazy);
+
+    /* A refused init leaves the property to ask again: on an object, and
+     * on the global object, whose value lives in a reference. */
+    HostAutoInit again = {.host = {host_autoinit}, .refuse = 1};
+    JSValue second = JS_NewObject(ctx);
+    check(host_autoinit_define(ctx, second, "lazy", &again) == 0 &&
+          JS_SetPropertyStr(ctx, global, "p", JS_DupValue(ctx, second)) >= 0, "autoinit: a second defined");
+    check(host_autoinit_says(ctx, "try{p.lazy;'made'}catch(e){e.message}", "refused") && again.calls == 1,
+          "autoinit: the init's refusal is the touch's");
+    check(host_autoinit_says(ctx, "''+Object.getOwnPropertyNames(p)+p.lazy+p.lazy", "lazy102102") && again.calls == 2,
+          "autoinit: after a refusal the next touch asks again, and its answer is kept");
+    HostAutoInit global_again = {.host = {host_autoinit}, .refuse = 1};
+    check(host_autoinit_define(ctx, global, "lazyGlobal", &global_again) == 0, "autoinit: a global defined");
+    check(host_autoinit_says(ctx, "try{globalThis.lazyGlobal;'made'}catch(e){e.message}", "refused") &&
+          global_again.calls == 1, "autoinit: a global's refusal is the touch's");
+    check(host_autoinit_says(ctx, "''+lazyGlobal+globalThis.lazyGlobal+(lazyGlobal=7)+'.'+lazyGlobal", "1021027.7") &&
+          global_again.calls == 2, "autoinit: a global asks again, then is a writable variable");
+    /* A script that names a global binds the name when it starts, before
+     * any of its code runs (upstream's closure of the global variables):
+     * an untaken branch's name is made, and a refused init is the
+     * script's, outside any try it holds. */
+    HostAutoInit bound = {.host = {host_autoinit}, .refuse = 1};
+    check(host_autoinit_define(ctx, global, "lazyBound", &bound) == 0, "autoinit: a global to bind");
+    check(host_autoinit_throws(ctx, "try{if(false)lazyBound;'ran'}catch(e){'caught'}") && bound.calls == 1,
+          "autoinit: a refused binding fails the script before it runs");
+    check(host_autoinit_says(ctx, "if(false)lazyBound;'ran'", "ran") && bound.calls == 2,
+          "autoinit: a name in an untaken branch is made when the script starts");
+
+
+    /* An object of one realm touched from another: the init runs in the
+     * realm that defined the property. */
+    HostAutoInit foreign = {.host = {host_autoinit}};
+    JSValue theirs = JS_NewObject(ctx);
+    JSValue other_global = JS_GetGlobalObject(other);
+    check(host_autoinit_define(ctx, theirs, "lazy", &foreign) == 0 &&
+          JS_SetPropertyStr(other, other_global, "q", JS_DupValue(ctx, theirs)) >= 0, "autoinit: handed to another realm");
+    check(host_autoinit_says(other, "''+q.lazy", "101") && foreign.realm == ctx,
+          "autoinit: touched from another realm, made in its own");
+    JS_FreeValue(other, other_global);
+
+    /* The descriptor is the host's: a property that dies unasked never
+     * reads it, so the host may free it first (ASan's probe sees a read of
+     * freed memory). The object dies with its realm's other objects. */
+    HostAutoInit *gone = malloc(sizeof(*gone));
+    *gone = (HostAutoInit){.host = {host_autoinit}};
+    JSValue doomed = JS_NewObject(ctx);
+    check(host_autoinit_define(ctx, doomed, "lazy", gone) == 0 &&
+          host_autoinit_define(ctx, global, "lazyDoomed", gone) == 0, "autoinit: defined on a descriptor to free");
+    free(gone);
+    JS_FreeValue(ctx, doomed);
+    JS_RunGC(engine);
+
+    JS_FreeValue(ctx, theirs);
+    JS_FreeValue(ctx, second);
+    JS_FreeValue(ctx, object);
+    JS_FreeValue(ctx, global);
+    JS_FreeContext(other);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(engine);
+    check(plain.calls == 1 && again.calls == 2 && global_again.calls == 2 && foreign.calls == 1 && bound.calls == 2 &&
+          keyed.calls == 0 && listed.calls == 1 && walk_gone.calls == 0 && walk_early.calls == 1 && redefined.calls == 1 &&
+          deleted.calls == 0,
+          "autoinit: teardown asks no init");
+}
+
 static void numeric_name_cases(void)
 {
     static const char *const kNames[] = {"123", "0"};
@@ -6245,6 +6509,7 @@ int main(int argc, char **argv)
     error_frameless_throw_cases();
     error_host_frame_cases();
     error_dialect_cases();
+    host_autoinit_cases();
     numeric_name_cases();
     error_cost_cases();
     v8_edge_cases();

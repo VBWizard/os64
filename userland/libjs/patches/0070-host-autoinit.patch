@@ -1,0 +1,227 @@
+# A property whose value the host makes the first time anything asks for
+# it, for interfaces a realm names but should not pay for until a page
+# touches one (M2a-2b's families). It is upstream's autoinit property with
+# a fifth id, JS_AUTOINIT_ID_HOST, whose opaque is a JSAutoInitHost the
+# host owns: the descriptor's first member is the init, so a property costs
+# its slot and nothing allocated. Ids took the low two bits of the realm's
+# address and all four were in use (0054 added ERROR_STACK), so the id now
+# takes three; JS_MALLOC_ALIGN is asserted to keep them clear. Unlike
+# upstream's ids, which free the autoinit and realize the property as
+# undefined before looking at what the init returned, the host's id makes
+# the global object's reference first and calls the init before freeing
+# anything, so a refused init leaves the property an autoinit to ask again.
+# The reference's own allocation failing returns before anything changes;
+# the engine's arenas serve that block, so no test reaches the branch and
+# it is checked by reading alone. The engine never frees the descriptor.
+# The listings that take enumerable names alone (Object.keys, values,
+# entries, JSON) list every own name and read each one's descriptor to see
+# that it is still enumerable, which would make every host autoinit; for
+# the host's id that recheck reads the shape's flag instead, looked up at
+# its turn. Upstream's ids are unchanged.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -559,8 +559,15 @@
+     JS_AUTOINIT_ID_MODULE_NS,
+     JS_AUTOINIT_ID_PROP,
+     JS_AUTOINIT_ID_ERROR_STACK, /* os64: opaque is the frames' text, js_malloc'd */
++    JS_AUTOINIT_ID_HOST, /* os64: opaque is the host's JSAutoInitHost, never freed here */
+ } JSAutoInitIDEnum;
+ 
++/* os64: the id takes the low three bits of a context's address
++   (JSProperty's realm_and_id), which are clear because a block's user
++   data is aligned to JS_MALLOC_ALIGN whenever the host's malloc gives the
++   engine 8-aligned memory (the port's allocator asserts its half). */
++_Static_assert(JS_MALLOC_ALIGN >= 8, "an autoinit's id needs three clear bits");
++
+ /* must be large enough to have a negligible runtime cost and small
+    enough to call the interrupt callback often. */
+ #define JS_INTERRUPT_COUNTER_INIT 10000
+@@ -1104,7 +1111,7 @@
+             /* in order to use only 2 pointers, we compress the realm
+                and the init function pointer */
+             uintptr_t realm_and_id; /* realm and init_id (JS_AUTOINIT_ID_x)
+-                                       in the 2 low bits */
++                                       in the 3 low bits (os64: 2 upstream) */
+             void *opaque;
+         } init;
+     } u;
+@@ -7313,12 +7320,12 @@
+ 
+ static JSContext *js_autoinit_get_realm(JSProperty *pr)
+ {
+-    return (JSContext *)(pr->u.init.realm_and_id & ~3);
++    return (JSContext *)(pr->u.init.realm_and_id & ~(uintptr_t)7);
+ }
+ 
+ static JSAutoInitIDEnum js_autoinit_get_id(JSProperty *pr)
+ {
+-    return pr->u.init.realm_and_id & 3;
++    return pr->u.init.realm_and_id & 7;
+ }
+ 
+ static void js_autoinit_free(JSRuntime *rt, JSProperty *pr)
+@@ -10633,6 +10640,43 @@
+     js_error_stack_autoinit, /* JS_AUTOINIT_ID_ERROR_STACK */
+ };
+ 
++/* os64: a host's autoinit (JS_DefineAutoInitHostProperty). Everything
++   that can fail comes before anything is freed: the global object's
++   reference is made first, then the host's init runs, and on a failure of
++   either the property is left the autoinit it was, so the next touch asks
++   again. The init must not change `p`'s properties, upstream's rule for
++   its own inits. */
++static int js_autoinit_host(JSContext *ctx, JSObject *p, JSAtom prop,
++                            JSProperty *pr, JSShapeProperty *prs)
++{
++    JSAutoInitHost *host = pr->u.init.opaque;
++    JSVarRef *var_ref = NULL;
++    JSValue val;
++
++    if (p->class_id == JS_CLASS_GLOBAL_OBJECT) {
++        var_ref = js_create_var_ref(ctx, FALSE);
++        if (!var_ref)
++            return -1;
++    }
++    val = host->init(js_autoinit_get_realm(pr), JS_MKPTR(JS_TAG_OBJECT, p),
++                     prop, host);
++    if (JS_IsException(val)) {
++        free_var_ref(ctx->rt, var_ref);
++        return -1;
++    }
++    js_autoinit_free(ctx->rt, pr);
++    prs->flags &= ~JS_PROP_TMASK;
++    if (var_ref) {
++        prs->flags |= JS_PROP_VARREF;
++        pr->u.var_ref = var_ref;
++        var_ref->value = val;
++        var_ref->is_const = !(prs->flags & JS_PROP_WRITABLE);
++    } else {
++        pr->u.value = val;
++    }
++    return 0;
++}
++
+ /* warning: 'prs' is reallocated after it */
+ static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
+                                JSProperty *pr, JSShapeProperty *prs)
+@@ -10647,6 +10691,8 @@
+ 
+     realm = js_autoinit_get_realm(pr);
+     id = js_autoinit_get_id(pr);
++    if (id == JS_AUTOINIT_ID_HOST)
++        return js_autoinit_host(ctx, p, prop, pr, prs);
+     func = js_autoinit_func_table[id];
+     /* 'func' shall not modify the object properties 'pr' */
+     val = func(realm, p, prop, pr->u.init.opaque);
+@@ -13591,13 +13637,36 @@
+     if (unlikely(!pr))
+         return -1;
+     pr->u.init.realm_and_id = (uintptr_t)JS_DupContext(ctx);
+-    assert((pr->u.init.realm_and_id & 3) == 0);
+-    assert(id <= 3);
++    assert((pr->u.init.realm_and_id & 7) == 0);
++    assert(id <= JS_AUTOINIT_ID_HOST);
+     pr->u.init.realm_and_id |= id;
+     pr->u.init.opaque = opaque;
+     return TRUE;
+ }
+ 
++/* os64: a property made by host->init on its first touch (see quickjs.h).
++   A property `obj` already has is refused, where upstream's own defines
++   abort. */
++int JS_DefineAutoInitHostProperty(JSContext *ctx, JSValueConst obj,
++                                  JSAtom prop, JSAutoInitHost *host,
++                                  int flags)
++{
++    JSProperty *pr;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
++        JS_ThrowTypeErrorNotAnObject(ctx);
++        return -1;
++    }
++    if (find_own_property(&pr, JS_VALUE_GET_OBJ(obj), prop)) {
++        JS_ThrowTypeErrorAtom(ctx, "property '%s' already exists", prop);
++        return -1;
++    }
++    if (JS_DefineAutoInitProperty(ctx, obj, prop, JS_AUTOINIT_ID_HOST,
++                                  host, flags) < 0)
++        return -1;
++    return 0;
++}
++
+ /* shortcut to add or redefine a new property value */
+ int JS_DefinePropertyValue(JSContext *ctx, JSValueConst this_obj,
+                            JSAtom prop, JSValue val, int flags)
+@@ -44419,17 +44488,31 @@
+         JSAtom atom = atoms[i].atom;
+         if (flags & JS_GPN_ENUM_ONLY) {
+             JSPropertyDescriptor desc;
++            JSShapeProperty *prs;
++            JSProperty *pr;
+             int res;
+ 
+-            /* Check if property is still enumerable */
+-            res = JS_GetOwnPropertyInternal(ctx, &desc, p, atom);
+-            if (res < 0)
+-                goto exception;
+-            if (!res)
+-                continue;
+-            js_free_desc(ctx, &desc);
+-            if (!(desc.flags & JS_PROP_ENUMERABLE))
+-                continue;
++            /* os64: a host autoinit, as it stands now (an earlier getter in
++               this walk may have deleted or made it), is enumerable as its
++               shape says, which reading its descriptor would make it to
++               learn: no flag of an autoinit changes while it is one, as
++               JS_DefineProperty makes it before redefining it */
++            prs = find_own_property(&pr, p, atom);
++            if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT &&
++                js_autoinit_get_id(pr) == JS_AUTOINIT_ID_HOST) {
++                if (!(prs->flags & JS_PROP_ENUMERABLE))
++                    continue;
++            } else {
++                /* Check if property is still enumerable */
++                res = JS_GetOwnPropertyInternal(ctx, &desc, p, atom);
++                if (res < 0)
++                    goto exception;
++                if (!res)
++                    continue;
++                js_free_desc(ctx, &desc);
++                if (!(desc.flags & JS_PROP_ENUMERABLE))
++                    continue;
++            }
+         }
+         switch(kind) {
+         default:
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1248,6 +1248,29 @@
+ int JS_DefinePropertyGetSet(JSContext *ctx, JSValueConst this_obj,
+                             JSAtom prop, JSValue getter, JSValue setter,
+                             int flags);
++/* os64: a property whose value the host makes the first time anything
++   asks for it: a get (Object.values and entries among them), a define, a
++   read of its descriptor, and, on the global object, a script that names
++   it, when that script starts. `in`, the name listings and for-in do not
++   ask, nor do Object.keys and JSON.stringify, which take its
++   enumerability from its flags; a delete removes it unasked. Until then
++   it costs a property slot and no allocation. `flags` are its JS_PROP_C_W_E. `host` is the host's and
++   is never freed by the engine, but the property points at it until it
++   is touched or freed, so it must outlive every context.
++   init runs in the context that defined the property, with `obj` and the
++   atom; it must not change `obj`'s properties. What it returns becomes
++   the property's value. An exception leaves the property as it was, to
++   ask again on the next touch. A property `obj` already has is refused
++   (TypeError, -1); 0 on success. */
++typedef struct JSAutoInitHost JSAutoInitHost;
++typedef JSValue JSAutoInitHostFunc(JSContext *ctx, JSValueConst obj,
++                                   JSAtom atom, JSAutoInitHost *host);
++struct JSAutoInitHost {
++    JSAutoInitHostFunc *init;
++};
++int JS_DefineAutoInitHostProperty(JSContext *ctx, JSValueConst obj,
++                                  JSAtom prop, JSAutoInitHost *host,
++                                  int flags);
+ void JS_SetOpaque(JSValue obj, void *opaque);
+ void *JS_GetOpaque(JSValueConst obj, JSClassID class_id);
+ void *JS_GetOpaque2(JSContext *ctx, JSValueConst obj, JSClassID class_id);
