@@ -3102,8 +3102,8 @@ eye, served: `tools/pages/frames-data-blob.html`.
 `src` or its `location`, runs the code in its document, and a string the
 code leaves becomes the frame's next document, as Chrome 159 and Firefox
 do; the frames-f3 kit's `F37_JS_DESIGN_STATE.md` is the design (rules R1
-to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37s.txt`
-(rows J to S, Firefox beside them) the record. A top-level `javascript:`
+to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37t.txt`
+(rows J to T, Firefox beside them) the record. A top-level `javascript:`
 address is unchanged (DECLINED.md).
 
 - **Who may ask.** The code runs only when the asker's origin is the
