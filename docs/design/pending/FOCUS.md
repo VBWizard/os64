@@ -595,7 +595,7 @@ the tree as it is now would leave those ancestors matching
 `:focus-within` with nothing focused (`test_dom_focus.inc`
 `dom_focus_within_chain_cases`). The same changes made while the element
 keeps the focus are answered at the focus step: when the document has
-moved beyond its focus bits (`os64_html_version_beyond_focus`), the step
+moved beyond its state bits (`os64_html_version_beyond_state`), the step
 records the chain again along the flat tree as it stands, the shared tail
 untouched and an unchanged chain not written
 (`dom_focus_within_flat_cases`). Chrome 159 keeps the chain it set at the
@@ -660,8 +660,9 @@ a DEBTS row).
 
 **A focus move restyles in place.** The bits move the document's version,
 which the readers that never read them must not take as a change. libhtml
-counts the version moves made by focus-bit changes alone, and
-`os64_html_version_beyond_focus` is the version less those: yonder's model
+counts the version moves made by changes of `OS64_HTML_STATE_USER_ACTION`
+bits alone, the focus's among them, and
+`os64_html_version_beyond_state` is the version less those: yonder's model
 of the page, libpage's reading and a frame's widget list key on it, so a
 focus move rebuilds none of them. The cascade updates, the shown tree is
 restyled in place (`flow_restyle_in_place`, PAINT when only paint moved),
@@ -673,7 +674,7 @@ hosts pin for a hundred `focus()` calls alternating between two fields
 `t_change_log_state`):
 
 - 0 layouts: each move's restyle is kept in the shown tree, the model is
-  never rebuilt, and the version beyond the focus does not move (with no
+  never rebuilt, and the version beyond the state does not move (with no
   author rule, the user agent's ring alone reads a moved bit);
 - the change log allocates nothing a move in steady state: libhtml keeps
   up to 32 plain change entries (no names, no node arrays) the log let go
@@ -903,7 +904,7 @@ and the restyle kept in the shown tree writes. The transitions' own cases
 for a focus move (f01 to f05) are owed at the merge-up and run there.
 
 *F2a.* § 5 both times; § 6's bits, the bare door, libgarb's split and the
-gate, version beyond focus and the restyle in place, the UA ring and the
+gate, version beyond state and the restyle in place, the UA ring and the
 ring on each piece of an inline; the window's own focus (j01 to j04: the
 loss built as j04's mirror, its capture owed, marked in
 `test_dom_focus.inc`); P3a's exception for the focused field deleted (its

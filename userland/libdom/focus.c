@@ -1105,8 +1105,8 @@ static bool style_now(os64_dom_t *dom, uint64_t *generation)
  * recorded again along the flat tree as it stands, which a slot, a slot's
  * name or an ancestor's new shadow root may have changed with no removal
  * of it (within_move: an unchanged chain writes nothing). All of it is
- * judged again only when the document moved beyond its focus bits or the
- * style moved (style_now), so a still page, or one whose focus alone
+ * judged again only when the document moved beyond its state bits or the
+ * style moved (style_now), so a still page, or one where only those bits
  * moved, costs a compare and the host's one number. */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome)
 {
@@ -1115,13 +1115,13 @@ os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome
     if (dom->focus_removed) return in_task(dom, "blur", (FocusTask){fixup_task, NULL}, ran, outcome);
     uint64_t style;
     bool keyed = style_now(dom, &style);
-    if (dom->focus_step_judged && os64_html_version_beyond_focus(dom->document) == dom->focus_step_version &&
+    if (dom->focus_step_judged && os64_html_version_beyond_state(dom->document) == dom->focus_step_version &&
         style == dom->focus_step_style)
         return outcome->status;
     const os64_html_node_t *now = d_focus_now(dom);
     bool keep = now == NULL || d_focusable(dom, now, false);
     /* Read after the asking, which may have made the style current. */
-    dom->focus_step_version = os64_html_version_beyond_focus(dom->document);
+    dom->focus_step_version = os64_html_version_beyond_state(dom->document);
     dom->focus_step_judged = keyed && style_now(dom, &dom->focus_step_style);
     if (keep && now != NULL) within_move(dom, now);
     if (keep) return outcome->status;
@@ -1140,7 +1140,7 @@ bool os64_dom_focus_step_owed(os64_dom_t *dom)
     if (dom == NULL || !d_delivery_active(dom)) return false;
     if (dom->focus_removed) return true;
     if (dom->focused == NULL) return false;
-    if (os64_html_version_beyond_focus(dom->document) != dom->focus_step_version) return true;
+    if (os64_html_version_beyond_state(dom->document) != dom->focus_step_version) return true;
     uint64_t style;
     return style_now(dom, &style) && (!dom->focus_step_judged || style != dom->focus_step_style);
 }

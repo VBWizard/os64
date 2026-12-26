@@ -2814,8 +2814,7 @@ int64_t os64_html_set_state(os64_html_document_t *doc, HNode *e, uint8_t state)
     if (e->state != state) {
         d_version_advance(d);
         uint8_t moved = (uint8_t)(e->state ^ state);
-        if ((moved & ~(OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)) == 0)
-            d->focus_moves++;
+        if ((moved & ~OS64_HTML_STATE_USER_ACTION) == 0) d->state_moves++;
         e->state = state;
         os64_html_change_t change = {.kind = OS64_HTML_CHANGE_STATE, .target = e, .state_moved = moved};
         log_change(d, &change);

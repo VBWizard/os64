@@ -107,31 +107,31 @@ static void t_change_log_state(void)
     check(live == start_live, "state: everything released");
 }
 
-/* THE VERSION BEYOND THE FOCUS (core.c os64_html_version_beyond_focus):
- * a STATE change whose moved bits are focus bits alone leaves it; one
- * that moves any other bit, mixed with focus bits or not, moves it, as a
- * touch does. */
-static void t_version_beyond_focus(void)
+/* THE VERSION BEYOND THE STATE (core.c os64_html_version_beyond_state):
+ * a STATE change whose moved bits are USER_ACTION's alone leaves it; one
+ * that moves any other bit, mixed with those or not, moves it, as a touch
+ * does. */
+static void t_version_beyond_state(void)
 {
     size_t start_live = live;
     os64_html_document_t *d = parse("<body><input id=a>");
     HNode *a = id_in(d, "a");
-    check(os64_html_version_beyond_focus(NULL) == 0, "beyond focus: no document answers zero");
-    uint64_t v = os64_html_version(d), b = os64_html_version_beyond_focus(d);
-    check(b == v, "beyond focus: a parsed document's equals its version");
-    os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN);
-    check(os64_html_version(d) == v + 1 && os64_html_version_beyond_focus(d) == b,
-          "beyond focus: the focus bits alone leave it");
+    check(os64_html_version_beyond_state(NULL) == 0, "beyond state: no document answers zero");
+    uint64_t v = os64_html_version(d), b = os64_html_version_beyond_state(d);
+    check(b == v, "beyond state: a parsed document's equals its version");
+    os64_html_set_state(d, a, OS64_HTML_STATE_USER_ACTION);
+    check(os64_html_version(d) == v + 1 && os64_html_version_beyond_state(d) == b,
+          "beyond state: the user action bits alone leave it");
     os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FULLSCREEN);
-    check(os64_html_version(d) == v + 2 && os64_html_version_beyond_focus(d) == b + 1,
-          "beyond focus: focus bits and the fullscreen bit moved together move it");
+    check(os64_html_version(d) == v + 2 && os64_html_version_beyond_state(d) == b + 1,
+          "beyond state: those bits and the fullscreen bit moved together move it");
     os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS);
-    check(os64_html_version_beyond_focus(d) == b + 2, "beyond focus: the fullscreen bit alone moves it");
+    check(os64_html_version_beyond_state(d) == b + 2, "beyond state: the fullscreen bit alone moves it");
     os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS);
-    check(os64_html_version(d) == v + 3, "beyond focus: bits set as they stand move nothing");
-    check(os64_html_touch(d, a) == 0 && os64_html_version_beyond_focus(d) == b + 3, "beyond focus: a touch moves it");
+    check(os64_html_version(d) == v + 3, "beyond state: bits set as they stand move nothing");
+    check(os64_html_touch(d, a) == 0 && os64_html_version_beyond_state(d) == b + 3, "beyond state: a touch moves it");
     os64_html_document_free(d);
-    check(live == start_live, "beyond focus: everything released");
+    check(live == start_live, "beyond state: everything released");
 }
 
 /* THE SPARES (dom.c log_let_go, log_spare_take): a plain entry the log

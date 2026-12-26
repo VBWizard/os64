@@ -695,11 +695,11 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
-/* The version less the moves a STATE change of the focus bits alone made
- * (FOCUS, FOCUS_VISIBLE, FOCUS_WITHIN): it moves with every other change,
+/* The version less the moves a STATE change of bits in
+ * OS64_HTML_STATE_USER_ACTION alone made: it moves with every other change,
  * so a reader that never reads those bits keeps what it derived while it
  * stands still. NULL answers zero. */
-uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc);
+uint64_t os64_html_version_beyond_state(const os64_html_document_t *doc);
 /* How many times any document of this program has been made or has moved
  * its version: one compare tells a reader holding many documents that none
  * of them has a version it has not seen. */
@@ -1095,9 +1095,11 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
 #define OS64_HTML_STATE_FOCUS         (1u << 1)
 #define OS64_HTML_STATE_FOCUS_VISIBLE (1u << 2)
 #define OS64_HTML_STATE_FOCUS_WITHIN  (1u << 3)
-#define OS64_HTML_STATE_ALL                                                                        \
-    (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE |          \
-     OS64_HTML_STATE_FOCUS_WITHIN)
+/* What a person's input moves and selectors alone read (Selectors 4's user
+ * action pseudo-classes). */
+#define OS64_HTML_STATE_USER_ACTION                                                                \
+    (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)
+#define OS64_HTML_STATE_ALL (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_USER_ACTION)
 int64_t os64_html_set_state(os64_html_document_t *doc, os64_html_node_t *element, uint8_t state);
 bool os64_html_custom_name(const char *name);
 

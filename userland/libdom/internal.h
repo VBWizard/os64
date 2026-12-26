@@ -1531,8 +1531,8 @@ struct os64_dom {
      * new chain in. */
     const os64_html_node_t **focus_chain, **focus_spare;
     size_t focus_chain_n, focus_chain_cap;
-    /* The document version beyond its focus bits
-     * (os64_html_version_beyond_focus) and the host's style generation the
+    /* The document version beyond its state bits
+     * (os64_html_version_beyond_state) and the host's style generation the
      * focus step last judged the focused element and recorded its chain
      * at; `focus_step_judged` false until a step has, or after a step that
      * had no generation to key on. */

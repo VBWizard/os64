@@ -533,7 +533,7 @@ typedef struct WebFonts {
     int32_t retried_width;
     // The table's character sets (WebFontSets), NULL in a frame's table
     // whose faces have no range. `chars` is the document `chars_doc` at its
-    // version beyond the focus bits `chars_version` (which change no
+    // version beyond the state bits `chars_version` (which change no
     // character), as the layout `chars_layout` began (webfonts_layout_now),
     // or the kept restyle of that document that came next (webfonts_chars):
     // a record's write may ask for another page's (diag_fonts), so all
@@ -1251,8 +1251,8 @@ typedef struct Page {
     // ITS RUN OF THE WIDGET LIST (forms_spans): g.fw[fw_first] onward,
     // `fw_count` long, holds its own widgets (`fw_own` of them) and its
     // frames', every widget of its tree being in it. `forms_doc_at` is a
-    // frame's document's version beyond the focus's state bits
-    // (os64_html_version_beyond_focus) when its controls were last counted
+    // frame's document's version beyond its state bits
+    // (os64_html_version_beyond_state) when its controls were last counted
     // (frame_forms_count): a layout that finds the same version and count
     // owes its widgets a place, not a build. `fw_place_owed` marks a frame
     // whose view or boxes moved since its widgets were placed
@@ -1549,8 +1549,8 @@ typedef struct Page {
     // borrows it; only page_clear ends it.
     yonder_diag_t *diag;
     uint64_t model_version, rendered_version, state_version;
-    // The document's version beyond the focus's state bits when its model
-    // was built (os64_html_version_beyond_focus; model_current), 0 for not
+    // The document's version beyond its state bits when its model
+    // was built (os64_html_version_beyond_state; model_current), 0 for not
     // known.
     uint64_t model_beyond;
     os64_html_document_t *plain;
@@ -7895,7 +7895,7 @@ static bool frame_model(Page *c)
     if (c->way.model == NULL)
         return false;
     c->model_version = os64_html_version(c->way.doc);
-    c->model_beyond = os64_html_version_beyond_focus(c->way.doc);
+    c->model_beyond = os64_html_version_beyond_state(c->way.doc);
     return true;
 }
 
@@ -8227,7 +8227,7 @@ static void frame_forms_moved(Page *c)
 // widgets, and those of the frames inside it, owed a place at the boxes of
 // its new tree. The list is built again only when its controls or its
 // frames' can have come, gone or moved in tree order: its document
-// changed (its version beyond the focus's state bits moved since the last
+// changed (its version beyond its state bits moved since the last
 // count) or its count did, in a frame that has controls, had some, or
 // holds a frame that has. A layout for what moved with the document
 // otherwise unchanged (a control's state: a person typing, a script
@@ -8237,7 +8237,7 @@ static void frame_forms_count(Page *c)
 {
     const os64_page_t *model = page_model(c);
     int32_t n = model != NULL ? os64_page_ncontrols(model) : 0;
-    uint64_t at = page_doc(c) != NULL ? os64_html_version_beyond_focus(page_doc(c)) : 0;
+    uint64_t at = page_doc(c) != NULL ? os64_html_version_beyond_state(page_doc(c)) : 0;
     if (page_root(c) == &g.page && (n != c->form_controls || at != c->forms_doc_at) &&
         (n > 0 || c->form_controls > 0 || frame_has_controls(c)))
         s_frame_forms_build = true;
@@ -9429,7 +9429,7 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     // after the rendering step has brought that tree to the DOM version.
     s_measuring.cascade = garb_cascade_retain(source.cascade) ? source.cascade : NULL;
     s_measuring.model_version = version;
-    s_measuring.model_beyond = os64_html_version_beyond_focus(doc);
+    s_measuring.model_beyond = os64_html_version_beyond_state(doc);
     s_measuring.reuse_sheets = &source;
     s_measuring.measuring = true;
     s_measuring.sheets = NULL;
@@ -16312,7 +16312,7 @@ static uint64_t s_webfonts_counted;
 // The document's characters (the table's `chars`), found once a layout:
 // its text nodes, but for those webfonts_undrawn holds. A restyle kept in
 // the shown tree, coming straight after the root layout that counted them,
-// counts them again only if the document moved beyond its focus bits: its
+// counts them again only if the document moved beyond its state bits: its
 // document is the shown tree's, alive since that tree was laid out, at or
 // before the layout that counted, so the pointer names the document the
 // count was made of, and a focus move kept that way walks nothing. Text a
@@ -16324,7 +16324,7 @@ static uint64_t s_webfonts_counted;
 static void webfonts_chars(WebFonts *t, const Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
-    uint64_t version = os64_html_version_beyond_focus(doc);
+    uint64_t version = os64_html_version_beyond_state(doc);
     uint64_t layout = webfonts_layout_now(t);
     if (t->chars_doc == doc && t->chars_version == version &&
         (t->chars_layout == layout || (s_webfonts_kept && t == &s_web && t->chars_layout + 1 == layout))) {
@@ -24844,7 +24844,7 @@ static bool model_current(const Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
     return os64_html_version(doc) == p->model_version ||
-           (p->model_beyond != 0 && os64_html_version_beyond_focus(doc) == p->model_beyond);
+           (p->model_beyond != 0 && os64_html_version_beyond_state(doc) == p->model_beyond);
 }
 
 // The model brought up to the tree's version, if scripts moved it: false
@@ -24867,7 +24867,7 @@ static bool page_model_refresh(Page *p)
     else
         p->plain_model = model;
     p->model_version = version;
-    p->model_beyond = os64_html_version_beyond_focus(page_doc(p));
+    p->model_beyond = os64_html_version_beyond_state(page_doc(p));
     os64_page_free(old);
     return true;
 }
@@ -33605,7 +33605,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     // window's own, beside libway's page, as page_doc() reads it.
     os64_page_t *model = os64_page_build(doc, g.stream.head.url, NULL, fresh.state);
     fresh.model_version = os64_html_version(doc);
-    fresh.model_beyond = os64_html_version_beyond_focus(doc);
+    fresh.model_beyond = os64_html_version_beyond_state(doc);
     // A picture's page and a sound's are pages like an HTML one (image_page,
     // media_page): what they show is fetched and their record kept as any
     // page's are.
