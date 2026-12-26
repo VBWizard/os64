@@ -232,6 +232,12 @@ bool os64_dom_blob_origin(os64_dom_t *dom, way_origin_t *out)
     return true;
 }
 
+bool d_blob_names(const os64_dom_blob_t *blob, const char *url)
+{
+    size_t length = without_fragment(url);
+    return url_is(blob, url_hash(url, length), url, length);
+}
+
 os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url)
 {
     way_origin_t as;

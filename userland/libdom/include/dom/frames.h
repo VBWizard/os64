@@ -393,6 +393,26 @@ bool os64_dom_births(os64_dom_t *, os64_js_outcome_t *outcome);
  * thread, any engine state, allocation-free. */
 uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element);
 
+/* A FRAME'S BLOB ADDRESS (BLOB_URLS.md § 1.3, IFRAME.md § data: and blob:
+ * frames). HTML takes the entry a blob: src names where the iframe is
+ * connected with it or given it while connected, inside the script's call,
+ * so an address revoked later in that script still loads. While the
+ * cluster has a hook, libdom takes it then, by whatever door the src
+ * arrived (a script's src or setAttribute, an element inserted, markup a
+ * script writes), as the blob origin of `holder`'s document
+ * (os64_dom_blob_origin), and keeps it for the iframe until the host takes
+ * it here, its src or srcdoc changes, the iframe leaves the document, the
+ * hook refuses it, a navigation of the frame or a document.open() in it
+ * unmarks the src, `holder`'s document is replaced by a kept window's
+ * arrival, or `holder` departs or closes. This hands the host that
+ * entry, a reference it releases, when it is the one `url` names (fragment
+ * apart), and lets it go and answers NULL when it is another; NULL too when
+ * libdom keeps none for the iframe: no blob: src, none found then, a
+ * srcdoc, or `holder` past WAY_FRAME_TREE_MAX kept entries or out of
+ * memory for one. A host answered NULL takes the address itself, late.
+ * Owner thread, any engine state, allocation-free. */
+os64_dom_blob_t *os64_dom_frame_blob_take(os64_dom_t *holder, const os64_html_node_t *element, const char *url);
+
 /* READERS: allocation-free, owner thread, no membership check (a pointer from
  * this cluster, before os64_dom_cluster_free). NULL in, NULL or 0 out. */
 uint64_t os64_dom_context_generation(const os64_dom_context_t *);
@@ -486,7 +506,12 @@ typedef struct {
  * navigation at its ask and starts it then; a source removed, replaced or
  * navigated after it voids nothing. `asked_us` is when the ask was
  * accepted on the host's now_us clock, the navigation's time origin
- * (CLOCKS.md § 5); 0 while the policy judges it at enqueue. */
+ * (CLOCKS.md § 5); 0 while the policy judges it at enqueue. `blob` is the
+ * entry `url` names when it is a blob: address the take found at the
+ * accepted ask, taken as the source's blob origin, else NULL: the request
+ * holds it until a later ask replaces it, the ask is cancelled or the
+ * context's request is freed, and lends it to `consume` for that call (a
+ * host that keeps it takes a hold of its own). */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;
@@ -496,6 +521,7 @@ typedef struct {
     os64_dom_frame_nav_snapshot_t snapshot;
     char url[OS64_DOM_URL_MAX];
     uint64_t asked_us;
+    os64_dom_blob_t *blob;
 } os64_dom_frame_nav_request_t;
 /* `snapshot` fills the activation, the policy inputs and the source's record
  * for an ask; `allow` answers it at enqueue and again at dispatch, when the
