@@ -1010,10 +1010,11 @@ values are the same and nothing is sent.
   A covered window's, and those of a frame scrolled out of view, are
   finished when they can be seen.
 - **That layout is no frame of the rule's**: its cost is charged to
-  neither half, so the half stays stopped by what stopped it. A frame's
-  own last layout, which stands for its cost before its first motion
-  frame, is this one as it is any other. It brings the page's CSS
-  animations to its time, as every layout does, and they stand there.
+  neither half, so a half stopped by an animation frame stays stopped by
+  it. Before the page's first one it counts as any other layout does (What
+  a page costs before its first animation frame, below), so a quick one
+  lets the layouts go. It brings the page's CSS animations to its time, as
+  every layout does, and they stand there.
 - **One that is refused** (no memory) is not asked for again for the tree
   on screen; the page's next layout finishes them, whatever it is for.
 - **A read in a script** (`getComputedStyle` after the write) answers the
@@ -1028,6 +1029,52 @@ values are the same and nothing is sent.
 
 Chrome has no such rule, so there is nothing of its to match but the
 events, which are the born-finished ones.
+
+#### What a page costs before its first animation frame
+
+Its layouts are judged by the **quickest** it has had since it arrived
+(`Page.least_ticks`, kept by `page_layout_least`, read by
+`motion_cost_us`), a frame of the page by its own. A page is slow to load
+because everything in it is laid out from nothing; what an animation asks
+for is a layout of what changed, and a hover's or a script's change is
+that too. It is a guess, and a hopeful one: a page let go whose animation
+frames are slow after all shows one slow frame, which stops it.
+
+An animation frame here is one of the layouts' half: a layout made for an
+animation. The ticks' half has no stand-in and is judged by its own frames
+alone, so a page whose animations have only ticked is still judged by its
+quickest layout for what would be laid out.
+
+| Before its first animation frame | The page |
+|---|---|
+| Its load was within the rule | moves |
+| Its load was over it, and nothing has been laid out since | stopped, the load's time named |
+| Then a layout within the rule: a hover's or a script's change, a resize, a zoom, a picture or a font that came, the one that finishes what a stopped page was moving | let go |
+| Then others, each over the rule | stopped, the quickest of them named |
+| Let go, or loaded within the rule, and then a slow layout | moves: the least never rises, so the page is let go once, and what stops it after that is an animation frame: one that is slow, or one that is refused |
+| Its first animation frame | judged by that frame, and by each after it; the page's refused is past every limit, and a frame's holds it still while the refusal stands |
+
+A layout is no measure of what an animation's will cost, and does not
+count, where:
+
+- it is **a script's read of a page or a frame still arriving**
+  (`measured_layout`): made on a copy to answer the script, and laid out
+  again to be shown, which counts. A read of one that is shown is the
+  layout it is next shown by, made early, and counts;
+- it was **kept in the shown tree** (`restyle_kept_shown`): the styles
+  are written into the tree that is there and nothing is laid out, a door
+  an animation's own layout does not take. A change that starts a
+  transition does not take it either (`FLOW_RESTYLE_MOTION`), so a hover
+  that fades is a layout that counts;
+- it was **refused**, or stopped partway: it was quick for not finishing;
+- it was a **frame's with no size**: it shows nothing.
+
+The page's layouts do not count for a frame in it, nor a frame's for the
+page: other documents, other animations.
+
+So on a page slow only to load, the first hover shows its end at once,
+judged before what its own layout costs is known, and the second fades.
+A CSS animation the load's cost held goes on from where its clock is.
 
 #### What a stopped page says
 
@@ -1071,8 +1118,8 @@ What the line names is what stopped the page:
 
 | What stopped it | The words after the colon |
 |---|---|
-| Its cost before its first animation frame, which is its last layout as a page: its load, a resize, a zoom, a picture or a font that came. A hover's or a script's change does not renew it (`say_laid_out`), so a page slow to load says this from its first hover on | `the layout took 300 ms, over 200` |
-| A frame's cost before its first animation frame: its last layout, whatever that was for | the same, on the record |
+| Its cost before its first animation frame: the quickest layout it has had, which is its load's until another counts | `the layout took 300 ms, over 200` |
+| A frame's cost before its first animation frame: the quickest of its own | the same, on the record |
 | An animation frame whose layout was measured | `a layout's frame took 412 ms, over 200` |
 | An animation frame that ticked, with the layouts ending none, or stopped by one that failed | `a tick's frame took 412 ms, over 200` |
 
@@ -1082,13 +1129,13 @@ stopped again says nothing until it has ended another.
 
 | It ends by | The layouts' half | The ticks' half | What the page says after |
 |---|---|---|---|
-| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | let go | stays stopped, if it was | what the ticks' half ended, or nothing |
+| A quick layout, before a first animation frame, of those that count (What a page costs before its first animation frame, above) | let go | stays stopped, if it was | what the ticks' half ended, or nothing |
 | A quick layout after an animation frame that cost too much | stays stopped | stays stopped | the same as before it: the page is stopped until it is left |
 | A quick tick's frame | — | there is none: stopped ticks make no frame (`ticks_run`), so it is stopped until the page is left | the same |
 | A reload, a navigation, Back, a frame's next document | starts over | starts over | nothing (`Motion`) |
 | Animations turned off | as it was | as it was | nothing; `off` on the record |
 | Animations turned on again | said again if it has been stopped throughout; one let go meanwhile has forgotten | the same | what the marks still say |
-| A zoom | judged by its layout, as by any of the page itself | stays stopped, if it was | as after any such layout. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
+| A zoom | let go by its layout if that is quick, as by any that counts | stays stopped, if it was | as after any such layout. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
 
 - **An ended transition nobody could see**, of an element scrolled away or
   hidden, is said too: telling those apart is a walk of the page at each
