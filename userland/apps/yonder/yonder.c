@@ -21096,8 +21096,8 @@ static const os64_html_node_t *button_target(const FormWidget *fw)
 }
 
 // A button pressed with no page scripts: a reset button resets its form,
-// any other submits it, each in its own document, the root's or a frame's
-// (form_send).
+// if it has one, any other submits it, each in its own document, the
+// root's or a frame's (form_send).
 static void button_clicked(os64_ui_widget_t *w, void *user)
 {
     if (s_pointer_replay) return;
@@ -21109,7 +21109,8 @@ static void button_clicked(os64_ui_widget_t *w, void *user)
     }
     const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     if (c != NULL && c->resets) {
-        form_reset(fw->page, c->form);
+        if (c->form >= 0)
+            form_reset(fw->page, c->form);
         return;
     }
     form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);
@@ -21535,7 +21536,10 @@ static bool form_sandbox_refuses(Page *p, bool quiet)
 static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
                          bool validated, bool quiet)
 {
-    if (form_sandbox_refuses(p, quiet))
+    // A control with no form has no submission to refuse: the model answers
+    // it below, and form_refusal_say decides whether that is said.
+    const os64_page_control_t *c = how == OS64_PAGE_ACTIVATE_FORM ? NULL : os64_page_control(page_model(p), control);
+    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))
         return;
     forms_flush();
     os64_page_what_t what = {how, control, 0, 0};
@@ -32843,8 +32847,9 @@ static bool input_holds(const InputHold *h)
 // the click's listeners and judges the button as the tree has it then. So
 // `button` is the node the click was at, found again by node after each
 // dispatch: a listener that disabled it, made it no submit or reset button,
-// or took it out of the tree leaves nothing to do, and one that put another
-// submit button before it changes nothing (the submitter is this one).
+// or took it out of the tree leaves nothing to do, as a button with no form
+// has nothing to do, and one that put another submit button before it
+// changes nothing (the submitter is this one).
 // Then its form's reset, or its submission validated before its submit
 // event, none in a sandbox without allow-forms (form_sandbox_refuses).
 // Nothing is done once `hold` says the document no longer stands for the
@@ -32853,7 +32858,7 @@ static void button_activate(Page *p, const os64_html_node_t *button, const Input
 {
     int32_t control = os64_page_control_for(page_model(p), button);
     const os64_page_control_t *c = os64_page_control(page_model(p), control);
-    if (c == NULL || c->disabled || (!c->resets && !c->submits))
+    if (c == NULL || c->disabled || (!c->resets && !c->submits) || control_form_in(p, control) == NULL)
         return;
     bool resets = c->resets, validated = false;
     if (!resets) {
@@ -32872,9 +32877,11 @@ static void button_activate(Page *p, const os64_html_node_t *button, const Input
         return;
     control = os64_page_control_for(page_model(p), button);
     c = os64_page_control(page_model(p), control);
-    if (c != NULL && resets)
+    if (c == NULL || c->form < 0)
+        return;
+    if (resets)
         form_reset(p, c->form);
-    else if (c != NULL)
+    else
         form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
 }
 
@@ -32885,10 +32892,13 @@ static void button_activate(Page *p, const os64_html_node_t *button, const Input
 // the Modern Web, positionless (a keyed IN_BUTTON's, mouse_event), which a
 // cancel ends, then that button's activation (button_activate). A form
 // that submits itself, having no submit button, has no click: its
-// validation and its submit, none in a sandbox without allow-forms
-// (form_sandbox_refuses), then what nobody cancelled goes through the door
-// (form_send_as), which also says why a form that would not submit did
-// not. A form that would not submit fires nothing.
+// validation and its submit, then what nobody cancelled goes through the
+// door (form_send_as), which also says why a form that would not submit
+// did not. A form that would not submit fires nothing. A sandbox without
+// allow-forms refuses the submission alone (form_sandbox_refuses), before
+// it is validated: the button hears its click there, and one its listener
+// made a reset button resets (kit frames-f3/click c4_sbx.html); the door
+// says the sandbox's refusal there, for a form that would not submit too.
 static void implicit_run(Page *p, const Input *in)
 {
     const InputHold hold = input_hold(p, in->doc);
@@ -32899,8 +32909,6 @@ static void implicit_run(Page *p, const Input *in)
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
     bool validated = false;
     if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {
-        if (form_sandbox_refuses(p, false))
-            return;
         const os64_page_control_t *button = os64_page_control(page_model(p), submitter);
         if (button != NULL) {
             // From the click on, the submission is that button's own
@@ -32921,7 +32929,7 @@ static void implicit_run(Page *p, const Input *in)
             activating_let_go(NULL);
             return;
         }
-        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
+        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
             !input_holds(&hold))
             return;
         control = os64_page_control_for(page_model(p), in->node);

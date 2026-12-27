@@ -734,6 +734,7 @@ static void update_advance(void)
         {"body:has(:hover) q{margin:0}",OS64_HTML_STATE_HOVER,false,"inside :has()"},
         {"p:nth-child(1 of :hover){margin:0}",OS64_HTML_STATE_HOVER,false,"counted by of S"},
         {"::slotted(p):hover{margin:0} ::slotted(p:hover){margin:0}",OS64_HTML_STATE_HOVER,false,"in ::slotted()"},
+        {"slot:hover::slotted(p){margin:0}",OS64_HTML_STATE_HOVER,false,"at the slot of a ::slotted()"},
         {"@media print{p:hover{margin:0}}",OS64_HTML_STATE_HOVER,true,"a rule whose media does not match"},
     };
     for(size_t i=0;i<sizeof(kStates)/sizeof(kStates[0]);i++) {
@@ -2127,6 +2128,14 @@ static void update_state_gate(void)
                 st_set(&r,forms[f].turn,kinds[b].bit);
                 rd_end(&r,said,reads?forms[f].marked:ring,reads?forms[f].yes:NULL,-1);
             }
+            // Both bits are read left of a combinator, at elements told
+            // apart by class: each bit asks its own readers, so one that
+            // moves where the other's reader passes reaches nothing.
+            snprintf(css,sizeof(css),".row:%s label{color:red}.nope:%s label{color:blue}",n,kinds[b].name);
+            snprintf(said,sizeof(said),"state gate: %s, the bit of :%s",css,kinds[b].name);
+            rd_begin(&r,css,ST_FORM);
+            st_set(&r,"row",kinds[b].bit);
+            rd_end(&r,said,own?3:ring,own?"row l a":NULL,-1);
         }
     update_check(live==baseline,"state gate: the fixtures release what they hold");
 }

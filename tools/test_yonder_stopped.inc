@@ -256,6 +256,38 @@ static void stopped_read_case(bool framed, bool stopped) {
     st_close();
 }
 
+/* A listener that starts the next transition at each end goes round for as
+ * long as the page is open, and is held to the display: each frame sends
+ * one round's events and makes one layout for it, and a turn between two
+ * frames makes none. */
+static void stopped_chain_case(bool framed) {
+    StPage t;
+    st_open(&t,HV_MODERN,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_stop(&t,ST_BY_FRAME);
+    char code[300];
+    snprintf(code,sizeof(code),"var d=%s,x=d.getElementById('x');"
+             "x.addEventListener('transitionend',()=>x.classList.toggle('on'));x.className='on';",
+             framed ? "document.querySelector('iframe').contentWindow.document" : "document");
+    bool ran=frames_js(code), one=true, none=true;
+    for (int i=0;i<4;i++) st_pass(&t);
+    for (int i=0;i<12;i++) {
+        uint64_t laid=geometry_layout_total;
+        uint32_t was=st_back(&t);
+        st_pass(&t);
+        one=one && geometry_layout_total==laid+1 && st_back(&t)==(was==ST_RED ? ST_BLUE : ST_RED);
+        laid=geometry_layout_total;
+        now_ms+=8;
+        (void)turns_pass();
+        frames_resources();
+        (void)frames_lay_all();
+        none=none && geometry_layout_total==laid;
+    }
+    st_check(&t,ran && one,"a chain of ends makes one layout a display frame");
+    st_check(&t,none,"and none between two of them");
+    st_close();
+}
+
 /* The layout that finishes them refused: it is asked for once, and the
  * page keeps what it shows until its next layout, which finishes them. And
  * a covered window waits until it can be seen. */
@@ -302,6 +334,7 @@ static void stopped_cases(void) {
     for (int framed=0;framed<(s_frames_switch ? 2 : 1);framed++) {
         stopped_read_case(framed!=0,true);
         stopped_read_case(framed!=0,false);
+        stopped_chain_case(framed!=0);
     }
     s_animations=was_animations;
 }

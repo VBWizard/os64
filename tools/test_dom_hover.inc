@@ -104,9 +104,11 @@ static void dom_hover_rows_cases(void)
     dom_script(&f, "is(A()+' '+H(),'html,body,dis html,body,dis','a disabled button matches both')", "active: a disabled button");
     pointer_send(&f, "dis", OS64_DOM_POINTER_UP, 0, 0);
     pointer_send(&f, "lab", OS64_DOM_POINTER_DOWN, 0, 1);
-    dom_script(&f, "is(A(),'html,body,lab,cb','a label brings its control')", "active: a label's control");
+    dom_script(&f, "is(A(),'html,body,lab,cb','a label brings its control');"
+                   "$('lab').onpointercancel=e=>{globalThis.C='seen '+A()}", "active: a label's control");
     pointer_send(&f, "lab", OS64_DOM_POINTER_CANCEL, 0, 0);
-    dom_script(&f, "is(A()+H(),'','a cancel ends both')", "active: a cancel");
+    dom_script(&f, "is(C,'seen ','gone before pointercancel');is(A()+H(),'','a cancel ends both');"
+                   "$('lab').onpointercancel=null", "active: a cancel");
 
     /* Capture: hover follows the pointer events' target. */
     dom_script(&f, "$('leaf').onpointerdown=e=>$('leaf').setPointerCapture(1)", "hover: capture set");
