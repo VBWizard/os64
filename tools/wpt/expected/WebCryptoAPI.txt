@@ -21807,6 +21807,34 @@ wrapKey_unwrapKey/wrapKey_unwrapKey.https.any.html	Can wrap and unwrap ECDSA pub
 wrapKey_unwrapKey/wrapKey_unwrapKey.https.any.html	Can wrap and unwrap ECDSA public key keys using spki and AES-CBC
 wrapKey_unwrapKey/wrapKey_unwrapKey.https.any.html	Can wrap and unwrap ECDSA public key keys using spki and AES-CTR
 wrapKey_unwrapKey/wrapKey_unwrapKey.https.any.html	Can wrap and unwrap ECDSA public key keys using spki and AES-GCM
+# WEB_CRYPTO.md § A key in a message: a CryptoKey through structuredClone.
+# Each fails with the switch off.
+serialization/aes-cbc.https.any.html	serialization test {length: 128, name: AES-CBC}
+serialization/aes-cbc.https.any.html	serialization test {length: 192, name: AES-CBC}
+serialization/aes-cbc.https.any.html	serialization test {length: 256, name: AES-CBC}
+serialization/aes-ctr.https.any.html	serialization test {length: 128, name: AES-CTR}
+serialization/aes-ctr.https.any.html	serialization test {length: 192, name: AES-CTR}
+serialization/aes-ctr.https.any.html	serialization test {length: 256, name: AES-CTR}
+serialization/aes-gcm.https.any.html	serialization test {length: 128, name: AES-GCM}
+serialization/aes-gcm.https.any.html	serialization test {length: 192, name: AES-GCM}
+serialization/aes-gcm.https.any.html	serialization test {length: 256, name: AES-GCM}
+serialization/aes-kw.https.any.html	serialization test {length: 128, name: AES-KW}
+serialization/aes-kw.https.any.html	serialization test {length: 192, name: AES-KW}
+serialization/aes-kw.https.any.html	serialization test {length: 256, name: AES-KW}
+serialization/ecdh.https.any.html	serialization test {name: ECDH, namedCurve: P-256}
+serialization/ecdh.https.any.html	serialization test {name: ECDH, namedCurve: P-384}
+serialization/ecdh.https.any.html	serialization test {name: ECDH, namedCurve: P-521}
+serialization/ecdsa.https.any.html	serialization test {name: ECDSA, namedCurve: P-256}
+serialization/ecdsa.https.any.html	serialization test {name: ECDSA, namedCurve: P-384}
+serialization/ecdsa.https.any.html	serialization test {name: ECDSA, namedCurve: P-521}
+serialization/hmac.https.any.html	serialization test {hash: SHA-1, length: 160, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-1, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-256, length: 256, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-256, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-384, length: 384, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-384, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-512, length: 512, name: HMAC}
+serialization/hmac.https.any.html	serialization test {hash: SHA-512, name: HMAC}
 
 [excluded]
 algorithm-discards-context.https.window.html	frames, which this browser does not have (IFRAME.md)
@@ -21906,17 +21934,10 @@ secure-curves/import_export/okp_importKey_failures_X448.https.any.html	Ed25519, 
 secure-curves/serialization/ed448.https.any.html	Ed25519, X25519 and the curve448 algorithms, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)
 secure-curves/serialization/x448.https.any.html	Ed25519, X25519 and the curve448 algorithms, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)
 secure-curves/sign_verify/eddsa_curve448.https.any.html	Ed25519, X25519 and the curve448 algorithms, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)
-serialization/aes-cbc.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
-serialization/aes-ctr.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
-serialization/aes-gcm.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
-serialization/aes-kw.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
-serialization/ecdh.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
-serialization/ecdsa.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
 serialization/ed25519.https.any.html	Ed25519, X25519 and the curve448 algorithms, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)
-serialization/hmac.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
-serialization/rsa-oaep.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
+serialization/rsa-oaep.https.any.html	the RSA family, WEB_CRYPTO.md's tier 3c
 serialization/rsa-pss.https.any.html	RSA-PSS, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)
-serialization/rsassa-pkcs1-v1_5.https.any.html	a CryptoKey's structured clone (WEB_CRYPTO.md § 5; DEBTS)
+serialization/rsassa-pkcs1-v1_5.https.any.html	the RSA family, WEB_CRYPTO.md's tier 3c
 serialization/x25519.https.any.html	Ed25519, X25519 and the curve448 algorithms, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)
 sharedarraybuffer.https.any.html	a shared WebAssembly.Memory, which this browser does not have
 sign_verify/eddsa_curve25519.https.any.html	Ed25519, X25519 and the curve448 algorithms, outside WEB_CRYPTO.md's tiers (ruled; DEBTS)

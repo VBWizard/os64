@@ -863,7 +863,10 @@ static JSValue usage_array(JSContext *ctx, uint32_t usages)
     uint32_t at = 0;
     for (int i = 0; i < USAGE_COUNT && !JS_IsException(array); i++) {
         if (!(usages & (1u << i))) continue;
-        if (JS_DefinePropertyValueUint32(ctx, array, at++, JS_NewString(ctx, kUsages[i]), JS_PROP_C_W_E) < 0) {
+        /* A string the engine had no memory for is asked about here: the
+         * define would store the exception itself as the element. */
+        JSValue name = JS_NewString(ctx, kUsages[i]);
+        if (JS_IsException(name) || JS_DefinePropertyValueUint32(ctx, array, at++, name, JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, array);
             array = JS_EXCEPTION;
         }
@@ -920,6 +923,90 @@ static JSValue key_make(JSContext *ctx, const DKey *shape)
         return JS_EXCEPTION;
     }
     return key;
+}
+
+/* ── A key in a structured clone (WEB_CRYPTO.md § A key in a message) ─── */
+
+/* DKeyType's three keys, by its number. */
+static const char *const kKeyTypes[] = {NULL, kSecret, kPublic, kPrivate};
+
+bool d_crypto_key_get(JSValueConst value, DKeyShape *shape, const uint8_t **material, size_t *length)
+{
+    const DKey *k = JS_GetOpaque(value, os64_js_class_id(&key_slot));
+    if (k == NULL) return false;
+    *shape = (DKeyShape){.type = k->type == kSecret ? D_KEY_SECRET : k->type == kPublic ? D_KEY_PUBLIC : D_KEY_PRIVATE,
+                         .alg = (uint8_t)k->alg, .hash = k->alg == SUBTLE_ALG_HMAC ? (uint8_t)k->hash : 0,
+                         .curve = is_ec(k->alg) ? (uint8_t)k->curve : 0, .extractable = k->extractable,
+                         .bits = k->bits, .usages = k->usages};
+    *material = k->material;
+    *length = k->bytes;
+    return true;
+}
+
+JSValue d_crypto_key_new(JSContext *ctx, const DKeyShape *shape, uint8_t *material, size_t length)
+{
+    DKey key = {.type = kKeyTypes[shape->type], .alg = (subtle_alg_t)shape->alg,
+                .hash = shape->alg == SUBTLE_ALG_HMAC ? (subtle_alg_t)shape->hash : SUBTLE_ALG_COUNT,
+                .curve = (subtle_curve_t)shape->curve, .bits = shape->bits, .material = material, .bytes = length,
+                .extractable = shape->extractable, .usages = shape->usages};
+    return key_make(ctx, &key);
+}
+
+/* The rules the import and generate steps hold a key to, in one
+ * place for a key that comes from neither: what a key made here can never
+ * be, a key told to us is not either. */
+bool d_crypto_key_shape_ok(const DKeyShape *shape, size_t *length)
+{
+    subtle_alg_t alg = (subtle_alg_t)shape->alg;
+    if (is_ec(alg)) {
+        bool private_key = shape->type == D_KEY_PRIVATE;
+        if (!private_key && shape->type != D_KEY_PUBLIC) return false;
+        if (shape->usages & ~ec_usages(alg, private_key)) return false;
+        /* A public key may carry none: ECDH's never carries any. */
+        if (private_key && shape->usages == 0) return false;
+        size_t size = subtle_ec_size((subtle_curve_t)shape->curve);
+        *length = (private_key ? size : 0) + 1 + 2 * size;
+        return true;
+    }
+    if (shape->type != D_KEY_SECRET || shape->usages == 0 || (shape->usages & ~usages_allowed(alg))) return false;
+    if (is_kdf(alg)) {
+        if (shape->extractable || shape->bits % 8 != 0) return false;
+    } else if (alg == SUBTLE_ALG_HMAC) {
+        if (shape->bits == 0) return false;
+    } else if (shape->bits % 8 != 0 || !subtle_aes_key_length_ok(shape->bits / 8)) {
+        return false;
+    }
+    *length = ((size_t)shape->bits + 7) / 8;
+    return true;
+}
+
+/* A POINT OFF ITS CURVE IS NOT REFUSED HERE. The check costs 56 us for
+ * P-256 and 400 us for P-521 on the development machine, and a message may
+ * hold more than a hundred thousand P-521 keys: the better part of a minute
+ * before its receiver ran. A key made here has a checked point, so only a
+ * forged pack holds another, and each use of a point stands up to one: ECDH
+ * checks the other party's (OperationError), ECDSA's verify checks its own
+ * (it answers false), and an export gives back the bytes the pack held. A
+ * private key's scalar is checked, because the multiplies assume it
+ * (subtle_ecdh) and the comparison costs nothing beside the copy. */
+bool d_crypto_key_material_ok(const DKeyShape *shape, const uint8_t *material)
+{
+    if (is_ec((subtle_alg_t)shape->alg)) {
+        subtle_curve_t curve = (subtle_curve_t)shape->curve;
+        bool private_key = shape->type == D_KEY_PRIVATE;
+        if (private_key && !subtle_ec_scalar_ok(curve, material)) return false;
+        return material[private_key ? subtle_ec_size(curve) : 0] == 0x04;
+    }
+    /* The bits past an HMAC key's last are zero (DKey). */
+    unsigned tail = shape->bits % 8;
+    return tail == 0 || (material[shape->bits / 8] & (0xff >> tail)) == 0;
+}
+
+void d_crypto_key_wipe(JSRuntime *rt, uint8_t *material, size_t length)
+{
+    if (material == NULL) return;
+    wipe(material, length);
+    js_free_rt(rt, material);
 }
 
 /* A new secret CryptoKey: key_make's, for the algorithms whose keys are
