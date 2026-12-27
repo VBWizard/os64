@@ -478,8 +478,9 @@ static void invoke_prefix(JSContext *ctx, DTrustedKind kind)
             if (text != NULL) {
                 os64_memcpy(text, before, lead);
                 os64_memcpy(text + lead, was, length);
-                (void)JS_DefinePropertyValue(ctx, error, atom, JS_NewStringLen(ctx, text, lead + length),
-                                             JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+                JSValue longer = JS_NewStringLen(ctx, text, lead + length);
+                if (!JS_IsException(longer))
+                    (void)JS_DefinePropertyValue(ctx, error, atom, longer, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
                 js_free(ctx, text);
             }
             if (was != NULL) JS_FreeCString(ctx, was);

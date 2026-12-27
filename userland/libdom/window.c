@@ -2465,8 +2465,8 @@ static bool type_named(const char *value, size_t length, const char *word)
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return OS64_DOM_SCRIPT_NONE;
-    const os64_html_attr_t *type = os64_html_attr(node, "type");
-    const os64_html_attr_t *language = type == NULL ? os64_html_attr(node, "language") : NULL;
+    const os64_html_attr_t *type = os64_html_attr_ns(node, NULL, "type");
+    const os64_html_attr_t *language = type == NULL ? os64_html_attr_ns(node, NULL, "language") : NULL;
     const char *value = type != NULL ? type->value : language != NULL ? language->value : NULL;
     if (value == NULL || value[0] == '\0') return OS64_DOM_SCRIPT_CLASSIC;
     size_t length = os64_strlen(value);
@@ -2526,7 +2526,7 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
     if (html_element(node, OS64_HTML_TAG_SCRIPT) && os64_html_node_document(node) != dom->document->document &&
         (owned || (dom->cluster != NULL && d_owner(dom, node) != NULL))) {
         if (os64_dom_script_kind(node) == OS64_DOM_SCRIPT_NONE || !d_connected(node) ||
-            script_empty(node, os64_html_attr(node, "src") != NULL))
+            script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL))
             return -1;
         (void)d_script_mark(dom, node);
         return 0;
@@ -2640,10 +2640,10 @@ static bool script_empty(const os64_html_node_t *script, bool src)
 bool os64_dom_script_parsed(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return false;
-    if (os64_html_attr(node, "async") == NULL)
+    if (os64_html_attr_ns(node, NULL, "async") == NULL)
         os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_FORCE_ASYNC));
     return os64_dom_script_kind(node) != OS64_DOM_SCRIPT_NONE &&
-        !script_empty(node, os64_html_attr(node, "src") != NULL);
+        !script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL);
 }
 
 /* A script its parser has not handed over: it is still being read, or its
@@ -2833,34 +2833,48 @@ const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *
  * run, `text` when a policy answered one, is what is empty or not. */
 static bool judged_empty(const os64_html_node_t *script, const char *text, size_t length)
 {
-    bool src = os64_html_attr(script, "src") != NULL;
+    bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
     return text != NULL ? !src && length == 0 : script_empty(script, src);
 }
 
-/* One script of a window's document, connected and unstarted: judged where
- * the document asks about its text (TRUSTED_TYPES.md § 5.10), marked started, handed to the host, and run here when the host answers
- * RUN. A refused one is left unmarked, so connecting it again asks again.
+bool d_script_to_run(const os64_dom_t *dom, const os64_html_node_t *script, const char *text, size_t length)
+{
+    return os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE && !judged_empty(script, text, length) &&
+        !dom->closed && os64_html_node_document(script) == dom->document->document && d_connected(script);
+}
+
+/* One connected and unstarted script: judged where its document asks about
+ * its text (TRUSTED_TYPES.md § 5.10), marked started, and in a window's
+ * document handed to the host, and run here when the host answers RUN. A
+ * refused one is left unmarked, so connecting it again asks again; but one
+ * with a `src` runs what that names, whatever its text was answered.
  *
- * The check may have run a default policy, so the script is looked at anew
- * after it: one no longer in a window's tree is left alone, one in another
- * window's now is prepared in that window, whose document is not asked
- * again, and one the policy connected again, which that connect marked and
- * ran, runs again here; all as in Chrome (`chrome_hand_during.txt`). What
- * was asked about once runs once for each answer. */
+ * The check may have run a default policy, so all there is to know of the
+ * script is read after it: one no longer connected, or of no script type by
+ * now, is left alone, one in another document now is prepared in that one,
+ * which is not asked again, and one the policy connected again, which that
+ * connect marked and ran, runs again here; all as in Chrome
+ * (`chrome_hand_during.txt`, `chrome_hand_moves.txt`). What was asked about
+ * once runs once for each answer. */
 static int script_prepare(os64_dom_t *owner, const os64_html_node_t *script)
 {
     char *text;
     size_t length = 0;
     int judged = d_script_judged(owner, script, &text, &length);
-    if (judged <= 0) return judged;
+    bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
+    if (judged < 0 || (judged == 0 && !src)) return judged;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
     owner = d_owner(owner, script);
-    if (kind == OS64_DOM_SCRIPT_NONE || judged_empty(script, text, length) || !d_in_window_tree(owner, script) ||
-        d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
+    bool passed = kind == OS64_DOM_SCRIPT_NONE || !d_connected(script) || judged_empty(script, text, length);
+    bool windowed = !passed && d_in_window_tree(owner, script), refused = windowed && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS);
+    if (!windowed || refused) {
         os64_free(text);
+        /* Started and never offered: HTML's "prepare the script element"
+         * returns when scripting is disabled for the document. */
+        if (!passed && d_script_mark(owner, script) == 1 && refused)
+            d_sandbox_refused(owner, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");
         return 0;
     }
-    bool src = os64_html_attr(script, "src") != NULL;
     DScriptPrepared prepared = {owner->script_prepared, script, text, length};
     owner->script_prepared = &prepared;
     os64_dom_script_answer_t answer = OS64_DOM_SCRIPT_TAKEN;
@@ -2894,9 +2908,10 @@ static int script_prepare(os64_dom_t *owner, const os64_html_node_t *script)
  * as it stands when its turn comes, so one an earlier script took out of
  * the window's tree is not marked and does not run, and one it moved and
  * ran in its own verb is already marked. Connected to a document with no
- * window, a script is marked started and runs nowhere, then or after it is
- * moved into the page (HTML's "prepare the script element": scripting is
- * disabled for it). A script with no `src` and no text is neither marked
+ * window, a script's text is judged where that document asks, as in Chrome
+ * (`chrome_hand_documents.txt`), and it is marked started and runs nowhere,
+ * then or after it is moved into the page (HTML's "prepare the script
+ * element": scripting is disabled for it). A script with no `src` and no text is neither marked
  * nor told (script_empty), nor is one its parser holds (script_held), nor
  * one of no script type, though its text is judged where the document asks
  * (script_prepare). */
@@ -2908,28 +2923,12 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
         os64_dom_t *owner = d_owner(dom, script);
         /* One with no text is asked about too, when it had one no sink took
          * away, and runs what is answered. */
-        if (!d_trusted_asks(owner) && script_empty(script, os64_html_attr(script, "src") != NULL)) continue;
+        if (!d_trusted_asks(owner) && script_empty(script, os64_html_attr_ns(script, NULL, "src") != NULL)) continue;
         bool runs = os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE;
-        if (!d_in_window_tree(owner, script)) {
-            if (d_connected(script)) {
-                /* Its text is asked about all the same, and one refused is
-                 * not started, as in Chrome (`chrome_hand_documents.txt`). */
-                char *text;
-                size_t length;
-                int judged = d_script_judged(owner, script, &text, &length);
-                bool empty = judged_empty(script, text, length);
-                os64_free(text);
-                if (judged < 0) return -1;
-                if (runs && !empty && judged > 0 && !d_in_window_tree(d_owner(dom, script), script) && d_connected(script))
-                    (void)d_script_mark(d_owner(dom, script), script);
-            }
-        } else if (d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
-            /* Started and never offered: HTML's "prepare the script
-             * element" returns when scripting is disabled for the
-             * document. */
+        if (d_in_window_tree(owner, script) && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
             if (runs && d_script_mark(owner, script) == 1)
                 d_sandbox_refused(owner, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");
-        } else if ((runs || d_trusted_asks(owner)) && script_prepare(owner, script) < 0) {
+        } else if (d_connected(script) && (runs || d_trusted_asks(owner)) && script_prepare(owner, script) < 0) {
             return -1;
         }
     }

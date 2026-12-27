@@ -358,6 +358,39 @@ tt_hand_slots.html (chrome_hand_slots.txt; modes none, req)
     crashes at Node's setter called on a script with null, undefined or
     nothing, so those steps are left out.
 
+tt_hand_several.html (chrome_hand_several.txt; modes none, req)
+    One change that adds or takes several nodes of a script's text, each way
+    there is to make one (several): the whole new text is asked about, and
+    nothing is asked where the text ends as it was. Which attributes of a
+    <meta> make it a policy or a refresh (meta), and which of a script make
+    it a file's or decide its type (load): those in no namespace, and no
+    other. An element's own Attr set on it again is asked about and the
+    answer dropped.
+
+tt_hand_moves.html (chrome_hand_moves.txt; mode req)
+    What tt_hand_during.html leaves out of what a default policy may do to
+    the thing it is asked about: the element put in another document, in one
+    with no window, taken out, or its frame removed, at each sink (sinks,
+    attributes); a script changed at its prepare, in a window's document and
+    in one with no window (scripts); a write's parser and a javascript:
+    address's frame (addresses). ?which= gives one section's rows.
+    tt_hand_ran.js logs that it ran, late, so that its row comes in one
+    order.
+
+tt_hand_parsed.html, tt_hand_parsed_f.html (chrome_hand_parsed.txt; mode req)
+    A script changed between two pieces of its own arrival (tt_serve.py's
+    PAUSE), and what the default policy asked about it may do to it. The
+    rows are held by tools/test_yonder_scripts_host.c's loop_script_changed,
+    which hands a page over in pieces, and not by the replay.
+    tt_hand_ran_now.js logs that it ran at once.
+
+tt_hand_where.html, tt_hand_where_f.html (chrome_hand_where.txt; mode req)
+    Where a violation and a reported error say they come from, with the
+    script of one window (tt_hand_where.js, tt_hand_where_f.js) at a sink of
+    another: the file the running script came from, without its query
+    (tt_hand_where_q.js), nothing for code compiled from a string, and the
+    event at the deciding document.
+
 
 tt_html_*.html and chrome_html_*.txt
 ------------------------------------

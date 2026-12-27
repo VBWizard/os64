@@ -2488,9 +2488,12 @@ const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *
 bool os64_dom_script_asks(const os64_dom_t *dom, const os64_html_node_t *script);
 /* Asked before code the host holds as text runs in this document, as one
  * task: with `script` NULL a `javascript:` address's (`source`, decoded;
- * TRUSTED_TYPES.md § 5.6), else the text of a started script
- * os64_dom_script_asks was true for, which a refusal leaves unstarted. The
- * answer is whether it runs.
+ * TRUSTED_TYPES.md § 5.6), else the text of a script the document's parser
+ * handed over and os64_dom_script_asks was true for. The answer is whether
+ * it runs. Such a script is left unstarted whatever the answer, unless what
+ * the policy did started it; the answer is false as well when it is no
+ * longer connected in this document or no longer of a script type, and the
+ * host reads again its `src` and its kind, then starts it.
  * `*text` is what runs instead, os64_malloc'd and the caller's, `*length`
  * bytes ending in a NUL, or NULL for the source as it was. False when the
  * document's policies refuse it, its default policy throws, or the task

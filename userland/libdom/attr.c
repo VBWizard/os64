@@ -792,9 +792,10 @@ static JSValue attribute_node_set(os64_dom_t *dom, JSContext *ctx, const os64_ht
 
 /* setAttributeNode(attr), setAttributeNodeNS, setNamedItem and
  * setNamedItemNS (DOM § 4.9, "set an attribute"). An Attr whose name the
- * Trusted Types table has is a sink, its text judged first, one already on
- * this element too (TRUSTED_TYPES.md § 3.1, row 12): what is judged is what
- * is set, and everything about the Attr and the element is read after. */
+ * Trusted Types table has is a sink, its text judged first: what is judged
+ * is what is set, and everything about the Attr and the element is read
+ * after. One already on this element is asked about too, and what the
+ * policy answers is dropped, as in Chrome (chrome_hand_several.txt). */
 static JSValue set_attribute_node(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
                                   JSValueConst value, const DTrustedSink *sink)
 {

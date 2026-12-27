@@ -2702,6 +2702,11 @@ void d_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
 os64_js_status_t d_task_finish(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
+/* Whether a script `dom`'s parser handed over is still one to run there
+ * now that its text has been judged, `text` (or NULL for its own) being
+ * what would run: of a script type, connected, in `dom`'s document, and
+ * with a `src` or a text. */
+bool d_script_to_run(const os64_dom_t *dom, const os64_html_node_t *script, const char *text, size_t length);
 /* The scripts a parse made under `root` marked started, those in its shadow
  * roots and, with `templates`, in its templates' contents too: a fragment's
  * parse takes both (innerHTML's scripts never run), and DOMParser's leaves

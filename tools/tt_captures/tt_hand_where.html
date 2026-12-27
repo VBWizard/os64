@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt where a violation was made capture</title></head><body>
+<iframe id="A" src="/req/tt_hand_where_f.html?A"></iframe>
+<iframe id="B" src="/req/tt_hand_where_f.html?B"></iframe>
+<iframe id="C" src="/none/tt_hand_where_f.html?C"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script src="tt_hand_mark.js"></script>
+<script src="tt_hand_where.js"></script>
+<script>
+// Script of one window at a sink of another's: which document hears the
+// violation, and what the event says of where it was made. The page and its
+// frames each have an inline function (`inl`), one from a script of their
+// own (`ext`, at another number of scripts loaded in each), and no default
+// policy. Then the same of an error one window's script gives another's
+// reportError.
+function inl(d) { d.body.setAttribute('onclick', 'x'); }
+var Q = "found(function (d) { d.body.setAttribute('onclick', 'q'); });";
+(function () {
+    // The line and the column are of the steps within one window: another's
+    // sink is told the same ones.
+    var S = TTS, step, placed, within = true, mode = location.pathname.split('/')[1];
+    var P = trustedTypes.createPolicy('hand', {createScript: function (s) { return s; }, createScriptURL: function (s) { return s; }});
+    function short(u) { return String(u).replace(location.origin, '').replace(/^http:\/\/localhost:\d+/, 'the other origin').replace(/^blob:.+/, 'a blob'); }
+    function place(line, column) { if (placed) { S.row('where', step, 'line', line); S.row('where', step, 'column', column); } }
+    function hear(who, d) {
+        d.addEventListener('securitypolicyviolation', function (e) {
+            place(e.lineNumber, e.columnNumber);
+            S.log(who + ' heard ' + e.sample + ' from ' + (short(e.sourceFile) || 'nowhere') + ', document ' + short(e.documentURI) + (e instanceof d.defaultView.SecurityPolicyViolationEvent ? '' : ', an event of another window'));
+        });
+        d.defaultView.addEventListener('error', function (e) {
+            place(e.lineno, e.colno);
+            S.log(who + ' heard an error from ' + (short(e.filename) || 'nowhere'));
+            e.preventDefault();
+        });
+    }
+    function where(name, f) {
+        var one = within;
+        S.step('where', name, function () { step = name; placed = one; return f(); });
+    }
+    function win(who) { return who === 'page' ? self : document.getElementById(who).contentWindow; }
+    function tried(f) { try { f(); S.log('done'); } catch (e) { S.log(e.name); } }
+    var pairs = [['page', 'page'], ['page', 'A'], ['A', 'page'], ['A', 'A'], ['A', 'B'], ['C', 'page'], ['C', 'A'], ['page', 'C']];
+    pairs.forEach(function (p) {
+        within = p[0] === p[1];
+        ['inl', 'ext'].forEach(function (f) {
+            where(p[0] + "'s " + f + ", called by the page, at a sink of " + p[1], function () { tried(function () { win(p[0])[f](win(p[1]).document); }); });
+            where(p[0] + "'s " + f + ", its own timer's, at a sink of " + p[1], function () { var w = win(p[0]), d = win(p[1]).document; w.setTimeout(w[f], 0, d); });
+        });
+        where(p[0] + "'s ext, called by its inl, at a sink of " + p[1], function () { tried(function () { win(p[0]).through(win(p[1]).document); }); });
+        where(p[0] + "'s listener on a node of " + p[1] + ', at a sink of ' + p[1], function () {
+            var w = win(p[0]), t = win(p[1]).document;
+            t.addEventListener('hand', w.heard); t.dispatchEvent(new (win(p[1]).Event)('hand')); t.removeEventListener('hand', w.heard);
+        });
+        where(p[0] + "'s ext, called by the page, given " + p[1] + "'s reportError", function () { win(p[0]).report(win(p[1])); });
+        where("a promise's callback of " + p[0] + ', at a sink of ' + p[1], function () { var w = win(p[0]), d = win(p[1]).document; w.Promise.resolve(d).then(w.ext).catch(function () {}); });
+        where("a handler attribute's code of " + p[0] + ', clicked by the page, at a sink of ' + p[1], function () {
+            var w = win(p[0]), b = w.document.getElementById('b'); w.sink = win(p[1]).document;
+            b.click();
+        });
+        where('eval of ' + p[0] + ', called by the page, at a sink of ' + p[1], function () {
+            var w = win(p[0]); w.sink = win(p[1]).document;
+            tried(function () { w.eval(P.createScript("1;\nsink.body.setAttribute('onclick','x')")); });
+        });
+        where('a string timer of ' + p[0] + ', at a sink of ' + p[1], function () {
+            var w = win(p[0]); w.sink = win(p[1]).document;
+            w.setTimeout(P.createScript("1;\nsink.body.setAttribute('onclick','x')"), 0);
+        });
+    });
+    where("eval of A, a string refused, called by the page", function () { tried(function () { win('A').eval('1'); }); });
+    where("Function of A, a string refused, called by the page", function () { tried(function () { win('A').Function('1'); }); });
+    where("a timer of A, a string refused, asked by the page", function () { tried(function () { win('A').setTimeout('1', 0); }); });
+    where("a policy's name refused in a frame, asked by the page", function () {
+        var f = document.createElement('iframe'); f.src = '/list/tt_hand_empty.html';
+        f.onload = function () { f.onload = null; hear('it', f.contentDocument); tried(function () { f.contentWindow.trustedTypes.createPolicy('no', {}); }); };
+        document.body.appendChild(f);
+    });
+    within = false;
+    var file = 'tt_hand_where_q.js', other = location.origin.replace('127.0.0.1', 'localhost');
+    [['with a query', file + '?q=1'], ['with a fragment', file + '#f'], ['with both', file + '?q=1#f'],
+     ['of another origin', other + location.pathname.replace(/[^/]*$/, file) + '?q=1'],
+     ['at a blob: address', URL.createObjectURL(new Blob([Q]))], ['at a data: address', 'data:text/javascript,' + encodeURIComponent(Q)]].forEach(function (at) {
+        where('a script ' + at[0], function () {
+            var s = document.createElement('script');
+            self.found = function (f) { tried(function () { f(document); }); };
+            s.onerror = function () { S.log('no script'); };
+            s.src = P.createScriptURL(at[1]);
+            document.body.appendChild(s);
+        });
+    });
+    // The load is held (the last script), so the frames are waited for.
+    (function ready() {
+        if (!document.getElementById('b') || !['A', 'B', 'C'].every(function (who) { var w = win(who); return w.through && w.document.readyState === 'complete'; })) {
+            setTimeout(ready, 50);
+            return;
+        }
+        hear('page', document);
+        ['A', 'B', 'C'].forEach(function (who) { hear(who, win(who).document); });
+        S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+    })();
+})();
+</script>
+<button id="b"></button>
+<script>document.getElementById('b').setAttribute('onclick', trustedTypes.createPolicy('attribute', {createScript: function (s) { return s; }}).createScript("1;\nsink.body.setAttribute('onclick','x')"));</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

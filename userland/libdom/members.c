@@ -1010,7 +1010,7 @@ void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const
      * prepared. An empty one is not looked at, nor is a removal. No script
      * runs here: the host takes a script that has a `src`. */
     if (os64_strcmp(name, "src") == 0) {
-        const os64_html_attr_t *src = html_is(node, OS64_HTML_TAG_SCRIPT) ? os64_html_attr(node, "src") : NULL;
+        const os64_html_attr_t *src = html_is(node, OS64_HTML_TAG_SCRIPT) ? os64_html_attr_ns(node, NULL, "src") : NULL;
         if (src != NULL && src->value[0] != '\0') (void)d_script_filled(dom, node);
         return;
     }

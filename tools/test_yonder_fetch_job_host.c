@@ -1919,6 +1919,28 @@ static void http_cache_cases(void)
            nfake_requests == before + 1, NULL);
     yonder_fetched_free(g);
 
+    // What a worker needs to know of a kept reply (way/cache.h): one that
+    // named no policy may name one in its 304, which this job does not read.
+    const way_cache_key_t policed = {"https a.test", false, "https://cdn.test/v.js"};
+    uint8_t *kept_body = NULL;
+    size_t kept_len = 0;
+    way_blocks_t kept_blocks;
+    bool noted = way_cache_find(http_cache, &policed, &e, &kept_body, &kept_len, &kept_blocks, 1 << 20) &&
+                 (e.no_policy = true, way_cache_put(http_cache, &e, &kept_blocks, kept_body, kept_len));
+    os64_free(kept_body);
+    s_epoch += 1200;
+    v->headers = "ETag: \"v1\"\r\nCache-Control: max-age=600\r\n"
+                 "Content-Security-Policy: require-trusted-types-for 'script'\r\n";
+    g = run(&(Ask){page, "https://cdn.test/v.js"});
+    bool confirmed = g != NULL && g->served == WAY_SERVED_CONFIRMED;
+    yonder_fetched_free(g);
+    kept_body = NULL;
+    expect("cache: a reply said to name no policy is not said to once a 304 confirmed it here",
+           noted && confirmed &&
+               way_cache_find(http_cache, &policed, &e, &kept_body, &kept_len, &kept_blocks, 1 << 20) && !e.no_policy,
+           NULL);
+    os64_free(kept_body);
+
     // Vary: on Origin, kept and held to it; on a header the job cannot say,
     // not kept.
     fake_answer(NULL, "https://cdn.test/o.js", 200,

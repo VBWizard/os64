@@ -147,7 +147,7 @@ mutants = [
     ('document-origin-parsed-per-read', 'base', 'url','*out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;', 'if (dom->binding_origin != NULL) *out = *dom->binding_origin; else d_address_origin(dom->url, out);'),
     ('impl-reflected-window-only', 'base', 'event', 'return d_window_document(dom, node) ? 1 : -1;', 'return ((void)dom, 1);'),
     ('impl-windowless-handler-compile', 'base', 'event', '!d_window_document(dom, entry->node))\n        return JS_NULL;', 'false)\n        return JS_NULL;'),
-    ('impl-windowless-script-marked', 'base', 'window', '                    (void)d_script_mark(d_owner(dom, script), script);', '                    (void)0;'),
+    ('impl-windowless-script-marked', 'base', 'window', '        if (!passed && d_script_mark(owner, script) == 1 && refused)', '        if (!passed && refused && d_script_mark(owner, script) == 1)'),
     ('impl-windowless-link', 'base', 'window', 'if (d_window_document(dom, node)) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW', 'if (true) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW'),
     ('impl-windowless-submit', 'base', 'window', 'if (!d_window_document(dom, form) || !d_connected(form)) return 1;', 'if (!d_connected(form)) return 1;'),
     ('impl-windowless-notify', 'base', 'window', 'if (dom->options.activate != NULL && d_window_document(dom, node))', 'if (dom->options.activate != NULL)'),

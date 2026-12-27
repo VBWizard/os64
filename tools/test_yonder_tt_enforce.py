@@ -26,6 +26,9 @@ PAGES = {
     'births': ('none',),
     'documents': ('req',),
     'slots': ('none', 'req'),
+    'several': ('none', 'req'),
+    'moves': ('req',),
+    'where': ('req',),
 }
 # A page whose rows need more windows than yonder gives one page (DEBTS.md,
 # "A frame that was touched keeps its window's slot"), visited a part at a
@@ -37,7 +40,8 @@ def third(word):
 PARTS = {'reuse': {w: lambda row, w=w: row.split('|')[3].startswith('the %s document' % w)
                    for w in ('first', 'second')},
          'policies': {w: third(w) for w in ('header', 'meta', 'report')},
-         'births': {w: third(w) for w in ('births', 'window')}}
+         'births': {w: third(w) for w in ('births', 'window')},
+         'moves': {w: third(w) for w in ('sinks', 'attributes', 'scripts', 'addresses')}}
 # The words Blink puts before a DOM error's message, taken once from the front
 # of the message of a value that is an error (DEBTS.md, "A DOM error's message
 # lacks the words other browsers put first").

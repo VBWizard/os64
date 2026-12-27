@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt what a sink reads again capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// What each sink does when its default policy has moved or changed what the
+// sink was called on, for the sinks and the changes tt_hand_during.html
+// leaves out (mode req). Each case has a frame of its own, as there. HERE is
+// the frame's document, UP the page's, NEW one with no window.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1];
+    var HEAD = "var S=parent.TTS,UP=parent.document,NEW=document.implementation.createHTMLDocument(''),HERE=document,act=function(){},answer,once=0;" +
+        "UP.where='the page';HERE.where='the frame';NEW.where='no window';" +
+        "function ans(k){return function(s){S.log(k+'('+s+')');if(!once++)act(s);return answer===undefined?s:answer;};}" +
+        "trustedTypes.createPolicy('default',{createHTML:ans('html'),createScript:ans('script'),createScriptURL:ans('url')});" +
+        "var P=trustedTypes.createPolicy('own',{createHTML:function(s){return s;},createScript:function(s){return s;},createScriptURL:function(s){return s;}});" +
+        "document.addEventListener('securitypolicyviolation',function(e){S.log('heard '+e.sample.split('|')[0]);});" +
+        "function put(t){return document.body.appendChild(document.createElement(t));}" +
+        "function at(n){return n.ownerDocument.where+(n.isConnected?'':', out of it');}" +
+        "function get(f){try{return S.str(f());}catch(e){return 'throws '+e.name;}}" +
+        "var RAN='go()';self.go=function(which){top.ran(document,which);};" +
+        "function plain(t){var s=document.createElement('script');s.appendChild(document.createTextNode(t));return s;}";
+    // ?which=sinks, attributes, scripts or addresses: those cases alone, for
+    // a browser that gives one page fewer windows than all of them take.
+    var which = new URLSearchParams(location.search).get('which'), part = 'sinks';
+    function during(name, code) {
+        if (which && which !== part) return;
+        S.step(part, name, function () {
+            var f = document.createElement('iframe');
+            f.src = 'tt_hand_empty.html';
+            f.onload = function () {
+                f.onload = null;
+                var w = f.contentWindow;
+                w.eval(w.trustedTypes.createPolicy('case', {createScript: function (s) { return s; }}).createScript(HEAD + 'S.log("answer: "+get(function(){' + code + '}))'));
+            };
+            document.body.appendChild(f);
+        });
+    }
+    document.where = 'the page';
+    self.go = function (which) { ran(document, which); };
+    self.ran = function (d, which) { S.log((which || '') + 'ran in ' + d.where + (d.currentScript ? '' : ', no currentScript')); };
+    document.addEventListener('securitypolicyviolation', function (e) { S.log('the page heard ' + e.sample.split('|')[0]); });
+    // For an element d: what the policy does to it.
+    var MOVES = {
+        'put in the page': 'UP.body.appendChild(d);',
+        'put in a document with no window': 'NEW.body.appendChild(d);',
+        'taken out': 'd.remove();',
+        'its frame removed': 'frameElement.remove();'
+    };
+    function moved(name, make, use, say, only) {
+        Object.keys(MOVES).forEach(function (m) {
+            if (only && only.indexOf(m) < 0) return;
+            during(name + ': ' + m, make + 'act=function(){' + MOVES[m] + '};' + use + 'return ' + (say || '""') + '+" at "+at(d);');
+        });
+        during(name + ': put in the page, null answered', make + 'answer=null;act=function(){' + MOVES['put in the page'] + '};' + use + 'return ' + (say || '""') + '+" at "+at(d);');
+    }
+    var DIV = 'var d=put("div");', SCRIPT = 'var d=put("script");';
+    moved('outerHTML', DIV, 'var u=UP.body.childNodes.length;d.outerHTML="<p>x</p>";', 'document.querySelectorAll("p").length+" here "+[].slice.call(UP.body.childNodes,u).map(function(n){return n.nodeName;})');
+    moved('insertAdjacentHTML beforebegin', DIV, 'd.insertAdjacentHTML("beforebegin","<p>x</p>");', 'S.str(d.previousSibling)');
+    moved('insertAdjacentHTML afterbegin', DIV, 'd.insertAdjacentHTML("afterbegin","<p>x</p>");', 'd.innerHTML');
+    moved('setHTMLUnsafe', DIV, 'd.setHTMLUnsafe("<p>x</p>");', 'd.innerHTML');
+    moved("a shadow root's innerHTML", DIV + 'var r=d.attachShadow({mode:"open"});', 'r.innerHTML="<p>x</p>";', 'r.innerHTML');
+    moved("a template's innerHTML", 'var d=put("template");', 'd.innerHTML="<p>x</p>";', 'd.innerHTML');
+    ['text', 'textContent', 'innerText'].forEach(function (m) {
+        moved("a connected script's " + m, SCRIPT, 'd.' + m + '=RAN;', 'd.text.length');
+    });
+    moved("a connected script's src", SCRIPT, 'd.src="tt_hand_ran.js";', 'd.getAttribute("src")');
+    moved("a connected script's src by setAttribute", SCRIPT, 'd.setAttribute("src","tt_hand_ran.js");', 'd.getAttribute("src")');
+    part = 'attributes';
+    moved('setAttribute of a handler', DIV, 'd.setAttribute("onclick",RAN);', 'd.hasAttribute("onclick")+(d.isConnected&&d.click(),"")');
+    moved('setAttributeNS of a handler', DIV, 'd.setAttributeNS(null,"onclick",RAN);', 'd.hasAttribute("onclick")');
+    moved('setAttributeNode of a handler', DIV + 'var a=document.createAttribute("onclick");a.value=RAN;', 'd.setAttributeNode(a);', 'd.hasAttribute("onclick")+" "+a.ownerDocument.where');
+    moved("an attached Attr's value", DIV + 'd.setAttribute("onclick",P.createScript("1"));var a=d.getAttributeNode("onclick");', 'a.value=RAN;', '(d.getAttribute("onclick")===RAN)+(d.isConnected&&d.click(),"")');
+    moved("an iframe's srcdoc", 'var d=put("iframe");', 'd.srcdoc="<script>top.TTS.log(\'srcdoc ran\')<\\/script>";', 'd.hasAttribute("srcdoc")');
+    moved("an embed's src", 'var d=put("embed");', 'd.src="tt_hand_empty.html?embed";', 'd.getAttribute("src")');
+    moved("an object's data", 'var d=put("object");', 'd.data="tt_hand_empty.html?object";', 'd.getAttribute("data")');
+    moved('createContextualFragment, the range in it', DIV + 'var r=document.createRange();r.selectNodeContents(d);', 'var f=r.createContextualFragment("<p>x</p>");', 'f.childNodes.length+" of "+f.ownerDocument.where+", its range in "+r.startContainer.nodeName');
+    during('createContextualFragment: its range moved to a node of the page', 'var d=put("div"),r=document.createRange();r.selectNodeContents(d);act=function(){r.selectNodeContents(UP.body);};var f=r.createContextualFragment("<p>x</p>");return f.childNodes.length+" of "+f.ownerDocument.where;');
+    during('createContextualFragment: its range moved to a node a context changes', 'var d=put("div"),t=put("table"),r=document.createRange();r.selectNodeContents(d);act=function(){r.selectNodeContents(t);};var f=r.createContextualFragment("<tr><td>x</td></tr>");return [].map.call(f.childNodes,function(n){return n.nodeName;}).join();');
+    var GONE = 'act=function(){frameElement.remove();};';
+    during('parseFromString: its frame removed', GONE + 'var n=new DOMParser().parseFromString("<p>x</p>","text/html");return n.body.innerHTML+" "+n.URL.replace(/.*\\//,"");');
+    during('parseHTMLUnsafe: its frame removed', GONE + 'var n=Document.parseHTMLUnsafe("<p>x</p>");return n.body.innerHTML;');
+    during('setInterval: its frame removed', GONE + 'return typeof setInterval(RAN,0);');
+    during('new Worker: its frame removed', GONE + 'return S.str(new Worker("tt_hand_mark.js"));');
+    part = 'scripts';
+    // A script at its prepare, in a window's document.
+    var PREPARE = {
+        'its type taken away from running': 'd.type="unknown";',
+        'given a src': 'd.src=P.createScriptURL("tt_hand_ran.js");',
+        'its text removed': 'd.textContent=P.createScript("");',
+        'moved in its document': 'document.head.appendChild(d);',
+        'put in a document with no window': 'NEW.body.appendChild(d);',
+        'put in a document with no window and back': 'NEW.body.appendChild(d);document.body.appendChild(d);',
+        'document.open()': 'document.open();'
+    };
+    Object.keys(PREPARE).forEach(function (p) {
+        ['', ', null answered'].forEach(function (how) {
+            during('a script at prepare: ' + p + how, 'var d=plain(RAN);d.id="d";' + (how ? 'answer=null;' : '') + 'act=function(){' + PREPARE[p] + 'S.log("changed");};document.body.appendChild(d);' +
+                   'S.log("connected");act=function(){};answer=undefined;d.type="";(document.body||document.appendChild(document.createElement("html")).appendChild(document.createElement("body"))).appendChild(d);return at(d);');
+        });
+    });
+    during('a script at prepare: its type made one that runs', 'var d=plain(RAN);d.type="unknown";act=function(){d.type="";S.log("changed");};document.body.appendChild(d);S.log("connected");document.body.appendChild(d);return at(d);');
+    during('a script with a src at prepare: its src removed', 'var d=plain(RAN);d.src=P.createScriptURL("tt_hand_ran.js");act=function(){d.removeAttribute("src");S.log("changed");};document.body.appendChild(d);S.log("connected");return at(d);');
+    // And in a document with no window, where it is started and never runs.
+    var AFTER = 'S.log("connected");act=function(){};document.body.appendChild(d);return at(d);';
+    during('a script at prepare with no window: left', 'var d=plain(RAN);NEW.body.appendChild(d);' + AFTER);
+    during('a script at prepare with no window: its type taken away from running', 'var d=plain(RAN);act=function(){d.type="unknown";};NEW.body.appendChild(d);d.type="";' + AFTER);
+    during('a script at prepare with no window: its type made one that runs', 'var d=plain(RAN);d.type="unknown";act=function(){d.type="";};NEW.body.appendChild(d);' + AFTER);
+    during('a script at prepare with no window: its text removed', 'var d=plain(RAN);act=function(){d.firstChild.remove();};NEW.body.appendChild(d);d.append(RAN);' + AFTER);
+    during('a script at prepare with no window: taken out', 'var d=plain(RAN);act=function(){d.remove();};NEW.body.appendChild(d);' + AFTER);
+    during('a script at prepare with no window: put in the frame', 'var d=plain(RAN);act=function(){document.body.appendChild(d);};NEW.body.appendChild(d);' + AFTER);
+    // Several scripts connected by one call: what the check of the first does
+    // to the second.
+    during('two scripts connected: the first check takes the second out', 'var d=plain(RAN),e=plain("go(\'the second \')"),f=document.createDocumentFragment();f.append(d,e);act=function(){e.remove();};document.body.appendChild(f);return at(d)+" "+at(e);');
+    during('two scripts connected: the first check moves the second to the page', 'var d=plain(RAN),e=plain("go(\'the second \')"),f=document.createDocumentFragment();f.append(d,e);act=function(){UP.body.appendChild(e);};document.body.appendChild(f);return at(d)+" "+at(e);');
+    part = 'addresses';
+    // document.write, whose parser the policy changes.
+    during('document.write: its document written by another', 'act=function(){document.open();document.write("<b>in</b>");document.close();};document.write("<p>out</p>");document.close();return document.documentElement.outerHTML;');
+    during('document.write: its parser closed', 'document.open();act=function(){document.close();};document.write("<p>out</p>");document.close();return document.documentElement.outerHTML;');
+    // A javascript: address of a frame of the frame, whose own policy is asked.
+    var INNER = 'var g=document.createElement("iframe");g.src="tt_hand_empty.html?inner";g.onload=function(){g.onload=null;var w=g.contentWindow;w.document.where="the inner frame";' +
+        'w.trustedTypes.createPolicy("default",{createScript:function(s,t,k){top.TTS.log(k);if(!once++)act(w);return answer===undefined?s:answer;}});' +
+        'setTimeout(function(){S.log("later at "+(g.contentWindow?g.contentWindow.location.search+" "+(g.contentDocument.body&&g.contentDocument.body.textContent):"nothing"));},250);' +
+        'g.src="javascript:top.TTS.log(\'ran in \'+document.where);\'<p>made</p>\'";};';
+    var ADDRESS = {
+        'left': '', 'its frame removed': 'g.remove();', 'its frame moved': 'document.body.prepend(g);',
+        'its frame given another src': 'g.src="tt_hand_empty.html?other";', 'its own location set': 'w.location.href="tt_hand_empty.html?own";',
+        'its document opened': 'w.document.open();w.document.write("<p>opened</p>");w.document.close();',
+        'its fragment set': 'w.location.hash="#f";', "the outer frame removed": 'frameElement.remove();'
+    };
+    Object.keys(ADDRESS).forEach(function (a) {
+        ['', ', null answered'].forEach(function (how) {
+            during('a javascript: address: ' + a + how, INNER + (how ? 'answer=null;' : '') + 'act=function(w){' + ADDRESS[a] + '};document.body.appendChild(g);return "";');
+        });
+    });
+    setTimeout(function () { S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }); }, 300);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

@@ -87,9 +87,9 @@ mutants = [
     ('takeover-unwalked', MODULES_C, '        m->taken = true;\n', '', (SCRIPTS,)),
     # 3. the script host's order and wiring
     ('parser-module-not-deferred', SCRIPTS_C,
-     'parser && os64_html_attr(script, "async") == NULL ? MODE_DEFER : MODE_ASYNC',
+     'parser && os64_html_attr_ns(script, NULL, "async") == NULL ? MODE_DEFER : MODE_ASYNC',
      'parser ? MODE_ASYNC : MODE_ASYNC', (SCRIPTS,)),
-    ('nomodule-runs', SCRIPTS_C, '    if (!s->options.modern || os64_html_attr(script, "nomodule") == NULL)\n        return false;',
+    ('nomodule-runs', SCRIPTS_C, '    if (!s->options.modern || os64_html_attr_ns(script, NULL, "nomodule") == NULL)\n        return false;',
      '    if (true)\n        return false;', (SCRIPTS,)),
     ('answer-progresses-nothing', SCRIPTS_C,
      '        yonder_modules_answered(s->modules, token, response, bytecode);\n        modules_progress(s);',

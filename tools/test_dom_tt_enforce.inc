@@ -1,7 +1,8 @@
 /* TRUSTED TYPES, ENFORCED (libdom/trusted_check.c, TRUSTED_TYPES.md §§ 5.3
  * and 5.10): what the replay of Chrome's enforcement captures
  * (tools/test_yonder_tt_enforce.sh) cannot read from a page. A script its
- * own check connects again, by its started bit and its slot's row; and a
+ * own check connects again, by its started bit and its slot's row; what a
+ * window with Modern Web off is spared; the oldest of the kept texts; and a
  * window that asks its default policy under no policy
  * (os64_dom_options_t.policies_asked), beside one that does not. Run with
  * the tt part; the refusal sweeps are kTtSweep's. */
@@ -199,8 +200,63 @@ static void tt_modern_off_case(void)
     fixture_free(&f);
 }
 
+/* Two windows of one runtime, Modern Web on in the first and off in the
+ * second, whose response asks for trusted types all the same. The engine's
+ * compile hook is the runtime's, installed by the first: the second's eval
+ * and Function take their strings, and nothing is reported there. */
+static void tt_mixed_runtime_case(void)
+{
+    static const char source[] =
+        "var ran=[];eval(\"ran.push('eval')\");Function(\"ran.push('Function')\")();"
+        "if(ran.join()!=='eval,Function'||typeof trustedTypes!=='undefined')throw new Error('ran '+ran);";
+    ChildInstallFixture f;
+    int policy = OS64_JS_TEARDOWN_FATAL;
+    if (child_install_open(&f, policy, true)) {
+        os64_js_outcome_t out;
+        f.options.modern = false;
+        f.options.policies = tt_policies(TT_REQUIRE "; trusted-types 'none'");
+        f.pending = child_install_document();
+        os64_dom_child_t child = child_install_attempt(&f, &out);
+        child_install_unconsumed(&f.pending, child);
+        way_csp_release(f.options.policies);
+        check(child.state == OS64_DOM_CHILD_ACTIVE, "tt mixed runtime: a window with Modern Web off beside one with it on");
+        if (child.state == OS64_DOM_CHILD_ACTIVE) {
+            check(os64_js_realm_run(child.realm, source, sizeof(source) - 1, "mixed.js", &out) == OS64_JS_OK,
+                  "tt mixed runtime: its eval and Function take their strings");
+            check(!os64_dom_message_fire(child.binding, &out), "tt mixed runtime: no violation is queued");
+        }
+    }
+    child_install_close(&f, policy);
+}
+
+/* A script whose text changed and changed back is judged by what its slot
+ * kept, and a binding keeps so many: past them the script that changed
+ * first is asked about, and refused, and each of the others runs. */
+static void tt_kept_oldest_case(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.policies = tt_policies(TT_REQUIRE);
+    options.script_connected = tt_script_runs;
+    DomFixture f = fixture_new(&options);
+    way_csp_release(options.policies);
+    if (fixture_ready(&f)) {
+        dom_script(&f, GPU_ASSERT
+            "var ran=[],all=[],own=trustedTypes.createPolicy('own',{createScript:function(t){return t;}});"
+            "for(var i=0;i<65;i++){var s=document.createElement('script');s.text=own.createScript('ran.push('+i+')');"
+            "s.append('//');all.push(s);}"
+            "all.forEach(function(s){s.lastChild.remove();});"
+            "all.forEach(function(s){document.body.appendChild(s);});"
+            "assert(ran.length===64&&ran[0]===1&&ran[63]===64,'ran '+ran);",
+            "tt kept texts: with one more than are kept, the one that changed first is refused");
+    }
+    fixture_free(&f);
+}
+
 static void tt_enforce_cases(void)
 {
+    tt_mixed_runtime_case();
+    tt_kept_oldest_case();
     tt_modern_off_case();
     tt_nested_case("one deep", 1, "t", 2, 0);
     tt_nested_case("two deep", 2, "t", 3, 0);

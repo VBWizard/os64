@@ -963,6 +963,32 @@ section `during`).
 | makes a policy | it is made; "default" is refused as already existing | the factory, by the window |
 | adds a `<meta>` policy | it counts for this sink (§ 5.5) | the list is immutable, so the one being read stays whole; step 5 reads the document's again |
 
+**What each place reads again.** A place that asks may be answered after the
+page has moved, changed or removed anything, so what it knew before the check
+is only what it was called with. A row a place; the answer when something did
+change is Chrome's, and the case is a row of the page named (`moves`,
+`during`, `slots`, `documents` and `parsed` are `chrome_hand_<page>.txt`).
+
+| the place | kept across the check | read again after it | when it changed | cases |
+|---|---|---|---|---|
+| `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, on an element, a shadow root or a template | the node; what to write | the node's document, its parent, the context the markup parses in | written where the node now is, for that document; `outerHTML` of a node with no parent does nothing, `insertAdjacentHTML` beside one throws | `moves` sinks; `during` |
+| a script's `text`, `textContent`, `innerText`, `src` | the element; the answer | its document, and whether the set prepares it | the answer is set, and the script is prepared by its document now, or not at all | `moves` sinks |
+| `setAttribute` and `setAttributeNS` of a handler, `srcdoc`, `data`, an embed's `src` | the element, the name; the answer | the element's document, which compiles the handler or loads the address | a handler belongs to its new window; a load starts in the new page, or not at all with no window | `moves` attributes |
+| `setAttributeNode`, an attached Attr's `value` | the element, the Attr; the answer | whose Attr it is, the Attr it replaces, the element's document | InUseAttributeError for one another element has by now; the text goes with the Attr wherever its element is | `moves` attributes; `during` |
+| `createContextualFragment` | the range; the answer | where the range starts, the context there, that node's document | parsed in the context the range has now; the fragment is the document's the node is in | `moves` attributes |
+| `parseFromString`, `parseHTMLUnsafe` | the answer | nothing of the page's tree | parsed all the same | `moves` attributes |
+| `document.write`, `writeln` | the document; the text | its window, whether it takes writes, its parser and insertion point | written into the parser there is, a new one after `close()` | `moves` addresses; `during` |
+| a string timer | the window; the answer | whether the window still runs timers | a number is answered and nothing fires | `moves` attributes; `during` |
+| `new Worker`, `importScripts` | the constructor's realm; the address answered | whether the window may start one | a Worker that never starts | `moves` attributes; `during` |
+| `eval`, `Function` | the engine's frame; whether the string was answered unchanged | nothing | the code runs in the function's own realm | `during` |
+| a script at prepare, connected, filled or given a `src`, by any verb, a `document.write`'s parser included | the element | its type, `src` and text, whether it is connected, its document, that document's sandbox | not started when it is no longer connected or of no type that runs; prepared by the document it is in, and marked and never run where that has no window; its file runs when it has a `src` by now, the text refused or not; run again when the policy's own connect ran it | `moves` scripts; `during`; `documents` |
+| the scripts after it in the same verb | nothing | each when its turn comes | one an earlier check took out or moved is judged where it is | `moves` scripts |
+| a script its page's parser handed over | the item, by its index; the text asked about | the page's life; as a script at prepare, and that its document is still the parser's | as above, but one in another document by now is left to that one | `parsed`, held by `loop_script_changed` of the scripted host |
+| a `javascript:` address | the item; the decoded source | the page's life | runs nothing in a window that is gone, in a document opened since, or in a frame moved; a navigation the policy began does not stop it | `moves` addresses |
+
+A worker's start asks nothing beyond its constructor's check, and `createPolicy`
+calls none of the page's code: neither has anything to read again.
+
 ### 5.7 Parser options
 
 At an HTML fragment sink (innerHTML, outerHTML, insertAdjacentHTML,
@@ -1117,20 +1143,22 @@ policy `requires`:
    its TypeError or the policy's error dropped rather than thrown.
 3. Refused: return. The script is **not** marked started, so connecting it
    again asks again.
-4. No longer connected in this document: return, unmarked, as if it had not
-   been prepared.
+   But one with a `src` by now goes on, and runs its file.
+4. No longer connected, or of no script type by now: return, unmarked, as if
+   it had not been prepared. In another document by now: prepared there,
+   which does not ask again (§ 5.6).
 5. Mark it started. The answer is the text that runs. The child text does
    not change. The host is handed the text with the script
    (`os64_dom_script_text`), so `inline_source` and `run_inside` never read
    the children themselves.
 
-A script with `src` and text, or of a type that does not run, is asked too,
-and refused before its fetch. So where a policy `requires`,
+A script with `src` and text, or of a type that does not run, is asked too. So where a policy `requires`,
 `d_connect_collect` collects every script element, not only those of a type
 that runs. A parser-inserted script is SAME and is not asked, but for one
 changed while it was read: the host asks `os64_dom_script_asks` as the parser
 hands it over and, when its turn comes, `os64_dom_source_judged`, a task of its
-own; inside a `document.write` it is prepared as any script a verb connects.
+own, which asks before the script is started, as any prepare does, and says
+whether it is still one to run there (`chrome_hand_parsed.txt`); inside a `document.write` it is prepared as any script a verb connects.
 
 **A script with no text** is asked about by the same rule: one whose text was
 taken out has a slot that is not "", so the policy is asked with "" and what it
@@ -1184,7 +1212,9 @@ and `effectiveDirective` the directive's name; `blockedURI`
 `disposition` the policy's; `statusCode` the response's, 0 where the
 document had none and in a worker; `sample` D12's, `sink|text` for a sink
 and the name for a policy; `sourceFile` the running script's address as the
-engine's stack names it, `lineNumber` and `columnNumber` from the same
+engine's stack names it, looked up in the window whose code is running, not the
+deciding one, without its query (`chrome_hand_where.txt`), and "" for code
+compiled by `eval` or `Function`; `lineNumber` and `columnNumber` from the same
 frame. For `Function` the sample drops `(function anonymous` and its kin and
 keeps the rest.
 

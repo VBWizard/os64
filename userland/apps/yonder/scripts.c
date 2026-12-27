@@ -935,7 +935,7 @@ static os64_dom_script_answer_t connected(void *opaque, const os64_html_node_t *
     if (written)
         s->written_inside = NULL;
     if (s == NULL || s->dead || os64_dom_script_kind(script) != OS64_DOM_SCRIPT_CLASSIC ||
-        os64_html_attr(script, "src") != NULL) {
+        os64_html_attr_ns(script, NULL, "src") != NULL) {
         yonder_scripts_connected(s, script);
         return OS64_DOM_SCRIPT_TAKEN;
     }
@@ -3308,7 +3308,7 @@ static bool inline_source(yonder_scripts_t *s, Item *it)
 // turn, and runs nothing.
 static bool src_fetch(yonder_scripts_t *s, Item *it)
 {
-    const os64_html_attr_t *src = os64_html_attr(it->node, "src");
+    const os64_html_attr_t *src = os64_html_attr_ns(it->node, NULL, "src");
     it->external = true;
     char url[OS64_DOM_URL_MAX];
     os64_strcopy(it->name, sizeof(it->name), src != NULL ? src->value : "script");
@@ -3323,7 +3323,7 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
     it->address = keep(url);
-    const os64_html_attr_t *charset = os64_html_attr(it->node, "charset");
+    const os64_html_attr_t *charset = os64_html_attr_ns(it->node, NULL, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
     it->state = STATE_FETCHING;
     it->job = s->options.fetch != NULL
@@ -3501,7 +3501,7 @@ static void module_prepare(yonder_scripts_t *s, const os64_html_node_t *script, 
     (void)os64_dom_script_start(s->dom, script);
     it = &s->items[index];
     int32_t entry;
-    const os64_html_attr_t *src = os64_html_attr(script, "src");
+    const os64_html_attr_t *src = os64_html_attr_ns(script, NULL, "src");
     if (src != NULL) {
         it->external = true;
         // A data: module at any length (os64_page_resolve_in_alloc): it
@@ -3545,7 +3545,7 @@ static Item *import_map_prepare(yonder_scripts_t *s, const os64_html_node_t *scr
     if (it == NULL)
         return NULL;
     it->importmap = it->settled = true;
-    it->external = os64_html_attr(script, "src") != NULL;
+    it->external = os64_html_attr_ns(script, NULL, "src") != NULL;
     // The item is named by its index from here, as a module's is. The
     // runtime and its binding are made now, as a module script makes them:
     // the binding parses the map.
@@ -3560,7 +3560,7 @@ static Item *import_map_prepare(yonder_scripts_t *s, const os64_html_node_t *scr
     char base[OS64_DOM_URL_MAX];
     if (!inline_source(s, it))
         fail_item(s, it, "the import map is longer than a script may be");
-    else if (os64_html_attr(script, "src") != NULL)
+    else if (os64_html_attr_ns(script, NULL, "src") != NULL)
         fail_item(s, it, "an import map is never fetched: its src is not read");
     else if (!os64_page_base_in(s->doc, fallback_base(s), base, sizeof(base)) || (it->base = keep(base)) == NULL)
         fail_item(s, it, "the page's base URL could not be read");
@@ -3685,7 +3685,7 @@ static bool not_classic(yonder_scripts_t *s, const os64_html_node_t *script, boo
     *map = NULL;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
     if (kind == OS64_DOM_SCRIPT_MODULE && s->options.modern)
-        module_prepare(s, script, parser && os64_html_attr(script, "async") == NULL ? MODE_DEFER : MODE_ASYNC);
+        module_prepare(s, script, parser && os64_html_attr_ns(script, NULL, "async") == NULL ? MODE_DEFER : MODE_ASYNC);
     else if (kind == OS64_DOM_SCRIPT_MODULE)
         yonder_diag_missing(s->options.diag, "script", "module", 1);
     else if (kind == OS64_DOM_SCRIPT_IMPORTMAP && s->options.modern)
@@ -3700,7 +3700,7 @@ static bool not_classic(yonder_scripts_t *s, const os64_html_node_t *script, boo
 // script element"), marked started so it never runs wherever it moves.
 static bool nomodule(yonder_scripts_t *s, const os64_html_node_t *script)
 {
-    if (!s->options.modern || os64_html_attr(script, "nomodule") == NULL)
+    if (!s->options.modern || os64_html_attr_ns(script, NULL, "nomodule") == NULL)
         return false;
     (void)os64_dom_script_start(s->dom, script);
     return true;
@@ -3742,7 +3742,7 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     }
     if (sandbox_refuses_script(s, script))
         return YONDER_STOP_RESUME;
-    bool src = os64_html_attr(script, "src") != NULL;
+    bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
     bool asks = !src && os64_dom_script_asks(s->dom, script);
     // A module's text and a map's are read here, before a policy could
     // answer for them, so one that would be asked about is passed by as a
@@ -3756,8 +3756,8 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
         return YONDER_STOP_BLOCK;
     }
     Mode mode = !src ? MODE_BLOCKING
-              : os64_html_attr(script, "async") != NULL ? MODE_ASYNC
-              : os64_html_attr(script, "defer") != NULL ? MODE_DEFER
+              : os64_html_attr_ns(script, NULL, "async") != NULL ? MODE_ASYNC
+              : os64_html_attr_ns(script, NULL, "defer") != NULL ? MODE_DEFER
               : MODE_BLOCKING;
     Item *it = item_new(s, script, mode);
     if (it == NULL)
@@ -3931,7 +3931,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
             os64_strcopy(out->source_name, sizeof(out->source_name), name);
         }
     } else if (runs && !it->module && ensure_runtime(s, out)) {
-        if (it->node != NULL)
+        if (it->node != NULL && !it->asks)
             (void)os64_dom_script_start(s->dom, it->node);
         // The source moves out of the table before the run, for the same
         // reason the item is named by its index.
@@ -3944,6 +3944,11 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         // address, in the document it is about to run in, and so is a
         // script changed while its parser read it; refused, or its document
         // gone by what the policy did, it runs nothing and leaves nothing.
+        // The policy is the page's code: libdom answers for where the script
+        // stands after it, and what kind of script it is by now is read here.
+        // One given a `src` meanwhile runs that, as one connected with it.
+        // The text of one made a module or an import map is passed by,
+        // unstarted, as such a script is at its parser's stop.
         if (it->mode == MODE_ADDRESS || it->asks) {
             char *text;
             size_t text_length;
@@ -3959,6 +3964,22 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
                 yonder_bytecode_free(bytecode);
                 judged(s, out);
                 goto over;
+            }
+            if (it->asks) {
+                const os64_html_node_t *script = it->node;
+                bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
+                bool passed = src || os64_dom_script_kind(script) != OS64_DOM_SCRIPT_CLASSIC || nomodule(s, script);
+                if (src || !passed)
+                    (void)os64_dom_script_start(s->dom, script);
+                if (src)
+                    yonder_scripts_connected(s, script);
+                it = &s->items[index];
+                if (passed) {
+                    os64_free(source);
+                    yonder_bytecode_free(bytecode);
+                    judged(s, out);
+                    goto over;
+                }
             }
         }
         // The engine's whole evaluation, compiling the source or reading its
@@ -4183,7 +4204,7 @@ void yonder_scripts_connected(yonder_scripts_t *s, const os64_html_node_t *scrip
     Item *map;
     if (not_classic(s, script, false, &map) || nomodule(s, script))
         return;
-    bool src = os64_html_attr(script, "src") != NULL;
+    bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
     Item *it = item_new(s, script, src ? MODE_ASYNC : MODE_INLINE);
     if (it == NULL)
         return;

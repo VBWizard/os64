@@ -7850,20 +7850,46 @@ static void loop_view_cases(void) {
  * requires trusted types (TRUSTED_TYPES.md § 5.10): the parser's text is no
  * longer the whole answer, so the default policy is asked when its turn
  * comes, and what it answers runs. One refused is not a started script:
- * connected again, it is asked about again. A module is passed by. */
+ * connected again, it is asked about again. A module is passed by. What the
+ * policy does to the script while it is asked is judged as Chrome judges it
+ * (tools/tt_captures/chrome_hand_parsed.txt), but for a script given a `src`
+ * there, which Chrome's parser waits for and ours does not (DEBTS.md). */
 static void loop_script_changed(void) {
-    static const struct { const char *name, *type, *how, *want; } kCases[]={
-        {"answered","","1","HTMLScriptElement text,first,second,C,end,again"},
-        {"refused","","null","HTMLScriptElement text,end,again,HTMLScriptElement text,first,second,C"},
-        {"a module"," type=module","1","end,again"}};
+#define ASKED "HTMLScriptElement text,"
+#define RAN "first,second,C"
+    static const struct { const char *name, *type, *how, *act, *want; } kCases[]={
+        {"answered","","1","",ASKED RAN ",end,again"},
+        {"refused","","null","",ASKED "end,again," ASKED RAN},
+        {"a module"," type=module","1","","end,again"},
+        {"removed by the policy","","1","d.remove()",ASKED "end,again," ASKED RAN},
+        {"removed by the policy, refused","","null","d.remove()",ASKED "end,again," ASKED RAN},
+        {"moved by the policy","","1","document.head.append(d)",ASKED ASKED RAN "," RAN ",end,again"},
+        {"moved by the policy, refused","","null","document.head.append(d)",ASKED ASKED RAN ",end,again"},
+        {"put in a document with no window","","1","other.body.append(d)",ASKED ASKED "end,again"},
+        {"put in a document with no window, refused","","null","other.body.append(d)",ASKED ASKED "end,again"},
+        {"put there and back","","1","other.body.append(d);document.body.append(d)",ASKED ASKED RAN ",end,again"},
+        {"put there and back, refused","","null","other.body.append(d);document.body.append(d)",ASKED ASKED "end,again"},
+        {"its type taken away","","1","d.type='unknown'",ASKED "end,again," ASKED RAN},
+        {"its type taken away, refused","","null","d.type='unknown'",ASKED "end,again," ASKED RAN},
+        {"made a module","","1","d.type='module'",ASKED "end,again"},
+        {"another text","","1","d.firstChild.data='log.push(0);'",ASKED RAN ",end,again"},
+        {"another text, refused","","null","d.firstChild.data='log.push(0);'",ASKED "end,again," ASKED "0,second,C"},
+        {"its text taken out","","1","d.replaceChildren()",ASKED RAN ",end,again"},
+        {"its text taken out, refused","","null","d.replaceChildren()",ASKED "end,again"},
+        {"document.open()","","1","document.open()",ASKED RAN ",end,again"},
+        {"document.open(), refused","","null","document.open()",ASKED "end,again," ASKED RAN},
+        {"given a src","","1","d.src='x.js'",ASKED ASKED "file,file,end,again"},
+        {"given a src, refused","","null","d.src='x.js'",ASKED ASKED "file,file,end,again"}};
     char rest[1600], name[160];
     for(size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
         snprintf(rest,sizeof(rest),"<meta http-equiv=Content-Security-Policy content=\"require-trusted-types-for 'script'\">"
-            "<body><p id=out></p><script>var log=[],how=%s;function said(){out.firstChild.data=log.join()}"
-            "out.append('-');trustedTypes.createPolicy('default',{createScript:function(s,t,k){log.push(k);"
-            "return how===null?null:s+\";log.push('C')\"}});"
-            "setTimeout(function(){changed.append('/*added*/')},0)</script>"
-            "<script id=changed%s>log.push('first');",kCases[i].how,kCases[i].type);
+            "<body><p id=out></p><script>var log=[],how=%s,n=0,held,other=document.implementation.createHTMLDocument('');"
+            "function said(){out.firstChild.data=log.join()}function act(d){%s}"
+            "out.append('-');trustedTypes.createPolicy('default',{createScriptURL:function(s){return s},"
+            "createScript:function(s,t,k){log.push(k);if(!n++){act(held);if(how===null)return null}"
+            "return s+\";log.push('C')\"}});"
+            "setTimeout(function(){held=changed;held.append('/*added*/')},0)</script>"
+            "<script id=changed%s>log.push('first');",kCases[i].how,kCases[i].act,kCases[i].type);
         stream_window();
         g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
         start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
@@ -7875,8 +7901,12 @@ static void loop_script_changed(void) {
         bool rested=loop_settle();
         now_ms+=20;
         rested=loop_settle() && rested && g.stream.active;
-        const char *tail="log.push('second')</script><script>log.push('end')</script><script>log.push('again');how=1;"
-            "changed.type==='module'||document.body.appendChild(changed);said()</script>";
+        const char *end="log.push('second')</script>";
+        stream_post_body((const uint8_t *)end,strlen(end),YONDER_STREAM_CHUNK);
+        rested=loop_settle() && rested;
+        while(nscript_jobs!=0 && script_land("/x.js","log.push('file')")) rested=loop_settle() && rested;
+        const char *tail="<script>log.push('end')</script><script>log.push('again');"
+            "if(held.type!=='module'){held.type='';document.body.append(held)}said()</script>";
         stream_post_body((const uint8_t *)tail,strlen(tail),YONDER_STREAM_CHUNK);
         stream_post_verdict(true,OS64_FETCH_OK,"");
         rested=loop_settle() && rested;
@@ -7884,6 +7914,8 @@ static void loop_script_changed(void) {
         check(rested && probe_text_is("out",kCases[i].want),name);
         loop_drop();
     }
+#undef ASKED
+#undef RAN
 }
 
 static void loop_cases(void) {

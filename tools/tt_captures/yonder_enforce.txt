@@ -871,3 +871,127 @@ slots/req req|window|member|HTMLElement.innerText read on an object|result
   throws TypeError: Expected a node from this binding cluster
 slots/req req|window|member|HTMLElement.innerText set on an object|result
   throws TypeError: Expected a node from this binding cluster
+
+= **A `<meta http-equiv="refresh">` a script inserts does not navigate**
+several/none none|window|meta|a meta, a refresh, both in no namespace, set before it is put in the head|calls
+  later innerHTML set ; later one made ; later at the first document
+several/none none|window|meta|a meta, a refresh, both in no namespace, set after|calls
+  later innerHTML set ; later one made ; later at the first document
+several/req req|window|meta|a meta, a refresh, both in no namespace, set before it is put in the head|calls
+  later innerHTML set ; later one made ; later at the first document
+several/req req|window|meta|a meta, a refresh, both in no namespace, set after|calls
+  later innerHTML set ; later one made ; later at the first document
+
+= **A removed frame's window still answers some members live
+moves/req req|window|sinks|a template's innerHTML: its frame removed|calls
+  later html(<p>x</p>) ; later answer: string <p>x</p> at the frame
+moves/req req|window|attributes|parseFromString: its frame removed|calls
+  later html(<p>x</p>) ; later answer: string <p>x</p> about:blank
+
+= **An inline script's line in `stack` is counted from the script
+where/req req|window|where|page's inl, called by the page, at a sink of page|line
+  8
+where/req req|window|where|page's inl, its own timer's, at a sink of page|line
+  8
+where/req req|window|where|page's inl, its own timer's, at a sink of page|line
+  8
+where/req req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line
+  3
+where/req req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line
+  3
+where/req req|window|where|A's inl, called by the page, at a sink of A|line
+  5
+where/req req|window|where|A's inl, its own timer's, at a sink of A|line
+  5
+where/req req|window|where|A's inl, its own timer's, at a sink of A|line
+  5
+where/req req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|line
+  3
+where/req req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|line
+  3
+
+= **A frame's column in `stack` is the engine's
+where/req req|window|where|page's inl, called by the page, at a sink of page|column
+  38
+where/req req|window|where|page's inl, its own timer's, at a sink of page|column
+  38
+where/req req|window|where|page's inl, its own timer's, at a sink of page|column
+  38
+where/req req|window|where|page's ext, called by the page, at a sink of page|column
+  38
+where/req req|window|where|page's ext, its own timer's, at a sink of page|column
+  38
+where/req req|window|where|page's ext, its own timer's, at a sink of page|column
+  38
+where/req req|window|where|page's ext, called by its inl, at a sink of page|column
+  38
+where/req req|window|where|page's listener on a node of page, at a sink of page|column
+  47
+where/req req|window|where|page's listener on a node of page, at a sink of page|column
+  47
+where/req req|window|where|page's ext, called by the page, given page's reportError|column
+  35
+where/req req|window|where|a promise's callback of page, at a sink of page|column
+  38
+where/req req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|column
+  23
+where/req req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|column
+  23
+where/req req|window|where|eval of page, called by the page, at a sink of page|column
+  23
+where/req req|window|where|a string timer of page, at a sink of page|column
+  23
+where/req req|window|where|a string timer of page, at a sink of page|column
+  23
+where/req req|window|where|A's inl, called by the page, at a sink of A|column
+  38
+where/req req|window|where|A's inl, its own timer's, at a sink of A|column
+  38
+where/req req|window|where|A's inl, its own timer's, at a sink of A|column
+  38
+where/req req|window|where|A's ext, called by the page, at a sink of A|column
+  38
+where/req req|window|where|A's ext, its own timer's, at a sink of A|column
+  38
+where/req req|window|where|A's ext, its own timer's, at a sink of A|column
+  38
+where/req req|window|where|A's ext, called by its inl, at a sink of A|column
+  38
+where/req req|window|where|A's listener on a node of A, at a sink of A|column
+  47
+where/req req|window|where|A's listener on a node of A, at a sink of A|column
+  47
+where/req req|window|where|A's ext, called by the page, given A's reportError|column
+  35
+where/req req|window|where|a promise's callback of A, at a sink of A|column
+  38
+where/req req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|column
+  23
+where/req req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|column
+  23
+where/req req|window|where|eval of A, called by the page, at a sink of A|column
+  23
+where/req req|window|where|a string timer of A, at a sink of A|column
+  23
+where/req req|window|where|a string timer of A, at a sink of A|column
+  23
+
+= **A string timer's code is placed at its page
+where/req req|window|where|a string timer of page, at a sink of page|calls
+  later page heard an error from /req/tt_hand_where.html ; later page heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where.html
+where/req req|window|where|a string timer of page, at a sink of A|calls
+  later page heard an error from /req/tt_hand_where.html ; later A heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+where/req req|window|where|a string timer of A, at a sink of page|calls
+  later A heard an error from /req/tt_hand_where_f.html?A ; later page heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where.html
+where/req req|window|where|a string timer of A, at a sink of A|calls
+  later A heard an error from /req/tt_hand_where_f.html?A ; later A heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+where/req req|window|where|a string timer of A, at a sink of B|calls
+  later A heard an error from /req/tt_hand_where_f.html?A ; later B heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?B
+where/req req|window|where|a string timer of C, at a sink of page|calls
+  later C heard an error from /none/tt_hand_where_f.html?C ; later page heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where.html
+where/req req|window|where|a string timer of C, at a sink of A|calls
+  later C heard an error from /none/tt_hand_where_f.html?C ; later A heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+
+= **A classic script cannot come from a `data:` URL.
+where/req req|window|where|a script at a data: address|calls
+  later no script

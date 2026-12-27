@@ -52,11 +52,15 @@ INHERIT = (REPLAY, 'inherit')
 JSURL = (REPLAY, 'jsurl')
 JSSTRING = (REPLAY, 'jsstring')
 SLOTS = (REPLAY, 'slots/req')
+SEVERAL = (REPLAY, 'several')
+MOVES = (REPLAY, 'moves')
+WHERE = (REPLAY, 'where')
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 CHECK_C = 'userland/libdom/trusted_check.c'
 TYPES_C = 'userland/libdom/trusted_types.c'
 WINDOW_C = 'userland/libdom/window.c'
+REPORT_C = 'userland/libdom/report.c'
 ATTR_C = 'userland/libdom/attr.c'
 CORE_C = 'userland/libdom/core.c'
 CONTENT_C = 'userland/libdom/content.c'
@@ -129,11 +133,12 @@ mutants = [
     # eval and Function.
     ('eval-changed-source-runs', CHECK_C, 'verdict == D_TRUSTED_TAKEN && JS_StrictEq(ctx, answer, source)',
      'verdict == D_TRUSTED_TAKEN', (SINKS,)),
-    ('eval-trusted-judged', CHECK_C, 'judge == NULL || trusted || judge->trusted_handler', 'judge == NULL || (trusted && false) || judge->trusted_handler',
+    ('eval-trusted-judged', CHECK_C, 'judge->eval_error_ctor == NULL || trusted ||', 'judge->eval_error_ctor == NULL || (trusted && false) ||',
      (SINKS,)),
     ('eval-handler-judged-twice', CHECK_C, 'trusted || judge->trusted_handler ||', 'trusted ||', (SINKS,)),
     ('eval-asks-the-kept-bit', CHECK_C, '!way_csp_requires(judge->policies) ||\n        d_window_gone(judge)) return 0;',
      '!d_trusted_asks(judge) ||\n        d_window_gone(judge)) return 0;', (TT, REUSE)),
+    ('eval-asked-with-modern-off', CHECK_C, 'judge == NULL || judge->eval_error_ctor == NULL ||', 'judge == NULL ||', (TT,)),
     # Names.
     ('name-report-only-refused', CHECK_C, '        if (!policy.enforce || answer == D_NAME_REFUSED) continue;',
      '        if (answer == D_NAME_REFUSED) continue;', (POLICIES,)),
@@ -146,6 +151,10 @@ mutants = [
     ('meta-report-only-heard', CHECK_C, 'os64_streq_nocase(equiv->value, "Content-Security-Policy")',
      '(os64_streq_nocase(equiv->value, "Content-Security-Policy") ||\n'
      '                             os64_streq_nocase(equiv->value, "Content-Security-Policy-Report-Only"))', (POLICIES,)),
+    ('meta-policy-of-any-namespace', CHECK_C, 'os64_html_attr_ns(node, NULL, "http-equiv")', 'os64_html_attr(node, "http-equiv")',
+     (SEVERAL,)),
+    ('meta-content-of-any-namespace', CHECK_C, 'os64_html_attr_ns(node, NULL, "content")', 'os64_html_attr(node, "content")',
+     (SEVERAL,)),
     ('meta-before-the-binding-unheard', CORE_C, '        d_metas_first(dom);\n', '', (POLICIES, BIRTHS)),
     # A script's text.
     ('script-slot-never-kept', CHECK_C, '    slot_keep(dom, script, copy, was.length);\n}\n\nvoid d_trusted_changed',
@@ -154,17 +163,27 @@ mutants = [
      (NODES, SINKS)),
     ('script-given-not-heard', CHECK_C, '    if (given != NULL && given->script == script) {',
      '    if (given != NULL && given->script == script && false) {', (NODES, SINKS)),
-    ('script-gone-from-its-tree-runs', WINDOW_C, 'judged_empty(script, text, length) || !d_in_window_tree(owner, script) ||',
-     'judged_empty(script, text, length) ||', (DURING,)),
+    ('script-gathers-one-added-node', CHECK_C, 'i < change->nadded && n != NULL; i++', 'i < 1 && n != NULL; i++', (SEVERAL,)),
+    ('script-keeps-the-newest', CHECK_C, 'dom->kept_scripts[i] = dom->kept_scripts[i + 1];',
+     'dom->kept_scripts[i] = dom->kept_scripts[dom->kept_script_count];', (TT,)),
+    ('script-gone-from-its-tree-runs', WINDOW_C, 'kind == OS64_DOM_SCRIPT_NONE || !d_connected(script) ||',
+     'kind == OS64_DOM_SCRIPT_NONE ||', (DURING,)),
+    ('script-made-no-script-starts', WINDOW_C, 'kind == OS64_DOM_SCRIPT_NONE || !d_connected(script) ||',
+     '!d_connected(script) ||', (MOVES,)),
+    ('script-refused-forgets-its-src', WINDOW_C, 'if (judged < 0 || (judged == 0 && !src)) return judged;',
+     'if (judged <= 0) return judged;', (MOVES,)),
+    ('script-src-of-any-namespace', WINDOW_C,
+     'bool src = os64_html_attr_ns(script, NULL, "src") != NULL;\n    if (judged < 0',
+     'bool src = os64_html_attr(script, "src") != NULL;\n    if (judged < 0', (SEVERAL,)),
     ('script-moved-asked-by-its-first-window', WINDOW_C,
      '    os64_dom_script_kind_t kind = os64_dom_script_kind(script);\n    owner = d_owner(owner, script);\n',
      '    os64_dom_script_kind_t kind = os64_dom_script_kind(script);\n', (DURING,)),
     ('script-own-text-runs', WINDOW_C, 'run_inside(owner, script, text != NULL ? &prepared : NULL)',
      'run_inside(owner, script, NULL)', (NODES, SINKS)),
-    ('script-of-no-window-unasked', WINDOW_C, 'int judged = d_script_judged(owner, script, &text, &length);\n                bool empty',
-     'int judged = 1; text = NULL; length = 0;\n                bool empty', (DOCUMENTS,)),
-    ('script-of-no-type-unasked', WINDOW_C, '} else if ((runs || d_trusted_asks(owner)) && script_prepare(',
-     '} else if (runs && script_prepare(', (NODES, SINKS)),
+    ('script-of-no-window-unasked', WINDOW_C, '} else if (d_connected(script) && (runs ||',
+     '} else if (d_in_window_tree(owner, script) && (runs ||', (DOCUMENTS,)),
+    ('script-of-no-type-unasked', WINDOW_C, '(runs || d_trusted_asks(owner)) && script_prepare(',
+     'runs && script_prepare(', (NODES, SINKS)),
     ('script-inline-own-text', SCRIPTS_C, '    if (given != NULL) {\n        it->source = length <= cap',
      '    if (given != NULL && false) {\n        it->source = length <= cap', (NODES, SINKS)),
     # Whose member the sink is, a script with no text, and one changed while
@@ -176,13 +195,30 @@ mutants = [
     ('script-inherits-its-content', ELEMENTS_C, '{"text", E_SCRIPT_TEXT}, {"textContent", E_SCRIPT_CONTENT}, ',
      '{"text", E_SCRIPT_TEXT}, ', (SLOTS,)),
     ('script-empty-unasked', WINDOW_C, 'if (!d_trusted_asks(owner) && script_empty(', 'if (script_empty(', (SLOTS,)),
-    ('script-answered-nothing-starts', WINDOW_C, ' || judged_empty(script, text, length) ||', ' ||', (SLOTS,)),
+    ('script-answered-nothing-starts', WINDOW_C, ' || judged_empty(script, text, length);\n    bool windowed', ';\n    bool windowed', (SLOTS,)),
     ('script-changed-while-read-is-the-parsers', CHECK_C, '    if (reading) {\n', '    if (reading) return;\n    if (reading) {\n',
      (SLOTS,)),
     ('script-parsers-text-is-a-change', HTML_DOM_C, '    c->parsed = d->parser_tells;', '    c->parsed = false;', (SLOTS, SINKS)),
     ('script-changed-while-read-unasked', SCRIPTS_C, '    it->asks = asks;\n', '    it->asks = false;\n', (SCRIPTS,)),
-    ('script-refused-stays-started', CHECK_C, '    if (judged == 0 && script != NULL)\n', '    if (judged == 0 && script != NULL && false)\n',
+    ('script-refused-stays-started', CHECK_C, '    if (script != NULL) os64_html_set_binding(script,',
+     '    if (script != NULL && false) os64_html_set_binding(script,', (SCRIPTS,)),
+    ('script-changed-while-read-runs-anywhere', CHECK_C, '(script == NULL || d_script_to_run(dom, script, *text, *length))',
+     '(script == NULL || dom != NULL)', (SCRIPTS,)),
+    ('script-changed-while-read-forgets-its-src', CHECK_C, 'if ((judged > 0 || src) &&', 'if ((judged > 0 || (src && false)) &&',
      (SCRIPTS,)),
+    ('script-given-a-src-runs-its-text', SCRIPTS_C, 'bool passed = src || os64_dom_script_kind(', 'bool passed = os64_dom_script_kind(',
+     (SCRIPTS,)),
+    ('script-made-a-module-runs-classic', SCRIPTS_C, 'src || os64_dom_script_kind(script) != OS64_DOM_SCRIPT_CLASSIC ||', 'src ||',
+     (SCRIPTS,)),
+    # Where a violation says it comes from.
+    ('source-of-the-deciding-window', REPORT_C, '    *its = own != NULL && !own->closed ? own : dom;', '    *its = dom;', (WHERE,)),
+    ('source-of-the-nearest-script', REPORT_C, '    if (realm != NULL && nearest != NULL && nearest != realm) return D_SCRIPT_PAGE;\n', '',
+     (WHERE,)),
+    ('source-of-eval-named', REPORT_C, "if (*line == 0 || file[0] == '<' || file[0] == '\\0') return \"\";",
+     "if (*line == 0 || file[0] == '\\0') return \"\";", (WHERE,)),
+    ('source-keeps-its-query', CHECK_C, 'report_address(source, true)', 'report_address(source, false)', (WHERE,)),
+    ('source-error-names-the-page', REPORT_C, '    if (its == dom) return script;\n', '    if (dom != NULL) return its == dom ? script : D_SCRIPT_PAGE;\n',
+     (WHERE,)),
     # The Modern Web switch.
     ('asks-with-modern-off', 'userland/libdom/internal.h', 'return judge->trusted_asks && judge->eval_error_ctor != NULL;',
      'return judge->trusted_asks;', (TT,)),

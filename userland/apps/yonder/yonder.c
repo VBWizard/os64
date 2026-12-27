@@ -8285,7 +8285,7 @@ static int64_t frame_written_parsed(Page *c, int64_t r, os64_dom_written_t *out)
         os64_html_node_t *script = os64_html_parser_script(l->parser);
         if (frame_runs_own_scripts(c, c->sandbox) && !l->scriptless && os64_dom_script_parsed(script) &&
             os64_dom_script_kind(script) == OS64_DOM_SCRIPT_CLASSIC &&
-            os64_html_attr(script, "src") == NULL) {
+            os64_html_attr_ns(script, NULL, "src") == NULL) {
             if (frame_join(c) != NULL) {
                 l->inside = true;
                 out->inside = script;

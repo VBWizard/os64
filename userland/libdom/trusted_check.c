@@ -71,14 +71,16 @@ static void violation_run(os64_dom_t *dom, void *native, os64_js_outcome_t *outc
 
 /* An address as a report may show it (CSP3's "strip URL for use in
  * reports"): its scheme alone unless it is an http or https one, and that
- * without its fragment. The length of `url` to show. */
-static size_t report_address(const char *url)
+ * without its fragment. Chrome shows a source file without its query too,
+ * and so do we (`source`; chrome_hand_where.txt). The length of `url` to
+ * show. */
+static size_t report_address(const char *url, bool source)
 {
     size_t scheme = 0, length = 0;
     while (url[scheme] != '\0' && url[scheme] != ':') scheme++;
     bool web = (scheme == 4 && os64_memcmp(url, "http", 4) == 0) || (scheme == 5 && os64_memcmp(url, "https", 5) == 0);
     if (!web) return scheme;
-    while (url[length] != '\0' && url[length] != '#') length++;
+    while (url[length] != '\0' && url[length] != '#' && !(source && url[length] == '?')) length++;
     return length;
 }
 
@@ -131,8 +133,8 @@ static bool violation_queue(os64_dom_t *dom, JSContext *ctx, const way_csp_polic
     const char *address = dom->url != NULL ? dom->url : "about:blank";
     const char *referrer = dom->referrer != NULL ? dom->referrer : "";
     struct { const char *text; size_t length; } from[] = {
-        [V_DOCUMENT] = {address, report_address(address)}, [V_REFERRER] = {referrer, os64_strlen(referrer)},
-        [V_POLICY] = {policy->text, policy->text_len}, [V_SOURCE] = {source, report_address(source)},
+        [V_DOCUMENT] = {address, report_address(address, false)}, [V_REFERRER] = {referrer, os64_strlen(referrer)},
+        [V_POLICY] = {policy->text, policy->text_len}, [V_SOURCE] = {source, report_address(source, true)},
         [V_SAMPLE] = {sample, sampled},
     };
     size_t size = 0;
@@ -291,8 +293,9 @@ int d_trusted_compile(JSContext *ctx, JSValueConst source, int kind, JS_BOOL tru
     (void)opaque;
     os64_dom_t *judge = d_binding_any(ctx);
     /* The list as it stands, never the kept window's bit: Chrome's eval does
-     * not ask there (chrome_hand_reuse.txt). */
-    if (judge == NULL || trusted || judge->trusted_handler || !way_csp_requires(judge->policies) ||
+     * not ask there (chrome_hand_reuse.txt). The engine asks this of every
+     * realm of its runtime, one Modern Web is off for included. */
+    if (judge == NULL || judge->eval_error_ctor == NULL || trusted || judge->trusted_handler || !way_csp_requires(judge->policies) ||
         d_window_gone(judge)) return 0;
     JSValue answer = JS_UNDEFINED;
     DTrustedDefault how;
@@ -338,9 +341,9 @@ DTrustedName d_trusted_name(os64_dom_t *dom, JSContext *ctx, const char *name, s
 static const os64_html_attr_t *meta_policy(const os64_html_node_t *node)
 {
     if (node->kind != OS64_HTML_ELEMENT || node->ns != OS64_HTML_NS_HTML || node->tag != OS64_HTML_TAG_META) return NULL;
-    const os64_html_attr_t *equiv = os64_html_attr(node, "http-equiv");
+    const os64_html_attr_t *equiv = os64_html_attr_ns(node, NULL, "http-equiv");
     return equiv != NULL && os64_streq_nocase(equiv->value, "Content-Security-Policy")
-        ? os64_html_attr(node, "content") : NULL;
+        ? os64_html_attr_ns(node, NULL, "content") : NULL;
 }
 
 static const os64_html_node_t *enclosing_head(const os64_html_node_t *node)
@@ -432,12 +435,15 @@ struct DKeptScript {
     size_t length;
 };
 
+/* The entries stay in the order they were written: a full table drops its
+ * first, the oldest. */
 static void kept_drop(os64_dom_t *dom, const os64_html_node_t *script)
 {
     for (uint32_t i = 0; i < dom->kept_script_count; i++)
         if (dom->kept_scripts[i].node == script) {
             d_free(dom, dom->kept_scripts[i].text);
-            dom->kept_scripts[i] = dom->kept_scripts[--dom->kept_script_count];
+            dom->kept_script_count--;
+            for (; i < dom->kept_script_count; i++) dom->kept_scripts[i] = dom->kept_scripts[i + 1];
             return;
         }
 }
@@ -520,7 +526,8 @@ static void gather_before(Gather *g, const os64_html_node_t *script, const os64_
     bool children = change->kind == OS64_HTML_CHANGE_CHILDREN;
     const os64_html_node_t *n = script->first_child;
     for (;;) {
-        for (size_t i = 0; children && n != NULL && n == change->added && i < change->nadded; i++) n = n->next;
+        if (children && n != NULL && n == change->added)
+            for (size_t i = 0; i < change->nadded && n != NULL; i++) n = n->next;
         if (children && n == change->next_sibling) {
             const os64_html_node_t *gone = change->removed;
             for (size_t i = 0; i < change->nremoved && gone != NULL; i++, gone = gone->next)
@@ -665,17 +672,22 @@ bool os64_dom_source_judged(os64_dom_t *dom, const os64_html_node_t *script, con
     if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, script != NULL ? "script text" : "javascript: address",
                                  outcome) != OS64_JS_OK)
         return false;
+    /* A script is asked about before it is started, so that one the policy
+     * connects again runs for that connect too; refused, or no longer to be
+     * run here, it is left unstarted and asked about when it is next
+     * connected, its slot by now "" (chrome_hand_parsed.txt). */
+    if (script != NULL) os64_html_set_binding(script, (uint8_t)(script->binding & ~D_BINDING_STARTED));
     os64_js_outcome_t access;
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
     int judged = ctx == NULL ? 0
         : run_judged(dom, ctx, source, source_length, script != NULL ? "HTMLScriptElement text" : "Location href",
                      text, length);
-    /* A refused script is not a started one: connected again, it is asked
-     * about again, its slot by now "". */
-    if (judged == 0 && script != NULL)
-        os64_html_set_binding(script, (uint8_t)(script->binding & ~D_BINDING_STARTED));
     os64_js_status_t status = d_task_finish(dom, outcome);
-    if (judged > 0 && (status == OS64_JS_OK || status == OS64_JS_EXCEPTION)) return true;
+    /* A script given a `src` meanwhile runs that, its text refused or not. */
+    bool src = judged == 0 && script != NULL && os64_html_attr_ns(script, NULL, "src") != NULL;
+    if ((judged > 0 || src) && (status == OS64_JS_OK || status == OS64_JS_EXCEPTION) &&
+        (script == NULL || d_script_to_run(dom, script, *text, *length)))
+        return true;
     os64_free(*text);
     *text = NULL;
     return false;
